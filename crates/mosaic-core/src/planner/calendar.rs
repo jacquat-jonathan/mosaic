@@ -759,12 +759,12 @@ impl PlannerStore {
                 .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?;
         }
         for session in sessions {
-            let task = task_by_id.get(session.task_id.as_str()).ok_or_else(|| {
-                Error::Invalid(format!(
-                    "work session {} references a missing task",
-                    session.id
-                ))
-            })?;
+            // A planned session whose task is archived or trashed (directly or through its
+            // parent or epic) stays in the store so restoring the task brings it back, but it
+            // is hidden like its task. It must not fail the whole range.
+            let Some(task) = task_by_id.get(session.task_id.as_str()) else {
+                continue;
+            };
             let color = epic_color(&self.conn, task.epic_id.as_deref())?;
             let (day, minutes) = session_workload(&session, task.estimate_minutes)?;
             if let Some(total) = workload.get_mut(&day) {

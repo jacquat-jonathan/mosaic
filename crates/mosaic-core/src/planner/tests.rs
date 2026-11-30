@@ -668,6 +668,69 @@ fn archived_parents_and_epics_hide_their_active_descendants_from_active_planning
 }
 
 #[test]
+fn sessions_of_archived_or_trashed_tasks_do_not_break_their_calendar_week() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Plan");
+    let hidden = task(&mut store, Some(epic.id.clone()), None, "Hidden");
+    let visible = task(&mut store, None, None, "Visible");
+    for (task, start, end) in [
+        (
+            &hidden,
+            "2026-12-01T10:00:00+01:00",
+            "2026-12-01T11:00:00+01:00",
+        ),
+        (
+            &visible,
+            "2026-12-02T10:00:00+01:00",
+            "2026-12-02T11:00:00+01:00",
+        ),
+    ] {
+        store
+            .create_work_session(CreateWorkSession {
+                task_id: task.id.clone(),
+                all_day: false,
+                start_value: start.into(),
+                end_value: end.into(),
+                timezone: "Europe/Zurich".into(),
+            })
+            .unwrap();
+    }
+    let week = |store: &PlannerStore| store.calendar_range("2026-11-30", "2026-12-06").unwrap();
+    let titles = |range: &CalendarRange| -> Vec<String> {
+        range
+            .work_sessions
+            .iter()
+            .map(|session| session.task_title.clone())
+            .collect()
+    };
+    let minutes = |range: &CalendarRange, date: &str| -> i64 {
+        range
+            .workload
+            .iter()
+            .find(|day| day.date == date)
+            .unwrap()
+            .minutes
+    };
+    assert_eq!(titles(&week(&store)), ["Hidden", "Visible"]);
+
+    let hidden = store.archive_task(&hidden.id, hidden.revision).unwrap();
+    assert_eq!(titles(&week(&store)), ["Visible"]);
+    let hidden = store.trash_task(&hidden.id, hidden.revision).unwrap();
+    let range = week(&store);
+    assert_eq!(titles(&range), ["Visible"]);
+    assert_eq!(minutes(&range, "2026-12-01"), 0);
+    assert_eq!(minutes(&range, "2026-12-02"), 60);
+
+    // Restoring the task brings its planned session back.
+    store.restore_task(&hidden.id, hidden.revision).unwrap();
+    assert_eq!(titles(&week(&store)), ["Hidden", "Visible"]);
+
+    // An archived epic hides its tasks, and with them their sessions.
+    store.archive_epic(&epic.id, epic.revision).unwrap();
+    assert_eq!(titles(&week(&store)), ["Visible"]);
+}
+
+#[test]
 fn a_closed_vault_copy_keeps_planner_content_and_history() {
     let source = tempfile::tempdir().unwrap();
     let source_workspace = Workspace::open(source.path()).unwrap();

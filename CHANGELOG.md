@@ -5,6 +5,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 ## Unreleased
 
 - **Subscribed calendars in their own colors:** events from calendars you subscribe to by link are no longer striped. They're filled like your own events, with a thin outline and a small calendar icon in the corner so you can still tell them apart. When the feed sets colors, Mosaic uses them: an event's own color first, then the calendar's (iCloud, Nextcloud and other feeds that include one), then the color you picked for the subscription. Google and Outlook feeds don't include colors, so their events keep the color you picked.
+- **Send feedback from the bottom of the left bar:** the feedback button moved from the corner of the title bar to the bottom of the bar of icons on the left, below Settings, so it stays in view even with the sidebar hidden. In the feedback window, the Bug / Idea switch now looks like the Theme switch in Settings instead of stretching across the window.
 
 ## 0.30.0 — 2026-11-26
 

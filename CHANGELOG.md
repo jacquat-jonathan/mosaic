@@ -5,6 +5,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 ## Unreleased
 
 - **Send feedback from the bottom of the left bar:** the feedback button moved from the corner of the title bar to the bottom of the bar of icons on the left, below Settings, so it stays in view even with the sidebar hidden. In the feedback window, the Bug / Idea switch now looks like the Theme switch in Settings instead of stretching across the window.
+- **Archiving a task no longer breaks its calendar week:** when a task with a planned work session was archived or moved to Trash (directly or with its epic), the calendar week holding that session showed "work session … references a missing task" with a Retry button and showed nothing else. The week now loads and hides that session along with its task; restoring the task brings the session back.
 
 ## 0.30.0 — 2026-11-26
 

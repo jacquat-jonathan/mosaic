@@ -1587,7 +1587,7 @@ export const mockCommands: typeof commands = {
         )
         .flatMap((session) => {
           const task = plannerTasks.find((item) => item.id === session.task_id);
-          if (!task) return [];
+          if (!task || task.archived_at || task.trashed_at) return [];
           return [
             {
               session: { ...session },

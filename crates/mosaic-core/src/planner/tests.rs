@@ -667,6 +667,139 @@ fn archived_parents_and_epics_hide_their_active_descendants_from_active_planning
     assert_eq!(store.list_tasks(true, false).unwrap().len(), 2);
 }
 
+fn session_on(task_id: &str) -> CreateWorkSession {
+    CreateWorkSession {
+        task_id: task_id.into(),
+        all_day: false,
+        start_value: "2099-10-13T09:00:00+02:00".into(),
+        end_value: "2099-10-13T10:00:00+02:00".into(),
+        timezone: "Europe/Zurich".into(),
+    }
+}
+
+fn assert_hidden_task_refused(store: &mut PlannerStore, task_id: &str) {
+    let revision_before = store.summary().unwrap().revision;
+    let activity_before = store.activity("task", task_id).unwrap().len();
+    let refused = store.create_work_session(session_on(task_id));
+    match refused {
+        Err(Error::Invalid(message)) => assert!(
+            message.contains("archived or trashed"),
+            "unexpected message: {message}"
+        ),
+        other => panic!("expected Error::Invalid, got {other:?}"),
+    }
+    assert!(
+        store
+            .list_work_sessions(Some(task_id), true)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.summary().unwrap().revision, revision_before);
+    assert_eq!(
+        store.activity("task", task_id).unwrap().len(),
+        activity_before
+    );
+}
+
+#[test]
+fn work_sessions_cannot_be_added_to_tasks_hidden_by_an_archived_or_trashed_parent_or_epic() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Hidden plan");
+    let parent = task(&mut store, Some(epic.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(epic.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+
+    let parent = store.archive_task(&parent.id, parent.revision).unwrap();
+    assert_hidden_task_refused(&mut store, &child.id);
+    let parent = store.trash_task(&parent.id, parent.revision).unwrap();
+    assert_hidden_task_refused(&mut store, &child.id);
+    store.restore_task(&parent.id, parent.revision).unwrap();
+
+    let epic = store.archive_epic(&epic.id, epic.revision).unwrap();
+    assert_hidden_task_refused(&mut store, &child.id);
+    assert_hidden_task_refused(&mut store, &parent.id);
+    let epic = store.trash_epic(&epic.id, epic.revision).unwrap();
+    assert_hidden_task_refused(&mut store, &child.id);
+    store.restore_epic(&epic.id, epic.revision).unwrap();
+
+    let session = store.create_work_session(session_on(&child.id)).unwrap();
+    let range = store.calendar_range("2099-10-13", "2099-10-13").unwrap();
+    assert_eq!(range.work_sessions.len(), 1);
+    assert_eq!(range.work_sessions[0].session.id, session.id);
+}
+
+#[test]
+fn a_session_of_a_hidden_task_cannot_be_moved_but_can_still_be_cancelled() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Hidden plan");
+    let parent = task(&mut store, Some(epic.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(epic.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    let session = store.create_work_session(session_on(&child.id)).unwrap();
+    let reschedule = |revision| UpdateWorkSession {
+        expected_revision: revision,
+        all_day: false,
+        start_value: "2099-10-14T09:00:00+02:00".into(),
+        end_value: "2099-10-14T10:00:00+02:00".into(),
+        timezone: "Europe/Zurich".into(),
+    };
+
+    let parent = store.archive_task(&parent.id, parent.revision).unwrap();
+    let refused = store.update_work_session(&session.id, reschedule(session.revision));
+    match refused {
+        Err(Error::Invalid(message)) => assert!(
+            message.contains("archived or trashed"),
+            "unexpected message: {message}"
+        ),
+        other => panic!("expected Error::Invalid, got {other:?}"),
+    }
+    let unchanged = &store.list_work_sessions(Some(&child.id), true).unwrap()[0];
+    assert_eq!(unchanged.revision, session.revision);
+    assert_eq!(unchanged.start_value, session.start_value);
+
+    store.restore_task(&parent.id, parent.revision).unwrap();
+
+    let child = store.archive_task(&child.id, child.revision).unwrap();
+    assert!(matches!(
+        store.update_work_session(&session.id, reschedule(session.revision)),
+        Err(Error::Invalid(_))
+    ));
+    let child = store.trash_task(&child.id, child.revision).unwrap();
+    assert!(matches!(
+        store.update_work_session(&session.id, reschedule(session.revision)),
+        Err(Error::Invalid(_))
+    ));
+    store.restore_task(&child.id, child.revision).unwrap();
+
+    let moved = store
+        .update_work_session(&session.id, reschedule(session.revision))
+        .unwrap();
+    assert_eq!(moved.start_value, "2099-10-14T07:00:00.000Z");
+
+    let epic = store.archive_epic(&epic.id, epic.revision).unwrap();
+    assert!(matches!(
+        store.update_work_session(&session.id, reschedule(moved.revision)),
+        Err(Error::Invalid(_))
+    ));
+    store.trash_epic(&epic.id, epic.revision).unwrap();
+    assert!(matches!(
+        store.update_work_session(&session.id, reschedule(moved.revision)),
+        Err(Error::Invalid(_))
+    ));
+    let cancelled = store
+        .cancel_work_session(&session.id, moved.revision)
+        .unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+}
+
 #[test]
 fn a_closed_vault_copy_keeps_planner_content_and_history() {
     let source = tempfile::tempdir().unwrap();

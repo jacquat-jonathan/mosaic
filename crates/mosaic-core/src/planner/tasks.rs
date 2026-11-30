@@ -6,7 +6,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use chrono::NaiveDate;
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::collections::HashMap;
 
 pub(super) fn row_to_task(row: &Row<'_>) -> rusqlite::Result<PlannerTask> {
@@ -130,6 +130,40 @@ fn descendant_ids(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>> {
         .map_err(sql_error)
 }
 
+/// Tasks hidden from active planning: `archived_tree` holds every task that is archived, sits in
+/// an archived epic or under an archived task, and `trashed_tree` the same for trash.
+const HIDDEN_TASK_TREES: &str = "WITH RECURSIVE
+     archived_tree(id) AS (
+         SELECT tasks.id FROM tasks
+         LEFT JOIN epics ON epics.id = tasks.epic_id
+         WHERE tasks.archived_at IS NOT NULL OR epics.archived_at IS NOT NULL
+         UNION
+         SELECT child.id FROM tasks child
+         JOIN archived_tree parent ON child.parent_id = parent.id
+     ),
+     trashed_tree(id) AS (
+         SELECT tasks.id FROM tasks
+         LEFT JOIN epics ON epics.id = tasks.epic_id
+         WHERE tasks.trashed_at IS NOT NULL OR epics.trashed_at IS NOT NULL
+         UNION
+         SELECT child.id FROM tasks child
+         JOIN trashed_tree parent ON child.parent_id = parent.id
+     )";
+
+/// Whether `list_tasks(false, false)` leaves this task out because it, a parent task or its
+/// epic is archived or trashed.
+pub(super) fn hidden_from_planning(conn: &Connection, id: &str) -> Result<bool> {
+    conn.query_row(
+        &format!(
+            "{HIDDEN_TASK_TREES}
+             SELECT ?1 IN (SELECT id FROM archived_tree) OR ?1 IN (SELECT id FROM trashed_tree)"
+        ),
+        [id],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
+}
+
 impl PlannerStore {
     pub fn list_tasks(
         &self,
@@ -138,31 +172,15 @@ impl PlannerStore {
     ) -> Result<Vec<PlannerTask>> {
         let mut stmt = self
             .conn
-            .prepare(
-                "WITH RECURSIVE
-                 archived_tree(id) AS (
-                     SELECT tasks.id FROM tasks
-                     LEFT JOIN epics ON epics.id = tasks.epic_id
-                     WHERE tasks.archived_at IS NOT NULL OR epics.archived_at IS NOT NULL
-                     UNION
-                     SELECT child.id FROM tasks child
-                     JOIN archived_tree parent ON child.parent_id = parent.id
-                 ),
-                 trashed_tree(id) AS (
-                     SELECT tasks.id FROM tasks
-                     LEFT JOIN epics ON epics.id = tasks.epic_id
-                     WHERE tasks.trashed_at IS NOT NULL OR epics.trashed_at IS NOT NULL
-                     UNION
-                     SELECT child.id FROM tasks child
-                     JOIN trashed_tree parent ON child.parent_id = parent.id
-                 )
+            .prepare(&format!(
+                "{HIDDEN_TASK_TREES}
                  SELECT id, epic_id, parent_id, title, description, status, due_date, estimate_minutes,
                         position, revision, created_at, updated_at, completed_at, archived_at, trashed_at
                  FROM tasks
                  WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree))
                    AND (?2 OR id NOT IN (SELECT id FROM trashed_tree))
-                 ORDER BY COALESCE(epic_id, ''), COALESCE(parent_id, ''), status, position, id",
-            )
+                 ORDER BY COALESCE(epic_id, ''), COALESCE(parent_id, ''), status, position, id"
+            ))
             .map_err(sql_error)?;
         stmt.query_map(params![include_archived, include_trashed], row_to_task)
             .map_err(sql_error)?

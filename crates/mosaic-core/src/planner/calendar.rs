@@ -6,7 +6,7 @@ use super::{
     sql_error,
 };
 use crate::error::{Error, Result};
-use crate::planner::tasks::task_in;
+use crate::planner::tasks::{hidden_from_planning, task_in};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use chrono_tz::Tz;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
@@ -262,6 +262,11 @@ impl PlannerStore {
                 "work sessions can only be added to active incomplete tasks".into(),
             ));
         }
+        if hidden_from_planning(&tx, &task.id)? {
+            return Err(Error::Invalid(
+                "work sessions can't be added to a task whose parent task or epic is archived or trashed; restore it first".into(),
+            ));
+        }
         tx.execute(
             "INSERT INTO work_sessions(id, task_id, all_day, start_value, end_value, timezone,
                                        state, revision, created_at, updated_at)
@@ -311,6 +316,11 @@ impl PlannerStore {
         if before.state == "cancelled" {
             return Err(Error::Invalid(
                 "a cancelled work session cannot be moved or resized".into(),
+            ));
+        }
+        if hidden_from_planning(&tx, &before.task_id)? {
+            return Err(Error::Invalid(
+                "a work session can't be moved or resized while its task, a parent task or its epic is archived or trashed; restore it first".into(),
             ));
         }
         let at = now();

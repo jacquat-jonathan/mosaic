@@ -5,6 +5,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 ## Unreleased
 
 - **Send feedback from the bottom of the left bar:** the feedback button moved from the corner of the title bar to the bottom of the bar of icons on the left, below Settings, so it stays in view even with the sidebar hidden. In the feedback window, the Bug / Idea switch now looks like the Theme switch in Settings instead of stretching across the window.
+- **No work sessions on hidden tasks:** a task inside an archived or trashed epic, or under an archived or trashed parent task, is hidden from the Board and calendar, yet an AI assistant or the CLI could still schedule a work session on it, and could move or resize a session of an archived or trashed task. Such a session couldn't be shown with the rest of the week. Mosaic now refuses both and says to restore the task, its parent or its epic first. Cancelling such a session still works.
 
 ## 0.30.0 — 2026-11-26
 

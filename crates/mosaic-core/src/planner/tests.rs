@@ -800,6 +800,204 @@ fn a_session_of_a_hidden_task_cannot_be_moved_but_can_still_be_cancelled() {
     assert_eq!(cancelled.state, "cancelled");
 }
 
+fn new_task_in(epic_id: Option<&str>, parent_id: Option<&str>) -> CreateTask {
+    CreateTask {
+        epic_id: epic_id.map(Into::into),
+        parent_id: parent_id.map(Into::into),
+        title: "Placed".into(),
+        description: String::new(),
+        status: TaskStatus::New,
+        due_date: None,
+        estimate_minutes: None,
+    }
+}
+
+fn move_to(task: &PlannerTask, epic_id: Option<&str>, parent_id: Option<&str>) -> MoveTask {
+    MoveTask {
+        expected_revision: task.revision,
+        epic_id: epic_id.map(Into::into),
+        parent_id: parent_id.map(Into::into),
+        status: task.status,
+        position: 4096,
+    }
+}
+
+fn assert_refused_placement<T: std::fmt::Debug>(
+    store: &mut PlannerStore,
+    expected: &str,
+    place: impl FnOnce(&mut PlannerStore) -> Result<T>,
+) {
+    let revision_before = store.summary().unwrap().revision;
+    match place(store) {
+        Err(Error::Invalid(message)) => {
+            assert!(message.contains(expected), "unexpected message: {message}")
+        }
+        other => panic!("expected Error::Invalid, got {other:?}"),
+    }
+    assert_eq!(store.summary().unwrap().revision, revision_before);
+}
+
+#[test]
+fn tasks_cannot_be_created_in_an_archived_epic_or_under_a_hidden_parent() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Plan");
+    let grandparent = task(&mut store, Some(epic.id.clone()), None, "Grandparent");
+    let parent = task(
+        &mut store,
+        Some(epic.id.clone()),
+        Some(grandparent.id.clone()),
+        "Parent",
+    );
+    let tasks_before = store.list_tasks(true, true).unwrap().len();
+
+    let grandparent = store
+        .archive_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+    for parent_id in [&grandparent.id, &parent.id] {
+        assert_refused_placement(&mut store, "archived or trashed", |store| {
+            store.create_task(new_task_in(Some(&epic.id), Some(parent_id)))
+        });
+    }
+    let grandparent = store
+        .trash_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+    assert_refused_placement(&mut store, "archived or trashed", |store| {
+        store.create_task(new_task_in(Some(&epic.id), Some(&parent.id)))
+    });
+    store
+        .restore_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+
+    let archived = store.archive_epic(&epic.id, epic.revision).unwrap();
+    assert_refused_placement(&mut store, "archived epic", |store| {
+        store.create_task(new_task_in(Some(&epic.id), None))
+    });
+    assert_refused_placement(&mut store, "archived epic", |store| {
+        store.create_task(new_task_in(Some(&epic.id), Some(&parent.id)))
+    });
+    let trashed = store.trash_epic(&epic.id, archived.revision).unwrap();
+    assert!(matches!(
+        store.create_task(new_task_in(Some(&epic.id), None)),
+        Err(Error::NotFound(_))
+    ));
+    assert_eq!(store.list_tasks(true, true).unwrap().len(), tasks_before);
+
+    store.restore_epic(&epic.id, trashed.revision).unwrap();
+    let child = store
+        .create_task(new_task_in(Some(&epic.id), Some(&parent.id)))
+        .unwrap();
+    assert!(
+        store
+            .list_tasks(false, false)
+            .unwrap()
+            .iter()
+            .any(|task| task.id == child.id)
+    );
+}
+
+#[test]
+fn tasks_cannot_be_moved_into_an_archived_epic_or_under_a_hidden_parent() {
+    let mut store = in_memory();
+    let active = epic(&mut store, "Active");
+    let shelved = epic(&mut store, "Shelved");
+    let mover = task(&mut store, Some(active.id.clone()), None, "Mover");
+    let grandparent = task(&mut store, Some(active.id.clone()), None, "Grandparent");
+    let parent = task(
+        &mut store,
+        Some(active.id.clone()),
+        Some(grandparent.id.clone()),
+        "Parent",
+    );
+    store.archive_epic(&shelved.id, shelved.revision).unwrap();
+
+    assert_refused_placement(&mut store, "archived epic", |store| {
+        store.move_task(&mover.id, move_to(&mover, Some(&shelved.id), None))
+    });
+
+    let grandparent = store
+        .archive_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+    for parent_id in [&grandparent.id, &parent.id] {
+        assert_refused_placement(&mut store, "archived or trashed", |store| {
+            store.move_task(
+                &mover.id,
+                move_to(&mover, Some(&active.id), Some(parent_id)),
+            )
+        });
+    }
+    let grandparent = store
+        .trash_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+    assert_refused_placement(&mut store, "archived or trashed", |store| {
+        store.move_task(
+            &mover.id,
+            move_to(&mover, Some(&active.id), Some(&grandparent.id)),
+        )
+    });
+    store
+        .restore_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+
+    let unchanged = store
+        .list_tasks(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.id == mover.id)
+        .unwrap();
+    assert_eq!(unchanged.revision, mover.revision);
+    assert_eq!(unchanged.epic_id.as_deref(), Some(active.id.as_str()));
+    assert_eq!(unchanged.parent_id, None);
+
+    let moved = store
+        .move_task(
+            &mover.id,
+            move_to(&mover, Some(&active.id), Some(&parent.id)),
+        )
+        .unwrap();
+    assert_eq!(moved.parent_id.as_deref(), Some(parent.id.as_str()));
+}
+
+#[test]
+fn a_task_already_in_an_archived_epic_can_still_be_reordered_there() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Shelved");
+    let parent = task(&mut store, Some(epic.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(epic.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    store.archive_epic(&epic.id, epic.revision).unwrap();
+
+    let reordered = store
+        .move_task(
+            &child.id,
+            MoveTask {
+                status: TaskStatus::InProgress,
+                ..move_to(&child, Some(&epic.id), Some(&parent.id))
+            },
+        )
+        .unwrap();
+    assert_eq!(reordered.status, TaskStatus::InProgress);
+    assert_eq!(reordered.position, 4096);
+
+    assert_refused_placement(&mut store, "archived epic", |store| {
+        store.move_task(&reordered.id, move_to(&reordered, Some(&epic.id), None))
+    });
+
+    let unassigned = store
+        .move_task(&reordered.id, move_to(&reordered, None, None))
+        .unwrap();
+    assert!(
+        store
+            .list_tasks(false, false)
+            .unwrap()
+            .iter()
+            .any(|task| task.id == unassigned.id)
+    );
+}
+
 #[test]
 fn sessions_of_archived_or_trashed_tasks_do_not_break_their_calendar_week() {
     let mut store = in_memory();

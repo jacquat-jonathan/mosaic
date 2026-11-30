@@ -164,6 +164,40 @@ pub(super) fn hidden_from_planning(conn: &Connection, id: &str) -> Result<bool> 
     .map_err(sql_error)
 }
 
+/// Refuses a destination that active planning hides, so a created or moved task doesn't
+/// silently drop off the Board and calendar together with its work sessions. Call it after
+/// `ensure_epic` and after checking that the parent exists.
+fn ensure_planning_destination(
+    tx: &Transaction<'_>,
+    epic_id: Option<&str>,
+    parent_id: Option<&str>,
+) -> Result<()> {
+    if let Some(epic_id) = epic_id {
+        let archived: bool = tx
+            .query_row(
+                "SELECT archived_at IS NOT NULL FROM epics WHERE id = ?1",
+                [epic_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if archived {
+            return Err(Error::Invalid(
+                "cannot put a task in an archived epic; restore the epic first".into(),
+            ));
+        }
+    }
+    if let Some(parent_id) = parent_id
+        && hidden_from_planning(tx, parent_id)?
+    {
+        return Err(Error::Invalid(
+            "cannot put a task under a task that is archived or trashed, or sits under one; \
+             restore that task first"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 impl PlannerStore {
     pub fn list_tasks(
         &self,
@@ -198,17 +232,13 @@ impl PlannerStore {
         ensure_epic(&tx, input.epic_id.as_deref())?;
         if let Some(parent_id) = input.parent_id.as_deref() {
             let parent = task_in(&tx, parent_id)?;
-            if parent.trashed_at.is_some() {
-                return Err(Error::Invalid(
-                    "cannot add a subtask to a trashed task".into(),
-                ));
-            }
             if parent.epic_id != input.epic_id {
                 return Err(Error::Invalid(
                     "a subtask must belong to the same epic as its parent".into(),
                 ));
             }
         }
+        ensure_planning_destination(&tx, input.epic_id.as_deref(), input.parent_id.as_deref())?;
         let position = next_position(
             &tx,
             input.epic_id.as_deref(),
@@ -330,6 +360,11 @@ impl PlannerStore {
                     "moving this task there would create a hierarchy cycle".into(),
                 ));
             }
+        }
+        // Reordering or changing status where the task already is stays allowed, even in an
+        // archived epic: only a new place has to be visible.
+        if input.epic_id != current.epic_id || input.parent_id != current.parent_id {
+            ensure_planning_destination(&tx, input.epic_id.as_deref(), input.parent_id.as_deref())?;
         }
 
         let mut ids = vec![id.to_string()];

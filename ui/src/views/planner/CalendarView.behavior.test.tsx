@@ -230,6 +230,7 @@ beforeEach(() => {
         id: "sub-1",
         name: "Team",
         color: "#f00",
+        source_color: null,
         visible: true,
         refresh_minutes: 15,
         last_success: null,
@@ -250,6 +251,7 @@ beforeEach(() => {
     id: "sub-1",
     name: "Team",
     color: "#f00",
+    source_color: null,
     visible: false,
     refresh_minutes: 15,
     last_success: null,
@@ -311,6 +313,37 @@ describe("planner calendar container", () => {
     act(() => invoke(childProps.month, "onDay", "2026-10-28"));
     expect(await screen.findByTestId("week-view")).toBeTruthy();
     expect(localStorage.getItem("mosaic:planner-calendar-mode")).toBe("day");
+  });
+
+  it("closes the Calendars dropdown outside and on Escape, not while toggling calendars", async () => {
+    render(<CalendarView initialMode="month" />);
+    await screen.findByTestId("month-view");
+    const details = document.querySelector<HTMLDetailsElement>("details.calendar-chooser")!;
+    const summary = details.querySelector("summary")!;
+    const open = () => {
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+      expect(details.open).toBe(true);
+    };
+    open();
+    fireEvent.pointerDown(screen.getByLabelText("Local events"));
+    fireEvent.click(screen.getByLabelText("Local events"));
+    expect(details.open).toBe(true);
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Today" }));
+    expect(details.open).toBe(false);
+
+    open();
+    fireEvent.keyDown(screen.getByLabelText("Work sessions"), { key: "Escape" });
+    expect(details.open).toBe(false);
+    expect(document.activeElement).toBe(summary);
+
+    // Its dialogs open over it and return focus to the button that opened them.
+    open();
+    const archived = screen.getByRole("button", { name: "Archived local events…" });
+    fireEvent.click(archived);
+    expect(details.open).toBe(true);
+    expect((childProps.archives as { returnFocusRef: { current: unknown } }).returnFocusRef.current).toBe(archived);
   });
 
   it("executes week event, session, task and overlay interactions", async () => {
@@ -425,6 +458,7 @@ describe("planner calendar container", () => {
         id: "source-1",
         name: "Working calendar",
         color: "#6477d4",
+        source_color: null,
         visible: true,
         refresh_minutes: 30,
         last_success: null,
@@ -435,6 +469,7 @@ describe("planner calendar container", () => {
         id: "broken",
         name: "Broken calendar",
         color: "#6477d4",
+        source_color: null,
         visible: true,
         refresh_minutes: 30,
         last_success: null,
@@ -464,6 +499,7 @@ describe("planner calendar container", () => {
         id: "source-1",
         name: "Existing calendar",
         color: "#6477d4",
+        source_color: null,
         visible: true,
         refresh_minutes: 30,
         last_success: null,

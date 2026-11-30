@@ -9,6 +9,7 @@ mod drag_out;
 mod html_preview;
 mod http;
 mod indexing;
+mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
 mod planner;
@@ -421,8 +422,32 @@ fn last_vault() -> Option<PathBuf> {
 
 #[tauri::command(async)]
 #[specta::specta]
-fn list_dir(state: State<AppState>, dir: String, recursive: bool) -> CmdResult<Vec<Entry>> {
-    state.get()?.files.list(&dir, recursive)
+fn list_dir(
+    state: State<AppState>,
+    dir: String,
+    recursive: bool,
+    include_hidden: bool,
+) -> CmdResult<Vec<Entry>> {
+    let ws = state.get()?;
+    if include_hidden && ws.vault_preferences()?.show_hidden_files {
+        ws.files.list_with_hidden(&dir, recursive)
+    } else {
+        ws.files.list(&dir, recursive)
+    }
+}
+
+/// A hidden file (`.claude/settings.json`) for view-only display, while "Show hidden files and
+/// folders" is on. The MCP server and CLI have no such command.
+#[tauri::command(async)]
+#[specta::specta]
+fn read_hidden_file(state: State<AppState>, path: String) -> CmdResult<FileContent> {
+    let ws = state.get()?;
+    if !ws.vault_preferences()?.show_hidden_files {
+        return Err(Error::Denied(
+            "Turn on Show hidden files and folders in Settings to view hidden files".into(),
+        ));
+    }
+    ws.files.read_hidden(&path)
 }
 
 #[tauri::command(async)]
@@ -1005,6 +1030,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             last_vault,
             list_dir,
             read_file,
+            read_hidden_file,
             create_file,
             template_config,
             vault_preferences,
@@ -1052,7 +1078,9 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::start_update,
             update::cancel_update,
             update::finish_update,
+            menu::sync_menu,
         ])
+        .constant("MENU_COMMANDS", menu::command_ids())
 }
 
 pub fn run() {
@@ -1073,6 +1101,8 @@ pub fn run() {
         .manage(update::UpdateState::default())
         .manage(chat::ChatState::default())
         .manage(tessera::TesseraState::default())
+        .manage(menu::MenuState::default())
+        .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             if matches!(
                 event,
@@ -1084,6 +1114,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            menu::install(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {
                 window_state::restore(&window);
                 #[cfg(feature = "native-smoke")]

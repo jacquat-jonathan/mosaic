@@ -309,7 +309,7 @@ test("note table and search controls keep note fonts and keyboard behavior", asy
   await expect(toolbar).toBeVisible();
   await page.locator(".cm-content .cm-line").last().click();
   await expect(toolbar).toBeHidden();
-  await page.keyboard.press("Meta+f");
+  await page.keyboard.press("ControlOrMeta+f");
   const search = page.locator(".cm-search");
   await expect(search).toHaveCSS("font-size", "14px");
   await search.getByRole("textbox", { name: "Find", exact: true }).fill("After");
@@ -344,7 +344,7 @@ test("note editor controls follow themes and fit compact scaled panes", async ({
   const toolbar = page.getByRole("group", { name: "Table editing", exact: true });
   await expect.poll(() => toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await page.locator(".cm-content").focus();
-  await page.keyboard.press("Meta+f");
+  await page.keyboard.press("ControlOrMeta+f");
   const search = page.locator(".cm-search");
   await expect.poll(() => search.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath("editor-narrow.png") });

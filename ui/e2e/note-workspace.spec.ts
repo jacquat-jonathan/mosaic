@@ -232,9 +232,9 @@ test("note formatting preserves selection, undo, toolbar keys and cancelled-link
   await page.getByRole("treeitem", { name: "Ideas", exact: true }).click();
   const editor = page.locator(".cm-content");
   await editor.click();
-  await editor.press("Meta+a");
+  await editor.press("ControlOrMeta+a");
   await page.keyboard.insertText("Format this text");
-  await editor.press("Meta+a");
+  await editor.press("ControlOrMeta+a");
   const toolbar = page.getByRole("toolbar", { name: "Format selected text", exact: true });
   await toolbar.getByRole("button", { name: "Bold (⌘B)", exact: true }).click();
   await expect.poll(() => readIdeas(page)).toBe("**Format this text**");
@@ -248,7 +248,7 @@ test("note formatting preserves selection, undo, toolbar keys and cancelled-link
   await toolbar.getByRole("button", { name: "Add web link (⌘K)", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(editor).toBeFocused();
-  await editor.press("Meta+z");
+  await editor.press("ControlOrMeta+z");
   await expect.poll(() => readIdeas(page)).toBe("Format this text");
 });
 
@@ -275,8 +275,8 @@ test("note formatting follows themes without changing note typography at maximum
     await editor.click();
     // Keep the selection anchor visible. Select-all can scroll to the end of the note,
     // causing CodeMirror to hide the toolbar anchored at its now offscreen first line.
-    await editor.press("Meta+End");
-    await editor.press("Meta+Home");
+    await editor.press("ControlOrMeta+End");
+    await editor.press("ControlOrMeta+Home");
     await editor.press("Shift+End");
     await expect(toolbar).toBeVisible();
     await expect(toolbar).toBeInViewport();

@@ -96,7 +96,7 @@ test("canvas controls and palette share themes and fit scaled narrow panes", asy
 async function replaceSource(page: Page, content: string) {
   const editor = page.locator(".cm-content");
   await editor.click();
-  await editor.press("Meta+A");
+  await editor.press("ControlOrMeta+A");
   await page.keyboard.insertText(content);
 }
 test("diagram controls preserve source editing, render errors and recovery", async ({ page }) => {
@@ -510,7 +510,7 @@ test("source controls preserve search, replacement, saved text and focus", async
   const editor = page.locator(".cm-content");
   await expect(editor).toHaveCSS("font-size", "13px");
   await editor.click();
-  await editor.press("Meta+f");
+  await editor.press("ControlOrMeta+f");
   const panel = page.locator(".source-editor-controls .cm-search");
   const find = panel.getByRole("textbox", { name: "Find", exact: true });
   await expect(find).toBeFocused();
@@ -536,7 +536,7 @@ test("source controls share themes and fit scaled narrow panes without changing 
     await openFile(page, "config.json");
     const editor = page.locator(".cm-content");
     await editor.click();
-    await editor.press("Meta+f");
+    await editor.press("ControlOrMeta+f");
     const panel = page.locator(".source-editor-controls .cm-search");
     await expect(panel).toHaveCSS("font-size", "14px");
     await expect(editor).toHaveCSS("font-size", "13px");
@@ -554,7 +554,7 @@ test("source controls share themes and fit scaled narrow panes without changing 
   await page.setViewportSize({ width: 320, height: 900 });
   const editor = page.locator(".cm-content");
   await editor.click();
-  await editor.press("Meta+f");
+  await editor.press("ControlOrMeta+f");
   const panel = page.locator(".source-editor-controls .cm-search");
   await expect(panel.getByRole("textbox", { name: "Find", exact: true })).toBeInViewport();
   await expect.poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);

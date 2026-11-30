@@ -19,6 +19,7 @@ def module(name):
 
 coverage = module('coverage-report')
 feedback = module('ci-feedback')
+rebase = module('rebase-coverage-maps')
 
 
 class CoverageFeedbackTests(unittest.TestCase):
@@ -84,7 +85,7 @@ class CoverageFeedbackTests(unittest.TestCase):
             (root / 'ui/.nyc_output').mkdir()
             (root / 'scripts').mkdir()
             (root / 'bin').mkdir()
-            for file in ['ui/scripts/coverage.sh', 'scripts/coverage-policy.py', 'scripts/coverage-report.py', 'coverage-policy.json']:
+            for file in ['ui/scripts/coverage.sh', 'scripts/coverage-policy.py', 'scripts/coverage-report.py', 'scripts/rebase-coverage-maps.py', 'coverage-policy.json']:
                 shutil.copyfile(ROOT / file, root / file)
             for layer in ['unit', 'e2e']:
                 (root / f'ui/.nyc_output/{layer}-fixture.json').write_text('{}')
@@ -97,6 +98,35 @@ class CoverageFeedbackTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b'policy floor 70', result.stderr)
             self.assertFalse((root / 'ui/gate-ran').exists())
+
+    def test_maps_from_another_runner_are_keyed_by_this_checkout(self):
+        mac, linux = '/Users/runner/work/mosaic/mosaic/ui', '/home/runner/work/mosaic/mosaic/ui'
+        def entry(root):
+            return {'path': f'{root}/src/a.ts', 's': {'0': 1}, 'inputSourceMap': {'version': 3, 'sources': [f'{root}/src/a.ts']}}
+        rebased, changed = rebase.rebase_map({f'{mac}/src/a.ts': entry(mac)}, linux)
+        self.assertTrue(changed)
+        self.assertEqual(rebased, {f'{linux}/src/a.ts': entry(linux)})
+        local, changed = rebase.rebase_map({f'{linux}/src/a.ts': entry(linux)}, linux)
+        self.assertFalse(changed)
+        self.assertEqual(local, {f'{linux}/src/a.ts': entry(linux)})
+        with self.assertRaises(ValueError):
+            rebase.rebase_map({'/elsewhere/lib/a.ts': {'path': '/elsewhere/lib/a.ts'}}, linux)
+        with self.assertRaises(ValueError):
+            rebase.rebase_map({f'{mac}/src/a.ts': {}, f'{linux}/src/a.ts': {}}, linux)
+
+    def test_rebase_cli_rewrites_only_foreign_maps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ui = Path(directory) / 'ui'
+            output = ui / '.nyc_output'
+            output.mkdir(parents=True)
+            local = f'{{"{ui}/src/a.ts": {{"path": "{ui}/src/a.ts"}}}}'
+            (output / 'unit-1.json').write_text(local)
+            (output / 'e2e-1.json').write_text(json.dumps({'/Users/runner/work/m/m/ui/src/a.ts': {'path': '/Users/runner/work/m/m/ui/src/a.ts'}}))
+            result = subprocess.run(['python3', str(ROOT / 'scripts/rebase-coverage-maps.py'), str(output), '--ui-root', str(ui)],
+                                    capture_output=True, text=True, check=True)
+            self.assertIn('Rebased 1 of 2', result.stdout)
+            self.assertEqual((output / 'unit-1.json').read_text(), local)
+            self.assertEqual(json.loads((output / 'e2e-1.json').read_text()), {f'{ui}/src/a.ts': {'path': f'{ui}/src/a.ts'}})
 
     def test_timing_cache_classes_and_missing_logs_are_explicit(self):
         for log, expected in [('Cache restored successfully', 'warm'), ('Cache not found for key x', 'cold'), ('Cache restored successfully\nCache not found', 'mixed'), ('', 'unknown'), (None, 'unknown')]:

@@ -3,7 +3,7 @@
 
 import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent } from "./types";
 import { assetGeneration, vaultOperation, isCurrentSession, type VaultSession } from "../state/vaultSession";
-import { commands } from "./bindings";
+import { commands, type MenuItemSync } from "./bindings";
 import { mockCommands, mockInvoke } from "./mock";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
@@ -52,8 +52,10 @@ export const api = {
   setBookmarks: (paths: string[]) => cmd.setBookmarks(paths),
   copy: (from: string, to: string) => cmd.copyPath(from, to),
   importFile,
-  list: (dir = "", recursive = false) => cmd.listDir(dir, recursive),
+  list: (dir = "", recursive = false, includeHidden = false) => cmd.listDir(dir, recursive, includeHidden),
   read: (path: string) => cmd.readFile(path),
+  /** A hidden file, view-only, while "Show hidden files and folders" is on (see hidden.ts). */
+  readHidden: (path: string) => cmd.readHiddenFile(path),
   create: (path: string, content = "", root?: string) => cmd.createFile(path, content, root ?? null),
   templateConfig: () => cmd.templateConfig(),
   // The core serializes every field; `#[serde(default)]` only makes them optional when it reads.
@@ -207,6 +209,7 @@ export const api = {
   fileHistory: (path: string) => cmd.fileHistory(path),
   agentRules: () => cmd.getAgentRules(),
   printWindow: () => (inTauri ? cmd.printWindow() : Promise.resolve(window.print())),
+  syncMenu: (items: MenuItemSync[]) => cmd.syncMenu(items),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   linkMention: (source: string, line: number, text: string, target: string) =>
     cmd.linkMention(source, line, text, target),
@@ -287,6 +290,8 @@ export async function onIndexProgress(cb: (p: IndexProgress) => void): Promise<(
 export interface VaultChanges {
   session?: VaultSession;
   paths: string[];
+  /** Changed hidden paths, reported only while "Show hidden files and folders" is on. */
+  hidden_paths?: string[];
   root_missing: boolean;
 }
 
@@ -366,5 +371,7 @@ async function listenTo<T>(name: string, cb: (payload: T) => void): Promise<() =
   return listen<T>(name, (e) => cb(e.payload));
 }
 
+/** A native menu item was chosen; the payload is the command id (see src-tauri/src/menu.rs). */
+export const onMenuCommand = (cb: (id: string) => void) => listenTo<string>("menu-command", cb);
 export const onUpdateLog = (cb: (line: string) => void) => listenTo<string>("update-log", cb);
 export const onUpdateDone = (cb: (d: UpdateDone) => void) => listenTo<UpdateDone>("update-done", cb);

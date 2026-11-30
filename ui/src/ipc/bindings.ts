@@ -95,8 +95,13 @@ export const commands = {
 	planner_unavailable?: PlannerUnavailable | null,
 } | null>("current_vault"),
 	lastVault: () => __TAURI_INVOKE<string | null>("last_vault"),
-	listDir: (dir: string, recursive: boolean) => __TAURI_INVOKE<Entry[]>("list_dir", { dir, recursive }),
+	listDir: (dir: string, recursive: boolean, includeHidden: boolean) => __TAURI_INVOKE<Entry[]>("list_dir", { dir, recursive, includeHidden }),
 	readFile: (path: string) => __TAURI_INVOKE<FileContent_Serialize>("read_file", { path }),
+	/**
+	 *  A hidden file (`.claude/settings.json`) for view-only display, while "Show hidden files and
+	 *  folders" is on. The MCP server and CLI have no such command.
+	 */
+	readHiddenFile: (path: string) => __TAURI_INVOKE<FileContent_Serialize>("read_hidden_file", { path }),
 	createFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("create_file", { path, content, root }),
 	templateConfig: () => __TAURI_INVOKE<TemplateConfig>("template_config"),
 	vaultPreferences: () => __TAURI_INVOKE<VaultPreferences>("vault_preferences"),
@@ -180,7 +185,15 @@ export const commands = {
 	cancelUpdate: () => __TAURI_INVOKE<null>("cancel_update"),
 	/**  Quits, then a detached helper waits for this process to exit, swaps in the new build and reopens it. */
 	finishUpdate: () => __TAURI_INVOKE<null>("finish_update"),
+	/**
+	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
+	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
+	 */
+	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
 };
+
+/* Constants */
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","switcher","open-vault","create-vault","save","export-html","export-pdf","close-tab","search","destination-notes","destination-find","destination-plan","destination-ai","calendar","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */
@@ -636,6 +649,15 @@ export type Mention = {
 	text: string,
 };
 
+/**  What the UI says about one command item. */
+export type MenuItemSync = {
+	id: string,
+	/**  Like "Cmd+Shift+KeyN" (key part is a `KeyboardEvent.code`); none removes the shortcut. */
+	accelerator: string | null,
+	/**  Whether the command can run now (e.g. most need a vault). */
+	enabled: boolean,
+};
+
 export type MirrorReport = {
 	/**  Skills written or updated in `.claude/skills/`. */
 	written: string[],
@@ -966,6 +988,7 @@ export type SubscriptionView = {
 	id: string,
 	name: string,
 	color: string,
+	source_color: string | null,
 	visible: boolean,
 	refresh_minutes: number,
 	last_success: string | null,
@@ -1163,6 +1186,12 @@ export type VaultPreferences = {
 	attachment_location?: AttachmentLocation,
 	attachment_folder?: string,
 	show_attachments_in_tree?: boolean,
+	/**
+	 *  Shows hidden (dot-prefixed) files and folders such as `.claude/` in the app's file tree,
+	 *  view-only. `.git/` and Mosaic's own `.mosaic/` stay hidden (`vault::is_internal`). Agents,
+	 *  the CLI and the index never see hidden files, whatever this says.
+	 */
+	show_hidden_files?: boolean,
 	/**
 	 *  Allows scripts by default in sandboxed HTML previews. Individual previews may override this
 	 *  for the current app session. Internet access is configured separately.

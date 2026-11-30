@@ -1,4 +1,5 @@
-import { useEffect, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useState, type CSSProperties, type MouseEvent, useRef } from "react";
+import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
 import type {
   CalendarOverlayOccurrence,
   CalendarWorkSession,
@@ -7,6 +8,7 @@ import type {
   PlannerWorkSession,
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG, isoDay, localDate } from "./calendarModel";
+import { SubscribedMark } from "./SubscribedMark";
 
 type MonthEntry =
   | { kind: "event"; key: string; label: string; color: string; event: EventOccurrence }
@@ -51,15 +53,17 @@ export function MonthView({
 }) {
   const [dragPreview, setDragPreview] = useState<DragPreview>(null),
     [contextTarget, setContextTarget] = useState<ContextTarget | null>(null);
+  const contextMenu = useRef<HTMLDivElement>(null);
+  useDismissLayer({
+    open: !!contextTarget,
+    inside: () => [contextMenu.current],
+    onDismiss: () => setContextTarget(null),
+  });
   useEffect(() => {
     if (!contextTarget) return;
     const close = () => setContextTarget(null);
-    window.addEventListener("click", close);
     window.addEventListener("blur", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("blur", close);
-    };
+    return () => window.removeEventListener("blur", close);
   }, [contextTarget]);
   const weekdays = days.slice(0, 5).map((day) => day.toLocaleDateString(undefined, { weekday: "short" }));
   const openMenu = (event: MouseEvent, target: ContextItem) => {
@@ -221,6 +225,7 @@ export function MonthView({
                   }}
                 >
                   {entry.label}
+                  <SubscribedMark />
                 </button>
               ) : (
                 <span
@@ -260,10 +265,12 @@ export function MonthView({
       })}
       {contextTarget && (
         <div
+          ref={contextMenu}
           className="planner-session-menu"
           role="menu"
           style={{ left: contextTarget.x, top: contextTarget.y }}
           onClick={(event) => event.stopPropagation()}
+          onKeyDown={dismissOnEscape}
         >
           <button
             role="menuitem"

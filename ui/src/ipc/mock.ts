@@ -121,7 +121,33 @@ const plusDays = (value: string, days: number) => {
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 };
+// Like core: a replacement is shown on its own dates, even when they are outside the original
+// occurrence's day, and keeps the original occurrence key that cancelling or replacing it again uses.
 function mockEventOccurrences(event: PlannerEvent, from: string, to: string): EventOccurrence[] {
+  const result = mockSeriesOccurrences(event, from, to).filter((item) => {
+    const exception = plannerEventExceptions.get(`${event.id}:${item.occurrence_key}`);
+    return !exception || (exception.action === "replaced" && !exception.replacement);
+  });
+  for (const [key, exception] of plannerEventExceptions) {
+    if (!key.startsWith(`${event.id}:`) || exception.action !== "replaced" || !exception.replacement) continue;
+    const occurrence_key = key.slice(event.id.length + 1),
+      replacement = plannerEvents.find((item) => item.id === exception.replacement);
+    // Only an occurrence the series still has is replaced.
+    if (!replacement || !mockSeriesOccurrences(event, occurrence_key, occurrence_key).length) continue;
+    result.push(
+      ...mockSeriesOccurrences(replacement, from, to).map((item) => ({
+        ...item,
+        series_id: event.id,
+        occurrence_key,
+        recurring: true,
+      })),
+    );
+  }
+  return result.sort((a, b) => a.start_value.localeCompare(b.start_value));
+}
+
+// The occurrences an event's own dates and rule give in the range, before any exception.
+function mockSeriesOccurrences(event: PlannerEvent, from: string, to: string): EventOccurrence[] {
   const first = isoDay(event.start_value),
     duration = event.all_day
       ? Math.max(
@@ -163,39 +189,26 @@ function mockEventOccurrences(event: PlannerEvent, from: string, to: string): Ev
                   0
               : false;
     }
-    if (occurs && day >= from) {
-      const exception = plannerEventExceptions.get(`${event.id}:${day}`);
-      if (exception?.action === "replaced" && exception.replacement) {
-        const replacement = plannerEvents.find((item) => item.id === exception.replacement);
-        if (replacement)
-          result.push(
-            ...mockEventOccurrences(replacement, from, to).map((item) => ({
-              ...item,
-              series_id: event.id,
-              recurring: true,
-            })),
-          );
-      } else if (!exception)
-        result.push({
-          event_id: event.id,
-          series_id: event.series_id ?? event.id,
-          occurrence_key: day,
-          title: event.title,
-          description: event.description,
-          location: event.location,
-          meeting_url: event.meeting_url,
-          participants: [...event.participants],
-          epic_id: event.epic_id,
-          color: event.color,
-          all_day: event.all_day,
-          start_value: event.all_day ? day : new Date(Date.parse(event.start_value) + index * 86400000).toISOString(),
-          end_value: event.all_day
-            ? plusDays(day, duration)
-            : new Date(Date.parse(event.end_value) + index * 86400000).toISOString(),
-          timezone: event.timezone,
-          recurring: !!rule,
-        });
-    }
+    if (occurs && day >= from)
+      result.push({
+        event_id: event.id,
+        series_id: event.series_id ?? event.id,
+        occurrence_key: day,
+        title: event.title,
+        description: event.description,
+        location: event.location,
+        meeting_url: event.meeting_url,
+        participants: [...event.participants],
+        epic_id: event.epic_id,
+        color: event.color,
+        all_day: event.all_day,
+        start_value: event.all_day ? day : new Date(Date.parse(event.start_value) + index * 86400000).toISOString(),
+        end_value: event.all_day
+          ? plusDays(day, duration)
+          : new Date(Date.parse(event.end_value) + index * 86400000).toISOString(),
+        timezone: event.timezone,
+        recurring: !!rule,
+      });
     if (!rule) break;
     day = plusDays(day, 1);
     index++;

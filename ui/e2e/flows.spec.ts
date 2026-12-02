@@ -687,9 +687,9 @@ test("tables keep rich cells, save while typing, reorder with handles, and offer
   await expect(table.locator("th").first()).toHaveText("Qty");
   await table.getByRole("button", { name: "Insert row 2", exact: true }).click();
   await expect(table.locator("tbody tr")).toHaveCount(3);
-  await page.keyboard.press("Meta+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(table.locator("tbody tr")).toHaveCount(2);
-  await page.keyboard.press("Meta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(table.locator("tbody tr")).toHaveCount(3);
   await table.getByRole("button", { name: "Markdown", exact: true }).click();
   await expect(page.locator(".cm-table-wrap")).toHaveCount(0);

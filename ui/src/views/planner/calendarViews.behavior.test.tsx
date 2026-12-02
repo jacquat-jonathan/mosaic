@@ -442,6 +442,37 @@ describe("week calendar", () => {
     window.dispatchEvent(new Event("blur"));
   });
 
+  it("never shrinks a session past the visible hours, and a press on a resize handle never moves it", () => {
+    const p = props();
+    p.data = {
+      ...range(),
+      events: [],
+      due_markers: [],
+      work_sessions: [
+        work({ session: session({ start_value: "2026-10-28T22:00:00.000Z", end_value: "2026-10-28T23:30:00.000Z" }) }),
+      ],
+    };
+    render(<WeekView {...p} />);
+    const endHandle = screen.getByLabelText(/Resize Write tests end/),
+      block = endHandle.closest<HTMLElement>(".planner-timed-item")!;
+    fireEvent.keyDown(endHandle, { key: "ArrowDown" });
+    expect(p.onSessionResize).not.toHaveBeenCalled();
+    fireEvent.keyDown(endHandle, { key: "ArrowUp" });
+    expect(p.onSessionResize).toHaveBeenCalledWith(expect.anything(), -15, "end");
+
+    // Browsers cancel the pointer when a native drag begins, before dragstart reaches the block.
+    fireEvent.pointerDown(endHandle, { button: 0, clientY: 10 });
+    fireEvent.pointerCancel(endHandle);
+    const fromHandle = transfer();
+    expect(fireEvent.dragStart(block, { dataTransfer: fromHandle })).toBe(false);
+    expect(fromHandle.values.get(SESSION_DRAG)).toBeUndefined();
+
+    fireEvent.pointerDown(block, { button: 0 });
+    const fromBody = transfer();
+    fireEvent.dragStart(block, { dataTransfer: fromBody });
+    expect(fromBody.values.get(SESSION_DRAG)).toBe("session-1");
+  });
+
   it("covers disabled layers and selected-range clearing", () => {
     const p = props();
     const { rerender } = render(

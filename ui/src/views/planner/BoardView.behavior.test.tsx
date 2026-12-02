@@ -169,6 +169,31 @@ describe("planner board", () => {
     fireEvent.click(collapse);
   });
 
+  it("remembers collapsed epics per vault across remounts", async () => {
+    const first = render(<BoardView />);
+    await screen.findByText("Task t1");
+    expect(screen.getByRole("region", { name: "Epic e1 tasks" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Epic e1" }));
+    expect(screen.queryByRole("region", { name: "Epic e1 tasks" })).toBeNull();
+    first.unmount();
+
+    const second = render(<BoardView />);
+    await screen.findByRole("button", { name: "Expand Epic e1" });
+    expect(screen.getByRole("button", { name: "Collapse Epic e2" })).toBeTruthy();
+    second.unmount();
+
+    useVault.setState({ vault: { root: "/other", name: "Other" } });
+    const other = render(<BoardView />);
+    await screen.findByRole("button", { name: "Collapse Epic e1" });
+    other.unmount();
+
+    useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+    render(<BoardView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Expand Epic e1" }));
+    expect(screen.getByRole("button", { name: "Collapse Epic e1" })).toBeTruthy();
+    expect(localStorage.getItem("mosaic:board-collapsed:/vault")).toBeNull();
+  });
+
   it("creates tasks and epics and opens history", async () => {
     const askText = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(" ").mockResolvedValueOnce(" New item ");
     useUi.setState({ askText });
@@ -283,6 +308,25 @@ describe("planner board", () => {
         position: 0,
       }),
     );
+  });
+
+  it("renumbers the column when a card is dropped between cards with no gap left", async () => {
+    const tight = task("t7", "new", { position: 1025 }),
+      moved = task("t6", "new", { position: 4096 });
+    vi.spyOn(api, "plannerTasks").mockResolvedValue([...activeTasks, tight, moved]);
+    const move = vi
+      .spyOn(api, "movePlannerTask")
+      .mockImplementation(async (id, input) => ({ ...(id === "t6" ? moved : tight), ...input, revision: 2 }));
+    render(<BoardView />);
+    await screen.findByRole("article", { name: "Task t7" });
+    fireEvent.drop(screen.getByRole("article", { name: "Task t7" }), {
+      dataTransfer: { types: ["application/x-mosaic-planner-task"], getData: () => "t6" },
+    });
+    await waitFor(() => expect(move).toHaveBeenCalledTimes(2));
+    expect(move.mock.calls.map(([id, input]) => [id, input.position])).toEqual([
+      ["t7", 3072],
+      ["t6", 2048],
+    ]);
   });
 
   it("reorders, archives, restores and deletes epics across lifecycle views", async () => {

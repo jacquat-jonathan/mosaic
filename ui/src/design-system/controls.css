@@ -444,11 +444,16 @@
   opacity: 0.5;
   cursor: default;
 }
+/* The invisible radio covers the whole option, so clicks anywhere on it (and Playwright's
+   check(), which clicks the input's centre) reach the input instead of the swatch. */
 .mosaic-ds .mds-color-option input {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  width: 1px;
-  height: 1px;
+  cursor: inherit;
 }
 .mosaic-ds .mds-color-swatch {
   width: 14px;

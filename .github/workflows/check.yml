@@ -15,7 +15,9 @@ concurrency:
 jobs:
   rust:
     name: Rust
-    runs-on: macos-15
+    # Linux keeps the required check off the scarce macOS runners. macOS-only code still gets
+    # Clippy in Packaged desktop smoke, and release.yml runs the full macOS Rust check.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,6 +31,11 @@ jobs:
           toolchain: ${{ steps.rust-version.outputs.version }}
           components: clippy,rustfmt,llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install Tauri Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - name: Install Rust coverage tool
         run: cargo install cargo-llvm-cov --locked --version 0.9.1
       - name: Check Rust
@@ -51,7 +58,7 @@ jobs:
 
   ui:
     name: UI checks
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,7 +109,9 @@ jobs:
 
   e2e:
     name: E2E ${{ matrix.browser == 'chrome' && 'Chrome' || 'WebKit' }} (${{ matrix.shard }}/2)
-    runs-on: macos-15
+    # Chrome runs the mock vault on Linux. WebKit stays on macOS: Playwright's Linux WebKit
+    # differs from the app's WKWebView and fails specs that pass on macOS.
+    runs-on: ${{ matrix.browser == 'webkit' && 'macos-15' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
@@ -124,6 +133,9 @@ jobs:
           bash scripts/check-toolchain.sh node
           pnpm install --frozen-lockfile
           git diff --exit-code -- Cargo.lock pnpm-lock.yaml
+      - name: Show preinstalled Chrome
+        if: matrix.browser == 'chrome'
+        run: google-chrome --version
       # Video recording needs FFmpeg even when Chrome comes preinstalled on the runner.
       - name: Install Playwright video encoder
         run: pnpm --dir ui exec playwright install ffmpeg
@@ -159,7 +171,7 @@ jobs:
     name: UI coverage
     needs: [ui, e2e]
     if: always() && !cancelled()
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - name: Require all UI checks and E2E shards to pass
         env:
@@ -204,7 +216,8 @@ jobs:
   native-smoke:
     name: Packaged desktop smoke
     runs-on: macos-15
-    timeout-minutes: 30
+    # Also lints the macOS-only Rust code, which the Linux Rust job does not compile.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,6 +234,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-09-11
         with:
           toolchain: ${{ steps.rust-version.outputs.version }}
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: native-smoke
@@ -231,6 +245,11 @@ jobs:
           git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Build production frontend and exercise packaged native host
         run: bash scripts/native-smoke.sh
+      - name: Lint macOS-only Rust code
+        if: ${{ !cancelled() }}
+        run: |
+          bash scripts/prepare-sidecar.sh debug
+          cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Retain native evidence (never a distributable smoke bundle)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -244,7 +263,7 @@ jobs:
     name: CI feedback
     needs: [rust, ui, e2e, ui-coverage]
     if: always() && !cancelled()
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

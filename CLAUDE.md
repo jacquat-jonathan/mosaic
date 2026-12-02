@@ -28,7 +28,8 @@ Repository development instructions live in [AGENTS.md](AGENTS.md); follow them 
 
 ## Claude Code cloud sessions
 
-Cloud sessions run on Linux as `root`; CI and the app target macOS. The environment's setup
+Cloud sessions run on Linux as `root`; the app targets macOS. CI runs most Check jobs on
+Linux and keeps E2E WebKit and the packaged smoke on macOS (see [docs/COVERAGE.md](docs/COVERAGE.md)). The environment's setup
 script has installed the pinned Rust, Node and pnpm, Tauri's Linux libraries and the
 dependencies.
 

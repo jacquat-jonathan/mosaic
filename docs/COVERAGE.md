@@ -47,6 +47,21 @@ per-shard trace, video and screenshot artifacts. The final **CI feedback** summa
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
 relax the required **Rust** or **UI coverage** checks, and no retries were added.
 
+## Runner layout
+
+GitHub-hosted macOS runners are scarce (about five concurrent jobs per account), so **Check**
+runs on `ubuntu-24.04` except for what needs macOS: both **E2E WebKit** shards (Playwright's
+Linux WebKit is further from the app's WKWebView and fails specs that pass on macOS) and
+**Packaged desktop smoke** (a real app bundle). **Rust** runs fmt, Clippy, tests and coverage
+on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
+smoke** lints it with workspace Clippy on macOS, and the release workflow still runs the full
+Rust check on macOS before each release. The Rust 70% floor is measured on the Linux build.
+
+**UI coverage** merges maps from both runner kinds. Maps are keyed by absolute checkout paths
+(`/Users/runner/work/...` on macOS, `/home/runner/work/...` on Linux), so `coverage report`
+first runs `scripts/rebase-coverage-maps.py` to key every map by this checkout's `ui/src`.
+Maps written in the same checkout are left unchanged.
+
 ## Timing baseline and honest comparisons
 
 [The recorded baseline](ci-timing-baseline.md) and its [raw evidence](ci-timing-baseline.json)

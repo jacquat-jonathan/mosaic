@@ -64,7 +64,7 @@ for (const [syntax, scale] of [
     await expect(image).toHaveAttribute("width", "250");
     await expect(handle).toBeFocused();
     await handle.press("Escape");
-    await page.locator(".cm-content").press("Meta+z");
+    await page.locator(".cm-content").press("ControlOrMeta+z");
     await expect.poll(() => readNote(page)).toContain("|240");
     await image.hover();
     const box = (await handle.boundingBox())!;

@@ -39,6 +39,10 @@ for layer in unit e2e; do
   fi
 done
 
+# CI collects WebKit maps on macOS and the other layers on Linux. NYC merges by absolute path,
+# so key every map by this checkout's UI sources first (a no-op for maps written here).
+python3 ../scripts/rebase-coverage-maps.py .nyc_output --ui-root "$PWD"
+
 pnpm exec nyc report \
   --temp-dir .nyc_output \
   --report-dir coverage \

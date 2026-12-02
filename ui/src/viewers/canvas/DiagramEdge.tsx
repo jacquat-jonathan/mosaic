@@ -8,7 +8,7 @@ import {
   getBezierPath,
   Position,
   useNodes,
-  useStore,
+  useViewportStore,
   type EdgeProps,
   type Edge,
 } from "@xyflow/react";
@@ -56,7 +56,7 @@ const CROWDED_ZOOM = 0.6;
 export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, label, selected } = props;
   const [hovered, setHovered] = useState(false);
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
   const nodes = useNodes();
   const route = data?.edge.route;
   let path: string;

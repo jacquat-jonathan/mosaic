@@ -10,12 +10,20 @@
   overflow: hidden;
   box-shadow: var(--mds-shadow-floating);
 }
+/* React Flow 13 ships its styles in `@layer xyflow`, so the app's global `button` rule (no border,
+   4px 8px padding) beats them. Restore the separators and padding React Flow gives these buttons. */
 .mosaic-ds.canvas-navigation-controls .react-flow__controls-button {
   width: 32px;
   height: 32px;
+  padding: 4px;
   background: var(--mds-surface);
   color: var(--mds-text);
+  border: none;
+  border-bottom: 1px solid var(--mds-border);
   border-color: var(--mds-border);
+}
+.mosaic-ds.canvas-navigation-controls .react-flow__controls-button:last-child {
+  border-bottom: none;
 }
 .mosaic-ds.canvas-navigation-controls .react-flow__controls-button:hover {
   background: var(--mds-surface-subtle);

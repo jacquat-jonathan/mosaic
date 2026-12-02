@@ -98,4 +98,16 @@ test("connections, arrowheads and labels draw over cards; groups stay behind", a
   await expect(page.locator('[data-id="g"]')).toHaveClass(/selected/);
   expect(await hitAt(page, { card: "a", dx: 80, dy: 20 })).toBe("a");
   expect(await hitAt(page, { crossing: true })).toBe("edge");
+
+  // Selecting the connection doesn't lift it over its own label (React Flow 13 elevates selected
+  // edges by default).
+  const start = await page.evaluate(() => {
+    const path = document.querySelector<SVGPathElement>(".react-flow__edge-path")!;
+    const m = path.getScreenCTM()!;
+    const q = path.getPointAtLength(path.getTotalLength() * 0.1);
+    return { x: q.x * m.a + m.e, y: q.y * m.d + m.f };
+  });
+  await page.mouse.click(start.x, start.y);
+  await expect(page.locator('.react-flow__edge[data-id="e1"]')).toHaveClass(/selected/);
+  expect(await hitAt(page, { label: true })).toBe("label");
 });

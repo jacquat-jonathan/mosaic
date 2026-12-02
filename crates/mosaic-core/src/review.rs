@@ -149,7 +149,8 @@ impl History {
             .ok_or_else(|| Error::NotFound(format!("proposal {id}")))
     }
 
-    /// Records a proposal, or updates the pending one for the same file. Returns its id.
+    /// Records a proposal, or updates the pending one for the same file (which keeps the agent
+    /// that proposed it first). Returns its id.
     #[allow(clippy::too_many_arguments)]
     fn propose(
         &self,
@@ -168,8 +169,8 @@ impl History {
         if let Some((p, _)) = self.pending_for(path)? {
             self.conn
                 .execute(
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, actor = ?4, updated = ?5, binary = ?6, to_path = ?7, update_links = ?8 WHERE id = ?9",
-                    params![action_str(action), content, hash, actor, now, binary, to_path, update_links, p.id],
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = ?4, binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
+                    params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
                 )
                 .map_err(sql_err)?;
             return Ok(p.id);
@@ -255,6 +256,10 @@ impl Context {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        let pending = self.hist().pending_for(path)?;
+        if let Some((p, _)) = &pending {
+            self.check_proposal_owner(path, p)?;
+        }
         let id = self.hist().propose(
             path,
             action,
@@ -268,6 +273,19 @@ impl Context {
         )?;
         self.record_own_proposal(id);
         Ok(id)
+    }
+
+    /// An agent restricted by `--may-change` builds on, or takes back, only the proposals it made
+    /// in this session (proposals record only the client's name, which agents share): another
+    /// agent's pending proposal for the same file stays as it is.
+    fn check_proposal_owner(&self, norm: &str, p: &Proposal) -> Result<()> {
+        if self.has_change_allowlist() && !self.is_own_proposal(p.id) {
+            return Err(Error::Denied(format!(
+                "Refused: {norm} has a pending proposal ({}) that wasn't made in this session, and a restricted agent can change only its own proposals. Leave it for the person to accept or reject; tell them what you wanted to change.",
+                p.id
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -373,6 +391,7 @@ impl Context {
         // Back to what's on disk: nothing left to review.
         if disk.as_ref().is_some_and(|(_, h)| *h == hash) {
             if let Some((p, _)) = pending {
+                self.check_proposal_owner(norm, &p)?;
                 self.hist().decide(p.id, "withdrawn", None)?;
             }
             return Ok(Written {
@@ -437,19 +456,30 @@ impl Context {
         })
     }
 
+    /// What `propose_rename` refuses, checked without proposing anything.
+    pub(crate) fn check_proposable_rename(&self, from: &str, to: &str) -> Result<()> {
+        if self.vault.stat(from)?.is_dir {
+            // Name the side that is under review: moving a folder into one is refused too.
+            let reviewed = if self.in_review(from) { from } else { to };
+            return Err(not_reviewable(reviewed, "moving a folder"));
+        }
+        if self.vault.stat(to).is_ok() || self.hist().pending_for(to)?.is_some() {
+            return Err(Error::AlreadyExists(to.to_string()));
+        }
+        let pending = self.hist().pending_for(from)?;
+        if let Some((p, _)) = &pending {
+            self.check_proposal_owner(from, p)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn propose_rename(
         &self,
         from: &str,
         to: &str,
         update_links: bool,
     ) -> Result<crate::api::Renamed> {
-        let entry = self.vault.stat(from)?;
-        if entry.is_dir {
-            return Err(not_reviewable(from, "moving a folder"));
-        }
-        if self.vault.stat(to).is_ok() || self.hist().pending_for(to)?.is_some() {
-            return Err(Error::AlreadyExists(to.to_string()));
-        }
+        self.check_proposable_rename(from, to)?;
         let base = self
             .vault
             .hash_of(from)?
@@ -528,7 +558,10 @@ impl Context {
         let disk = self.text_of(norm);
         match (exists, &disk, pending) {
             // Deleting a file only proposed so far: drop the proposal.
-            (false, _, Some((p, _))) => self.hist().decide(p.id, "withdrawn", None).map(|_| None),
+            (false, _, Some((p, _))) => {
+                self.check_proposal_owner(norm, &p)?;
+                self.hist().decide(p.id, "withdrawn", None).map(|_| None)
+            }
             (_, _, pending) => {
                 let base = match &pending {
                     Some((p, _)) => p.base_hash.clone(),
@@ -967,6 +1000,113 @@ mod tests {
         ));
         agent.review().withdraw(mine).unwrap();
         other.review().withdraw(theirs).unwrap();
+    }
+
+    #[test]
+    fn a_move_of_several_files_is_refused_as_a_whole() {
+        let (dir, app, agent) = setup();
+        for (p, c) in [
+            ("A.md", "a\n"),
+            ("B.md", "b\n"),
+            ("Dir/C.md", "c\n"),
+            ("Dir/a.md", "another a\n"),
+            ("Reviewed/Links.md", "See [[B]]\n"),
+        ] {
+            let full = dir.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, c).unwrap();
+        }
+        agent.sync(|_, _| {}).unwrap();
+        let moved = |paths: &[&str], folder: &str| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            agent.files.move_into(&paths, folder).unwrap_err()
+        };
+
+        // B's backlink is in the reviewed folder, which a direct move can't rewrite: A stays too.
+        let e = moved(&["A.md", "B.md"], "Moved");
+        assert!(
+            matches!(&e, Error::Denied(m) if m.contains("moving B.md")),
+            "{e}"
+        );
+        // A folder can't be proposed into the reviewed folder; the error names that folder.
+        let e = moved(&["A.md", "Dir"], "Reviewed");
+        assert!(
+            matches!(&e, Error::Denied(m) if m.starts_with("Reviewed/Dir is in a folder")),
+            "{e}"
+        );
+        // Two files with the same name, but for case.
+        let e = moved(&["A.md", "Dir/a.md"], "Moved");
+        assert!(
+            matches!(&e, Error::AlreadyExists(p) if p == "Moved/a.md"),
+            "{e}"
+        );
+
+        assert_eq!(disk(&dir, "A.md").as_deref(), Some("a\n"));
+        assert_eq!(disk(&dir, "B.md").as_deref(), Some("b\n"));
+        assert!(!dir.path().join("Moved").exists());
+        assert!(app.review().list(false, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_restricted_agent_cant_take_over_or_withdraw_another_agents_proposal() {
+        let (dir, app, agent) = setup();
+        let db = dir.path().join(".history-test.db");
+        let agent = agent.with_change_allowlist(vec!["Elsewhere".into()]);
+        let other = Workspace::with_history_file(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &db,
+        )
+        .with_source(Source::Agent)
+        .with_change_allowlist(vec!["Elsewhere".into()]);
+        other.set_actor("other-agent");
+        let edit = other
+            .files
+            .write("Free.md", "theirs\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        let created = other
+            .files
+            .create("Reviewed/New.md", "new\n")
+            .unwrap()
+            .review
+            .unwrap();
+        let denied = |r: Result<()>| assert!(matches!(r, Err(Error::Denied(_))), "{r:?}");
+
+        // Building on it, putting the file back (which would withdraw it), deleting the file
+        // only proposed so far, or moving the file: all refused.
+        denied(agent.files.write("Free.md", "mine\n", None).map(|_| ()));
+        denied(agent.files.append("Free.md", "more\n").map(|_| ()));
+        denied(agent.files.write("Free.md", "free\n", None).map(|_| ()));
+        denied(agent.files.delete("Free.md").map(|_| ()));
+        denied(agent.files.delete("Reviewed/New.md").map(|_| ()));
+        denied(
+            agent
+                .files
+                .rename("Free.md", "Elsewhere/Free.md", false)
+                .map(|_| ()),
+        );
+
+        let list = app.review().list(false, 10).unwrap();
+        assert_eq!(list.len(), 2, "{list:?}");
+        for p in &list {
+            assert_eq!(p.status, "pending");
+            assert_eq!(p.actor.as_deref(), Some("other-agent"));
+        }
+        assert_eq!(
+            app.review().content(edit).unwrap().as_deref(),
+            Some("theirs\n")
+        );
+        assert_eq!(
+            app.review().content(created).unwrap().as_deref(),
+            Some("new\n")
+        );
+
+        // The agent that made them can still build on and withdraw them.
+        other.files.append("Free.md", "more\n").unwrap();
+        other.files.delete("Reviewed/New.md").unwrap();
+        assert_eq!(app.review().list(false, 10).unwrap().len(), 1);
     }
 
     #[test]

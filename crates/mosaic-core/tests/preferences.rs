@@ -388,4 +388,43 @@ fn agents_change_template_defaults_and_read_but_never_write_folder_rules() {
     let paths: Vec<&str> = view.rules.iter().map(|r| r.path.as_str()).collect();
     assert_eq!(paths, ["Archive"]);
     assert_eq!(view.hidden_rules, 3);
+
+    // A default for a folder the agent sees, naming a template it doesn't: listing templates or
+    // previewing a note there is refused without naming the template, and a rule of the agent's
+    // for that folder is refused as the person's, not as a duplicate.
+    app.set_template_config(TemplateConfig {
+        rules: vec![rule("Plans", Some("Templates/Secret.md"))],
+        ..Default::default()
+    })
+    .unwrap();
+    let a = agent();
+    let read = a.revised_template_config().unwrap();
+    assert!(read.value.rules.is_empty());
+    let e = a.list_templates(Some("Plans/Q1.md")).unwrap_err();
+    assert_eq!(e.code(), "denied", "{e}");
+    assert!(!e.to_string().contains("Secret"), "{e}");
+    let request = mosaic_core::templates::TemplateRequest {
+        path: "Plans/Q1.md".into(),
+        ..Default::default()
+    };
+    let e = a.render_template(&request).unwrap_err();
+    assert_eq!(e.code(), "denied", "{e}");
+    assert!(!e.to_string().contains("Secret"), "{e}");
+    assert!(a.list_templates(Some("Notes/Q1.md")).is_ok());
+    let e = a
+        .change_template_config(
+            TemplateConfig {
+                rules: vec![rule("plans", None)],
+                ..Default::default()
+            },
+            &read.revision,
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), "denied", "{e}");
+    assert!(!e.to_string().contains("Secret"), "{e}");
+    assert!(!e.to_string().contains("one valid template rule"), "{e}");
+    assert_eq!(
+        app.template_config().unwrap().rules,
+        vec![rule("Plans", Some("Templates/Secret.md"))]
+    );
 }

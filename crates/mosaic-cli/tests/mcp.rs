@@ -1346,6 +1346,18 @@ fn render_returns_a_picture_of_a_canvas() {
             .contains("draws canvases"),
         "{payload}"
     );
+
+    // An SVG image is drawn too; an <image> in it that names a file on disk is not loaded.
+    std::fs::write(
+        dir.path().join("Logo.svg"),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#e5484d"/><image href="/etc/hosts" width="8" height="8"/></svg>"##,
+    )
+    .unwrap();
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "render", "arguments": { "path": "Logo.svg" } }),
+    );
+    assert_eq!(res["result"]["content"][0]["type"], "image", "{res}");
 }
 
 #[test]
@@ -1358,12 +1370,26 @@ fn folder_permissions_hide_and_protect_folders_from_agents() {
     std::fs::write(root.join("Archive/Old.md"), "See [[Ideas]]").unwrap();
     let settings = root.join(".test-settings");
     std::fs::create_dir_all(&settings).unwrap();
-    let rules = json!({ "agent_rules": { root.to_str().unwrap(): [
-        { "path": "Private", "access": "hidden" },
-        { "path": "Archive", "access": "read-only" }
-    ] } });
+    let rules = json!({
+        "agent_rules": { root.to_str().unwrap(): [
+            { "path": "Private", "access": "hidden" },
+            { "path": "Archive", "access": "read-only" }
+        ] },
+        "bookmarks": { root.to_str().unwrap(): ["Private/Secret.md", "Archive/Old.md"] }
+    });
     std::fs::write(settings.join("settings.json"), rules.to_string()).unwrap();
     let mut c = Client::start(&root);
+
+    // Bookmarks on hidden paths aren't listed, and adding or removing one says "not found".
+    let (_, marks) = c.call("list_bookmarks", json!({}));
+    assert_eq!(marks, json!([{ "path": "Archive/Old.md", "exists": true }]));
+    for tool in ["add_bookmark", "remove_bookmark"] {
+        for path in ["Private/Secret.md", "Private/Nope.md"] {
+            let (err, payload) = c.call(tool, json!({ "path": path }));
+            assert!(err, "{tool} {path}");
+            assert_eq!(payload["code"], "not_found", "{tool} {path}: {payload}");
+        }
+    }
 
     // Hidden: invisible everywhere, and reading it says "not found".
     let (_, files) = c.call("list_files", json!({}));
@@ -1371,6 +1397,14 @@ fn folder_permissions_hide_and_protect_folders_from_agents() {
     let (_, hits) = c.call("search", json!({ "query": "zebra" }));
     assert_eq!(hits, json!([]));
     let (err, payload) = c.call("read_file", json!({ "path": "Private/Secret.md" }));
+    assert!(err);
+    assert_eq!(payload["code"], "not_found");
+    std::fs::write(
+        root.join("Private/Plan.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#,
+    )
+    .unwrap();
+    let (err, payload) = c.call("render", json!({ "path": "Private/Plan.svg" }));
     assert!(err);
     assert_eq!(payload["code"], "not_found");
 

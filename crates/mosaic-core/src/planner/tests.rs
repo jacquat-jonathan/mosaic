@@ -2018,3 +2018,362 @@ fn activity_pages_newest_first_and_exports_repeat_at_a_fixed_time() {
     assert_eq!(parsed["exported_at"], at);
     assert_eq!(parsed["epics"].as_array().unwrap().len(), 2);
 }
+
+fn zurich_event(start: &str, end: &str, rule: Option<&str>) -> CreateEvent {
+    CreateEvent {
+        title: "Standup".into(),
+        description: String::new(),
+        location: String::new(),
+        meeting_url: None,
+        participants: vec![],
+        epic_id: None,
+        color: None,
+        all_day: false,
+        start_value: start.into(),
+        end_value: end.into(),
+        timezone: "Europe/Zurich".into(),
+        recurrence_rule: rule.map(Into::into),
+    }
+}
+
+#[test]
+fn an_occurrence_moved_to_another_day_shows_there_under_its_original_key() {
+    let mut store = in_memory();
+    let series = store
+        .create_event(zurich_event(
+            "2026-04-06T07:00:00Z",
+            "2026-04-06T07:30:00Z",
+            Some("FREQ=DAILY;UNTIL=20260412"),
+        ))
+        .unwrap();
+    // Move Tuesday's occurrence to Friday afternoon.
+    let mut moved = zurich_event("2026-04-10T12:00:00Z", "2026-04-10T12:30:00Z", None);
+    moved.title = "Moved standup".into();
+    store
+        .replace_event_occurrence(&series.id, series.revision, "2026-04-07", moved)
+        .unwrap();
+
+    let friday = store.calendar_range("2026-04-10", "2026-04-10").unwrap();
+    let shown = friday
+        .events
+        .iter()
+        .find(|item| item.title == "Moved standup")
+        .expect("the moved occurrence shows on its new day");
+    assert_eq!(shown.series_id, series.id);
+    assert_eq!(shown.occurrence_key, "2026-04-07");
+    assert!(shown.recurring);
+    assert_eq!(
+        friday
+            .events
+            .iter()
+            .filter(|item| item.title == "Standup")
+            .count(),
+        1,
+        "Friday's own occurrence stays"
+    );
+    let tuesday = store.calendar_range("2026-04-07", "2026-04-07").unwrap();
+    assert!(tuesday.events.is_empty(), "{:?}", tuesday.events);
+
+    // The key the calendar shows edits and cancels that same occurrence.
+    let series = store.list_events(false, false).unwrap().remove(0);
+    let mut again = zurich_event("2026-04-11T12:00:00Z", "2026-04-11T12:30:00Z", None);
+    again.title = "Moved again".into();
+    store
+        .replace_event_occurrence(&series.id, series.revision, &shown.occurrence_key, again)
+        .unwrap();
+    let week = store.calendar_range("2026-04-06", "2026-04-12").unwrap();
+    assert!(!week.events.iter().any(|item| item.title == "Moved standup"));
+    let again = week
+        .events
+        .iter()
+        .find(|item| item.title == "Moved again")
+        .unwrap();
+    assert_eq!(again.occurrence_key, "2026-04-07");
+    assert_eq!(week.events.len(), 7);
+
+    let series = store.list_events(false, false).unwrap().remove(0);
+    store
+        .cancel_event_occurrence(&series.id, series.revision, &again.occurrence_key)
+        .unwrap();
+    let week = store.calendar_range("2026-04-06", "2026-04-12").unwrap();
+    assert_eq!(week.events.len(), 6);
+    assert!(week.events.iter().all(|item| item.title == "Standup"));
+}
+
+#[test]
+fn a_replacement_disappears_with_the_occurrence_it_replaced() {
+    let mut store = in_memory();
+    let series = store
+        .create_event(zurich_event(
+            "2026-04-06T07:00:00Z",
+            "2026-04-06T07:30:00Z",
+            Some("FREQ=DAILY;UNTIL=20260412"),
+        ))
+        .unwrap();
+    let mut moved = zurich_event("2026-04-10T12:00:00Z", "2026-04-10T12:30:00Z", None);
+    moved.title = "Moved standup".into();
+    store
+        .replace_event_occurrence(&series.id, series.revision, "2026-04-07", moved)
+        .unwrap();
+    // The series no longer has a Tuesday occurrence, so nothing is replaced any more.
+    let series = store.list_events(false, false).unwrap().remove(0);
+    store
+        .update_event(
+            &series.id,
+            UpdateEvent {
+                expected_revision: series.revision,
+                title: series.title.clone(),
+                description: String::new(),
+                location: String::new(),
+                meeting_url: None,
+                participants: vec![],
+                epic_id: None,
+                color: None,
+                all_day: false,
+                start_value: series.start_value.clone(),
+                end_value: series.end_value.clone(),
+                timezone: series.timezone.clone(),
+                recurrence_rule: Some("FREQ=WEEKLY;BYDAY=MO,WE,TH,FR,SA,SU;UNTIL=20260412".into()),
+            },
+        )
+        .unwrap();
+    let friday = store.calendar_range("2026-04-10", "2026-04-10").unwrap();
+    assert!(
+        !friday
+            .events
+            .iter()
+            .any(|item| item.title == "Moved standup")
+    );
+}
+
+#[test]
+fn a_task_cannot_be_restored_while_its_epic_or_parent_is_hidden() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Plan");
+    let task_in_epic = task(&mut store, Some(epic.id.clone()), None, "In epic");
+    let task_in_epic = store
+        .archive_task(&task_in_epic.id, task_in_epic.revision)
+        .unwrap();
+    let archived_epic = store.archive_epic(&epic.id, epic.revision).unwrap();
+    assert_refused_placement(&mut store, "restore the epic first", |store| {
+        store.restore_task(&task_in_epic.id, task_in_epic.revision)
+    });
+    let trashed_epic = store.trash_epic(&epic.id, archived_epic.revision).unwrap();
+    assert_refused_placement(&mut store, "restore the epic first", |store| {
+        store.restore_task(&task_in_epic.id, task_in_epic.revision)
+    });
+    store.restore_epic(&epic.id, trashed_epic.revision).unwrap();
+    let restored = store
+        .restore_task(&task_in_epic.id, task_in_epic.revision)
+        .unwrap();
+    assert!(restored.archived_at.is_none());
+    assert!(
+        store
+            .list_tasks(false, false)
+            .unwrap()
+            .iter()
+            .any(|task| task.id == restored.id)
+    );
+
+    let grandparent = task(&mut store, None, None, "Grandparent");
+    let parent = task(&mut store, None, Some(grandparent.id.clone()), "Parent");
+    let child = task(&mut store, None, Some(parent.id.clone()), "Child");
+    let child = store.archive_task(&child.id, child.revision).unwrap();
+    let child = store.trash_task(&child.id, child.revision).unwrap();
+    let grandparent = store
+        .archive_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+    // The direct parent is active but sits under an archived task.
+    assert_refused_placement(&mut store, "restore that task first", |store| {
+        store.restore_task(&child.id, child.revision)
+    });
+    let unchanged = store
+        .list_tasks(true, true)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.id == child.id)
+        .unwrap();
+    assert_eq!(unchanged.revision, child.revision);
+    assert!(unchanged.trashed_at.is_some());
+    store
+        .restore_task(&grandparent.id, grandparent.revision)
+        .unwrap();
+    let child = store.restore_task(&child.id, child.revision).unwrap();
+    assert!(child.archived_at.is_none() && child.trashed_at.is_none());
+}
+
+#[test]
+fn work_sessions_need_a_known_timezone_and_end_before_midnight_on_their_day() {
+    let mut store = in_memory();
+    let task = task(&mut store, None, None, "Write");
+    for timezone in ["GMT+2", "Mars/Olympus"] {
+        let mut input = session_on(&task.id);
+        input.timezone = timezone.into();
+        assert!(
+            matches!(store.create_work_session(input), Err(Error::Invalid(message)) if message.contains("timezone")),
+            "{timezone}"
+        );
+    }
+    let session = store
+        .create_work_session(CreateWorkSession {
+            task_id: task.id.clone(),
+            all_day: false,
+            start_value: "2026-04-06T22:00:00+02:00".into(),
+            end_value: "2026-04-07T00:00:00+02:00".into(),
+            timezone: "Europe/Zurich".into(),
+        })
+        .unwrap();
+    assert!(matches!(
+        store.update_work_session(
+            &session.id,
+            UpdateWorkSession {
+                expected_revision: session.revision,
+                all_day: false,
+                start_value: session.start_value.clone(),
+                end_value: session.end_value.clone(),
+                timezone: "GMT+2".into(),
+            },
+        ),
+        Err(Error::Invalid(_))
+    ));
+    let monday = store.calendar_range("2026-04-06", "2026-04-06").unwrap();
+    assert_eq!(monday.work_sessions.len(), 1);
+    let tuesday = store.calendar_range("2026-04-07", "2026-04-07").unwrap();
+    assert!(
+        tuesday.work_sessions.is_empty(),
+        "a session ending at local midnight belongs to the day before"
+    );
+}
+
+#[test]
+fn ical_export_writes_a_utc_until_for_timed_series_and_a_date_for_all_day_ones() {
+    let mut store = in_memory();
+    store
+        .create_event(zurich_event(
+            "2026-03-27T08:00:00Z",
+            "2026-03-27T09:00:00Z",
+            Some("FREQ=DAILY;UNTIL=20260331"),
+        ))
+        .unwrap();
+    let mut all_day = zurich_event(
+        "2026-03-27",
+        "2026-03-28",
+        Some("FREQ=DAILY;UNTIL=20260331"),
+    );
+    all_day.all_day = true;
+    all_day.title = "Holiday".into();
+    store.create_event(all_day).unwrap();
+    let exported = rfc_unfold(&store.export_ical().unwrap());
+    let rules = exported
+        .split("\r\n")
+        .filter(|line| line.starts_with("RRULE:"))
+        .collect::<Vec<_>>();
+    // 23:59:59 on 2026-03-31 in Zurich (CEST) is 21:59:59 UTC.
+    assert!(
+        rules.contains(&"RRULE:FREQ=DAILY;UNTIL=20260331T215959Z"),
+        "{rules:?}"
+    );
+    assert!(
+        rules.contains(&"RRULE:FREQ=DAILY;UNTIL=20260331"),
+        "{rules:?}"
+    );
+
+    // The exported series ends on the same day after a round trip.
+    let mut copy = in_memory();
+    import_all(&mut copy, &exported);
+    let last = copy.calendar_range("2026-03-31", "2026-03-31").unwrap();
+    assert_eq!(last.events.len(), 2, "{:?}", last.events);
+    let after = copy.calendar_range("2026-04-01", "2026-04-01").unwrap();
+    assert!(after.events.is_empty(), "{:?}", after.events);
+}
+
+const REIMPORT_MASTER: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+    BEGIN:VEVENT\r\nUID:ov\r\nDTSTART:20260401T090000Z\r\nDTEND:20260401T100000Z\r\n\
+    SUMMARY:Daily\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+const REIMPORT_OVERRIDE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+    BEGIN:VEVENT\r\nUID:ov\r\nRECURRENCE-ID:20260403T090000Z\r\nDTSTART:20260403T110000Z\r\n\
+    DTEND:20260403T120000Z\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+fn exception_of(store: &PlannerStore, series_id: &str) -> Vec<(String, String, Option<String>)> {
+    let mut stmt = store
+        .conn
+        .prepare(
+            "SELECT occurrence_key, action, replacement_event_id FROM event_exceptions
+             WHERE series_id = ?1 ORDER BY occurrence_key",
+        )
+        .unwrap();
+    stmt.query_map([series_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .unwrap()
+    .collect::<std::result::Result<_, _>>()
+    .unwrap()
+}
+
+#[test]
+fn an_imported_override_bumps_its_series_and_never_overwrites_a_users_exception() {
+    let mut store = in_memory();
+    import_all(&mut store, REIMPORT_MASTER);
+    let series = store.list_events(false, false).unwrap().remove(0);
+    import_all(&mut store, REIMPORT_OVERRIDE);
+    let linked = store.list_events(false, false).unwrap().remove(0);
+    assert_eq!(linked.id, series.id);
+    assert_eq!(linked.revision, series.revision + 1);
+    let history = store.activity("event", &series.id).unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|entry| entry.action == "occurrence-replaced"),
+        "{history:?}"
+    );
+    assert_eq!(exception_of(&store, &series.id).len(), 1);
+
+    // The user cancelled the occurrence before the feed's override arrives.
+    let mut store = in_memory();
+    import_all(&mut store, REIMPORT_MASTER);
+    let series = store.list_events(false, false).unwrap().remove(0);
+    let series = store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-04-03")
+        .unwrap();
+    let before = exception_of(&store, &series.id);
+    import_all(&mut store, REIMPORT_OVERRIDE);
+    assert_eq!(exception_of(&store, &series.id), before);
+    let events = store.list_events(false, false).unwrap();
+    let kept = events.iter().find(|event| event.id == series.id).unwrap();
+    assert_eq!(kept.revision, series.revision);
+    // The override isn't lost: it stays a standalone event, as when it can't be linked.
+    let day = store.calendar_range("2026-04-03", "2026-04-03").unwrap();
+    let titles = day
+        .events
+        .iter()
+        .map(|item| item.title.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["Moved"]);
+    assert_ne!(day.events[0].series_id, series.id);
+}
+
+#[test]
+fn planner_writes_take_the_write_lock_when_they_begin() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = PlannerStore::open(dir.path()).unwrap();
+    let other = rusqlite::Connection::open(dir.path().join(".mosaic/planner.sqlite3")).unwrap();
+    other.busy_timeout(Duration::ZERO).unwrap();
+    let tx = write_transaction(&mut store.conn).unwrap();
+    let error = other.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy)
+    );
+    drop(tx);
+    other.execute_batch("BEGIN IMMEDIATE; ROLLBACK").unwrap();
+
+    // Every planner write goes through `write_transaction`, never a deferred transaction.
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/planner");
+    for file in ["tasks.rs", "epics.rs", "calendar.rs", "ical.rs"] {
+        let text = fs::read_to_string(source.join(file)).unwrap();
+        assert!(
+            !text.contains(".transaction()"),
+            "{file} opens a deferred transaction"
+        );
+    }
+}

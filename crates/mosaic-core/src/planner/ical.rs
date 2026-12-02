@@ -974,11 +974,15 @@ impl PlannerStore {
                 "iCalendar selection contains an unknown event".into(),
             ));
         }
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         let at = now();
         let mut imported_event_ids = Vec::new();
         let mut skipped_duplicates = Vec::new();
         let mut series_ids = HashMap::<String, String>::new();
+        // Exceptions this import wrote itself: an override may turn the cancellation its
+        // series' own EXDATE / RECURRENCE-ID list made into its replacement, but never an
+        // exception that was already stored (the user's edit or cancellation, or an earlier import).
+        let mut own_exceptions = HashSet::<(String, String)>::new();
         // Series first, so their overrides can link to them whatever the file order.
         let mut ordered = preview
             .candidates
@@ -1037,18 +1041,38 @@ impl PlannerStore {
                     let link_date = occurrence_date(&key, timezone)
                         .ok()
                         .and_then(|value| NaiveDate::parse_from_str(&value, "%Y-%m-%d").ok());
-                    let linkable = match (series, link_date) {
-                        (Some(series), Some(date)) => {
-                            series.recurrence_rule.is_some()
+                    let occurrence = match (series, link_date) {
+                        (Some(series), Some(date))
+                            if series.recurrence_rule.is_some()
                                 && series.trashed_at.is_none()
-                                && series.archived_at.is_none()
-                                && super::recurrence::expand(&series, date, date)?.iter().any(
-                                    |(occurrence, start, _)| *occurrence == key || *start == key,
-                                )
+                                && series.archived_at.is_none() =>
+                        {
+                            super::recurrence::expand(&series, date, date)?
+                                .into_iter()
+                                .find(|(occurrence, start, _)| *occurrence == key || *start == key)
                         }
-                        _ => false,
+                        _ => None,
                     };
-                    if linkable {
+                    // A stored exception may name the occurrence by its date or its start.
+                    let taken = match &occurrence {
+                        Some((occurrence_key, start, _)) => {
+                            let mut taken = false;
+                            for stored in [occurrence_key, start] {
+                                taken |= !own_exceptions.contains(&(id.clone(), stored.clone()))
+                                    && tx
+                                        .query_row(
+                                            "SELECT EXISTS(SELECT 1 FROM event_exceptions
+                                             WHERE series_id = ?1 AND occurrence_key = ?2)",
+                                            params![id, stored],
+                                            |row| row.get::<_, bool>(0),
+                                        )
+                                        .map_err(sql_error)?;
+                            }
+                            taken
+                        }
+                        None => false,
+                    };
+                    if occurrence.is_some() && !taken {
                         input.recurrence_rule = None;
                     } else {
                         series_id = None;
@@ -1064,16 +1088,43 @@ impl PlannerStore {
                     params![series_id, link_key, event.id],
                 )
                 .map_err(sql_error)?;
+                // The occurrence is now replaced: a second override of it can't take it over.
+                own_exceptions.remove(&(series_id.clone(), link_key.clone().unwrap_or_default()));
+                // Like an occurrence edited in the planner: the series changed, so clients
+                // holding its old revision must reload it, and its history says why.
+                let before = super::calendar::event_in(&tx, series_id)?;
+                tx.execute(
+                    "UPDATE events SET revision = revision + 1, updated_at = ?2 WHERE id = ?1",
+                    params![series_id, at],
+                )
+                .map_err(sql_error)?;
+                let after = super::calendar::event_in(&tx, series_id)?;
+                record_activity(
+                    &tx,
+                    ("event", series_id),
+                    &at,
+                    "occurrence-replaced",
+                    &format!(
+                        "Imported occurrence {}",
+                        link_key.as_deref().unwrap_or_default()
+                    ),
+                    Some(serde_json::to_value(&before).unwrap()),
+                    Some(serde_json::to_value(&after).unwrap()),
+                )?;
             } else if candidate.recurrence_key.is_none() {
                 series_ids.insert(candidate.source_uid.clone(), event.id.clone());
                 for key in &candidate.excluded_occurrences {
-                    tx.execute(
-                        "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
-                         VALUES (?1, ?2, 'cancelled', NULL)
-                         ON CONFLICT(series_id, occurrence_key) DO NOTHING",
-                        params![event.id, key],
-                    )
-                    .map_err(sql_error)?;
+                    let inserted = tx
+                        .execute(
+                            "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
+                             VALUES (?1, ?2, 'cancelled', NULL)
+                             ON CONFLICT(series_id, occurrence_key) DO NOTHING",
+                            params![event.id, key],
+                        )
+                        .map_err(sql_error)?;
+                    if inserted > 0 {
+                        own_exceptions.insert((event.id.clone(), key.clone()));
+                    }
                 }
             }
             tx.execute(
@@ -1277,11 +1328,65 @@ fn write_event(
     if recurrence_id.is_none()
         && let Some(rule) = &event.recurrence_rule
     {
-        output.push(format!("RRULE:{rule}"));
+        output.push(format!("RRULE:{}", exported_rule(event, rule)?));
     }
     output.extend(extra_properties.iter().cloned());
     output.push("END:VEVENT".into());
     Ok(())
+}
+
+/// RFC 5545 3.3.10: UNTIL has DTSTART's value type, and is a UTC date-time when DTSTART is a
+/// zoned date-time. The planner stores a local date (inclusive) or a floating local date-time;
+/// both are read in the event's timezone, as `recurrence::validated_rfc_rule` reads them.
+fn exported_rule(event: &PlannerEvent, rule: &str) -> Result<String> {
+    let tz: Tz = event
+        .timezone
+        .parse()
+        .map_err(|_| Error::Invalid(format!("unknown timezone {:?}", event.timezone)))?;
+    rule.split(';')
+        .map(|part| {
+            let Some(value) = part.strip_prefix("UNTIL=") else {
+                return Ok(part.to_string());
+            };
+            let invalid = || Error::Invalid("invalid recurrence UNTIL".into());
+            let utc = value.ends_with('Z');
+            if event.all_day {
+                if !value.contains('T') {
+                    return Ok(part.to_string());
+                }
+                let local =
+                    NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S")
+                        .map_err(|_| invalid())?;
+                let date = if utc {
+                    local.and_utc().with_timezone(&tz).date_naive()
+                } else {
+                    local.date()
+                };
+                return Ok(format!("UNTIL={}", date.format("%Y%m%d")));
+            }
+            if utc {
+                return Ok(part.to_string());
+            }
+            let local = if value.len() == 8 {
+                NaiveDate::parse_from_str(value, "%Y%m%d")
+                    .ok()
+                    .and_then(|date| date.and_hms_opt(23, 59, 59))
+            } else {
+                NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S").ok()
+            }
+            .ok_or_else(invalid)?;
+            // A local time skipped by a DST change has no instant: keep what is stored rather
+            // than failing the whole export.
+            let Some(until) = tz.from_local_datetime(&local).latest() else {
+                return Ok(part.to_string());
+            };
+            Ok(format!(
+                "UNTIL={}",
+                until.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ")
+            ))
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(|parts| parts.join(";"))
 }
 
 fn occurrence_property(event: &PlannerEvent, occurrence_key: &str, name: &str) -> Result<String> {

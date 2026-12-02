@@ -198,6 +198,38 @@ fn ensure_planning_destination(
     Ok(())
 }
 
+/// Restoring a task whose epic or parent task is still archived or trashed would leave it hidden
+/// from planning, and no longer archived so it couldn't be moved to Trash either: refuse it, as
+/// `ensure_planning_destination` refuses putting a task there.
+fn ensure_restorable(tx: &Transaction<'_>, task: &PlannerTask) -> Result<()> {
+    if let Some(epic_id) = task.epic_id.as_deref() {
+        let hidden: Option<bool> = tx
+            .query_row(
+                "SELECT archived_at IS NOT NULL OR trashed_at IS NOT NULL FROM epics WHERE id = ?1",
+                [epic_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        if hidden.unwrap_or(false) {
+            return Err(Error::Invalid(
+                "cannot restore a task whose epic is archived or trashed; restore the epic first"
+                    .into(),
+            ));
+        }
+    }
+    if let Some(parent_id) = task.parent_id.as_deref()
+        && hidden_from_planning(tx, parent_id)?
+    {
+        return Err(Error::Invalid(
+            "cannot restore a task whose parent task is archived or trashed, or sits under one; \
+             restore that task first"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 impl PlannerStore {
     pub fn list_tasks(
         &self,
@@ -228,7 +260,7 @@ impl PlannerStore {
         let estimate_minutes = validate_estimate(input.estimate_minutes)?;
         let id = uuid::Uuid::new_v4().to_string();
         let at = now();
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         ensure_epic(&tx, input.epic_id.as_deref())?;
         if let Some(parent_id) = input.parent_id.as_deref() {
             let parent = task_in(&tx, parent_id)?;
@@ -281,7 +313,7 @@ impl PlannerStore {
     }
 
     pub fn update_task(&mut self, id: &str, input: UpdateTask) -> Result<PlannerTask> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
         let before = task_in(&tx, id)?;
         let title = match input.title {
@@ -330,7 +362,7 @@ impl PlannerStore {
     }
 
     pub fn move_task(&mut self, id: &str, input: MoveTask) -> Result<PlannerTask> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
         let current = task_in(&tx, id)?;
         if current.status != input.status
@@ -445,7 +477,7 @@ impl PlannerStore {
         allow_incomplete_subtasks: bool,
         future_sessions: FutureSessionPolicy,
     ) -> Result<PlannerTask> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         if !allow_incomplete_subtasks {
             let incomplete: i64 = tx
@@ -528,7 +560,7 @@ impl PlannerStore {
     }
 
     pub fn reopen_task(&mut self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         let before = task_in(&tx, id)?;
         let at = now();
@@ -571,13 +603,16 @@ impl PlannerStore {
         expected_revision: i64,
         action: &str,
     ) -> Result<PlannerTask> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         let before = task_in(&tx, id)?;
         if action == "trashed" && before.archived_at.is_none() {
             return Err(Error::Invalid(
                 "archive a task before moving it to Trash".into(),
             ));
+        }
+        if action == "restored" {
+            ensure_restorable(&tx, &before)?;
         }
         let at = now();
         let changed = match action {

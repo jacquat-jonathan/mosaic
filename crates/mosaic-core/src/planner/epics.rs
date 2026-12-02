@@ -66,7 +66,7 @@ impl PlannerStore {
         let color = valid_color(&input.color)?;
         let id = uuid::Uuid::new_v4().to_string();
         let at = now();
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         let position: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(position), 0) + 1024 FROM epics",
@@ -96,7 +96,7 @@ impl PlannerStore {
     }
 
     pub fn update_epic(&mut self, id: &str, input: UpdateEpic) -> Result<Epic> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "epics", id, input.expected_revision)?;
         let before = epic_in(&tx, id)?;
         let title = match input.title {
@@ -156,7 +156,7 @@ impl PlannerStore {
         expected_revision: i64,
         action: &str,
     ) -> Result<Epic> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "epics", id, expected_revision)?;
         let before = epic_in(&tx, id)?;
         if action == "trashed" && before.archived_at.is_none() {

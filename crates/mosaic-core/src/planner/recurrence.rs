@@ -364,7 +364,7 @@ fn local_datetime(tz: Tz, value: NaiveDateTime) -> Result<DateTime<Tz>> {
 /// Last local date a timed occurrence touches. The end instant is exclusive, so a
 /// non-empty event ending at exactly 00:00 belongs only to the previous day; a
 /// zero-length event still belongs to its own day.
-fn last_local_date(start: DateTime<Utc>, end: DateTime<Utc>, tz: Tz) -> NaiveDate {
+pub(super) fn last_local_date(start: DateTime<Utc>, end: DateTime<Utc>, tz: Tz) -> NaiveDate {
     let last = if end > start {
         end - chrono::Duration::nanoseconds(1)
     } else {
@@ -465,7 +465,10 @@ pub(super) fn expand(
         .map(parse_rule)
         .transpose()?;
     let mut result = Vec::new();
-    let mut date = base_date.max(from.pred_opt().unwrap_or(from));
+    // An occurrence that started up to its duration (plus its start time and a DST hour)
+    // before `from` can still reach it.
+    let lookback = u64::try_from(duration.num_days().max(0)).unwrap_or(0) + 2;
+    let mut date = base_date.max(from.checked_sub_days(Days::new(lookback)).unwrap_or(from));
     while date <= to {
         if rule
             .as_ref()
@@ -511,14 +514,20 @@ fn expand_rfc(
             .map_err(|_| Error::Invalid("invalid recurring start".into()))?
             .with_timezone(&tz)
     };
-    let duration = if event.all_day {
-        NaiveDate::parse_from_str(&event.end_value, "%Y-%m-%d")
-            .map_err(|_| Error::Invalid("invalid recurring end".into()))?
-            .signed_duration_since(start.date_naive())
+    // All-day lengths are whole calendar days: adding them as 24-hour spans to local midnight
+    // lands an hour short or over across a DST change.
+    let all_day_days = if event.all_day {
+        let end = NaiveDate::parse_from_str(&event.end_value, "%Y-%m-%d")
+            .map_err(|_| Error::Invalid("invalid recurring end".into()))?;
+        Some(u64::try_from((end - start.date_naive()).num_days().max(0)).unwrap_or(0))
     } else {
-        DateTime::parse_from_rfc3339(&event.end_value)
+        None
+    };
+    let duration = match all_day_days {
+        Some(days) => chrono::Duration::days(i64::try_from(days).unwrap_or(0)),
+        None => DateTime::parse_from_rfc3339(&event.end_value)
             .map_err(|_| Error::Invalid("invalid recurring end".into()))?
-            .signed_duration_since(start)
+            .signed_duration_since(start),
     };
     let precise_keys = rule.split(';').any(|part| {
         matches!(
@@ -527,8 +536,12 @@ fn expand_rfc(
         ) || matches!(part, "FREQ=HOURLY" | "FREQ=MINUTELY" | "FREQ=SECONDLY")
     });
     let rule = validated_rfc_rule(rule, start)?;
+    // Same lookback as the local expansion: an occurrence starting up to its duration (plus
+    // its start time and a DST hour) before `from` can still reach it.
     let after_date = from
-        .checked_sub_signed(duration.max(chrono::Duration::days(1)))
+        .checked_sub_days(Days::new(
+            u64::try_from(duration.num_days().max(0)).unwrap_or(0) + 2,
+        ))
         .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?;
     let after = tz
         .from_local_datetime(&after_date.and_hms_opt(0, 0, 0).unwrap())
@@ -556,31 +569,27 @@ fn expand_rfc(
         .dates
         .into_iter()
         .filter_map(|date| {
-            let end = date.checked_add_signed(duration)?;
-            if event.all_day {
-                (end.date_naive() > from && date.date_naive() <= to).then(|| {
-                    (
-                        date.date_naive().to_string(),
-                        date.date_naive().to_string(),
-                        end.date_naive().to_string(),
-                    )
-                })
-            } else {
-                (end.date_naive() >= from && date.date_naive() <= to).then(|| {
-                    (
-                        if precise_keys {
-                            date.with_timezone(&Utc)
-                                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                        } else {
-                            date.date_naive().to_string()
-                        },
-                        date.with_timezone(&Utc)
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        end.with_timezone(&Utc)
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    )
-                })
+            if let Some(days) = all_day_days {
+                let start = date.date_naive();
+                let end = start.checked_add_days(Days::new(days))?;
+                return (end > from && start <= to)
+                    .then(|| (start.to_string(), start.to_string(), end.to_string()));
             }
+            let end = date.checked_add_signed(duration)?;
+            (end.date_naive() >= from && date.date_naive() <= to).then(|| {
+                (
+                    if precise_keys {
+                        date.with_timezone(&Utc)
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    } else {
+                        date.date_naive().to_string()
+                    },
+                    date.with_timezone(&Utc)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    end.with_timezone(&Utc)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                )
+            })
         })
         .collect())
 }
@@ -920,6 +929,56 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["2026-04-05"]
         );
+    }
+
+    #[test]
+    fn rfc_all_day_occurrences_keep_whole_days_across_a_dst_change() {
+        // Ordinal BYDAY takes the RFC path; Zurich falls back on 2026-10-25, the last Sunday.
+        let mut event = event();
+        event.all_day = true;
+        event.start_value = "2026-09-27".into();
+        event.end_value = "2026-09-28".into();
+        event.recurrence_rule = Some("FREQ=MONTHLY;BYDAY=-1SU".into());
+        let d = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        assert_eq!(
+            expand(&event, d(10, 25), d(10, 25)).unwrap(),
+            vec![(
+                "2026-10-25".to_string(),
+                "2026-10-25".to_string(),
+                "2026-10-26".to_string()
+            )]
+        );
+        assert!(expand(&event, d(10, 26), d(10, 26)).unwrap().is_empty());
+        // Spring forward (2027-03-28) must not stretch a two-day occurrence into a third.
+        event.end_value = "2026-09-29".into();
+        let spring = expand(
+            &event,
+            NaiveDate::from_ymd_opt(2027, 3, 28).unwrap(),
+            NaiveDate::from_ymd_opt(2027, 3, 31).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(spring.len(), 1);
+        assert_eq!(spring[0].2, "2027-03-30");
+    }
+
+    #[test]
+    fn recurring_events_longer_than_a_day_reach_ranges_days_after_their_start() {
+        // Monday 22:00 to Thursday 02:00 (52 hours), on the local and the RFC path.
+        let d = |day| NaiveDate::from_ymd_opt(2026, 4, day).unwrap();
+        for rule in ["FREQ=WEEKLY", "FREQ=MONTHLY;BYDAY=1MO"] {
+            let mut event = utc_timed(
+                "2026-04-06T22:00:00.000Z",
+                "2026-04-09T02:00:00.000Z",
+                Some(rule),
+            );
+            event.timezone = "UTC".into();
+            for day in [7, 8, 9] {
+                let found = expand(&event, d(day), d(day)).unwrap();
+                assert_eq!(found.len(), 1, "{rule} on 2026-04-{day:02}");
+                assert_eq!(found[0].1, "2026-04-06T22:00:00.000Z");
+            }
+            assert!(expand(&event, d(10), d(10)).unwrap().is_empty(), "{rule}");
+        }
     }
 
     #[test]

@@ -55,6 +55,11 @@ fn normalize_range(
             "work-session timezone cannot be empty".into(),
         ));
     }
+    // The calendar places a range on its days through this zone; an unknown one would make
+    // it vanish from every week instead of failing here.
+    timezone
+        .parse::<Tz>()
+        .map_err(|_| Error::Invalid(format!("unknown IANA timezone {timezone:?}")))?;
     if all_day {
         let start_date = NaiveDate::parse_from_str(start.trim(), "%Y-%m-%d")
             .map_err(|_| Error::Invalid(format!("{start:?} isn't an ISO all-day start date")))?;
@@ -139,12 +144,7 @@ fn validate_event_range(
     end: &str,
     timezone: &str,
 ) -> Result<(String, String, String)> {
-    let normalized = normalize_range(all_day, start, end, timezone, true)?;
-    normalized
-        .2
-        .parse::<Tz>()
-        .map_err(|_| Error::Invalid(format!("unknown IANA timezone {:?}", normalized.2)))?;
-    Ok(normalized)
+    normalize_range(all_day, start, end, timezone, true)
 }
 
 fn normalize_optional(value: Option<String>) -> Option<String> {
@@ -252,7 +252,7 @@ impl PlannerStore {
         )?;
         let id = uuid::Uuid::new_v4().to_string();
         let at = now();
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         let task = task_in(&tx, &input.task_id)?;
         if task.archived_at.is_some()
             || task.trashed_at.is_some()
@@ -310,7 +310,7 @@ impl PlannerStore {
             &input.timezone,
             false,
         )?;
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "work_sessions", id, input.expected_revision)?;
         let before = session_in(&tx, id)?;
         if before.state == "cancelled" {
@@ -355,7 +355,7 @@ impl PlannerStore {
     }
 
     pub fn cancel_work_session(&mut self, id: &str, expected_revision: i64) -> Result<WorkSession> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "work_sessions", id, expected_revision)?;
         let before = session_in(&tx, id)?;
         let at = now();
@@ -410,7 +410,7 @@ impl PlannerStore {
 
     pub fn create_event(&mut self, input: CreateEvent) -> Result<PlannerEvent> {
         let at = now();
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         let event = insert_event(&tx, input, None, &at)?;
         record_activity(
             &tx,
@@ -443,7 +443,7 @@ impl PlannerStore {
             .collect::<Vec<_>>();
         let participants_json = serde_json::to_string(&participants)
             .map_err(|error| Error::Invalid(error.to_string()))?;
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", id, input.expected_revision)?;
         let before = event_in(&tx, id)?;
         if before.series_id.is_some() {
@@ -508,7 +508,7 @@ impl PlannerStore {
         expected_revision: i64,
         action: &str,
     ) -> Result<PlannerEvent> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", id, expected_revision)?;
         let before = event_in(&tx, id)?;
         let at = now();
@@ -577,7 +577,7 @@ impl PlannerStore {
         expected_revision: i64,
         occurrence_key: &str,
     ) -> Result<PlannerEvent> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", series_id, expected_revision)?;
         let before = event_in(&tx, series_id)?;
         if before.recurrence_rule.is_none() || !contains_occurrence(&before, occurrence_key)? {
@@ -620,7 +620,7 @@ impl PlannerStore {
         occurrence_key: &str,
         input: CreateEvent,
     ) -> Result<PlannerEvent> {
-        let tx = self.conn.transaction().map_err(sql_error)?;
+        let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", series_id, expected_revision)?;
         let series = event_in(&tx, series_id)?;
         if series.recurrence_rule.is_none() || !contains_occurrence(&series, occurrence_key)? {
@@ -670,69 +670,17 @@ impl PlannerStore {
         let events = self.list_events(false, false)?;
         let mut event_occurrences = Vec::new();
         for event in events {
-            let mut exceptions = HashMap::new();
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT occurrence_key, action, replacement_event_id FROM event_exceptions
-                     WHERE series_id = ?1",
-                )
-                .map_err(sql_error)?;
-            for row in stmt
-                .query_map([&event.id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })
-                .map_err(sql_error)?
-            {
-                let (key, action, replacement) = row.map_err(sql_error)?;
-                exceptions.insert(key, (action, replacement));
-            }
+            let exceptions = series_exceptions(&self.conn, &event.id)?;
             // One event that cannot be expanded must not fail the whole range.
             let Ok(expanded_keys) = super::recurrence::expand(&event, from_date, to_date) else {
                 continue;
             };
             for (key, start, end) in expanded_keys {
                 if let Some((action, replacement_id)) =
-                    exceptions.get(&start).or_else(|| exceptions.get(&key))
+                    applied_exception(&exceptions, &start, &key).map(|key| &exceptions[key])
+                    && (action == "cancelled" || replacement_id.is_some())
                 {
-                    if action == "cancelled" {
-                        continue;
-                    }
-                    if let Some(replacement_id) = replacement_id {
-                        let replacement = self
-                            .conn
-                            .query_row(
-                                &format!("SELECT {EVENT_COLUMNS} FROM events WHERE id = ?1"),
-                                [replacement_id],
-                                row_to_event,
-                            )
-                            .map_err(sql_error)?;
-                        let replacement_occurrences =
-                            super::recurrence::expand(&replacement, from_date, to_date)
-                                .unwrap_or_default();
-                        for (replacement_key, replacement_start, replacement_end) in
-                            replacement_occurrences
-                        {
-                            let mut expanded = occurrence(
-                                &replacement,
-                                &event.id,
-                                replacement_key,
-                                replacement_start,
-                                replacement_end,
-                                true,
-                            );
-                            if expanded.color.is_none() {
-                                expanded.color =
-                                    epic_color(&self.conn, expanded.epic_id.as_deref())?;
-                            }
-                            event_occurrences.push(expanded);
-                        }
-                        continue;
-                    }
+                    continue;
                 }
                 let mut expanded = occurrence(
                     &event,
@@ -746,6 +694,53 @@ impl PlannerStore {
                     expanded.color = epic_color(&self.conn, expanded.epic_id.as_deref())?;
                 }
                 event_occurrences.push(expanded);
+            }
+            // A replacement can move its occurrence to another day, so it is found through its
+            // own dates rather than the original one, and keeps the original occurrence key that
+            // later edits and cancellations of that occurrence go through.
+            for (exception_key, (action, replacement_id)) in &exceptions {
+                let (true, Some(replacement_id)) = (action == "replaced", replacement_id) else {
+                    continue;
+                };
+                let Some(replacement) = self
+                    .conn
+                    .query_row(
+                        &format!("SELECT {EVENT_COLUMNS} FROM events WHERE id = ?1"),
+                        [replacement_id],
+                        row_to_event,
+                    )
+                    .optional()
+                    .map_err(sql_error)?
+                else {
+                    continue;
+                };
+                let replacement_occurrences =
+                    super::recurrence::expand(&replacement, from_date, to_date).unwrap_or_default();
+                if replacement_occurrences.is_empty() {
+                    continue;
+                }
+                // Only an occurrence the series still has is replaced, and only by the exception
+                // that applies to it (an occurrence can be keyed by its date or its instant).
+                let Ok(Some((key, start, _))) = find_occurrence(&event, exception_key) else {
+                    continue;
+                };
+                if applied_exception(&exceptions, &start, &key) != Some(exception_key.as_str()) {
+                    continue;
+                }
+                for (_, replacement_start, replacement_end) in replacement_occurrences {
+                    let mut expanded = occurrence(
+                        &replacement,
+                        &event.id,
+                        exception_key.clone(),
+                        replacement_start,
+                        replacement_end,
+                        true,
+                    );
+                    if expanded.color.is_none() {
+                        expanded.color = epic_color(&self.conn, expanded.epic_id.as_deref())?;
+                    }
+                    event_occurrences.push(expanded);
+                }
             }
         }
         event_occurrences.sort_by(|a, b| {
@@ -855,7 +850,42 @@ fn occurrence(
     }
 }
 
+type Exceptions = BTreeMap<String, (String, Option<String>)>;
+
+/// Occurrence key -> (action, replacement event id) for every exception of a series.
+fn series_exceptions(conn: &rusqlite::Connection, series_id: &str) -> Result<Exceptions> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT occurrence_key, action, replacement_event_id FROM event_exceptions
+             WHERE series_id = ?1",
+        )
+        .map_err(sql_error)?;
+    stmt.query_map([series_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            (row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?),
+        ))
+    })
+    .map_err(sql_error)?
+    .collect::<std::result::Result<_, _>>()
+    .map_err(sql_error)
+}
+
+/// The key of the exception that applies to the occurrence with this key and start: one keyed
+/// by its exact start wins over one keyed by its date.
+fn applied_exception<'a>(exceptions: &'a Exceptions, start: &str, key: &str) -> Option<&'a str> {
+    exceptions
+        .get_key_value(start)
+        .or_else(|| exceptions.get_key_value(key))
+        .map(|(key, _)| key.as_str())
+}
+
 fn contains_occurrence(event: &PlannerEvent, key: &str) -> Result<bool> {
+    Ok(find_occurrence(event, key)?.is_some())
+}
+
+/// The occurrence of `event` that `key` names, by its occurrence key or its start.
+fn find_occurrence(event: &PlannerEvent, key: &str) -> Result<Option<(String, String, String)>> {
     let date = if let Ok(date) = NaiveDate::parse_from_str(key, "%Y-%m-%d") {
         date
     } else {
@@ -869,8 +899,8 @@ fn contains_occurrence(event: &PlannerEvent, key: &str) -> Result<bool> {
         instant.with_timezone(&tz).date_naive()
     };
     Ok(super::recurrence::expand(event, date, date)?
-        .iter()
-        .any(|(candidate, start, _)| candidate == key || start == key))
+        .into_iter()
+        .find(|(candidate, start, _)| candidate == key || start == key))
 }
 
 fn epic_color(conn: &rusqlite::Connection, epic_id: Option<&str>) -> Result<Option<String>> {
@@ -903,8 +933,13 @@ fn session_overlaps(session: &WorkSession, from: NaiveDate, to: NaiveDate) -> bo
     let Ok(end) = DateTime::parse_from_rfc3339(&session.end_value) else {
         return false;
     };
+    // The end is exclusive: a session ending at local midnight doesn't reach the next day.
     start.with_timezone(&timezone).date_naive() <= to
-        && end.with_timezone(&timezone).date_naive() >= from
+        && super::recurrence::last_local_date(
+            start.with_timezone(&Utc),
+            end.with_timezone(&Utc),
+            timezone,
+        ) >= from
 }
 
 fn session_workload(session: &WorkSession, estimate: Option<i64>) -> Result<(String, i64)> {

@@ -21,12 +21,10 @@ import {
   ConnectionMode,
   ViewportPortal,
   useReactFlow,
-  applyNodeChanges,
-  applyEdgeChanges,
+  NodeChangeset,
+  EdgeChangeset,
   type Node,
   type Edge,
-  type NodeChange,
-  type EdgeChange,
   type Connection,
   type NodeProps,
 } from "@xyflow/react";
@@ -90,6 +88,10 @@ import { errorMessage } from "../../ipc/types";
 
 const TREE_DRAG = "application/x-mosaic-path";
 const DEFAULT_EDGE_COLOR = "#8a8f9c";
+// Room kept around the cards when fitting the view, per side. React Flow 13 reads a bare number as
+// pixels (12 read it as a zoom ratio p, i.e. 50·p/(1+p) % per side), so these are 12's 0.2 and 0.1.
+const FIT_PADDING = "8.333%";
+const PRESENT_PADDING = "4.545%";
 const SIDES: Side[] = ["top", "right", "bottom", "left"];
 const POS: Record<Side, Position> = {
   top: Position.Top,
@@ -346,7 +348,8 @@ function CanvasFlow({
     // Room for the group's label above its box. Fit after the full-window layout has settled, and
     // again whenever the window changes size (entering full screen, resizing).
     // An animated fitBounds gets interrupted by React Flow's re-renders; the move is animated in CSS instead.
-    const fit = () => void flow.fitBounds({ ...step, y: step.y - 34, height: step.height + 34 }, { padding: 0.1 });
+    const fit = () =>
+      void flow.fitBounds({ ...step, y: step.y - 34, height: step.height + 34 }, { padding: PRESENT_PADDING });
     const t = setTimeout(fit, 60);
     window.addEventListener("resize", fit);
     return () => {
@@ -447,10 +450,12 @@ function CanvasFlow({
   // Alignment guides while one card is dragged (not a group carrying its cards, not a multi-selection).
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
 
-  const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
-    const moves = changes.filter((c) => c.type === "position");
+  const onNodesChange = useCallback((changes: NodeChangeset<FlowNode>) => {
+    // getByType returns the changeset's own change objects, so snapping `drag.position` below
+    // changes what applyTo() applies.
+    const moves = changes.getByType("position");
     // The drag's last change (dragging: false) carries a position too: snap it as well, or it undoes the snap.
-    const drag = moves.length === 1 && moves[0].type === "position" && moves[0].position ? moves[0] : null;
+    const drag = moves.length === 1 && moves[0].position ? moves[0] : null;
     if (drag?.position && !groupDrag.current) {
       const size = (n: FlowNode) => ({
         width: n.measured?.width ?? n.data.node.width,
@@ -467,7 +472,7 @@ function CanvasFlow({
       }
     } else if (moves.length) setGuides({});
     setNodes((ns) => {
-      let next = applyNodeChanges(changes, ns);
+      let next = changes.applyTo(ns);
       const g = groupDrag.current;
       if (g) {
         const group = next.find((n) => n.id === g.id);
@@ -482,24 +487,23 @@ function CanvasFlow({
       }
       return next;
     });
-    const done = changes.some(
-      (c) =>
-        c.type === "remove" ||
-        (c.type === "position" && c.dragging === false) ||
-        (c.type === "dimensions" && c.resizing === false),
-    );
+    const removes = changes.getByType("remove");
+    const done =
+      removes.length > 0 ||
+      moves.some((c) => c.dragging === false) ||
+      changes.getByType("dimensions").some((c) => c.resizing === false);
     if (done) {
-      if (changes.some((c) => c.type === "remove")) {
-        const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
+      if (removes.length) {
+        const removed = new Set(removes.map((c) => c.id));
         setEdges((es) => es.filter((e) => !removed.has(e.source) && !removed.has(e.target)));
       }
       queueMicrotask(() => commitRef.current());
     }
   }, []);
 
-  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
-    setEdges((es) => applyEdgeChanges(changes, es));
-    if (changes.some((c) => c.type === "remove")) queueMicrotask(() => commitRef.current());
+  const onEdgesChange = useCallback((changes: EdgeChangeset<Edge>) => {
+    setEdges((es) => changes.applyTo(es));
+    if (changes.getByType("remove").length) queueMicrotask(() => commitRef.current());
   }, []);
 
   const onConnect = useCallback((c: Connection) => {
@@ -633,7 +637,11 @@ function CanvasFlow({
       { label: "Colour", children: colorItems((c) => setNodeField(node.id, { color: c })) },
       { label: "", separator: true },
     );
-    items.push({ label: "Delete", danger: true, action: () => onNodesChange([{ type: "remove", id: node.id }]) });
+    items.push({
+      label: "Delete",
+      danger: true,
+      action: () => onNodesChange(new NodeChangeset<FlowNode>([{ type: "remove", id: node.id }])),
+    });
     useUi.getState().showMenu(e.clientX, e.clientY, items);
   };
 
@@ -735,7 +743,11 @@ function CanvasFlow({
       },
       { label: "Colour", children: colorItems((c) => setEdgeField({ color: c })) },
       { label: "", separator: true },
-      { label: "Delete connection", danger: true, action: () => onEdgesChange([{ type: "remove", id: edge.id }]) },
+      {
+        label: "Delete connection",
+        danger: true,
+        action: () => onEdgesChange(new EdgeChangeset<Edge>([{ type: "remove", id: edge.id }])),
+      },
     ]);
   };
 
@@ -838,7 +850,7 @@ function CanvasFlow({
     queueMicrotask(() => {
       commitRef.current();
       void flow.fitView({
-        padding: 0.2,
+        padding: FIT_PADDING,
         duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200,
       });
     });
@@ -874,7 +886,7 @@ function CanvasFlow({
           onFile={() => void addFile()}
           onFit={() =>
             void flow.fitView({
-              padding: 0.2,
+              padding: FIT_PADDING,
               duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200,
             })
           }
@@ -924,6 +936,7 @@ function CanvasFlow({
         onNodeMouseLeave={() => setHovered(null)}
         // Selecting a card would otherwise lift it above the connections into it.
         elevateNodesOnSelect={false}
+        elevateEdgesOnSelect={false}
         nodesDraggable={!presenting}
         nodesConnectable={!presenting}
         elementsSelectable={!presenting}
@@ -953,11 +966,11 @@ function CanvasFlow({
         connectionMode={ConnectionMode.Loose}
         zoomOnDoubleClick={false}
         deleteKeyCode={["Backspace", "Delete"]}
-        colorMode={dark ? "dark" : "light"}
+        forceColorMode={dark ? "dark" : "light"}
         minZoom={0.1}
         maxZoom={4}
         fitView
-        fitViewOptions={{ padding: 0.2 }}
+        fitViewOptions={{ padding: FIT_PADDING }}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={24} />

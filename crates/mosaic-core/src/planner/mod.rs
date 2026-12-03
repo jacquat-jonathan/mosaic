@@ -647,6 +647,15 @@ pub(super) fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// Opens a write transaction that takes SQLite's write lock up front (`BEGIN IMMEDIATE`). The
+/// app and `mosaic mcp` share the planner database: a deferred transaction that reads first and
+/// then writes fails with SQLITE_BUSY at once when the other side wrote in between, whereas
+/// taking the lock at BEGIN lets the connection's busy timeout wait for the other writer.
+pub(super) fn write_transaction(conn: &mut Connection) -> Result<Transaction<'_>> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)
+}
+
 pub(super) fn sql_error(error: rusqlite::Error) -> Error {
     if matches!(
         error.sqlite_error_code(),

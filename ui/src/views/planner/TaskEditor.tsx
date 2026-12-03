@@ -9,6 +9,7 @@ import { errorMessage, isCoreError, type PlannerEpic, type PlannerTask, type Pla
 import { useUi } from "../../state/ui";
 import { PLANNER_STATUSES, reorderTasks, taskChildren } from "./plannerModel";
 import { ActivityTimeline } from "./ActivityTimeline";
+import { isoDay } from "./calendarModel";
 
 export function TaskEditor({
   task,
@@ -128,7 +129,7 @@ export function TaskEditor({
     const future = (await api.plannerWorkSessions(task.id, false)).filter(
       (session) =>
         (!session.all_day && session.start_value > new Date().toISOString()) ||
-        (session.all_day && session.start_value > new Date().toISOString().slice(0, 10)),
+        (session.all_day && session.start_value > isoDay(new Date())),
     );
     if (!current()) return null;
     if (!future.length) return "cancel" as const;

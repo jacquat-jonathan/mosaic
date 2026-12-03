@@ -560,7 +560,13 @@ function TimedItem({
   onSessionMenu(event: MouseEvent, session: PlannerWorkSession): void;
 }) {
   const [resize, setResize] = useState<{ edge: ResizeEdge; delta: number } | null>(null),
-    resizeStart = useRef<{ y: number; pixelsPerHour: number; edge: ResizeEdge } | null>(null);
+    resizeStart = useRef<{ y: number; pixelsPerHour: number; edge: ResizeEdge } | null>(null),
+    // dragstart fires on the draggable block, never on the handle, and pointercancel can clear
+    // resizeStart before it: remember where the press began instead.
+    pressedOnHandle = useRef(false);
+  const notePress = (event: PointerEvent<HTMLElement>) => {
+    pressedOnHandle.current = !!(event.target as Element).closest(".planner-resize-handle");
+  };
   const start = item.start + (resize?.edge === "start" ? resize.delta / 60 : 0),
     end = item.end + (resize?.edge === "end" ? resize.delta / 60 : 0),
     visibleStart = Math.max(start, CALENDAR_START_HOUR),
@@ -574,10 +580,15 @@ function TimedItem({
       "--event-padding-y": height < 24 ? "0px" : "4px",
       "--item-color": item.event?.color ?? item.overlay?.color ?? item.session?.color ?? "var(--accent)",
     } as CSSProperties;
+  // Keep at least 15 minutes, and only grow up to the visible hours. An item that already
+  // reaches outside them must not be shrunk just because an edge was pressed or extended.
   const clampDelta = (delta: number, edge: ResizeEdge) =>
     edge === "start"
-      ? Math.min((item.end - item.start) * 60 - 15, Math.max((CALENDAR_START_HOUR - item.start) * 60, delta))
-      : Math.max(15 - (item.end - item.start) * 60, Math.min((CALENDAR_END_HOUR - item.end) * 60, delta));
+      ? Math.min(
+          (item.end - item.start) * 60 - 15,
+          Math.max(Math.min(0, (CALENDAR_START_HOUR - item.start) * 60), delta),
+        )
+      : Math.max(15 - (item.end - item.start) * 60, Math.min(Math.max(0, (CALENDAR_END_HOUR - item.end) * 60), delta));
   const commitResize = (delta: number, edge: ResizeEdge) => {
     delta = clampDelta(delta, edge);
     if (delta && item.event) onEventResize(item.event, delta, edge);
@@ -656,8 +667,9 @@ function TimedItem({
         title={event.title}
         draggable={!resize}
         style={style}
+        onPointerDownCapture={notePress}
         onDragStart={(drag) => {
-          if (resizeStart.current || (drag.target as Element).closest(".planner-resize-handle")) {
+          if (resizeStart.current || pressedOnHandle.current) {
             drag.preventDefault();
             return;
           }
@@ -711,8 +723,9 @@ function TimedItem({
       role="button"
       tabIndex={0}
       draggable={!resize}
+      onPointerDownCapture={notePress}
       onDragStart={(event) => {
-        if (resizeStart.current || (event.target as Element).closest(".planner-resize-handle")) {
+        if (resizeStart.current || pressedOnHandle.current) {
           event.preventDefault();
           return;
         }

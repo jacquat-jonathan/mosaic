@@ -70,6 +70,14 @@ describe("planner calendar presentation", () => {
     expect(items.map((item) => item.column)).toEqual([0, 1, 0]);
     expect(items.slice(0, 2).every((item) => item.columns === 2)).toBe(true);
   });
+  it("lets an item that runs past midnight end after hour 24", () => {
+    const [item] = timedLayout(
+      [event("late", "2026-10-13T22:00:00Z", "2026-10-14T01:30:00Z")],
+      [] as CalendarWorkSession[],
+      "2026-10-13",
+    );
+    expect(item).toMatchObject({ start: 22, end: 25.5 });
+  });
 });
 
 it("resizes either endpoint while preserving the other and a 15 minute minimum", () => {

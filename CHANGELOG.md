@@ -4,6 +4,13 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **The Board remembers collapsed epics:** an epic you collapse on the Board stays collapsed when you switch views or restart Mosaic, until you expand it again. Each vault remembers its own. Adding a task to a collapsed epic still opens it.
+- **Extending a work session no longer moves it:** dragging the top or bottom edge of a work session or event in the week and day views sometimes moved the whole item instead of resizing it. The edges now only resize, and dropping an item back where it was no longer saves a change.
+- **Late and overnight sessions keep their length:** pressing the end of a session that runs past 23:00 (or the start of one before 05:00) shrank it to the visible hours. Sessions that run past midnight now draw to the bottom of their day and resize correctly.
+- **Moving an item keeps its time zone:** moving a work session or event to another time or day placed it by your Mac's time zone instead of the item's own, so items created in another zone shifted by the difference.
+- **Board fixes:** dragging cards into the same spot many times could leave two cards fighting over one place; the column is now renumbered when needed. An error while reordering epics is no longer cleared as soon as it appears. Completing a task just after midnight no longer counts today's all-day sessions as future ones.
+- **All-day sessions keep their length when edited:** saving a multi-day all-day work session in its editor cut it down to one day.
+
 ## 0.31.0 — 2026-11-30
 
 - **A real menu bar on macOS:** when Mosaic is in front, the menu bar now has Mosaic, File, Edit, View, Window and Help menus, like other Mac apps. They cover settings, updates, new notes and folders, today's daily note, opening and creating vaults, saving, exporting, switching destinations, panels and splits, zoom, full screen and feedback. Each item shows its shortcut, including one you changed in Settings › Shortcuts, and items that can't run right now are dimmed. New: View › Zoom In, Zoom Out and Actual Size (⌘=, ⌘- and ⌘0) scale the interface, and File › Close Window (⇧⌘W) closes the window.

@@ -66,12 +66,21 @@ export function workSessionError(draft: WorkSessionDraft, timezone: string): str
 }
 
 export function workSessionUpdate(session: PlannerWorkSession, draft: WorkSessionDraft): UpdatePlannerWorkSession {
+  // The editor only picks a start day: an all-day session that stays all-day keeps its length in days.
+  const days = session.all_day
+    ? Math.max(
+        1,
+        Math.round(
+          (Date.parse(`${session.end_value}T00:00:00Z`) - Date.parse(`${session.start_value}T00:00:00Z`)) / 86400000,
+        ),
+      )
+    : 1;
   return {
     expected_revision: session.revision,
     all_day: draft.allDay,
     start_value: draft.allDay ? draft.day : zonedInstant(draft.day, draft.startTime, session.timezone),
     end_value: draft.allDay
-      ? isoDay(addDays(new Date(`${draft.day}T12:00:00`), 1))
+      ? isoDay(addDays(new Date(`${draft.day}T12:00:00`), days))
       : zonedInstant(draft.day, draft.endTime, session.timezone),
     timezone: session.timezone,
   };

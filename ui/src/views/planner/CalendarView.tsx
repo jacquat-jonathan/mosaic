@@ -31,6 +31,7 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
+import { zonedInstant } from "./workSessionModel";
 import {
   addDays,
   atNoon,
@@ -73,6 +74,11 @@ const localInstant = (day: string, hour: number) => {
   const whole = Math.floor(hour),
     minutes = Math.round((hour - whole) * 60);
   return new Date(`${day}T${String(whole).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00`).toISOString();
+};
+const zonedHourInstant = (day: string, hour: number, timezone: string) => {
+  const whole = Math.floor(hour),
+    minutes = Math.round((hour - whole) * 60);
+  return zonedInstant(day, `${String(whole).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`, timezone);
 };
 const plusIsoDays = (day: string, count: number) => isoDay(addDays(new Date(`${day}T12:00:00`), count));
 
@@ -338,6 +344,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             ),
           )
         : 1;
+      if (session.all_day && session.start_value === day) return;
       void sessionAction(() =>
         api.updatePlannerWorkSession(session.id, {
           expected_revision: session.revision,
@@ -349,11 +356,18 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       );
       return;
     }
+    // The grid shows a session at its wall-clock time in its own time zone, so place it there too.
     const duration = session.all_day
         ? 60
         : Math.max(15, (Date.parse(session.end_value) - Date.parse(session.start_value)) / 60000),
-      start = localInstant(day, hour),
+      start = zonedHourInstant(day, hour, session.timezone),
       end = new Date(Date.parse(start) + duration * 60000).toISOString();
+    if (
+      !session.all_day &&
+      Date.parse(start) === Date.parse(session.start_value) &&
+      Date.parse(end) === Date.parse(session.end_value)
+    )
+      return;
     void sessionAction(() =>
       api.updatePlannerWorkSession(session.id, {
         expected_revision: session.revision,
@@ -424,7 +438,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     } else {
       const duration = Math.max(15, (Date.parse(occurrence.end_value) - Date.parse(occurrence.start_value)) / 60000),
         targetHour = hour ?? localHour(occurrence.start_value, occurrence.timezone);
-      start = localInstant(day, targetHour);
+      start = zonedHourInstant(day, targetHour, occurrence.timezone);
       end = new Date(Date.parse(start) + duration * 60000).toISOString();
     }
     const input: CreatePlannerEvent = {

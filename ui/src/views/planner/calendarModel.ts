@@ -64,6 +64,13 @@ export type TimedCalendarItem = {
   column: number;
   columns: number;
 };
+/** Start and end hour on the start's day; an item that runs past midnight ends after hour 24. */
+const hourSpan = (startValue: string, endValue: string, timezone: string) => {
+  const start = localHour(startValue, timezone),
+    end = localHour(endValue, timezone);
+  return { start, end: end < start ? end + 24 : end };
+};
+
 export function timedLayout(
   events: EventOccurrence[],
   sessions: CalendarWorkSession[],
@@ -75,8 +82,7 @@ export function timedLayout(
       .filter((item) => !item.all_day && localDate(item.start_value, item.timezone) === day)
       .map((event) => ({
         id: `event:${event.series_id}:${event.occurrence_key}`,
-        start: localHour(event.start_value, event.timezone),
-        end: localHour(event.end_value, event.timezone),
+        ...hourSpan(event.start_value, event.end_value, event.timezone),
         kind: "event" as const,
         event,
       })),
@@ -84,8 +90,7 @@ export function timedLayout(
       .filter((item) => !item.session.all_day && localDate(item.session.start_value, item.session.timezone) === day)
       .map((session) => ({
         id: `session:${session.session.id}`,
-        start: localHour(session.session.start_value, session.session.timezone),
-        end: localHour(session.session.end_value, session.session.timezone),
+        ...hourSpan(session.session.start_value, session.session.end_value, session.session.timezone),
         kind: "session" as const,
         session,
       })),
@@ -93,8 +98,7 @@ export function timedLayout(
       .filter((item) => !item.all_day && localDate(item.start_value, item.timezone) === day)
       .map((overlay) => ({
         id: `overlay:${overlay.source_id}:${overlay.uid}:${overlay.occurrence_key}`,
-        start: localHour(overlay.start_value, overlay.timezone),
-        end: localHour(overlay.end_value, overlay.timezone),
+        ...hourSpan(overlay.start_value, overlay.end_value, overlay.timezone),
         kind: "overlay" as const,
         overlay,
       })),

@@ -26,10 +26,13 @@ import { useVault } from "../../state/vault";
 import { TaskEditor } from "./TaskEditor";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { treeAutoScrollStep } from "../treeAutoScroll";
+import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
+import { isoDay } from "./calendarModel";
 import {
   descendantsFrom,
   PLANNER_STATUSES,
   reorderEpics,
+  reorderTasks,
   swimlanes,
   taskChildren,
   taskLifecycles,
@@ -70,8 +73,10 @@ function AvailableBoardView() {
     [epicDropTarget, setEpicDropTarget] = useState<string | null | undefined>(undefined),
     [epicsBusy, setEpicsBusy] = useState(false),
     [dropTarget, setDropTarget] = useState<string | null>(null),
-    [collapsed, setCollapsed] = useState(new Set<string>()),
+    // The board remounts per vault (SpecialView keys it by root), so loading once is enough.
+    [collapsed, setCollapsed] = useState(() => loadCollapsedLanes(root)),
     [busy, setBusy] = useState(new Set<string>());
+  useEffect(() => saveCollapsedLanes(root, collapsed), [root, collapsed]);
   const mounted = useRef(true),
     loadVersion = useRef(0);
   const isCurrent = useCallback(() => mounted.current && vault === useVault.getState().vault, [vault]);
@@ -226,8 +231,10 @@ function AvailableBoardView() {
       }
       await load();
     } catch (reason) {
-      setError(errorMessage(reason));
+      // load() clears the error when it succeeds, so reload first and report after.
+      const message = errorMessage(reason);
       await load();
+      if (isCurrent()) setError(message);
     } finally {
       setEpicsBusy(false);
       setDraggedEpicId(null);
@@ -236,7 +243,8 @@ function AvailableBoardView() {
   };
   const futurePolicy = async (taskId: string) => {
     const now = new Date(),
-      today = now.toISOString().slice(0, 10),
+      // All-day sessions are local dates, and the core compares them with the local date too.
+      today = isoDay(now),
       future = (await api.plannerWorkSessions(taskId, false)).filter((session) =>
         session.all_day ? session.start_value > today : session.start_value > now.toISOString(),
       );
@@ -327,6 +335,45 @@ function AvailableBoardView() {
       setDraggedId(null);
       setDropTarget(null);
     }
+  };
+  const dropBefore = async (target: PlannerTask, dragged: PlannerTask) => {
+    if (!isCurrent() || busy.has(dragged.id) || dragged.archived_at) return;
+    const siblings = tasks.filter(
+        (item) =>
+          item.id !== dragged.id &&
+          item.epic_id === target.epic_id &&
+          item.parent_id === target.parent_id &&
+          item.status === target.status,
+      ),
+      // reorderTasks renumbers the column when there is no gap left before the target.
+      placed = reorderTasks(
+        [...siblings, { ...dragged, epic_id: target.epic_id, parent_id: target.parent_id, status: target.status }],
+        dragged.id,
+        target.id,
+      ),
+      position = placed.find((item) => item.id === dragged.id)!.position,
+      shifted = placed.filter(
+        (item) =>
+          item.id !== dragged.id && siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
+      );
+    try {
+      for (const item of shifted) {
+        if (!isCurrent()) return;
+        await api.movePlannerTask(item.id, {
+          expected_revision: item.revision,
+          epic_id: item.epic_id,
+          parent_id: item.parent_id,
+          status: item.status,
+          position: item.position,
+        });
+      }
+    } catch (reason) {
+      const message = errorMessage(reason);
+      await load();
+      if (isCurrent()) setError(message);
+      return;
+    }
+    await act(dragged, target.epic_id, target.status, position);
   };
   const createTask = async (epicId: string | null) => {
     const epicTitle = epics.find((item) => item.id === epicId)?.title;
@@ -719,23 +766,7 @@ function AvailableBoardView() {
                                   onToggleDone={(child) =>
                                     void act(child, child.epic_id, child.status === "done" ? "new" : "done")
                                   }
-                                  onDropBefore={(target, dragged) => {
-                                    const siblings = tasks
-                                      .filter(
-                                        (item) =>
-                                          item.id !== dragged.id &&
-                                          item.epic_id === target.epic_id &&
-                                          item.parent_id === target.parent_id &&
-                                          item.status === target.status,
-                                      )
-                                      .sort((a, b) => a.position - b.position);
-                                    const index = siblings.findIndex((item) => item.id === target.id),
-                                      previous = index > 0 ? siblings[index - 1] : null;
-                                    const position = previous
-                                      ? Math.floor((previous.position + target.position) / 2)
-                                      : target.position - 1024;
-                                    void act(dragged, target.epic_id, target.status, position);
-                                  }}
+                                  onDropBefore={(target, dragged) => void dropBefore(target, dragged)}
                                   onDragStart={(event) => {
                                     event.dataTransfer.setData(DRAG_TYPE, task.id);
                                     event.dataTransfer.effectAllowed = "move";

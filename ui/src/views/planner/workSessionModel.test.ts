@@ -38,6 +38,13 @@ test("all-day work sessions use an exclusive next-day end", () => {
   });
 });
 
+test("editing a multi-day all-day session keeps its length", () => {
+  const original = session({ all_day: true, start_value: "2026-12-07", end_value: "2026-12-10" }),
+    draft = { ...workSessionDraft(original), day: "2026-12-14" };
+  expect(workSessionUpdate(original, draft)).toMatchObject({ start_value: "2026-12-14", end_value: "2026-12-17" });
+  expect(workSessionUpdate(session(), { ...draft, allDay: true })).toMatchObject({ end_value: "2026-12-15" });
+});
+
 test("work sessions reject reversed exact times", () => {
   expect(workSessionError({ day: "2026-10-27", startTime: "10:01", endTime: "10:00", allDay: false }, "UTC")).toBe(
     "End time must be after start time.",

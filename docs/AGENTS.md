@@ -383,9 +383,11 @@ day. `list_planner_events` lists the events themselves (a recurring series once)
 - **Recurrence.** `recurrence_rule` is an RRULE without its prefix: `FREQ=WEEKLY;BYDAY=MO,WE`,
   `FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=6`.
 - **Revisions.** Changes take `expected_revision`, as for tasks. Each occurrence in
-  `get_planner_calendar` carries its `series_id`, `series_revision` and `occurrence_key` (its local
-  date). To change the whole series or a one-off event use `update_planner_event` with only the
-  fields to change (`""` removes `meeting_url`, `epic_id`, `color` or `recurrence_rule`). To change
+  `get_planner_calendar` carries its `series_id`, `series_revision` and `occurrence_key`: the key of
+  the occurrence in its series, which for a moved occurrence is its original slot's key, not the date
+  it is shown on. Pass it back unchanged. To change the whole series or a one-off event use
+  `update_planner_event` with only the fields to change (`""` removes `meeting_url`, `epic_id`,
+  `color` or `recurrence_rule`). To change
   one occurrence use `cancel_planner_event_occurrence` or `replace_planner_event_occurrence` (new
   start and end, plus any field that differs from the series). `archive_planner_event`,
   `trash_planner_event` (after archiving) and `restore_planner_event` work as for tasks.

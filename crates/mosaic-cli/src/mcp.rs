@@ -676,7 +676,8 @@ struct CancelOccurrenceArgs {
     series_id: String,
     /// The series' revision (series_revision in get_planner_calendar).
     expected_revision: i64,
-    /// The occurrence's local date, YYYY-MM-DD (occurrence_key in get_planner_calendar).
+    /// The occurrence's key in its series: occurrence_key from get_planner_calendar, passed back
+    /// unchanged. For a moved occurrence it is its original slot's key, not the date it is shown on.
     occurrence_key: String,
 }
 
@@ -686,7 +687,8 @@ struct ReplaceOccurrenceArgs {
     series_id: String,
     /// The series' revision (series_revision in get_planner_calendar).
     expected_revision: i64,
-    /// The occurrence's local date, YYYY-MM-DD (occurrence_key in get_planner_calendar).
+    /// The occurrence's key in its series: occurrence_key from get_planner_calendar, passed back
+    /// unchanged. For a moved occurrence it is its original slot's key, not the date it is shown on.
     occurrence_key: String,
     /// New start, same formats as create_planner_event.
     start_value: String,
@@ -1763,7 +1765,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner calendar for a range of days (from/to as YYYY-MM-DD, default today and the 6 days after; at most 371 days). Returns `events`: every occurrence in the range, recurring series expanded, cancelled occurrences left out and replaced ones shown as their replacement (replacement: event_id differs from series_id); each has series_id, series_revision and occurrence_key (its local date), which is what update_planner_event, cancel_planner_event_occurrence and replace_planner_event_occurrence take. Also `work_sessions` (Board tasks scheduled in the range: session id and revision, task_id, task title and status), `due_markers` (Board tasks due in the range) and `workload` (scheduled minutes per day). Times are RFC 3339 in UTC; all-day values are dates with an exclusive end. Separate from Markdown checkbox tasks (tasks_by_day)."
+        description = "The planner calendar for a range of days (from/to as YYYY-MM-DD, default today and the 6 days after; at most 371 days). Returns `events`: every occurrence in the range, recurring series expanded, cancelled occurrences left out and replaced ones shown as their replacement on its own dates (replacement: event_id differs from series_id); each has series_id, series_revision and occurrence_key (the key of the occurrence in its series: for a moved occurrence, its original slot's key, not the date it is shown on; pass it back unchanged), which is what update_planner_event, cancel_planner_event_occurrence and replace_planner_event_occurrence take. Also `work_sessions` (Board tasks scheduled in the range: session id and revision, task_id, task title and status), `due_markers` (Board tasks due in the range) and `workload` (scheduled minutes per day). Times are RFC 3339 in UTC; all-day values are dates with an exclusive end. Separate from Markdown checkbox tasks (tasks_by_day)."
     )]
     async fn get_planner_calendar(&self, Parameters(a): Parameters<CalendarArgs>) -> ToolResult {
         let from = a.from.unwrap_or_else(mosaic_core::days::today);

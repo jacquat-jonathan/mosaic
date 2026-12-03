@@ -682,6 +682,70 @@ describe("browser mock planner behavior", () => {
     expect(range.workload.some((day) => day.minutes > 0)).toBe(true);
   });
 
+  it("shows a moved occurrence on its new day under the original occurrence key", async () => {
+    const series = await invoke<PlannerEvent>("planner_create_event", {
+      input: eventInput("Moved weekly", "FREQ=WEEKLY;UNTIL=20261130"),
+    });
+    const revision = async () =>
+      (await invoke<Array<PlannerEvent>>("planner_events", { includeArchived: true, includeTrashed: true })).find(
+        (event) => event.id === series.id,
+      )!.revision;
+    const occurrences = async (from: string, to: string) =>
+      (
+        await invoke<{
+          events: Array<{
+            event_id: string;
+            series_id: string;
+            occurrence_key: string;
+            start_value: string;
+            recurring: boolean;
+          }>;
+        }>("planner_calendar_range", { from, to })
+      ).events.filter((item) => item.series_id === series.id);
+
+    const moved = await invoke<PlannerEvent>("planner_replace_event_occurrence", {
+      seriesId: series.id,
+      expectedRevision: series.revision,
+      occurrenceKey: "2026-11-08",
+      input: { ...eventInput("Moved weekly"), start_value: "2026-11-11", end_value: "2026-11-12" },
+    });
+    expect(await occurrences("2026-11-07", "2026-11-09")).toEqual([]);
+    // The original day is outside this range, and the replacement still keeps its key.
+    expect(await occurrences("2026-11-10", "2026-11-12")).toEqual([
+      expect.objectContaining({
+        event_id: moved.id,
+        occurrence_key: "2026-11-08",
+        start_value: "2026-11-11",
+        recurring: true,
+      }),
+    ]);
+
+    // Moving it again through the key it is shown with replaces the same slot.
+    const [shown] = await occurrences("2026-11-10", "2026-11-12");
+    const movedAgain = await invoke<PlannerEvent>("planner_replace_event_occurrence", {
+      seriesId: series.id,
+      expectedRevision: await revision(),
+      occurrenceKey: shown.occurrence_key,
+      input: { ...eventInput("Moved weekly"), start_value: "2026-11-13", end_value: "2026-11-14" },
+    });
+    expect(await occurrences("2026-11-10", "2026-11-14")).toEqual([
+      expect.objectContaining({ event_id: movedAgain.id, occurrence_key: "2026-11-08", start_value: "2026-11-13" }),
+    ]);
+
+    // Cancelling it through that key removes it, and leaves the rest of the series.
+    await invoke("planner_cancel_event_occurrence", {
+      seriesId: series.id,
+      expectedRevision: await revision(),
+      occurrenceKey: "2026-11-08",
+    });
+    expect((await occurrences("2026-11-01", "2026-11-30")).map((item) => item.occurrence_key)).toEqual([
+      "2026-11-01",
+      "2026-11-15",
+      "2026-11-22",
+      "2026-11-29",
+    ]);
+  });
+
   it("expands recurring events, exceptions, lifecycle, imports and exports", async () => {
     await rejects("planner_create_event", { input: eventInput(" ") }, "invalid");
     const daily = await invoke<PlannerEvent>("planner_create_event", {

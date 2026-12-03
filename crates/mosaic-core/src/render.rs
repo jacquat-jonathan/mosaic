@@ -37,7 +37,9 @@ const PAD: f64 = 40.0;
 /// The family names resvg finds on macOS; browsers fall back along the list.
 const FONT_FAMILY: &str = "Helvetica Neue, Helvetica, Arial, sans-serif";
 
-/// Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple), or "#rrggbb".
+/// Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple), or a hex colour ("#rgb",
+/// "#rrggbb" or "#rrggbbaa"). Anything else is ignored: the value is written into attributes
+/// unescaped, so it must never carry markup.
 fn color_of(c: Option<&str>) -> Option<String> {
     match c? {
         "1" => Some("#e5484d".into()),
@@ -46,7 +48,12 @@ fn color_of(c: Option<&str>) -> Option<String> {
         "4" => Some("#30a46c".into()),
         "5" => Some("#05a2c2".into()),
         "6" => Some("#8e4ec6".into()),
-        h if h.starts_with('#') => Some(h.to_string()),
+        h if h.strip_prefix('#').is_some_and(|hex| {
+            matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        }) =>
+        {
+            Some(h.to_string())
+        }
         _ => None,
     }
 }
@@ -876,6 +883,28 @@ mod tests {
             "the database icon is drawn"
         );
         assert!(svg.contains(r#"viewBox="-60 -60 580 280""#));
+    }
+
+    #[test]
+    fn only_hex_colours_reach_the_markup() {
+        assert_eq!(color_of(Some("#abc")).as_deref(), Some("#abc"));
+        assert_eq!(color_of(Some("#A0B1C2")).as_deref(), Some("#A0B1C2"));
+        assert_eq!(color_of(Some("#a0b1c2ff")).as_deref(), Some("#a0b1c2ff"));
+        for bad in [
+            "#",
+            "#ab",
+            "#abcd",
+            "#ggg",
+            "#fff\"/><image href=\"/etc/passwd",
+        ] {
+            assert_eq!(color_of(Some(bad)), None, "{bad}");
+        }
+        let doc = r##"{"nodes":[
+            {"id":"a","type":"text","x":0,"y":0,"width":100,"height":50,"text":"A","color":"#f00\"/><image href=\"/etc/hosts\"/><x a=\""},
+            {"id":"b","type":"text","x":200,"y":0,"width":100,"height":50,"text":"B"}],
+            "edges":[{"id":"e","fromNode":"a","toNode":"b","color":"#0f0\"/><image href=\"/etc/hosts"}]}"##;
+        let svg = canvas_to_svg(doc, false).unwrap();
+        assert!(!svg.contains("<image") && !svg.contains("/etc/hosts"));
     }
 
     #[test]

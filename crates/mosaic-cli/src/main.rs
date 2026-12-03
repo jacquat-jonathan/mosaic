@@ -328,16 +328,21 @@ fn chrono_like(ms: i64) -> String {
 
 /// A vault file drawn as SVG: canvases, or SVG images as they are.
 pub fn render_file(ws: &Workspace, path: &str, dark: bool) -> Result<String> {
-    let file = ws.files.read(path)?;
-    let text = file
-        .content
-        .ok_or_else(|| anyhow::anyhow!("{path} isn't a text file"))?;
     let lower = path.to_lowercase();
     if lower.ends_with(".canvas") {
+        let text = ws
+            .files
+            .read(path)?
+            .content
+            .ok_or_else(|| anyhow::anyhow!("{path} isn't a text file"))?;
         Ok(mosaic_core::render::canvas_to_svg(&text, dark)?)
     } else if lower.ends_with(".svg") {
-        Ok(text)
+        // Images aren't text files to `read`; their bytes go through the same access checks.
+        String::from_utf8(ws.files.read_bytes(path)?)
+            .map_err(|_| anyhow::anyhow!("{path} isn't a valid SVG file"))
     } else {
+        // A missing (or hidden) file says "not found" first.
+        ws.files.read(path)?;
         bail!("render draws canvases (.canvas) and SVG images for now; {path} is neither")
     }
 }
@@ -939,8 +944,15 @@ fn run(cli: Cli) -> Result<()> {
             })
         }
         Cmd::Undo { id } => {
-            let path = ws.files.undo(id)?;
-            print(json, &path, |p| format!("undone: {p}"))
+            // Under review (or `--may-change`) the undo is only proposed: say so.
+            let undone = ws.files.undo_detailed(id)?;
+            print(json, &undone, |u| match u.review {
+                Some(proposal) => format!(
+                    "proposed: undoing change {id} to {} is waiting for the person's review in the Mosaic app (proposal {proposal})",
+                    u.path
+                ),
+                None => format!("undone: {}", u.path),
+            })
         }
         Cmd::Preferences => print(json, &ws.vault_preferences()?, |p| {
             serde_json::to_string_pretty(p).expect("preferences")

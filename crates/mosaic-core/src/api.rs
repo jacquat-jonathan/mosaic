@@ -986,6 +986,27 @@ impl FileService {
         self.vault.read(path)
     }
 
+    /// A file's bytes as `read` sees it (any kind of file, an image too): a hidden path reads as
+    /// "not found", and in a review folder your pending proposal is what you get.
+    pub fn read_bytes(&self, path: &str) -> Result<Vec<u8>> {
+        self.check_read(path)?;
+        let norm = normalize(path)?;
+        if self.in_review(&norm)
+            && let Some(f) = self.read_in_review(&norm)?
+        {
+            return match (f.content, f.review) {
+                (Some(text), _) => Ok(text.into_bytes()),
+                (None, Some(id)) => self
+                    .hist()
+                    .proposal_data(id)?
+                    .0
+                    .ok_or(Error::NotFound(norm)),
+                (None, None) => Err(Error::NotFound(norm)),
+            };
+        }
+        self.vault.read_bytes(&norm)
+    }
+
     pub fn create(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
         let norm = normalize(path)?;
@@ -1281,6 +1302,18 @@ impl Workspace {
                 let mut merged = config.clone();
                 for rule in stored.rules {
                     if self.template_rule_hidden(&rule)? {
+                        // A second rule for its folder would fail validation with an error about
+                        // duplicates; say plainly that it's the person's, naming only the folder
+                        // the agent gave.
+                        let folder = rule.folder.to_lowercase();
+                        if let Some(mine) =
+                            config.rules.iter().find(|r| r.folder.to_lowercase() == folder)
+                        {
+                            return Err(Error::Denied(format!(
+                                "{} already has a template default that's hidden from you, so only the person can change it (Settings › Templates)",
+                                mine.folder
+                            )));
+                        }
                         // Their templates live in the templates folder: moving it would break
                         // rules the agent can't see or fix.
                         if !stored.folder.eq_ignore_ascii_case(&config.folder) {
@@ -1337,7 +1370,10 @@ impl Workspace {
         }
     }
 
-    fn template_rule_hidden(&self, rule: &crate::templates::TemplateRule) -> Result<bool> {
+    pub(crate) fn template_rule_hidden(
+        &self,
+        rule: &crate::templates::TemplateRule,
+    ) -> Result<bool> {
         Ok(!self.agent_sees(&rule.folder)?
             || match &rule.template {
                 Some(t) => !self.agent_sees(t)?,
@@ -1397,13 +1433,10 @@ impl Workspace {
             Some(p) => {
                 let p = crate::templates::note_path(p)?;
                 self.check_read(&p)?;
-                config.resolve(&p)
+                crate::templates::visible_default(self, &config, &p)?
             }
             None => Default::default(),
         };
-        if let Some(t) = &default.template {
-            self.check_read(t)?;
-        }
         let mut templates: Vec<_> = self
             .files
             .list("", true)?
@@ -1684,7 +1717,7 @@ impl FileService {
     /// links follow each move. Every destination is checked first, so nothing moves if one is taken.
     pub fn move_into(&self, paths: &[String], folder: &str) -> Result<Vec<Renamed>> {
         let folder = normalize(folder)?;
-        let mut moves = Vec::new();
+        let mut moves: Vec<(String, String)> = Vec::new();
         for p in paths {
             let from = normalize(p)?;
             self.check_write(&from)?;
@@ -1702,9 +1735,13 @@ impl FileService {
                 continue;
             }
             self.check_write(&to)?;
-            if self.vault.stat(&to).is_ok() {
+            // Two files with one name (in any case: macOS disks ignore it) can't both go there.
+            let lower = to.to_lowercase();
+            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| t.to_lowercase() == lower)
+            {
                 return Err(Error::AlreadyExists(to));
             }
+            self.check_rename(&from, &to)?;
             moves.push((from, to));
         }
         if !folder.is_empty() && self.vault.stat(&folder).is_err() {
@@ -1743,10 +1780,23 @@ impl FileService {
     }
 
     /// Puts a file back to one of its versions (recreating it if it was deleted). With
-    /// `expected_hash`, refuses if the file changed since it was read.
+    /// `expected_hash`, refuses if the file changed since it was read. The version must be one of
+    /// this file's (the same "not found" whether another file's or missing, so nothing leaks).
     pub fn restore(&self, path: &str, id: i64, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
         let norm = normalize(path)?;
+        let real = self
+            .vault
+            .canonical_rel(&norm)
+            .unwrap_or_else(|_| norm.clone());
+        let ours = self.hist().get(id)?.is_some_and(|v| {
+            [v.path.as_str(), v.from_path.as_deref().unwrap_or_default()]
+                .iter()
+                .any(|p| *p == norm || *p == real)
+        });
+        if !ours {
+            return Err(Error::NotFound(format!("version {id} of {norm}")));
+        }
         let content = self.version_content(id)?;
         if self.in_review(&norm) {
             return self.propose_write(&norm, &content, expected_hash);
@@ -2064,6 +2114,69 @@ impl FileService {
             .map(|(renamed, _)| renamed)
     }
 
+    /// The files a rename of `from` moves: the file, or every file in the folder.
+    fn files_moved_by(&self, from: &str) -> Result<Vec<String>> {
+        Ok(if self.vault.stat(from)?.is_dir {
+            self.vault
+                .list(from, true)?
+                .into_iter()
+                .filter(|e| !e.is_dir)
+                .map(|e| e.path)
+                .collect()
+        } else {
+            vec![from.to_string()]
+        })
+    }
+
+    /// The notes whose links a move of `moved` rewrites: their backlinks, and the moved notes.
+    fn link_sources(&self, moved: &[String]) -> Result<BTreeSet<String>> {
+        let index = self.index();
+        let mut sources = BTreeSet::new();
+        for p in moved {
+            for b in index.backlinks(p)? {
+                sources.insert(b.source);
+            }
+            if p.to_lowercase().ends_with(".md") {
+                sources.insert(p.clone());
+            }
+        }
+        Ok(sources)
+    }
+
+    /// Links are rewritten in other notes; an agent may not change read-only ones that way.
+    fn check_link_sources(&self, from: &str, sources: &BTreeSet<String>) -> Result<()> {
+        let rules = self.rules()?;
+        let blocked: Vec<&String> = sources
+            .iter()
+            .filter(|p| access_for(&rules, p).is_some())
+            .collect();
+        if blocked.is_empty() {
+            return Ok(());
+        }
+        let shown: Vec<&str> = blocked
+            .iter()
+            .filter(|p| Context::visible(&rules, p))
+            .map(|p| p.as_str())
+            .collect();
+        Err(Error::Denied(format!(
+            "moving {from} would change links in notes agents can't change directly{}",
+            if shown.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", shown.join(", "))
+            }
+        )))
+    }
+
+    /// What `rename` would refuse before anything moves, so that a move of several files is
+    /// refused as a whole rather than half done.
+    fn check_rename(&self, from: &str, to: &str) -> Result<()> {
+        if self.in_review(from) || self.in_review(to) {
+            return self.check_proposable_rename(from, to);
+        }
+        self.check_link_sources(from, &self.link_sources(&self.files_moved_by(from)?)?)
+    }
+
     /// Applies an already-authorized rename. The returned history id is the rename marker used by
     /// review mode to connect the accepted proposal to Undo.
     pub(crate) fn rename_direct(
@@ -2074,17 +2187,7 @@ impl FileService {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<(Renamed, Option<i64>)> {
-        let src_entry = self.vault.stat(from)?;
-        let moved: Vec<String> = if src_entry.is_dir {
-            self.vault
-                .list(from, true)?
-                .into_iter()
-                .filter(|e| !e.is_dir)
-                .map(|e| e.path)
-                .collect()
-        } else {
-            vec![from.to_string()]
-        };
+        let moved = self.files_moved_by(from)?;
         let map_path = |p: &str| -> String {
             if p == from {
                 to_n.to_string()
@@ -2097,17 +2200,10 @@ impl FileService {
 
         // Gather what needs rewriting before anything moves.
         let (old_set, sources, all_paths, aliases) = if update_links {
+            let sources = self.link_sources(&moved)?;
+            self.check_link_sources(from, &sources)?;
             let index = self.index();
             let old_set = index.file_set()?;
-            let mut sources: BTreeSet<String> = BTreeSet::new();
-            for p in &moved {
-                for b in index.backlinks(p)? {
-                    sources.insert(b.source);
-                }
-                if p.to_lowercase().ends_with(".md") {
-                    sources.insert(p.clone());
-                }
-            }
             let all_paths: Vec<String> = self
                 .vault
                 .list("", true)?
@@ -2115,27 +2211,6 @@ impl FileService {
                 .filter(|e| !e.is_dir)
                 .map(|e| e.path)
                 .collect();
-            // Links are rewritten in other notes; an agent may not change read-only ones that way.
-            let rules = self.rules()?;
-            let blocked: Vec<&String> = sources
-                .iter()
-                .filter(|p| access_for(&rules, p).is_some())
-                .collect();
-            if !blocked.is_empty() {
-                let shown: Vec<&str> = blocked
-                    .iter()
-                    .filter(|p| Context::visible(&rules, p))
-                    .map(|p| p.as_str())
-                    .collect();
-                return Err(Error::Denied(format!(
-                    "moving {from} would change links in notes agents can't change directly{}",
-                    if shown.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", shown.join(", "))
-                    }
-                )));
-            }
             let aliases = index.aliases()?;
             (Some(old_set), sources, all_paths, aliases)
         } else {
@@ -2236,10 +2311,24 @@ impl FileService {
     }
 
     /// The vault's bookmarks, in the user's order. They live in the app's settings, not in the vault.
+    /// The vault's bookmarks. An agent sees only those it may see: none on hidden paths (and no
+    /// file bookmarks at all while the folder rules can't be read).
     pub fn bookmarks(&self) -> Vec<Bookmark> {
+        let rules = self.rules().ok();
         crate::vault_state::bookmarks_for(self.vault.root())
             .unwrap_or_default()
             .into_iter()
+            .filter(|path| {
+                path.starts_with("search:")
+                    || path.starts_with("query:")
+                    || rules.as_ref().is_some_and(|rules| {
+                        let real = self
+                            .vault
+                            .canonical_rel(path)
+                            .unwrap_or_else(|_| path.clone());
+                        Context::visible(rules, &real)
+                    })
+            })
             .map(|path| Bookmark {
                 // Saved searches and structured queries always "exist".
                 exists: path.starts_with("search:")
@@ -2263,6 +2352,8 @@ impl FileService {
             crate::query::parse(q.trim())?;
             format!("query:{}", q.trim())
         } else {
+            // A hidden path reads as "not found", like a missing one.
+            self.check_read(path)?;
             self.vault.stat(path)?.path
         };
         if path.is_empty() {
@@ -2282,6 +2373,10 @@ impl FileService {
     pub fn remove_bookmark(&self, path: &str) -> Result<Vec<Bookmark>> {
         self.check_app_write(AppScope::Bookmarks)?;
         let path = normalize(path)?;
+        if !path.starts_with("search:") && !path.starts_with("query:") {
+            // A hidden path reads as "not found", bookmarked or not.
+            self.check_read(&path)?;
+        }
         let mut found = false;
         crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
             let before = list.len();
@@ -3090,6 +3185,13 @@ mod tests {
             ("external", "before")
         );
         w.files.write("Ideas.md", "mine", None).unwrap();
+        // Another file's version can't be restored over this one.
+        w.files.create("Other.md", "other").unwrap();
+        assert!(matches!(
+            w.files.restore("Other.md", hist[0].id, None),
+            Err(Error::NotFound(_))
+        ));
+        assert_eq!(text(&w, "Other.md"), "other");
         w.files.restore("Ideas.md", hist[0].id, None).unwrap();
         assert_eq!(text(&w, "Ideas.md"), "changed in another editor");
         assert_eq!(

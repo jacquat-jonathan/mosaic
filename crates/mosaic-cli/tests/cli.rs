@@ -295,6 +295,39 @@ fn create_read_append_and_patch() {
 }
 
 #[test]
+fn an_undo_that_is_only_proposed_says_so() {
+    let dir = fixture();
+    let v = dir.path();
+    assert_eq!(
+        mosaic(v, &["create", "Notes/Undo.md"], Some("one\n")).code,
+        0
+    );
+    assert_eq!(
+        mosaic(v, &["append", "Notes/Undo.md", "--content", "two"], None).code,
+        0
+    );
+    let edited = json(v, &["activity"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["path"] == "Notes/Undo.md" && a["action"] == "edited")
+        .expect("the append")["id"]
+        .as_i64()
+        .unwrap()
+        .to_string();
+    // Restricted to another folder, the undo becomes a proposal and nothing changes on disk.
+    let out = mosaic(v, &["--may-change", "Elsewhere", "undo", &edited], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.starts_with("proposed:"), "{}", out.stdout);
+    assert!(out.stdout.contains("proposal "), "{}", out.stdout);
+    assert!(!out.stdout.contains("undone"), "{}", out.stdout);
+    assert_eq!(
+        std::fs::read_to_string(v.join("Notes/Undo.md")).unwrap(),
+        "one\ntwo"
+    );
+}
+
+#[test]
 fn a_stale_hash_is_a_conflict_with_exit_code_3() {
     let dir = fixture();
     let v = dir.path();

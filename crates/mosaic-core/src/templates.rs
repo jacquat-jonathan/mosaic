@@ -193,6 +193,28 @@ pub fn fill(source: &str, c: &TemplateContext) -> String {
         })
         .into_owned()
 }
+/// The default template for a new note at `path`. One set by a rule the agent can't see (for a
+/// hidden folder, or naming a hidden template) is refused without naming the rule or template.
+pub(crate) fn visible_default(
+    ws: &Workspace,
+    config: &TemplateConfig,
+    path: &str,
+) -> Result<TemplateResolution> {
+    let resolved = config.resolve(path);
+    if let Some(folder) = &resolved.rule_folder {
+        let rule = TemplateRule {
+            folder: folder.clone(),
+            template: resolved.template.clone(),
+        };
+        if ws.template_rule_hidden(&rule)? {
+            return Err(Error::Denied(
+                "The default template here is set by the person and hidden from you; choose a template or a blank note".into(),
+            ));
+        }
+    }
+    Ok(resolved)
+}
+
 pub fn render(
     ws: &Workspace,
     config: &TemplateConfig,
@@ -211,7 +233,7 @@ pub fn render(
             rule_folder: None,
         }
     } else {
-        config.resolve(&path)
+        visible_default(ws, config, &path)?
     };
     let c = context(&path, req.timestamp.as_deref())?;
     let (content, hash) = if let Some(t) = &resolved.template {
@@ -341,10 +363,10 @@ mod tests {
                 access: Access::Hidden,
                 written_as: None,
             }]);
-        assert!(matches!(
-            render(&agent, &config, &request),
-            Err(Error::NotFound(_))
-        ));
+        // The folder's default template is hidden: refused without naming it.
+        let e = render(&agent, &config, &request).unwrap_err();
+        assert_eq!(e.code(), "denied", "{e}");
+        assert!(!e.to_string().contains("Templates"), "{e}");
         assert!(agent.set_template_config(config).is_err());
     }
     #[test]

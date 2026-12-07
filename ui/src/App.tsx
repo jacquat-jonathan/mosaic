@@ -24,6 +24,7 @@ import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
 import { Resizer } from "./views/Resizer";
 import { HistoryModal } from "./views/HistoryModal";
+import { UpdatePrompt } from "./views/UpdatePrompt";
 import { AreaSidebar } from "./views/AreaSidebar";
 import { useWorkspace } from "./state/workspace";
 import { contextKind, isSpecialTab } from "./views/specialTabs";
@@ -109,6 +110,7 @@ export function App() {
       <Picker />
       <NewNoteDialog />
       <HistoryModal />
+      <UpdatePrompt />
       {vault && <ErrorToast />}
     </>
   );

@@ -12,7 +12,9 @@ Everything stays on your disk. Notes and attachments remain ordinary files; inde
 uses a per-vault SQLite database under `.mosaic/`. There is no telemetry and no vault upload. Mosaic
 goes online only in these cases:
 
-- **Updates:** it reads GitHub Releases only when you click **Check for updates** or **Download update**.
+- **Updates:** it reads GitHub Releases at launch and once a day (turn this off in **Settings › About & updates**),
+  and when you click **Check for updates**. Nothing is downloaded until you choose to
+  install, unless you turn on automatic downloads.
 - **Subscribed calendars:** while the Calendar is open, it checks every 5 minutes and when you return
   to the window, and downloads each calendar you subscribed to once that calendar's refresh interval
   (30 minutes unless you change it) has passed.
@@ -294,7 +296,11 @@ Subscription URLs are stored in the macOS Keychain, while disposable feed caches
 
 ## Update
 
-Open **Settings › About & updates** (⌘,).
+When Mosaic opens it checks for a new release (turn this off in **Settings › About & updates**).
+If one is found, a dialog shows what's new with **Install now**, **Later** and **Skip this version**,
+and an **Update available** badge sits next to the version number in the title bar until you update.
+
+You can also open **Settings › About & updates** (⌘,).
 
 1. **Check for updates** reads public GitHub Releases metadata over HTTPS. Only complete, stable
    universal releases with a valid signed manifest are offered; drafts and prereleases are ignored.

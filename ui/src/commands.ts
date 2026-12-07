@@ -22,6 +22,7 @@ import { isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
 import { vaultPrefs } from "./state/vaultPreferences";
+import { showTour } from "./state/tour";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -268,6 +269,7 @@ const buildCommands = (): Command[] => [
   { id: "zoom-in", label: "Zoom in", keys: { code: "Equal", meta: true }, run: () => zoom(1) },
   { id: "zoom-out", label: "Zoom out", keys: { code: "Minus", meta: true }, run: () => zoom(-1) },
   { id: "zoom-reset", label: "Actual size (reset zoom)", keys: { code: "Digit0", meta: true }, run: () => zoom(0) },
+  { id: "feature-tour", label: "Show feature tour", run: () => showTour() },
   { id: "feedback", label: "Send feedback…", run: () => useFeedback.getState().show() },
   { id: "check-updates", label: "Check for updates", run: () => useUi.getState().openSettings("about") },
   { id: "shortcuts", label: "Show keyboard shortcuts", run: () => useUi.getState().openSettings("shortcuts") },

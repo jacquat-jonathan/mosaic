@@ -6,6 +6,7 @@ import { errorMessage, type Release, type UpdateStatus } from "../ipc/types";
 import { renderInlineMarkdown } from "../markdown";
 import { useUpdateFlow, checkForUpdates, downloadUpdate, restartToUpdate } from "../state/updates";
 import { useSettings } from "../state/settings";
+import { showTour } from "../state/tour";
 import { AppPreference } from "./PreferenceControls";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./aboutSettings.css";
@@ -26,6 +27,11 @@ export function AboutSettings() {
           hint="App-wide · Download and verify signed updates in the background. You choose when to install and restart."
         />
       )}
+      <SettingRow label="Feature tour" hint="A short look at what Mosaic can do.">
+        <Button variant="secondary" onClick={showTour}>
+          Show tour
+        </Button>
+      </SettingRow>
       <Updates />
     </DesignSystemScope>
   );

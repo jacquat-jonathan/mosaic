@@ -127,6 +127,6 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   workspace:
     "startup destination restore previous plan today specific note sidebar context panel visibility default width",
   shortcuts: "keyboard shortcuts bindings",
-  about: "version updates automatic check download installation CLI release source",
+  about: "version updates automatic check download installation CLI release source feature tour guide onboarding",
   ai: "connections permissions review safety Claude MCP",
 };

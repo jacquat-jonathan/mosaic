@@ -167,6 +167,8 @@ for an agent must do the same.
 - *Chat*: the in-app chat is itself an AI client; an agent talking to it over MCP has no use.
 - *Agent skill mirror*: `mirror_agents` rewrites the `.claude/skills` an agent is loaded with; the app
   runs it.
+- *Graph view data*: `link_graph` returns every note and link at once for drawing; agents follow links
+  note by note with `get_backlinks` and `outline`.
 - *Test harness*: `native_smoke::*`, only in the `native-smoke` build.
 
 ## Slices
@@ -390,6 +392,7 @@ names in Notes are proposals for the slice, not commitments.
 | `html_preview_document` | excluded (UI rendering; agents use `render`) | |
 | `search` | `search` | |
 | `backlinks` | `get_backlinks` | |
+| `link_graph` | excluded (UI drawing data: the whole vault's link graph for the graph view; agents use `get_backlinks` and `outline` per note) | |
 | `tags` | `list_tags` | |
 | `aliases` | `list_aliases` | |
 | `outline` | `outline` | |

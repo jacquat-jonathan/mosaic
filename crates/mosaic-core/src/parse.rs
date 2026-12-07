@@ -173,19 +173,27 @@ fn blank_inline_code(line: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| line.to_string())
 }
 
-fn yaml_strings(v: &serde_norway::Value) -> Vec<String> {
+/// The strings of a frontmatter list property, given as a YAML list or as one comma-separated
+/// string (`tags: a, b`), as Obsidian reads it. Items of a YAML list are kept whole, commas
+/// included. With `strip_hash`, a leading `#` is dropped (tags may be written `#tag`); aliases
+/// keep theirs, since `#1` or `#hashtag` is a valid alias.
+fn yaml_strings(v: &serde_norway::Value, strip_hash: bool) -> Vec<String> {
+    let clean = |s: &str| {
+        let s = s.trim();
+        if strip_hash {
+            s.trim_start_matches('#').to_string()
+        } else {
+            s.to_string()
+        }
+    };
     match v {
-        serde_norway::Value::String(s) => s
-            .split(',')
-            .map(|p| p.trim().trim_start_matches('#').to_string())
-            .filter(|p| !p.is_empty())
-            .collect(),
+        serde_norway::Value::String(s) => {
+            s.split(',').map(clean).filter(|p| !p.is_empty()).collect()
+        }
         serde_norway::Value::Sequence(items) => items
             .iter()
             .filter_map(|i| match i {
-                serde_norway::Value::String(s) => {
-                    Some(s.trim().trim_start_matches('#').to_string())
-                }
+                serde_norway::Value::String(s) => Some(clean(s)),
                 serde_norway::Value::Number(n) => Some(n.to_string()),
                 _ => None,
             })
@@ -241,8 +249,8 @@ pub fn parse(text: &str) -> Parsed {
         {
             for (k, v) in &map {
                 match k.as_str() {
-                    Some("aliases") | Some("alias") => p.aliases.extend(yaml_strings(v)),
-                    Some("tags") | Some("tag") => p.tags.extend(yaml_strings(v)),
+                    Some("aliases") | Some("alias") => p.aliases.extend(yaml_strings(v, false)),
+                    Some("tags") | Some("tag") => p.tags.extend(yaml_strings(v, true)),
                     _ => {}
                 }
             }
@@ -449,6 +457,22 @@ mod tests {
         );
         assert_eq!(parse("---\ntags: [a]\n---").tags, vec!["a"]);
         assert_eq!(parse("---\n# not closed\n").frontmatter, None);
+    }
+
+    #[test]
+    fn aliases_keep_their_hash_and_list_items_stay_whole() {
+        // A leading `#` is part of an alias, though a tag may be written with one.
+        let p = parse("---\naliases: [\"#1\", \"#hashtag\", Plain]\ntags: [\"#a\", b]\n---\n");
+        assert_eq!(p.aliases, vec!["#1", "#hashtag", "Plain"]);
+        assert_eq!(p.tags, vec!["a", "b"]);
+        // A list item keeps its commas.
+        let p = parse("---\naliases:\n  - Smith, John\n  - JS\n---\n");
+        assert_eq!(p.aliases, vec!["Smith, John", "JS"]);
+        // One string is split on commas, as Obsidian does; the singular key works too.
+        let p = parse("---\nalias: \"#One, Two\"\n---\n");
+        assert_eq!(p.aliases, vec!["#One", "Two"]);
+        let p = parse("---\ntags: \"#x, y\"\n---\n");
+        assert_eq!(p.tags, vec!["x", "y"]);
     }
 
     const HOME: &str = "---\naliases: [Start, Index]\ntags: [hub]\ncustom_key: keep me\n---\n# Home\n\nSee [[Projects/Mosaic/Plan|the plan]], [[Ideas]] and [[Ideas#Later]].\nEmbedded: ![[diagram.png]]\n\n```\n[[not a link]] #notatag\n```\n\nInline `[[nope]]` and [md](../Other%20Note.md#Sec) and [web](https://x.y) #hub #area/work\nEnd ^blk-1\n";

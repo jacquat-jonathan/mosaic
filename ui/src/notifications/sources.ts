@@ -92,8 +92,32 @@ const taskDueSoon: NotificationSource = {
   },
 };
 
+/** An event or work session is "starting soon" this many minutes before it starts. */
+export const STARTING_SOON_MINUTES = 10;
+
+const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const startingSoon: NotificationSource = {
+  kind: "starting-soon",
+  label: "Starting soon",
+  derive: ({ upcoming = [], now }) =>
+    upcoming
+      .filter((u) => u.start > now.getTime() && u.start - now.getTime() <= STARTING_SOON_MINUTES * 60_000)
+      .map(
+        (u): Notification => ({
+          id: `starting-soon:${u.kind}:${u.id}`,
+          kind: "starting-soon",
+          severity: "info",
+          title:
+            u.kind === "session" ? `Work on ${u.title} at ${time(u.start)}` : `${u.title} starts at ${time(u.start)}`,
+          detail: u.kind === "session" ? "A planned work session starts soon." : undefined,
+          at: u.start,
+          target: { view: "calendar" },
+        }),
+      ),
+};
+
 /** Registers the built-in sources. Idempotent. */
 export function registerBuiltInSources() {
-  for (const source of [reviewNeeded, workflowFinished, workflowFailed, taskDueSoon])
+  for (const source of [reviewNeeded, workflowFinished, workflowFailed, taskDueSoon, startingSoon])
     registerNotificationSource(source);
 }

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Mac notifications:** while Mosaic is in the background, finished or failed workflows, notes waiting for review, tasks due soon and downloaded updates appear in Notification Center. Events and work sessions starting in the next 10 minutes get a reminder even while you're using Mosaic, and show in the in-app notifications too. Several at once become one summary. macOS asks for permission the first time; turn them off in Settings › Workspace.
 - **A tour for new installs:** the first time Mosaic opens, a short tour shows what it can do: writing and linking, search, canvases, planning and AI. Replay it any time from Settings › About & updates or the command palette (“Show feature tour”).
 - **Updates announce themselves:** when Mosaic opens and finds a new version, a dialog shows what's new and lets you install it now, later, or skip that version. An **Update available** badge also appears next to the version number until you update. Automatic checks can be turned off in Settings › About & updates.
 - **The Board remembers collapsed epics:** an epic you collapse on the Board stays collapsed when you switch views or restart Mosaic, until you expand it again. Each vault remembers its own. Adding a task to a collapsed epic still opens it.

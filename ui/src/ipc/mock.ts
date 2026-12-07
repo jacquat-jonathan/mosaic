@@ -32,6 +32,8 @@ import type {
   UpdatePlannerTask,
   UpdatePlannerWorkSession,
   Version,
+  GraphEdge,
+  GraphNode,
 } from "./types";
 import type { commands, Day, DayTask, DesktopState } from "./bindings";
 import { kindOf } from "./kinds";
@@ -2740,6 +2742,46 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
+  linkGraph: async () => {
+    // Wiki links only, like the mock's backlinks; the core also follows Markdown links and canvas cards.
+    const isNote = (p: string) => ["markdown", "canvas", "excalidraw"].includes(kindOf(p));
+    const entries = fileEntries();
+    const paths = [...files.keys()].filter(isNote).sort();
+    const notes = new Set(paths);
+    const nodes: GraphNode[] = paths.map((path) => ({
+      id: path,
+      path,
+      title: path
+        .split("/")
+        .pop()!
+        .replace(/\.(md|canvas|excalidraw)$/, ""),
+      missing: false,
+    }));
+    const edges = new Map<string, GraphEdge>();
+    const missing = new Map<string, string>();
+    for (const source of paths)
+      for (const m of files.get(source)!.content.matchAll(/!?\[\[([^\]]+)\]\]/g)) {
+        const written = parseWikiLink(m[1]).target;
+        if (!written) continue;
+        const to = resolveLink(written, entries, source);
+        let target: string;
+        if (to) {
+          if (!notes.has(to) || to === source) continue;
+          target = to;
+        } else {
+          if (!["markdown", "other"].includes(kindOf(written))) continue;
+          const key = written.toLowerCase().replace(/\.md$/, "");
+          target = `missing:${key}`;
+          if (!missing.has(target)) missing.set(target, written.split("/").pop()!.replace(/\.md$/i, ""));
+        }
+        edges.set(`${source}\n${target}`, { source, target });
+      }
+    for (const [id, title] of [...missing].sort()) nodes.push({ id, path: null, title, missing: true });
+    return {
+      nodes,
+      edges: [...edges.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
+    };
+  },
   tags: async () => {
     {
       const counts = new Map<string, number>();
@@ -2948,6 +2990,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
   search: ["search", ["query", "limit"]],
   backlinks: ["backlinks", ["path"]],
+  link_graph: ["linkGraph", []],
   tags: ["tags", []],
   aliases: ["aliases", []],
   outline: ["outline", ["path"]],

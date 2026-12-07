@@ -22,6 +22,7 @@ import { isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
 import { vaultPrefs } from "./state/vaultPreferences";
+import { api } from "./ipc/api";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -39,6 +40,11 @@ export interface Command {
   run(): void;
   /** Hidden from the palette (and shortcut ignored) when this returns false. */
   when?(): boolean;
+  /**
+   * The shortcut works from any app (the system takes it, see captureShortcut.ts), so the window's
+   * own keyboard handling leaves it alone.
+   */
+  global?: boolean;
 }
 
 const KEY_LABELS: Record<string, string> = {
@@ -51,6 +57,7 @@ const KEY_LABELS: Record<string, string> = {
   BracketRight: "]",
   Equal: "=",
   Minus: "-",
+  Space: "Space",
 };
 
 /** "⌥⇧⌘P"-style label, in the order macOS menus use. */
@@ -148,6 +155,14 @@ const buildCommands = (): Command[] => [
     when: () => vaultPrefs().daily_notes_enabled,
     keys: { code: "KeyD", meta: true, shift: true },
     run: () => void openDailyNote(),
+  },
+  {
+    id: "quick-capture",
+    label: "Quick capture: add a thought or a task",
+    keys: { code: "Space", meta: true, shift: true },
+    global: true,
+    when: () => !!useVault.getState().vault,
+    run: () => void api.showCapture(),
   },
   {
     id: "export-html",

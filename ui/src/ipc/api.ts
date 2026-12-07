@@ -68,6 +68,8 @@ export const api = {
   templateStarters: () => cmd.templateStarters(),
   write: (path: string, content: string, expectedHash?: string | null, root?: string) =>
     cmd.writeFile(path, content, expectedHash ?? null, root ?? null),
+  /** Adds text at the end of a note (on a new line), creating the note if it's missing. */
+  append: (path: string, content: string, root?: string) => cmd.appendFile(path, content, root ?? null),
   mkdir: (path: string) => cmd.makeDir(path),
   rename: (from: string, to: string) => cmd.renamePath(from, to),
   unfinishedRenames: () => cmd.unfinishedRenames(),
@@ -210,6 +212,10 @@ export const api = {
   agentRules: () => cmd.getAgentRules(),
   printWindow: () => (inTauri ? cmd.printWindow() : Promise.resolve(window.print())),
   syncMenu: (items: MenuItemSync[]) => cmd.syncMenu(items),
+  /** The global quick capture shortcut, as a menu accelerator ("Shift+Cmd+Space"); null: none. */
+  setCaptureShortcut: (accelerator: string | null) => cmd.setCaptureShortcut(accelerator),
+  showCapture: () => cmd.showCapture(),
+  hideCapture: () => cmd.hideCapture(),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   linkMention: (source: string, line: number, text: string, target: string) =>
     cmd.linkMention(source, line, text, target),

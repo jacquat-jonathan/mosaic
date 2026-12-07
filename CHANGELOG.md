@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Quick capture:** press ⇧⌘Space from any app to jot a thought into today’s daily note or your `Inbox.md` note, or to add a task to the Board, without leaving what you’re doing. ↵ saves, ⌘1–3 picks where it goes, esc closes. It’s also in File › Quick Capture…, and Settings › Shortcuts can change the keys.
 - **The Board remembers collapsed epics:** an epic you collapse on the Board stays collapsed when you switch views or restart Mosaic, until you expand it again. Each vault remembers its own. Adding a task to a collapsed epic still opens it.
 - **Extending a work session no longer moves it:** dragging the top or bottom edge of a work session or event in the week and day views sometimes moved the whole item instead of resizing it. The edges now only resize, and dropping an item back where it was no longer saves a change.
 - **Late and overnight sessions keep their length:** pressing the end of a session that runs past 23:00 (or the start of one before 05:00) shrank it to the visible hours. Sessions that run past midnight now draw to the bottom of their day and resize correctly.

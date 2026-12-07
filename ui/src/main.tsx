@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { CaptureWindow } from "./views/CaptureWindow";
 import "./styles.css";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
@@ -11,14 +12,15 @@ for (const type of ["dragover", "drop"]) {
   });
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+/** The quick capture window (src-tauri/src/capture.rs marks it; `?window=capture` in the browser). */
+const isCapture =
+  !!(window as { __MOSAIC_CAPTURE__?: boolean }).__MOSAIC_CAPTURE__ ||
+  new URLSearchParams(location.search).get("window") === "capture";
+
+createRoot(document.getElementById("root")!).render(<StrictMode>{isCapture ? <CaptureWindow /> : <App />}</StrictMode>);
 
 // Dev-only handle for driving the mock backend from browser automation.
-if (import.meta.env.DEV) {
+if (import.meta.env.DEV && !isCapture) {
   void Promise.all([
     import("./ipc/api"),
     import("./ipc/mock"),

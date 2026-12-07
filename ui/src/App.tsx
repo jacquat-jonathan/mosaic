@@ -13,6 +13,7 @@ import { Workspace } from "./views/Workspace";
 import { ConfirmDialog, ContextMenu, ErrorToast, PromptDialog } from "./views/Overlays";
 import { revealInTree } from "./actions";
 import { useShortcuts } from "./shortcuts";
+import { startCaptureShortcut } from "./captureShortcut";
 import { startMenu } from "./menu";
 import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi } from "./state/ui";
 import { RightPanel } from "./views/RightPanel";
@@ -82,6 +83,7 @@ export function App() {
     keep(startVaultSync());
     keep(startBookmarkSync());
     keep(startMenu());
+    keep(Promise.resolve(startCaptureShortcut()));
     keep(
       startUpdateListeners().then((off) => {
         if (cancelled) return off;

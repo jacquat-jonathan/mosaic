@@ -589,8 +589,8 @@ export type GraphEdge = {
 
 export type GraphNode = {
 	/**
-	 *  The note's vault path; `missing:<target>` for a link to a note that doesn't exist yet, so the
-	 *  two can never collide.
+	 *  The note's vault path, or `missing:<target>` for a link to a note that doesn't exist yet
+	 *  (check `missing`, not the prefix: a file may be named like that).
 	 */
 	id: string,
 	/**  Vault path of the note; `None` when it is missing. */

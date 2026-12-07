@@ -10,6 +10,8 @@ async function openAppearance(page: Page) {
 }
 
 test("every palette colors notes, navigation, settings and dialogs in both modes", async ({ page }, info) => {
+  // Eighteen palettes in two schemes, each with a screenshot.
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 1000 });
   const appearance = await openAppearance(page);
   for (const palette of COLOR_THEMES) {

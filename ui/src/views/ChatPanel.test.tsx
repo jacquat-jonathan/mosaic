@@ -22,6 +22,9 @@ const agent: Agent = {
   model: null,
   may_change: [],
   web: false,
+  run_on: [],
+  run_on_unknown: [],
+  ask: null,
   instructions: "Review",
 };
 const user: ChatItem = { kind: "user", text: "Summarize", agent: null, context: [], selection: null, model: null };

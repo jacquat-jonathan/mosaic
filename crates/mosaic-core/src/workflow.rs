@@ -721,6 +721,9 @@ mod tests {
             model: None,
             may_change: vec![],
             web: false,
+            run_on: vec![],
+            run_on_unknown: vec![],
+            ask: None,
             instructions: String::new(),
         };
         let agents = [agent];

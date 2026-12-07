@@ -353,6 +353,28 @@ mod tests {
     use crate::{Vault, index::Index};
     use std::time::Instant;
 
+    #[test]
+    fn a_wrong_run_on_value_does_not_stop_a_schedule() {
+        use chrono::{Local, TimeZone};
+        let agent = crate::agents::parse_agent(
+            "Agents/Daily.md",
+            "Daily",
+            false,
+            "---\nrun-on: [folder]\nschedule: daily 08:00\n---\nGo.\n",
+        );
+        assert_eq!(trigger_error(&agent), None);
+        let now = Local
+            .with_ymd_and_hms(2026, 10, 7, 8, 1, 0)
+            .single()
+            .unwrap();
+        let cfg = TesseraSettings {
+            last_checked: now.timestamp() - 120,
+            ..TesseraSettings::default()
+        };
+        let runs = crate::workflow::scheduled_runs(&[agent], &cfg, now, false);
+        assert_eq!(runs.len(), 1);
+    }
+
     struct Fixture {
         _vault: tempfile::TempDir,
         _state: tempfile::TempDir,

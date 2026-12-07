@@ -41,6 +41,9 @@ const agent = (name: string, overrides: Partial<Agent> = {}): Agent => ({
   model: null,
   may_change: [],
   web: false,
+  run_on: [],
+  run_on_unknown: [],
+  ask: null,
   instructions: `Do the ${name} work`,
   ...overrides,
 });

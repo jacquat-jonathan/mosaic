@@ -521,6 +521,13 @@ function mockAgents(): Agent[] {
       const body = f.content.slice(fm?.[0].length ?? 0).trim();
       const allowed = props["may-change"] ?? props.may_change;
       const events = props.on;
+      const runOn = props["run-on"] ?? props.run_on;
+      const kinds = (Array.isArray(runOn) ? runOn : runOn == null ? [] : [runOn])
+        .filter((v): v is string => typeof v === "string")
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const known = ["note", "selection", "task"] as const;
+      const ask = typeof props.ask === "string" ? props.ask.trim() : "";
       return {
         name: String(props.name ?? title)
           .toLowerCase()
@@ -535,6 +542,9 @@ function mockAgents(): Agent[] {
         model: typeof props.model === "string" ? props.model : null,
         may_change: Array.isArray(allowed) ? allowed.map(String) : typeof allowed === "string" ? [allowed] : [],
         web: props.web === true || ["true", "yes", "on"].includes(String(props.web).toLowerCase()),
+        run_on: known.filter((k) => kinds.some((v) => v.toLowerCase() === k)),
+        run_on_unknown: [...new Set(kinds.filter((v) => !known.some((k) => k === v.toLowerCase())))],
+        ask: ask || null,
         instructions: body,
       };
     });

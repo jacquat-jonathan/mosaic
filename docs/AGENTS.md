@@ -36,7 +36,9 @@ write shows up in the app within a second.
   and, for Mosaic, `schedule`, `on` (for example `created in Daily/`), `model`, `may-change`
   (folders it may write without review, plus `planner:` if its scheduled runs may change Board
   tasks and calendar items, and `subscriptions:` for calendar subscriptions; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
-  the web; off by default); the body is its instructions. `on` can be one event or a
+  the web; off by default), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
+  appears in that kind's menu and nowhere else; unknown values are ignored) and `ask` (a question put to the person only when they start it by hand,
+  never in scheduled or event runs; their reply reaches the run); the body is its instructions. `on` can be one event or a
   list and may coexist with `schedule`; automatic workflows run only while Mosaic is open. When the
   person points you at one, or names an agent, **act
   as that agent**: follow its instructions for this task. `list_agents` lists them; each is also an MCP

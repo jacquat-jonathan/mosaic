@@ -269,6 +269,12 @@ export type Agent = {
 	may_change: string[],
 	/**  Whether its runs may use web search and fetch (`web: true`). Off unless the person opts in. */
 	web: boolean,
+	/**  What a person can run it on (`run-on: [note, selection, task]`); it appears in those menus only. */
+	run_on: SubjectKind[],
+	/**  `run-on` values Mosaic doesn't know, kept so the app can say so. They never block a start. */
+	run_on_unknown: string[],
+	/**  A question put to the person when they start it (`ask`), whose reply the run receives. */
+	ask: string | null,
 	/**  The body: what the agent does. */
 	instructions: string,
 };
@@ -983,6 +989,9 @@ export type ServerEntry = {
 	command: string,
 	args: string[],
 };
+
+/**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
+export type SubjectKind = "note" | "selection" | "task";
 
 export type SubscriptionView = {
 	id: string,

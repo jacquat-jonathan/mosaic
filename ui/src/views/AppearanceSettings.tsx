@@ -1,5 +1,5 @@
-import { useId, type CSSProperties, type ReactNode } from "react";
-import { Plus, RotateCcw } from "lucide-react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { Plus, RotateCcw, Wand2 } from "lucide-react";
 import { Button, IconButton, SegmentedControl, SettingRow, SettingsGroup } from "../design-system/components";
 import { DEFAULT_PREFS, NOTE_SIZE_MAX, NOTE_SIZE_MIN, useSettings } from "../state/settings";
 import { useUi } from "../state/ui";
@@ -7,6 +7,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import { COLOR_THEMES, type ColorTheme, findPalette, MAX_CUSTOM_THEMES, type PaletteDefinition } from "../colorThemes";
 import { duplicateTheme } from "../state/customThemes";
 import { CustomThemeEditor } from "./CustomThemeEditor";
+import { ThemeBuilder } from "./ThemeBuilder";
 import "./appearanceSettings.css";
 
 const APPEARANCE_KEYS = [
@@ -128,7 +129,7 @@ function PaletteOption({ palette, name, selected }: { palette: PaletteDefinition
   );
 }
 
-function ColorThemePicker() {
+function ColorThemePicker({ onOpenBuilder }: { onOpenBuilder(): void }) {
   const selected = useSettings((state) => state.colorTheme);
   const customThemes = useSettings((state) => state.customThemes);
   const id = useId();
@@ -162,6 +163,14 @@ function ColorThemePicker() {
       </div>
       <div className="custom-theme-start">
         <Button
+          variant="primary"
+          data-theme-builder-opener=""
+          disabled={customThemes.length >= MAX_CUSTOM_THEMES}
+          onClick={onOpenBuilder}
+        >
+          <Wand2 aria-hidden="true" /> Open theme builder
+        </Button>
+        <Button
           variant="secondary"
           disabled={customThemes.length >= MAX_CUSTOM_THEMES}
           onClick={() => duplicateTheme(selected, editing ? undefined : `My ${findPalette(selected).name}`)}
@@ -171,7 +180,7 @@ function ColorThemePicker() {
         <span className="mds-hint">
           {customThemes.length >= MAX_CUSTOM_THEMES
             ? `You can keep up to ${MAX_CUSTOM_THEMES} custom themes.`
-            : "Starts from the selected palette. Pick every color and let Mosaic suggest the other mode."}
+            : "The builder guides you step by step. New custom theme copies the selected palette to edit here."}
         </span>
       </div>
       {editing && <CustomThemeEditor key={editing.id} theme={editing} />}
@@ -181,6 +190,27 @@ function ColorThemePicker() {
 
 export function AppearanceSettings() {
   const s = useSettings();
+  const [builder, setBuilder] = useState(false);
+  if (builder)
+    return (
+      <DesignSystemScope className="appearance-settings">
+        <ThemeBuilder
+          onClose={() => {
+            setBuilder(false);
+            // The opener was unmounted with the Appearance page; focus the new one.
+            // It is disabled once the last custom theme slot is used: fall back to the checked palette.
+            requestAnimationFrame(() => {
+              const opener = document.querySelector<HTMLButtonElement>("[data-theme-builder-opener]");
+              const target =
+                opener && !opener.disabled
+                  ? opener
+                  : document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Color theme"] input:checked');
+              target?.focus({ preventScroll: false });
+            });
+          }}
+        />
+      </DesignSystemScope>
+    );
   return (
     <DesignSystemScope className="appearance-settings" role="group" aria-label="Appearance preferences">
       <SettingsGroup title="Theme" description="App-wide · Color mode, palette and accent">
@@ -204,7 +234,7 @@ export function AppearanceSettings() {
             />
           )}
         </AppearanceRow>
-        <ColorThemePicker />
+        <ColorThemePicker onOpenBuilder={() => setBuilder(true)} />
         <AppearanceRow
           name="accent"
           label="Accent color"

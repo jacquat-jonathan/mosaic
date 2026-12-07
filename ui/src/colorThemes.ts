@@ -676,3 +676,63 @@ export function applyColorTheme(
   for (const [key, value] of Object.entries(paletteVariables(name, dark, accent, customs)))
     root.style.setProperty(`--${key}`, value);
 }
+
+/**
+ * Builds a full palette from one colour: the colour becomes the accent (made readable), and its hue
+ * tints the surfaces and text. Returns the light scheme and a suggested dark one.
+ */
+export function paletteFromColor(seed: string): { light: ThemeColors; dark: ThemeColors } {
+  const { h, s } = hexToHsl(seed);
+  const tint = (saturation: number, l: number) => hslToHex({ h, s: Math.min(s, 1) * saturation, l });
+  const light: ThemeColors = {
+    bg: tint(0.35, 0.985),
+    side: tint(0.35, 0.955),
+    text: tint(0.35, 0.14),
+    muted: tint(0.2, 0.4),
+    faint: tint(0.15, 0.56),
+    border: tint(0.3, 0.88),
+    accent: seed,
+  };
+  const surfaces = [light.bg, light.side];
+  light.text = ensureContrast(light.text, surfaces, 7);
+  light.muted = ensureContrast(light.muted, surfaces, 4.5);
+  light.accent = ensureContrast(light.accent, [...surfaces, "#ffffff"], 4.5);
+  light.faint = ensureContrast(light.faint, surfaces, 2.5);
+  return { light, dark: deriveCounterpart(light, "dark") };
+}
+
+const THEME_CODE_VERSION = 1;
+
+/** A shareable text form of a theme: JSON with a version marker, the name and both schemes. */
+export function themeCode(theme: Pick<CustomTheme, "name" | "light" | "dark">): string {
+  return JSON.stringify(
+    { mosaicTheme: THEME_CODE_VERSION, name: theme.name, light: theme.light, dark: theme.dark },
+    null,
+    2,
+  );
+}
+
+/** Reads text from `themeCode` (or any object with a name and both schemes); null when it is not one. */
+export function parseThemeCode(text: string): Pick<CustomTheme, "name" | "light" | "dark"> | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const { name, light, dark } = raw as Record<string, unknown>;
+  const lower = (colors: unknown) =>
+    colors && typeof colors === "object"
+      ? Object.fromEntries(
+          Object.entries(colors as Record<string, unknown>).map(([key, value]) => [
+            key,
+            typeof value === "string" ? value.trim().toLowerCase() : value,
+          ]),
+        )
+      : colors;
+  const [theme] = sanitizeCustomThemes([
+    { id: "custom-import", name: typeof name === "string" ? name : "", light: lower(light), dark: lower(dark) },
+  ]);
+  return theme ? { name: theme.name, light: theme.light, dark: theme.dark } : null;
+}

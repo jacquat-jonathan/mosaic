@@ -6,8 +6,11 @@ import {
   contrastIssues,
   type CustomTheme,
   deriveCounterpart,
+  paletteFromColor,
   paletteVariables,
+  parseThemeCode,
   sanitizeCustomThemes,
+  themeCode,
 } from "./colorThemes";
 import {
   addCustomTheme,
@@ -127,5 +130,25 @@ describe("custom theme actions", () => {
       customThemes: Array.from({ length: 50 }, (_, i) => ({ ...sample, id: `custom-${i}` as const })),
     });
     expect(addCustomTheme({ name: "One more", light: sample.light, dark: sample.dark })).toBeNull();
+  });
+});
+
+describe("theme builder helpers", () => {
+  for (const seed of ["#0f8b8d", "#ffd400", "#ff0000", "#222222", "#ffffff", "#7c3aed"])
+    it(`builds a readable palette from ${seed}`, () => {
+      const palette = paletteFromColor(seed);
+      expect(contrastIssues(palette)).toEqual([]);
+      expect(hexToHsl(palette.light.bg).l).toBeGreaterThan(0.9);
+      expect(hexToHsl(palette.dark.bg).l).toBeLessThan(0.2);
+    });
+
+  it("round-trips theme code and rejects anything else", () => {
+    const code = themeCode(sample);
+    expect(parseThemeCode(code)).toEqual({ name: "Sample", light: sample.light, dark: sample.dark });
+    const shouting = code.replace(sample.light.accent, sample.light.accent.toUpperCase());
+    expect(parseThemeCode(shouting)?.light.accent).toBe(sample.light.accent);
+    expect(parseThemeCode("{nope")).toBeNull();
+    expect(parseThemeCode(JSON.stringify({ name: "x", light: sample.light }))).toBeNull();
+    expect(parseThemeCode(JSON.stringify({ light: sample.light, dark: sample.dark }))?.name).toBe("My theme");
   });
 });

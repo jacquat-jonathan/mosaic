@@ -431,8 +431,10 @@ function AvailableBoardView() {
   /** Archives each picked task on its own, so one stale task doesn't stop the others. */
   const archiveTasks = async (picked: PlannerTask[]) => {
     const failures: string[] = [];
-    for (const task of picked) {
+    for (const pickedTask of picked) {
       if (!isCurrent()) return;
+      // A reload while the dialog was open may have bumped the revision.
+      const task = tasks.find((item) => item.id === pickedTask.id) ?? pickedTask;
       try {
         await api.archivePlannerTask(task.id, task.revision);
       } catch (reason) {

@@ -12,6 +12,7 @@ import { WorkflowList } from "./WorkflowList";
 import {
   allowedFolders,
   canChangePlanner,
+  latestRun,
   pendingForRun,
   workflowRunState,
   workflowTrigger,
@@ -61,9 +62,7 @@ function Context({ name, root }: { name: string; root?: string }) {
   const pending = useReview((state) => state.pending);
   const [error, setError] = useState<string | null>(null);
   const schedule = status?.agents.find((entry) => entry.name === name);
-  const latest = status?.runs
-    .filter((run) => run.agent === name)
-    .sort((left, right) => right.started - left.started || right.id - left.id)[0];
+  const latest = latestRun(status?.runs ?? [], name);
   const needsReview = status?.runs.some((run) => run.agent === name && pendingForRun(run, pending).length > 0);
   const state: RunState =
     schedule?.running || latest?.status === "running"

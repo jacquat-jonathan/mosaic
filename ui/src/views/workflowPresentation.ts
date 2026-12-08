@@ -6,6 +6,17 @@ export function pendingForRun(run: AgentRun | undefined, pending: Proposal[]) {
   if (!run) return [];
   return pending.filter((p) => run.proposal_ids?.includes(p.id));
 }
+/**
+ * The run that tells how a workflow is doing. A run that waits or was cancelled has a later time than the
+ * run it waited for, so it never hides that one; waiting runs count only if there is nothing else.
+ */
+export function latestRun(runs: AgentRun[], agent: string): AgentRun | undefined {
+  const newest = runs.filter((run) => run.agent === agent).sort((a, b) => b.started - a.started || b.id - a.id);
+  return (
+    newest.find((run) => run.status !== "queued" && run.status !== "cancelled") ??
+    newest.find((run) => run.status === "queued")
+  );
+}
 export function runState(run: AgentRun, needsReview = false) {
   switch (run.status) {
     case "queued":

@@ -20,12 +20,15 @@ export function CancelRun({
     busy.current = true;
     const current = vaultOperation();
     const next = document.activeElement === button ? focusAfter(button) : null;
+    let problem: string | null = null;
     try {
       await api.tesseraCancelWaiting(run.id);
     } catch (cause) {
-      if (current()) useUi.getState().showMessage({ text: errorMessage(cause), tone: "error" });
+      problem = errorMessage(cause);
     }
     if (current()) await useAttention.getState().refresh();
+    // After the refresh, which may itself announce that the run has started.
+    if (problem && current()) useUi.getState().showMessage({ text: problem, tone: "error" });
     busy.current = false;
     if (!button.isConnected && document.activeElement === document.body) next?.focus({ preventScroll: true });
   };

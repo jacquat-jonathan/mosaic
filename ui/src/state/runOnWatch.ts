@@ -75,9 +75,10 @@ function check() {
     if (stage <= entry.stage) continue;
     // Every run is recorded as queued before it starts: this record is older than the command's answer.
     if (stage === STAGE.waiting && !entry.waiting) continue;
-    // A run that ends lets the next one start at once: leave its result up until it closes.
+    // A run that ends lets the next one start at once: leave its result, or an error, up until it closes.
     const next = entry.stage === STAGE.waiting && stage === STAGE.running;
-    if (next && outcome && useUi.getState().message === outcome) continue;
+    const { message: shown } = useUi.getState();
+    if (next && shown && (shown === outcome || shown.tone === "error")) continue;
     entry.stage = stage;
     if (stage === STAGE.ended) watched.delete(id);
     const message = messageFor(run, entry.label);

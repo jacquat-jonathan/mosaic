@@ -17,6 +17,7 @@ import {
   allowedFolders,
   canChangePlanner,
   eventFolder,
+  latestRun,
   matchesEventFolder,
   pendingForRun,
   runResult,
@@ -152,12 +153,6 @@ function WorkflowCatalog({
         workspace = useWorkspace.getState();
       for (const pane of workspace.panes) if (pane.tabs.includes(tab)) workspace.closeTab(pane.id, tab);
     }, opener);
-  const latest = new Map<string, AgentRun>();
-  for (const run of status?.runs ?? []) {
-    const previous = latest.get(run.agent);
-    if (!previous || run.started > previous.started || (run.started === previous.started && run.id > previous.id))
-      latest.set(run.agent, run);
-  }
   return (
     <div className="workspace-page workflow-list-page">
       <DesignSystemScope
@@ -241,7 +236,7 @@ function WorkflowCatalog({
           <div className="workflow-list-grid">
             {shown.map((agent) => {
               const schedule = status?.agents.find((entry) => entry.name === agent.name),
-                last = latest.get(agent.name);
+                last = latestRun(status?.runs ?? [], agent.name);
               const running = !!schedule?.running || last?.status === "running",
                 automatic = !!agent.schedule || !!agent.on.length;
               const needsReview = (status?.runs ?? []).some(

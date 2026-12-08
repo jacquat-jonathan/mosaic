@@ -7,6 +7,7 @@ import {
   eventFolder,
   matchesEventFolder,
 } from "./Workflows";
+import { latestRun } from "./workflowPresentation";
 import { parse as parseYaml } from "yaml";
 import type { Agent, AgentRun, Proposal } from "../ipc/types";
 
@@ -140,4 +141,58 @@ test("the question is always written double-quoted, on one line, so Rust reads i
     expect(lines[0], ask).toMatch(/^ask: ".*"$/);
     expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]).ask, ask).toBe(ask);
   }
+});
+
+test.each<[string, [id: number, status: string][], number | undefined]>([
+  [
+    "a failure before a cancelled run",
+    [
+      [2, "cancelled"],
+      [1, "failed"],
+    ],
+    1,
+  ],
+  [
+    "the running one while another waits",
+    [
+      [2, "queued"],
+      [1, "running"],
+    ],
+    1,
+  ],
+  [
+    "the newest of several results, in any order",
+    [
+      [1, "done"],
+      [3, "skipped"],
+      [2, "failed"],
+    ],
+    3,
+  ],
+  [
+    "the newest waiting run if nothing ran",
+    [
+      [1, "queued"],
+      [2, "queued"],
+      [3, "cancelled"],
+    ],
+    2,
+  ],
+  [
+    "nothing if every run was cancelled",
+    [
+      [2, "cancelled"],
+      [1, "cancelled"],
+    ],
+    undefined,
+  ],
+])("a workflow's latest run is %s", (_, runs, expected) => {
+  const run = (id: number, status: string, agent = "a") => ({ id, agent, status, started: 100 + id }) as AgentRun;
+  const all = [run(9, "failed", "other"), ...runs.map(([id, status]) => run(id, status))];
+  expect(latestRun(all, "a")?.id).toBe(expected);
+});
+
+test("the higher id is the latest of two runs that started together", () => {
+  const run = (id: number) => ({ id, agent: "a", status: "done", started: 100 }) as AgentRun;
+  expect(latestRun([run(1), run(2)], "a")?.id).toBe(2);
 });

@@ -46,6 +46,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
     if (task_id) openBoardTask(task_id);
     else if (path) openFile(path);
   };
+  const neverStarted = run?.status === "queued" || run?.status === "cancelled";
   const proposals = pendingForRun(run, pending);
   const items = (events ?? []).reduce<ChatItem[]>(appendTranscriptEvent, []);
   const warnings = items.filter((item) => item.kind === "tool" && item.error).length;
@@ -100,7 +101,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                 {[
                   ["Trigger", run.trigger || "Manual"],
                   ["Model", run.model || "Claude Code default"],
-                  ["Started", new Date(run.started * 1000).toLocaleString()],
+                  [neverStarted ? "Added" : "Started", new Date(run.started * 1000).toLocaleString()],
                   ...(run.finished ? [["Finished", new Date(run.finished * 1000).toLocaleString()]] : []),
                   ["Attempts", String(run.attempts ?? 1)],
                   ...(run.chain_id ? [["Workflow chain", `Depth ${run.chain_depth ?? 0} · ${run.chain_id}`]] : []),

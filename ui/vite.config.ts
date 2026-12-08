@@ -55,12 +55,14 @@ function coverageInstrumentation(): Plugin {
         filename.endsWith("/ipc/bindings.ts")
       )
         return;
+      // Rollup allows null entries in `sources`; Babel's input map type does not.
+      const inputMap = this.getCombinedSourcemap();
       const transformed = await transformAsync(code, {
         filename,
         babelrc: false,
         configFile: false,
         sourceMaps: true,
-        inputSourceMap: this.getCombinedSourcemap(),
+        inputSourceMap: { ...inputMap, sources: inputMap.sources.map((source) => source ?? "") },
         parserOpts: { plugins: ["typescript", "jsx"] },
         plugins: [[babelIstanbul, { cwd: import.meta.dirname }]],
       });

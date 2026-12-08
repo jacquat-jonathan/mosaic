@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { AlertTriangle, Copy, Trash2, Wand2 } from "lucide-react";
+import { AlertTriangle, ClipboardCopy, Copy, Trash2, Wand2 } from "lucide-react";
 import { Button, TextField } from "../design-system/components";
 import { normalizeHex } from "../colorMath";
 import {
@@ -10,6 +10,7 @@ import {
   deriveCounterpart,
   THEME_COLOR_KEYS,
   type ThemeColors,
+  themeCode,
 } from "../colorThemes";
 import { deleteCustomTheme, duplicateTheme, setCustomThemeColor, updateCustomTheme } from "../state/customThemes";
 import { useSettings } from "../state/settings";
@@ -70,11 +71,17 @@ export function ColorField({
   );
 }
 
-export function ContrastWarnings({ theme }: { theme: Pick<CustomTheme, "light" | "dark"> }) {
-  const issues = contrastIssues(theme);
+export function ContrastWarnings({
+  theme,
+  modes = ["light", "dark"],
+}: {
+  theme: Pick<CustomTheme, "light" | "dark">;
+  modes?: readonly ("light" | "dark")[];
+}) {
+  const issues = contrastIssues(theme).filter((issue) => modes.includes(issue.mode));
   const summary =
     issues.length === 0
-      ? "Text, secondary text and accent are readable in both modes."
+      ? `Text, secondary text and accent are readable in ${modes.length === 2 ? "both modes" : `${MODE_LABELS[modes[0]].toLowerCase()} mode`}.`
       : `${issues.length} color ${issues.length === 1 ? "pair is" : "pairs are"} hard to read.`;
   return (
     <div className="custom-theme-contrast" data-ok={issues.length === 0}>
@@ -101,6 +108,7 @@ export function ContrastWarnings({ theme }: { theme: Pick<CustomTheme, "light" |
 export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
   const headingId = useId();
   const canDuplicate = useSettings((state) => state.customThemes.length < MAX_CUSTOM_THEMES);
+  const [copied, setCopied] = useState<string | null>(null);
   return (
     <section className="custom-theme-editor" aria-labelledby={headingId}>
       <h4 id={headingId}>Edit “{theme.name}”</h4>
@@ -153,6 +161,17 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
       </div>
       <ContrastWarnings theme={theme} />
       <div className="custom-theme-actions">
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void navigator.clipboard
+              .writeText(themeCode(theme))
+              .then(() => setCopied("Theme code copied. Paste it into the theme builder's Import a theme."))
+              .catch(() => setCopied("Couldn't copy to the clipboard."))
+          }
+        >
+          <ClipboardCopy aria-hidden="true" /> Copy theme code
+        </Button>
         <Button variant="secondary" disabled={!canDuplicate} onClick={() => duplicateTheme(theme.id)}>
           <Copy aria-hidden="true" /> Duplicate
         </Button>
@@ -177,6 +196,11 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
           <Trash2 aria-hidden="true" /> Delete…
         </Button>
       </div>
+      {copied && (
+        <p className="mds-hint" role="status">
+          {copied}
+        </p>
+      )}
     </section>
   );
 }

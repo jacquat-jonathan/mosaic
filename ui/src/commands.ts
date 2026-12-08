@@ -211,6 +211,13 @@ const buildCommands = (): Command[] => [
     run: () => useWorkspace.getState().closeTab(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
   },
   {
+    id: "pin-tab",
+    label: "Pin / unpin current tab",
+    when: () => !!useWorkspace.getState().activePath(),
+    run: () =>
+      useWorkspace.getState().togglePin(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
+  },
+  {
     id: "split-right",
     label: "Split right",
     keys: { code: "Backslash", meta: true },

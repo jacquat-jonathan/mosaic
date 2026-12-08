@@ -160,3 +160,17 @@
     }
   }
 }
+/* Pinned tabs show a pin (which unpins) instead of a close button; ⌘W and the menu still close. */
+.mosaic-ds.workspace-tabbar .tab.pinned .tab-close:not(.dirty) {
+  display: none;
+}
+.mosaic-ds.workspace-tabbar .tab-pin {
+  flex: none;
+  padding: 2px;
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.workspace-tabbar .tab-pin svg {
+  width: 12px;
+  height: 12px;
+  transform: rotate(45deg);
+}

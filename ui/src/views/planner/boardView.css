@@ -129,3 +129,33 @@
 .mosaic-ds.board-design .planner-empty .mds-button {
   color: var(--mds-text);
 }
+.mosaic-ds.board-design .board-column-select {
+  padding-inline: var(--mds-space-3);
+  font-size: var(--mds-text-small);
+}
+.column-tasks-scope .column-tasks-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mds-space-4);
+  margin-bottom: var(--mds-space-4);
+}
+.column-tasks-scope .column-tasks-select [role="status"] {
+  margin-left: auto;
+  color: var(--mds-text-muted);
+}
+.column-tasks-scope .column-tasks-list {
+  display: grid;
+  gap: var(--mds-space-3);
+  max-height: min(50vh, 420px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.column-tasks-scope .column-tasks-list label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--mds-space-4);
+  overflow-wrap: anywhere;
+}

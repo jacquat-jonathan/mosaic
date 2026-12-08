@@ -329,6 +329,52 @@ describe("planner board", () => {
     ]);
   });
 
+  it("archives the tasks picked in one column and leaves the epic active", async () => {
+    const done = [task("d1", "done"), task("d2", "done", { revision: 4 }), task("d3", "done")];
+    vi.spyOn(api, "plannerTasks").mockImplementation(async (historical) =>
+      historical ? [] : [...activeTasks, ...done],
+    );
+    const archiveTask = vi
+      .spyOn(api, "archivePlannerTask")
+      .mockImplementation(async (id) => ({ ...done.find((item) => item.id === id)!, archived_at: "x" }));
+    const archiveEpic = vi.spyOn(api, "archivePlannerEpic");
+    render(<BoardView />);
+    await screen.findByText("Task d1");
+    expect(screen.queryByLabelText("Select tasks in Epic e1: Blocked")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: Done"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Subtasks go with their task");
+    expect(screen.getByRole("status").textContent).toBe("3 of 3 tasks selected");
+    fireEvent.click(screen.getByRole("button", { name: "Select none" }));
+    expect(screen.getByRole("button", { name: "Archive 0 tasks" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Task d2" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Task d3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive 2 tasks" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(archiveTask.mock.calls).toEqual([
+      ["d2", 4],
+      ["d3", 1],
+    ]);
+    expect(archiveEpic).not.toHaveBeenCalled();
+  });
+
+  it("archives every task it can and reports the ones that failed", async () => {
+    const done = [task("d1", "done"), task("d2", "done")];
+    vi.spyOn(api, "plannerTasks").mockImplementation(async (historical) =>
+      historical ? [] : [...activeTasks, ...done],
+    );
+    const archiveTask = vi.spyOn(api, "archivePlannerTask").mockImplementation(async (id) => {
+      if (id === "d1") throw new Error("stale revision");
+      return { ...done[1], archived_at: "x" };
+    });
+    render(<BoardView />);
+    await screen.findByText("Task d1");
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: Done"));
+    fireEvent.click(await screen.findByRole("button", { name: "Archive 2 tasks" }));
+    expect(await screen.findByText(/1 of 2 tasks could not be archived\. Task d1: stale revision/)).toBeTruthy();
+    expect(archiveTask).toHaveBeenCalledTimes(2);
+  });
+
   it("reorders, archives, restores and deletes epics across lifecycle views", async () => {
     const update = vi.spyOn(api, "updatePlannerEpic").mockImplementation(async (id, input) => ({
       ...activeEpics.find((item) => item.id === id)!,

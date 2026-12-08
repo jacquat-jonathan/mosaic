@@ -11,6 +11,8 @@ import type {
   CreatePlannerEpic,
   CreatePlannerEvent,
   CreatePlannerTask,
+  CreatePlannerTodo,
+  UpdatePlannerTodo,
   CreatePlannerWorkSession,
   IcalImportPreview,
   MovePlannerTask,
@@ -138,6 +140,13 @@ export const api = {
   archivePlannerTask: (id: string, expectedRevision: number) => cmd.plannerArchiveTask(id, expectedRevision),
   restorePlannerTask: (id: string, expectedRevision: number) => cmd.plannerRestoreTask(id, expectedRevision),
   trashPlannerTask: (id: string, expectedRevision: number) => cmd.plannerTrashTask(id, expectedRevision),
+  plannerTodos: () => cmd.plannerTodos(),
+  createPlannerTodo: (input: CreatePlannerTodo) => cmd.plannerCreateTodo(input),
+  updatePlannerTodo: (id: string, input: UpdatePlannerTodo) => cmd.plannerUpdateTodo(id, input),
+  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null) =>
+    cmd.plannerMoveTodo(id, expectedRevision, beforeId),
+  deletePlannerTodo: (id: string, expectedRevision: number) => cmd.plannerDeleteTodo(id, expectedRevision),
+  clearCompletedPlannerTodos: () => cmd.plannerClearCompletedTodos(),
   plannerWorkSessions: (taskId: string | null = null, includeCancelled = false) =>
     cmd.plannerWorkSessions(taskId, includeCancelled),
   createPlannerWorkSession: (input: CreatePlannerWorkSession) => cmd.plannerCreateWorkSession(input),

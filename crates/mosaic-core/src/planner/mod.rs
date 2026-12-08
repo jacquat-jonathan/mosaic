@@ -11,6 +11,7 @@ mod recurrence;
 mod schema;
 mod service;
 mod tasks;
+mod todos;
 
 #[cfg(test)]
 mod tests;
@@ -27,7 +28,7 @@ pub use ical::{
 };
 pub use service::{PlannerService, PlannerUnavailable};
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug)]
 pub struct PlannerStore {
@@ -190,6 +191,42 @@ pub struct MoveTask {
     pub parent_id: Option<String>,
     pub status: TaskStatus,
     pub position: i64,
+}
+
+/// One line of the to-do list: free text, or a Board task shown with its live title and status.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Todo {
+    pub id: String,
+    /// The text of a free to-do; empty for one that points at a task.
+    pub title: String,
+    pub task_id: Option<String>,
+    pub position: i64,
+    pub revision: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    pub completed_at: Option<String>,
+}
+
+/// Exactly one of a non-empty `title` (a free to-do) or a `task_id` (a Board task).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CreateTodo {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UpdateTodo {
+    pub expected_revision: i64,
+    /// New text; only for a free to-do.
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub done: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -766,6 +803,7 @@ pub(super) fn current_revision(tx: &Transaction<'_>, table: &str, id: &str) -> R
         "tasks" => "SELECT revision FROM tasks WHERE id = ?1",
         "work_sessions" => "SELECT revision FROM work_sessions WHERE id = ?1",
         "events" => "SELECT revision FROM events WHERE id = ?1",
+        "todos" => "SELECT revision FROM todos WHERE id = ?1",
         _ => return Err(Error::Invalid(format!("unknown planner table {table}"))),
     };
     tx.query_row(sql, [id], |row| row.get(0))

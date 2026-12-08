@@ -500,6 +500,8 @@ Document bodies keep their independent typography.
 button classes and tokens. Its small preference adapter updates theme/density and unsubscribes
 when the tooltip closes. Arrow/Home/End navigation and Escape retain the selection; cancelled
 link prompts return to the editor and late choices check both the vault and connected editor.
+While a workflow lists `selection` in `run-on`, a Run button opens the matching workflows as the
+shared menu; it comes and goes with them while the toolbar is open.
 The large-note read-only notice owns a separate scope, preserving document typography.
 
 `editor/PropertiesEditor.tsx` shares field styles, switches, chips, icon actions, and notices

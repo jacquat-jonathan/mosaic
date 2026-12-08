@@ -59,12 +59,26 @@ async function saveNote(path: string): Promise<boolean> {
   return !buffer || !(buffer.dirty || buffer.conflict || buffer.deleted || buffer.error);
 }
 
+/** The most characters of selected text a run takes, as `MAX_SELECTION_CHARS` in the backend. */
+const MAX_SELECTION_CHARS = 20_000;
+
+/** Why the backend would refuse this selected text, so the person hears it before the question. */
+function selectionProblem(text: string): string | null {
+  if (!text.trim()) return "Select some text first.";
+  // Characters, as Rust counts them, not UTF-16 units.
+  return [...text].length > MAX_SELECTION_CHARS
+    ? "Select at most 20,000 characters, or run the workflow on the whole note."
+    : null;
+}
+
 /** Asks the question, saves the note and starts the workflow; messages say what happens to the run. */
 export async function startRunOn(agent: Agent, subject: RunSubject): Promise<void> {
   const root = useVault.getState().vault?.root;
   if (!root) return;
   const current = vaultOperation();
   const fail = (text: string) => useUi.getState().showMessage({ text, tone: "error" });
+  const problem = subject.kind === "selection" ? selectionProblem(subject.text) : null;
+  if (problem) return fail(problem);
 
   const answer = await askQuestion(agent);
   if (!answer || !current()) return;

@@ -2,7 +2,7 @@
 // show their shortcuts from here.
 
 import { useUi } from "./state/ui";
-import { addProperty } from "./editor/noteViews";
+import { addProperty, noteSelection } from "./editor/noteViews";
 import { parentOf, useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import {
@@ -79,6 +79,10 @@ const activeDir = () => {
   return a ? parentOf(a) : "";
 };
 const hasActive = () => active() !== null;
+const activeSelection = () => {
+  const a = active();
+  return a ? noteSelection(a) : null;
+};
 
 /** Settings › Appearance › Interface scale bounds (see `sanitize`). */
 const ZOOM_MIN = 0.85;
@@ -172,6 +176,15 @@ const buildCommands = (): Command[] => [
       return !!path && !isSpecialTab(path) && kindOf(path) === "markdown";
     },
     run: () => void pickWorkflow({ kind: "note", path: active()! }),
+  },
+  {
+    id: "run-workflow-selection",
+    label: "Run workflow on selected text…",
+    when: () => !!activeSelection(),
+    run: () => {
+      const selection = activeSelection();
+      if (selection) void pickWorkflow({ kind: "selection", path: selection.path, text: selection.text });
+    },
   },
   {
     id: "file-history",

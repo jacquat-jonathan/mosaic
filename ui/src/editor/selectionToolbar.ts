@@ -1,6 +1,8 @@
 import { EditorSelection, type Extension } from "@codemirror/state";
-import { type EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
-import { useUi } from "../state/ui";
+import { type EditorView, keymap, repositionTooltips, showTooltip, type Tooltip } from "@codemirror/view";
+import { useAttention } from "../state/attention";
+import { runWorkflowItem, workflowsFor } from "../state/runOn";
+import { showMenuWhenReady, useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { linkTextFor } from "../links";
 import { editorContext } from "./context";
@@ -128,6 +130,18 @@ export function addNoteLink(view: EditorView): boolean {
   return true;
 }
 
+/** Opens the workflows for the selected text as a menu under the button. The text is the one selected now. */
+function runOnSelection(view: EditorView, trigger: HTMLElement) {
+  const capture = selected(view);
+  if (!capture) return;
+  const { path } = view.state.facet(editorContext);
+  const bounds = trigger.getBoundingClientRect();
+  void showMenuWhenReady(bounds.left, bounds.bottom + 4, async () => {
+    const item = await runWorkflowItem({ kind: "selection", path, text: capture.text });
+    return item.children ?? [item];
+  });
+}
+
 function button(label: string, title: string, action: () => void, className = "") {
   const element = document.createElement("button");
   element.type = "button";
@@ -151,7 +165,7 @@ function toolbar(view: EditorView) {
     dom.dataset.density = settings.density;
   };
   syncTheme();
-  const unsubscribe = useSettings.subscribe(syncTheme);
+  const stopTheme = useSettings.subscribe(syncTheme);
   dom.setAttribute("role", "toolbar");
   dom.setAttribute("aria-label", "Format selected text");
   dom.append(
@@ -160,6 +174,21 @@ function toolbar(view: EditorView) {
     button("↗", "Add web link (⌘K)", () => void addWebLink(view)),
     button("[[ ]]", "Link to a Mosaic note", () => void addNoteLink(view), "note-link"),
   );
+  const run = button("Run", "Run workflow on selected text", () => runOnSelection(view, run));
+  run.setAttribute("aria-haspopup", "menu");
+  const syncRun = () => {
+    const offered = workflowsFor("selection").length > 0;
+    if (offered === dom.contains(run)) return;
+    if (offered) dom.append(run);
+    else {
+      const focused = document.activeElement === run;
+      run.remove();
+      if (focused) view.focus();
+    }
+    repositionTooltips(view);
+  };
+  if (workflowsFor("selection").length) dom.append(run);
+  const stopRun = useAttention.subscribe(syncRun);
   dom.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -180,7 +209,13 @@ function toolbar(view: EditorView) {
     event.stopPropagation();
     buttons[next]?.focus();
   });
-  return { dom, destroy: unsubscribe };
+  return {
+    dom,
+    destroy() {
+      stopTheme();
+      stopRun();
+    },
+  };
 }
 
 const selectionTooltip = showTooltip.compute(["selection"], (state) => {

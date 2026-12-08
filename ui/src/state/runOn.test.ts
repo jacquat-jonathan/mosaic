@@ -293,3 +293,22 @@ test("a run that starts as the vault changes isn't watched in the new vault", as
   expect(api.tesseraRunOn).toHaveBeenCalledOnce();
   expect(watch.watchRunOn).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["too long", "🧩".repeat(20_001), "Select at most 20,000 characters, or run the workflow on the whole note."],
+  ["blank", " \n\t", "Select some text first."],
+])("a selection that is %s is refused before the question", async (_, text, message) => {
+  open();
+  const ask = vi.spyOn(useUi.getState(), "askText").mockResolvedValue("French");
+  await startRunOn(translate, { kind: "selection", path, text });
+  expect(useUi.getState().message).toEqual({ text: message, tone: "error" });
+  expect(ask).not.toHaveBeenCalled();
+  expect(api.write).not.toHaveBeenCalled();
+  expect(api.tesseraRunOn).not.toHaveBeenCalled();
+});
+
+test("the limit counts characters as the backend does, not UTF-16 units", async () => {
+  const subject: RunSubject = { kind: "selection", path, text: "🧩".repeat(20_000) };
+  await startRunOn(extract, subject);
+  expect(api.tesseraRunOn).toHaveBeenCalledExactlyOnceWith("extract-tasks", subject, null, "/a");
+});

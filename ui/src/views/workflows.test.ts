@@ -7,6 +7,7 @@ import {
   eventFolder,
   matchesEventFolder,
 } from "./Workflows";
+import { parse as parseYaml } from "yaml";
 import type { Agent, AgentRun, Proposal } from "../ipc/types";
 
 test("workflow editing preserves unrelated frontmatter and the source body", () => {
@@ -87,4 +88,46 @@ test("a manual workflow whose frontmatter is empty or null saves without a YAML 
 test("frontmatter that is not a mapping is rejected with a readable message", () => {
   for (const source of ["---\njust text\n---\nB", "---\n- a\n---\nB"])
     expect(() => workflowContent(source, null, [], null, [])).toThrow(/mapping/);
+});
+test("the menu writes run-on as a list and ask as text, in a fixed order", () => {
+  const src = "---\nname: x\nrun_on: [task]\n---\nBody\n";
+  const out = workflowContent(src, null, [], null, [], undefined, false, {
+    runOn: ["selection", "folder", "note", "folder"],
+    ask: "  Which language?  ",
+  });
+  expect(out).not.toContain("run_on");
+  const props = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]);
+  expect(props["run-on"]).toEqual(["note", "selection", "folder"]);
+  expect(props.ask).toBe("Which language?");
+  const cleared = workflowContent(out, null, [], null, [], undefined, false, { runOn: [], ask: "   " });
+  expect(cleared).not.toContain("run-on");
+  expect(cleared).not.toContain("ask");
+});
+test("without a menu, run-on and ask are left as they are", () => {
+  const src = "---\nname: x\nrun_on: [task]\nask: Why?\n---\nBody\n";
+  const out = workflowContent(src, null, [], null, []);
+  const props = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]);
+  expect(props.run_on).toEqual(["task"]);
+  expect(props.ask).toBe("Why?");
+  expect(props["run-on"]).toBeUndefined();
+});
+test("a question reads back exactly as typed", () => {
+  for (const ask of [
+    "Language: which?",
+    "yes",
+    "No",
+    "on",
+    "null",
+    "true",
+    "#tag",
+    'say "hi"',
+    "it's",
+    "42",
+    "- a",
+    "a # b",
+    "~",
+  ]) {
+    const out = workflowContent("---\nname: x\n---\nB\n", null, [], null, [], undefined, false, { runOn: [], ask });
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]).ask, ask).toBe(ask);
+  }
 });

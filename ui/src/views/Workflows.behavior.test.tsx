@@ -317,6 +317,18 @@ describe("workflow helpers and detail views", () => {
 });
 
 describe("workflow list actions", () => {
+  it("warns about unknown run-on values without disabling Run now", () => {
+    useAttention.setState({
+      agents: [agent("ready", { run_on_unknown: ["folder", "page"] })],
+    });
+    render(<Workflows />);
+    const card = screen.getByRole("article", { name: "Agent ready" });
+    expect(
+      within(card).getByText('Unknown "run-on" values: folder, page. The rest of this workflow still works.'),
+    ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Run now" })).toHaveProperty("disabled", false);
+  });
+
   it("serializes mutations and ignores a run result after the vault changes", async () => {
     let finish!: (id: number) => void;
     vi.mocked(api.tesseraRun).mockImplementationOnce(

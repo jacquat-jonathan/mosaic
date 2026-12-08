@@ -17,6 +17,7 @@ import {
   eventFolder,
   matchesEventFolder,
   pendingForRun,
+  unknownRunOnMessage,
   workflowDeleteTarget,
   workflowTrigger,
   workflowRunState,
@@ -287,7 +288,16 @@ function WorkflowCatalog({
                     { label: "Web", value: agent.web ? "Can use the web" : "No web access" },
                     ...(schedule?.queued ? [{ label: "Queued runs", value: schedule.queued }] : []),
                   ]}
-                  notice={schedule?.error ? <Notice tone="error">{schedule.error}</Notice> : undefined}
+                  notice={
+                    schedule?.error || agent.run_on_unknown.length ? (
+                      <>
+                        {schedule?.error && <Notice tone="error">{schedule.error}</Notice>}
+                        {!!agent.run_on_unknown.length && (
+                          <Notice tone="warning">{unknownRunOnMessage(agent.run_on_unknown)}</Notice>
+                        )}
+                      </>
+                    ) : undefined
+                  }
                   lastRun={
                     last
                       ? {

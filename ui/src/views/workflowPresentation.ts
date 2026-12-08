@@ -67,3 +67,11 @@ export function allowedFolders(agent: Pick<Agent, "may_change">): string[] {
 export function canChangePlanner(agent: Pick<Agent, "may_change">): boolean {
   return agent.may_change.some((entry) => entry.trim().toLowerCase() === PLANNER_SCOPE);
 }
+
+/** The kinds a person can run a workflow on, in the order `run-on` is written. */
+export const RUN_ON_KINDS = ["note", "selection", "task"] as const;
+
+/** A warning for `run-on` values Mosaic doesn't know. It never stops a workflow from running. */
+export function unknownRunOnMessage(values: string[]): string {
+  return `Unknown "run-on" ${values.length === 1 ? "value" : "values"}: ${values.join(", ")}. The rest of this workflow still works.`;
+}

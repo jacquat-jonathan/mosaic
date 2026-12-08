@@ -9,6 +9,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "../state/vaultPreferences";
 import { parse as parseYaml } from "yaml";
+import type { Agent } from "../ipc/types";
 import { mayChange, WorkflowForm } from "./WorkflowForm";
 import { isScopeEntry } from "./workflowPresentation";
 
@@ -113,4 +114,93 @@ test("mayChange keeps folders and scopes apart", () => {
   expect(mayChange(["Daily"], ["planner:"])).toEqual(["Daily", "planner:"]);
   expect(isScopeEntry("planner:")).toBe(true);
   expect(isScopeEntry("Daily")).toBe(false);
+});
+
+const writable = (content: string) =>
+  vi
+    .spyOn(api, "read")
+    .mockResolvedValue({ path: "Agents/a.md", kind: "markdown", size: 1, mtime: 1, hash: "h", content, review: null });
+const existing = (overrides: Partial<Agent> = {}): Agent => ({
+  name: "a",
+  title: "A",
+  description: "",
+  path: "Agents/a.md",
+  skill_folder: false,
+  schedule: null,
+  on: [],
+  model: null,
+  may_change: [],
+  web: false,
+  run_on: [],
+  run_on_unknown: [],
+  ask: null,
+  instructions: "Do it",
+  ...overrides,
+});
+const frontOf = (content: string) => parseYaml(/^---\n([\s\S]*?)\n---/.exec(content)![1]);
+
+test("the Run on this section sits between the work and the triggers, all off for a new workflow", () => {
+  render(<WorkflowForm />);
+  const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+  expect(headings.slice(0, 3)).toEqual(["The work", "Run on this", "When to run"]);
+  for (const name of ["Notes", "Selected text", "Board tasks"])
+    expect(screen.getByRole("checkbox", { name })).toHaveProperty("checked", false);
+  expect(screen.getByLabelText("Question to ask first (optional)")).toHaveProperty("value", "");
+  expect(screen.getByRole("group", { name: "Show this workflow in the menu of:" })).toBeTruthy();
+});
+
+test("a new workflow saves its kinds and question", async () => {
+  render(<WorkflowForm onDone={vi.fn()} />);
+  const user = await fill();
+  await user.click(screen.getByRole("checkbox", { name: "Selected text" }));
+  await user.click(screen.getByRole("checkbox", { name: "Notes" }));
+  await user.type(screen.getByLabelText("Question to ask first (optional)"), "Language: which?");
+  await user.click(screen.getByRole("button", { name: "Create workflow" }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  const props = frontOf(vi.mocked(api.create).mock.calls[0][1] as string);
+  expect(props["run-on"]).toEqual(["note", "selection"]);
+  expect(props.ask).toBe("Language: which?");
+});
+
+test("saving keeps run-on values Mosaic doesn't know, and warns without blocking", async () => {
+  const agent = existing({ run_on: ["note"], run_on_unknown: ["folder"] });
+  useAttention.setState({ agents: [agent] });
+  writable("---\nname: a\nrun-on: [note, folder]\n---\nDo it");
+  vi.spyOn(api, "write").mockResolvedValue({ path: agent.path, hash: "n", review: null });
+  const user = userEvent.setup();
+  render(<WorkflowForm agent={agent} onDone={vi.fn()} />);
+  expect(screen.getByText('Unknown "run-on" value: folder. The rest of this workflow still works.')).toBeTruthy();
+  await waitFor(() => expect(api.read).toHaveBeenCalled());
+  await user.click(screen.getByRole("checkbox", { name: "Notes" }));
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.write).toHaveBeenCalled());
+  expect(frontOf(vi.mocked(api.write).mock.calls[0][1] as string)["run-on"]).toEqual(["folder"]);
+});
+
+test("saving without touching the section keeps a hand-written run-on and ask", async () => {
+  const agent = existing({ run_on: ["task"], ask: "Line one\nLine two" });
+  const content = "---\nname: a\nrun_on: task\nask: |\n  Line one\n  Line two\n---\nDo it";
+  useAttention.setState({ agents: [agent] });
+  writable(content);
+  vi.spyOn(api, "write").mockResolvedValue({ path: agent.path, hash: "n", review: null });
+  const user = userEvent.setup();
+  render(<WorkflowForm agent={agent} onDone={vi.fn()} />);
+  await waitFor(() => expect(api.read).toHaveBeenCalled());
+  await user.type(screen.getByLabelText("Model"), "{Escape}");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.write).toHaveBeenCalled());
+  const props = frontOf(vi.mocked(api.write).mock.calls[0][1] as string);
+  expect(props.run_on).toBe("task");
+  expect(props.ask).toBe("Line one\nLine two\n");
+});
+
+test("Board tasks without the planner scope says the task can be read but not changed", async () => {
+  const user = userEvent.setup();
+  render(<WorkflowForm />);
+  const hint = "This workflow can read the task but not change it.";
+  expect(screen.queryByText(hint)).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: "Board tasks" }));
+  expect(screen.getByText(hint)).toBeTruthy();
+  await user.click(screen.getByRole("switch", { name: "Can change Board and calendar" }));
+  expect(screen.queryByText(hint)).toBeNull();
 });

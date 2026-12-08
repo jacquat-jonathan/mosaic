@@ -69,3 +69,22 @@ test("unmounting a dragging split handle removes its listeners", () => {
   fireEvent.mouseMove(window, { clientX: 650 });
   expect(resize).not.toHaveBeenCalled();
 });
+
+test("tabs are pinned and unpinned from their menu and Close others keeps pins", async () => {
+  render(<Workspace />);
+  fireEvent.contextMenu(screen.getByRole("tab", { name: /^Welcome/ }));
+  useUi.getState().menu!.items.find((item) => item.label === "Pin tab")!.action!();
+  await waitFor(() => expect(useWorkspace.getState().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]));
+  const welcome = screen.getByRole("tab", { name: /^Welcome/ });
+  expect(welcome.dataset.pinned).toBe("true");
+  // Middle-click doesn't close a pinned tab.
+  fireEvent(welcome, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  expect(useWorkspace.getState().panes[0].tabs).toContain("Welcome.md");
+  fireEvent.contextMenu(screen.getByRole("tab", { name: /^Ideas/ }));
+  useUi.getState().menu!.items.find((item) => item.label === "Close others")!.action!();
+  expect(useWorkspace.getState().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]);
+  fireEvent.click(
+    within(screen.getByRole("tab", { name: /^Welcome/ })).getByRole("button", { name: /^Unpin Welcome/ }),
+  );
+  await waitFor(() => expect(screen.getByRole("tab", { name: /^Welcome/ }).dataset.pinned).toBeUndefined());
+});

@@ -100,16 +100,38 @@ test("run a workflow on selected text from the toolbar and the palette", async (
   const menu = (await page.getByRole("menu").boundingBox())!;
   expect(Math.abs(menu.x - bounds.x)).toBeLessThan(3);
   expect(menu.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+  const backInNote = async () => {
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(note).toBeFocused();
+    await expect(run).toBeVisible();
+    expect(await page.evaluate(() => String(window.getSelection()))).toBe("Translate this line");
+  };
   await page.keyboard.press("Escape");
-  await expect(note).toBeFocused();
-  await expect(run).toBeVisible();
-  expect(await page.evaluate(() => String(window.getSelection()))).toBe("Translate this line");
+  await backInNote();
+
+  // Its button toggles the menu: a second press closes it, and typing replaces the text still selected.
+  await run.click();
+  await expect(item).toBeVisible();
+  await run.click();
+  await backInNote();
+  await page.keyboard.type("Typed");
+  await expect(note.locator(".cm-line")).toHaveText(["Typed", "Leave this one"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(note.locator(".cm-line")).toHaveText(["Translate this line", "Leave this one"]);
+  await selectFirstLine();
+
+  // So does cancelling the question.
+  await run.click();
+  await item.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+  await backInNote();
 
   const answer = async (reply: string) => {
     await page.getByRole("dialog", { name: "Which language?" }).getByRole("textbox").fill(reply);
     await page.getByRole("dialog").getByRole("button", { name: "OK", exact: true }).click();
   };
-  const message = page.getByRole("status");
+  // Not the note details' "Loading backlinks…", which each save shows for a moment.
+  const message = page.getByRole("status").filter({ hasText: "Translate" });
   const runs = () =>
     page.evaluate(async () => {
       const { __mosaic } = window as unknown as {

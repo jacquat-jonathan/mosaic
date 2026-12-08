@@ -195,3 +195,35 @@ test("the text sent is the text at the click, whatever is selected or typed late
     ),
   );
 });
+
+test("pressing the run button again closes its menu", async () => {
+  openToolbar([translate]);
+  runButton().click();
+  await vi.waitFor(() => expect(menuLabels()?.[0]).toBe("Translate…"));
+  expect(useUi.getState().menu?.trigger).toBe(runButton());
+  runButton().click();
+  expect(useUi.getState().menu).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(useUi.getState().menu).toBeNull();
+  expect(api.agentRules).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["the toolbar closes", (view: EditorView) => view.dispatch({ selection: { anchor: 0 } })],
+  ["its workflow is removed", () => useAttention.setState({ agents: [] })],
+])("the menu doesn't open if %s while it loads", async (_, leave) => {
+  const view = openToolbar([translate]);
+  let loaded!: (rules: AgentRule[]) => void;
+  vi.mocked(api.agentRules).mockReturnValue(
+    new Promise((resolve) => {
+      loaded = resolve;
+    }),
+  );
+  const button = runButton();
+  button.click();
+  leave(view);
+  expect(button.isConnected).toBe(false);
+  loaded([]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(useUi.getState().menu).toBeNull();
+});

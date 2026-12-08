@@ -309,10 +309,18 @@ useUi.subscribe((state, prev) => {
 /**
  * Opens a menu whose items take time to build, at the pointer position given now. The latest request
  * wins: a menu still open is closed at once, and the request is dropped if anything else opens, the
- * person presses Escape or the pointer elsewhere, or the vault changes while it builds.
+ * person presses Escape or the pointer elsewhere, or the vault changes while it builds. With the button
+ * that opened it as `trigger`, the same button closes it again, and it doesn't open once the button is gone.
  */
-export async function showMenuWhenReady(x: number, y: number, build: () => Promise<MenuItem[]>): Promise<void> {
+export async function showMenuWhenReady(
+  x: number,
+  y: number,
+  build: () => Promise<MenuItem[]>,
+  trigger?: Element,
+): Promise<void> {
+  const toggled = !!trigger && useUi.getState().menu?.trigger === trigger;
   useUi.setState({ menu: null });
+  if (toggled) return;
   cancelPending?.();
   const id = ++latestRequest;
   const current = vaultOperation();
@@ -339,7 +347,7 @@ export async function showMenuWhenReady(x: number, y: number, build: () => Promi
     failure = e;
   }
   stop();
-  if (id !== latestRequest || !current()) return;
+  if (id !== latestRequest || !current() || trigger?.isConnected === false) return;
   if (failed) useUi.getState().showMessage({ text: errorMessage(failure), tone: "error" });
-  else useUi.getState().showMenu(x, y, items);
+  else useUi.getState().showMenu(x, y, items, trigger);
 }

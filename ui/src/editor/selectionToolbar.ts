@@ -136,10 +136,11 @@ function runOnSelection(view: EditorView, trigger: HTMLElement) {
   if (!capture) return;
   const { path } = view.state.facet(editorContext);
   const bounds = trigger.getBoundingClientRect();
-  void showMenuWhenReady(bounds.left, bounds.bottom + 4, async () => {
+  const build = async () => {
     const item = await runWorkflowItem({ kind: "selection", path, text: capture.text });
     return item.children ?? [item];
-  });
+  };
+  void showMenuWhenReady(bounds.left, bounds.bottom + 4, build, trigger);
 }
 
 function button(label: string, title: string, action: () => void, className = "") {

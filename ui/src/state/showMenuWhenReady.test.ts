@@ -125,3 +125,22 @@ test("a failed build shows the error, unless a newer request made it stale", asy
   expect(useUi.getState().message).toBeNull();
   expect(shown()).toEqual({ x: 3, y: 4, labels: ["fine"] });
 });
+
+test("the button that opened the menu closes it without building; another button opens its own", async () => {
+  const [first, second] = [document.createElement("button"), document.createElement("button")];
+  document.body.append(first, second);
+  await showMenuWhenReady(1, 2, async () => items("first"), first);
+  expect(useUi.getState().menu?.trigger).toBe(first);
+
+  const build = vi.fn(async () => items("again"));
+  await showMenuWhenReady(1, 2, build, first);
+  expect(useUi.getState().menu).toBeNull();
+  expect(build).not.toHaveBeenCalled();
+  await showMenuWhenReady(1, 2, build, first);
+  expect(shown()?.labels).toEqual(["again"]);
+
+  await showMenuWhenReady(3, 4, async () => items("second"), second);
+  expect(shown()).toEqual({ x: 3, y: 4, labels: ["second"] });
+  expect(useUi.getState().menu?.trigger).toBe(second);
+  document.body.replaceChildren();
+});

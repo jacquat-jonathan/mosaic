@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
-import { Button, IconButton, Notice, SettingRow, Switch } from "../design-system/components";
+import { Button, IconButton, Notice, SettingRow, SettingsGroup, Switch } from "../design-system/components";
 import { DEFAULT_PREFS, useSettings } from "../state/settings";
 import { DEFAULT_VAULT_PREFS, saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
 import { useUi } from "../state/ui";
@@ -115,13 +115,17 @@ export function EditorFilesSettings() {
   const root = useVaultPreferences((s) => s.root);
   return (
     <DesignSystemScope className="editor-files-settings" role="group" aria-label="Editor & files preferences">
-      <h3 className="editor-settings-heading">Editing & files</h3>
-      {EDITOR_PREFERENCES.map((preference) => (
-        <EditorPreference key={preference.name} {...preference} />
-      ))}
-      <h3 className="editor-settings-heading">HTML previews</h3>
-      <p className="mds-hint">These defaults belong to the open vault. Both are off by default.</p>
-      <HtmlPreviewPreference key={root} />
+      <SettingsGroup title="Editing & files" description="App-wide · Writing aids and file safety">
+        {EDITOR_PREFERENCES.map((preference) => (
+          <EditorPreference key={preference.name} {...preference} />
+        ))}
+      </SettingsGroup>
+      <SettingsGroup
+        title="HTML previews"
+        description="These defaults belong to the open vault. Both are off by default."
+      >
+        <HtmlPreviewPreference key={root} />
+      </SettingsGroup>
       <p className="mds-hint editor-settings-note">
         Daily notes, new note destinations and attachments are configured per vault in Vault folders. Connections and
         agent safety are in the AI workspace.

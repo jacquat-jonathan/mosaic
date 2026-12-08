@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "./ipc/api";
 import { useShortcuts } from "./shortcuts";
 import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
@@ -64,5 +65,16 @@ describe("global keyboard shortcuts", () => {
     expect(keydown({ code: "KeyO" }).defaultPrevented).toBe(false);
     expect(keydown({ code: "KeyO", metaKey: true }).defaultPrevented).toBe(true);
     expect(useUi.getState().switcher).toBe(true);
+  });
+
+  it("leaves the quick capture shortcut to the system, so it never runs twice", () => {
+    useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+    const show = vi.spyOn(api, "showCapture").mockResolvedValue(undefined);
+    const { unmount } = renderHook(() => useShortcuts());
+    const event = keydown({ code: "Space", key: " ", metaKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(show).not.toHaveBeenCalled();
+    unmount();
+    show.mockRestore();
   });
 });

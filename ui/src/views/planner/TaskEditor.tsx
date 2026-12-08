@@ -68,7 +68,24 @@ export function TaskEditor({
     [estimate, setEstimate] = useState(task.estimate_minutes?.toString() ?? "");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null),
-    [conflict, setConflict] = useState(false);
+    [conflict, setConflict] = useState(false),
+    // Whether this task is in the to-do list; null until known.
+    [listed, setListed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    setListed(null);
+    api.plannerTodos().then(
+      (todos) => live && setListed(todos.some((todo) => todo.task_id === task.id)),
+      () => live && setListed(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [task.id]);
+  const addToTodo = async () => {
+    await api.createPlannerTodo({ title: "", task_id: task.id });
+    if (current()) setListed(true);
+  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the form resets only when another task, or a newer revision of it, arrives
   useEffect(() => {
     setTitle(task.title);
@@ -591,9 +608,18 @@ export function TaskEditor({
             </Button>
           </>
         ) : (
-          <Button disabled={disabled} onClick={() => void decide(archive)}>
-            Archive
-          </Button>
+          <>
+            <Button
+              disabled={disabled || listed !== false}
+              title={listed ? "This task is in your to-do list" : undefined}
+              onClick={() => void decide(addToTodo)}
+            >
+              {listed ? "In to-do list" : "Add to to-do list"}
+            </Button>
+            <Button disabled={disabled} onClick={() => void decide(archive)}>
+              Archive
+            </Button>
+          </>
         )}
         <Button variant="secondary" disabled={disabled || !title.trim() || readOnly} onClick={() => void save()}>
           {busy ? "Saving…" : "Save changes"}

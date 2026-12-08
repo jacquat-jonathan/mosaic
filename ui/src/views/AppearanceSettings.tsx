@@ -1,10 +1,13 @@
-import { useId, type CSSProperties, type ReactNode } from "react";
-import { RotateCcw } from "lucide-react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { Plus, RotateCcw, Wand2 } from "lucide-react";
 import { Button, IconButton, SegmentedControl, SettingRow, SettingsGroup } from "../design-system/components";
 import { DEFAULT_PREFS, NOTE_SIZE_MAX, NOTE_SIZE_MIN, useSettings } from "../state/settings";
 import { useUi } from "../state/ui";
 import { DesignSystemScope } from "./DesignSystemScope";
-import { COLOR_THEMES } from "../colorThemes";
+import { COLOR_THEMES, type ColorTheme, findPalette, MAX_CUSTOM_THEMES, type PaletteDefinition } from "../colorThemes";
+import { duplicateTheme } from "../state/customThemes";
+import { CustomThemeEditor } from "./CustomThemeEditor";
+import { ThemeBuilder } from "./ThemeBuilder";
 import "./appearanceSettings.css";
 
 const APPEARANCE_KEYS = [
@@ -88,9 +91,49 @@ function RangePreference({
   );
 }
 
-function ColorThemePicker() {
+function PaletteOption({ palette, name, selected }: { palette: PaletteDefinition; name: string; selected: boolean }) {
+  return (
+    <label className="color-theme-option" data-selected={selected}>
+      <input
+        type="radio"
+        name={name}
+        value={palette.id}
+        aria-label={palette.name}
+        checked={selected}
+        onChange={() => useSettings.getState().set("colorTheme", palette.id as ColorTheme)}
+      />
+      <span className="color-theme-swatches" aria-hidden="true">
+        {(["light", "dark"] as const).map((mode) => (
+          <span
+            key={mode}
+            className="color-theme-swatch"
+            style={
+              {
+                "--swatch-bg": palette[mode].bg,
+                "--swatch-side": palette[mode].side,
+                "--swatch-text": palette[mode].text,
+                "--swatch-accent": palette[mode].accent,
+              } as CSSProperties
+            }
+          >
+            <span />
+            <i />
+            <i />
+            <b />
+          </span>
+        ))}
+      </span>
+      <strong>{palette.name}</strong>
+      <small>{palette.description}</small>
+    </label>
+  );
+}
+
+function ColorThemePicker({ onOpenBuilder }: { onOpenBuilder(): void }) {
   const selected = useSettings((state) => state.colorTheme);
+  const customThemes = useSettings((state) => state.customThemes);
   const id = useId();
+  const editing = customThemes.find((theme) => theme.id === selected);
   return (
     <section className="color-theme-setting" aria-labelledby={`${id}-label`}>
       <div className="color-theme-heading">
@@ -107,47 +150,67 @@ function ColorThemePicker() {
       </p>
       <div className="color-theme-options" role="radiogroup" aria-label="Color theme" aria-describedby={`${id}-hint`}>
         {COLOR_THEMES.map((palette) => (
-          <label key={palette.id} className="color-theme-option" data-selected={selected === palette.id}>
-            <input
-              type="radio"
-              name={id}
-              value={palette.id}
-              aria-label={palette.name}
-              checked={selected === palette.id}
-              onChange={() => useSettings.getState().set("colorTheme", palette.id)}
-            />
-            <span className="color-theme-swatches" aria-hidden="true">
-              {(["light", "dark"] as const).map((mode) => (
-                <span
-                  key={mode}
-                  className="color-theme-swatch"
-                  style={
-                    {
-                      "--swatch-bg": palette[mode].bg,
-                      "--swatch-side": palette[mode].side,
-                      "--swatch-text": palette[mode].text,
-                      "--swatch-accent": palette[mode].accent,
-                    } as CSSProperties
-                  }
-                >
-                  <span />
-                  <i />
-                  <i />
-                  <b />
-                </span>
-              ))}
-            </span>
-            <strong>{palette.name}</strong>
-            <small>{palette.description}</small>
-          </label>
+          <PaletteOption key={palette.id} palette={palette} name={id} selected={selected === palette.id} />
+        ))}
+        {customThemes.map((theme) => (
+          <PaletteOption
+            key={theme.id}
+            palette={{ ...theme, description: "Custom theme" }}
+            name={id}
+            selected={selected === theme.id}
+          />
         ))}
       </div>
+      <div className="custom-theme-start">
+        <Button
+          variant="primary"
+          data-theme-builder-opener=""
+          disabled={customThemes.length >= MAX_CUSTOM_THEMES}
+          onClick={onOpenBuilder}
+        >
+          <Wand2 aria-hidden="true" /> Open theme builder
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={customThemes.length >= MAX_CUSTOM_THEMES}
+          onClick={() => duplicateTheme(selected, editing ? undefined : `My ${findPalette(selected).name}`)}
+        >
+          <Plus aria-hidden="true" /> New custom theme
+        </Button>
+        <span className="mds-hint">
+          {customThemes.length >= MAX_CUSTOM_THEMES
+            ? `You can keep up to ${MAX_CUSTOM_THEMES} custom themes.`
+            : "The builder guides you step by step. New custom theme copies the selected palette to edit here."}
+        </span>
+      </div>
+      {editing && <CustomThemeEditor key={editing.id} theme={editing} />}
     </section>
   );
 }
 
 export function AppearanceSettings() {
   const s = useSettings();
+  const [builder, setBuilder] = useState(false);
+  if (builder)
+    return (
+      <DesignSystemScope className="appearance-settings">
+        <ThemeBuilder
+          onClose={() => {
+            setBuilder(false);
+            // The opener was unmounted with the Appearance page; focus the new one.
+            // It is disabled once the last custom theme slot is used: fall back to the checked palette.
+            requestAnimationFrame(() => {
+              const opener = document.querySelector<HTMLButtonElement>("[data-theme-builder-opener]");
+              const target =
+                opener && !opener.disabled
+                  ? opener
+                  : document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Color theme"] input:checked');
+              target?.focus({ preventScroll: false });
+            });
+          }}
+        />
+      </DesignSystemScope>
+    );
   return (
     <DesignSystemScope className="appearance-settings" role="group" aria-label="Appearance preferences">
       <SettingsGroup title="Theme" description="App-wide · Color mode, palette and accent">
@@ -171,7 +234,7 @@ export function AppearanceSettings() {
             />
           )}
         </AppearanceRow>
-        <ColorThemePicker />
+        <ColorThemePicker onOpenBuilder={() => setBuilder(true)} />
         <AppearanceRow
           name="accent"
           label="Accent color"

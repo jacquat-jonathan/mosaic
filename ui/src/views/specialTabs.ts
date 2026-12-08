@@ -1,5 +1,7 @@
 // Reserved workspace routes; file paths never contain this prefix.
 export const CALENDAR_TAB = "mosaic:calendar";
+/** The graph of the whole vault, or of the notes around `note`. */
+export const graphTab = (note?: string) => viewPath("graph", note);
 export const isSpecialTab = (path: string) => path.startsWith("mosaic:");
 export const viewPath = (kind: string, id?: string) => `mosaic:${kind}${id ? `/${encodeURIComponent(id)}` : ""}`;
 export function parseView(path: string): { kind: string; id: string } {
@@ -15,6 +17,7 @@ const names: Record<string, string> = {
   today: "Today",
   tasks: "Tasks",
   board: "Task board",
+  todo: "To-do list",
   week: "My week",
   overdue: "Overdue",
   projects: "Project tasks",
@@ -33,9 +36,11 @@ const names: Record<string, string> = {
   connections: "Connections",
   settings: "Settings",
   planning: "Planning view",
+  graph: "Graph",
 };
 export const specialTabName = (path: string) => {
   const { kind, id } = parseView(path);
+  if (kind === "graph" && id) return `Graph · ${id.split("/").pop()!.replace(/\.md$/, "")}`;
   return `${names[kind] ?? kind}${id && ["workflow", "run", "planning"].includes(kind) ? ` · ${id}` : ""}`;
 };
 export function contextKind(path: string | null): "note" | "chat" | "workflow" | "calendar" | null {

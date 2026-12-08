@@ -37,6 +37,7 @@ import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TaskEditor } from "./TaskEditor";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
+import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
 import { treeAutoScrollStep } from "../treeAutoScroll";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
 import { isoDay } from "./calendarModel";
@@ -79,6 +80,8 @@ function AvailableBoardView() {
     [lifecycle, setLifecycle] = useState<"active" | "archived" | "trash">("active");
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [historyEpic, setHistoryEpic] = useState<PlannerEpic | null>(null),
+    [todoNotice, setTodoNotice] = useState<string | null>(null),
+    [columnPick, setColumnPick] = useState<{ title: string; tasks: PlannerTask[] } | null>(null),
     [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null),
     [draggedId, setDraggedId] = useState<string | null>(null),
     [draggedEpicId, setDraggedEpicId] = useState<string | null>(null),
@@ -100,7 +103,8 @@ function AvailableBoardView() {
     };
   }, []);
   const epicReturn = useRef<HTMLElement | null>(null),
-    historyReturn = useRef<HTMLElement | null>(null);
+    historyReturn = useRef<HTMLElement | null>(null),
+    columnReturn = useRef<HTMLElement | null>(null);
   const retryFocus = useRef(false),
     retryTask = useRef<string | null>(null),
     boardHeading = useRef<HTMLHeadingElement>(null),
@@ -464,6 +468,49 @@ function AvailableBoardView() {
       setError(errorMessage(e));
     }
   };
+  /** Archives each picked task on its own, so one stale task doesn't stop the others. */
+  const archiveTasks = async (picked: PlannerTask[]) => {
+    const failures: string[] = [];
+    for (const pickedTask of picked) {
+      if (!isCurrent()) return;
+      // A reload while the dialog was open may have bumped the revision.
+      const task = tasks.find((item) => item.id === pickedTask.id) ?? pickedTask;
+      try {
+        await api.archivePlannerTask(task.id, task.revision);
+      } catch (reason) {
+        failures.push(`${task.title}: ${errorMessage(reason)}`);
+      }
+    }
+    if (!isCurrent()) return;
+    await load();
+    if (failures.length && isCurrent())
+      setError(
+        `${failures.length} of ${picked.length} task${picked.length === 1 ? "" : "s"} could not be archived. ${failures.join("; ")}`,
+      );
+  };
+  /** Adds the picked tasks that aren't in the to-do list yet, in board order. */
+  const addTasksToTodo = async (picked: PlannerTask[]) => {
+    setTodoNotice(null);
+    try {
+      const listed = new Set((await api.plannerTodos()).map((todo) => todo.task_id));
+      let added = 0;
+      for (const task of picked) {
+        if (!isCurrent()) return;
+        if (listed.has(task.id)) continue;
+        await api.createPlannerTodo({ title: "", task_id: task.id });
+        added++;
+      }
+      if (!isCurrent()) return;
+      const skipped = picked.length - added;
+      setTodoNotice(
+        `Added ${added} task${added === 1 ? "" : "s"} to your to-do list.${
+          skipped ? ` ${skipped} ${skipped === 1 ? "was" : "were"} already there.` : ""
+        }`,
+      );
+    } catch (reason) {
+      if (isCurrent()) setError(errorMessage(reason));
+    }
+  };
   const trashEpic = async (epic: PlannerEpic) => {
     if (
       !(await useUi.getState().ask({
@@ -592,6 +639,17 @@ function AvailableBoardView() {
               }}
             >
               Retry
+            </Button>
+          </Notice>
+        )}
+        {todoNotice && (
+          <Notice>
+            {todoNotice}
+            <Button variant="secondary" onClick={() => useUi.getState().openView("todo")}>
+              Open to-do list
+            </Button>
+            <Button aria-label="Dismiss" onClick={() => setTodoNotice(null)}>
+              Dismiss
             </Button>
           </Notice>
         )}
@@ -755,15 +813,31 @@ function AvailableBoardView() {
                   {!closed && (
                     <BoardGrid label={`${lane.title} tasks`}>
                       {PLANNER_STATUSES.map((status) => {
-                        const target = `${key}:${status.id}`;
+                        const target = `${key}:${status.id}`,
+                          columnTasks = lane.tasks.filter((task) => task.status === status.id);
                         return (
                           <BoardColumn
                             key={status.id}
                             title={status.title}
                             label={`${lane.title}: ${status.title}`}
                             headingLevel={3}
-                            count={lane.tasks.filter((task) => task.status === status.id).length}
+                            count={columnTasks.length}
                             dropTarget={dropTarget === target}
+                            actions={
+                              lifecycle === "active" && columnTasks.length > 0 ? (
+                                <Button
+                                  className="board-column-select"
+                                  aria-label={`Select tasks in ${lane.title}: ${status.title}`}
+                                  title="Select tasks to archive or add to your to-do list"
+                                  onClick={(event) => {
+                                    columnReturn.current = event.currentTarget;
+                                    setColumnPick({ title: `${lane.title}: ${status.title}`, tasks: columnTasks });
+                                  }}
+                                >
+                                  Select…
+                                </Button>
+                              ) : undefined
+                            }
                             onDragOver={(event) => {
                               if (lifecycle === "active" && draggedId && event.dataTransfer.types.includes(DRAG_TYPE)) {
                                 event.preventDefault();
@@ -784,35 +858,33 @@ function AvailableBoardView() {
                               if (task) void act(task, lane.id, status.id);
                             }}
                           >
-                            {lane.tasks
-                              .filter((task) => task.status === status.id)
-                              .map((task) => (
-                                <TaskCard
-                                  key={task.id}
-                                  task={task}
-                                  allTasks={tasks}
-                                  hierarchy={hierarchy}
-                                  busy={busy.has(task.id)}
-                                  readOnly={lifecycle !== "active"}
-                                  dragging={draggedId === task.id}
-                                  onDragEnd={() => {
-                                    setDraggedId(null);
-                                    setDropTarget(null);
-                                  }}
-                                  onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
-                                  selected={selectedId === task.id}
-                                  onSelect={setSelectedId}
-                                  onToggleDone={(child) =>
-                                    void act(child, child.epic_id, child.status === "done" ? "new" : "done")
-                                  }
-                                  onDropBefore={(target, dragged) => void dropBefore(target, dragged)}
-                                  onDragStart={(event) => {
-                                    event.dataTransfer.setData(DRAG_TYPE, task.id);
-                                    event.dataTransfer.effectAllowed = "move";
-                                    setDraggedId(task.id);
-                                  }}
-                                />
-                              ))}
+                            {columnTasks.map((task) => (
+                              <TaskCard
+                                key={task.id}
+                                task={task}
+                                allTasks={tasks}
+                                hierarchy={hierarchy}
+                                busy={busy.has(task.id)}
+                                readOnly={lifecycle !== "active"}
+                                dragging={draggedId === task.id}
+                                onDragEnd={() => {
+                                  setDraggedId(null);
+                                  setDropTarget(null);
+                                }}
+                                onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
+                                selected={selectedId === task.id}
+                                onSelect={setSelectedId}
+                                onToggleDone={(child) =>
+                                  void act(child, child.epic_id, child.status === "done" ? "new" : "done")
+                                }
+                                onDropBefore={(target, dragged) => void dropBefore(target, dragged)}
+                                onDragStart={(event) => {
+                                  event.dataTransfer.setData(DRAG_TYPE, task.id);
+                                  event.dataTransfer.effectAllowed = "move";
+                                  setDraggedId(task.id);
+                                }}
+                              />
+                            ))}
                             {!lane.tasks.some((task) => task.status === status.id) && (
                               <BoardDropIndicator
                                 active={dropTarget === target}
@@ -866,6 +938,15 @@ function AvailableBoardView() {
             setEpicEditor(null);
             void load();
           }}
+        />
+      )}
+      {columnPick && (
+        <ColumnTasksDialog
+          title={`Select tasks · ${columnPick.title}`}
+          tasks={columnPick.tasks}
+          actions={[addToTodoAction(addTasksToTodo), archiveAction(archiveTasks)]}
+          onClose={() => setColumnPick(null)}
+          returnFocusRef={columnReturn}
         />
       )}
       {historyEpic && (

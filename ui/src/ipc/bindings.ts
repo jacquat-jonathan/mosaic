@@ -32,6 +32,13 @@ export const commands = {
 	plannerArchiveTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision }),
 	plannerRestoreTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision }),
 	plannerTrashTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision }),
+	plannerTodos: () => __TAURI_INVOKE<Todo[]>("planner_todos"),
+	plannerCreateTodo: (input: CreateTodo) => __TAURI_INVOKE<Todo>("planner_create_todo", { input }),
+	plannerUpdateTodo: (id: string, input: UpdateTodo) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input }),
+	/**  Moves a to-do before `before_id`, or to the end of the list when it's null. */
+	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId }),
+	plannerDeleteTodo: (id: string, expectedRevision: number) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision }),
+	plannerClearCompletedTodos: () => __TAURI_INVOKE<number>("planner_clear_completed_todos"),
 	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled }),
 	plannerCreateWorkSession: (input: CreateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input }),
 	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input }),
@@ -118,6 +125,8 @@ export const commands = {
 	createNote: (request: TemplateRequest) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request }),
 	templateStarters: () => __TAURI_INVOKE<([string, string])[]>("template_starters"),
 	writeFile: (path: string, content: string, expectedHash: string | null, root: string | null) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, content, expectedHash, root }),
+	/**  Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture. */
+	appendFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, root }),
 	makeDir: (path: string) => __TAURI_INVOKE<null>("make_dir", { path }),
 	renamePath: (from: string, to: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to }),
 	deletePath: (path: string) => __TAURI_INVOKE<null>("delete_path", { path }),
@@ -164,6 +173,7 @@ export const commands = {
 	htmlPreviewDocument: (html: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, generation }),
 	search: (query: string, limit: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit }),
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
+	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),
 	tags: () => __TAURI_INVOKE<TagCount[]>("tags"),
 	aliases: () => __TAURI_INVOKE<([string, string])[]>("aliases"),
 	outline: (path: string) => __TAURI_INVOKE<Outline>("outline", { path }),
@@ -196,10 +206,16 @@ export const commands = {
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
+	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
+	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
+	/**  Opens the quick capture window (the menu item and the command palette). */
+	showCapture: () => __TAURI_INVOKE<void>("show_capture"),
+	/**  Dismisses the quick capture window (Esc, or after saving). */
+	hideCapture: () => __TAURI_INVOKE<void>("hide_capture"),
 };
 
 /* Constants */
-export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","switcher","open-vault","create-vault","save","export-html","export-pdf","close-tab","search","destination-notes","destination-find","destination-plan","destination-ai","calendar","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","close-tab","search","destination-notes","destination-find","destination-plan","destination-ai","calendar","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */
@@ -429,6 +445,12 @@ export type CreateTask = {
 	estimate_minutes?: number | null,
 };
 
+/**  Exactly one of a non-empty `title` (a free to-do) or a `task_id` (a Board task). */
+export type CreateTodo = {
+	title?: string,
+	task_id?: string | null,
+};
+
 export type CreateWorkSession = {
 	task_id: string,
 	all_day: boolean,
@@ -600,6 +622,24 @@ export type FileKind = "markdown" | "canvas" | "excalidraw" | "html" | "image" |
 
 export type FutureSessionPolicy = "cancel" | "keep";
 
+/**  A link from one note to another (one edge however many times it links). */
+export type GraphEdge = {
+	source: string,
+	target: string,
+};
+
+export type GraphNode = {
+	/**
+	 *  The note's vault path, or `missing:<target>` for a link to a note that doesn't exist yet
+	 *  (check `missing`, not the prefix: a file may be named like that).
+	 */
+	id: string,
+	/**  Vault path of the note; `None` when it is missing. */
+	path: string | null,
+	title: string,
+	missing: boolean,
+};
+
 export type Heading = {
 	level: number,
 	text: string,
@@ -655,6 +695,12 @@ export type IndexHealth = {
 export type IndexProblem = "watcher_start" | "watcher_event" | "refresh" | "scan" | "freshness";
 
 export type IndexStatus = "healthy" | "rebuilding" | "degraded";
+
+/**  Every note and the links between them, for the graph view. */
+export type LinkGraph = {
+	nodes: GraphNode[],
+	edges: GraphEdge[],
+};
 
 export type LinkStyle = "wiki" | "markdown";
 
@@ -1126,6 +1172,19 @@ export type TesseraStatus = {
 	runs: AgentRun[],
 };
 
+/**  One line of the to-do list: free text, or a Board task shown with its live title and status. */
+export type Todo = {
+	id: string,
+	/**  The text of a free to-do; empty for one that points at a task. */
+	title: string,
+	task_id: string | null,
+	position: number,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+	completed_at: string | null,
+};
+
 /**
  *  A move whose link rewrites didn't all finish (some failed, or Mosaic stopped half-way). Its
  *  links can be fixed later by running the rewrite again (`crate::api::FileService::fix_links`).
@@ -1189,6 +1248,13 @@ export type UpdateTask = {
 	clear_due_date: boolean,
 	estimate_minutes?: number | null,
 	clear_estimate: boolean,
+};
+
+export type UpdateTodo = {
+	expected_revision: number,
+	/**  New text; only for a free to-do. */
+	title?: string | null,
+	done?: boolean | null,
 };
 
 export type UpdateWorkSession = {

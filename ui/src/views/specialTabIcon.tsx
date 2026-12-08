@@ -5,11 +5,13 @@ import {
   Inbox,
   ListChecks,
   ListFilter,
+  ListTodo,
   MessagesSquare,
   PanelsTopLeft,
   Plug,
   Search,
   Settings,
+  Waypoints,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -21,6 +23,7 @@ const icons: Record<string, LucideIcon> = {
   week: CalendarDays,
   tasks: ListChecks,
   board: ListChecks,
+  todo: ListTodo,
   overdue: ListChecks,
   projects: ListChecks,
   search: Search,
@@ -37,6 +40,7 @@ const icons: Record<string, LucideIcon> = {
   connections: Plug,
   settings: Settings,
   planning: PanelsTopLeft,
+  graph: Waypoints,
 };
 
 /** Keep workspace tabs recognizable alongside their matching navigation entries. */

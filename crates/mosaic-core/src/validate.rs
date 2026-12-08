@@ -81,6 +81,14 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
             Some(_) => Err(format!("\"{key}\" must be an array")),
         }
     };
+    // What hovering a card lights up when its connections have no flow names.
+    if let Some(v) = obj.get("hover")
+        && !matches!(v.as_str(), Some("neighbours" | "arrows"))
+    {
+        return Err(format!(
+            "\"hover\" must be one of neighbours, arrows, not {v}"
+        ));
+    }
     let mut ids = HashSet::new();
     for (i, node) in list("nodes")?.iter().enumerate() {
         let id = node.get("id").and_then(Value::as_str);
@@ -139,6 +147,16 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
         number_in(edge, "fromOffset", 0.0, 1.0, &at)?;
         number_in(edge, "toOffset", 0.0, 1.0, &at)?;
         number_in(edge, "thickness", 0.5, 20.0, &at)?;
+        if let Some(v) = edge.get("flows")
+            && !v.as_array().is_some_and(|a| {
+                a.iter()
+                    .all(|f| f.as_str().is_some_and(|f| !f.trim().is_empty()))
+            })
+        {
+            return Err(format!(
+                "{at}: \"flows\" must be a list of flow names, not {v}"
+            ));
+        }
     }
     Ok(())
 }
@@ -209,6 +227,14 @@ mod tests {
         assert!(
             problem("B.canvas", &bad_offset).contains("\"toOffset\" must be a number from 0 to 1")
         );
+        let flows = bad_end.replace(r#""toEnd":"spear""#, r#""flows":["A", "B"]"#);
+        check("B.canvas", &flows).unwrap();
+        check("B.canvas", r#"{"hover":"arrows"}"#).unwrap();
+        let bad_flows = bad_end.replace(r#""toEnd":"spear""#, r#""flows":"A""#);
+        assert!(problem("B.canvas", &bad_flows).contains("\"flows\" must be a list of flow names"));
+        let blank_flow = bad_end.replace(r#""toEnd":"spear""#, r#""flows":[" "]"#);
+        assert!(problem("B.canvas", &blank_flow).contains("\"flows\""));
+        assert!(problem("B.canvas", r#"{"hover":"all"}"#).contains("\"hover\" must be one of"));
         assert!(
             problem("D.excalidraw", r#"{"elements": 3}"#).contains("\"elements\" must be an array")
         );

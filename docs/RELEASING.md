@@ -164,6 +164,13 @@ If a PR already exists, update it rather than creating another one. The handoff 
 include the PR URL, release commit SHA, tag target, checks, and remaining steps.
 
 Wait for **Rust**, **UI checks**, all four **E2E** shards, **UI coverage**, and **Packaged desktop smoke** to pass.
+Merge the release PR while it is still up to date with `main`: if anything else merged
+after the branch was cut, update the branch and append a fresh `Release X.Y.Z` snapshot
+first (see [Preparation fails before a remote tag exists](#preparation-fails-before-a-remote-tag-exists)),
+folding any new `## Unreleased` entries into the release notes.
+The release workflow does not rerun the UI and E2E tests; it relies on the main `Check`
+run of the release's merge, and preflight refuses that run unless the merge's tree is
+exactly the release commit's tree.
 If branch protection requires the former **UI** check, replace it with **UI coverage**,
 which also requires every UI test job to succeed. When merge is authorized, use **Create a merge
 commit** to preserve the tagged release commit; do not squash or rebase the release
@@ -199,20 +206,25 @@ gh run list --repo "$release_repo" --workflow release.yml --branch "$release_tag
   --json databaseId,headSha,status,conclusion,url
 ```
 
-Choose the new run for the expected `release_commit`. Its `rust`, `ui` and four
-`e2e` shard jobs test the exact tagged source in parallel, like `Check` but without
-coverage. Alongside them, its `build` job builds the universal app and CLI, verifies
+Choose the new run for the expected `release_commit`. Its `rust` job runs the full
+Rust check on macOS, which main's `Check` (Linux Rust) does not. It does not repeat
+the UI checks or E2E shards: preflight already requires the main `Check` run that tested
+this exact tree. Alongside it, its `build` job builds the universal app and CLI, verifies
 the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. It also
 retains a separate **build-inputs** workflow artifact and summary containing the
 source SHA, actual tool versions, lockfile hashes and artifact digests. This is
 diagnostic metadata, not signed provenance; the five public assets are unchanged.
 
-The test and `build` jobs have no release key and cannot publish; `sign` waits for all of them. A read-only `preflight` job now runs first,
+The `rust` and `build` jobs have no release key and cannot publish; `sign` waits for both.
+The build restores a Rust dependency cache that only [release-cache.yml](../.github/workflows/release-cache.yml)
+writes, from `main` pushes that change Cargo inputs and a weekly refresh; tag runs never save it.
+A cache miss only makes the build slower. A read-only `preflight` job now runs first,
 checking the metadata above, remote tag object/peeled SHA, main reachability and the
 latest successful main `Check` run for the **earliest first-parent main commit containing
 the release**. It requires Rust, UI checks, all four E2E shards and UI coverage; an
-unsuccessful additional job also blocks. This binds validation to the intended merge,
-not a later unrelated main commit. API errors, missing/truncated results and stale
+unsuccessful additional job also blocks. That merge's tree must equal the release
+commit's tree, so the run tested exactly the released source. This binds validation to
+the intended merge, not a later unrelated main commit. API errors, missing/truncated results and stale
 origin/main fail closed. Fetch before retrying; do not move a tag to satisfy the check.
 
 After the tag exists remotely, the same read-only check is available locally from an

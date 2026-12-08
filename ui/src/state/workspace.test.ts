@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { useWorkspace, AUTOSAVE_MS } from "./workspace";
+import { useWorkspace, AUTOSAVE_MS, migrateLayout } from "./workspace";
 import { api } from "../ipc/api";
 import { uniquePath } from "./vault";
 
@@ -25,6 +25,44 @@ test("a dirty tab is kept when opening another file", async () => {
   await ws().open("Ideas.md");
   expect(ws().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]);
   vi.useRealTimers();
+});
+
+test("opening a file next to the Board or Calendar never replaces them", async () => {
+  await ws().open("mosaic:board");
+  await ws().open("Welcome.md");
+  expect(ws().panes[0].tabs).toEqual(["mosaic:board", "Welcome.md"]);
+  await ws().open("mosaic:calendar", { newTab: true });
+  await ws().open("Ideas.md");
+  expect(ws().panes[0].tabs).toEqual(["mosaic:board", "Welcome.md", "mosaic:calendar", "Ideas.md"]);
+  // A file tab is still replaced as before.
+  await ws().open("Projects/Mosaic/Plan.md");
+  expect(ws().panes[0].tabs).toEqual(["mosaic:board", "Welcome.md", "mosaic:calendar", "Projects/Mosaic/Plan.md"]);
+});
+
+test("pinned tabs stay in front, aren't replaced, and survive moves, renames and layout restores", async () => {
+  await ws().open("Welcome.md");
+  await ws().open("Ideas.md", { newTab: true });
+  ws().togglePin("p", "Ideas.md");
+  expect(ws().panes[0]).toMatchObject({ tabs: ["Ideas.md", "Welcome.md"], pinned: ["Ideas.md"] });
+  // Opening from the pinned tab adds a tab instead of replacing it.
+  ws().activate("p", "Ideas.md");
+  await ws().open("Projects/Mosaic/Plan.md");
+  expect(ws().panes[0].tabs).toEqual(["Ideas.md", "Projects/Mosaic/Plan.md", "Welcome.md"]);
+  // Dragging an unpinned tab in front of a pin keeps the pin first.
+  ws().moveTab("Welcome.md", "p", "p", 0);
+  expect(ws().panes[0].tabs).toEqual(["Ideas.md", "Welcome.md", "Projects/Mosaic/Plan.md"]);
+  ws().renamed("Ideas.md", "Thoughts.md");
+  expect(ws().panes[0].pinned).toEqual(["Thoughts.md"]);
+  const restored = migrateLayout(JSON.parse(JSON.stringify({ panes: ws().panes, focused: "p" })));
+  expect(restored?.panes[0]).toMatchObject({
+    tabs: ["Thoughts.md", "Welcome.md", "Projects/Mosaic/Plan.md"],
+    pinned: ["Thoughts.md"],
+  });
+  ws().togglePin("p", "Thoughts.md");
+  expect(ws().panes[0].pinned).toBeUndefined();
+  ws().togglePin("p", "Welcome.md");
+  ws().closeTab("p", "Welcome.md");
+  expect(ws().panes[0].pinned).toBeUndefined();
 });
 
 test("rename remaps tabs and buffers, including folders", async () => {

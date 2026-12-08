@@ -90,3 +90,25 @@ test("a Markdown tab's menu offers Run workflow after a separator; other tabs do
   expect((await labelsFor(/^Board/)).map((item) => item.label)).not.toContain("Run workflow");
   expect((await labelsFor(/^Workflows/)).map((item) => item.label)).not.toContain("Run workflow");
 });
+
+test("tabs are pinned and unpinned from their menu and Close others keeps pins", async () => {
+  render(<Workspace />);
+  const choose = async (tab: RegExp, label: string) => {
+    fireEvent.contextMenu(screen.getByRole("tab", { name: tab }));
+    await waitFor(() => expect(useUi.getState().menu).not.toBeNull());
+    useUi.getState().menu!.items.find((item) => item.label === label)!.action!();
+  };
+  await choose(/^Welcome/, "Pin tab");
+  await waitFor(() => expect(useWorkspace.getState().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]));
+  const welcome = screen.getByRole("tab", { name: /^Welcome/ });
+  expect(welcome.dataset.pinned).toBe("true");
+  // Middle-click doesn't close a pinned tab.
+  fireEvent(welcome, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  expect(useWorkspace.getState().panes[0].tabs).toContain("Welcome.md");
+  await choose(/^Ideas/, "Close others");
+  expect(useWorkspace.getState().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]);
+  fireEvent.click(
+    within(screen.getByRole("tab", { name: /^Welcome/ })).getByRole("button", { name: /^Unpin Welcome/ }),
+  );
+  await waitFor(() => expect(screen.getByRole("tab", { name: /^Welcome/ }).dataset.pinned).toBeUndefined());
+});

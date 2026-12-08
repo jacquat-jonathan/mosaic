@@ -167,6 +167,8 @@ for an agent must do the same.
 - *Chat*: the in-app chat is itself an AI client; an agent talking to it over MCP has no use.
 - *Agent skill mirror*: `mirror_agents` rewrites the `.claude/skills` an agent is loaded with; the app
   runs it.
+- *Graph view data*: `link_graph` returns every note and link at once for drawing; agents follow links
+  note by note with `get_backlinks` and `outline`.
 - *Test harness*: `native_smoke::*`, only in the `native-smoke` build.
 
 ## Slices
@@ -303,6 +305,12 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_archive_task` | `archive_planner_task` | |
 | `planner_restore_task` | `restore_planner_task` | |
 | `planner_trash_task` | `trash_planner_task` | |
+| `planner_todos` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_create_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_update_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_move_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_delete_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_clear_completed_todos` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
 | `planner_work_sessions` | `list_planner_work_sessions` |  |
 | `planner_create_work_session` | `create_planner_work_session` |  |
 | `planner_update_work_session` | `update_planner_work_session` |  |
@@ -368,6 +376,7 @@ names in Notes are proposals for the slice, not commitments.
 | `create_note` | `create_note` | |
 | `template_starters` | `list_template_starters` | |
 | `write_file` | `edit_file`, `patch_file`, `append_to_file` | |
+| `append_file` | `append_to_file` | quick capture's daily note and inbox |
 | `make_dir` | `create_folder` | |
 | `rename_path` | `rename`, `move_files` | |
 | `delete_path` | `delete_file` | |
@@ -392,6 +401,7 @@ names in Notes are proposals for the slice, not commitments.
 | `html_preview_document` | excluded (UI rendering; agents use `render`) | |
 | `search` | `search` | |
 | `backlinks` | `get_backlinks` | |
+| `link_graph` | excluded (UI drawing data: the whole vault's link graph for the graph view; agents use `get_backlinks` and `outline` per note) | |
 | `tags` | `list_tags` | |
 | `aliases` | `list_aliases` | |
 | `outline` | `outline` | |
@@ -406,6 +416,9 @@ names in Notes are proposals for the slice, not commitments.
 | `cancel_update` | excluded (app updates) | |
 | `finish_update` | excluded (app updates) | |
 | `sync_menu` | excluded (window: native menu bar state) | |
+| `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
+| `show_capture` | excluded (window: quick capture window) | |
+| `hide_capture` | excluded (window: quick capture window) | |
 | `import_file` | `import_file` | raw route in the app |
 | `smoke_context` | excluded (native-smoke test harness) | |
 | `smoke_external` | excluded (native-smoke test harness) | |

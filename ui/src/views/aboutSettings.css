@@ -12,6 +12,7 @@
   gap: var(--mds-space-6);
   margin-top: var(--mds-space-6);
   min-width: 0;
+  margin-bottom: var(--mds-space-8);
 }
 .mosaic-ds.about-settings p {
   margin: 0;
@@ -84,4 +85,95 @@
 }
 .mosaic-ds.about-settings[data-density="compact"] .mds-setting-row {
   padding-block: var(--mds-space-5);
+}
+.mosaic-ds.about-settings .about-update-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-6);
+  min-width: 0;
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  background: var(--mds-surface-subtle);
+  padding: var(--mds-space-8);
+}
+.mosaic-ds.about-settings
+  .about-update-card:is([data-state="available"], [data-state="running"], [data-state="ready"]) {
+  border-color: var(--mds-accent);
+  box-shadow: inset 3px 0 0 var(--mds-accent);
+}
+.mosaic-ds.about-settings .about-update-headline {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mds-space-6);
+  min-width: 0;
+}
+.mosaic-ds.about-settings .about-update-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--mds-border);
+  background: var(--mds-surface);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.about-settings .about-update-card:not([data-state="idle"]) .about-update-icon {
+  border-color: var(--mds-accent);
+  background: var(--mds-accent);
+  color: var(--mds-on-accent);
+}
+.mosaic-ds.about-settings .about-update-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.mosaic-ds.about-settings .about-update-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-2);
+  min-width: 0;
+}
+.mosaic-ds.about-settings .about-update-title,
+.mosaic-ds.about-settings .about-update-result-title {
+  font-weight: var(--mds-weight-strong);
+  color: var(--mds-text);
+}
+.mosaic-ds.about-settings .about-update-card .mds-notice {
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-control);
+}
+.mosaic-ds.about-settings .about-update-result {
+  max-height: min(48vh, 420px);
+  overflow: auto;
+}
+.mosaic-ds .about-update-progress {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--mds-border);
+}
+.mosaic-ds .about-update-progress span {
+  position: absolute;
+  inset-block: 0;
+  width: 35%;
+  border-radius: inherit;
+  background: var(--mds-accent);
+  animation: about-update-progress 1.4s ease-in-out infinite;
+}
+@keyframes about-update-progress {
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mosaic-ds .about-update-progress span {
+    left: 0;
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
 }

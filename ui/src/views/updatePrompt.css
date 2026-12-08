@@ -1,0 +1,47 @@
+.mosaic-ds .update-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-6);
+  min-width: 0;
+}
+.mosaic-ds .update-prompt .mds-notice {
+  overflow-wrap: anywhere;
+}
+.mosaic-ds .update-prompt-whats-new {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-3);
+  min-width: 0;
+}
+.mosaic-ds .update-prompt-notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mds-space-4);
+  font-weight: var(--mds-weight-strong);
+}
+.mosaic-ds .update-prompt-notes:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds .update-prompt-notes {
+  max-height: min(34vh, 300px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  padding: 0 var(--mds-space-6);
+}
+.mosaic-ds .update-prompt-notes .about-release h3 {
+  font-size: var(--mds-text-body);
+  margin: var(--mds-space-6) 0 var(--mds-space-3);
+}
+.mosaic-ds .update-prompt-notes .about-release h3 span {
+  margin-left: var(--mds-space-3);
+  font-weight: 400;
+}
+.mosaic-ds .update-prompt-notes .about-release ul {
+  margin: 0 0 var(--mds-space-6);
+  padding-left: var(--mds-space-9);
+  line-height: var(--mds-leading);
+}

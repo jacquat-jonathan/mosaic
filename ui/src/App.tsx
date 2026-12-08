@@ -14,6 +14,7 @@ import { ConfirmDialog, ContextMenu, ErrorToast, PromptDialog } from "./views/Ov
 import { StatusMessage } from "./views/StatusMessage";
 import { revealInTree } from "./actions";
 import { useShortcuts } from "./shortcuts";
+import { startCaptureShortcut } from "./captureShortcut";
 import { startMenu } from "./menu";
 import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi } from "./state/ui";
 import { RightPanel } from "./views/RightPanel";
@@ -25,6 +26,10 @@ import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
 import { Resizer } from "./views/Resizer";
 import { HistoryModal } from "./views/HistoryModal";
+import { ReleaseHistory } from "./views/ReleaseHistory";
+import { UpdatePrompt } from "./views/UpdatePrompt";
+import { FeatureTour } from "./views/FeatureTour";
+import { startTourOnFirstLaunch } from "./state/tour";
 import { AreaSidebar } from "./views/AreaSidebar";
 import { useWorkspace } from "./state/workspace";
 import { contextKind, isSpecialTab } from "./views/specialTabs";
@@ -38,6 +43,7 @@ import { useReview } from "./state/review";
 export function App() {
   const vault = useVault((s) => s.vault);
   const [booting, setBooting] = useState(true);
+  const [restored, setRestored] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -47,7 +53,10 @@ export function App() {
         if (!live) return;
         const last = current?.root ?? (await api.lastVault());
         if (!live) return;
-        if (last) await useVault.getState().openVault(last);
+        if (last) {
+          setRestored(true);
+          await useVault.getState().openVault(last);
+        }
       } catch (cause) {
         if (live) useVault.getState().setError(errorMessage(cause));
       } finally {
@@ -58,6 +67,10 @@ export function App() {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!booting && import.meta.env.VITE_NATIVE_SMOKE !== "1") startTourOnFirstLaunch(restored);
+  }, [booting, restored]);
 
   useEffect(() => {
     if (!booting && import.meta.env.VITE_NATIVE_SMOKE === "1") {
@@ -83,6 +96,7 @@ export function App() {
     keep(startVaultSync());
     keep(startBookmarkSync());
     keep(startMenu());
+    keep(Promise.resolve(startCaptureShortcut()));
     keep(
       startUpdateListeners().then((off) => {
         if (cancelled) return off;
@@ -110,6 +124,9 @@ export function App() {
       <Picker />
       <NewNoteDialog />
       <HistoryModal />
+      <FeatureTour />
+      <UpdatePrompt />
+      <ReleaseHistory />
       {vault && (
         <div className="toast-stack">
           <StatusMessage />

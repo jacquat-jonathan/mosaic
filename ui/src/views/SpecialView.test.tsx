@@ -27,6 +27,7 @@ vi.mock("./ConnectAi", () => ({ ConnectAiSection: () => <div>Connections</div> }
 vi.mock("./Settings", () => ({ Settings: () => <div>settings</div> }));
 vi.mock("./SearchPanel", () => ({ SearchPanel: () => <div>search</div> }));
 vi.mock("./TaskBoard", () => ({ TaskBoard: () => <div>task-board</div> }));
+vi.mock("./GraphView", () => ({ GraphView: ({ note }: { note: string | null }) => <div>graph:{note}</div> }));
 
 beforeEach(() => {
   useVault.setState({ revision: 0 });
@@ -55,6 +56,8 @@ test("routes every workspace kind to its surface", () => {
     ["mosaic:settings", "settings"],
     ["mosaic:search", "search"],
     ["mosaic:board", "task-board"],
+    ["mosaic:graph", "graph:"],
+    ["mosaic:graph/A%2FB.md", "graph:A/B.md"],
     ["mosaic:unknown", "no longer available"],
   ] as const;
   for (const [path, marker] of cases) {

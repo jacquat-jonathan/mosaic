@@ -4,7 +4,7 @@
 
 use crate::error::{Error, Result};
 use crate::kind::FileKind;
-use crate::links::{FileSet, link_key};
+use crate::links::{FileSet, file_name, link_key};
 use crate::parse::{self, LinkKind, Parsed};
 use crate::vault::{Entry, Vault, hash_bytes};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -138,6 +138,52 @@ pub struct OutLink {
     pub resolved: Option<String>,
     pub line: usize,
     pub embed: bool,
+}
+
+/// Every note and the links between them, for the graph view.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct LinkGraph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct GraphNode {
+    /// The note's vault path, or `missing:<target>` for a link to a note that doesn't exist yet
+    /// (check `missing`, not the prefix: a file may be named like that).
+    pub id: String,
+    /// Vault path of the note; `None` when it is missing.
+    pub path: Option<String>,
+    pub title: String,
+    pub missing: bool,
+}
+
+/// A link from one note to another (one edge however many times it links).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct GraphEdge {
+    pub source: String,
+    pub target: String,
+}
+
+/// Whether a Markdown link target is a URL (`https://…`, `mailto:…`) rather than a vault file.
+fn is_url(target: &str) -> bool {
+    target.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// Files that are nodes of the link graph: the kinds that hold links (attachments are left out).
+fn is_graph_note(path: &str) -> bool {
+    matches!(
+        FileKind::of(Path::new(path)),
+        FileKind::Markdown | FileKind::Canvas | FileKind::Excalidraw
+    )
 }
 
 /// What a query can filter and sort on, for one file.
@@ -1051,6 +1097,96 @@ impl Index {
             });
         }
         Ok(out)
+    }
+
+    /// Every note and the resolved links between notes, plus a node for each note that is linked
+    /// but doesn't exist yet. Links to attachments and a note's links to itself are left out.
+    pub fn link_graph(&self) -> Result<LinkGraph> {
+        let files = self.file_set()?;
+        let mut nodes = Vec::new();
+        let mut notes = HashSet::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT path, title FROM files ORDER BY path")
+                .map_err(sql_err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(sql_err)?;
+            for row in rows {
+                let (path, title) = row.map_err(sql_err)?;
+                if !is_graph_note(&path) {
+                    continue;
+                }
+                notes.insert(path.clone());
+                nodes.push(GraphNode {
+                    id: path.clone(),
+                    path: Some(path),
+                    title,
+                    missing: false,
+                });
+            }
+        }
+        let mut edges = std::collections::BTreeSet::new();
+        let mut missing: HashMap<String, String> = HashMap::new();
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT src, target, markdown FROM links")
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })
+            .map_err(sql_err)?;
+        for row in rows {
+            let (src, target, markdown) = row.map_err(sql_err)?;
+            let written = target.trim();
+            if !notes.contains(&src) || written.is_empty() || (markdown && is_url(written)) {
+                continue;
+            }
+            match files.resolve(written, Some(&src), markdown) {
+                Some(to) if notes.contains(&to) && to != src => {
+                    edges.insert(GraphEdge {
+                        source: src,
+                        target: to,
+                    });
+                }
+                Some(_) => {}
+                // Only note-like targets become missing notes: `![[photo.png]]` isn't a note to write.
+                None if is_graph_note(written)
+                    || FileKind::of(Path::new(written)) == FileKind::Other =>
+                {
+                    let lower = written.to_lowercase();
+                    let key = lower.strip_suffix(".md").unwrap_or(&lower).to_string();
+                    let id = format!("missing:{key}");
+                    let title = file_name(written);
+                    missing
+                        .entry(id.clone())
+                        .or_insert_with(|| title.strip_suffix(".md").unwrap_or(title).to_string());
+                    edges.insert(GraphEdge {
+                        source: src,
+                        target: id,
+                    });
+                }
+                None => {}
+            }
+        }
+        let mut missing: Vec<_> = missing.into_iter().collect();
+        missing.sort();
+        nodes.extend(missing.into_iter().map(|(id, title)| GraphNode {
+            id,
+            path: None,
+            title,
+            missing: true,
+        }));
+        Ok(LinkGraph {
+            nodes,
+            edges: edges.into_iter().collect(),
+        })
     }
 
     pub fn tags(&self) -> Result<Vec<TagCount>> {

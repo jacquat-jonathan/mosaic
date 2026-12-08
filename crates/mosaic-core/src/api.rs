@@ -3,7 +3,7 @@
 
 use crate::error::{Error, Result};
 use crate::history::{Action, History, Source, Version};
-use crate::index::{Backlink, Index, OutLink, SearchHit, SyncPlan, SyncStats, TagCount};
+use crate::index::{Backlink, Index, LinkGraph, OutLink, SearchHit, SyncPlan, SyncStats, TagCount};
 use crate::index_health::{Health, IndexHealth, IndexProblem, IndexStatus};
 use crate::kind::FileKind;
 use crate::links::{FileSet, encode_url_text, markdown_url_for, wiki_safe, wiki_text_for};
@@ -1924,6 +1924,30 @@ impl LinkService {
         list.retain(|b| Context::visible(&rules, &b.source));
         Ok(list)
     }
+
+    /// Every note and the links between notes, for the graph view. Notes hidden from agents are left
+    /// out, and so is a missing note only they link to.
+    pub fn graph(&self) -> Result<LinkGraph> {
+        let rules = self.rules()?;
+        let mut graph = self.reading().link_graph()?;
+        let missing: std::collections::HashSet<String> = graph
+            .nodes
+            .iter()
+            .filter(|n| n.missing)
+            .map(|n| n.id.clone())
+            .collect();
+        graph.edges.retain(|e| {
+            Context::visible(&rules, &e.source)
+                && (missing.contains(&e.target) || Context::visible(&rules, &e.target))
+        });
+        let linked: std::collections::HashSet<&str> =
+            graph.edges.iter().map(|e| e.target.as_str()).collect();
+        graph.nodes.retain(|n| match &n.path {
+            Some(path) => Context::visible(&rules, path),
+            None => linked.contains(n.id.as_str()),
+        });
+        Ok(graph)
+    }
 }
 
 impl Workspace {
@@ -3334,6 +3358,93 @@ mod tests {
         );
         w.sync(|_, _| {}).unwrap();
         (dir, db, w)
+    }
+
+    #[test]
+    fn the_link_graph_holds_notes_links_and_missing_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        for (p, c) in [
+            (
+                "A.md",
+                "[[B]] twice [[B#Part]], [[a]] itself, ![[photo.png]], [[Ghost]] and [[ghost]]",
+            ),
+            (
+                "Sub/B.md",
+                "Back to [A](../A.md) and [site](https://example.com).",
+            ),
+            ("C.md", "No links."),
+            ("photo.png", ""),
+            (
+                "Board.canvas",
+                r#"{"nodes":[{"id":"1","type":"file","file":"C.md"}],"edges":[]}"#,
+            ),
+        ] {
+            let full = dir.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, c).unwrap();
+        }
+        let w = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        w.sync(|_, _| {}).unwrap();
+        let g = w.links.graph().unwrap();
+        let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["A.md", "Board.canvas", "C.md", "Sub/B.md", "missing:ghost"]
+        );
+        let ghost = g.nodes.last().unwrap();
+        assert!(ghost.missing && ghost.path.is_none());
+        let edges: Vec<(&str, &str)> = g
+            .edges
+            .iter()
+            .map(|e| (e.source.as_str(), e.target.as_str()))
+            .collect();
+        assert_eq!(
+            edges,
+            [
+                ("A.md", "Sub/B.md"),
+                ("A.md", "missing:ghost"),
+                ("Board.canvas", "C.md"),
+                ("Sub/B.md", "A.md"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_link_graph_leaves_out_notes_hidden_from_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        for (p, c) in [
+            ("Open.md", "[[Secret/Plan]] and [[Shared ghost]]"),
+            (
+                "Secret/Plan.md",
+                "[[Open]], [[Shared ghost]] and [[Secret ghost]]",
+            ),
+        ] {
+            let full = dir.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, c).unwrap();
+        }
+        let w = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        w.sync(|_, _| {}).unwrap();
+        assert_eq!(w.links.graph().unwrap().nodes.len(), 4);
+        // The app sees everything; agents don't see the hidden folder.
+        let w = w.with_agent_rules(vec![rule("Secret", Access::Hidden)]);
+        assert_eq!(w.links.graph().unwrap().nodes.len(), 4);
+        let w = w.with_source(Source::Agent);
+        let g = w.links.graph().unwrap();
+        let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["Open.md", "missing:shared ghost"]);
+        let edges: Vec<(&str, &str)> = g
+            .edges
+            .iter()
+            .map(|e| (e.source.as_str(), e.target.as_str()))
+            .collect();
+        assert_eq!(edges, [("Open.md", "missing:shared ghost")]);
     }
 
     fn lock(dir: &std::path::Path, locked: bool) {

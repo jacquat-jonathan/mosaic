@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { readProps, removeProp, renameProp, setProp, withProperties } from "./properties";
+import { afterEach, expect, test } from "vitest";
+import { emptyValue, readProps, removeProp, renameProp, setProp, withProperties } from "./properties";
 
 const yaml =
   "# a comment\ntags: [project, mosaic]\ndue: 2026-10-02\ndone: false\ncount: 3\ntitle: Plan\nmeta: {a: 1}\n";
@@ -50,4 +50,23 @@ test("setting a property on an empty frontmatter block reuses it", () => {
   expect(withProperties("---\na: 1\n---\nbody", "")).toBe("---\n---\nbody");
   // No frontmatter yet: a block is added once.
   expect(withProperties("# T\n", "a: 1\n")).toBe("---\na: 1\n---\n\n# T\n");
+});
+
+const realTZ = process.env.TZ;
+afterEach(() => {
+  if (realTZ === undefined) delete process.env.TZ;
+  else process.env.TZ = realTZ;
+});
+
+test("a new date property is today's local date, not the UTC one", () => {
+  // Just after midnight on New Year's Day in Auckland is still Dec 31 in UTC.
+  process.env.TZ = "Pacific/Auckland";
+  const now = new Date(2027, 0, 1, 0, 30);
+  expect(now.toISOString().slice(0, 10)).toBe("2026-12-31");
+  expect(emptyValue("date", now)).toBe("2027-01-01");
+  // Late evening in Los Angeles is already tomorrow in UTC.
+  process.env.TZ = "America/Los_Angeles";
+  const evening = new Date(2026, 11, 7, 20, 0);
+  expect(evening.toISOString().slice(0, 10)).toBe("2026-12-08");
+  expect(emptyValue("date", evening)).toBe("2026-12-07");
 });

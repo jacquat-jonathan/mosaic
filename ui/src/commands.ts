@@ -20,10 +20,13 @@ import {
 } from "./actions";
 import { kindOf } from "./ipc/kinds";
 import { pickWorkflow } from "./state/runOn";
-import { isSpecialTab } from "./views/specialTabs";
+import { graphTab, isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
 import { vaultPrefs } from "./state/vaultPreferences";
+import { api } from "./ipc/api";
+import { showReleaseHistory } from "./state/releaseHistory";
+import { showTour } from "./state/tour";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -41,6 +44,11 @@ export interface Command {
   run(): void;
   /** Hidden from the palette (and shortcut ignored) when this returns false. */
   when?(): boolean;
+  /**
+   * The shortcut works from any app (the system takes it, see captureShortcut.ts), so the window's
+   * own keyboard handling leaves it alone.
+   */
+  global?: boolean;
 }
 
 const KEY_LABELS: Record<string, string> = {
@@ -53,6 +61,7 @@ const KEY_LABELS: Record<string, string> = {
   BracketRight: "]",
   Equal: "=",
   Minus: "-",
+  Space: "Space",
 };
 
 /** "⌥⇧⌘P"-style label, in the order macOS menus use. */
@@ -133,6 +142,17 @@ const buildCommands = (): Command[] => [
   },
   { id: "calendar", label: "Open calendar", run: () => openCalendar() },
   {
+    id: "graph",
+    label: "Open graph view",
+    run: () => void useWorkspace.getState().open(graphTab(), { newTab: true }),
+  },
+  {
+    id: "local-graph",
+    label: "Open local graph of this note",
+    when: hasActive,
+    run: () => void useWorkspace.getState().open(graphTab(active()!), { newTab: true }),
+  },
+  {
     id: "chat",
     label: "Chat with Claude",
     keys: { code: "KeyL", meta: true, shift: true },
@@ -154,6 +174,14 @@ const buildCommands = (): Command[] => [
     when: () => vaultPrefs().daily_notes_enabled,
     keys: { code: "KeyD", meta: true, shift: true },
     run: () => void openDailyNote(),
+  },
+  {
+    id: "quick-capture",
+    label: "Quick capture: add a thought or a task",
+    keys: { code: "Space", meta: true, shift: true },
+    global: true,
+    when: () => !!useVault.getState().vault,
+    run: () => void api.showCapture(),
   },
   {
     id: "export-html",
@@ -207,6 +235,13 @@ const buildCommands = (): Command[] => [
     run: () => useWorkspace.getState().closeTab(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
   },
   {
+    id: "pin-tab",
+    label: "Pin / unpin current tab",
+    when: () => !!useWorkspace.getState().activePath(),
+    run: () =>
+      useWorkspace.getState().togglePin(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
+  },
+  {
     id: "split-right",
     label: "Split right",
     keys: { code: "Backslash", meta: true },
@@ -245,13 +280,14 @@ const buildCommands = (): Command[] => [
     "notifications",
     "connections",
     "board",
+    "todo",
     "tasks",
     "today",
     "week",
     "overdue",
   ].map((kind) => ({
     id: `open-${kind}`,
-    label: kind === "board" ? "Open task board" : `Open ${kind}`,
+    label: kind === "board" ? "Open task board" : kind === "todo" ? "Open to-do list" : `Open ${kind}`,
     run: () => useUi.getState().openView(kind),
   })),
   { id: "create-workflow", label: "Create workflow", run: () => useUi.getState().openView("new-workflow") },
@@ -292,8 +328,10 @@ const buildCommands = (): Command[] => [
   { id: "zoom-in", label: "Zoom in", keys: { code: "Equal", meta: true }, run: () => zoom(1) },
   { id: "zoom-out", label: "Zoom out", keys: { code: "Minus", meta: true }, run: () => zoom(-1) },
   { id: "zoom-reset", label: "Actual size (reset zoom)", keys: { code: "Digit0", meta: true }, run: () => zoom(0) },
+  { id: "feature-tour", label: "Show feature tour", run: () => showTour() },
   { id: "feedback", label: "Send feedback…", run: () => useFeedback.getState().show() },
   { id: "check-updates", label: "Check for updates", run: () => useUi.getState().openSettings("about") },
+  { id: "release-notes", label: "Show release notes", run: () => showReleaseHistory() },
   { id: "shortcuts", label: "Show keyboard shortcuts", run: () => useUi.getState().openSettings("shortcuts") },
   { id: "connect-ai", label: "Connect AI (MCP / CLI)", run: () => useUi.getState().openSettings("ai") },
 ];

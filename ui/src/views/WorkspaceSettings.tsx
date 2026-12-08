@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
-import { Button, IconButton, Notice, SettingRow } from "../design-system/components";
+import { Button, IconButton, Notice, SettingRow, SettingsGroup } from "../design-system/components";
 import { errorMessage } from "../ipc/types";
 import { useSettings } from "../state/settings";
 import { useUi } from "../state/ui";
@@ -132,26 +132,37 @@ export function WorkspaceSettings() {
   const root = useVault((state) => state.vault?.root ?? null);
   return (
     <DesignSystemScope className="preference-settings" role="group" aria-label="Workspace preferences">
-      <p className="mds-hint preference-note">
-        App-wide · Sidebar defaults apply to fresh layouts, not to an already restored or resized workspace.
-      </p>
-      <AppPreference
-        name="startup"
-        label="Startup destination"
-        options={[
-          ["restore", "Restore previous workspace"],
-          ["today", "Plan Today"],
-          ["note", "Specific note"],
-        ]}
-        hint="Restore previous workspace, Plan Today, or a note. Never creates a daily note or runs an agent."
-      />
-      {startup === "note" && <StartupNote key={root} root={root} />}
-      <AppPreference name="sidebarVisible" label="Show left sidebar by default" />
-      <AppPreference name="sidebarWidth" label="Default left sidebar width" min={180} max={600} step={10} />
-      <AppPreference name="contextVisible" label="Show context panel by default" />
-      <AppPreference name="contextWidth" label="Default context panel width" min={180} max={600} step={10} />
+      <SettingsGroup title="Startup" description="What Mosaic opens when it starts.">
+        <AppPreference
+          name="startup"
+          label="Startup destination"
+          options={[
+            ["restore", "Restore previous workspace"],
+            ["today", "Plan Today"],
+            ["note", "Specific note"],
+          ]}
+          hint="Restore previous workspace, Plan Today, or a note. Never creates a daily note or runs an agent."
+        />
+        {startup === "note" && <StartupNote key={root} root={root} />}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Panels"
+        description="App-wide · Sidebar defaults apply to fresh layouts, not to an already restored or resized workspace."
+      >
+        <AppPreference name="sidebarVisible" label="Show left sidebar by default" />
+        <AppPreference name="sidebarWidth" label="Default left sidebar width" min={180} max={600} step={10} />
+        <AppPreference name="contextVisible" label="Show context panel by default" />
+        <AppPreference name="contextWidth" label="Default context panel width" min={180} max={600} step={10} />
+      </SettingsGroup>
+      <SettingsGroup title="Notifications" description="App-wide">
+        <AppPreference
+          name="nativeNotifications"
+          label="Show Mac notifications"
+          hint="Finished or failed workflows, notes to review, tasks due soon and downloaded updates appear in Notification Center while Mosaic is in the background. Reminders for events and work sessions starting soon appear even while you use Mosaic."
+        />
+      </SettingsGroup>
       <SectionReset
-        keys={["startup", "sidebarVisible", "sidebarWidth", "contextVisible", "contextWidth"]}
+        keys={["startup", "sidebarVisible", "sidebarWidth", "contextVisible", "contextWidth", "nativeNotifications"]}
         label="Workspace"
       />
     </DesignSystemScope>

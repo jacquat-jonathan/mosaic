@@ -75,6 +75,7 @@ import {
   type ShapeName,
 } from "../../diagrams/shapes";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
+import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { align } from "./align";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
@@ -279,28 +280,44 @@ function CanvasFlow({
   } | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
 
-  // Hovering a card animates its connections in their direction of travel and dims the rest.
+  // Hovering a card animates its connections in their direction of travel and dims the rest: the
+  // named flows through it, or else its neighbours or whole paths, as the canvas's `hover` says.
+  // A flow picked under More stays lit until it's cleared.
   const [hovered, setHovered] = useState<string | null>(null);
+  const [hoverMode, setHoverMode] = useState<HoverMode>(() => hoverModeOf(initial));
+  const [pickedFlow, setPickedFlow] = useState<string | null>(null);
   const shown = useMemo(() => {
-    if (presenting)
+    if (presenting && !pickedFlow)
       return {
         nodes,
         edges: edges.map((e) => ({ ...e, data: { ...(e.data as DiagramEdgeData), flow: "on" as const } })),
       };
-    if (!hovered) return { nodes, edges };
-    const near = new Set([hovered]);
-    const flowEdges = edges.map((e) => {
-      const on = e.source === hovered || e.target === hovered;
-      if (on) near.add(e.source).add(e.target);
-      return { ...e, data: { ...(e.data as DiagramEdgeData), flow: on ? "on" : "dim" } };
-    });
+    const lit = highlight(
+      edges.map((e) => ({ id: e.id, source: e.source, target: e.target, edge: (e.data as DiagramEdgeData)?.edge })),
+      { hovered: presenting ? null : hovered, flow: pickedFlow, mode: hoverMode },
+    );
     // Nothing to follow: leave the canvas as it is.
-    if (near.size === 1) return { nodes, edges };
+    if (!lit) return { nodes, edges };
     return {
-      nodes: nodes.map((n) => (near.has(n.id) || n.type === "group-card" ? n : { ...n, className: "node-dim" })),
-      edges: flowEdges,
+      nodes: nodes.map((n) => (lit.nodes.has(n.id) || n.type === "group-card" ? n : { ...n, className: "node-dim" })),
+      edges: edges.map((e) => ({
+        ...e,
+        data: { ...(e.data as DiagramEdgeData), flow: lit.edges.has(e.id) ? ("on" as const) : ("dim" as const) },
+      })),
     };
-  }, [hovered, nodes, edges, presenting]);
+  }, [hovered, nodes, edges, presenting, hoverMode, pickedFlow]);
+  const flowNames = useMemo(
+    () => canvasFlows(edges.map((e) => (e.data as DiagramEdgeData)?.edge).filter((e): e is CanvasEdge => !!e)),
+    [edges],
+  );
+  useEffect(() => {
+    if (pickedFlow && !flowNames.includes(pickedFlow)) setPickedFlow(null);
+  }, [pickedFlow, flowNames]);
+  const changeHoverMode = (mode: HoverMode) => {
+    setHoverMode(mode);
+    docRef.current = withField(docRef.current, "hover", mode, "neighbours");
+    queueMicrotask(() => commitRef.current());
+  };
 
   const present = () => {
     const sized = nodesRef.current.map((n) => ({
@@ -672,6 +689,18 @@ function CanvasFlow({
         },
       },
       {
+        label: flowsOf(current).length ? `Flows: ${flowsOf(current).join(", ")}…` : "Flows…",
+        action: async () => {
+          const text = await useUi.getState().askText({
+            title: "Flows through this connection (comma-separated, e.g. A, B)",
+            value: flowsOf(current).join(", "),
+          });
+          if (text === null) return;
+          const flows = parseFlows(text);
+          setEdgeField({ flows: flows.length ? flows : undefined });
+        },
+      },
+      {
         label: "Labels at the ends…",
         action: async () => {
           const fromLabel = await useUi
@@ -905,6 +934,33 @@ function CanvasFlow({
                   },
                 },
                 { label: "Present", action: present },
+                {
+                  label: "Hover shows",
+                  children: [
+                    ["Neighbouring cards", "neighbours"],
+                    ["Whole paths along the arrows", "arrows"],
+                  ].map(([label, mode]) => ({
+                    label,
+                    checked: hoverMode === mode,
+                    detail: "When the connections have no flow names",
+                    action: () => changeHoverMode(mode as HoverMode),
+                  })),
+                },
+                ...(flowNames.length
+                  ? [
+                      {
+                        label: "Show flow",
+                        children: [
+                          { label: "None", checked: !pickedFlow, action: () => setPickedFlow(null) },
+                          ...flowNames.map((name) => ({
+                            label: name,
+                            checked: pickedFlow === name,
+                            action: () => setPickedFlow(name),
+                          })),
+                        ],
+                      },
+                    ]
+                  : []),
                 ...(["svg", "png"] as const).map((format) => ({
                   label: `Export as ${format.toUpperCase()}`,
                   action: () =>

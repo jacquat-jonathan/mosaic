@@ -62,6 +62,9 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   }
   const merge = firstParent[low];
   assert(merge, 'No containing main commit');
+  // release.yml doesn't rerun the tests: the main Check below stands in for them. That holds only
+  // when the merge's tree is the release commit's tree, i.e. nothing else merged in between.
+  assert.equal(git('rev-parse', `${merge}^{tree}`), git('rev-parse', `${commit}^{tree}`), 'Main merge tree differs from release commit; its Check did not test this source');
   const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
   const runData = get(`repos/${repo}/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${merge}&per_page=100`);
   const runs = runData.workflow_runs;

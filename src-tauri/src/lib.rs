@@ -2,6 +2,7 @@
 
 mod assets;
 mod calendar_subscriptions;
+mod capture;
 mod chat;
 #[cfg(test)]
 mod contract_tests;
@@ -19,7 +20,7 @@ mod window_state;
 
 use mosaic_core::api::{Mention, Outline, Renamed};
 use mosaic_core::history::{UnfinishedRename, Version};
-use mosaic_core::index::{Backlink, SearchHit, TagCount};
+use mosaic_core::index::{Backlink, LinkGraph, SearchHit, TagCount};
 use mosaic_core::settings::{AgentRule, Settings};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Entry, Error, FileContent, Workspace, Written};
@@ -547,6 +548,22 @@ fn write_file(
     ws.files.write(&path, &content, expected_hash.as_deref())
 }
 
+/// Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture.
+#[tauri::command(async)]
+#[specta::specta]
+fn append_file(
+    state: State<AppState>,
+    path: String,
+    content: String,
+    root: Option<String>,
+) -> CmdResult<Written> {
+    let ws = state.get()?;
+    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
+        return Err(Error::Invalid("The vault changed. Try again.".into()));
+    }
+    ws.files.append(&path, &content)
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 fn make_dir(state: State<AppState>, path: String) -> CmdResult<()> {
@@ -807,6 +824,12 @@ fn backlinks(state: State<AppState>, path: String) -> CmdResult<Vec<Backlink>> {
 
 #[tauri::command(async)]
 #[specta::specta]
+fn link_graph(state: State<AppState>) -> CmdResult<LinkGraph> {
+    state.get()?.links.graph()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 fn tags(state: State<AppState>) -> CmdResult<Vec<TagCount>> {
     state.get()?.tags()
 }
@@ -986,6 +1009,12 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             planner::planner_archive_task,
             planner::planner_restore_task,
             planner::planner_trash_task,
+            planner::planner_todos,
+            planner::planner_create_todo,
+            planner::planner_update_todo,
+            planner::planner_move_todo,
+            planner::planner_delete_todo,
+            planner::planner_clear_completed_todos,
             planner::planner_work_sessions,
             planner::planner_create_work_session,
             planner::planner_update_work_session,
@@ -1051,6 +1080,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             create_note,
             template_starters,
             write_file,
+            append_file,
             make_dir,
             rename_path,
             delete_path,
@@ -1075,6 +1105,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             html_preview::html_preview_document,
             search,
             backlinks,
+            link_graph,
             tags,
             aliases,
             outline,
@@ -1089,6 +1120,9 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::cancel_update,
             update::finish_update,
             menu::sync_menu,
+            capture::set_capture_shortcut,
+            capture::show_capture,
+            capture::hide_capture,
         ])
         .constant("MENU_COMMANDS", menu::command_ids())
 }
@@ -1107,19 +1141,26 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(capture::plugin())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .manage(capture::CaptureState::default())
         .manage(update::UpdateState::default())
         .manage(chat::ChatState::default())
         .manage(tessera::TesseraState::default())
         .manage(menu::MenuState::default())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
-            if matches!(
-                event,
-                tauri::WindowEvent::CloseRequested { .. }
-                    | tauri::WindowEvent::Moved(_)
-                    | tauri::WindowEvent::Resized(_)
-            ) {
+            capture::on_window_event(window, event);
+            // Only the main window's place is remembered.
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. }
+                        | tauri::WindowEvent::Moved(_)
+                        | tauri::WindowEvent::Resized(_)
+                )
+            {
                 window_state::save(window);
             }
         })

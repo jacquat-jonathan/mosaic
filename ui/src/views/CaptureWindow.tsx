@@ -1,0 +1,96 @@
+// The quick capture window (src-tauri/src/capture.rs): type, pick where it goes, ↵.
+
+import { useEffect, useRef, useState } from "react";
+import { Notice, SegmentedControl } from "../design-system/components";
+import { CAPTURE_TARGETS, capture, lastTarget, rememberTarget, type CaptureTarget } from "../capture";
+import { api } from "../ipc/api";
+import { errorMessage } from "../ipc/types";
+import { DesignSystemScope } from "./DesignSystemScope";
+import "./captureWindow.css";
+
+/** How long "Added to …" shows before the window goes away. */
+export const CONFIRM_MS = 700;
+
+export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) {
+  const [text, setText] = useState("");
+  const [target, setTarget] = useState<CaptureTarget>(lastTarget);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ tone: "neutral" | "warning" | "error"; text: string } | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  // The window is only hidden between captures: each time it comes back, the cursor goes to the text.
+  useEffect(() => {
+    const focus = () => {
+      setNotice((n) => (n?.tone === "neutral" ? null : n));
+      input.current?.focus();
+    };
+    focus();
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, []);
+
+  const pick = (next: CaptureTarget) => {
+    setTarget(next);
+    rememberTarget(next);
+  };
+
+  const save = async () => {
+    if (saving || !text.trim()) return;
+    setSaving(true);
+    const warnings: string[] = [];
+    try {
+      const done = await capture(target, text, now(), (w) => warnings.push(w));
+      setText("");
+      if (warnings.length) {
+        setNotice({ tone: "warning", text: `${done} ${warnings.join(" ")}` });
+      } else {
+        setNotice({ tone: "neutral", text: done });
+        setTimeout(() => void api.hideCapture(), CONFIRM_MS);
+      }
+    } catch (e) {
+      setNotice({ tone: "error", text: errorMessage(e) });
+    } finally {
+      setSaving(false);
+      input.current?.focus();
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      void api.hideCapture();
+    } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void save();
+    } else if (e.metaKey && !e.shiftKey && !e.altKey && /^Digit[1-3]$/.test(e.code)) {
+      e.preventDefault();
+      pick(CAPTURE_TARGETS[Number(e.code.slice(-1)) - 1].value);
+    }
+  };
+
+  return (
+    <DesignSystemScope as="main" className="capture-window" onKeyDown={onKeyDown}>
+      <div className="capture-drag" data-tauri-drag-region />
+      <textarea
+        ref={input}
+        className="mds-input capture-text"
+        aria-label="Thought to capture"
+        placeholder={target === "task" ? "New task (first line is the title)" : "Capture a thought…"}
+        value={text}
+        // Not `disabled`: that would take the focus, and the keys with it, away from the form.
+        readOnly={saving}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (notice?.tone !== "warning") setNotice(null);
+        }}
+      />
+      <div className="capture-footer">
+        <SegmentedControl label="Capture to" value={target} options={CAPTURE_TARGETS} onChange={pick} />
+        <span className="mds-hint capture-keys" title="↵ save · ⇧↵ new line · ⌘1–3 where it goes · esc close">
+          ↵ save · ⌘1–3 where · esc close
+        </span>
+      </div>
+      {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
+    </DesignSystemScope>
+  );
+}

@@ -11,6 +11,8 @@ import type {
   CreatePlannerEpic,
   CreatePlannerEvent,
   CreatePlannerTask,
+  CreatePlannerTodo,
+  UpdatePlannerTodo,
   CreatePlannerWorkSession,
   IcalImportPreview,
   MovePlannerTask,
@@ -68,6 +70,8 @@ export const api = {
   templateStarters: () => cmd.templateStarters(),
   write: (path: string, content: string, expectedHash?: string | null, root?: string) =>
     cmd.writeFile(path, content, expectedHash ?? null, root ?? null),
+  /** Adds text at the end of a note (on a new line), creating the note if it's missing. */
+  append: (path: string, content: string, root?: string) => cmd.appendFile(path, content, root ?? null),
   mkdir: (path: string) => cmd.makeDir(path),
   rename: (from: string, to: string) => cmd.renamePath(from, to),
   unfinishedRenames: () => cmd.unfinishedRenames(),
@@ -142,6 +146,13 @@ export const api = {
   archivePlannerTask: (id: string, expectedRevision: number) => cmd.plannerArchiveTask(id, expectedRevision),
   restorePlannerTask: (id: string, expectedRevision: number) => cmd.plannerRestoreTask(id, expectedRevision),
   trashPlannerTask: (id: string, expectedRevision: number) => cmd.plannerTrashTask(id, expectedRevision),
+  plannerTodos: () => cmd.plannerTodos(),
+  createPlannerTodo: (input: CreatePlannerTodo) => cmd.plannerCreateTodo(input),
+  updatePlannerTodo: (id: string, input: UpdatePlannerTodo) => cmd.plannerUpdateTodo(id, input),
+  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null) =>
+    cmd.plannerMoveTodo(id, expectedRevision, beforeId),
+  deletePlannerTodo: (id: string, expectedRevision: number) => cmd.plannerDeleteTodo(id, expectedRevision),
+  clearCompletedPlannerTodos: () => cmd.plannerClearCompletedTodos(),
   plannerWorkSessions: (taskId: string | null = null, includeCancelled = false) =>
     cmd.plannerWorkSessions(taskId, includeCancelled),
   createPlannerWorkSession: (input: CreatePlannerWorkSession) => cmd.plannerCreateWorkSession(input),
@@ -203,6 +214,8 @@ export const api = {
   acceptProposal: (id: number, force = false, content: string | null = null) => cmd.acceptProposal(id, force, content),
   rejectProposal: (id: number, reason: string | null) => cmd.rejectProposal(id, reason),
   backlinks: (path: string) => cmd.backlinks(path),
+  /** Every note and the links between notes, for the graph view. */
+  linkGraph: () => cmd.linkGraph(),
   tags: () => cmd.tags(),
   aliases: () => cmd.aliases(),
   cliInfo: () => cmd.cliInfo(),
@@ -216,6 +229,10 @@ export const api = {
   agentRules: () => cmd.getAgentRules(),
   printWindow: () => (inTauri ? cmd.printWindow() : Promise.resolve(window.print())),
   syncMenu: (items: MenuItemSync[]) => cmd.syncMenu(items),
+  /** The global quick capture shortcut, as a menu accelerator ("Shift+Cmd+Space"); null: none. */
+  setCaptureShortcut: (accelerator: string | null) => cmd.setCaptureShortcut(accelerator),
+  showCapture: () => cmd.showCapture(),
+  hideCapture: () => cmd.hideCapture(),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   linkMention: (source: string, line: number, text: string, target: string) =>
     cmd.linkMention(source, line, text, target),

@@ -22,6 +22,7 @@ import type {
   PlannerEpic,
   PlannerEvent,
   PlannerTask,
+  PlannerTodo,
   PlannerWorkSession,
   Proposal,
   QueryResult,
@@ -33,6 +34,8 @@ import type {
   UpdatePlannerTask,
   UpdatePlannerWorkSession,
   Version,
+  GraphEdge,
+  GraphNode,
 } from "./types";
 import type { commands, Day, DayTask, DesktopState } from "./bindings";
 import { kindOf } from "./kinds";
@@ -75,6 +78,7 @@ const plannerEvents: PlannerEvent[] = [];
 const plannerEventExceptions = new Map<string, { action: "cancelled" | "replaced"; replacement: string | null }>();
 const plannerEpics: PlannerEpic[] = [];
 const plannerTasks: PlannerTask[] = [];
+const plannerTodos: PlannerTodo[] = [];
 const importedIcal = new Set<string>();
 const mockCalendarSubscriptions: CalendarSubscription[] = [
   {
@@ -113,6 +117,16 @@ function plannerRecord(entity_kind: "epic" | "task" | "event", entity_id: string
     after: null,
     text: `${plannerNow()} | app | ${entity_kind} ${entity_id} | ${action} | ${summary}`,
   });
+}
+/** Like core's hidden_from_planning: the task, a parent task or its epic is archived or trashed. */
+function mockTaskHidden(id: string): boolean {
+  for (let task = plannerTasks.find((item) => item.id === id); task; ) {
+    if (task.archived_at || task.trashed_at) return true;
+    const epic = plannerEpics.find((item) => item.id === task!.epic_id);
+    if (epic?.archived_at || epic?.trashed_at) return true;
+    task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
+  }
+  return false;
 }
 function plannerConflict(current: { revision: number }, expected: number) {
   if (current.revision !== expected)
@@ -909,6 +923,7 @@ export function resetMock() {
   versions.length = 0;
   proposals.length = 0;
   plannerTasks.length = 0;
+  plannerTodos.length = 0;
   plannerEpics.length = 0;
   plannerEvents.length = 0;
   plannerWorkSessions.length = 0;
@@ -1596,6 +1611,87 @@ export const mockCommands: typeof commands = {
       plannerChanged([task.id]);
       return { ...task };
     }
+  },
+  plannerTodos: async () =>
+    [...plannerTodos]
+      .sort((x, y) => x.position - y.position || x.created_at.localeCompare(y.created_at))
+      .map((todo) => ({ ...todo })),
+  plannerCreateTodo: async (input) => {
+    const title = input.title?.trim() ?? "",
+      taskId = input.task_id ?? null;
+    if (taskId && title) throw err("invalid", "A to-do has either its own text or a task, not both");
+    if (!taskId && !title) throw err("invalid", "To-do title cannot be empty");
+    if (taskId) {
+      if (!plannerTasks.some((task) => task.id === taskId)) throw err("not_found", "Planner task not found");
+      if (mockTaskHidden(taskId))
+        throw err("invalid", "Cannot add an archived or deleted task to the to-do list; restore it first");
+      if (plannerTodos.some((todo) => todo.task_id === taskId))
+        throw err("invalid", "This task is already in the to-do list");
+    }
+    const at = plannerNow(),
+      todo: PlannerTodo = {
+        id: nextPlannerId("todo"),
+        title,
+        task_id: taskId,
+        position: Math.max(0, ...plannerTodos.map((item) => item.position)) + 1024,
+        revision: 1,
+        created_at: at,
+        updated_at: at,
+        completed_at: null,
+      };
+    plannerTodos.push(todo);
+    plannerChanged([todo.id]);
+    return { ...todo };
+  },
+  plannerUpdateTodo: async (id, input) => {
+    const todo = plannerTodos.find((item) => item.id === id);
+    if (!todo) throw err("not_found", "Planner to-do not found");
+    plannerConflict(todo, input.expected_revision);
+    if (typeof input.title === "string") {
+      if (todo.task_id) throw err("invalid", "A task's to-do shows the task's title; rename the task instead");
+      if (!input.title.trim()) throw err("invalid", "To-do title cannot be empty");
+      todo.title = input.title.trim();
+    }
+    const at = plannerNow();
+    if (input.done === true) todo.completed_at ??= at;
+    if (input.done === false) todo.completed_at = null;
+    todo.revision++;
+    todo.updated_at = at;
+    plannerChanged([todo.id]);
+    return { ...todo };
+  },
+  plannerMoveTodo: async (id, expectedRevision, beforeId) => {
+    const todo = plannerTodos.find((item) => item.id === id);
+    if (!todo) throw err("not_found", "Planner to-do not found");
+    plannerConflict(todo, expectedRevision);
+    const list = (await mockCommands.plannerTodos()).filter((item) => item.id !== id),
+      index = beforeId === null ? list.length : list.findIndex((item) => item.id === beforeId);
+    if (index < 0) throw err("not_found", "Planner to-do not found");
+    list.splice(index, 0, todo);
+    list.forEach((item, at) => {
+      const stored = plannerTodos.find((entry) => entry.id === item.id)!;
+      if (stored.position !== (at + 1) * 1024) {
+        stored.position = (at + 1) * 1024;
+        stored.revision++;
+      }
+    });
+    plannerChanged([id]);
+    return mockCommands.plannerTodos();
+  },
+  plannerDeleteTodo: async (id, expectedRevision) => {
+    const index = plannerTodos.findIndex((item) => item.id === id);
+    if (index < 0) throw err("not_found", "Planner to-do not found");
+    plannerConflict(plannerTodos[index], expectedRevision);
+    plannerTodos.splice(index, 1);
+    plannerChanged([id]);
+    return null;
+  },
+  plannerClearCompletedTodos: async () => {
+    const before = plannerTodos.length;
+    for (let index = plannerTodos.length - 1; index >= 0; index--)
+      if (plannerTodos[index].completed_at) plannerTodos.splice(index, 1);
+    if (before !== plannerTodos.length) plannerChanged([]);
+    return before - plannerTodos.length;
   },
   plannerRestoreTask: async (id, expectedRevision) => {
     const a: Record<string, unknown> = { id, expectedRevision };
@@ -2629,6 +2725,18 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
+  appendFile: async (path, content, root) => {
+    checkRoot({ root });
+    const p = norm(path);
+    const existed = files.has(p);
+    const cur = files.get(p)?.content ?? "";
+    const next = `${cur && !cur.endsWith("\n") ? `${cur}\n` : cur}${content}`;
+    const out = write(p, next);
+    track(p, existed ? "edited" : "created", next);
+    // The real watcher reports the write to every window, the main one included.
+    emit("vault-changed", { paths: [p], root_missing: false });
+    return out;
+  },
   makeDir: async (path) => {
     const a: Record<string, unknown> = { path };
     {
@@ -2765,6 +2873,10 @@ export const mockCommands: typeof commands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
+  // No global shortcuts or second window in the browser: `?window=capture` shows the form instead.
+  setCaptureShortcut: async () => null,
+  showCapture: async () => {},
+  hideCapture: async () => {},
   linkMention: async (source, line, text, target) => {
     const a: Record<string, unknown> = { source, line, text, target };
     {
@@ -2890,6 +3002,46 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
+  linkGraph: async () => {
+    // Wiki links only, like the mock's backlinks; the core also follows Markdown links and canvas cards.
+    const isNote = (p: string) => ["markdown", "canvas", "excalidraw"].includes(kindOf(p));
+    const entries = fileEntries();
+    const paths = [...files.keys()].filter(isNote).sort();
+    const notes = new Set(paths);
+    const nodes: GraphNode[] = paths.map((path) => ({
+      id: path,
+      path,
+      title: path
+        .split("/")
+        .pop()!
+        .replace(/\.(md|canvas|excalidraw)$/, ""),
+      missing: false,
+    }));
+    const edges = new Map<string, GraphEdge>();
+    const missing = new Map<string, string>();
+    for (const source of paths)
+      for (const m of files.get(source)!.content.matchAll(/!?\[\[([^\]]+)\]\]/g)) {
+        const written = parseWikiLink(m[1]).target;
+        if (!written) continue;
+        const to = resolveLink(written, entries, source);
+        let target: string;
+        if (to) {
+          if (!notes.has(to) || to === source) continue;
+          target = to;
+        } else {
+          if (!["markdown", "other"].includes(kindOf(written))) continue;
+          const key = written.toLowerCase().replace(/\.md$/, "");
+          target = `missing:${key}`;
+          if (!missing.has(target)) missing.set(target, written.split("/").pop()!.replace(/\.md$/i, ""));
+        }
+        edges.set(`${source}\n${target}`, { source, target });
+      }
+    for (const [id, title] of [...missing].sort()) nodes.push({ id, path: null, title, missing: true });
+    return {
+      nodes,
+      edges: [...edges.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
+    };
+  },
   tags: async () => {
     {
       const counts = new Map<string, number>();
@@ -3001,6 +3153,12 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision"]],
   planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision"]],
   planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision"]],
+  planner_todos: ["plannerTodos", []],
+  planner_create_todo: ["plannerCreateTodo", ["input"]],
+  planner_update_todo: ["plannerUpdateTodo", ["id", "input"]],
+  planner_move_todo: ["plannerMoveTodo", ["id", "expectedRevision", "beforeId"]],
+  planner_delete_todo: ["plannerDeleteTodo", ["id", "expectedRevision"]],
+  planner_clear_completed_todos: ["plannerClearCompletedTodos", []],
   planner_work_sessions: ["plannerWorkSessions", ["taskId", "includeCancelled"]],
   planner_create_work_session: ["plannerCreateWorkSession", ["input"]],
   planner_update_work_session: ["plannerUpdateWorkSession", ["id", "input"]],
@@ -3075,6 +3233,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   create_note: ["createNote", ["request"]],
   template_starters: ["templateStarters", []],
   write_file: ["writeFile", ["path", "content", "expectedHash", "root"]],
+  append_file: ["appendFile", ["path", "content", "root"]],
   make_dir: ["makeDir", ["path"]],
   rename_path: ["renamePath", ["from", "to"]],
   delete_path: ["deletePath", ["path"]],
@@ -3082,6 +3241,9 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   unlinked_mentions: ["unlinkedMentions", ["path"]],
   print_window: ["printWindow", []],
   sync_menu: ["syncMenu", ["items"]],
+  set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
+  show_capture: ["showCapture", []],
+  hide_capture: ["hideCapture", []],
   link_mention: ["linkMention", ["source", "line", "text", "target"]],
   get_agent_rules: ["getAgentRules", []],
   set_agent_rules: ["setAgentRules", ["rules"]],
@@ -3100,6 +3262,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
   search: ["search", ["query", "limit"]],
   backlinks: ["backlinks", ["path"]],
+  link_graph: ["linkGraph", []],
   tags: ["tags", []],
   aliases: ["aliases", []],
   outline: ["outline", ["path"]],

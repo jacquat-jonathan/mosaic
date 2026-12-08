@@ -19,6 +19,7 @@ import { noteAttachments } from "../attachments";
 import { saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
+import { graphTab } from "./specialTabs";
 import "./noteDetails.css";
 
 export function NoteDetails({ path }: { path: string }) {
@@ -179,6 +180,14 @@ export function NoteDetails({ path }: { path: string }) {
         <h3 ref={backlinkHeading} tabIndex={-1}>
           Backlinks <Badge>{backlinks.length}</Badge>
         </h3>
+        <Button
+          variant="secondary"
+          className="open-local-graph"
+          disabled={busy}
+          onClick={() => open(graphTab(path), true)}
+        >
+          Open local graph
+        </Button>
         {loading ? (
           <p className="mds-hint" role="status">
             Loading backlinks…

@@ -179,6 +179,8 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |
 | `thickness` | edge | Line width in pixels (2 when absent) |
 | `route` | edge | `curved` (default), `straight`, `orthogonal` (right angles, around the other cards) |
+| `flows` | edge | Names of the flows that travel along it, e.g. `["A"]` or `["A", "B"]`. Hovering a card lights every flow through it end to end, so tag each path's connections when one diagram shows several (a request A and a request B through shared services) |
+| `hover` | canvas (top level) | What hovering a card lights up where its connections have no `flows`: `neighbours` (default, its direct connections) or `arrows` (every path through it, downstream along the arrows and upstream against them; a connection with arrowheads at both ends or at neither is followed both ways) |
 
 ```json
 { "id": "db", "type": "text", "text": "Orders", "shape": "cylinder", "color": "5", "x": 400, "y": 0, "width": 150, "height": 130 },

@@ -2,6 +2,7 @@
 // while keeping the rest of the YAML as written (comments, order, quoting).
 
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { dayStamp } from "../daily";
 import { FRONTMATTER_RE } from "./livePreview";
 
 export type PropKind = "list" | "checkbox" | "date" | "number" | "text" | "other";
@@ -79,8 +80,8 @@ export function renameProp(yaml: string, from: string, to: string): string {
   });
 }
 
-/** An empty value of each kind, for "Add property". */
-export function emptyValue(kind: PropKind): unknown {
+/** An empty value of each kind, for "Add property". A date starts as today, in local time. */
+export function emptyValue(kind: PropKind, now = new Date()): unknown {
   switch (kind) {
     case "list":
       return [];
@@ -89,7 +90,7 @@ export function emptyValue(kind: PropKind): unknown {
     case "number":
       return 0;
     case "date":
-      return new Date().toISOString().slice(0, 10);
+      return dayStamp(now);
     default:
       return "";
   }

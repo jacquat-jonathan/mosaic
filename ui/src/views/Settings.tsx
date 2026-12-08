@@ -27,17 +27,40 @@ import { ShortcutsSettings } from "./ShortcutsSettings";
 import { AboutSettings } from "./AboutSettings";
 import { ConnectAiSection } from "./ConnectAi";
 
-const SECTIONS: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "editor", label: "Editor & files", icon: PenLine },
-  { id: "vault", label: "Vault folders", icon: FolderOpen },
-  { id: "templates", label: "Templates", icon: FileStack },
-  { id: "calendar", label: "Calendar & note links", icon: CalendarDays },
-  { id: "workspace", label: "Workspace", icon: PanelsTopLeft },
-  { id: "ai", label: "Connections & safety", icon: Plug },
-  { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
-  { id: "about", label: "About & updates", icon: Info },
+type SectionInfo = { id: SettingsSection; label: string; icon: typeof Palette; description: string };
+
+const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
+  {
+    label: "Personal",
+    sections: [
+      { id: "appearance", label: "Appearance", icon: Palette, description: "Colors, themes, type and density." },
+      { id: "editor", label: "Editor & files", icon: PenLine, description: "Writing aids, trash and HTML previews." },
+    ],
+  },
+  {
+    label: "Vault",
+    sections: [
+      { id: "vault", label: "Vault folders", icon: FolderOpen, description: "Where daily notes and new files go." },
+      { id: "templates", label: "Templates", icon: FileStack, description: "Starters and default templates." },
+      {
+        id: "calendar",
+        label: "Calendar & note links",
+        icon: CalendarDays,
+        description: "Week start and link style.",
+      },
+    ],
+  },
+  {
+    label: "App",
+    sections: [
+      { id: "workspace", label: "Workspace", icon: PanelsTopLeft, description: "Startup and panel defaults." },
+      { id: "ai", label: "Connections & safety", icon: Plug, description: "Claude connections and permissions." },
+      { id: "shortcuts", label: "Shortcuts", icon: Keyboard, description: "Keyboard bindings." },
+      { id: "about", label: "About & updates", icon: Info, description: "Version, updates and the CLI." },
+    ],
+  },
 ];
+const SECTIONS = SECTION_GROUPS.flatMap((group) => group.sections);
 
 export function Settings() {
   const [query, setQuery] = useState("");
@@ -82,33 +105,51 @@ export function Settings() {
               {matches.length === 0 && <p role="status">No matching settings.</p>}
             </div>
           )}
-          {SECTIONS.map((s) => (
-            <Button
-              key={s.id}
-              aria-current={s.id === section ? "page" : undefined}
-              onClick={() => useUi.getState().openSettings(s.id)}
-            >
-              <s.icon aria-hidden="true" /> {s.label}
-            </Button>
+          {SECTION_GROUPS.map((group) => (
+            <div key={group.label} className="settings-nav-group">
+              <div className="settings-nav-label" aria-hidden="true">
+                {group.label}
+              </div>
+              {group.sections.map((s) => (
+                <Button
+                  key={s.id}
+                  aria-current={s.id === section ? "page" : undefined}
+                  onClick={() => useUi.getState().openSettings(s.id)}
+                >
+                  <span className="settings-nav-icon" aria-hidden="true">
+                    <s.icon />
+                  </span>
+                  <span>{s.label}</span>
+                </Button>
+              ))}
+            </div>
           ))}
         </DesignSystemScope>
         <section className="settings-body">
           <DesignSystemScope as="header" className="settings-head">
-            <h2>{current.label}</h2>
+            <span className="settings-head-icon" aria-hidden="true">
+              <current.icon />
+            </span>
+            <div className="settings-head-text">
+              <h2>{current.label}</h2>
+              <p>{current.description}</p>
+            </div>
             <IconButton label="Close settings" onClick={close}>
               <X aria-hidden="true" />
             </IconButton>
           </DesignSystemScope>
           <div className="settings-scroll">
-            {section === "appearance" && <AppearanceSettings />}
-            {section === "editor" && <EditorFilesSettings />}
-            {section === "vault" && <VaultFoldersSettings />}
-            {section === "templates" && <TemplatesSettings />}
-            {section === "calendar" && <CalendarLinksSettings />}
-            {section === "workspace" && <WorkspaceSettings />}
-            {section === "ai" && <ConnectAiSection />}
-            {section === "shortcuts" && <ShortcutsSettings />}
-            {section === "about" && <AboutSettings />}
+            <div className="settings-content">
+              {section === "appearance" && <AppearanceSettings />}
+              {section === "editor" && <EditorFilesSettings />}
+              {section === "vault" && <VaultFoldersSettings />}
+              {section === "templates" && <TemplatesSettings />}
+              {section === "calendar" && <CalendarLinksSettings />}
+              {section === "workspace" && <WorkspaceSettings />}
+              {section === "ai" && <ConnectAiSection />}
+              {section === "shortcuts" && <ShortcutsSettings />}
+              {section === "about" && <AboutSettings />}
+            </div>
           </div>
         </section>
       </div>
@@ -117,7 +158,7 @@ export function Settings() {
 }
 const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   appearance:
-    "theme palette classic paper forest ocean dusk system light dark note text size width font code font line spacing heading scale accent color interface scale density preview local fallback",
+    "theme palette classic paper forest ocean dusk sepia rosé rose glacier midnight oled black sunset mint sand slate ember meadow aurora mono high contrast custom theme builder create own colors import export share wizard system light dark note text size width font code font line spacing heading scale accent color interface scale density preview local fallback",
   editor:
     "spellcheck source line numbers trash confirmation HTML preview scripts internet network external resources vault security",
   vault:
@@ -127,6 +168,6 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   workspace:
     "startup destination restore previous plan today specific note sidebar context panel visibility default width",
   shortcuts: "keyboard shortcuts bindings",
-  about: "version updates automatic check download installation CLI release source",
+  about: "version updates automatic check download installation CLI release source feature tour guide onboarding",
   ai: "connections permissions review safety Claude MCP",
 };

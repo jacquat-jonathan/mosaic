@@ -81,6 +81,7 @@ pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
             Command("new-note", "New Note"),
             Command("new-folder", "New Folder"),
             Command("daily-note", "Open Today’s Daily Note"),
+            Command("quick-capture", "Quick Capture…"),
             Separator,
             Command("switcher", "Quick Open…"),
             Command("open-vault", "Open Vault…"),
@@ -432,6 +433,7 @@ mod tests {
             "Cmd+Enter",
             "Cmd+Backspace",
             "Cmd+Shift+KeyW",
+            "Shift+Cmd+Space",
         ] {
             assert!(
                 muda::accelerator::Accelerator::from_str(accelerator).is_ok(),

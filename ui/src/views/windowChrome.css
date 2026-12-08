@@ -33,3 +33,33 @@
   font-size: var(--mds-text-caption);
   font-variant-numeric: tabular-nums;
 }
+.mosaic-ds.window-chrome .window-update {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  padding: 1px var(--mds-space-3);
+  border: 1px solid color-mix(in srgb, var(--mds-accent) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mds-accent) 12%, transparent);
+  color: var(--mds-text);
+  font: inherit;
+  font-size: var(--mds-text-caption);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mosaic-ds.window-chrome .window-update:hover {
+  background: color-mix(in srgb, var(--mds-accent) 20%, transparent);
+}
+.mosaic-ds.window-chrome .window-update:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds.window-chrome .window-update-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--mds-accent);
+}

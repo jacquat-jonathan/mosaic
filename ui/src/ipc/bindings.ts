@@ -112,6 +112,8 @@ export const commands = {
 	createNote: (request: TemplateRequest) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request }),
 	templateStarters: () => __TAURI_INVOKE<([string, string])[]>("template_starters"),
 	writeFile: (path: string, content: string, expectedHash: string | null, root: string | null) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, content, expectedHash, root }),
+	/**  Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture. */
+	appendFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, root }),
 	makeDir: (path: string) => __TAURI_INVOKE<null>("make_dir", { path }),
 	renamePath: (from: string, to: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to }),
 	deletePath: (path: string) => __TAURI_INVOKE<null>("delete_path", { path }),
@@ -191,10 +193,16 @@ export const commands = {
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
+	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
+	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
+	/**  Opens the quick capture window (the menu item and the command palette). */
+	showCapture: () => __TAURI_INVOKE<void>("show_capture"),
+	/**  Dismisses the quick capture window (Esc, or after saving). */
+	hideCapture: () => __TAURI_INVOKE<void>("hide_capture"),
 };
 
 /* Constants */
-export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","switcher","open-vault","create-vault","save","export-html","export-pdf","close-tab","search","destination-notes","destination-find","destination-plan","destination-ai","calendar","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","close-tab","search","destination-notes","destination-find","destination-plan","destination-ai","calendar","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */

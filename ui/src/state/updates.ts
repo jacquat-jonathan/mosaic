@@ -3,7 +3,11 @@ import { api, onUpdateDone, onUpdateLog } from "../ipc/api";
 
 import type { UpdateCheck } from "../ipc/types";
 import { errorMessage } from "../ipc/types";
+import { launchPromptsAllowed } from "../launchPrompts";
+import { appInBackground, notifyNative } from "../notifications/native";
+import { leaveAllDrafts } from "./drafts";
 import { useSettings } from "./settings";
+import { useWorkspace } from "./workspace";
 
 interface UpdateFlow {
   check: UpdateCheck | null;
@@ -12,6 +16,8 @@ interface UpdateFlow {
   log: string[];
   phase: "idle" | "running" | "built" | "failed" | "cancelled";
   error: string | null;
+  /** The launch prompt for a newly found release is open. */
+  prompt: boolean;
 }
 /** Progress outlives Settings, so closing the panel keeps the update and its log. */
 export const useUpdateFlow = create<UpdateFlow>(() => ({
@@ -21,6 +27,7 @@ export const useUpdateFlow = create<UpdateFlow>(() => ({
   check: null,
   checking: false,
   checkError: null,
+  prompt: false,
 }));
 const LOG_LIMIT = 2000;
 export async function startUpdateListeners(): Promise<() => void> {
@@ -29,15 +36,22 @@ export async function startUpdateListeners(): Promise<() => void> {
       log: state.log.length >= LOG_LIMIT ? [...state.log.slice(-LOG_LIMIT + 1), line] : [...state.log, line],
     })),
   );
-  const offDone = await onUpdateDone((done) =>
+  const offDone = await onUpdateDone((done) => {
     useUpdateFlow.setState(
       done.ok
         ? { phase: "built", error: null }
         : done.cancelled
           ? { phase: "cancelled", error: null }
           : { phase: "failed", error: done.error },
-    ),
-  );
+    );
+    if (done.ok && appInBackground()) {
+      const version = useUpdateFlow.getState().check?.latest_version;
+      void notifyNative(
+        version ? `Mosaic ${version} is ready to install` : "A Mosaic update is ready to install",
+        "Restart Mosaic to switch to the new version.",
+      );
+    }
+  });
   return () => {
     offLog();
     offDone();
@@ -72,6 +86,47 @@ export async function downloadUpdate() {
   }
 }
 
+/** Saves open notes, then quits so the downloaded build replaces this one. Resolves to an error message. */
+export async function restartToUpdate(): Promise<string | null> {
+  if (useUpdateFlow.getState().phase !== "built") return null;
+  try {
+    if (!(await leaveAllDrafts())) return null;
+    const workspace = useWorkspace.getState();
+    await Promise.all(
+      Object.values(workspace.buffers)
+        .filter((buffer) => buffer.dirty && !buffer.conflict && !buffer.deleted)
+        .map((buffer) => workspace.save(buffer.path)),
+    );
+    if (Object.values(useWorkspace.getState().buffers).some((buffer) => buffer.dirty))
+      return "Some notes couldn't be saved. Resolve them first, then restart.";
+    await api.finishUpdate();
+    return null;
+  } catch (cause) {
+    return errorMessage(cause);
+  }
+}
+
+/** Versions already announced by the launch prompt in this session, so "Later" isn't asked again daily. */
+const announced = new Set<string>();
+/** Opens the launch prompt for a release found by an automatic check, unless it was skipped or already shown. */
+function announce() {
+  const { check, phase } = useUpdateFlow.getState();
+  const version = check?.latest_version;
+  if (!check?.update_available || !version || announced.has(version)) return;
+  if (version === useSettings.getState().skippedUpdateVersion || phase === "built") return;
+  if (!launchPromptsAllowed()) return;
+  announced.add(version);
+  useUpdateFlow.setState({ prompt: true });
+}
+export function dismissUpdatePrompt() {
+  useUpdateFlow.setState({ prompt: false });
+}
+export function skipUpdate() {
+  const version = useUpdateFlow.getState().check?.latest_version;
+  if (version) useSettings.getState().set("skippedUpdateVersion", version);
+  dismissUpdatePrompt();
+}
+
 /** Check on launch and daily while open; downloading is a separate opt-in. Never installs. */
 export function startAutomaticUpdates(): () => void {
   let stopped = false;
@@ -91,6 +146,7 @@ export function startAutomaticUpdates(): () => void {
       if (["running", "built"].includes(useUpdateFlow.getState().phase)) return;
       lastAttempt = Date.now();
       await checkForUpdates();
+      if (!stopped) announce();
       if (
         !stopped &&
         useSettings.getState().autoCheckUpdates &&

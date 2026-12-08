@@ -100,8 +100,9 @@ test("feedback button pinned to the bottom of the destination rail opens a prefi
       return null;
     };
   });
+  // Not in the window strip: that only holds the update badge, which the mock's update check can show at any time.
   const strip = page.getByRole("banner", { name: "Window title", exact: true });
-  await expect(strip.getByRole("button")).toHaveCount(0);
+  await expect(strip.getByRole("button", { name: "Send feedback", exact: true })).toHaveCount(0);
   const rail = page.getByRole("navigation", { name: "Destinations", exact: true });
   const button = rail.getByRole("button", { name: "Send feedback", exact: true });
   const settings = rail.getByRole("button", { name: "Settings", exact: true });

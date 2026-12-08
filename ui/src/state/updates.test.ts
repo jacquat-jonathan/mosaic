@@ -2,13 +2,21 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import { DEFAULT_PREFS, useSettings } from "./settings";
-import { checkForUpdates, startAutomaticUpdates, useUpdateFlow } from "./updates";
+import { checkForUpdates, dismissUpdatePrompt, skipUpdate, startAutomaticUpdates, useUpdateFlow } from "./updates";
 
 let stop: (() => void) | undefined;
 beforeEach(() => {
   vi.useFakeTimers();
   useSettings.setState({ ...DEFAULT_PREFS });
-  useUpdateFlow.setState({ phase: "idle", check: null, checking: false, checkError: null, error: null, log: [] });
+  useUpdateFlow.setState({
+    phase: "idle",
+    check: null,
+    checking: false,
+    checkError: null,
+    error: null,
+    log: [],
+    prompt: false,
+  });
   vi.spyOn(api, "updateStatus").mockResolvedValue({
     version: "0.27.0",
     commit: "",
@@ -88,4 +96,45 @@ test("failed checks are visible and retryable without duplicate requests", async
   await checkForUpdates();
   expect(useUpdateFlow.getState().checkError).toBeNull();
   expect(useUpdateFlow.getState().check?.update_available).toBe(true);
+});
+
+const found = (version: string) => ({ update_available: true, latest_version: version, releases: [] });
+
+test("an automatic check that finds a release opens the launch prompt once per version", async () => {
+  vi.mocked(api.checkUpdates).mockResolvedValue(found("1.1.0"));
+  stop = startAutomaticUpdates();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useUpdateFlow.getState().prompt).toBe(true);
+  dismissUpdatePrompt();
+  await vi.advanceTimersByTimeAsync(25 * 60 * 60 * 1000);
+  expect(api.checkUpdates).toHaveBeenCalledTimes(2);
+  expect(useUpdateFlow.getState().prompt).toBe(false);
+});
+
+test("a skipped version stays quiet but a newer one prompts again", async () => {
+  vi.mocked(api.checkUpdates).mockResolvedValue(found("1.2.0"));
+  stop = startAutomaticUpdates();
+  await vi.advanceTimersByTimeAsync(0);
+  skipUpdate();
+  expect(useSettings.getState().skippedUpdateVersion).toBe("1.2.0");
+  expect(useUpdateFlow.getState().prompt).toBe(false);
+  stop();
+  stop = startAutomaticUpdates();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useUpdateFlow.getState().prompt).toBe(false);
+  vi.mocked(api.checkUpdates).mockResolvedValue(found("1.3.0"));
+  stop();
+  stop = startAutomaticUpdates();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useUpdateFlow.getState().prompt).toBe(true);
+});
+
+test("manual checks and up-to-date results never open the launch prompt", async () => {
+  vi.mocked(api.checkUpdates).mockResolvedValue(found("1.4.0"));
+  await checkForUpdates();
+  expect(useUpdateFlow.getState().prompt).toBe(false);
+  vi.mocked(api.checkUpdates).mockResolvedValue({ update_available: false, latest_version: "0.27.0", releases: [] });
+  stop = startAutomaticUpdates();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useUpdateFlow.getState().prompt).toBe(false);
 });

@@ -288,7 +288,7 @@ export type AgentRun = {
 	started: number,
 	finished: number | null,
 	late: boolean,
-	/**  Human-readable cause: Manual, a schedule, or an event. */
+	/**  Human-readable cause: Manual, the item a person chose, a schedule, or an event. */
 	trigger?: string | null,
 	/**  Note that caused an event run. */
 	trigger_path?: string | null,
@@ -299,6 +299,10 @@ export type AgentRun = {
 	model?: string | null,
 	/**  Process attempts made for this run (one plus automatic retries). */
 	attempts?: number,
+	/**
+	 *  `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
+	 *  `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
+	 */
 	status: string,
 	answer: string,
 	error: string | null,
@@ -308,6 +312,10 @@ export type AgentRun = {
 	proposal_ids?: number[],
 	/**  Saved answers and tool calls; older runs have no transcript. */
 	transcript?: RunTranscript,
+	/**  The item a person started the run on. */
+	subject?: SubjectRecord | null,
+	/**  The person's answer to the workflow's `ask`. Never shown to agents. */
+	reply?: string | null,
 };
 
 export type AiSetupStatus = {
@@ -992,6 +1000,15 @@ export type ServerEntry = {
 
 /**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
 export type SubjectKind = "note" | "selection" | "task";
+
+/**  What a run was started on, as its record keeps it: never the selected text. */
+export type SubjectRecord = {
+	kind: SubjectKind,
+	/**  The note, also for text selected in it. */
+	path: string | null,
+	task_id: string | null,
+	title: string,
+};
 
 export type SubscriptionView = {
 	id: string,

@@ -1040,6 +1040,7 @@ fn tessera_status(ws: &Workspace, limit: usize) -> ToolResult {
     for run in &mut status.runs {
         run.transcript = Default::default();
     }
+    tessera::redact_for_agents(ws, &mut status);
     let mut v = serde_json::to_value(&status).map_err(|e| e.to_string())?;
     v["scheduler_active"] = active.into();
     if !active {

@@ -554,6 +554,39 @@ fn drain_queue(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
     }
 }
 
+/// The record of a run starting now.
+fn run_record(id: u64, agent: &str, title: &str, cause: &RunCause, started: i64) -> AgentRun {
+    let (subject, reply) = match cause {
+        RunCause::On { subject, reply, .. } => (Some(core::subject_record(subject)), reply.clone()),
+        RunCause::Manual { reply } => (None, reply.clone()),
+        _ => (None, None),
+    };
+    AgentRun {
+        id,
+        agent: agent.into(),
+        title: title.into(),
+        started,
+        finished: None,
+        late: cause.late(),
+        trigger: Some(cause.label()),
+        trigger_path: cause.path().map(str::to_string),
+        chain_id: cause.chain().map(|c| c.id.clone()),
+        chain_depth: cause.chain().map(|c| c.depth),
+        model: None,
+        attempts: 1,
+        status: "running".into(),
+        answer: String::new(),
+        error: None,
+        proposals: 0,
+        changes: Vec::new(),
+        changed_paths: Vec::new(),
+        proposal_ids: Vec::new(),
+        transcript: RunTranscript::default(),
+        subject,
+        reply,
+    }
+}
+
 fn record_skipped(app: &AppHandle, root: &Path, agent: &str, cause: &RunCause, reason: String) {
     let title = app
         .state::<AppState>()
@@ -568,29 +601,15 @@ fn record_skipped(app: &AppHandle, root: &Path, agent: &str, cause: &RunCause, r
         cfg.runs.insert(
             0,
             AgentRun {
-                id,
-                agent: agent.into(),
-                title,
-                started: now,
                 finished: Some(now),
-                late: false,
                 trigger: Some(match cause {
                     RunCause::Event { trigger, .. } => trigger.clone(),
                     other => other.label(),
                 }),
-                trigger_path: cause.path().map(str::to_string),
-                chain_id: cause.chain().map(|c| c.id.clone()),
-                chain_depth: cause.chain().map(|c| c.depth),
-                model: None,
                 attempts: 0,
                 status: "skipped".into(),
-                answer: String::new(),
                 error: Some(reason),
-                proposals: 0,
-                changes: Vec::new(),
-                changed_paths: Vec::new(),
-                proposal_ids: Vec::new(),
-                transcript: RunTranscript::default(),
+                ..run_record(id, agent, &title, cause, now)
             },
         );
         cfg.runs.truncate(100);
@@ -650,26 +669,14 @@ fn spawn(
         cfg.runs.insert(
             0,
             AgentRun {
-                id,
-                agent: agent.name.clone(),
-                title: agent.title.clone(),
-                started: Local::now().timestamp(),
-                finished: None,
-                late: cause.late(),
-                trigger: Some(cause.label()),
-                trigger_path: cause.path().map(str::to_string),
-                chain_id: cause.chain().map(|c| c.id.clone()),
-                chain_depth: cause.chain().map(|c| c.depth),
                 model: agent.model.clone(),
-                attempts: 1,
-                status: "running".into(),
-                answer: String::new(),
-                error: None,
-                proposals: 0,
-                changes: Vec::new(),
-                changed_paths: Vec::new(),
-                proposal_ids: Vec::new(),
-                transcript: RunTranscript::default(),
+                ..run_record(
+                    id,
+                    &agent.name,
+                    &agent.title,
+                    &cause,
+                    Local::now().timestamp(),
+                )
             },
         );
         cfg.runs.truncate(100);

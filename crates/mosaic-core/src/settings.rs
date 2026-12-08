@@ -1,6 +1,7 @@
 //! User settings shared by the app and the CLI (e.g. the last opened vault), stored outside any vault in
 //! `~/Library/Application Support/dev.jona.mosaic/settings.json`.
 
+use crate::agents::SubjectKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,7 +61,7 @@ pub struct AgentRun {
     pub started: i64,
     pub finished: Option<i64>,
     pub late: bool,
-    /// Human-readable cause: Manual, a schedule, or an event.
+    /// Human-readable cause: Manual, the item a person chose, a schedule, or an event.
     #[serde(default)]
     pub trigger: Option<String>,
     /// Note that caused an event run.
@@ -77,6 +78,8 @@ pub struct AgentRun {
     /// Process attempts made for this run (one plus automatic retries).
     #[serde(default = "one_attempt")]
     pub attempts: u8,
+    /// `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
+    /// `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
     pub status: String,
     pub answer: String,
     pub error: Option<String>,
@@ -90,6 +93,23 @@ pub struct AgentRun {
     /// Saved answers and tool calls; older runs have no transcript.
     #[serde(default)]
     pub transcript: crate::chat::RunTranscript,
+    /// The item a person started the run on.
+    #[serde(default)]
+    pub subject: Option<SubjectRecord>,
+    /// The person's answer to the workflow's `ask`. Never shown to agents.
+    #[serde(default)]
+    pub reply: Option<String>,
+}
+
+/// What a run was started on, as its record keeps it: never the selected text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SubjectRecord {
+    pub kind: SubjectKind,
+    /// The note, also for text selected in it.
+    pub path: Option<String>,
+    pub task_id: Option<String>,
+    pub title: String,
 }
 
 fn one_attempt() -> u8 {

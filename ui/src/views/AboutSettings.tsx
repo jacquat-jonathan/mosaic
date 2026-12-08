@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Download, RefreshCw, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { CheckCircle2, Download, RefreshCw, X } from "lucide-react";
 import { Badge, Button, Notice, SettingRow } from "../design-system/components";
 import { api, openExternal } from "../ipc/api";
 import { errorMessage, type Release, type UpdateStatus } from "../ipc/types";
@@ -7,6 +7,7 @@ import { renderInlineMarkdown } from "../markdown";
 import { useUpdateFlow, checkForUpdates, downloadUpdate, restartToUpdate } from "../state/updates";
 import { useSettings } from "../state/settings";
 import { showTour } from "../state/tour";
+import { showReleaseHistory } from "../state/releaseHistory";
 import { AppPreference } from "./PreferenceControls";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./aboutSettings.css";
@@ -15,6 +16,7 @@ export function AboutSettings() {
   const autoCheck = useSettings((s) => s.autoCheckUpdates);
   return (
     <DesignSystemScope className="about-settings" role="group" aria-label="About and update preferences">
+      <Updates />
       <AppPreference
         name="autoCheckUpdates"
         label="Automatically check for updates"
@@ -32,7 +34,11 @@ export function AboutSettings() {
           Show tour
         </Button>
       </SettingRow>
-      <Updates />
+      <SettingRow label="Release notes" hint="Look back at what changed in each version.">
+        <Button variant="secondary" onClick={showReleaseHistory}>
+          View release notes
+        </Button>
+      </SettingRow>
     </DesignSystemScope>
   );
 }
@@ -135,6 +141,36 @@ function Updates() {
     );
   const dev = status.app_path === null;
   const hasNews = !!check?.update_available;
+  const latest = check?.releases[0]?.version ?? check?.latest_version ?? "";
+  const phase = flow.phase;
+  const headline =
+    phase === "built"
+      ? latest
+        ? `Mosaic ${latest} is ready to install`
+        : "The update is ready to install"
+      : phase === "running"
+        ? latest
+          ? `Downloading Mosaic ${latest}…`
+          : "Downloading the update…"
+        : hasNews
+          ? `Mosaic ${latest} is available`
+          : check
+            ? check.latest_version
+              ? "Mosaic is up to date"
+              : "No update to download"
+            : "Updates";
+  const summary =
+    phase === "built"
+      ? "Restart to switch to it; unsaved notes are saved first. The previous app is retained for recovery."
+      : phase === "running"
+        ? "Downloading and verifying… You can keep working meanwhile."
+        : hasNews
+          ? `You have ${status.version}. The package is verified before installation. Your vault and settings are preserved.`
+          : check
+            ? check.latest_version
+              ? "You're up to date with downloadable releases."
+              : "No complete signed downloadable release is available yet."
+            : `You have ${status.version}. Check to see whether a newer version is available.`;
   return (
     <>
       <SettingRow
@@ -148,117 +184,121 @@ function Updates() {
         <Notice tone="warning">The last update was downloaded but not installed: {status.last_install_error}</Notice>
       )}
       <div className="about-update-box">
+        <section
+          className="about-update-card"
+          data-state={phase === "built" ? "ready" : phase === "running" ? "running" : hasNews ? "available" : "idle"}
+          aria-label="Download and install"
+        >
+          <div className="about-update-headline">
+            <span className="about-update-icon" aria-hidden="true">
+              {phase === "built" ? <CheckCircle2 /> : <Download />}
+            </span>
+            <div className="about-update-text">
+              <p className="about-update-title">{headline}</p>
+              <p className="mds-hint">{summary}</p>
+            </div>
+          </div>
+          {phase === "running" && (
+            <div className="about-update-progress" role="progressbar" aria-label="Downloading the update">
+              <span />
+            </div>
+          )}
+          {dev && (
+            <Notice tone="warning">
+              This is a development build (pnpm dev); it can't replace itself. Use scripts/install.sh.
+            </Notice>
+          )}
+          <div className="about-update-actions">
+            {phase !== "built" && phase !== "running" && (
+              <Button
+                variant={hasNews && !dev ? "primary" : "secondary"}
+                disabled={dev || !hasNews || checking || !!action}
+                aria-describedby={error ? errorId : undefined}
+                onClick={() => void update()}
+              >
+                <Download aria-hidden="true" />{" "}
+                {phase === "failed" && hasNews ? "Try download again" : "Download update"}
+              </Button>
+            )}
+            {phase === "built" && (
+              <Button
+                variant="primary"
+                disabled={!!action}
+                aria-describedby={error ? errorId : undefined}
+                onClick={() => void restart()}
+              >
+                {action === "restart" ? "Preparing restart…" : "Restart to finish"}
+              </Button>
+            )}
+            {phase === "running" && (
+              <Button
+                variant="secondary"
+                disabled={!!action}
+                title="Stop the download; the installed app stays as it is"
+                aria-describedby={error ? errorId : undefined}
+                onClick={() => void cancel()}
+              >
+                <X aria-hidden="true" /> {action === "cancel" ? "Cancelling…" : "Cancel"}
+              </Button>
+            )}
+            <Button
+              ref={checkRef}
+              variant="secondary"
+              disabled={checking || phase === "running" || !!action}
+              aria-describedby={error ? errorId : undefined}
+              onClick={() => void runCheck()}
+            >
+              <RefreshCw aria-hidden="true" className={checking ? "spin" : undefined} />{" "}
+              {checking ? "Checking…" : "Check for updates"}
+            </Button>
+          </div>
+          {(error || checkError) && (
+            <div id={errorId}>
+              <Notice tone="error">{error || checkError}</Notice>
+            </div>
+          )}
+          {phase === "failed" && flow.error && <Notice tone="error">{flow.error}</Notice>}
+          {phase === "cancelled" && <Notice>Update cancelled. The installed app wasn't changed.</Notice>}
+          {flow.log.length > 0 && (
+            <details className="about-update-log" open={phase !== "built"}>
+              <summary>Update log</summary>
+              <pre ref={logRef} role="log" aria-label="Update log" aria-live="off" tabIndex={0}>
+                {flow.log.join("\n")}
+              </pre>
+            </details>
+          )}
+        </section>
+        {check && check.releases.length > 0 && (
+          <section className="about-update-result" aria-label="Available releases" tabIndex={0}>
+            <p className="about-update-result-title">
+              What's new {check.releases.length > 1 ? `since ${status.version}` : `in ${check.releases[0].version}`}
+            </p>
+            <ReleaseNotes releases={check.releases} />
+          </section>
+        )}
         <p className="mds-hint">
           Mosaic downloads signed universal packages from GitHub Releases. Checks follow your automatic-check
           preference; downloads are manual unless enabled above. Installation and restart happen when you choose. There
           is no telemetry.
         </p>
-        {dev && (
-          <Notice tone="warning">
-            This is a development build (pnpm dev); it can't replace itself. Use scripts/install.sh.
-          </Notice>
-        )}
-        <div className="about-update-actions">
-          <Button
-            ref={checkRef}
-            variant="secondary"
-            disabled={checking || flow.phase === "running" || !!action}
-            aria-describedby={error ? errorId : undefined}
-            onClick={() => void runCheck()}
-          >
-            <RefreshCw aria-hidden="true" className={checking ? "spin" : undefined} />{" "}
-            {checking ? "Checking…" : "Check for updates"}
-          </Button>
-          {flow.phase === "running" && (
-            <Button
-              variant="secondary"
-              disabled={!!action}
-              title="Stop the download; the installed app stays as it is"
-              aria-describedby={error ? errorId : undefined}
-              onClick={() => void cancel()}
-            >
-              <X aria-hidden="true" /> {action === "cancel" ? "Cancelling…" : "Cancel"}
-            </Button>
-          )}
-          {flow.phase !== "built" && flow.phase !== "running" && (
-            <Button
-              variant="secondary"
-              disabled={dev || !hasNews || checking || !!action}
-              aria-describedby={error ? errorId : undefined}
-              onClick={() => void update()}
-            >
-              <Download aria-hidden="true" /> Download update
-            </Button>
-          )}
-          {flow.phase === "built" && (
-            <Button
-              variant="secondary"
-              disabled={!!action}
-              aria-describedby={error ? errorId : undefined}
-              onClick={() => void restart()}
-            >
-              {action === "restart" ? "Preparing restart…" : "Restart to finish"}
-            </Button>
-          )}
-        </div>
-        {(error || checkError) && (
-          <div id={errorId}>
-            <Notice tone="error">{error || checkError}</Notice>
-          </div>
-        )}
-        {check && (
-          <section className="about-update-result" aria-label="Available releases">
-            {check.releases.length > 0 && (
-              <>
-                <p>
-                  Mosaic {check.releases[0].version} is available (you have {status.version}).
-                </p>
-                <ReleaseNotes releases={check.releases} />
-              </>
-            )}
-            <p>
-              {hasNews
-                ? "The package is verified before installation. Your vault and settings are preserved."
-                : check.latest_version
-                  ? "You're up to date with downloadable releases."
-                  : "No complete signed downloadable release is available yet."}
-            </p>
-          </section>
-        )}
-        {flow.phase === "running" && <Notice>Downloading and verifying… You can keep working meanwhile.</Notice>}
-        {flow.phase === "built" && (
-          <Notice>
-            The new version is ready. Restart to switch to it; unsaved notes are saved first. The previous app is
-            retained for recovery.
-          </Notice>
-        )}
         <p className="mds-hint">
           Mosaic is ad-hoc signed, not Apple-notarized. macOS may ask you to approve it in Privacy &amp; Security.
           Mosaic never disables Gatekeeper or removes quarantine. Restart connected MCP clients after updating.
         </p>
-        {flow.phase === "failed" && flow.error && <Notice tone="error">{flow.error}</Notice>}
-        {flow.phase === "cancelled" && <Notice>Update cancelled. The installed app wasn't changed.</Notice>}
-        {flow.log.length > 0 && (
-          <details className="about-update-log" open={flow.phase !== "built"}>
-            <summary>Update log</summary>
-            <pre ref={logRef} role="log" aria-label="Update log" aria-live="off" tabIndex={0}>
-              {flow.log.join("\n")}
-            </pre>
-          </details>
-        )}
       </div>
     </>
   );
 }
 
 /** Each release's signed notes, newest first. Links open in the browser. */
-export function ReleaseNotes({ releases }: { releases: Release[] }) {
+export function ReleaseNotes({ releases, tag }: { releases: Release[]; tag?: (release: Release) => ReactNode }) {
   return (
     <>
       {releases.map((release) => (
         <div key={release.version} className="about-release">
           <h3>
             {release.version} {release.date && <span className="mds-hint">{release.date}</span>}
+            {tag?.(release)}
           </h3>
           <ul>
             {release.notes.map((note, index) => (

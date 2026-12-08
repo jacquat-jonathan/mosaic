@@ -4,6 +4,7 @@ import { api } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { dismissUpdatePrompt, downloadUpdate, restartToUpdate, skipUpdate, useUpdateFlow } from "../state/updates";
 import { useTour } from "../state/tour";
+import { showReleaseHistory } from "../state/releaseHistory";
 import { ReleaseNotes } from "./AboutSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./updatePrompt.css";
@@ -90,14 +91,29 @@ function UpdatePromptDialog() {
         dismissible={!busy}
       >
         <div className="update-prompt">
-          {running && <Notice role="status">Downloading and verifying… You can keep working while this runs.</Notice>}
+          {running && (
+            <>
+              <div className="about-update-progress" role="progressbar" aria-label="Downloading the update">
+                <span />
+              </div>
+              <Notice role="status">Downloading and verifying… You can keep working while this runs.</Notice>
+            </>
+          )}
           {phase === "failed" && flowError && <Notice tone="error">{flowError}</Notice>}
           {phase === "cancelled" && <Notice>Download cancelled. The installed app wasn't changed.</Notice>}
           {error && <Notice tone="error">{error}</Notice>}
           {check && check.releases.length > 0 && (
-            <section className="update-prompt-notes" aria-label="What's new">
-              <ReleaseNotes releases={check.releases} />
-            </section>
+            <div className="update-prompt-whats-new">
+              <div className="update-prompt-notes-header">
+                <span>What's new</span>
+                <Button variant="quiet" onClick={showReleaseHistory}>
+                  All release notes
+                </Button>
+              </div>
+              <section className="update-prompt-notes" aria-label="What's new" tabIndex={0}>
+                <ReleaseNotes releases={check.releases} />
+              </section>
+            </div>
           )}
         </div>
       </Dialog>

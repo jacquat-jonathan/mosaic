@@ -25,6 +25,7 @@ import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
 import { Resizer } from "./views/Resizer";
 import { HistoryModal } from "./views/HistoryModal";
+import { ReleaseHistory } from "./views/ReleaseHistory";
 import { UpdatePrompt } from "./views/UpdatePrompt";
 import { FeatureTour } from "./views/FeatureTour";
 import { startTourOnFirstLaunch } from "./state/tour";
@@ -124,6 +125,7 @@ export function App() {
       <HistoryModal />
       <FeatureTour />
       <UpdatePrompt />
+      <ReleaseHistory />
       {vault && <ErrorToast />}
     </>
   );

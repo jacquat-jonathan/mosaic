@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Updates announce themselves:** when Mosaic opens and finds a new version, a dialog shows what's new and lets you install it now, later, or skip that version. An **Update available** badge also appears next to the version number until you update. Automatic checks can be turned off in Settings › About & updates.
 - **The Board remembers collapsed epics:** an epic you collapse on the Board stays collapsed when you switch views or restart Mosaic, until you expand it again. Each vault remembers its own. Adding a task to a collapsed epic still opens it.
 - **Extending a work session no longer moves it:** dragging the top or bottom edge of a work session or event in the week and day views sometimes moved the whole item instead of resizing it. The edges now only resize, and dropping an item back where it was no longer saves a change.
 - **Late and overnight sessions keep their length:** pressing the end of a session that runs past 23:00 (or the start of one before 05:00) shrank it to the visible hours. Sessions that run past midnight now draw to the bottom of their day and resize correctly.

@@ -2,25 +2,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Download, RefreshCw, X } from "lucide-react";
 import { Badge, Button, Notice, SettingRow } from "../design-system/components";
 import { api, openExternal } from "../ipc/api";
-import { errorMessage, type UpdateStatus } from "../ipc/types";
+import { errorMessage, type Release, type UpdateStatus } from "../ipc/types";
 import { renderInlineMarkdown } from "../markdown";
-import { leaveAllDrafts } from "../state/drafts";
-import { useUpdateFlow, checkForUpdates, downloadUpdate } from "../state/updates";
-import { useWorkspace } from "../state/workspace";
+import { useUpdateFlow, checkForUpdates, downloadUpdate, restartToUpdate } from "../state/updates";
 import { useSettings } from "../state/settings";
 import { AppPreference } from "./PreferenceControls";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./aboutSettings.css";
-
-async function saveAll(): Promise<boolean> {
-  const workspace = useWorkspace.getState();
-  await Promise.all(
-    Object.values(workspace.buffers)
-      .filter((buffer) => buffer.dirty && !buffer.conflict && !buffer.deleted)
-      .map((buffer) => workspace.save(buffer.path)),
-  );
-  return Object.values(useWorkspace.getState().buffers).every((buffer) => !buffer.dirty);
-}
 
 export function AboutSettings() {
   const autoCheck = useSettings((s) => s.autoCheckUpdates);
@@ -115,14 +103,8 @@ function Updates() {
     setAction("restart");
     setError(null);
     try {
-      if (!(await leaveAllDrafts())) return;
-      if (!(await saveAll())) {
-        setError("Some notes couldn't be saved. Resolve them first, then restart.");
-        return;
-      }
-      await api.finishUpdate();
-    } catch (cause) {
-      setError(errorMessage(cause));
+      const failure = await restartToUpdate();
+      if (failure) setError(failure);
     } finally {
       acting.current = false;
       setAction(null);
@@ -154,6 +136,7 @@ function Updates() {
         hint={status.commit ? undefined : "Build commit unknown"}
       >
         <Badge>{dev ? "Development build" : status.app_path}</Badge>
+        {hasNews && <Badge className="about-update-badge">Update available</Badge>}
       </SettingRow>
       {status.last_install_error && (
         <Notice tone="warning">The last update was downloaded but not installed: {status.last_install_error}</Notice>
@@ -224,29 +207,7 @@ function Updates() {
                 <p>
                   Mosaic {check.releases[0].version} is available (you have {status.version}).
                 </p>
-                {check.releases.map((release) => (
-                  <div key={release.version} className="about-release">
-                    <h3>
-                      {release.version} {release.date && <span className="mds-hint">{release.date}</span>}
-                    </h3>
-                    <ul>
-                      {release.notes.map((note, index) => (
-                        <li
-                          key={index}
-                          // biome-ignore lint/security/noDangerouslySetInnerHtml: renderInlineMarkdown output is sanitized by DOMPurify
-                          dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(note) }}
-                          onClick={(event) => {
-                            const link = (event.target as HTMLElement).closest("a");
-                            if (link) {
-                              event.preventDefault();
-                              void openExternal(link.href);
-                            }
-                          }}
-                        />
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+                <ReleaseNotes releases={check.releases} />
               </>
             )}
             <p>
@@ -280,6 +241,37 @@ function Updates() {
           </details>
         )}
       </div>
+    </>
+  );
+}
+
+/** Each release's signed notes, newest first. Links open in the browser. */
+export function ReleaseNotes({ releases }: { releases: Release[] }) {
+  return (
+    <>
+      {releases.map((release) => (
+        <div key={release.version} className="about-release">
+          <h3>
+            {release.version} {release.date && <span className="mds-hint">{release.date}</span>}
+          </h3>
+          <ul>
+            {release.notes.map((note, index) => (
+              <li
+                key={index}
+                // biome-ignore lint/security/noDangerouslySetInnerHtml: renderInlineMarkdown output is sanitized by DOMPurify
+                dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(note) }}
+                onClick={(event) => {
+                  const link = (event.target as HTMLElement).closest("a");
+                  if (link) {
+                    event.preventDefault();
+                    void openExternal(link.href);
+                  }
+                }}
+              />
+            ))}
+          </ul>
+        </div>
+      ))}
     </>
   );
 }

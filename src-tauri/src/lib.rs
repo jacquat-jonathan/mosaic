@@ -1119,6 +1119,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(capture::plugin())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
         .manage(capture::CaptureState::default())
         .manage(update::UpdateState::default())

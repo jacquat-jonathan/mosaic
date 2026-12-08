@@ -9,6 +9,7 @@
   "permissions": [
     "core:default",
     "dialog:default",
+    "notification:default",
     "core:window:allow-set-theme",
     "core:window:allow-start-dragging",
     "core:window:allow-is-focused",

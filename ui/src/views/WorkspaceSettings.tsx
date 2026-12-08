@@ -154,8 +154,15 @@ export function WorkspaceSettings() {
         <AppPreference name="contextVisible" label="Show context panel by default" />
         <AppPreference name="contextWidth" label="Default context panel width" min={180} max={600} step={10} />
       </SettingsGroup>
+      <SettingsGroup title="Notifications" description="App-wide">
+        <AppPreference
+          name="nativeNotifications"
+          label="Show Mac notifications"
+          hint="Finished or failed workflows, notes to review, tasks due soon and downloaded updates appear in Notification Center while Mosaic is in the background. Reminders for events and work sessions starting soon appear even while you use Mosaic."
+        />
+      </SettingsGroup>
       <SectionReset
-        keys={["startup", "sidebarVisible", "sidebarWidth", "contextVisible", "contextWidth"]}
+        keys={["startup", "sidebarVisible", "sidebarWidth", "contextVisible", "contextWidth", "nativeNotifications"]}
         label="Workspace"
       />
     </DesignSystemScope>

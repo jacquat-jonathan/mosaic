@@ -55,7 +55,8 @@ Linux WebKit is further from the app's WKWebView and fails specs that pass on ma
 **Packaged desktop smoke** (a real app bundle). **Rust** runs fmt, Clippy, tests and coverage
 on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
 smoke** lints it with workspace Clippy on macOS, and the release workflow still runs the full
-Rust check on macOS before each release. The Rust 70% floor is measured on the Linux build.
+Rust check on macOS before each release (its only test job: UI and E2E results come from main's
+**Check**). The Rust 70% floor is measured on the Linux build.
 
 **UI coverage** merges maps from both runner kinds. Maps are keyed by absolute checkout paths
 (`/Users/runner/work/...` on macOS, `/home/runner/work/...` on Linux), so `coverage report`

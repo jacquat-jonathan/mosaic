@@ -11,6 +11,7 @@ import { useVault } from "./state/vault";
 import { FileTree, FileTreeToolbar } from "./views/FileTree";
 import { Workspace } from "./views/Workspace";
 import { ConfirmDialog, ContextMenu, ErrorToast, PromptDialog } from "./views/Overlays";
+import { StatusMessage } from "./views/StatusMessage";
 import { revealInTree } from "./actions";
 import { useShortcuts } from "./shortcuts";
 import { startMenu } from "./menu";
@@ -109,7 +110,12 @@ export function App() {
       <Picker />
       <NewNoteDialog />
       <HistoryModal />
-      {vault && <ErrorToast />}
+      {vault && (
+        <div className="toast-stack">
+          <StatusMessage />
+          <ErrorToast />
+        </div>
+      )}
     </>
   );
 }

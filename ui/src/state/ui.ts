@@ -53,6 +53,13 @@ interface Confirm {
   resolve(ok: boolean): void;
 }
 
+/** A short message with at most one action. It closes by itself and never takes focus. */
+export interface StatusMessage {
+  text: string;
+  tone: "info" | "error";
+  action?: { label: string; run(): void };
+}
+
 export type SettingsSection =
   | "appearance"
   | "editor"
@@ -159,6 +166,12 @@ interface UiState {
   hideMenu(): void;
   ask(opts: Omit<Confirm, "resolve">): Promise<boolean>;
   answer(ok: boolean): void;
+  message: StatusMessage | null;
+  /** Bumped for each message, so the same text twice is announced twice. */
+  messageCount: number;
+  /** Shows a message in place of the current one. */
+  showMessage(message: StatusMessage): void;
+  hideMessage(): void;
 }
 
 const prefs = loadPrefs();
@@ -251,6 +264,10 @@ export const useUi = create<UiState>((set, get) => ({
     get().confirm?.resolve(ok);
     set({ confirm: null });
   },
+  message: null,
+  messageCount: 0,
+  showMessage: (message) => set((s) => ({ message, messageCount: s.messageCount + 1 })),
+  hideMessage: () => set({ message: null }),
 }));
 
 // Panel sizes and visibility are app preferences (the app's own storage, never the vault).

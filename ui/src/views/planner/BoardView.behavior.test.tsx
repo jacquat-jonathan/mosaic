@@ -2,9 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
+import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
+import { useAttention } from "../../state/attention";
 import { openBoardTask } from "../../state/boardTask";
+import * as watch from "../../state/runOnWatch";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { useWorkspace } from "../../state/workspace";
@@ -47,6 +49,7 @@ vi.mock("./ActivityTimeline", () => ({
   ActivityTimeline: ({ id }: { id: string }) => <div data-testid="activity">History {id}</div>,
 }));
 
+import { ContextMenu } from "../ContextMenu";
 import { BoardView } from "./BoardView";
 
 const epic = (id: string, position: number, overrides: Partial<PlannerEpic> = {}): PlannerEpic => ({
@@ -242,6 +245,185 @@ describe("a task opened from elsewhere", () => {
     render(<BoardView />);
     await screen.findByText("Task t2");
     expect(editor()).toBeNull();
+  });
+});
+
+describe("the menu of a task", () => {
+  const plan: Agent = {
+    name: "plan",
+    title: "Plan",
+    description: "",
+    path: "Agents/plan.md",
+    skill_folder: false,
+    schedule: null,
+    on: [],
+    model: null,
+    may_change: [],
+    web: false,
+    run_on: ["task"],
+    run_on_unknown: [],
+    ask: null,
+    instructions: "",
+  };
+  const card = (title: string) => screen.findByRole("article", { name: title });
+  const editor = () => screen.queryByTestId("task-editor")?.textContent ?? null;
+  const labels = async () => {
+    await screen.findByRole("menu");
+    return screen.getAllByRole("menuitem").map((item) => item.textContent);
+  };
+  const choose = (name: string) => fireEvent.click(screen.getByRole("menuitem", { name }));
+  beforeEach(() => {
+    useUi.setState({ menu: null, message: null });
+    useAttention.setState({ agents: [plan] });
+    vi.spyOn(api, "tesseraRunOn").mockResolvedValue({ id: 7, waiting: false });
+    vi.spyOn(watch, "watchRunOn").mockImplementation(() => {});
+    render(
+      <>
+        <BoardView />
+        <ContextMenu />
+      </>,
+    );
+  });
+  afterEach(() => {
+    useUi.setState({ menu: null });
+    useAttention.setState({ agents: [] });
+  });
+
+  it("opens at the pointer on a card, and opens the task or runs a workflow on it", async () => {
+    fireEvent.click(await card("Task t2"));
+    // False: the system's own menu stays closed.
+    expect(fireEvent.contextMenu(await card("Task t1"), { clientX: 40, clientY: 50 })).toBe(false);
+    expect(await labels()).toEqual(["Open", "Run workflow"]);
+    expect(useUi.getState().menu).toMatchObject({ x: 40, y: 50 });
+    expect(editor()).toContain("Task t2");
+
+    choose("Run workflow");
+    choose("Plan");
+    await waitFor(() =>
+      expect(api.tesseraRunOn).toHaveBeenCalledExactlyOnceWith(
+        "plan",
+        { kind: "task", id: "t1", title: "Task t1" },
+        null,
+        "/vault",
+      ),
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(editor()).toContain("Task t2");
+
+    fireEvent.contextMenu(screen.getByText("Description t1"));
+    await labels();
+    choose("Open");
+    expect(editor()).toContain("Task t1");
+  });
+
+  it("acts on the subtask under the pointer, not on its card", async () => {
+    await card("Task t1");
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Child open" }));
+    expect(await labels()).toEqual(["Open", "Run workflow"]);
+    choose("Run workflow");
+    choose("Plan");
+    await waitFor(() =>
+      expect(api.tesseraRunOn).toHaveBeenCalledExactlyOnceWith(
+        "plan",
+        { kind: "task", id: "t4", title: "Child open" },
+        null,
+        "/vault",
+      ),
+    );
+    expect(editor()).toBeNull();
+    fireEvent.contextMenu(screen.getByRole("checkbox", { name: "Mark Child done not done" }));
+    await labels();
+    choose("Open");
+    expect(editor()).toContain("Child done");
+  });
+
+  it.each([
+    ["Shift+F10", { key: "F10", shiftKey: true }],
+    ["the ContextMenu key", { key: "ContextMenu" }],
+  ])("opens with %s under the focused card or subtask", async (_name, key) => {
+    const move = vi.spyOn(api, "movePlannerTask");
+    const parent = await card("Task t1");
+    const child = screen.getByRole("button", { name: "Child open" });
+    parent.getBoundingClientRect = () => new DOMRect(10, 20, 200, 100);
+    child.getBoundingClientRect = () => new DOMRect(30, 60, 100, 20);
+    parent.focus();
+    expect(fireEvent.keyDown(parent, key)).toBe(false);
+    await labels();
+    expect(useUi.getState().menu).toMatchObject({ x: 10, y: 120 });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(parent);
+    expect(editor()).toBeNull();
+
+    child.focus();
+    expect(fireEvent.keyDown(child, key)).toBe(false);
+    await labels();
+    expect(useUi.getState().menu).toMatchObject({ x: 30, y: 80 });
+    choose("Open");
+    expect(editor()).toContain("Child open");
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it("doesn't open, complete or drag the task when Control-click opened the menu, as on WebKit", async () => {
+    const complete = vi.spyOn(api, "completePlannerTask");
+    const parent = await card("Task t1");
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "" };
+    const press = { button: 0, ctrlKey: true, detail: 1 };
+    for (const target of [
+      screen.getByText("Description t1"),
+      screen.getByRole("button", { name: "Task t1" }),
+      screen.getByRole("button", { name: "Child open" }),
+      screen.getByRole("checkbox", { name: "Mark Child open done" }),
+    ]) {
+      fireEvent.mouseDown(target, press);
+      fireEvent.contextMenu(target, press);
+      fireEvent.dragStart(parent, { dataTransfer });
+      fireEvent.click(target, press);
+      expect(await labels()).toEqual(["Open", "Run workflow"]);
+      expect(editor()).toBeNull();
+      act(() => useUi.getState().hideMenu());
+    }
+    expect(complete).not.toHaveBeenCalled();
+    expect(dataTransfer.setData).not.toHaveBeenCalled();
+
+    // The keyboard and the next press work as before.
+    fireEvent.click(screen.getByRole("button", { name: "Child open" }), { detail: 0 });
+    expect(editor()).toContain("Child open");
+    fireEvent.mouseDown(parent);
+    fireEvent.dragStart(parent, { dataTransfer });
+    expect(dataTransfer.setData).toHaveBeenCalledOnce();
+    fireEvent.click(parent, { detail: 1 });
+    expect(editor()).toContain("Task t1");
+  });
+
+  it("leaves F10 alone without Shift", async () => {
+    expect(fireEvent.keyDown(await card("Task t1"), { key: "F10" })).toBe(true);
+    expect(useUi.getState().menu).toBeNull();
+  });
+
+  it("only opens archived and deleted tasks, also when just their epic or parent is archived", async () => {
+    await card("Task t1");
+    vi.mocked(api.plannerTasks).mockImplementation(async (_historical, trashed) =>
+      trashed
+        ? [task("deleted-task", "new", { epic_id: "deleted", archived_at: "2026-10-02", trashed_at: "2026-10-03" })]
+        : [
+            task("archived-task", "new", { epic_id: null, archived_at: "2026-10-02" }),
+            task("in-archived-epic", "new", { epic_id: "archived" }),
+            task("child", "new", { epic_id: null, parent_id: "archived-task" }),
+          ],
+    );
+    const lifecycle = screen.getByLabelText("Planner lifecycle view");
+    const onlyOpens = async (element: HTMLElement) => {
+      fireEvent.contextMenu(element);
+      expect(await labels()).toEqual(["Open"]);
+      act(() => useUi.getState().hideMenu());
+    };
+    fireEvent.change(lifecycle, { target: { value: "archived" } });
+    await onlyOpens(await card("Task archived-task"));
+    await onlyOpens(await card("Task in-archived-epic"));
+    await onlyOpens(screen.getByRole("button", { name: "Task child" }));
+    fireEvent.change(lifecycle, { target: { value: "trash" } });
+    await onlyOpens(await card("Task deleted-task"));
   });
 });
 

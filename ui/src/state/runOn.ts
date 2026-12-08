@@ -95,16 +95,27 @@ export async function startRunOn(agent: Agent, subject: RunSubject): Promise<voi
   }
 }
 
-/** The "Run workflow" item for this note, selection or task, with the matching workflows as its submenu. */
-export async function runWorkflowItem(subject: RunSubject): Promise<MenuItem> {
+/**
+ * The "Run workflow" item for this note, selection or task, with the matching workflows as its submenu.
+ * `prepare` runs once a workflow is chosen, before its question: it returns the item to run on, or `null`
+ * to start nothing.
+ */
+export async function runWorkflowItem(
+  subject: RunSubject,
+  prepare?: () => Promise<RunSubject | null>,
+): Promise<MenuItem> {
   const label = "Run workflow";
   const current = vaultOperation();
   if (await isHidden(subject)) return { label, disabled: true, detail: "Hidden from AI" };
+  const start = async (agent: Agent) => {
+    const ready = prepare ? await prepare() : subject;
+    if (ready && current()) await startRunOn(agent, ready);
+  };
   const workflows = workflowsFor(subject.kind).map(
     (agent): MenuItem => ({
       label: agent.ask ? `${agent.title}…` : agent.title,
       action: () => {
-        if (current()) void startRunOn(agent, subject);
+        if (current()) void start(agent);
       },
     }),
   );

@@ -529,11 +529,13 @@ metadata preserve lane/task dragging, keyboard epic ordering, lifecycle filters,
 Wide lanes stay in a keyboard-focusable scroller; reduced motion removes drag-target animation.
 Loads ignore older requests, subscriptions clean up even when registration finishes late,
 and task-name decisions check the active vault. Editors retain their own migration passes.
+Right-click, Shift+F10 or the ContextMenu key on a card or subtask opens the app's context menu for that task.
 
 `views/planner/TaskEditor.tsx` adopts a sibling scope for shared fields, notices, actions,
 and optional shared activity rendering. Writes and decisions serialize, fields disable
 while pending, failed archive/delete requests retain the editor, and stale decisions
 check the selected task revision and vault. Closing restores its card or board heading.
+**Run workflow** opens a menu under its button; choosing a workflow saves the edits before its question.
 Narrow pane containers show the editor at full width, with a media fallback for older WebKit.
 
 `views/planner/EpicEditor.tsx` adopts shared edit/history dialogs with explicit opener

@@ -1,5 +1,15 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { Button, Notice, Select, TextField } from "../../design-system/components";
 import {
   BoardCard,
@@ -22,7 +32,8 @@ import {
   type PlannerTaskStatus,
 } from "../../ipc/types";
 import { takeBoardTask, useBoardTask } from "../../state/boardTask";
-import { useUi } from "../../state/ui";
+import { runWorkflowItem } from "../../state/runOn";
+import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TaskEditor } from "./TaskEditor";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
@@ -896,6 +907,27 @@ function TaskCard({
   const nested = descendantsFrom(hierarchy, task.id),
     progress = { done: nested.filter((item) => item.status === "done").length, total: nested.length };
   const historical = readOnly || !!task.archived_at || !!task.trashed_at;
+  /** Whether the latest mouse press opened the menu. WebKit goes on to click or drag with Control-click. */
+  const menuPress = useRef(false);
+  /** `item` is the card's task or one of its subtasks. */
+  const showMenu = (item: PlannerTask, x: number, y: number) =>
+    void showMenuWhenReady(x, y, async () => [
+      { label: "Open", action: () => onSelect(item.id) },
+      ...(historical ? [] : [await runWorkflowItem({ kind: "task", id: item.id, title: item.title })]),
+    ]);
+  const onPointerMenu = (event: MouseEvent, item: PlannerTask) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menuPress.current = true;
+    showMenu(item, event.clientX, event.clientY);
+  };
+  const onMenuKey = (event: KeyboardEvent, item: PlannerTask) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = (event.target as HTMLElement).getBoundingClientRect();
+    showMenu(item, box.left, box.bottom);
+  };
   return (
     <BoardCard
       title={task.title}
@@ -905,7 +937,10 @@ function TaskCard({
       draggable={!busy && !historical}
       dragging={dragging}
       onOpen={() => onSelect(task.id)}
-      onDragStart={onDragStart}
+      onDragStart={(event) => {
+        if (menuPress.current) event.preventDefault();
+        else onDragStart(event);
+      }}
       onDragEnd={onDragEnd}
       onDragOver={(event) => {
         if (!historical && event.dataTransfer.types.includes(DRAG_TYPE)) {
@@ -924,9 +959,20 @@ function TaskCard({
       onClick={(event) => {
         if (!(event.target as HTMLElement).closest("button,input")) onSelect(task.id);
       }}
+      onMouseDownCapture={() => {
+        menuPress.current = false;
+      }}
+      onClickCapture={(event) => {
+        // A click from the keyboard has no press, and a detail of 0.
+        if (!menuPress.current || !event.detail) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onContextMenu={(event) => onPointerMenu(event, task)}
       data-task-id={task.id}
       tabIndex={0}
       onKeyDown={(event) => {
+        onMenuKey(event, task);
         if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           onSelect(task.id);
@@ -963,7 +1009,12 @@ function TaskCard({
       {nested.length > 0 && (
         <ul className="planner-subtasks">
           {nested.map((child) => (
-            <li key={child.id} style={{ paddingLeft: Math.max(0, child.parent_id === task.id ? 0 : 12) }}>
+            <li
+              key={child.id}
+              style={{ paddingLeft: Math.max(0, child.parent_id === task.id ? 0 : 12) }}
+              onContextMenu={(event) => onPointerMenu(event, child)}
+              onKeyDown={(event) => onMenuKey(event, child)}
+            >
               <input
                 type="checkbox"
                 checked={child.status === "done"}

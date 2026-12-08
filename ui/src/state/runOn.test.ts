@@ -96,6 +96,32 @@ test("the menu item lists workflows, marks questions and always offers the setup
   expect((await runWorkflowItem(note)).children!.map((c) => c.label)).toEqual(["Set up workflows…"]);
 });
 
+test("a menu can get its item ready before the question, or stop the start", async () => {
+  const ask = vi.spyOn(useUi.getState(), "askText").mockResolvedValue("French");
+  const ready = deferred<RunSubject | null>();
+  const prepare = vi.fn(() => ready.promise);
+  const item = await runWorkflowItem(note, prepare);
+  expect(prepare).not.toHaveBeenCalled();
+  item.children![1].action!();
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(ask).not.toHaveBeenCalled();
+  const renamed: RunSubject = { kind: "note", path: "Work/Renamed.md" };
+  ready.resolve(renamed);
+  await vi.waitFor(() => expect(api.tesseraRunOn).toHaveBeenCalledWith("translate", renamed, "French", "/a"));
+
+  ask.mockClear();
+  vi.mocked(api.tesseraRunOn).mockClear();
+  const stopped = await runWorkflowItem(note, async () => null);
+  stopped.children![1].action!();
+  const switched = deferred<RunSubject | null>();
+  (await runWorkflowItem(note, () => switched.promise)).children![1].action!();
+  activate("/b");
+  switched.resolve(note);
+  await new Promise((done) => setTimeout(done));
+  expect(ask).not.toHaveBeenCalled();
+  expect(api.tesseraRunOn).not.toHaveBeenCalled();
+});
+
 test.each<[string, AgentRule[], boolean]>([
   ["Private/Plan.md", [{ path: "private", access: "hidden" }], true],
   ["Private/Deep/Plan.md", [{ path: "Private", access: "hidden" }], true],

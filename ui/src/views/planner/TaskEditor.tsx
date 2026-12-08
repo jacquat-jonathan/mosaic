@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button, IconButton, Notice, Select, TextArea, TextField } from "../../design-system/components";
 import { ArrowDown, ArrowUp, Check, GripVertical, X } from "lucide-react";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { useVault } from "../../state/vault";
 import "./plannerEditor.css";
 import { api } from "../../ipc/api";
-import { errorMessage, isCoreError, type PlannerEpic, type PlannerTask, type PlannerTaskStatus } from "../../ipc/types";
-import { useUi } from "../../state/ui";
-import { PLANNER_STATUSES, reorderTasks, taskChildren } from "./plannerModel";
+import {
+  errorMessage,
+  isCoreError,
+  type PlannerEpic,
+  type PlannerTask,
+  type PlannerTaskStatus,
+  type RunSubject,
+} from "../../ipc/types";
+import { runWorkflowItem } from "../../state/runOn";
+import { showMenuWhenReady, useUi } from "../../state/ui";
+import { PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 
@@ -37,11 +46,13 @@ export function TaskEditor({
   activeIdentity.current = identity;
   const current = () => live.current && activeIdentity.current === identity && root === useVault.getState().vault?.root;
   const titleInput = useRef<HTMLInputElement>(null),
-    closeButton = useRef<HTMLButtonElement>(null);
+    closeButton = useRef<HTMLButtonElement>(null),
+    runButton = useRef<HTMLButtonElement>(null);
   const [decision, setDecision] = useState(false),
     [draggedSubtask, setDraggedSubtask] = useState<string | null>(null),
     [subtaskDrop, setSubtaskDrop] = useState<{ id: string; after: boolean } | null>(null);
   const hierarchy = useMemo(() => taskChildren(tasks), [tasks]);
+  const lifecycles = useMemo(() => taskLifecycles(tasks, epics), [tasks, epics]);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -67,8 +78,9 @@ export function TaskEditor({
     setError(null);
     setConflict(false);
   }, [task.id, task.revision]);
-  const run = async (action: () => Promise<PlannerTask>, remove = false) => {
-    if (writing.current || !current()) return;
+  /** Returns the written task, or `null` if nothing was written. */
+  const run = async (action: () => Promise<PlannerTask>, remove = false): Promise<PlannerTask | null> => {
+    if (writing.current || !current()) return null;
     writing.current = true;
     setBusy(true);
     setError(null);
@@ -77,11 +89,13 @@ export function TaskEditor({
     try {
       const value = await action();
       if (current()) onChanged(remove ? null : value);
+      return value;
     } catch (e) {
       if (current()) {
         setError(errorMessage(e));
         setConflict(isCoreError(e) && e.code === "conflict");
       }
+      return null;
     } finally {
       writing.current = false;
       if (live.current) setBusy(false);
@@ -125,6 +139,37 @@ export function TaskEditor({
         clear_estimate: !estimate,
       }),
     );
+  const edited =
+    title !== task.title ||
+    description !== task.description ||
+    due !== (task.due_date ?? "") ||
+    estimate !== (task.estimate_minutes?.toString() ?? "");
+  /** Saves the edits for the workflow just chosen. `null` if they couldn't be saved. */
+  const prepareRun = async (): Promise<RunSubject | null> => {
+    let saved: PlannerTask | null = task;
+    if (edited) {
+      // The menu item that has the focus is going away.
+      runButton.current?.focus();
+      saved = await save();
+      if (!saved) return null;
+      // Saving disabled the button. The question returns the focus to whatever has it when it opens.
+      flushSync(() => setBusy(false));
+      if (document.activeElement === document.body) runButton.current?.focus();
+    }
+    return { kind: "task", id: saved.id, title: saved.title };
+  };
+  // The task may change while the menu is open.
+  const latestPrepareRun = useRef(prepareRun);
+  latestPrepareRun.current = prepareRun;
+  const showWorkflows = (trigger: HTMLElement) => {
+    const bounds = trigger.getBoundingClientRect();
+    const build = async () => {
+      const subject: RunSubject = { kind: "task", id: task.id, title: task.title };
+      const item = await runWorkflowItem(subject, () => latestPrepareRun.current());
+      return item.children ?? [item];
+    };
+    void showMenuWhenReady(bounds.left, bounds.bottom + 4, build, trigger);
+  };
   const futurePolicy = async () => {
     const future = (await api.plannerWorkSessions(task.id, false)).filter(
       (session) =>
@@ -398,6 +443,8 @@ export function TaskEditor({
     );
   };
   const readOnly = !!task.archived_at || !!task.trashed_at;
+  // Also archived or deleted with its epic or parent, which leaves the task itself editable.
+  const onBoard = !readOnly && (lifecycles.get(task.id) ?? "active") === "active";
   const disabled = busy || decision;
   return (
     <DesignSystemScope
@@ -497,6 +544,20 @@ export function TaskEditor({
           >
             Add subtask
           </Button>
+          {onBoard && (
+            <Button
+              ref={runButton}
+              aria-haspopup="menu"
+              disabled={disabled}
+              onClick={(event) => {
+                // Safari doesn't focus a clicked button, and the menu returns the focus to what had it.
+                event.currentTarget.focus();
+                showWorkflows(event.currentTarget);
+              }}
+            >
+              Run workflow
+            </Button>
+          )}
           {task.parent_id && (
             <Button disabled={disabled} onClick={() => void decide(promote)}>
               Promote

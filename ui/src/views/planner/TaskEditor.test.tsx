@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../ipc/api";
-import type { PlannerEpic, PlannerTask, PlannerWorkSession } from "../../ipc/types";
+import type { Agent, PlannerEpic, PlannerTask, PlannerWorkSession } from "../../ipc/types";
+import { useAttention } from "../../state/attention";
+import * as watch from "../../state/runOnWatch";
 import { useUi } from "../../state/ui";
+import { useVault } from "../../state/vault";
+import { ContextMenu, PromptDialog } from "../Overlays";
 import { TaskEditor } from "./TaskEditor";
 
 vi.mock("./ActivityTimeline", () => ({ ActivityTimeline: () => <div data-testid="activity-timeline" /> }));
@@ -359,4 +363,195 @@ test("subtask reorder conflicts keep the parent selected and offer reload", asyn
   expect(changed).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Reload" }));
   expect(reload).toHaveBeenCalled();
+});
+
+describe("Run workflow", () => {
+  const workflow = (title: string, ask: string | null = null): Agent => ({
+    name: title.toLowerCase(),
+    title,
+    description: "",
+    path: `Agents/${title}.md`,
+    skill_folder: false,
+    schedule: null,
+    on: [],
+    model: null,
+    may_change: [],
+    web: false,
+    run_on: ["task"],
+    run_on_unknown: [],
+    ask,
+    instructions: "",
+  });
+  const handlers = { onChanged: vi.fn(), onClose: vi.fn(), onReload: vi.fn() };
+  const ui = (item: PlannerTask, epics = [epic()]) => (
+    <>
+      <TaskEditor task={item} epics={epics} tasks={[item]} {...handlers} />
+      <ContextMenu />
+      <PromptDialog />
+    </>
+  );
+  const button = () => screen.getByRole("button", { name: "Run workflow" });
+  const choose = async (name: string) => {
+    await userEvent.click(button());
+    await userEvent.click(await screen.findByRole("menuitem", { name }));
+  };
+  beforeEach(() => {
+    for (const handler of Object.values(handlers)) handler.mockReset();
+    useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+    useUi.setState(useUi.getInitialState());
+    useAttention.setState({ agents: [workflow("Plan"), workflow("Split", "Into how many?")] });
+    vi.spyOn(api, "tesseraRunOn").mockResolvedValue({ id: 7, waiting: false });
+    vi.spyOn(api, "updatePlannerTask").mockImplementation(async (_id, input) =>
+      task({ revision: 4, title: input.title!.trim() }),
+    );
+    vi.spyOn(watch, "watchRunOn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    useUi.setState({ menu: null, prompt: null });
+    useAttention.setState({ agents: [] });
+    useVault.setState({ vault: null });
+  });
+
+  test("opens a menu under the button, and dismissing it changes nothing", async () => {
+    render(ui(task()));
+    expect(button().previousElementSibling?.textContent).toBe("Add subtask");
+    button().getBoundingClientRect = () => new DOMRect(10, 20, 90, 30);
+    await userEvent.type(screen.getByLabelText("Title"), " soon");
+    await userEvent.click(button());
+    await screen.findByRole("menu");
+    expect(useUi.getState().menu).toMatchObject({ x: 10, y: 54 });
+    expect(useUi.getState().menu!.trigger === button()).toBe(true);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Plan",
+      "Split…",
+      "Set up workflows…",
+    ]);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button());
+
+    await userEvent.click(button());
+    await screen.findByRole("menu");
+    await userEvent.click(button());
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Ship release soon");
+    expect(api.updatePlannerTask).not.toHaveBeenCalled();
+    expect(api.tesseraRunOn).not.toHaveBeenCalled();
+  });
+
+  test("starts without saving when nothing was edited", async () => {
+    render(ui(task({ due_date: "2026-11-02", estimate_minutes: 45 })));
+    await choose("Plan");
+    await waitFor(() =>
+      expect(api.tesseraRunOn).toHaveBeenCalledExactlyOnceWith(
+        "plan",
+        { kind: "task", id: "task-1", title: "Ship release" },
+        null,
+        "/vault",
+      ),
+    );
+    expect(api.updatePlannerTask).not.toHaveBeenCalled();
+    expect(handlers.onChanged).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["Title", " now", { title: "Ship release now" }],
+    ["Description", " twice", { description: "Check every platform twice" }],
+    ["Due date", "2026-11-02", { due_date: "2026-11-02" }],
+    ["Estimate (minutes)", "45", { estimate_minutes: 45 }],
+  ])("saves an edited %s first", async (label, text, saved) => {
+    render(ui(task()));
+    await userEvent.type(screen.getByLabelText(label), text);
+    await choose("Plan");
+    await waitFor(() => expect(api.tesseraRunOn).toHaveBeenCalledOnce());
+    expect(api.updatePlannerTask).toHaveBeenCalledExactlyOnceWith(
+      "task-1",
+      expect.objectContaining({ expected_revision: 3, ...saved }),
+    );
+  });
+
+  test("saves before the question, then runs on the saved title with the editor still open", async () => {
+    let finish!: (saved: PlannerTask) => void;
+    vi.mocked(api.updatePlannerTask).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(ui(task()));
+    await userEvent.type(screen.getByLabelText("Title"), " now ");
+    await choose("Split…");
+    expect(button()).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const saved = task({ revision: 4, title: "Ship release now" });
+    await act(async () => finish(saved));
+    expect(handlers.onChanged).toHaveBeenCalledExactlyOnceWith(saved);
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    await userEvent.type(await screen.findByRole("textbox", { name: "Into how many?" }), "Three{Enter}");
+    await waitFor(() =>
+      expect(api.tesseraRunOn).toHaveBeenCalledExactlyOnceWith(
+        "split",
+        { kind: "task", id: "task-1", title: "Ship release now" },
+        "Three",
+        "/vault",
+      ),
+    );
+    expect(document.activeElement).toBe(button());
+  });
+
+  test.each([
+    ["an error", new Error("save failed"), "save failed", false],
+    ["a task changed elsewhere", { code: "conflict", message: "revision changed" }, "revision changed", true],
+  ])("shows %s and starts nothing when it can't save", async (_name, reason, text, conflict) => {
+    vi.mocked(api.updatePlannerTask).mockRejectedValue(reason);
+    render(ui(task()));
+    await userEvent.type(screen.getByLabelText("Title"), " now");
+    await choose("Split…");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(!!screen.queryByRole("button", { name: "Reload" })).toBe(conflict);
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Ship release now");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.tesseraRunOn).not.toHaveBeenCalled();
+  });
+
+  test("still starts when the saved task reaches the Board before the save returns", async () => {
+    let finish!: (saved: PlannerTask) => void;
+    vi.mocked(api.updatePlannerTask).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const view = render(ui(task()));
+    await userEvent.type(screen.getByLabelText("Title"), " now");
+    await choose("Plan");
+    const saved = task({ revision: 4, title: "Ship release now" });
+    view.rerender(ui(saved));
+    await act(async () => finish(saved));
+    expect(api.tesseraRunOn).toHaveBeenCalledOnce();
+  });
+
+  test("uses the task as it is when the workflow is chosen, not when the menu opened", async () => {
+    const view = render(ui(task()));
+    await userEvent.click(button());
+    const plan = await screen.findByRole("menuitem", { name: "Plan" });
+    view.rerender(ui(task({ revision: 4, title: "Renamed elsewhere" })));
+    await userEvent.click(plan);
+    await waitFor(() =>
+      expect(api.tesseraRunOn).toHaveBeenCalledWith(
+        "plan",
+        { kind: "task", id: "task-1", title: "Renamed elsewhere" },
+        null,
+        "/vault",
+      ),
+    );
+    expect(api.updatePlannerTask).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["an archived task", task({ archived_at: "2026-10-27" }), [epic()]],
+    ["a deleted task", task({ archived_at: "2026-10-27", trashed_at: "2026-10-27" }), [epic()]],
+    ["a task in an archived epic", task(), [epic({ archived_at: "2026-10-27" })]],
+  ])("isn't offered for %s", (_name, item, epics) => {
+    render(ui(item, epics));
+    expect(screen.queryByRole("button", { name: "Run workflow" })).toBeNull();
+  });
 });

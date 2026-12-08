@@ -211,7 +211,10 @@ test("reject an agent's proposal with feedback", async ({ page }) => {
 test("create a planner task and move it through the workflow", async ({ page }) => {
   await openVault(page);
   await page.getByRole("tab", { name: "Plan" }).click();
-  await page.getByRole("navigation", { name: "Plan views" }).getByRole("button", { name: "Board", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("button", { name: "Board", exact: true })
+    .click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
   const prompt = page.getByRole("dialog", { name: "New task", exact: true });
   await prompt.getByPlaceholder("What needs doing?").fill("Verify the release journey");
@@ -228,7 +231,10 @@ test("create a planner task and move it through the workflow", async ({ page }) 
 test("calendar event titles stay inside short cards and fit after the grid grows", async ({ page }) => {
   await openVault(page);
   await page.getByRole("tab", { name: "Plan" }).click();
-  await page.getByRole("navigation", { name: "Plan views" }).getByRole("button", { name: "Calendar", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("button", { name: "Calendar", exact: true })
+    .click();
   await page.getByRole("radio", { name: "Week", exact: true }).click();
 
   const card = page.locator(".planner-timed-item.overlay"),
@@ -459,7 +465,10 @@ test("chat with the assistant and manage the saved conversation", async ({ page 
 test("manage an epic lifecycle", async ({ page }) => {
   await openVault(page);
   await page.getByRole("tab", { name: "Plan" }).click();
-  await page.getByRole("navigation", { name: "Plan views" }).getByRole("button", { name: "Board", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("button", { name: "Board", exact: true })
+    .click();
   await page.getByRole("button", { name: "New epic" }).click();
   const epicDialog = page.getByRole("dialog", { name: "New epic" });
   await epicDialog.getByLabel("Title").fill("Coverage epic");
@@ -498,12 +507,18 @@ test("create calendar events, subscriptions and work sessions", async ({ page })
   await freezeCalendarTime(page);
   await openVault(page);
   await page.getByRole("tab", { name: "Plan" }).click();
-  await page.getByRole("navigation", { name: "Plan views" }).getByRole("button", { name: "Board", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("button", { name: "Board", exact: true })
+    .click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page.getByPlaceholder("What needs doing?").fill("Calendar coverage task");
   await page.getByRole("button", { name: "OK" }).click();
 
-  await page.getByRole("navigation", { name: "Plan views" }).getByRole("button", { name: "Calendar", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("button", { name: "Calendar", exact: true })
+    .click();
   await expect(page.getByText("Design sync", { exact: true })).toBeVisible();
   await page.getByText("Design sync", { exact: true }).click();
   const overlay = page.getByRole("complementary", { name: "Read-only calendar event" });

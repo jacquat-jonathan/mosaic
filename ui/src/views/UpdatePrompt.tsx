@@ -3,6 +3,7 @@ import { Button, Dialog, Notice } from "../design-system/components";
 import { api } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { dismissUpdatePrompt, downloadUpdate, restartToUpdate, skipUpdate, useUpdateFlow } from "../state/updates";
+import { useTour } from "../state/tour";
 import { ReleaseNotes } from "./AboutSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./updatePrompt.css";
@@ -10,7 +11,9 @@ import "./updatePrompt.css";
 /** Opens at launch when an automatic check finds a newer signed release. Mounted once by the app. */
 export function UpdatePrompt() {
   const open = useUpdateFlow((s) => s.prompt);
-  if (!open) return null;
+  // The feature tour goes first on a new install; the prompt follows once it closes.
+  const touring = useTour((s) => s.open);
+  if (!open || touring) return null;
   return <UpdatePromptDialog />;
 }
 

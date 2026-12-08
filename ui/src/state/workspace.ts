@@ -41,6 +41,19 @@ export interface Pane {
   active: string | null;
   /** Relative size (flex-grow) within the split. */
   size?: number;
+  /** Pinned tabs: kept at the start of the strip, never replaced by opening another file. */
+  pinned?: string[];
+}
+
+/** Keeps a pane's pinned tabs real and in front of the others, in their own order. */
+export function withPins(pane: Pane): Pane {
+  const pinned = pane.tabs.filter((tab) => pane.pinned?.includes(tab));
+  if (!pinned.length) {
+    if (!pane.pinned) return pane;
+    const { pinned: _, ...rest } = pane;
+    return rest;
+  }
+  return { ...pane, pinned, tabs: [...pinned, ...pane.tabs.filter((tab) => !pinned.includes(tab))] };
 }
 
 export type SplitDirection = "row" | "column";
@@ -61,6 +74,8 @@ interface WorkspaceState {
   splitWith(path: string, from: string, beside: string, direction: SplitDirection): void;
   closePane(paneId: string): void;
   moveTab(path: string, from: string, to: string, index?: number): void;
+  /** Pins or unpins a tab of a pane. */
+  togglePin(paneId: string, path: string): void;
   edit(path: string, content: string): void;
   replaceContent(path: string, content: string): void;
   save(path: string): Promise<void>;
@@ -91,12 +106,13 @@ export function migrateLayout(value: unknown): { panes: Pane[]; direction: Split
       const tabs: string[] = [
         ...new Set<string>(p.tabs.filter((t: unknown): t is string => typeof t === "string" && !!t)),
       ];
-      return {
+      return withPins({
         id: typeof p.id === "string" ? p.id : `restored-${i}`,
         tabs,
         active: tabs.includes(p.active) ? p.active : (tabs[0] ?? null),
         size: typeof p.size === "number" && Number.isFinite(p.size) && p.size > 0 ? p.size : 1,
-      };
+        pinned: Array.isArray(p.pinned) ? p.pinned.filter((t: unknown): t is string => typeof t === "string") : [],
+      });
     });
   if (!panes.length) return null;
   return {
@@ -232,10 +248,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           const tabs = [...p.tabs];
           const at = p.active ? tabs.indexOf(p.active) : -1;
           const activeBuf = p.active ? s.buffers[p.active] : undefined;
-          // Like Obsidian: without "new tab", replace the current tab unless it has unsaved edits.
-          if (!opts.newTab && at >= 0 && !activeBuf?.dirty) tabs[at] = path;
+          // Like Obsidian: without "new tab", replace the current tab, unless it has unsaved
+          // edits, is pinned, or is a view such as the Board or Calendar rather than a file.
+          const keep = !!activeBuf?.dirty || (!!p.active && (isSpecialTab(p.active) || !!p.pinned?.includes(p.active)));
+          if (!opts.newTab && at >= 0 && !keep) tabs[at] = path;
           else tabs.splice(at + 1, 0, path);
-          return { ...p, tabs, active: path };
+          return withPins({ ...p, tabs, active: path });
         }),
       }));
       if (!get().buffers[path]) await load(path);
@@ -255,7 +273,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           const i = p.tabs.indexOf(path);
           const tabs = p.tabs.filter((t) => t !== path);
           const active = p.active === path ? (tabs[Math.min(i, tabs.length - 1)] ?? null) : p.active;
-          return { ...p, tabs, active };
+          return withPins({ ...p, tabs, active });
         }),
       }));
       const pane = get().panes.find((p) => p.id === paneId);
@@ -298,7 +316,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         const panes = s.panes.map((p) => {
           if (p.id !== from || p.tabs.length < 2) return p;
           const tabs = p.tabs.filter((t) => t !== path);
-          return { ...p, tabs, active: p.active === path ? tabs[Math.max(0, p.tabs.indexOf(path) - 1)] : p.active };
+          return withPins({
+            ...p,
+            tabs,
+            active: p.active === path ? tabs[Math.max(0, p.tabs.indexOf(path) - 1)] : p.active,
+          });
         });
         const at = panes.findIndex((p) => p.id === beside);
         panes.splice(at + 1, 0, { id, tabs: [path], active: path });
@@ -327,23 +349,44 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     moveTab(path, from, to, index) {
-      set((s) => ({
-        focused: to,
-        panes: s.panes.map((p) => {
-          if (p.id === from && from !== to) {
-            const tabs = p.tabs.filter((t) => t !== path);
-            return { ...p, tabs, active: p.active === path ? (tabs[0] ?? null) : p.active };
-          }
-          if (p.id === to) {
-            const tabs = p.tabs.filter((t) => t !== path);
-            tabs.splice(index ?? tabs.length, 0, path);
-            return { ...p, tabs, active: path };
-          }
-          return p;
-        }),
-      }));
+      set((s) => {
+        // A pinned tab stays pinned in its new pane; withPins keeps pins in front of the others.
+        const pinned = !!s.panes.find((p) => p.id === from)?.pinned?.includes(path);
+        return {
+          focused: to,
+          panes: s.panes.map((p) => {
+            if (p.id === from && from !== to) {
+              const tabs = p.tabs.filter((t) => t !== path);
+              return withPins({ ...p, tabs, active: p.active === path ? (tabs[0] ?? null) : p.active });
+            }
+            if (p.id === to) {
+              const tabs = p.tabs.filter((t) => t !== path);
+              tabs.splice(index ?? tabs.length, 0, path);
+              const pins = (p.pinned ?? []).filter((t) => t !== path);
+              return withPins({ ...p, tabs, active: path, pinned: pinned ? [...pins, path] : pins });
+            }
+            return p;
+          }),
+        };
+      });
       const src = get().panes.find((p) => p.id === from);
       if (src && src.tabs.length === 0 && get().panes.length > 1) get().closePane(from);
+    },
+
+    togglePin(paneId, path) {
+      set((s) => ({
+        panes: s.panes.map((p) => {
+          if (p.id !== paneId || !p.tabs.includes(path)) return p;
+          const pins = p.pinned ?? [];
+          if (pins.includes(path)) {
+            // Unpinned, it goes right after the remaining pins.
+            const rest = pins.filter((t) => t !== path);
+            const others = p.tabs.filter((t) => t !== path && !rest.includes(t));
+            return withPins({ ...p, pinned: rest, tabs: [...rest, path, ...others] });
+          }
+          return withPins({ ...p, pinned: [...pins, path] });
+        }),
+      }));
     },
 
     edit(path, content) {
@@ -465,6 +508,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           ...p,
           tabs: p.tabs.map((t) => remap(t, from, to)),
           active: p.active ? remap(p.active, from, to) : null,
+          ...(p.pinned ? { pinned: p.pinned.map((t) => remap(t, from, to)) } : {}),
         }));
         return { buffers, panes };
       });

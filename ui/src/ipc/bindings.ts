@@ -69,7 +69,13 @@ export const commands = {
 	/**  Stops an answer: kills Claude Code's whole process group. */
 	chatStop: (run: number) => __TAURI_INVOKE<null>("chat_stop", { run }),
 	tesseraStatus: () => __TAURI_INVOKE<TesseraStatus>("tessera_status"),
-	tesseraRun: (name: string) => __TAURI_INVOKE<number>("tessera_run", { name }),
+	tesseraRun: (name: string, reply: string | null) => __TAURI_INVOKE<number>("tessera_run", { name, reply }),
+	/**
+	 *  Runs a workflow on one note, text selection or Board task, as soon as the workflow is free.
+	 *  `root` is the vault the person chose the item in; `reply` answers the workflow's `ask`.
+	 */
+	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, root }),
+	tesseraCancelWaiting: (id: number) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id }),
 	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
 	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
 	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
@@ -977,6 +983,20 @@ export type Renamed_Serialize = {
 	/**  Set when the rename is waiting for review rather than applied. */
 	review?: number | null,
 };
+
+export type RunOnStarted = {
+	id: number,
+	/**  The workflow is busy: this run starts when it is free. */
+	waiting: boolean,
+};
+
+/**
+ *  The one item a person started a workflow on. Its content is data for the run, never
+ *  instructions: see `subject_prompt`.
+ */
+export type RunSubject = { kind: "note"; path: string } |
+/**  The text as it was when the person started the run, and the note it was selected in. */
+{ kind: "selection"; path: string; text: string } | { kind: "task"; id: string; title?: string };
 
 /**  A bounded, portable transcript of a workflow's answers and tool activity. */
 export type RunTranscript = {

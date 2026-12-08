@@ -26,6 +26,7 @@ import type {
   Proposal,
   QueryResult,
   QueryRow,
+  RunSubject,
   SearchHit,
   UpdatePlannerEpic,
   UpdatePlannerEvent,
@@ -64,6 +65,8 @@ let tesseraPaused = false;
 let tesseraMaxDepth = 3;
 const tesseraPausedAgents: string[] = [];
 const tesseraRuns: AgentRun[] = [];
+/** The subjects of waiting runs, by run id: a record doesn't keep the selected text. */
+const waitingSubjects = new Map<number, RunSubject>();
 const proposals: (Proposal & { content: string | null })[] = [];
 let plannerRevision = 0;
 let plannerId = 0;
@@ -920,6 +923,7 @@ export function resetMock() {
   chatRuns = 0;
   mockCalendarSubscriptions.length = 0;
   tesseraRuns.length = 0;
+  waitingSubjects.clear();
   tesseraPausedAgents.length = 0;
   tesseraPaused = false;
   tesseraMaxDepth = 3;
@@ -948,6 +952,77 @@ export async function mockAgentInvoke(cmd: string, args: Record<string, unknown>
   if (access === "hidden") throw err(cmd === "read_file" ? "not_found" : "denied", "Unavailable path");
   if (access === "read-only" && cmd !== "read_file") throw err("denied", "Read-only path");
   return mockInvoke(cmd, args);
+}
+
+/** Like `settings::access_for`: folder rules ignore case and Unicode form. */
+function hiddenFromAgents(path: string) {
+  const key = (p: string) => p.normalize("NFC").toLowerCase().normalize("NFC");
+  return agentRules.some(
+    (r) => r.access === "hidden" && (!r.path || key(path) === key(r.path) || key(path).startsWith(`${key(r.path)}/`)),
+  );
+}
+
+/** Like `tessera::check_subject`: throws why a workflow can't run on this, or returns it as it is now. */
+function checkSubject(subject: RunSubject): RunSubject {
+  if (subject.kind === "task") {
+    const task = plannerTasks.find((t) => t.id === subject.id && !t.archived_at && !t.trashed_at);
+    if (!task) throw err("invalid", "This task is no longer on the Board.");
+    return { kind: "task", id: task.id, title: task.title };
+  }
+  if (hiddenFromAgents(subject.path)) throw err("invalid", "This is hidden from AI, so workflows can't use it.");
+  if (!exists(subject.path)) throw err("invalid", "This note no longer exists.");
+  if (!files.has(subject.path) || kindOf(subject.path) !== "markdown")
+    throw err("invalid", "Workflows can only run on notes.");
+  if (subject.kind === "selection") {
+    if (!subject.text.trim()) throw err("invalid", "Select some text first.");
+    if ([...subject.text].length > 20_000)
+      throw err("invalid", "Select at most 20,000 characters, or run the workflow on the whole note.");
+  }
+  return subject;
+}
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+const workflowRunning = (agent: string) => tesseraRuns.some((r) => r.agent === agent && r.status === "running");
+
+/** Takes a run out of the waiting ones and makes it the newest, as `tessera::leave_queue` does. */
+function leaveQueue(run: AgentRun, change: Partial<AgentRun>) {
+  waitingSubjects.delete(run.id);
+  tesseraRuns.splice(tesseraRuns.indexOf(run), 1);
+  tesseraRuns.unshift(Object.assign(run, change));
+}
+
+/** Starts the workflow's oldest waiting run if it is free; one that can't start is skipped. */
+function startWaiting(agent: string) {
+  while (!workflowRunning(agent)) {
+    const run = tesseraRuns.filter((r) => r.agent === agent && r.status === "queued").pop();
+    if (!run) return;
+    try {
+      if (!mockAgents().some((a) => a.name === agent)) throw err("invalid", "This workflow was deleted.");
+      checkSubject(waitingSubjects.get(run.id)!);
+      leaveQueue(run, { status: "running", started: nowSeconds(), attempts: 1 });
+    } catch (e) {
+      leaveQueue(run, { status: "skipped", finished: nowSeconds(), error: (e as CoreError).message });
+    }
+  }
+}
+
+/** Ends a run started with `tesseraRunOn`, which otherwise stays "running", and starts the next one. */
+export function finishMockRun(
+  id: number,
+  { status, proposal_ids = [], error = null }: Partial<Pick<AgentRun, "status" | "proposal_ids" | "error">> = {},
+) {
+  const run = tesseraRuns.find((r) => r.id === id && r.status === "running");
+  if (!run) throw err("invalid", `mock: run ${id} isn't running`);
+  Object.assign(run, {
+    status: status ?? (error ? "failed" : "done"),
+    finished: nowSeconds(),
+    answer: error ? "" : "Mock run completed.",
+    error,
+    proposals: proposal_ids.length,
+    proposal_ids,
+  });
+  startWaiting(run.agent);
+  emit("tessera-changed", {});
 }
 
 function addParents(p: string) {
@@ -2134,18 +2209,20 @@ export const mockCommands: typeof commands = {
         on: a.on,
         model: a.model,
         paused: tesseraPausedAgents.includes(a.name),
-        running: tesseraRuns.some((r) => r.agent === a.name && r.status === "running"),
-        queued: 0,
+        running: workflowRunning(a.name),
+        queued: tesseraRuns.filter((r) => r.agent === a.name && r.status === "queued").length,
         error: null,
       })),
-      runs: tesseraRuns,
+      // A copy, as over IPC: a run that changes later mustn't change in a status already read.
+      runs: structuredClone(tesseraRuns),
     };
   },
-  tesseraRun: async (name) => {
+  tesseraRun: async (name, reply) => {
     const a: Record<string, unknown> = { name };
     {
       const agent = mockAgents().find((agent) => agent.name === a.name);
       if (!agent) throw err("not_found", "Agent not found");
+      if (workflowRunning(agent.name)) throw err("invalid", `${agent.title} is already running`);
       const id = ++chatRuns;
       tesseraRuns.unshift({
         id,
@@ -2170,10 +2247,66 @@ export const mockCommands: typeof commands = {
         changes: [],
         changed_paths: [],
         proposal_ids: [],
+        reply: reply ?? null,
       });
       emit("tessera-changed", {});
       return id;
     }
+  },
+  tesseraRunOn: async (name, chosen, reply, root) => {
+    if (root !== mockRoot) throw err("invalid", "The vault changed. Try again.");
+    const agent = mockAgents().find((agent) => agent.name === name);
+    if (!agent) throw err("not_found", "Agent not found");
+    if (!agent.run_on.includes(chosen.kind)) throw err("invalid", `${agent.title} isn't set up to run on this`);
+    const subject = checkSubject(chosen);
+    const same = (other: RunSubject) =>
+      subject.kind === "task" && other.kind === "task"
+        ? subject.id === other.id
+        : JSON.stringify(subject) === JSON.stringify(other);
+    const waiting = tesseraRuns.filter((r) => r.status === "queued");
+    if (waiting.some((r) => r.agent === name && r.reply === reply && same(waitingSubjects.get(r.id)!)))
+      throw err("invalid", "This is already waiting.");
+    const id = ++chatRuns;
+    const title = subject.kind === "task" ? subject.title! : subject.path.split("/").pop()!.replace(/\.md$/, "");
+    const on = { note: "On", selection: "On selected text in", task: "On task" }[subject.kind];
+    waitingSubjects.set(id, subject);
+    tesseraRuns.unshift({
+      id,
+      agent: agent.name,
+      title: agent.title,
+      started: nowSeconds(),
+      finished: null,
+      late: false,
+      status: "queued",
+      trigger: `${on} ${title}`,
+      chain_id: `run-${id}`,
+      chain_depth: 0,
+      model: agent.model,
+      attempts: 0,
+      answer: "",
+      error: null,
+      proposals: 0,
+      changes: [],
+      changed_paths: [],
+      proposal_ids: [],
+      subject: {
+        kind: subject.kind,
+        path: subject.kind === "task" ? null : subject.path,
+        task_id: subject.kind === "task" ? subject.id : null,
+        title,
+      },
+      reply,
+    });
+    startWaiting(agent.name);
+    emit("tessera-changed", {});
+    return { id, waiting: tesseraRuns.some((r) => r.id === id && r.status === "queued") };
+  },
+  tesseraCancelWaiting: async (id) => {
+    const run = tesseraRuns.find((r) => r.id === id && r.status === "queued");
+    if (!run) throw err("invalid", "This run has already started.");
+    leaveQueue(run, { status: "cancelled", finished: nowSeconds() });
+    emit("tessera-changed", {});
+    return null;
   },
   tesseraTestEvent: async (name, path) => {
     const a: Record<string, unknown> = { name, path };
@@ -2902,7 +3035,9 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   ],
   chat_stop: ["chatStop", ["run"]],
   tessera_status: ["tesseraStatus", []],
-  tessera_run: ["tesseraRun", ["name"]],
+  tessera_run: ["tesseraRun", ["name", "reply"]],
+  tessera_run_on: ["tesseraRunOn", ["name", "subject", "reply", "root"]],
+  tessera_cancel_waiting: ["tesseraCancelWaiting", ["id"]],
   tessera_test_event: ["tesseraTestEvent", ["name", "path"]],
   tessera_pause_all: ["tesseraPauseAll", ["paused"]],
   tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],

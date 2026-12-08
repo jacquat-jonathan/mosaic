@@ -18,9 +18,8 @@ replaces a previously read ledger. A failed process can retry at most twice, wit
 two-second delays, only for transient errors before any successful write or review proposal.
 
 For automatic runs (events and requests), paused or busy jobs stay queued, the oldest eligible job
-runs, a host reservation race puts the job back at the front, chain depth and a 20-run ceiling
-suppress loops, and repeated agent/event/path entries are suppressed for 30 minutes after chain
-activity.
+runs, chain depth and a 20-run ceiling suppress loops, and repeated agent/event/path entries are
+suppressed for 30 minutes after chain activity.
 The 100-job cap also consumes the rejected event's deduplication key, matching existing behavior.
 Run now and test invocations continue to bypass automatic pause/queue policy.
 
@@ -33,6 +32,20 @@ A run a person starts on a note, selected text or Board task (`RunCause::On`) us
 - It is refused while the same workflow, subject and reply already wait, or when 100 runs wait.
   Tasks are compared by ID, so a renamed task is the same subject.
 - While it waits it can be cancelled, and its path follows a moved note or folder.
+
+The desktop app keeps a stored record for each of these runs while it waits, with status `queued`:
+
+- Taking a job from the queue and reserving its workflow is one step (`take_next`), under the
+  `running` and then the `events` lock. The `Reservation` frees the workflow when dropped, and
+  whoever drops it then drains the queue with no lock held.
+- `tessera::leave_queue`, inside one `update_tessera`, decides between a start, a cancel and a skip.
+  The process starts only if the start won.
+- The subject and the stored folder rules are checked when the person starts the run and again when
+  it leaves the queue. If it can't start then, it is recorded as `skipped` with the reason.
+- Leaving a vault records its waiting runs as `skipped`. Opening one does the same for any left over
+  from when Mosaic was closed.
+- The app's own rename reports its move at once. Undo, accepted proposals and agents' moves are
+  found in the watcher's batch through the history.
 
 The subject reaches the workflow as one line of JSON, described as untrusted data. Only the reply to
 the workflow's `ask` question is passed on as the person's own words.

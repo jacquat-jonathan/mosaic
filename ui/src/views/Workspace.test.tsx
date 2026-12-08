@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useWorkspace } from "../state/workspace";
 import { useUi } from "../state/ui";
+import { api } from "../ipc/api";
 import { Workspace } from "./Workspace";
 
 vi.mock("../viewers/FileView", () => ({ FileView: ({ path }: { path: string }) => <div>{path}</div> }));
@@ -68,4 +69,24 @@ test("unmounting a dragging split handle removes its listeners", () => {
   resize.mockClear();
   fireEvent.mouseMove(window, { clientX: 650 });
   expect(resize).not.toHaveBeenCalled();
+});
+
+test("a Markdown tab's menu offers Run workflow after a separator; other tabs don't", async () => {
+  vi.spyOn(api, "agentRules").mockResolvedValue([]);
+  useWorkspace.setState({
+    panes: [{ id: "first", tabs: ["Ideas.md", "Board.canvas", "mosaic:workflows"], active: "Ideas.md", size: 1 }],
+  });
+  render(<Workspace />);
+  const labelsFor = async (name: RegExp) => {
+    useUi.setState({ menu: null });
+    fireEvent.contextMenu(screen.getByRole("tab", { name }), { clientX: 7, clientY: 8 });
+    await waitFor(() => expect(useUi.getState().menu).not.toBeNull());
+    expect(useUi.getState().menu).toMatchObject({ x: 7, y: 8 });
+    return useUi.getState().menu!.items;
+  };
+  const items = await labelsFor(/^Ideas/);
+  expect(items.map((item) => item.label).slice(-3)).toEqual(["Split down", "", "Run workflow"]);
+  expect(items.at(-2)?.separator).toBe(true);
+  expect((await labelsFor(/^Board/)).map((item) => item.label)).not.toContain("Run workflow");
+  expect((await labelsFor(/^Workflows/)).map((item) => item.label)).not.toContain("Run workflow");
 });

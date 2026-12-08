@@ -493,3 +493,63 @@ describe("hidden files", () => {
       expect(labels).not.toContain(changing);
   });
 });
+
+describe("file tree: Run workflow", () => {
+  const menuFor = async (path: string, init: { clientX: number; clientY: number } = { clientX: 5, clientY: 6 }) => {
+    fireEvent.contextMenu(screen.getByTitle(path), init);
+    await waitFor(() => expect(useUi.getState().menu).not.toBeNull());
+    return useUi.getState().menu!;
+  };
+
+  it("sits after Export on a Markdown file and nowhere else", async () => {
+    vi.spyOn(api, "agentRules").mockResolvedValue([]);
+    useVault.setState({
+      entries: [...entries, entry("Board.canvas", false, "canvas"), entry(".secret.md")],
+      expanded: new Set(["Folder"]),
+    });
+    render(<FileTree />);
+    const labels = (await menuFor("Folder/Note.md")).items.map((item) => item.label);
+    expect(labels.indexOf("Run workflow")).toBe(labels.indexOf("Export") + 1);
+
+    for (const path of ["Folder", "Board.canvas", ".secret.md"]) {
+      cleanup();
+      useUi.setState({ menu: null });
+      render(<FileTree />);
+      expect((await menuFor(path)).items.map((item) => item.label)).not.toContain("Run workflow");
+    }
+  });
+
+  it("is missing from the menu of several selected files", async () => {
+    render(<FileTree />);
+    useVault.setState({ selected: new Set(["Folder/Note.md", "Other.md"]) });
+    const menu = await menuFor("Other.md");
+    expect(menu.items.map((item) => item.label)).toContain("2 items selected");
+    expect(menu.items.map((item) => item.label)).not.toContain("Run workflow");
+  });
+
+  it("opens where the person clicked, and not at all after another menu or a vault change", async () => {
+    let release!: () => void;
+    vi.spyOn(api, "agentRules").mockImplementation(() => new Promise((done) => (release = () => done([]))));
+    render(<FileTree />);
+    fireEvent.contextMenu(screen.getByTitle("Folder/Note.md"), { clientX: 11, clientY: 22 });
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    release();
+    await waitFor(() => expect(useUi.getState().menu).toMatchObject({ x: 11, y: 22 }));
+
+    useUi.setState({ menu: null });
+    fireEvent.contextMenu(screen.getByTitle("Folder/Note.md"), { clientX: 1, clientY: 2 });
+    await waitFor(() => expect(api.agentRules).toHaveBeenCalledTimes(2));
+    useUi.getState().showMenu(9, 9, [{ label: "Other menu" }]);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useUi.getState().menu?.items.map((item) => item.label)).toEqual(["Other menu"]);
+
+    useUi.setState({ menu: null });
+    fireEvent.contextMenu(screen.getByTitle("Folder/Note.md"), { clientX: 1, clientY: 2 });
+    await waitFor(() => expect(api.agentRules).toHaveBeenCalledTimes(3));
+    useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useUi.getState().menu).toBeNull();
+  });
+});

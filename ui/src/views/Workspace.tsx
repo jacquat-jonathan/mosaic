@@ -4,7 +4,8 @@ import { specialTabIcon } from "./specialTabIcon";
 import { isSpecialTab, specialTabName, parseView, contextKind } from "./specialTabs";
 import { useWorkspace, type Pane, type SplitDirection } from "../state/workspace";
 import { useVault } from "../state/vault";
-import { useUi } from "../state/ui";
+import { showMenuWhenReady, useUi, type MenuItem } from "../state/ui";
+import { runWorkflowItem } from "../state/runOn";
 import { FileView } from "../viewers/FileView";
 import { displayName, kindIcon } from "./FileTree";
 import { kindOf } from "../ipc/kinds";
@@ -336,28 +337,36 @@ function Tab({
       onAuxClick={(ev) => ev.button === 1 && ws().closeTab(pane.id, path)}
       onContextMenu={(ev) => {
         ev.preventDefault();
-        useUi.getState().showMenu(ev.clientX, ev.clientY, [
-          { label: "Close", shortcut: "⌘W", action: () => ws().closeTab(pane.id, path) },
-          {
-            label: "Close others",
-            action: () => pane.tabs.filter((t) => t !== path).forEach((t) => ws().closeTab(pane.id, t)),
-          },
-          { label: "", separator: true },
-          {
-            label: "Split right",
-            action: () => {
-              ws().activate(pane.id, path);
-              ws().split("row");
+        const { clientX, clientY } = ev;
+        void showMenuWhenReady(
+          clientX,
+          clientY,
+          async (): Promise<MenuItem[]> => [
+            { label: "Close", shortcut: "⌘W", action: () => ws().closeTab(pane.id, path) },
+            {
+              label: "Close others",
+              action: () => pane.tabs.filter((t) => t !== path).forEach((t) => ws().closeTab(pane.id, t)),
             },
-          },
-          {
-            label: "Split down",
-            action: () => {
-              ws().activate(pane.id, path);
-              ws().split("column");
+            { label: "", separator: true },
+            {
+              label: "Split right",
+              action: () => {
+                ws().activate(pane.id, path);
+                ws().split("row");
+              },
             },
-          },
-        ]);
+            {
+              label: "Split down",
+              action: () => {
+                ws().activate(pane.id, path);
+                ws().split("column");
+              },
+            },
+            ...(!special && kind === "markdown"
+              ? [{ label: "", separator: true }, await runWorkflowItem({ kind: "note", path })]
+              : []),
+          ],
+        );
       }}
     >
       <span className="tab-icon">{special ? specialTabIcon(path) : kindIcon(kind, 13)}</span>

@@ -6,6 +6,7 @@ import { useWorkspace } from "./workspace";
 import { useChat } from "./chat";
 import { noteSelection } from "../editor/noteViews";
 import { isSpecialTab, viewPath } from "../views/specialTabs";
+import { vaultOperation } from "./vaultSession";
 import { prefs as appPrefs } from "./settings";
 
 export interface MenuItem {
@@ -295,3 +296,15 @@ useUi.subscribe((s, prev) => {
     // Storage unavailable: sizes just aren't remembered.
   }
 });
+
+/**
+ * Opens a menu whose items take time to build, at the pointer position given now. It stays closed if
+ * another menu or picker opened meanwhile, or the vault changed.
+ */
+export async function showMenuWhenReady(x: number, y: number, build: () => Promise<MenuItem[]>): Promise<void> {
+  const { menu, picker } = useUi.getState();
+  const current = vaultOperation();
+  const items = await build();
+  const now = useUi.getState();
+  if (current() && now.menu === menu && now.picker === picker) now.showMenu(x, y, items);
+}

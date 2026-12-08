@@ -18,6 +18,8 @@ import {
   openVaultFolder,
   revealInTree,
 } from "./actions";
+import { kindOf } from "./ipc/kinds";
+import { pickWorkflow } from "./state/runOn";
 import { isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
@@ -161,6 +163,15 @@ const buildCommands = (): Command[] => [
     keys: { code: "KeyP", meta: true, shift: true },
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     run: () => void import("./export/note").then((m) => m.printNote(active()!)),
+  },
+  {
+    id: "run-workflow-note",
+    label: "Run workflow on current note…",
+    when: () => {
+      const path = active();
+      return !!path && !isSpecialTab(path) && kindOf(path) === "markdown";
+    },
+    run: () => void pickWorkflow({ kind: "note", path: active()! }),
   },
   {
     id: "file-history",

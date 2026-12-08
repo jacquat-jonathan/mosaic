@@ -191,7 +191,13 @@ test.each<[RunSubject, string]>([
 ])("starts on %j and watches it as %s", async (subject, label) => {
   await startRunOn(extract, subject);
   expect(api.tesseraRunOn).toHaveBeenCalledExactlyOnceWith("extract-tasks", subject, null, "/a");
-  expect(watch.watchRunOn).toHaveBeenCalledExactlyOnceWith(7, label);
+  expect(watch.watchRunOn).toHaveBeenCalledExactlyOnceWith(7, label, false);
+});
+
+test("the watcher is told that a run waits", async () => {
+  vi.mocked(api.tesseraRunOn).mockResolvedValue({ id: 8, waiting: true });
+  await startRunOn(extract, note);
+  expect(watch.watchRunOn).toHaveBeenCalledExactlyOnceWith(8, '"Meeting 12 Dec"', true);
 });
 
 test.each<RunSubject>([note, { kind: "selection", path, text: "new" }])(
@@ -262,22 +268,28 @@ test("changing vault during the save starts nothing and says nothing in the new 
 });
 
 test("a refusal is shown as an error, unless the vault changed meanwhile", async () => {
-  vi.mocked(api.tesseraRunOn).mockRejectedValue({
-    code: "invalid",
-    message: "This is already waiting.",
-    current_hash: null,
-  });
+  const refusal = { code: "invalid", message: "This is already waiting.", current_hash: null };
+  vi.mocked(api.tesseraRunOn).mockRejectedValueOnce(refusal);
   await startRunOn(extract, note);
   expect(useUi.getState().message).toEqual({ text: "This is already waiting.", tone: "error" });
   expect(watch.watchRunOn).not.toHaveBeenCalled();
 
   useUi.setState({ message: null });
-  const started = deferred<{ id: number; waiting: boolean }>();
-  vi.mocked(api.tesseraRunOn).mockReturnValue(started.promise);
-  const starting = startRunOn(extract, note);
-  await vi.waitFor(() => expect(api.tesseraRunOn).toHaveBeenCalledTimes(2));
-  activate("/b");
-  started.resolve({ id: 8, waiting: false });
-  await starting;
+  vi.mocked(api.tesseraRunOn).mockImplementationOnce(async () => {
+    activate("/b");
+    throw refusal;
+  });
+  await startRunOn(extract, note);
+  expect(api.tesseraRunOn).toHaveBeenCalledTimes(2);
+  expect(useUi.getState().message).toBeNull();
+});
+
+test("a run that starts as the vault changes isn't watched in the new vault", async () => {
+  vi.mocked(api.tesseraRunOn).mockImplementationOnce(async () => {
+    activate("/b");
+    return { id: 8, waiting: false };
+  });
+  await startRunOn(extract, note);
+  expect(api.tesseraRunOn).toHaveBeenCalledOnce();
   expect(watch.watchRunOn).not.toHaveBeenCalled();
 });

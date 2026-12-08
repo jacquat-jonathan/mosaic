@@ -74,8 +74,8 @@ export async function startRunOn(agent: Agent, subject: RunSubject): Promise<voi
     if (!saved) return fail(`Save ${noteTitle(subject.path)} first: it has changes Mosaic couldn't save.`);
   }
   try {
-    const { id } = await api.tesseraRunOn(agent.name, subject, answer.reply, root);
-    if (current()) watchRunOn(id, subjectLabel(subject));
+    const { id, waiting } = await api.tesseraRunOn(agent.name, subject, answer.reply, root);
+    if (current()) watchRunOn(id, subjectLabel(subject), waiting);
   } catch (e) {
     if (current()) fail(errorMessage(e));
   }

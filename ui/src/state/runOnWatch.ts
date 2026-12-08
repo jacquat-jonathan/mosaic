@@ -11,6 +11,8 @@ const STAGE = { unknown: 0, waiting: 1, running: 2, ended: 3 };
 
 interface Watched {
   label: string;
+  /** Whether it was waiting when the start command returned. */
+  waiting: boolean;
   stage: number;
   /** False once the vault was switched or reopened. */
   current(): boolean;
@@ -71,6 +73,8 @@ function check() {
     if (!run) continue;
     const stage = stageOf(run);
     if (stage <= entry.stage) continue;
+    // Every run is recorded as queued before it starts: this record is older than the command's answer.
+    if (stage === STAGE.waiting && !entry.waiting) continue;
     // A run that ends lets the next one start at once: leave its result up until it closes.
     const next = entry.stage === STAGE.waiting && stage === STAGE.running;
     if (next && outcome && useUi.getState().message === outcome) continue;
@@ -83,8 +87,11 @@ function check() {
   }
 }
 
-/** Shows messages about run `id`, started on the item called `label`, until it ends or the vault changes. */
-export function watchRunOn(id: number, label: string): void {
+/**
+ * Shows messages about run `id`, started on the item called `label`, until it ends or the vault changes.
+ * `waiting` is what the start command answered: false means the run has left the queue, not that it runs.
+ */
+export function watchRunOn(id: number, label: string, waiting: boolean): void {
   if (!listening) {
     listening = true;
     useAttention.subscribe(check);
@@ -92,7 +99,7 @@ export function watchRunOn(id: number, label: string): void {
       if (previous.message && !state.message) check();
     });
   }
-  const entry: Watched = { label, stage: STAGE.unknown, current: vaultOperation() };
+  const entry: Watched = { label, waiting, stage: STAGE.unknown, current: vaultOperation() };
   watched.set(id, entry);
   check();
   void useAttention

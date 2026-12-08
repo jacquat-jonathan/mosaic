@@ -160,6 +160,7 @@ export const commands = {
 	htmlPreviewDocument: (html: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, generation }),
 	search: (query: string, limit: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit }),
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
+	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),
 	tags: () => __TAURI_INVOKE<TagCount[]>("tags"),
 	aliases: () => __TAURI_INVOKE<([string, string])[]>("aliases"),
 	outline: (path: string) => __TAURI_INVOKE<Outline>("outline", { path }),
@@ -588,6 +589,24 @@ export type FileKind = "markdown" | "canvas" | "excalidraw" | "html" | "image" |
 
 export type FutureSessionPolicy = "cancel" | "keep";
 
+/**  A link from one note to another (one edge however many times it links). */
+export type GraphEdge = {
+	source: string,
+	target: string,
+};
+
+export type GraphNode = {
+	/**
+	 *  The note's vault path, or `missing:<target>` for a link to a note that doesn't exist yet
+	 *  (check `missing`, not the prefix: a file may be named like that).
+	 */
+	id: string,
+	/**  Vault path of the note; `None` when it is missing. */
+	path: string | null,
+	title: string,
+	missing: boolean,
+};
+
 export type Heading = {
 	level: number,
 	text: string,
@@ -643,6 +662,12 @@ export type IndexHealth = {
 export type IndexProblem = "watcher_start" | "watcher_event" | "refresh" | "scan" | "freshness";
 
 export type IndexStatus = "healthy" | "rebuilding" | "degraded";
+
+/**  Every note and the links between them, for the graph view. */
+export type LinkGraph = {
+	nodes: GraphNode[],
+	edges: GraphEdge[],
+};
 
 export type LinkStyle = "wiki" | "markdown";
 

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Graph view:** see how your notes link together. Open it from the command palette (Open graph view) for the whole vault, or with Open local graph in a note's details for the notes a few links around it. Click a note to open it, drag to pan, scroll to zoom, hover to highlight a note's links, and choose whether to show notes without links and links to notes that don't exist yet.
 - **Quick capture:** press ⇧⌘Space from any app to jot a thought into today’s daily note or your `Inbox.md` note, or to add a task to the Board, without leaving what you’re doing. ↵ saves, ⌘1–3 picks where it goes, esc closes. It’s also in File › Quick Capture…, and Settings › Shortcuts can change the keys.
 - **Mac notifications:** while Mosaic is in the background, finished or failed workflows, notes waiting for review, tasks due soon and downloaded updates appear in Notification Center. Events and work sessions starting in the next 10 minutes get a reminder even while you're using Mosaic, and show in the in-app notifications too. Several at once become one summary. macOS asks for permission the first time; turn them off in Settings › Workspace.
 - **A tour for new installs:** the first time Mosaic opens, a short tour shows what it can do: writing and linking, search, canvases, planning and AI. Replay it any time from Settings › About & updates or the command palette (“Show feature tour”).

@@ -199,6 +199,8 @@ export const api = {
   acceptProposal: (id: number, force = false, content: string | null = null) => cmd.acceptProposal(id, force, content),
   rejectProposal: (id: number, reason: string | null) => cmd.rejectProposal(id, reason),
   backlinks: (path: string) => cmd.backlinks(path),
+  /** Every note and the links between notes, for the graph view. */
+  linkGraph: () => cmd.linkGraph(),
   tags: () => cmd.tags(),
   aliases: () => cmd.aliases(),
   cliInfo: () => cmd.cliInfo(),

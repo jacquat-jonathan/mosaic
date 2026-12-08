@@ -1,0 +1,325 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Maximize, Minus, Plus } from "lucide-react";
+import { api } from "../ipc/api";
+import { errorMessage, type LinkGraph } from "../ipc/types";
+import { useVault } from "../state/vault";
+import { useWorkspace } from "../state/workspace";
+import { adjacency, filterGraph, layout, localGraph, type Point } from "../graph/graph";
+import { Badge, Button, IconButton, Notice, SegmentedControl, Switch } from "../design-system/components";
+import { DesignSystemScope } from "./DesignSystemScope";
+import "./graphView.css";
+
+type Scope = "local" | "vault";
+interface View {
+  x: number;
+  y: number;
+  k: number;
+}
+
+const DEPTHS = [
+  { value: "1", label: "1" },
+  { value: "2", label: "2" },
+  { value: "3", label: "3" },
+] as const;
+
+const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+/** Labels appear for every note once zoomed in this far; before that only for highlighted notes. */
+const LABEL_ZOOM = 0.9;
+
+/**
+ * The link graph: every note as a dot and every link as a line, for the whole vault or for the notes
+ * within a few links of `note`. Click a note to open it (⌘-click: in a new tab).
+ */
+export function GraphView({ note }: { note: string | null }) {
+  const root = useVault((s) => s.vault?.root),
+    revision = useVault((s) => s.revision);
+  const [graph, setGraph] = useState<LinkGraph | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const [scope, setScope] = useState<Scope>(note ? "local" : "vault");
+  const [depth, setDepth] = useState<"1" | "2" | "3">("1");
+  const [orphans, setOrphans] = useState(true);
+  const [missing, setMissing] = useState(false);
+  const [query, setQuery] = useState("");
+  const [hover, setHover] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setProblem(null);
+    api.linkGraph().then(
+      (value) => live && setGraph(value),
+      (cause) => live && setProblem(errorMessage(cause)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [root, revision, tick]);
+
+  const local = scope === "local" && !!note;
+  const centerKnown = !!note && !!graph?.nodes.some((n) => n.id === note);
+  const shown = useMemo(() => {
+    if (!graph) return null;
+    if (local) {
+      if (!centerKnown) return { nodes: [], edges: [] };
+      return localGraph(filterGraph(graph, { orphans: true, missing }, note), note, Number(depth));
+    }
+    return filterGraph(graph, { orphans, missing }, note ?? undefined);
+  }, [graph, local, centerKnown, note, depth, orphans, missing]);
+  const positions = useMemo(() => (shown ? layout(shown) : new Map<string, Point>()), [shown]);
+  const neighbours = useMemo(() => (shown ? adjacency(shown) : new Map<string, Set<string>>()), [shown]);
+
+  const svg = useRef<SVGSVGElement>(null);
+  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
+  const fit = useCallback(() => {
+    const box = svg.current?.getBoundingClientRect();
+    const width = box?.width || 800,
+      height = box?.height || 600;
+    if (!positions.size) return setView({ x: width / 2, y: height / 2, k: 1 });
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of positions.values()) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+    const pad = 60;
+    const k = Math.min(2, Math.max(0.05, Math.min(width / (maxX - minX + pad * 2), height / (maxY - minY + pad * 2))));
+    setView({ x: width / 2 - ((minX + maxX) / 2) * k, y: height / 2 - ((minY + maxY) / 2) * k, k });
+  }, [positions]);
+  useEffect(fit, [fit]);
+
+  const zoomBy = useCallback(
+    (factor: number, cx?: number, cy?: number) =>
+      setView((v) => {
+        const box = svg.current?.getBoundingClientRect();
+        const px = cx ?? (box?.width ?? 0) / 2,
+          py = cy ?? (box?.height ?? 0) / 2;
+        const k = Math.min(4, Math.max(0.05, v.k * factor));
+        return { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k };
+      }),
+    [],
+  );
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    // A non-passive listener, so the wheel zooms the graph instead of scrolling the pane.
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const box = el.getBoundingClientRect();
+      zoomBy(Math.exp(-event.deltaY * 0.002), event.clientX - box.left, event.clientY - box.top);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomBy]);
+
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const onPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0) return;
+    // No pointer capture: it would retarget the click that opens a note to the canvas.
+    drag.current = { x: event.clientX, y: event.clientY, moved: false };
+  };
+  const onPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = event.clientX - d.x,
+      dy = event.clientY - d.y;
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+    d.moved = true;
+    d.x = event.clientX;
+    d.y = event.clientY;
+    setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+  };
+  const onPointerUp = () => {
+    // Keep `moved` until the click that ends a drag has been ignored.
+    setTimeout(() => (drag.current = null), 0);
+  };
+
+  const open = (path: string, newTab: boolean) => {
+    if (drag.current?.moved) return;
+    useWorkspace
+      .getState()
+      .open(path, { newTab })
+      .catch((cause) => setProblem(errorMessage(cause)));
+  };
+
+  const needle = query.trim().toLowerCase();
+  const matches = (title: string, id: string) =>
+    !needle || title.toLowerCase().includes(needle) || id.toLowerCase().includes(needle);
+  const focus = hover ?? (local ? note : null);
+  const lit = (id: string) => !focus || id === focus || !!neighbours.get(focus)?.has(id);
+  const degree = (id: string) => neighbours.get(id)?.size ?? 0;
+  const noteName = note?.split("/").pop()?.replace(/\.md$/, "");
+
+  return (
+    <DesignSystemScope className="graph-view">
+      <div className="graph-toolbar">
+        <div className="graph-options" role="group" aria-label="Graph options">
+          {note && (
+            <SegmentedControl<Scope>
+              label="Graph scope"
+              value={scope}
+              options={[
+                { value: "local", label: `Around ${noteName}` },
+                { value: "vault", label: "Whole vault" },
+              ]}
+              onChange={setScope}
+            />
+          )}
+          {local && (
+            <span className="graph-option">
+              Depth
+              <SegmentedControl<"1" | "2" | "3">
+                label="Links away from the note"
+                value={depth}
+                options={DEPTHS}
+                onChange={setDepth}
+              />
+            </span>
+          )}
+          {!local && (
+            <span className="graph-option">
+              <Switch label="Show notes without links" checked={orphans} onCheckedChange={setOrphans} />
+              Unlinked notes
+            </span>
+          )}
+          <span className="graph-option">
+            <Switch label="Show notes that don't exist yet" checked={missing} onCheckedChange={setMissing} />
+            Missing notes
+          </span>
+          <input
+            className="mds-input graph-filter"
+            type="search"
+            placeholder="Highlight notes…"
+            aria-label="Highlight notes by name"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {shown && (
+            <Badge title="Notes and links shown">
+              {plural(shown.nodes.length, "note")} · {plural(shown.edges.length, "link")}
+            </Badge>
+          )}
+        </div>
+        <div className="graph-zoom">
+          <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
+            <Plus size={14} />
+          </IconButton>
+          <IconButton label="Zoom out" onClick={() => zoomBy(0.8)}>
+            <Minus size={14} />
+          </IconButton>
+          <IconButton label="Fit graph" onClick={fit}>
+            <Maximize size={14} />
+          </IconButton>
+        </div>
+      </div>
+      {problem && (
+        <Notice tone="error">
+          {problem}
+          <Button variant="secondary" onClick={() => setTick((t) => t + 1)}>
+            Retry
+          </Button>
+        </Notice>
+      )}
+      {!graph && !problem && (
+        <p className="mds-hint graph-status" role="status">
+          Loading graph…
+        </p>
+      )}
+      {graph && local && !centerKnown && (
+        <Notice>
+          {note} is no longer in the vault.
+          <Button variant="secondary" onClick={() => setScope("vault")}>
+            Show whole vault
+          </Button>
+        </Notice>
+      )}
+      {shown && !shown.nodes.length && !(local && !centerKnown) && (
+        <p className="mds-hint graph-status">No notes to show. Link notes with [[double brackets]] to see them here.</p>
+      )}
+      <svg
+        ref={svg}
+        className="graph-canvas"
+        role="group"
+        aria-label={local ? `Notes linked to ${noteName}` : "Link graph of the vault"}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerLeave={onPointerUp}
+      >
+        <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+          {shown?.edges.map((e) => {
+            const a = positions.get(e.source),
+              b = positions.get(e.target);
+            if (!a || !b) return null;
+            const on = !!focus && (e.source === focus || e.target === focus);
+            return (
+              <line
+                key={`${e.source}\n${e.target}`}
+                className={`graph-edge${on ? " lit" : ""}${focus && !on ? " dim" : ""}`}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                strokeWidth={1 / Math.sqrt(view.k)}
+              />
+            );
+          })}
+          {shown?.nodes.map((n) => {
+            const p = positions.get(n.id);
+            if (!p) return null;
+            const r = 4 + Math.min(10, Math.sqrt(degree(n.id)) * 1.6);
+            const hit = matches(n.title, n.id);
+            const highlighted = lit(n.id) && hit;
+            const showLabel = view.k >= LABEL_ZOOM || (!!focus && lit(n.id)) || (!!needle && hit);
+            const classes = [
+              "graph-node",
+              n.missing && "missing",
+              n.id === note && "current",
+              n.id === hover && "hover",
+              !highlighted && "dim",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const label = n.missing ? `${n.title} (not created yet)` : n.title;
+            return (
+              <g
+                key={n.id}
+                className={classes}
+                transform={`translate(${p.x} ${p.y})`}
+                role={n.path ? "button" : "img"}
+                tabIndex={n.path ? 0 : -1}
+                aria-label={`${label}, ${degree(n.id)} linked notes`}
+                onPointerEnter={() => setHover(n.id)}
+                onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
+                onFocus={() => setHover(n.id)}
+                onBlur={() => setHover((h) => (h === n.id ? null : h))}
+                onClick={(event) => n.path && open(n.path, event.metaKey)}
+                onKeyDown={(event) => {
+                  if (n.path && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    open(n.path, event.metaKey);
+                  }
+                }}
+              >
+                <title>{n.path ?? label}</title>
+                {/* A larger invisible target that also reaches the label, so small dots are easy to hit. */}
+                <circle className="graph-hit" r={r + 8} />
+                <circle r={r} />
+                {showLabel && (
+                  <text y={r + 13} fontSize={12 / Math.max(view.k, 0.6)}>
+                    {n.title}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+    </DesignSystemScope>
+  );
+}

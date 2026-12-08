@@ -15,6 +15,7 @@ import { SearchPanel } from "./SearchPanel";
 import { TaskBoard } from "./TaskBoard";
 import { TaskQueryView } from "./TaskQueryView";
 import { NotificationsView } from "./NotificationsView";
+import { GraphView } from "./GraphView";
 
 export function SpecialView({ path }: { path: string }) {
   const { kind, id } = parseView(path);
@@ -52,6 +53,8 @@ export function SpecialView({ path }: { path: string }) {
       return <Settings />;
     case "search":
       return <SearchPanel />;
+    case "graph":
+      return <GraphView key={`${root}/${id}`} note={id || null} />;
     case "board":
       return <TaskBoard key={root} />;
     case "tasks":

@@ -20,7 +20,7 @@ mod window_state;
 
 use mosaic_core::api::{Mention, Outline, Renamed};
 use mosaic_core::history::{UnfinishedRename, Version};
-use mosaic_core::index::{Backlink, SearchHit, TagCount};
+use mosaic_core::index::{Backlink, LinkGraph, SearchHit, TagCount};
 use mosaic_core::settings::{AgentRule, Settings};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Entry, Error, FileContent, Workspace, Written};
@@ -816,6 +816,12 @@ fn backlinks(state: State<AppState>, path: String) -> CmdResult<Vec<Backlink>> {
 
 #[tauri::command(async)]
 #[specta::specta]
+fn link_graph(state: State<AppState>) -> CmdResult<LinkGraph> {
+    state.get()?.links.graph()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 fn tags(state: State<AppState>) -> CmdResult<Vec<TagCount>> {
     state.get()?.tags()
 }
@@ -1083,6 +1089,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             html_preview::html_preview_document,
             search,
             backlinks,
+            link_graph,
             tags,
             aliases,
             outline,

@@ -18,7 +18,7 @@ import {
   openVaultFolder,
   revealInTree,
 } from "./actions";
-import { isSpecialTab } from "./views/specialTabs";
+import { graphTab, isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
 import { vaultPrefs } from "./state/vaultPreferences";
@@ -134,6 +134,17 @@ const buildCommands = (): Command[] => [
     run: () => void useVault.getState().newFolder(activeDir()),
   },
   { id: "calendar", label: "Open calendar", run: () => openCalendar() },
+  {
+    id: "graph",
+    label: "Open graph view",
+    run: () => void useWorkspace.getState().open(graphTab(), { newTab: true }),
+  },
+  {
+    id: "local-graph",
+    label: "Open local graph of this note",
+    when: hasActive,
+    run: () => void useWorkspace.getState().open(graphTab(active()!), { newTab: true }),
+  },
   {
     id: "chat",
     label: "Chat with Claude",

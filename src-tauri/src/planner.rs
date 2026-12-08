@@ -2,10 +2,10 @@ use crate::{AppState, CmdResult};
 use mosaic_core::Error;
 use mosaic_core::Workspace;
 use mosaic_core::planner::{
-    ActivityEntry, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateWorkSession, Epic,
-    FutureSessionPolicy, IcalImportPreview, IcalImportResult, MoveTask, PlannerEvent, PlannerStore,
-    PlannerSummary, PlannerTask, UpdateEpic, UpdateEvent, UpdateTask, UpdateWorkSession,
-    WorkSession,
+    ActivityEntry, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateTodo,
+    CreateWorkSession, Epic, FutureSessionPolicy, IcalImportPreview, IcalImportResult, MoveTask,
+    PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, Todo, UpdateEpic, UpdateEvent,
+    UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -215,6 +215,83 @@ task_lifecycle!(planner_reopen_task, reopen_task);
 task_lifecycle!(planner_archive_task, archive_task);
 task_lifecycle!(planner_restore_task, restore_task);
 task_lifecycle!(planner_trash_task, trash_task);
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_todos(state: State<AppState>) -> CmdResult<Vec<Todo>> {
+    state.get()?.planner.todos()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_create_todo(
+    app: AppHandle,
+    state: State<AppState>,
+    input: CreateTodo,
+) -> CmdResult<Todo> {
+    let workspace = state.get()?;
+    let todo = workspace.planner.create_todo(input)?;
+    changed(&app, &workspace, vec![todo.id.clone()])?;
+    Ok(todo)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_update_todo(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    input: UpdateTodo,
+) -> CmdResult<Todo> {
+    let workspace = state.get()?;
+    let todo = workspace.planner.update_todo(&id, input)?;
+    changed(&app, &workspace, vec![todo.id.clone()])?;
+    Ok(todo)
+}
+
+/// Moves a to-do before `before_id`, or to the end of the list when it's null.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_move_todo(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    before_id: Option<String>,
+) -> CmdResult<Vec<Todo>> {
+    let workspace = state.get()?;
+    let todos = workspace
+        .planner
+        .move_todo(&id, expected_revision, before_id.as_deref())?;
+    changed(&app, &workspace, vec![id])?;
+    Ok(todos)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_delete_todo(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+) -> CmdResult<()> {
+    let workspace = state.get()?;
+    workspace.planner.delete_todo(&id, expected_revision)?;
+    changed(&app, &workspace, vec![id])?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_clear_completed_todos(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CmdResult<u32> {
+    let workspace = state.get()?;
+    let removed = workspace.planner.clear_completed_todos()?;
+    changed(&app, &workspace, vec![])?;
+    Ok(removed as u32)
+}
 
 #[tauri::command(async)]
 #[specta::specta]

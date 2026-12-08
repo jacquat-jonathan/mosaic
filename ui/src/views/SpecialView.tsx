@@ -13,6 +13,7 @@ import { useWorkspace } from "../state/workspace";
 import { Settings } from "./Settings";
 import { SearchPanel } from "./SearchPanel";
 import { TaskBoard } from "./TaskBoard";
+import { TodoView } from "./planner/TodoView";
 import { TaskQueryView } from "./TaskQueryView";
 import { NotificationsView } from "./NotificationsView";
 import { GraphView } from "./GraphView";
@@ -55,6 +56,8 @@ export function SpecialView({ path }: { path: string }) {
       return <SearchPanel />;
     case "graph":
       return <GraphView key={`${root}/${id}`} note={id || null} />;
+    case "todo":
+      return <TodoView key={root} />;
     case "board":
       return <TaskBoard key={root} />;
     case "tasks":

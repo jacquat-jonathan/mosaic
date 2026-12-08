@@ -104,6 +104,9 @@ fn migrate(conn: &mut Connection, existed: bool, backup_path: &Path) -> Result<(
     if version < 3 {
         migrate_v3(conn)?;
     }
+    if version < 4 {
+        migrate_v4(conn)?;
+    }
     Ok(())
 }
 
@@ -281,6 +284,36 @@ fn migrate_v3(conn: &mut Connection) -> Result<()> {
     )
     .map_err(sql_error)?;
     tx.pragma_update(None, "user_version", 3)
+        .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)
+}
+
+/// The to-do list: free to-dos and Board tasks, in the user's order. A task appears at most once,
+/// and its to-do goes with it if the task row is ever removed.
+fn migrate_v4(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction().map_err(sql_error)?;
+    tx.execute_batch(
+        "CREATE TABLE todos (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            revision INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT,
+            CHECK((task_id IS NULL) != (title = ''))
+         );
+         CREATE UNIQUE INDEX todos_task ON todos(task_id) WHERE task_id IS NOT NULL;
+         CREATE INDEX todos_order ON todos(position, created_at, id);",
+    )
+    .map_err(sql_error)?;
+    tx.execute(
+        "UPDATE planner_meta SET schema_version = 4, updated_at = ?1 WHERE id = 1",
+        [now()],
+    )
+    .map_err(sql_error)?;
+    tx.pragma_update(None, "user_version", 4)
         .map_err(sql_error)?;
     tx.commit().map_err(sql_error)
 }

@@ -66,6 +66,13 @@ export function AreaSidebar({ destination }: { destination: Destination }) {
         </Button>
         <Button
           className="area-link"
+          aria-current={active === viewPath("todo") ? "page" : undefined}
+          onClick={() => open("todo")}
+        >
+          To-do list
+        </Button>
+        <Button
+          className="area-link"
           aria-current={active && ["calendar", "week", "today"].includes(parseView(active).kind) ? "page" : undefined}
           onClick={() => open("calendar")}
         >

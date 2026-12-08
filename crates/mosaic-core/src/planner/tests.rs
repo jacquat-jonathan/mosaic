@@ -1941,6 +1941,7 @@ fn every_planner_write_goes_through_write_store() {
         "unavailable",
         "tasks",
         "epics",
+        "todos",
         "work_sessions",
         "events",
         "calendar_range",
@@ -2376,4 +2377,180 @@ fn planner_writes_take_the_write_lock_when_they_begin() {
             "{file} opens a deferred transaction"
         );
     }
+}
+
+fn free_todo(store: &mut PlannerStore, title: &str) -> Todo {
+    store
+        .create_todo(CreateTodo {
+            title: title.into(),
+            task_id: None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn todos_hold_free_text_and_board_tasks_in_order() {
+    let mut store = in_memory();
+    let board_task = task(&mut store, None, None, "Board task");
+    let first = free_todo(&mut store, "  Call the bank ");
+    assert_eq!(first.title, "Call the bank");
+    let linked = store
+        .create_todo(CreateTodo {
+            title: String::new(),
+            task_id: Some(board_task.id.clone()),
+        })
+        .unwrap();
+    assert_eq!(linked.title, "");
+    assert!(linked.position > first.position);
+    let duplicate = store.create_todo(CreateTodo {
+        title: String::new(),
+        task_id: Some(board_task.id.clone()),
+    });
+    assert!(duplicate.unwrap_err().to_string().contains("already"));
+    assert!(
+        store
+            .create_todo(CreateTodo {
+                title: "  ".into(),
+                task_id: None
+            })
+            .is_err()
+    );
+    assert!(
+        store
+            .create_todo(CreateTodo {
+                title: "Both".into(),
+                task_id: Some(board_task.id.clone())
+            })
+            .is_err()
+    );
+    assert!(
+        store
+            .create_todo(CreateTodo {
+                title: String::new(),
+                task_id: Some("missing".into())
+            })
+            .is_err()
+    );
+
+    let done = store
+        .update_todo(
+            &first.id,
+            UpdateTodo {
+                expected_revision: first.revision,
+                title: Some("Call the bank today".into()),
+                done: Some(true),
+            },
+        )
+        .unwrap();
+    assert_eq!(done.title, "Call the bank today");
+    assert!(done.completed_at.is_some());
+    assert_eq!(done.revision, first.revision + 1);
+    // Stale revisions and renaming a task's to-do are refused.
+    assert!(
+        store
+            .update_todo(
+                &first.id,
+                UpdateTodo {
+                    expected_revision: first.revision,
+                    title: None,
+                    done: Some(false),
+                },
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .update_todo(
+                &linked.id,
+                UpdateTodo {
+                    expected_revision: linked.revision,
+                    title: Some("Renamed".into()),
+                    done: None,
+                },
+            )
+            .is_err()
+    );
+    // Ticking a task's to-do leaves the task as it was.
+    store
+        .update_todo(
+            &linked.id,
+            UpdateTodo {
+                expected_revision: linked.revision,
+                title: None,
+                done: Some(true),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.list_tasks(false, false).unwrap()[0].status,
+        TaskStatus::New
+    );
+
+    let third = free_todo(&mut store, "Third");
+    let reordered = store
+        .move_todo(&third.id, third.revision, Some(&first.id))
+        .unwrap();
+    let ids: Vec<_> = reordered.iter().map(|todo| todo.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [third.id.as_str(), first.id.as_str(), linked.id.as_str()]
+    );
+    let positions: Vec<_> = reordered.iter().map(|todo| todo.position).collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    let moved = reordered[0].clone();
+    let to_end = store.move_todo(&moved.id, moved.revision, None).unwrap();
+    assert_eq!(to_end.last().unwrap().id, third.id);
+
+    assert_eq!(store.clear_completed_todos().unwrap(), 2);
+    let left = store.list_todos().unwrap();
+    assert_eq!(left.len(), 1);
+    store.delete_todo(&left[0].id, left[0].revision).unwrap();
+    assert!(store.list_todos().unwrap().is_empty());
+    assert_eq!(store.list_tasks(false, false).unwrap().len(), 1);
+}
+
+#[test]
+fn hidden_tasks_cannot_be_added_and_removed_tasks_take_their_todo_along() {
+    let mut store = in_memory();
+    let archived = task(&mut store, None, None, "Archived");
+    let archived = store.archive_task(&archived.id, archived.revision).unwrap();
+    let refused = store.create_todo(CreateTodo {
+        title: String::new(),
+        task_id: Some(archived.id.clone()),
+    });
+    assert!(refused.unwrap_err().to_string().contains("restore"));
+
+    let kept = task(&mut store, None, None, "Kept");
+    store
+        .create_todo(CreateTodo {
+            title: String::new(),
+            task_id: Some(kept.id.clone()),
+        })
+        .unwrap();
+    // Foreign keys are on, so a task row that is removed (as the v2 migration does) takes its
+    // to-do with it instead of leaving it pointing nowhere.
+    store
+        .conn
+        .execute("DELETE FROM tasks WHERE id = ?1", [&kept.id])
+        .unwrap();
+    assert!(store.list_todos().unwrap().is_empty());
+}
+
+#[test]
+fn a_version_3_planner_gains_an_empty_todo_list() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(PlannerStore::open(dir.path()).unwrap());
+    let database = dir.path().join(".mosaic/planner.sqlite3");
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    conn.execute_batch(
+        "DROP TABLE todos; PRAGMA user_version = 3;
+         UPDATE planner_meta SET schema_version = 3;",
+    )
+    .unwrap();
+    drop(conn);
+    let mut store = PlannerStore::open(dir.path()).unwrap();
+    assert_eq!(store.summary().unwrap().schema_version, SCHEMA_VERSION);
+    assert!(store.list_todos().unwrap().is_empty());
+    free_todo(&mut store, "Works after migration");
+    assert!(dir.path().join(".mosaic/planner-backup.sqlite3").exists());
 }

@@ -32,6 +32,13 @@ export const commands = {
 	plannerArchiveTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision }),
 	plannerRestoreTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision }),
 	plannerTrashTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision }),
+	plannerTodos: () => __TAURI_INVOKE<Todo[]>("planner_todos"),
+	plannerCreateTodo: (input: CreateTodo) => __TAURI_INVOKE<Todo>("planner_create_todo", { input }),
+	plannerUpdateTodo: (id: string, input: UpdateTodo) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input }),
+	/**  Moves a to-do before `before_id`, or to the end of the list when it's null. */
+	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId }),
+	plannerDeleteTodo: (id: string, expectedRevision: number) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision }),
+	plannerClearCompletedTodos: () => __TAURI_INVOKE<number>("planner_clear_completed_todos"),
 	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled }),
 	plannerCreateWorkSession: (input: CreateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input }),
 	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input }),
@@ -416,6 +423,12 @@ export type CreateTask = {
 	status: TaskStatus,
 	due_date?: string | null,
 	estimate_minutes?: number | null,
+};
+
+/**  Exactly one of a non-empty `title` (a free to-do) or a `task_id` (a Board task). */
+export type CreateTodo = {
+	title?: string,
+	task_id?: string | null,
 };
 
 export type CreateWorkSession = {
@@ -1113,6 +1126,19 @@ export type TesseraStatus = {
 	runs: AgentRun[],
 };
 
+/**  One line of the to-do list: free text, or a Board task shown with its live title and status. */
+export type Todo = {
+	id: string,
+	/**  The text of a free to-do; empty for one that points at a task. */
+	title: string,
+	task_id: string | null,
+	position: number,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+	completed_at: string | null,
+};
+
 /**
  *  A move whose link rewrites didn't all finish (some failed, or Mosaic stopped half-way). Its
  *  links can be fixed later by running the rewrite again (`crate::api::FileService::fix_links`).
@@ -1176,6 +1202,13 @@ export type UpdateTask = {
 	clear_due_date: boolean,
 	estimate_minutes?: number | null,
 	clear_estimate: boolean,
+};
+
+export type UpdateTodo = {
+	expected_revision: number,
+	/**  New text; only for a free to-do. */
+	title?: string | null,
+	done?: boolean | null,
 };
 
 export type UpdateWorkSession = {

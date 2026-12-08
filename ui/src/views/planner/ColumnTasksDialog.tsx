@@ -14,6 +14,13 @@ export type ColumnTaskAction = {
 
 const plural = (count: number) => `${count} task${count === 1 ? "" : "s"}`;
 
+/** Put the picked tasks in the to-do list; tasks already there are skipped. */
+export const addToTodoAction = (run: ColumnTaskAction["run"]): ColumnTaskAction => ({
+  id: "todo",
+  label: (count) => `Add ${plural(count)} to to-do list`,
+  run,
+});
+
 /** The default bulk action: archive the picked tasks and leave their epic as it is. */
 export const archiveAction = (run: ColumnTaskAction["run"]): ColumnTaskAction => ({
   id: "archive",
@@ -65,7 +72,7 @@ export function ColumnTasksDialog({
       <Dialog
         open
         title={title}
-        description="Pick the tasks to act on. Subtasks go with their task; the epic itself is not changed."
+        description="Pick the tasks to act on. Archiving takes subtasks along and leaves the epic as it is."
         onClose={onClose}
         dismissible={!busy}
         returnFocusRef={returnFocusRef}

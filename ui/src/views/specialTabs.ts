@@ -17,6 +17,7 @@ const names: Record<string, string> = {
   today: "Today",
   tasks: "Tasks",
   board: "Task board",
+  todo: "To-do list",
   week: "My week",
   overdue: "Overdue",
   projects: "Project tasks",

@@ -305,6 +305,12 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_archive_task` | `archive_planner_task` | |
 | `planner_restore_task` | `restore_planner_task` | |
 | `planner_trash_task` | `trash_planner_task` | |
+| `planner_todos` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_create_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_update_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_move_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_delete_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_clear_completed_todos` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
 | `planner_work_sessions` | `list_planner_work_sessions` |  |
 | `planner_create_work_session` | `create_planner_work_session` |  |
 | `planner_update_work_session` | `update_planner_work_session` |  |

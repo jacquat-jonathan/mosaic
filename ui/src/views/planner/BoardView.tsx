@@ -25,7 +25,7 @@ import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TaskEditor } from "./TaskEditor";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
-import { archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
+import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
 import { treeAutoScrollStep } from "../treeAutoScroll";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
 import { isoDay } from "./calendarModel";
@@ -68,6 +68,7 @@ function AvailableBoardView() {
     [lifecycle, setLifecycle] = useState<"active" | "archived" | "trash">("active");
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [historyEpic, setHistoryEpic] = useState<PlannerEpic | null>(null),
+    [todoNotice, setTodoNotice] = useState<string | null>(null),
     [columnPick, setColumnPick] = useState<{ title: string; tasks: PlannerTask[] } | null>(null),
     [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null),
     [draggedId, setDraggedId] = useState<string | null>(null),
@@ -448,6 +449,29 @@ function AvailableBoardView() {
         `${failures.length} of ${picked.length} task${picked.length === 1 ? "" : "s"} could not be archived. ${failures.join("; ")}`,
       );
   };
+  /** Adds the picked tasks that aren't in the to-do list yet, in board order. */
+  const addTasksToTodo = async (picked: PlannerTask[]) => {
+    setTodoNotice(null);
+    try {
+      const listed = new Set((await api.plannerTodos()).map((todo) => todo.task_id));
+      let added = 0;
+      for (const task of picked) {
+        if (!isCurrent()) return;
+        if (listed.has(task.id)) continue;
+        await api.createPlannerTodo({ title: "", task_id: task.id });
+        added++;
+      }
+      if (!isCurrent()) return;
+      const skipped = picked.length - added;
+      setTodoNotice(
+        `Added ${added} task${added === 1 ? "" : "s"} to your to-do list.${
+          skipped ? ` ${skipped} ${skipped === 1 ? "was" : "were"} already there.` : ""
+        }`,
+      );
+    } catch (reason) {
+      if (isCurrent()) setError(errorMessage(reason));
+    }
+  };
   const trashEpic = async (epic: PlannerEpic) => {
     if (
       !(await useUi.getState().ask({
@@ -576,6 +600,17 @@ function AvailableBoardView() {
               }}
             >
               Retry
+            </Button>
+          </Notice>
+        )}
+        {todoNotice && (
+          <Notice>
+            {todoNotice}
+            <Button variant="secondary" onClick={() => useUi.getState().openView("todo")}>
+              Open to-do list
+            </Button>
+            <Button aria-label="Dismiss" onClick={() => setTodoNotice(null)}>
+              Dismiss
             </Button>
           </Notice>
         )}
@@ -754,7 +789,7 @@ function AvailableBoardView() {
                                 <Button
                                   className="board-column-select"
                                   aria-label={`Select tasks in ${lane.title}: ${status.title}`}
-                                  title="Select tasks to archive"
+                                  title="Select tasks to archive or add to your to-do list"
                                   onClick={(event) => {
                                     columnReturn.current = event.currentTarget;
                                     setColumnPick({ title: `${lane.title}: ${status.title}`, tasks: columnTasks });
@@ -870,7 +905,7 @@ function AvailableBoardView() {
         <ColumnTasksDialog
           title={`Select tasks · ${columnPick.title}`}
           tasks={columnPick.tasks}
-          actions={[archiveAction(archiveTasks)]}
+          actions={[addToTodoAction(addTasksToTodo), archiveAction(archiveTasks)]}
           onClose={() => setColumnPick(null)}
           returnFocusRef={columnReturn}
         />

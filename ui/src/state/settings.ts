@@ -2,7 +2,14 @@
 // immediately.
 
 import { create } from "zustand";
-import { applyColorTheme, isColorTheme, type ColorTheme, type Accent } from "../colorThemes";
+import {
+  applyColorTheme,
+  isColorTheme,
+  sanitizeCustomThemes,
+  type Accent,
+  type ColorTheme,
+  type CustomTheme,
+} from "../colorThemes";
 import { inTauri } from "../ipc/api";
 
 export type Theme = "system" | "light" | "dark";
@@ -22,6 +29,8 @@ export interface Prefs {
   lineSpacing: number;
   headingScale: number;
   colorTheme: ColorTheme;
+  /** Palettes the user made; `colorTheme` may name one of them. */
+  customThemes: CustomTheme[];
   accent: Accent;
   uiScale: number;
   density: "comfortable" | "compact";
@@ -74,6 +83,7 @@ export const DEFAULT_PREFS: Prefs = {
   lineSpacing: 1.7,
   headingScale: 1,
   colorTheme: "classic",
+  customThemes: [],
   accent: "theme",
   uiScale: 1,
   density: "comfortable",
@@ -113,12 +123,14 @@ export function sanitize(raw: unknown): Prefs {
     typeof r.noteSize === "number"
       ? Math.round(Math.min(NOTE_SIZE_MAX, Math.max(NOTE_SIZE_MIN, r.noteSize)))
       : DEFAULT_PREFS.noteSize;
+  const customThemes = sanitizeCustomThemes(r.customThemes);
   return {
     noteFont: pick("noteFont", (v) => typeof v === "string" && v.length > 0 && v.length <= 100),
     codeFont: pick("codeFont", (v) => typeof v === "string" && v.length > 0 && v.length <= 100),
     lineSpacing: pick("lineSpacing", (v) => typeof v === "number" && v >= 1.3 && v <= 2.2),
     headingScale: pick("headingScale", (v) => typeof v === "number" && v >= 0.85 && v <= 1.3),
-    colorTheme: pick("colorTheme", isColorTheme),
+    colorTheme: pick("colorTheme", (v) => isColorTheme(v, customThemes)),
+    customThemes,
     accent: pick("accent", (v) => ["theme", "blue", "green", "violet", "amber"].includes(String(v))),
     uiScale: pick("uiScale", (v) => typeof v === "number" && v >= 0.85 && v <= 1.3),
     density: pick("density", (v) => v === "comfortable" || v === "compact"),
@@ -203,7 +215,7 @@ export function applyPrefs(p: Prefs) {
   const dark =
     p.theme === "dark" ||
     (p.theme === "system" && (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false));
-  applyColorTheme(root, p.colorTheme, dark, p.accent);
+  applyColorTheme(root, p.colorTheme, dark, p.accent, p.customThemes);
   root.style.setProperty("--note-size", `${p.noteSize}px`);
   root.style.setProperty("--note-width", NOTE_WIDTHS[p.noteWidth]);
   root.style.setProperty(

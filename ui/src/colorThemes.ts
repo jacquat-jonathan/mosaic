@@ -1,4 +1,6 @@
 /** App-owned palettes, with paired schemes so System mode can follow macOS. */
+import { contrast, ensureContrast, hexToHsl, hslToHex, isHexColor } from "./colorMath";
+
 export interface ThemeColors {
   bg: string;
   side: string;
@@ -493,14 +495,128 @@ export const COLOR_THEMES = [
 
 export const HIGH_CONTRAST: ColorTheme = "high-contrast";
 
-export type ColorTheme = (typeof COLOR_THEMES)[number]["id"];
+export type PresetColorTheme = (typeof COLOR_THEMES)[number]["id"];
+/** A palette the user made; its id is stored in settings next to the preset ids. */
+export type CustomThemeId = `custom-${string}`;
+export type ColorTheme = PresetColorTheme | CustomThemeId;
+export const THEME_COLOR_KEYS = ["bg", "side", "text", "muted", "faint", "border", "accent"] as const;
+export const MAX_CUSTOM_THEMES = 50;
+export const CUSTOM_THEME_NAME_MAX = 60;
+
+export interface CustomTheme {
+  id: CustomThemeId;
+  name: string;
+  light: ThemeColors;
+  dark: ThemeColors;
+}
 export type Accent = "theme" | "blue" | "green" | "violet" | "amber";
 export const ACCENT_COLORS = {
   light: { blue: "#2563eb", green: "#15803d", violet: "#7c3aed", amber: "#b45309" },
   dark: { blue: "#8eb3ff", green: "#7fcea4", violet: "#c4acff", amber: "#f5bf72" },
 } as const;
 
-export const isColorTheme = (value: unknown): value is ColorTheme => COLOR_THEMES.some((theme) => theme.id === value);
+export const isPresetColorTheme = (value: unknown): value is PresetColorTheme =>
+  COLOR_THEMES.some((theme) => theme.id === value);
+
+/** A preset id, or the id of one of `customs`. */
+export const isColorTheme = (value: unknown, customs: readonly CustomTheme[] = []): value is ColorTheme =>
+  isPresetColorTheme(value) || customs.some((theme) => theme.id === value);
+
+export const isCustomThemeId = (value: unknown): value is CustomThemeId =>
+  typeof value === "string" && /^custom-[a-z0-9-]{1,64}$/.test(value);
+
+const isThemeColors = (value: unknown): value is ThemeColors =>
+  !!value &&
+  typeof value === "object" &&
+  THEME_COLOR_KEYS.every((key) => isHexColor((value as Record<string, unknown>)[key]));
+
+/** Keeps the well-formed custom themes from stored JSON: unique ids, a name, and every colour in both schemes. */
+export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const themes: CustomTheme[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const { id, name, light, dark } = item as Record<string, unknown>;
+    if (!isCustomThemeId(id) || seen.has(id) || typeof name !== "string") continue;
+    if (!isThemeColors(light) || !isThemeColors(dark)) continue;
+    seen.add(id);
+    const pickColors = (colors: ThemeColors) =>
+      Object.fromEntries(THEME_COLOR_KEYS.map((key) => [key, colors[key]])) as unknown as ThemeColors;
+    themes.push({
+      id,
+      // A name cleared while editing must not lose the theme.
+      name: name.trim().slice(0, CUSTOM_THEME_NAME_MAX) || "My theme",
+      light: pickColors(light),
+      dark: pickColors(dark),
+    });
+    if (themes.length === MAX_CUSTOM_THEMES) break;
+  }
+  return themes;
+}
+
+export function newCustomThemeId(): CustomThemeId {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `custom-${random.toLowerCase()}`;
+}
+
+/** The palette for an id: a preset, one of `customs`, or Classic when neither matches. */
+export function findPalette(name: string, customs: readonly CustomTheme[] = []): PaletteDefinition {
+  const preset: PaletteDefinition | undefined = COLOR_THEMES.find((theme) => theme.id === name);
+  if (preset) return preset;
+  const custom = customs.find((theme) => theme.id === name);
+  return custom ? { ...custom, description: "Custom theme" } : COLOR_THEMES[0];
+}
+
+/** The lightness each colour takes in the opposite scheme; hue and most of the saturation carry over. */
+const COUNTERPART_LIGHTNESS: Record<"light" | "dark", Record<(typeof THEME_COLOR_KEYS)[number], number>> = {
+  dark: { bg: 0.12, side: 0.09, border: 0.24, text: 0.91, muted: 0.72, faint: 0.52, accent: 0.74 },
+  light: { bg: 0.98, side: 0.94, border: 0.86, text: 0.14, muted: 0.4, faint: 0.56, accent: 0.38 },
+};
+
+/**
+ * Suggests the other scheme for a set of colours: a light palette gets a matching dark one and the
+ * reverse. Text, secondary text and the accent are then nudged until they read on both surfaces.
+ */
+export function deriveCounterpart(colors: ThemeColors, target: "light" | "dark"): ThemeColors {
+  const lightness = COUNTERPART_LIGHTNESS[target];
+  const next = {} as ThemeColors;
+  for (const key of THEME_COLOR_KEYS) {
+    const hsl = hexToHsl(colors[key]);
+    const surface = key === "bg" || key === "side" || key === "border";
+    const saturation = surface ? hsl.s * (target === "dark" ? 0.45 : 0.6) : hsl.s * (target === "dark" ? 0.85 : 1);
+    next[key] = hslToHex({ h: hsl.h, s: saturation, l: lightness[key] });
+  }
+  const surfaces = [next.bg, next.side];
+  next.text = ensureContrast(next.text, surfaces, 7);
+  next.muted = ensureContrast(next.muted, surfaces, 4.5);
+  next.accent = ensureContrast(next.accent, surfaces, 4.5);
+  next.faint = ensureContrast(next.faint, surfaces, 2.5);
+  return next;
+}
+
+export interface ContrastIssue {
+  mode: "light" | "dark";
+  color: (typeof THEME_COLOR_KEYS)[number];
+  on: "bg" | "side";
+  ratio: number;
+  minimum: number;
+}
+
+/** Text, secondary text and accent pairs that fall below WCAG AA (4.5:1) on the page or sidebar. */
+export function contrastIssues(theme: Pick<CustomTheme, "light" | "dark">): ContrastIssue[] {
+  const issues: ContrastIssue[] = [];
+  for (const mode of ["light", "dark"] as const)
+    for (const color of ["text", "muted", "accent"] as const)
+      for (const on of ["bg", "side"] as const) {
+        const ratio = contrast(theme[mode][color], theme[mode][on]);
+        if (ratio < 4.5) issues.push({ mode, color, on, ratio, minimum: 4.5 });
+      }
+  return issues;
+}
 
 /** The accent a palette shows for an Accent preference in one scheme. */
 export function accentFor(palette: PaletteDefinition, dark: boolean, accent: Accent): string {
@@ -510,8 +626,13 @@ export function accentFor(palette: PaletteDefinition, dark: boolean, accent: Acc
 }
 
 /** Every CSS variable (without `--`) a palette sets on the root, in one scheme. */
-export function paletteVariables(name: ColorTheme, dark: boolean, accent: Accent): Record<string, string> {
-  const palette: PaletteDefinition = COLOR_THEMES.find((theme) => theme.id === name) ?? COLOR_THEMES[0];
+export function paletteVariables(
+  name: ColorTheme,
+  dark: boolean,
+  accent: Accent,
+  customs: readonly CustomTheme[] = [],
+): Record<string, string> {
+  const palette = findPalette(name, customs);
   const colors = dark ? palette.dark : palette.light;
   const accentColor = accentFor(palette, dark, accent);
   const derived: Record<DerivedColor, string> = {
@@ -544,8 +665,14 @@ export function paletteVariables(name: ColorTheme, dark: boolean, accent: Accent
   };
 }
 
-export function applyColorTheme(root: HTMLElement, name: ColorTheme, dark: boolean, accent: Accent) {
-  root.dataset.colorTheme = isColorTheme(name) ? name : COLOR_THEMES[0].id;
-  for (const [key, value] of Object.entries(paletteVariables(name, dark, accent)))
+export function applyColorTheme(
+  root: HTMLElement,
+  name: ColorTheme,
+  dark: boolean,
+  accent: Accent,
+  customs: readonly CustomTheme[] = [],
+) {
+  root.dataset.colorTheme = isColorTheme(name, customs) ? name : COLOR_THEMES[0].id;
+  for (const [key, value] of Object.entries(paletteVariables(name, dark, accent, customs)))
     root.style.setProperty(`--${key}`, value);
 }

@@ -55,7 +55,7 @@ test("settings chrome follows themes and fits narrow panes at maximum scale", as
   const header = page.locator(".settings-head");
   const appearance = page.getByRole("group", { name: "Appearance preferences", exact: true });
   await expect(navigation).toHaveCSS("font-size", "14px");
-  await expect(header.locator("h2")).toHaveCSS("font-size", "17px");
+  await expect(header.locator("h2")).toHaveCSS("font-size", "20px");
   for (const theme of ["Light", "Dark", "System"] as const) {
     await appearance
       .getByRole("radiogroup", { name: "Theme", exact: true })

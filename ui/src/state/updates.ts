@@ -4,6 +4,7 @@ import { api, onUpdateDone, onUpdateLog } from "../ipc/api";
 import type { UpdateCheck } from "../ipc/types";
 import { errorMessage } from "../ipc/types";
 import { launchPromptsAllowed } from "../launchPrompts";
+import { appInBackground, notifyNative } from "../notifications/native";
 import { leaveAllDrafts } from "./drafts";
 import { useSettings } from "./settings";
 import { useWorkspace } from "./workspace";
@@ -35,15 +36,22 @@ export async function startUpdateListeners(): Promise<() => void> {
       log: state.log.length >= LOG_LIMIT ? [...state.log.slice(-LOG_LIMIT + 1), line] : [...state.log, line],
     })),
   );
-  const offDone = await onUpdateDone((done) =>
+  const offDone = await onUpdateDone((done) => {
     useUpdateFlow.setState(
       done.ok
         ? { phase: "built", error: null }
         : done.cancelled
           ? { phase: "cancelled", error: null }
           : { phase: "failed", error: done.error },
-    ),
-  );
+    );
+    if (done.ok && appInBackground()) {
+      const version = useUpdateFlow.getState().check?.latest_version;
+      void notifyNative(
+        version ? `Mosaic ${version} is ready to install` : "A Mosaic update is ready to install",
+        "Restart Mosaic to switch to the new version.",
+      );
+    }
+  });
   return () => {
     offLog();
     offDone();

@@ -56,6 +56,8 @@ export interface Prefs {
   autoDownloadUpdates: boolean;
   /** A release the person chose to skip: the launch prompt stays quiet for it (newer ones still prompt). */
   skippedUpdateVersion: string;
+  /** Send macOS notifications for workflow results, reviews, due tasks, upcoming events and updates. */
+  nativeNotifications: boolean;
   /** Folder for daily notes (vault-relative, "" = root). */
   dailyFolder: string;
   /** Note copied into each new daily note, with {{date}}, {{title}}, {{weekday}}, {{time}} filled in. */
@@ -104,6 +106,7 @@ export const DEFAULT_PREFS: Prefs = {
   autoCheckUpdates: true,
   autoDownloadUpdates: false,
   skippedUpdateVersion: "",
+  nativeNotifications: true,
   dailyFolder: "Daily",
   dailyTemplate: "",
   chatModel: "",
@@ -156,6 +159,7 @@ export function sanitize(raw: unknown): Prefs {
     confirmTrash: pick("confirmTrash", (v) => typeof v === "boolean"),
     autoCheckUpdates: pick("autoCheckUpdates", (v) => typeof v === "boolean"),
     autoDownloadUpdates: pick("autoDownloadUpdates", (v) => typeof v === "boolean"),
+    nativeNotifications: pick("nativeNotifications", (v) => typeof v === "boolean"),
     skippedUpdateVersion: pick("skippedUpdateVersion", (v) => typeof v === "string" && v.length <= 64),
     dailyFolder: pick("dailyFolder", (v) => typeof v === "string"),
     dailyTemplate: pick("dailyTemplate", (v) => typeof v === "string"),

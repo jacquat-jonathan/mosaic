@@ -23,6 +23,7 @@ import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { api } from "./ipc/api";
+import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
@@ -298,6 +299,7 @@ const buildCommands = (): Command[] => [
   { id: "feature-tour", label: "Show feature tour", run: () => showTour() },
   { id: "feedback", label: "Send feedback…", run: () => useFeedback.getState().show() },
   { id: "check-updates", label: "Check for updates", run: () => useUi.getState().openSettings("about") },
+  { id: "release-notes", label: "Show release notes", run: () => showReleaseHistory() },
   { id: "shortcuts", label: "Show keyboard shortcuts", run: () => useUi.getState().openSettings("shortcuts") },
   { id: "connect-ai", label: "Connect AI (MCP / CLI)", run: () => useUi.getState().openSettings("ai") },
 ];

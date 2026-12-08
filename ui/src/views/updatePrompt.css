@@ -7,8 +7,25 @@
 .mosaic-ds .update-prompt .mds-notice {
   overflow-wrap: anywhere;
 }
+.mosaic-ds .update-prompt-whats-new {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-3);
+  min-width: 0;
+}
+.mosaic-ds .update-prompt-notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mds-space-4);
+  font-weight: var(--mds-weight-strong);
+}
+.mosaic-ds .update-prompt-notes:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
 .mosaic-ds .update-prompt-notes {
-  max-height: min(40vh, 360px);
+  max-height: min(34vh, 300px);
   overflow: auto;
   overflow-wrap: anywhere;
   border: 1px solid var(--mds-border);

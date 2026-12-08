@@ -360,3 +360,24 @@ test("subtask reorder conflicts keep the parent selected and offer reload", asyn
   await user.click(screen.getByRole("button", { name: "Reload" }));
   expect(reload).toHaveBeenCalled();
 });
+
+test("adds an active task to the to-do list once", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "plannerTodos").mockResolvedValue([]);
+  const create = vi.spyOn(api, "createPlannerTodo").mockResolvedValue({
+    id: "todo-1",
+    title: "",
+    task_id: "task-1",
+    position: 1024,
+    revision: 1,
+    created_at: "x",
+    updated_at: "x",
+    completed_at: null,
+  });
+  render(
+    <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add to to-do list" }));
+  expect(create).toHaveBeenCalledWith({ title: "", task_id: "task-1" });
+  expect(await screen.findByRole("button", { name: "In to-do list" })).toHaveProperty("disabled", true);
+});

@@ -290,6 +290,8 @@ fn migrate_v3(conn: &mut Connection) -> Result<()> {
 
 /// The to-do list: free to-dos and Board tasks, in the user's order. A task appears at most once,
 /// and its to-do goes with it if the task row is ever removed.
+/// A later migration that rebuilds `tasks` (create, copy, drop) must turn foreign keys off
+/// first, or the cascade empties every task's to-do.
 fn migrate_v4(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction().map_err(sql_error)?;
     tx.execute_batch(

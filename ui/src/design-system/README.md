@@ -179,9 +179,10 @@ styles are removed after their final consumer migrated. The run-history page own
 
 `views/RunsHistory.tsx` and `views/RunsLedger.tsx` adopt `RunsTable` for All runs and recent
 history. Sorting, workflow filtering, run navigation, review counts, tool warnings, errors, and
-empty/loading/error states remain explicit. All eight status values map to the same text/icon
+empty/loading/error states remain explicit. All nine status values map to the same text/icon
 treatments. The table takes an accessible label and only exposes expansion when an inline
-selection is controlled. A named container query adapts to pane width, with a narrow-window
+selection is controlled. A waiting run's Cancel button is the row's `action`, outside the button
+that opens the run. A named container query adapts to pane width, with a narrow-window
 fallback for older WebKit. Status text stays neutral and notes wrap instead of clipping errors.
 Legacy ledger styles are removed after their final consumer migrated.
 
@@ -305,7 +306,7 @@ are unchanged. The gallery's own annotations also use larger type.
 | Menu and dialog surfaces                                              | `.menu`, `.modal-backdrop`, `.modal`, `--shadow`                                      | `MenuButton`, `Dialog`                                                       |
 | Iconography                                                           | Existing `lucide-react` dependency and 16px interface icons                           | Searchable catalog with exact canonical import names and 16/20/24px previews |
 | Workflow cards                                                        | `views/Workflows.tsx`, `.workflow-card`, `.workflow-grid`                             | `WorkflowCard`, `StatusLabel`                                                |
-| Runs ledger and detail                                                | `views/Workflows.tsx`, `.run-ledger-*`, `.run-*`                                      | `RunsTable`, `RunPanel`, eight explicit status labels                        |
+| Runs ledger and detail                                                | `views/Workflows.tsx`, `.run-ledger-*`, `.run-*`                                      | `RunsTable`, `RunPanel`, nine explicit status labels                         |
 | Completed/review status colors                                        | `.ledger-status.done`, `.ledger-status.review`                                        | Existing light/dark green and amber as `--mds-success`, `--mds-review`       |
 | Chat and tool activity                                                | `views/ChatPanel.tsx`, `views/Transcript.tsx`, `.chat-*`                              | `TranscriptMessage`, `ToolActivity`, `ChatComposer`                          |
 | Activity and review queue                                             | `views/ActivityPanel.tsx`, `.activity-*`                                              | `ChangeRow`, review-first example, undo actions                              |
@@ -389,10 +390,11 @@ All state stays in memory; no workflow runs, model calls, schedules, messages, o
   direct-update folders, and web settings are available under “Workflow settings.” Primary
   actions stay in the card footer. Reset/finish simulation controls sit outside the cards.
   “Finish preview run” advances the sample without starting an agent.
-- **Runs:** eight status specimens, a selectable ledger, run log, expandable tool details,
-  failed/skipped examples, pending-review outcome, and an empty state.
-  Ready uses Lucide `Circle`; Skipped uses `SkipForward`. Both retain a neutral tone while
-  remaining distinguishable by shape, including without color.
+- **Runs:** nine status specimens, a selectable ledger, a waiting run with a Cancel action, run log,
+  expandable tool details, failed/skipped examples, pending-review outcome, and an empty state.
+  Ready uses Lucide `Circle`; Skipped uses `SkipForward`; Cancelled uses `Ban`. All three retain
+  a neutral tone while remaining distinguishable by shape, including without color. `queued` is
+  always shown as “Waiting.”
 - **Chat:** user/assistant messages, tool activity and review indication, attachments, model
   choice, compose/send, working/stop state, and an explicit “Finish preview response” control.
 - **Activity & review:** pending rows first; a wide diff dialog; accept, reject with optional

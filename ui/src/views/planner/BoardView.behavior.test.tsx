@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
+import { openBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
+import { useWorkspace } from "../../state/workspace";
 
 vi.mock("./TaskEditor", () => ({
   TaskEditor: ({
@@ -134,6 +136,113 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("a task opened from elsewhere", () => {
+  const request = (id: string) => act(async () => openBoardTask(id));
+  const editor = () => screen.queryByTestId("task-editor")?.textContent ?? null;
+  beforeEach(() =>
+    useWorkspace.setState({
+      panes: [{ id: "p", tabs: ["mosaic:run/1"], active: "mosaic:run/1" }],
+      focused: "p",
+      buffers: {},
+    }),
+  );
+
+  it("is selected once the Board has loaded", async () => {
+    await request("t2");
+    render(<BoardView />);
+    await waitFor(() => expect(editor()).toContain("Task t2"));
+    expect(api.plannerTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it("is selected on a Board that is already open, even if filters, a closed lane or the archive hide it", async () => {
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Epic e2" }));
+    fireEvent.change(screen.getByLabelText("Search planner tasks"), { target: { value: "nothing" } });
+    await request("t2");
+    await waitFor(() => expect(editor()).toContain("Task t2"));
+    expect(screen.getByRole("article", { name: "Task t2" })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    await screen.findByText("Task archived-task");
+    expect(editor()).toBeNull();
+    await request("t1");
+    await waitFor(() => expect(editor()).toContain("Task t1"));
+    expect(screen.getByLabelText("Planner lifecycle view")).toHaveProperty("value", "active");
+  });
+
+  it("just opens the Board when the task is no longer on it, and isn't selected if it comes back", async () => {
+    await request("gone");
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    expect(editor()).toBeNull();
+    vi.mocked(api.plannerTasks).mockResolvedValue([...activeTasks, task("gone", "new")]);
+    cleanup();
+    render(<BoardView />);
+    await screen.findByText("Task gone");
+    expect(editor()).toBeNull();
+  });
+
+  it("is selected by Retry after the Board failed to load, but by nothing else", async () => {
+    vi.mocked(api.plannerTasks).mockRejectedValueOnce(new Error("Planner is busy"));
+    await request("t2");
+    const first = render(<BoardView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(editor()).toContain("Task t2"));
+    // Retry otherwise moves the focus to the heading, away from the task's editor.
+    expect(document.activeElement).not.toBe(screen.getByRole("heading", { name: "Board" }));
+    first.unmount();
+
+    vi.mocked(api.plannerTasks).mockRejectedValueOnce(new Error("Planner is busy"));
+    await request("t1");
+    const second = render(<BoardView />);
+    await screen.findByRole("button", { name: "Retry" });
+    second.unmount();
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    expect(editor()).toBeNull();
+  });
+
+  it("is forgotten when the person leaves the Board, or chooses the archive, before it has loaded", async () => {
+    let finish!: (tasks: PlannerTask[]) => void;
+    const slow = () =>
+      vi.mocked(api.plannerTasks).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+    slow();
+    await request("t2");
+    const first = render(<BoardView />);
+    await act(async () => useWorkspace.getState().activate("p", "mosaic:run/1"));
+    first.unmount();
+    await act(async () => finish(activeTasks));
+    await act(async () => useWorkspace.getState().activate("p", "mosaic:board"));
+    const second = render(<BoardView />);
+    await screen.findByText("Task t1");
+    expect(editor()).toBeNull();
+    second.unmount();
+
+    slow();
+    await request("t2");
+    render(<BoardView />);
+    const lifecycle = screen.getByLabelText("Planner lifecycle view");
+    fireEvent.change(lifecycle, { target: { value: "archived" } });
+    await screen.findByText("Task archived-task");
+    fireEvent.change(lifecycle, { target: { value: "active" } });
+    await screen.findByText("Task t1");
+    expect(editor()).toBeNull();
+  });
+
+  it("is never selected in another vault", async () => {
+    await request("t2");
+    useVault.setState({ vault: { root: "/other", name: "Other" } });
+    render(<BoardView />);
+    await screen.findByText("Task t2");
+    expect(editor()).toBeNull();
+  });
 });
 
 describe("planner board", () => {

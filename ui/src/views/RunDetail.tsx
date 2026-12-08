@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button, Notice } from "../design-system/components";
 import { RunPanel } from "../design-system/patterns";
-import { errorMessage } from "../ipc/types";
+import { errorMessage, type SubjectRecord } from "../ipc/types";
 import { useAttention } from "../state/attention";
+import { openBoardTask } from "../state/boardTask";
 import type { ChatItem } from "../state/chat";
 import { useReview } from "../state/review";
 import { appendTranscriptEvent } from "../state/transcript";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
+import { CancelRun } from "./CancelRun";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { TranscriptItem, openTranscriptLink } from "./Transcript";
-import { pendingForRun, workflowRunState } from "./workflowPresentation";
+import { pendingForRun, runResult, workflowRunState } from "./workflowPresentation";
 import "../design-system/patterns.css";
 import "./workflowStatus.css";
 import "./runDetail.css";
@@ -38,6 +40,11 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
     if (useVault.getState().vault?.root !== root) return;
     setError(null);
     void useWorkspace.getState().open(path, { newTab: true }).catch(recordError);
+  };
+  const openSubject = ({ path, task_id }: SubjectRecord) => {
+    if (useVault.getState().vault?.root !== root) return;
+    if (task_id) openBoardTask(task_id);
+    else if (path) openFile(path);
   };
   const proposals = pendingForRun(run, pending);
   const items = (events ?? []).reduce<ChatItem[]>(appendTranscriptEvent, []);
@@ -74,6 +81,22 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
             <details className="run-details">
               <summary>Run details</summary>
               <dl className="mds-metadata">
+                {run.subject && (
+                  <div>
+                    <dt>Subject</dt>
+                    <dd>
+                      <Button variant="secondary" onClick={() => openSubject(run.subject!)}>
+                        {run.subject.title}
+                      </Button>
+                    </dd>
+                  </div>
+                )}
+                {typeof run.reply === "string" && (
+                  <div>
+                    <dt>Answer</dt>
+                    <dd>{run.reply || "Left blank"}</dd>
+                  </div>
+                )}
                 {[
                   ["Trigger", run.trigger || "Manual"],
                   ["Model", run.model || "Claude Code default"],
@@ -138,6 +161,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                   </ul>
                 </details>
               )}
+              {run.status === "queued" && <CancelRun run={run} focusAfter={() => log.current} />}
               <Button
                 variant="secondary"
                 onClick={() => {
@@ -157,8 +181,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
             <TranscriptItem
               item={{
                 kind: run.error ? "error" : "text",
-                text:
-                  run.error || run.answer || (run.status === "running" ? "Waiting for output…" : "No output recorded."),
+                text: runResult(run, "No output recorded."),
               }}
             />
           )}

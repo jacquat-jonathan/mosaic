@@ -4,6 +4,7 @@ import type { ChatItem } from "../state/chat";
 import { appendTranscriptEvent } from "../state/transcript";
 import { useUi } from "../state/ui";
 import { dayLabel } from "../time";
+import { CancelRun } from "./CancelRun";
 import { pendingForRun, workflowRunState, runDuration } from "./workflowPresentation";
 import "../design-system/patterns.css";
 import "./workflowStatus.css";
@@ -47,6 +48,12 @@ export function RunsLedger({
         ]
           .filter(Boolean)
           .join(" · "),
+        action: run.status === "queued" && (
+          <CancelRun
+            run={run}
+            focusAfter={(button) => button.closest("tr")?.querySelector<HTMLElement>(".mds-text-action")}
+          />
+        ),
       };
     });
   return <RunsTable label="Workflow runs" runs={rows} onOpenRun={(id) => useUi.getState().openView("run", id)} />;

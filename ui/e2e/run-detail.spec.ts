@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openMockVault, runTwiceOnTask } from "./mock-vault";
 
 async function openRun(page: Page) {
   await page.goto("/");
@@ -104,4 +105,44 @@ test("run panels follow themes and preserve readable logs at narrow sizes", asyn
     () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
   await page.screenshot({ path: testInfo.outputPath("run-detail-narrow.png") });
+});
+
+test("a run on a Board task shows its answer, can be cancelled and opens the task", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await openMockVault(page);
+  const [running, waiting] = await runTwiceOnTask(page);
+  const openRun = (id: string) =>
+    page.evaluate(async (path) => {
+      const { useWorkspace } = (
+        window as unknown as {
+          __mosaic: { useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } } };
+        }
+      ).__mosaic;
+      await useWorkspace.getState().open(path, { newTab: true });
+    }, `mosaic:run/${id}`);
+  const run = page.getByRole("group", { name: "Workflow run", exact: true });
+  const answer = run.locator("dl > div").filter({ hasText: "Answer" });
+
+  await openRun(waiting);
+  await expect(run.locator(".mds-status")).toHaveText("Waiting");
+  await run.getByText("Run details", { exact: true }).click();
+  await expect(answer).toContainText("Left blank");
+  await page.screenshot({ path: testInfo.outputPath("run-detail-waiting.png") });
+  await run.getByRole("button", { name: /^Cancel .*: On task Fix login$/ }).click();
+  await expect(run.locator(".mds-status")).toHaveText("Cancelled");
+  await expect(run.getByRole("button", { name: /^Cancel/ })).toHaveCount(0);
+
+  await openRun(running);
+  await run.getByText("Run details", { exact: true }).click();
+  await expect(answer).toContainText("Speed");
+  await run.getByRole("button", { name: "Fix login", exact: true }).click();
+  await expect(page.getByRole("main", { name: "Task board", exact: true })).toBeVisible();
+  const editor = page.getByRole("complementary", { name: "Edit Fix login", exact: true });
+  await expect(editor).toBeVisible();
+
+  // Opening the Board again later doesn't select the task again.
+  await openRun(running);
+  await page.getByRole("tab", { name: "Task board Close tab", exact: true }).click();
+  await expect(page.getByRole("article", { name: "Fix login", exact: true })).toBeVisible();
+  await expect(editor).toHaveCount(0);
 });

@@ -7,23 +7,38 @@ export function pendingForRun(run: AgentRun | undefined, pending: Proposal[]) {
   return pending.filter((p) => run.proposal_ids?.includes(p.id));
 }
 export function runState(run: AgentRun, needsReview = false) {
-  return run.status === "running"
-    ? "Running"
-    : run.status === "failed"
-      ? "Failed"
-      : run.status === "skipped"
-        ? "Skipped"
-        : needsReview
-          ? "Needs review"
-          : "Completed";
+  switch (run.status) {
+    case "queued":
+      return "Waiting";
+    case "running":
+      return "Running";
+    case "failed":
+      return "Failed";
+    case "skipped":
+      return "Skipped";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return needsReview ? "Needs review" : "Completed";
+  }
 }
 export function runDuration(run: AgentRun) {
   if (run.status === "running") return "In progress";
-  if (run.finished === null) return "—";
+  if (run.status === "queued") return "Waiting";
+  // A cancelled run never ran: its times only tell how long it waited.
+  if (run.status === "cancelled" || run.finished === null) return "—";
   const seconds = Math.max(0, Math.round(run.finished - run.started));
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+/** The run's error or output, or what its state says when it has neither. */
+export function runResult(run: AgentRun, otherwise: string) {
+  if (run.error || run.answer) return run.error || run.answer;
+  if (run.status === "queued") return "Waiting to start…";
+  if (run.status === "running") return "Waiting for output…";
+  if (run.status === "cancelled") return "Cancelled before it started.";
+  return otherwise;
 }
 
 export const eventFolder = (event: string) =>
@@ -44,7 +59,8 @@ export function workflowRunState(run: AgentRun, needsReview = false): RunState {
     run.status === "queued" ||
     run.status === "paused" ||
     run.status === "failed" ||
-    run.status === "skipped"
+    run.status === "skipped" ||
+    run.status === "cancelled"
   )
     return run.status;
   return needsReview ? "needs-review" : "completed";

@@ -18,6 +18,7 @@ export type AgentRun = B.AgentRun;
 export type TesseraStatus = B.TesseraStatus;
 /** The kinds of item a workflow can be run on, and one such item. */
 export type SubjectKind = B.SubjectKind;
+export type SubjectRecord = B.SubjectRecord;
 export type RunSubject = B.RunSubject;
 export type RunOnStarted = B.RunOnStarted;
 export type DayTask = B.DayTask;

@@ -6,8 +6,10 @@ import { api } from "../ipc/api";
 import { errorMessage, type Agent, type AgentRun } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { useReview } from "../state/review";
+import { askQuestion } from "../state/runOn";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
+import { vaultOperation } from "../state/vaultSession";
 import { useWorkspace } from "../state/workspace";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { RunsLedger } from "./RunsLedger";
@@ -17,6 +19,7 @@ import {
   eventFolder,
   matchesEventFolder,
   pendingForRun,
+  runResult,
   unknownRunOnMessage,
   workflowDeleteTarget,
   workflowTrigger,
@@ -30,13 +33,7 @@ import "./runsHistory.css";
 
 function summary(run: AgentRun, reviews: number) {
   if (reviews) return `${reviews} proposed ${reviews === 1 ? "change is" : "changes are"} waiting for review.`;
-  const text = (
-    run.error ||
-    run.answer ||
-    (run.status === "running" ? "Waiting for output…" : "Open the run log for details.")
-  )
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = runResult(run, "Open the run log for details.").replace(/\s+/g, " ").trim();
   return text.length > 240 ? `${text.slice(0, 240)}…` : text;
 }
 type WorkflowListProps = { agentsOnly?: boolean; name?: string; onEdit?: () => void };
@@ -101,6 +98,15 @@ function WorkflowCatalog({
       setBusy(false);
     }
   };
+  const runNow = (agent: Agent, opener: HTMLElement) =>
+    act(async () => {
+      // Stricter than `current`: the vault may be reopened while the question is on screen.
+      const sameVault = vaultOperation();
+      const answer = agent.ask ? await askQuestion(agent) : { reply: null };
+      if (!answer || !sameVault()) return;
+      const id = await api.tesseraRun(agent.name, answer.reply);
+      if (current()) useUi.getState().openView("run", String(id));
+    }, opener);
   const testEvent = (agent: Agent, opener: HTMLElement) => {
     if (locked.current || !current()) return;
     const folders = agent.on.map(eventFolder).filter((folder): folder is string => folder !== null);
@@ -286,7 +292,7 @@ function WorkflowCatalog({
                     { label: "May change without review", value: allowedFolders(agent).join(", ") || "None" },
                     { label: "Board and calendar", value: canChangePlanner(agent) ? "Can change" : "Can't change" },
                     { label: "Web", value: agent.web ? "Can use the web" : "No web access" },
-                    ...(schedule?.queued ? [{ label: "Queued runs", value: schedule.queued }] : []),
+                    ...(schedule?.queued ? [{ label: "Waiting runs", value: schedule.queued }] : []),
                   ]}
                   notice={
                     schedule?.error || agent.run_on_unknown.length ? (
@@ -323,12 +329,7 @@ function WorkflowCatalog({
                       <Button
                         variant="secondary"
                         disabled={running || busy || !!schedule?.error || !status}
-                        onClick={() =>
-                          void act(async () => {
-                            const id = await api.tesseraRun(agent.name);
-                            if (current()) useUi.getState().openView("run", String(id));
-                          })
-                        }
+                        onClick={(event) => void runNow(agent, event.currentTarget)}
                       >
                         Run now
                       </Button>

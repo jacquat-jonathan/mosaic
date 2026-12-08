@@ -21,6 +21,7 @@ import {
   type PlannerTask,
   type PlannerTaskStatus,
 } from "../../ipc/types";
+import { takeBoardTask, useBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TaskEditor } from "./TaskEditor";
@@ -90,6 +91,7 @@ function AvailableBoardView() {
   const epicReturn = useRef<HTMLElement | null>(null),
     historyReturn = useRef<HTMLElement | null>(null);
   const retryFocus = useRef(false),
+    retryTask = useRef<string | null>(null),
     boardHeading = useRef<HTMLHeadingElement>(null),
     retryButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -132,45 +134,78 @@ function AvailableBoardView() {
     },
     [],
   );
-  const load = useCallback(async () => {
-    if (!root || !isCurrent()) return;
-    const version = ++loadVersion.current;
-    const valid = () => isCurrent() && version === loadVersion.current;
-    setLoading(true);
-    try {
-      const historical = lifecycle !== "active",
-        trashed = lifecycle === "trash",
-        [nextSummary, rawEpics, rawTasks] = await Promise.all([
-          api.plannerSummary(),
-          api.plannerEpics(historical, trashed),
-          api.plannerTasks(historical, trashed),
-        ]),
-        taskLifecycle = taskLifecycles(rawTasks, rawEpics),
-        nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
-        nextEpics = rawEpics.filter(
-          (item) =>
-            (lifecycle === "active"
-              ? !item.archived_at && !item.trashed_at
-              : lifecycle === "archived"
-                ? !!item.archived_at && !item.trashed_at
-                : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
-        );
-      if (!valid()) return;
-      setSummary(nextSummary);
-      setEpics(nextEpics);
-      setTasks(nextTasks);
-      setSelectedId((current) => (nextTasks.some((item) => item.id === current) ? current : null));
-      setError(null);
-    } catch (e) {
-      if (valid()) setError(errorMessage(e));
-    } finally {
-      if (valid()) setLoading(false);
-    }
-  }, [root, lifecycle, isCurrent]);
+  /** Clears what could hide a task in this epic. */
+  const reveal = useCallback((epicId: string | null) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      next.delete(epicId ?? "__unassigned");
+      return next;
+    });
+    setSearch("");
+    setStatusFilter("");
+    setEpicFilter("");
+  }, []);
+  /** `retry` is the requested task that the failed load before this one couldn't select. */
+  const load = useCallback(
+    async (retry: string | null = null) => {
+      if (!root || !isCurrent()) return;
+      const version = ++loadVersion.current;
+      const valid = () => isCurrent() && version === loadVersion.current;
+      setLoading(true);
+      try {
+        const historical = lifecycle !== "active",
+          trashed = lifecycle === "trash",
+          [nextSummary, rawEpics, rawTasks] = await Promise.all([
+            api.plannerSummary(),
+            api.plannerEpics(historical, trashed),
+            api.plannerTasks(historical, trashed),
+          ]),
+          taskLifecycle = taskLifecycles(rawTasks, rawEpics),
+          nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
+          nextEpics = rawEpics.filter(
+            (item) =>
+              (lifecycle === "active"
+                ? !item.archived_at && !item.trashed_at
+                : lifecycle === "archived"
+                  ? !!item.archived_at && !item.trashed_at
+                  : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
+          );
+        if (!valid()) return;
+        setSummary(nextSummary);
+        setEpics(nextEpics);
+        setTasks(nextTasks);
+        const wanted = takeBoardTask() ?? retry,
+          requested = lifecycle === "active" ? nextTasks.find((item) => item.id === wanted) : undefined;
+        if (requested) {
+          reveal(requested.epic_id);
+          // The task's editor takes the focus, also after Retry.
+          retryFocus.current = false;
+        }
+        retryTask.current = null;
+        setSelectedId((current) => requested?.id ?? (nextTasks.some((item) => item.id === current) ? current : null));
+        setError(null);
+      } catch (e) {
+        if (valid()) {
+          retryTask.current = takeBoardTask() ?? retry;
+          setError(errorMessage(e));
+        }
+      } finally {
+        if (valid()) setLoading(false);
+      }
+    },
+    [root, lifecycle, isCurrent, reveal],
+  );
   useEffect(() => {
     setSelectedId(null);
     void load();
   }, [load]);
+  const request = useBoardTask((state) => state.request);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request reloads; a load under way takes it
+  useEffect(() => {
+    if (!request) return;
+    if (lifecycle !== "active") setLifecycle("active");
+    else if (!loading) void load();
+  }, [request]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let live = true;
@@ -394,14 +429,7 @@ function AvailableBoardView() {
         estimate_minutes: null,
       });
       if (!isCurrent()) return;
-      setCollapsed((current) => {
-        const next = new Set(current);
-        next.delete(epicId ?? "__unassigned");
-        return next;
-      });
-      setSearch("");
-      setStatusFilter("");
-      setEpicFilter("");
+      reveal(epicId);
       setSelectedId(task.id);
       await load();
     } catch (e) {
@@ -549,7 +577,7 @@ function AvailableBoardView() {
               variant="secondary"
               onClick={() => {
                 retryFocus.current = true;
-                void load();
+                void load(retryTask.current);
               }}
             >
               Retry

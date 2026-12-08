@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type DragEvent } from "react";
-import { Columns2, PanelLeftOpen, PanelRight, Ellipsis, X } from "lucide-react";
+import { Columns2, PanelLeftOpen, PanelRight, Ellipsis, Pin, X } from "lucide-react";
 import { specialTabIcon } from "./specialTabIcon";
 import { isSpecialTab, specialTabName, parseView, contextKind } from "./specialTabs";
 import { useWorkspace, type Pane, type SplitDirection } from "../state/workspace";
@@ -305,9 +305,11 @@ function Tab({
         ? specialTabName(path)
         : displayName({ name: path.split("/").pop() ?? path, kind });
   const ws = useWorkspace.getState;
+  const pinned = !!pane.pinned?.includes(path);
   return (
     <div
-      className={`tab ${active ? "active" : ""}`}
+      className={`tab ${active ? "active" : ""} ${pinned ? "pinned" : ""}`}
+      data-pinned={pinned || undefined}
       role="tab"
       aria-selected={active}
       tabIndex={active ? 0 : -1}
@@ -333,14 +335,19 @@ function Tab({
       onDragStart={(ev) => ev.dataTransfer.setData(TAB_DRAG, JSON.stringify({ path, from: pane.id }))}
       onDrop={onDropAt}
       onClick={() => ws().activate(pane.id, path)}
-      onAuxClick={(ev) => ev.button === 1 && ws().closeTab(pane.id, path)}
+      onAuxClick={(ev) => ev.button === 1 && !pinned && ws().closeTab(pane.id, path)}
       onContextMenu={(ev) => {
         ev.preventDefault();
         useUi.getState().showMenu(ev.clientX, ev.clientY, [
+          { label: pinned ? "Unpin tab" : "Pin tab", action: () => ws().togglePin(pane.id, path) },
           { label: "Close", shortcut: "⌘W", action: () => ws().closeTab(pane.id, path) },
           {
+            // Pinned tabs stay: they're what pinning is for.
             label: "Close others",
-            action: () => pane.tabs.filter((t) => t !== path).forEach((t) => ws().closeTab(pane.id, t)),
+            action: () =>
+              pane.tabs
+                .filter((t) => t !== path && !pane.pinned?.includes(t))
+                .forEach((t) => ws().closeTab(pane.id, t)),
           },
           { label: "", separator: true },
           {
@@ -362,6 +369,19 @@ function Tab({
     >
       <span className="tab-icon">{special ? specialTabIcon(path) : kindIcon(kind, 13)}</span>
       <span className="tab-name">{name}</span>
+      {pinned && (
+        <IconButton
+          className="tab-pin"
+          label={`Unpin ${name}`}
+          onKeyDown={(event) => event.stopPropagation()}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            ws().togglePin(pane.id, path);
+          }}
+        >
+          <Pin size={12} />
+        </IconButton>
+      )}
       <IconButton
         className={`tab-close ${dirty ? "dirty" : ""}`}
         label="Close tab"

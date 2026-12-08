@@ -143,7 +143,7 @@ pub fn tessera_set_max_chain_depth(state: State<AppState>, depth: u8) -> CmdResu
 #[specta::specta]
 pub fn tessera_run(app: AppHandle, state: State<AppState>, name: String) -> CmdResult<u64> {
     let ws = state.get()?;
-    start_agent(&app, &ws, &name, RunCause::Manual)
+    start_agent(&app, &ws, &name, RunCause::Manual { reply: None })
 }
 
 #[tauri::command(async)]
@@ -350,7 +350,8 @@ impl TesseraState {
         for request in core::take_run_requests(&state).unwrap_or_default() {
             external.changed = true;
             let agent = request.agent.clone();
-            if let Err((cause, reason)) = self.queue_requested(root, request) {
+            if let Err(refused) = self.queue_requested(root, request) {
+                let (cause, reason) = *refused;
                 external.skipped.push((agent, cause, reason));
             }
         }
@@ -378,19 +379,19 @@ impl TesseraState {
         &self,
         root: &Path,
         request: core::RunRequest,
-    ) -> Result<(), (RunCause, String)> {
+    ) -> Result<(), Box<(RunCause, String)>> {
         let expired = request.expired(Local::now().timestamp());
         let cause = RunCause::Requested {
             chain: request.chain.into(),
             request: request.id,
         };
         if expired {
-            return Err((
+            return Err(Box::new((
                 cause,
                 "Requested while Mosaic wasn't running this vault's workflows.".into(),
-            ));
+            )));
         }
-        let cfg = config(root).map_err(|e| (cause.clone(), e.to_string()))?;
+        let cfg = config(root).map_err(|e| Box::new((cause.clone(), e.to_string())))?;
         let reason = self
             .events
             .lock()
@@ -405,7 +406,7 @@ impl TesseraState {
                 cfg.max_chain_depth,
                 Instant::now(),
             );
-        reason.map_or(Ok(()), |reason| Err((cause, reason)))
+        reason.map_or(Ok(()), |reason| Err(Box::new((cause, reason))))
     }
 
     /// The oldest queued run allowed to start now. Pauses are re-read from the shared state each

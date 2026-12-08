@@ -1,8 +1,9 @@
 # Workflow ownership
 
-`mosaic-core::workflow` owns run-cause labels and requests, schedule eligibility, event queue and
-chain suppression, retry decisions, transcript aggregation, and the completed-run transition. It
-has no dependency on Tauri, a process executable, filesystem storage, or network access.
+`mosaic-core::workflow` owns run-cause labels and requests, how a run's subject and the workflow's
+question are described to it, schedule eligibility, the run queue and chain suppression, retry
+decisions, transcript aggregation, and the completed-run transition. It has no dependency on Tauri,
+a process executable, filesystem storage, or network access.
 
 `src-tauri/src/tessera.rs` owns the desktop lifecycle, watcher-origin bookkeeping, running-agent
 reservation mutex, Claude discovery/launch and stream collection, and Tauri notifications. It
@@ -16,11 +17,25 @@ The adapter applies `CompletedRun` only to the matching run inside that transact
 replaces a previously read ledger. A failed process can retry at most twice, with one- and
 two-second delays, only for transient errors before any successful write or review proposal.
 
-Queue behavior remains unchanged: paused or busy jobs stay queued, the oldest eligible job runs,
-a host reservation race puts the job back at the front, chain depth and a 20-run ceiling suppress
-loops, and repeated agent/event/path entries are suppressed for 30 minutes after chain activity.
+For automatic runs (events and requests), paused or busy jobs stay queued, the oldest eligible job
+runs, a host reservation race puts the job back at the front, chain depth and a 20-run ceiling
+suppress loops, and repeated agent/event/path entries are suppressed for 30 minutes after chain
+activity.
 The 100-job cap also consumes the rejected event's deduplication key, matching existing behavior.
-Manual and test invocations continue to bypass automatic pause/queue policy.
+Run now and test invocations continue to bypass automatic pause/queue policy.
+
+A run a person starts on a note, selected text or Board task (`RunCause::On`) uses the same queue:
+
+- It ignores pauses, both global and per workflow, but still waits for its own busy workflow. Runs
+  for the same workflow start in the order they were added.
+- It starts a new chain at depth 0 and counts as that chain's first run. Notes it creates can
+  trigger other workflows under the depth, repeat and 20-run limits above.
+- It is refused while the same workflow, subject and reply already wait, or when 100 runs wait.
+  Tasks are compared by ID, so a renamed task is the same subject.
+- While it waits it can be cancelled, and its path follows a moved note or folder.
+
+The subject reaches the workflow as one line of JSON, described as untrusted data. Only the reply to
+the workflow's `ask` question is passed on as the person's own words.
 
 Run `cargo test -p mosaic-core workflow` for deterministic policy fixtures: no AppHandle, Claude,
 network, or real waits. Desktop tests retain adapter-specific rename/origin behavior and generated

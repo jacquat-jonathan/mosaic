@@ -1788,7 +1788,7 @@ code {
 .settings-scroll {
   flex: 1;
   overflow: auto;
-  padding: 8px 24px 24px;
+  padding: 8px 32px 40px;
   user-select: text;
   -webkit-user-select: text;
 }

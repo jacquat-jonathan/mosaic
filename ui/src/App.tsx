@@ -25,6 +25,9 @@ import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
 import { Resizer } from "./views/Resizer";
 import { HistoryModal } from "./views/HistoryModal";
+import { UpdatePrompt } from "./views/UpdatePrompt";
+import { FeatureTour } from "./views/FeatureTour";
+import { startTourOnFirstLaunch } from "./state/tour";
 import { AreaSidebar } from "./views/AreaSidebar";
 import { useWorkspace } from "./state/workspace";
 import { contextKind, isSpecialTab } from "./views/specialTabs";
@@ -38,6 +41,7 @@ import { useReview } from "./state/review";
 export function App() {
   const vault = useVault((s) => s.vault);
   const [booting, setBooting] = useState(true);
+  const [restored, setRestored] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -47,7 +51,10 @@ export function App() {
         if (!live) return;
         const last = current?.root ?? (await api.lastVault());
         if (!live) return;
-        if (last) await useVault.getState().openVault(last);
+        if (last) {
+          setRestored(true);
+          await useVault.getState().openVault(last);
+        }
       } catch (cause) {
         if (live) useVault.getState().setError(errorMessage(cause));
       } finally {
@@ -58,6 +65,10 @@ export function App() {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!booting && import.meta.env.VITE_NATIVE_SMOKE !== "1") startTourOnFirstLaunch(restored);
+  }, [booting, restored]);
 
   useEffect(() => {
     if (!booting && import.meta.env.VITE_NATIVE_SMOKE === "1") {
@@ -111,6 +122,8 @@ export function App() {
       <Picker />
       <NewNoteDialog />
       <HistoryModal />
+      <FeatureTour />
+      <UpdatePrompt />
       {vault && <ErrorToast />}
     </>
   );

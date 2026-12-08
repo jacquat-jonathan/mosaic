@@ -151,8 +151,9 @@ pub fn status(
 }
 
 /// The status as another process sees it: running from the run records, queued from the records of
-/// waiting runs and the requests the app hasn't taken yet (its in-memory event queue isn't visible). A run the app was killed
-/// during stays "running" in the records; `scheduler_active` tells whether the app is there.
+/// waiting runs and the requests the app hasn't taken yet (its in-memory event queue isn't visible).
+/// A run the app was killed during stays "running" in the records; `scheduler_active` tells whether
+/// the app is there.
 pub fn stored_status(ws: &Workspace, state: &VaultState) -> Result<TesseraStatus> {
     let cfg = state.tessera()?;
     let requests = state.run_requests()?;
@@ -275,17 +276,18 @@ pub fn leave_queue(
 }
 
 /// Removes what agents may not see from the runs: the person's replies, and everything about a
-/// subject that is hidden now (or can't be checked). The output goes too, as it usually describes
-/// the note. `ws` must be the agent's workspace: the app's own isn't limited by the folder rules.
+/// subject that is hidden now or can't be checked. A note no longer at its recorded path counts as
+/// hidden, since it may have moved into a hidden folder; so deleted and openly moved notes do too.
+/// The output goes as well, as it usually describes the note. `ws` must be the agent's workspace:
+/// the app's own isn't limited by the folder rules.
 pub fn redact_for_agents(ws: &Workspace, status: &mut TesseraStatus) {
     for run in &mut status.runs {
         run.reply = None;
         let hidden = run.subject.as_ref().is_some_and(|subject| {
             subject.kind != SubjectKind::Task
-                && subject
-                    .path
-                    .as_deref()
-                    .is_none_or(|path| ws.check_read(path).is_err())
+                && !subject.path.as_deref().is_some_and(|path| {
+                    ws.check_read(path).is_ok() && ws.vault.stat(path).is_ok_and(|e| !e.is_dir)
+                })
         });
         if !hidden {
             continue;
@@ -1007,6 +1009,10 @@ mod tests {
     #[test]
     fn agents_never_see_replies_or_subjects_that_are_or_may_be_hidden() {
         let f = fixture();
+        // Both exist, so only the folder rule tells them apart.
+        for path in ["Open/Plan.md", "Priv\u{e9}/Plan.md"] {
+            f.ws.files.create(path, "text").unwrap();
+        }
         let ws =
             f.ws.with_source(crate::history::Source::Agent)
                 .with_agent_rules(vec![rule("Priv\u{e9}", Access::Hidden)]);
@@ -1039,6 +1045,43 @@ mod tests {
             assert_eq!(run.trigger.as_deref(), Some("Run on this"));
             assert_eq!(run.answer, "(about a note hidden from agents)");
             assert_eq!(run.error, None);
+        }
+    }
+
+    #[test]
+    fn runs_on_notes_that_moved_away_are_hidden_from_agents() {
+        // (moved from, moved to, the folder hidden from agents)
+        for (from, to, hidden) in [
+            ("Open/Plan.md", "Secret/Plan.md", "Secret"),
+            ("Open", "Renamed", "Renamed"),
+        ] {
+            let f = fixture();
+            f.ws.files.create("Open/Plan.md", "text").unwrap();
+            f.ws.files.create("Secret/Other.md", "text").unwrap();
+            let on = |subject: RunSubject| AgentRun {
+                subject: Some(subject_record(&subject)),
+                trigger: Some("On Plan".into()),
+                answer: "Rewrote Plan.".into(),
+                error: Some("couldn't save Open/Plan.md".into()),
+                changes: vec!["Edited Open/Plan".into()],
+                changed_paths: vec!["Open/Plan.md".into()],
+                ..run_as(1, "failed")
+            };
+            let runs = vec![
+                on(note("Open/Plan.md")),
+                on(selection("Open/Plan.md", "text")),
+            ];
+            f.ws.files.rename(from, to, true).unwrap();
+            let ws =
+                f.ws.with_source(crate::history::Source::Agent)
+                    .with_agent_rules(vec![rule(hidden, Access::Hidden)]);
+            let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
+            status.runs = runs;
+            redact_for_agents(&ws, &mut status);
+            for run in &status.runs {
+                let text = serde_json::to_string(run).unwrap();
+                assert!(!text.contains("Plan") && !text.contains("Open"), "{text}");
+            }
         }
     }
 

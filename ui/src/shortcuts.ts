@@ -21,7 +21,8 @@ export function useShortcuts() {
       if (!e.metaKey || !useVault.getState().vault) return;
       const cmd = commands().find((c) => {
         const k = keysFor(c);
-        return k && matches(k, e);
+        // A global shortcut never reaches the window; if one did, the system would run it too.
+        return !c.global && k && matches(k, e);
       });
       if (!cmd || !(cmd.when?.() ?? true)) return;
       e.preventDefault();

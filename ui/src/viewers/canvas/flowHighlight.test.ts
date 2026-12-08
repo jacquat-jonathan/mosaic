@@ -62,3 +62,23 @@ test("flow names are read and typed leniently", () => {
   expect(hoverModeOf({ nodes: [], edges: [], hover: "arrows" })).toBe("arrows");
   expect(hoverModeOf({ nodes: [], edges: [], hover: "nope" })).toBe("neighbours");
 });
+
+test("two-headed and headless connections are followed both ways, and cycles end", () => {
+  // A<->B drawn from B, then B->C: hovering A reaches C whichever way A<->B was drawn.
+  const both = [edge("ab", "B", "A", undefined, { fromEnd: "arrow", toEnd: "arrow" }), edge("bc", "B", "C")];
+  expect(ids(highlight(both, { hovered: "A", flow: null, mode: "arrows" })?.edges)).toEqual(["ab", "bc"]);
+  const plain = [edge("ab", "B", "A", undefined, { toEnd: "none" }), edge("bc", "B", "C")];
+  expect(ids(highlight(plain, { hovered: "A", flow: null, mode: "arrows" })?.edges)).toEqual(["ab", "bc"]);
+  const cycle = [edge("ab", "A", "B"), edge("bc", "B", "C"), edge("ca", "C", "A"), edge("cd", "C", "D")];
+  expect(ids(highlight(cycle, { hovered: "A", flow: null, mode: "arrows" })?.edges)).toEqual(["ab", "bc", "ca", "cd"]);
+});
+
+test("a card's untagged connections stay lit next to its flows", () => {
+  const mixed = [...tagged, edge("note", "entryA", "comment")];
+  expect(ids(highlight(mixed, { hovered: "entryA", flow: null, mode: "neighbours" })?.edges)).toEqual([
+    "a1",
+    "a2",
+    "a3",
+    "note",
+  ]);
+});

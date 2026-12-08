@@ -38,10 +38,20 @@ export interface FlowEdge {
   edge?: CanvasEdge;
 }
 
-/** The way a connection travels: from its start to its end, unless only the start has an arrowhead. */
-function direction(e: FlowEdge): [string, string] {
+/**
+ * The ways a connection can be travelled. An arrowhead at one end only points the way; with
+ * arrowheads at both ends, or at neither, it goes both ways.
+ */
+function directions(e: FlowEdge): [string, string][] {
   const ends = e.edge ? edgeEnds(e.edge) : { from: "none", to: "arrow" };
-  return ends.from !== "none" && ends.to === "none" ? [e.target, e.source] : [e.source, e.target];
+  const atStart = ends.from !== "none";
+  const atEnd = ends.to !== "none";
+  if (atStart === atEnd)
+    return [
+      [e.source, e.target],
+      [e.target, e.source],
+    ];
+  return atEnd ? [[e.source, e.target]] : [[e.target, e.source]];
 }
 
 /** Connections and cards to light up, or null to leave the canvas as it is. */
@@ -55,7 +65,7 @@ export function highlight(
   else {
     const touching = edges.filter((e) => e.source === hovered || e.target === hovered);
     const names = new Set(touching.flatMap((e) => flowsOf(e.edge)));
-    if (names.size) lit = edges.filter((e) => flowsOf(e.edge).some((name) => names.has(name)));
+    if (names.size) lit = edges.filter((e) => touching.includes(e) || flowsOf(e.edge).some((name) => names.has(name)));
     else if (mode === "arrows") lit = alongArrows(edges, hovered);
     else lit = touching;
   }
@@ -74,13 +84,14 @@ function alongArrows(edges: FlowEdge[], start: string): FlowEdge[] {
     while (queue.length) {
       const at = queue.shift()!;
       for (const e of edges) {
-        const [from, to] = direction(e);
-        const [here, next] = forward ? [from, to] : [to, from];
-        if (here !== at) continue;
-        found.add(e);
-        if (!seen.has(next)) {
-          seen.add(next);
-          queue.push(next);
+        for (const [from, to] of directions(e)) {
+          const [here, next] = forward ? [from, to] : [to, from];
+          if (here !== at) continue;
+          found.add(e);
+          if (!seen.has(next)) {
+            seen.add(next);
+            queue.push(next);
+          }
         }
       }
     }

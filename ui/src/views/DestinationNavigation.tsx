@@ -1,21 +1,33 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Bell, Bot, CalendarDays, Files, MessageSquarePlus, Search, Settings } from "lucide-react";
+import {
+  Bell,
+  Bot,
+  CalendarDays,
+  ClipboardList,
+  Files,
+  MessageSquarePlus,
+  Search,
+  Settings,
+  SquareKanban,
+} from "lucide-react";
 import { Badge, IconButton } from "../design-system/components";
 import { useUi, type Destination } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
+import { parseView } from "./specialTabs";
 import { useUpdateFlow } from "../state/updates";
 import { useReview } from "../state/review";
 import { useAttention } from "../state/attention";
 import { useNotifications } from "../state/notifications";
 import { useFeedback } from "../feedback/store";
 import { shortcutOf } from "../commands";
+import { openCalendar } from "../actions";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./destinationNavigation.css";
 
 const destinations: { id: Destination; label: string; section: string; icon: typeof Files }[] = [
   { id: "notes", label: "Files", section: "Files", icon: Files },
   { id: "find", label: "Find", section: "Files", icon: Search },
-  { id: "plan", label: "Plan", section: "Plan", icon: CalendarDays },
+  { id: "plan", label: "Plan", section: "Plan", icon: ClipboardList },
   { id: "ai", label: "AI", section: "AI", icon: Bot },
 ];
 export function DestinationNavigation() {
@@ -110,6 +122,29 @@ export function DestinationNavigation() {
           </IconButton>
         ))}
       </div>
+      {/* The Board and Calendar open straight from the rail, like Notifications: they are views, not
+          sidebars. The Plan sidebar still lists them with the to-do list. */}
+      <IconButton
+        label="Board"
+        className="destination-view"
+        data-section="Views"
+        data-section-start="true"
+        aria-pressed={active === "mosaic:board"}
+        title={shortcutOf("open-board") ? `Board (${shortcutOf("open-board")})` : "Board"}
+        onClick={() => useUi.getState().openView("board")}
+      >
+        <SquareKanban aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        label="Calendar"
+        className="destination-view"
+        data-section="Views"
+        aria-pressed={!!active && ["calendar", "week", "today"].includes(parseView(active).kind)}
+        title={shortcutOf("calendar") ? `Calendar (${shortcutOf("calendar")})` : "Calendar"}
+        onClick={() => openCalendar()}
+      >
+        <CalendarDays aria-hidden="true" />
+      </IconButton>
       <IconButton
         label={unread ? `Notifications (${unread} unread)` : "Notifications"}
         data-section="Notifications"

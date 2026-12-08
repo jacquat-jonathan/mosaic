@@ -40,8 +40,9 @@ The desktop app keeps a stored record for each of these runs while it waits, wit
   whoever drops it then drains the queue with no lock held.
 - `tessera::leave_queue`, inside one `update_tessera`, decides between a start, a cancel and a skip.
   The process starts only if the start won.
-- The subject and the stored folder rules are checked when the person starts the run and again when
-  it leaves the queue. If it can't start then, it is recorded as `skipped` with the reason.
+- The workflow's `run-on`, the subject and the stored folder rules are checked when the person starts
+  the run and again when it leaves the queue. If it can't start then, it is recorded as `skipped`
+  with the reason. `run-on` never limits Run now or automatic runs.
 - Leaving a vault records its waiting runs as `skipped`. Opening one does the same for any left over
   from when Mosaic was closed.
 - The app's own rename reports its move at once. Undo, accepted proposals and agents' moves are

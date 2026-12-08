@@ -962,6 +962,10 @@ function hiddenFromAgents(path: string) {
   );
 }
 
+function checkRunOn(agent: Agent, subject: RunSubject) {
+  if (!agent.run_on.includes(subject.kind)) throw err("invalid", `${agent.title} isn't set up to run on this`);
+}
+
 /** Like `tessera::check_subject`: throws why a workflow can't run on this, or returns it as it is now. */
 function checkSubject(subject: RunSubject): RunSubject {
   if (subject.kind === "task") {
@@ -997,8 +1001,11 @@ function startWaiting(agent: string) {
     const run = tesseraRuns.filter((r) => r.agent === agent && r.status === "queued").pop();
     if (!run) return;
     try {
-      if (!mockAgents().some((a) => a.name === agent)) throw err("invalid", "This workflow was deleted.");
-      checkSubject(waitingSubjects.get(run.id)!);
+      const workflow = mockAgents().find((a) => a.name === agent);
+      if (!workflow) throw err("invalid", "This workflow was deleted.");
+      const subject = waitingSubjects.get(run.id)!;
+      checkRunOn(workflow, subject);
+      checkSubject(subject);
       leaveQueue(run, { status: "running", started: nowSeconds(), attempts: 1 });
     } catch (e) {
       leaveQueue(run, { status: "skipped", finished: nowSeconds(), error: (e as CoreError).message });
@@ -2257,7 +2264,7 @@ export const mockCommands: typeof commands = {
     if (root !== mockRoot) throw err("invalid", "The vault changed. Try again.");
     const agent = mockAgents().find((agent) => agent.name === name);
     if (!agent) throw err("not_found", "Agent not found");
-    if (!agent.run_on.includes(chosen.kind)) throw err("invalid", `${agent.title} isn't set up to run on this`);
+    checkRunOn(agent, chosen);
     const subject = checkSubject(chosen);
     const same = (other: RunSubject) =>
       subject.kind === "task" && other.kind === "task"

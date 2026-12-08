@@ -143,6 +143,18 @@ fn skip_waiting(root: &Path, which: impl Fn(u64) -> bool) {
     });
 }
 
+/// Refuses a subject of a kind the workflow doesn't list in `run-on`. Only for runs a person starts
+/// on an item: `run-on` never limits Run now or automatic runs.
+fn check_run_on(agent: &Agent, subject: &RunSubject) -> CmdResult<()> {
+    if agent.run_on.contains(&subject.kind()) {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "{} isn't set up to run on this",
+        agent.title
+    )))
+}
+
 /// `core::check_subject` with the vault's stored rules, read now. `Workspace::rules` is empty for
 /// the app, and rules that can't be read are refused, never taken for "no rules".
 fn check_subject(ws: &mosaic_core::Workspace, subject: RunSubject) -> CmdResult<RunSubject> {
@@ -269,12 +281,7 @@ pub fn tessera_run_on(
     if let Some(error) = trigger_error(&agent) {
         return Err(Error::Invalid(error));
     }
-    if !agent.run_on.contains(&subject.kind()) {
-        return Err(Error::Invalid(format!(
-            "{} isn't set up to run on this",
-            agent.title
-        )));
-    }
+    check_run_on(&agent, &subject)?;
     // Before anything is recorded: without them the run could only fail.
     programs()?;
     let subject = check_subject(&ws, normalized(subject))?;
@@ -916,7 +923,7 @@ fn drain_queue(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
     }
 }
 
-/// The workflow of a queued run, as it is now.
+/// The workflow of a queued run, as it is now, if it may still run this job.
 fn queued_agent(ws: &mosaic_core::Workspace, job: &QueuedRun) -> CmdResult<Agent> {
     let agent = if matches!(job.cause, RunCause::On { .. }) {
         ws.agents()?
@@ -926,10 +933,13 @@ fn queued_agent(ws: &mosaic_core::Workspace, job: &QueuedRun) -> CmdResult<Agent
     } else {
         ws.agent(&job.agent)?
     };
-    match trigger_error(&agent) {
-        Some(error) => Err(Error::Invalid(error)),
-        None => Ok(agent),
+    if let Some(error) = trigger_error(&agent) {
+        return Err(Error::Invalid(error));
     }
+    if let RunCause::On { subject, .. } = &job.cause {
+        check_run_on(&agent, subject)?;
+    }
+    Ok(agent)
 }
 
 /// Records why a person's waiting run couldn't start, unless it was cancelled or skipped already.
@@ -1780,6 +1790,14 @@ mod tests {
         skipped(
             &|v| std::fs::remove_file(v.root().join(&v.agent.path)).unwrap(),
             "This workflow was deleted.",
+        );
+        // Edited while the run waited: it no longer runs on notes.
+        skipped(
+            &|v| {
+                let edited = "---\nrun-on: [selection, task]\n---\nSummarize.";
+                std::fs::write(v.root().join(&v.agent.path), edited).unwrap();
+            },
+            "digest isn't set up to run on this",
         );
         skipped(
             &|v| std::fs::remove_file(v.root().join("Work/Plan.md")).unwrap(),

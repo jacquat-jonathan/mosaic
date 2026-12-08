@@ -1015,6 +1015,24 @@ describe("browser mock integrations", () => {
     await refused(on({ kind: "task", id: task.id }), "This is already waiting.");
   });
 
+  it("skips a waiting run whose workflow no longer runs on that kind of item", async () => {
+    const root = (await mockCommands.currentVault())!.root;
+    const path = "Agents/Edited.md";
+    const { hash } = await mockCommands.createFile(path, "---\nrun-on: [note, selection]\n---\nGo.", null);
+    await mockCommands.createFile("Edited/A.md", "# A", null);
+    const note = { kind: "note", path: "Edited/A.md" } as const;
+    const first = await mockCommands.tesseraRunOn("edited", note, null, root);
+    const second = await mockCommands.tesseraRunOn("edited", note, null, root);
+    expect(second.waiting).toBe(true);
+    await mockCommands.writeFile(path, "---\nrun-on: selection\n---\nGo.", hash, null);
+    finishMockRun(first.id);
+    const { runs } = await mockCommands.tesseraStatus();
+    expect(runs.find((r) => r.id === second.id)).toMatchObject({
+      status: "skipped",
+      error: "Edited isn't set up to run on this",
+    });
+  });
+
   it("covers proposal decisions, rules, bookmarks, vault creation and updater states", async () => {
     const createdId = mockPropose("Coverage proposal.md", "created", "tester");
     const editedId = mockPropose("Welcome.md", "edited", "tester");

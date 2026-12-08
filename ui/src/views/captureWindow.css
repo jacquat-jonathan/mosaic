@@ -1,0 +1,46 @@
+/* The quick capture window: the whole window is the form. */
+html:has(.capture-window),
+html:has(.capture-window) body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg, Canvas);
+}
+
+.capture-window {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100vh;
+  /* Room for the traffic lights of the overlay title bar. */
+  padding: 30px 16px 14px;
+}
+
+.capture-drag {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 28px;
+}
+
+.capture-text {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  font: inherit;
+  font-size: 15px;
+}
+
+.capture-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.capture-keys {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

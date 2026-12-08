@@ -366,6 +366,7 @@ names in Notes are proposals for the slice, not commitments.
 | `create_note` | `create_note` | |
 | `template_starters` | `list_template_starters` | |
 | `write_file` | `edit_file`, `patch_file`, `append_to_file` | |
+| `append_file` | `append_to_file` | quick capture's daily note and inbox |
 | `make_dir` | `create_folder` | |
 | `rename_path` | `rename`, `move_files` | |
 | `delete_path` | `delete_file` | |
@@ -404,6 +405,9 @@ names in Notes are proposals for the slice, not commitments.
 | `cancel_update` | excluded (app updates) | |
 | `finish_update` | excluded (app updates) | |
 | `sync_menu` | excluded (window: native menu bar state) | |
+| `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
+| `show_capture` | excluded (window: quick capture window) | |
+| `hide_capture` | excluded (window: quick capture window) | |
 | `import_file` | `import_file` | raw route in the app |
 | `smoke_context` | excluded (native-smoke test harness) | |
 | `smoke_external` | excluded (native-smoke test harness) | |

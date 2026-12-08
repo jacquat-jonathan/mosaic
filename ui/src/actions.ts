@@ -10,8 +10,7 @@ import { errorMessage } from "./ipc/types";
 import { displayName } from "./views/FileTree";
 import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
-import { resolveLink } from "./links";
-import { dailyPath, dayStamp, fillTemplate } from "./daily";
+import { ensureDailyNote } from "./daily";
 import { CALENDAR_TAB } from "./views/specialTabs";
 
 /** Folder for a new note, per Settings › "New notes go in". */
@@ -293,44 +292,14 @@ export async function newOfKind(dir: string, kind: (typeof NEW_KINDS)[number]) {
   if (path) useVault.getState().setRenaming(path);
 }
 
-/** Opens today's daily note, creating it (from the template, if one is set) the first time. */
 /**
  * Opens a day's daily note (default today), creating it from the template if needed. For today,
- * the unfinished tasks of the last daily note move into it first (carry-over, crates/mosaic-core/src/days.rs).
+ * the unfinished tasks of the last daily note move into it first (see `ensureDailyNote`).
  */
 export async function openDailyNote(d = new Date(), opts: { newTab?: boolean } = {}) {
   if (!vaultPrefs().daily_notes_enabled) return;
-  const { daily_folder: dailyFolder, daily_template: dailyTemplate, daily_format } = vaultPrefs();
-  const existing = (await api.days(dayStamp(d), dayStamp(d), dayStamp())).days[0]?.note;
-  const path = existing ?? dailyPath(dailyFolder, d, daily_format);
   const vault = useVault.getState();
-  const exists = () => useVault.getState().entries.some((e) => e.path === path);
-  let content: string | null = null;
-  if (!exists()) {
-    let template = "";
-    if (dailyTemplate) {
-      const t = resolveLink(dailyTemplate, vault.entries, null);
-      template = t ? ((await api.read(t)).content ?? "") : "";
-      if (!t) vault.setError(`The daily note template “${dailyTemplate}” wasn't found; the note starts empty.`);
-    }
-    content = fillTemplate(template || "# {{title}}\n\n", d);
-  }
-  let created = false;
-  if (dayStamp(d) === dayStamp()) {
-    try {
-      created = (await api.carryOver(dayStamp(d), path, content)).created;
-    } catch (e) {
-      vault.setError(`Unfinished tasks weren't carried over: ${errorMessage(e)}`);
-    }
-  }
-  if (!created && content !== null) {
-    try {
-      await api.create(path, content);
-    } catch (e) {
-      // Created meanwhile (another window or an agent): just open it.
-      if ((e as { code?: string }).code !== "already_exists") throw e;
-    }
-  }
+  const path = await ensureDailyNote(d, { prefs: vaultPrefs(), entries: vault.entries, warn: vault.setError });
   await useWorkspace.getState().open(path, { newTab: opts.newTab ?? false });
 }
 

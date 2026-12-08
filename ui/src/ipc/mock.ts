@@ -2479,6 +2479,18 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
+  appendFile: async (path, content, root) => {
+    checkRoot({ root });
+    const p = norm(path);
+    const existed = files.has(p);
+    const cur = files.get(p)?.content ?? "";
+    const next = `${cur && !cur.endsWith("\n") ? `${cur}\n` : cur}${content}`;
+    const out = write(p, next);
+    track(p, existed ? "edited" : "created", next);
+    // The real watcher reports the write to every window, the main one included.
+    emit("vault-changed", { paths: [p], root_missing: false });
+    return out;
+  },
   makeDir: async (path) => {
     const a: Record<string, unknown> = { path };
     {
@@ -2615,6 +2627,10 @@ export const mockCommands: typeof commands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
+  // No global shortcuts or second window in the browser: `?window=capture` shows the form instead.
+  setCaptureShortcut: async () => null,
+  showCapture: async () => {},
+  hideCapture: async () => {},
   linkMention: async (source, line, text, target) => {
     const a: Record<string, unknown> = { source, line, text, target };
     {
@@ -2923,6 +2939,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   create_note: ["createNote", ["request"]],
   template_starters: ["templateStarters", []],
   write_file: ["writeFile", ["path", "content", "expectedHash", "root"]],
+  append_file: ["appendFile", ["path", "content", "root"]],
   make_dir: ["makeDir", ["path"]],
   rename_path: ["renamePath", ["from", "to"]],
   delete_path: ["deletePath", ["path"]],
@@ -2930,6 +2947,9 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   unlinked_mentions: ["unlinkedMentions", ["path"]],
   print_window: ["printWindow", []],
   sync_menu: ["syncMenu", ["items"]],
+  set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
+  show_capture: ["showCapture", []],
+  hide_capture: ["hideCapture", []],
   link_mention: ["linkMention", ["source", "line", "text", "target"]],
   get_agent_rules: ["getAgentRules", []],
   set_agent_rules: ["setAgentRules", ["rules"]],

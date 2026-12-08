@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { AgentRun } from "../ipc/types";
 import { FRESH_MS, MAX_BANNERS, pickBanners } from "./deliver";
 import type { Notification } from "./registry";
 import { deriveNotifications } from "./registry";
@@ -70,4 +71,41 @@ test("events and work sessions starting soon become reminders", () => {
   });
   expect(derived.map((n) => n.id)).toEqual(["starting-soon:event:e1:k", "starting-soon:session:s1"].reverse());
   expect(derived.every((n) => n.target.view === "calendar")).toBe(true);
+});
+
+test("a run on a note shows a banner only once it ends, without the note or the person's answer", () => {
+  registerBuiltInSources();
+  const run = (id: number, status: string, patch: Partial<AgentRun> = {}): AgentRun => ({
+    id,
+    agent: "translate",
+    title: "Translate",
+    started: now / 1000 - 120,
+    finished: now / 1000 - 60,
+    late: false,
+    status,
+    trigger: "On Salary talk",
+    answer: "Bonjour",
+    error: null,
+    proposals: 0,
+    subject: { kind: "note", path: "Private/Salary talk.md", task_id: null, title: "Salary talk" },
+    reply: "French",
+    ...patch,
+  });
+  const all = deriveNotifications({
+    now: new Date(now),
+    proposals: [],
+    tasks: [],
+    runs: [
+      run(1, "queued", { finished: null }),
+      run(2, "running", { finished: null }),
+      run(3, "cancelled"),
+      run(4, "skipped", { error: "This note no longer exists." }),
+      run(5, "done"),
+      run(6, "failed", { error: "Claude Code stopped (error)", finished: now / 1000 - 90 }),
+    ],
+  });
+  expect(pickBanners(all, none, none, { now, focused: false }).banners).toEqual([
+    { title: "Translate finished", body: undefined },
+    { title: "Translate failed", body: "Claude Code stopped (error)" },
+  ]);
 });

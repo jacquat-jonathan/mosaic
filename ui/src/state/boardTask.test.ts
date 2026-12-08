@@ -37,6 +37,13 @@ test("goes to the Board already on screen in another pane instead of opening a s
   expect(takeBoardTask()).toBe("t1");
 });
 
+test("goes to a pinned Board behind another tab, which stays pinned", async () => {
+  useWorkspace.setState({ panes: [{ id: "p", tabs: [board, run], active: run, pinned: [board] }] });
+  await request("t1");
+  expect(ws().panes).toEqual([{ id: "p", tabs: [board, run], active: board, pinned: [board] }]);
+  expect(takeBoardTask()).toBe("t1");
+});
+
 test("the latest of two requests wins", async () => {
   openBoardTask("t1");
   await request("t2");

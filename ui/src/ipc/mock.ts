@@ -984,8 +984,8 @@ function checkRunOn(agent: Agent, subject: RunSubject) {
 /** Like `tessera::check_subject`: throws why a workflow can't run on this, or returns it as it is now. */
 function checkSubject(subject: RunSubject): RunSubject {
   if (subject.kind === "task") {
-    const task = plannerTasks.find((t) => t.id === subject.id && !t.archived_at && !t.trashed_at);
-    if (!task) throw err("invalid", "This task is no longer on the Board.");
+    const task = plannerTasks.find((t) => t.id === subject.id);
+    if (!task || mockTaskHidden(task.id)) throw err("invalid", "This task is no longer on the Board.");
     return { kind: "task", id: task.id, title: task.title };
   }
   if (hiddenFromAgents(subject.path)) throw err("invalid", "This is hidden from AI, so workflows can't use it.");

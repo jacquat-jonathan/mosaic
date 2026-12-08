@@ -1033,6 +1033,24 @@ describe("browser mock integrations", () => {
     });
   });
 
+  it("skips a run waiting on a subtask once its parent task is archived", async () => {
+    const root = (await mockCommands.currentVault())!.root;
+    await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", null);
+    const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
+    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null });
+    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id });
+    const on = (id: string) => mockCommands.tesseraRunOn("sort", { kind: "task", id }, null, root);
+    const first = await on(parent.id);
+    const second = await on(child.id);
+    expect(second.waiting).toBe(true);
+    await mockCommands.plannerArchiveTask(parent.id, parent.revision);
+    finishMockRun(first.id);
+    const { runs } = await mockCommands.tesseraStatus();
+    const error = "This task is no longer on the Board.";
+    expect(runs.find((r) => r.id === second.id)).toMatchObject({ status: "skipped", error });
+    await expect(on(child.id)).rejects.toMatchObject({ code: "invalid", message: error });
+  });
+
   it("covers proposal decisions, rules, bookmarks, vault creation and updater states", async () => {
     const createdId = mockPropose("Coverage proposal.md", "created", "tester");
     const editedId = mockPropose("Welcome.md", "edited", "tester");

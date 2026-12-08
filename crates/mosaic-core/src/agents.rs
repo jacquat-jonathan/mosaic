@@ -469,6 +469,32 @@ mod tests {
         assert!(odd.ask.is_none());
     }
 
+    #[test]
+    fn a_double_quoted_question_reads_back_exactly() {
+        // The lines the workflow form writes for `ask`: always double-quoted, even `0b101` and `yes`.
+        let long = format!("{}end", "word ".repeat(30));
+        let cases = [
+            ("0b101", "ask: \"0b101\"".to_string()),
+            ("0o7", "ask: \"0o7\"".to_string()),
+            ("yes", "ask: \"yes\"".to_string()),
+            ("Language: which?", "ask: \"Language: which?\"".to_string()),
+            (
+                "say \"hi\" \\ back",
+                "ask: \"say \\\"hi\\\" \\\\ back\"".to_string(),
+            ),
+            (long.as_str(), format!("ask: \"{long}\"")),
+        ];
+        for (text, line) in cases {
+            let a = parse_agent(
+                "Agents/T.md",
+                "T",
+                false,
+                &format!("---\n{line}\n---\nGo.\n"),
+            );
+            assert_eq!(a.ask.as_deref(), Some(text.trim()), "{line}");
+        }
+    }
+
     fn ws(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();
         for (p, c) in files {

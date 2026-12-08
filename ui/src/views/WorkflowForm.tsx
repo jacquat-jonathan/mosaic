@@ -32,10 +32,10 @@ export function mayChange(folders: string[], scopes: string[]): string[] {
 
 const isKind = (value: string): value is SubjectKind => (RUN_ON_KINDS as readonly string[]).includes(value);
 
-/** The question as a YAML scalar. Words YAML 1.1 reads as a boolean or null are quoted, so they stay text. */
+/** The question as a double-quoted YAML scalar: Rust only keeps a string, and `0b101` or `yes` must stay one. */
 function askNode(doc: Document, ask: string) {
   const node = doc.createNode(ask) as Scalar;
-  if (/^(y|n|yes|no|on|off|true|false|null|~)$/i.test(ask)) node.type = "QUOTE_DOUBLE";
+  node.type = "QUOTE_DOUBLE";
   return node;
 }
 
@@ -85,7 +85,7 @@ export function workflowContent(
     else doc.delete("ask");
   }
   const body = instructions === undefined ? source.slice(fm?.[0].length ?? 0) : `\n${instructions.trim()}\n`;
-  return `---\n${doc.toString()}---${instructions === undefined && fm ? body : `\n${body}`}`;
+  return `---\n${doc.toString(doc.has("ask") ? { lineWidth: 0 } : undefined)}---${instructions === undefined && fm ? body : `\n${body}`}`;
 }
 export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => void }) {
   const agents = useAttention((s) => s.agents);

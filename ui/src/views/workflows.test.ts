@@ -131,3 +131,13 @@ test("a question reads back exactly as typed", () => {
     expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]).ask, ask).toBe(ask);
   }
 });
+test("the question is always written double-quoted, on one line, so Rust reads it back as text", () => {
+  const long = `${"word ".repeat(30)}end`;
+  for (const ask of ["0b101", "0o7", "yes", "Language: which?", 'say "hi" \\ back', long]) {
+    const out = workflowContent("---\nname: x\n---\nB\n", null, [], null, [], undefined, false, { runOn: [], ask });
+    const lines = out.split("\n").filter((l) => l.startsWith("ask:") || /^\s/.test(l));
+    expect(lines, ask).toHaveLength(1);
+    expect(lines[0], ask).toMatch(/^ask: ".*"$/);
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]).ask, ask).toBe(ask);
+  }
+});

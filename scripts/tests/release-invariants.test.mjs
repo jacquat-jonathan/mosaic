@@ -75,6 +75,12 @@ test('exact release commit survives merge; checks bind earliest containing main 
   f.git('tag', '-fa', 'v0.2.0', '-m', 'Changed annotation');
   assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: apiFor(sha) }), /Remote tag object/);
 });
+test('checks only vouch for the release when its main merge has the same tree', t => {
+  const f = released(t); f.git('checkout', 'main'); writeFileSync(join(f.root, 'other.txt'), 'merged first\n');
+  f.git('add', 'other.txt'); f.git('commit', '-m', 'Other work'); f.git('checkout', 'release/0.2.0');
+  const { sha } = merge(f);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: apiFor(sha) }), /tree differs/);
+});
 test('checks fail closed for pending/latest failures/missing shards/wrong source', () => {
   const sha = 'a'.repeat(40), r = checks(sha); verifyChecks(r, jobs(), sha);
   assert.throws(() => verifyChecks([...r, { ...r[0], run_number: 5, conclusion: 'failure' }], jobs(), sha));

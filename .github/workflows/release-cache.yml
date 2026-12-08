@@ -1,0 +1,55 @@
+name: Release build cache
+# Warms the Rust dependency cache that release.yml's build restores. Only trusted main code writes
+# it: tag runs restore it read-only, and PR runs can't write main's cache scope. It runs when the
+# Cargo inputs change and weekly, so the cache isn't evicted after GitHub's 7 idle days.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - rust-toolchain.toml
+      - .cargo/**
+      - .github/workflows/release-cache.yml
+  schedule:
+    - cron: '41 4 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-cache
+  cancel-in-progress: true
+jobs:
+  build:
+    # Same toolchain, targets, environment and build command as release.yml's build, so the
+    # cached dependency artifacts match what the release compiles.
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Read pinned Rust version
+        id: rust-version
+        run: echo "version=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-09-11
+        with:
+          toolchain: ${{ steps.rust-version.outputs.version }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-universal
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install dependencies
+        run: |
+          bash scripts/check-toolchain.sh node
+          pnpm install --frozen-lockfile
+          git diff --exit-code -- Cargo.lock pnpm-lock.yaml
+      - name: Build universal app
+        run: bash scripts/install.sh --universal --build-only

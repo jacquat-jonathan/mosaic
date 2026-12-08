@@ -97,8 +97,8 @@ export async function startRunOn(agent: Agent, subject: RunSubject): Promise<voi
 
 /**
  * The "Run workflow" item for this note, selection or task, with the matching workflows as its submenu.
- * `prepare` runs once a workflow is chosen, before its question: it returns the item to run on, or `null`
- * to start nothing.
+ * `prepare` runs once a workflow is chosen, before its question, and before leaving to set workflows up:
+ * it returns the item to run on, or `null` to stay and start nothing.
  */
 export async function runWorkflowItem(
   subject: RunSubject,
@@ -110,6 +110,10 @@ export async function runWorkflowItem(
   const start = async (agent: Agent) => {
     const ready = prepare ? await prepare() : subject;
     if (ready && current()) await startRunOn(agent, ready);
+  };
+  const setUp = async () => {
+    if (prepare && (!(await prepare()) || !current())) return;
+    useUi.getState().openView("workflows");
   };
   const workflows = workflowsFor(subject.kind).map(
     (agent): MenuItem => ({
@@ -124,7 +128,7 @@ export async function runWorkflowItem(
     children: [
       ...workflows,
       ...(workflows.length ? [{ label: "", separator: true }] : []),
-      { label: "Set up workflows…", action: () => useUi.getState().openView("workflows") },
+      { label: "Set up workflows…", action: () => void setUp() },
     ],
   };
 }

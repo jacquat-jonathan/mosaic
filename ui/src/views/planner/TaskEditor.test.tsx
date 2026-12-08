@@ -513,6 +513,59 @@ describe("Run workflow", () => {
     expect(api.tesseraRunOn).not.toHaveBeenCalled();
   });
 
+  describe("Set up workflows…", () => {
+    const openView = vi.fn();
+    beforeEach(() => {
+      openView.mockReset();
+      useUi.setState({ openView });
+      // Nothing set up yet: the menu has no other entry.
+      useAttention.setState({ agents: [] });
+    });
+
+    test("saves the edits before leaving the Board", async () => {
+      let finish!: (saved: PlannerTask) => void;
+      vi.mocked(api.updatePlannerTask).mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      render(ui(task()));
+      await userEvent.type(screen.getByLabelText("Title"), " now");
+      await choose("Set up workflows…");
+      expect(api.updatePlannerTask).toHaveBeenCalledExactlyOnceWith(
+        "task-1",
+        expect.objectContaining({ expected_revision: 3, title: "Ship release now" }),
+      );
+      expect(openView).not.toHaveBeenCalled();
+      const saved = task({ revision: 4, title: "Ship release now" });
+      await act(async () => finish(saved));
+      expect(handlers.onChanged).toHaveBeenCalledExactlyOnceWith(saved);
+      expect(openView).toHaveBeenCalledExactlyOnceWith("workflows");
+      expect(api.tesseraRunOn).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["an error", new Error("save failed"), "save failed", false],
+      ["a task changed elsewhere", { code: "conflict", message: "revision changed" }, "revision changed", true],
+    ])("stays with the edits and shows %s when it can't save", async (_name, reason, text, conflict) => {
+      vi.mocked(api.updatePlannerTask).mockRejectedValue(reason);
+      render(ui(task()));
+      await userEvent.type(screen.getByLabelText("Title"), " now");
+      await choose("Set up workflows…");
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(!!screen.queryByRole("button", { name: "Reload" })).toBe(conflict);
+      expect(screen.getByLabelText("Title")).toHaveProperty("value", "Ship release now");
+      expect(openView).not.toHaveBeenCalled();
+    });
+
+    test("leaves at once when nothing was edited", async () => {
+      render(ui(task()));
+      await choose("Set up workflows…");
+      await waitFor(() => expect(openView).toHaveBeenCalledExactlyOnceWith("workflows"));
+      expect(api.updatePlannerTask).not.toHaveBeenCalled();
+    });
+  });
+
   test("still starts when the saved task reaches the Board before the save returns", async () => {
     let finish!: (saved: PlannerTask) => void;
     vi.mocked(api.updatePlannerTask).mockReturnValue(

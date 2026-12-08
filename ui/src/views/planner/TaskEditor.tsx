@@ -161,7 +161,7 @@ export function TaskEditor({
     description !== task.description ||
     due !== (task.due_date ?? "") ||
     estimate !== (task.estimate_minutes?.toString() ?? "");
-  /** Saves the edits for the workflow just chosen. `null` if they couldn't be saved. */
+  /** Saves the edits for the menu entry just chosen. `null` if they couldn't be saved. */
   const prepareRun = async (): Promise<RunSubject | null> => {
     let saved: PlannerTask | null = task;
     if (edited) {

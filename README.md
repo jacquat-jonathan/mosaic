@@ -54,7 +54,8 @@ Links you click open in your browser.
   separate from planner tasks.
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
-  folders, pause controls, safe event chains and run details.
+  folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text
+  or a Board task from its menu.
 - **File tree:** drag and drop to move (links follow), ⌘/⇧-click multi-selection, and a right-click
   menu to duplicate, move, copy links or paths and reveal in Finder. Click the vault name to switch
   between recent vaults or create a new one.
@@ -344,8 +345,11 @@ can change them (except the agents folder and HTML preview permissions) and the 
 MCP, and can read but never change the folder rules for agents.
 
 Workflow creation/editing is one page. Schedules and note-created events can coexist; manual Run now
-is always available. Changes require review by default. Existing agents retain their identity and
-custom source fields; saving configures the workflow without running or unpausing it.
+is always available. **Run on this** chooses whether the workflow appears in the **Run workflow** menu of
+notes, selected text and Board tasks (none by default), and can set a question to ask when a person
+starts it. Notes in folders hidden from AI can't be used. If the workflow is already running, the new
+run waits in Runs, where it can be cancelled. Changes require review by default. Existing agents retain
+their identity and custom source fields; saving configures the workflow without running or unpausing it.
 
 ## Develop
 

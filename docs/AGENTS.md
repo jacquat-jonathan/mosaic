@@ -306,9 +306,12 @@ re-reads every file (slow in a large vault); it changes no notes.
 
 Tessera runs the person's workflows (agents with a `schedule` or `on` events) inside the Mosaic app.
 `get_tessera_status` shows whether everything is paused, the workflow-chain depth limit, each
-workflow (paused, running, queued requests, a broken trigger) and the most recent runs. Check
-`scheduler_active`: when it is false the app isn't checking in (closed, on another vault, or it
-crashed), so a run shown as running may already have ended, and changes wait until Mosaic is open.
+workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
+requests and the waiting runs a person started on a note, selected text or a Board task. The person's
+replies to a workflow's question are never included, and a run on a note that has since been hidden
+from you, moved or deleted is listed without its details. Check `scheduler_active`: when it is false
+the app isn't checking in (closed, on another vault, or it crashed), so a run shown as running may
+already have ended, and changes wait until Mosaic is open.
 
 `pause_agents` and `resume_agents` pause or resume every workflow; `pause_agent` and `resume_agent`
 one, by name (a workflow paused alone stays paused when everything is resumed). `run_agent` asks the

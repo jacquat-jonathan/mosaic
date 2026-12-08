@@ -7,6 +7,7 @@ import { useChat } from "./chat";
 import { noteSelection } from "../editor/noteViews";
 import { isSpecialTab, viewPath } from "../views/specialTabs";
 import { vaultOperation } from "./vaultSession";
+import { errorMessage } from "../ipc/types";
 import { prefs as appPrefs } from "./settings";
 
 export interface MenuItem {
@@ -297,14 +298,48 @@ useUi.subscribe((s, prev) => {
   }
 });
 
+let cancelPending: (() => void) | null = null;
+let latestRequest = 0;
+
+// Any other menu, picker or dialog taking the place of the overlays makes a pending request stale.
+useUi.subscribe((state, prev) => {
+  if (state.menu !== prev.menu || state.picker !== prev.picker) cancelPending?.();
+});
+
 /**
- * Opens a menu whose items take time to build, at the pointer position given now. It stays closed if
- * another menu or picker opened meanwhile, or the vault changed.
+ * Opens a menu whose items take time to build, at the pointer position given now. The latest request
+ * wins: a menu still open is closed at once, and the request is dropped if anything else opens, the
+ * person presses Escape or the pointer elsewhere, or the vault changes while it builds.
  */
 export async function showMenuWhenReady(x: number, y: number, build: () => Promise<MenuItem[]>): Promise<void> {
-  const { menu, picker } = useUi.getState();
+  useUi.setState({ menu: null });
+  cancelPending?.();
+  const id = ++latestRequest;
   const current = vaultOperation();
-  const items = await build();
-  const now = useUi.getState();
-  if (current() && now.menu === menu && now.picker === picker) now.showMenu(x, y, items);
+  const stop = () => {
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("pointerdown", cancel, true);
+    if (cancelPending === cancel) cancelPending = null;
+  };
+  const cancel = () => {
+    stop();
+    latestRequest++;
+  };
+  const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && cancel();
+  cancelPending = cancel;
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("pointerdown", cancel, true);
+  let items: MenuItem[] = [];
+  let failure: unknown;
+  let failed = false;
+  try {
+    items = await build();
+  } catch (e) {
+    failed = true;
+    failure = e;
+  }
+  stop();
+  if (id !== latestRequest || !current()) return;
+  if (failed) useUi.getState().showMessage({ text: errorMessage(failure), tone: "error" });
+  else useUi.getState().showMenu(x, y, items);
 }

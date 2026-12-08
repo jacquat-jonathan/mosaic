@@ -29,9 +29,17 @@ test("run a workflow on a note from the tree, answer its question and follow the
   await expect(message).toContainText("Summarize note is running on");
   await expect(message).toContainText("Welcome");
 
-  await page.evaluate(() => {
-    const mosaic = window as unknown as { __mosaic: { finishMockRun(id: number): void } };
-    mosaic.__mosaic.finishMockRun(1);
+  await page.evaluate(async () => {
+    const { __mosaic } = window as unknown as {
+      __mosaic: {
+        mockInvoke(command: string, args: object): Promise<{ runs: { id: number; agent: string; status: string }[] }>;
+        finishMockRun(id: number): void;
+      };
+    };
+    const { runs } = await __mosaic.mockInvoke("tessera_status", {});
+    const run = runs.find((r) => r.agent === "summarize-note" && r.status === "running");
+    if (!run) throw new Error("the run isn't running");
+    __mosaic.finishMockRun(run.id);
   });
   await expect(message).toContainText("Summarize note finished on");
 });

@@ -1,0 +1,73 @@
+import { expect, test } from "vitest";
+import { FRESH_MS, MAX_BANNERS, pickBanners } from "./deliver";
+import type { Notification } from "./registry";
+import { deriveNotifications } from "./registry";
+import { registerBuiltInSources, STARTING_SOON_MINUTES } from "./sources";
+
+const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+const note = (o: Partial<Notification>): Notification => ({
+  id: "workflow-finished:1",
+  kind: "workflow-finished",
+  severity: "info",
+  title: "Digest finished",
+  at: now - 60_000,
+  target: { view: "run", id: "1" },
+  ...o,
+});
+const none = new Set<string>();
+
+test("a fresh result shows a banner in the background, once", () => {
+  const first = pickBanners([note({})], none, none, { now, focused: false });
+  expect(first.banners).toEqual([{ title: "Digest finished", body: undefined }]);
+  const again = pickBanners([note({})], new Set(first.handled), none, { now, focused: false });
+  expect(again.banners).toEqual([]);
+});
+
+test("while Mosaic is in front only reminders show, and the rest is still marked handled", () => {
+  const items = [
+    note({}),
+    note({ id: "starting-soon:event:e1", kind: "starting-soon", title: "Standup starts at 12:05" }),
+  ];
+  const picked = pickBanners(items, none, none, { now, focused: true });
+  expect(picked.banners.map((b) => b.title)).toEqual(["Standup starts at 12:05"]);
+  expect(picked.handled).toHaveLength(2);
+});
+
+test("old runs, read items and kinds without banners stay quiet", () => {
+  const items = [
+    note({ id: "workflow-finished:old", at: now - FRESH_MS - 1 }),
+    note({ id: "workflow-failed:2", kind: "workflow-failed" }),
+    note({ id: "other:1", kind: "other" }),
+  ];
+  const picked = pickBanners(items, none, new Set(["workflow-failed:2"]), { now, focused: false });
+  expect(picked.banners).toEqual([]);
+  expect(picked.handled).toEqual(["workflow-finished:old"]);
+});
+
+test("a burst becomes one summary banner", () => {
+  const items = Array.from({ length: MAX_BANNERS + 2 }, (_, i) =>
+    note({ id: `task-due-soon:${i}`, kind: "task-due-soon", title: `Task ${i} is due today`, at: 0 }),
+  );
+  const picked = pickBanners(items, none, none, { now, focused: false });
+  expect(picked.banners).toHaveLength(1);
+  expect(picked.banners[0].title).toBe(`${MAX_BANNERS + 2} new notifications in Mosaic`);
+});
+
+test("events and work sessions starting soon become reminders", () => {
+  registerBuiltInSources();
+  const at = new Date(now);
+  const derived = deriveNotifications({
+    now: at,
+    proposals: [],
+    runs: [],
+    tasks: [],
+    upcoming: [
+      { id: "e1:k", kind: "event", title: "Standup", start: now + 5 * 60_000 },
+      { id: "s1", kind: "session", title: "Write report", start: now + STARTING_SOON_MINUTES * 60_000 },
+      { id: "e2:k", kind: "event", title: "Later", start: now + (STARTING_SOON_MINUTES + 1) * 60_000 },
+      { id: "e3:k", kind: "event", title: "Started", start: now - 60_000 },
+    ],
+  });
+  expect(derived.map((n) => n.id)).toEqual(["starting-soon:event:e1:k", "starting-soon:session:s1"].reverse());
+  expect(derived.every((n) => n.target.view === "calendar")).toBe(true);
+});

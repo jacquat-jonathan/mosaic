@@ -20,12 +20,24 @@ export interface Notification {
   target: NotificationTarget;
 }
 
+/** A timed event or work session that starts soon, from the calendar. */
+export interface Upcoming {
+  /** Stable per occurrence. */
+  id: string;
+  kind: "event" | "session";
+  title: string;
+  /** Milliseconds since the epoch. */
+  start: number;
+}
+
 /** Everything sources may look at. Sources are pure functions of this snapshot. */
 export interface NotificationSnapshot {
   now: Date;
   proposals: Proposal[];
   runs: AgentRun[];
   tasks: PlannerTask[];
+  /** Timed calendar items starting today or tomorrow. */
+  upcoming?: Upcoming[];
 }
 
 /** A typed producer of one kind of notification. Register one to add a new notification type. */

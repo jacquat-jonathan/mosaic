@@ -1,0 +1,48 @@
+.mosaic-ds .feature-tour {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-6);
+  min-height: 220px;
+}
+.mosaic-ds .feature-tour-icon {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--mds-radius-group);
+  background: color-mix(in srgb, var(--mds-accent) 14%, transparent);
+  color: var(--mds-accent);
+}
+.mosaic-ds .feature-tour-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.mosaic-ds .feature-tour ul {
+  margin: 0;
+  padding-left: var(--mds-space-9);
+  line-height: var(--mds-leading);
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-3);
+}
+.mosaic-ds .feature-tour-dots {
+  display: flex;
+  gap: var(--mds-space-2);
+  justify-content: center;
+  margin-top: auto;
+}
+.mosaic-ds .feature-tour-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mds-border);
+}
+.mosaic-ds .feature-tour-dots span[data-active] {
+  background: var(--mds-accent);
+}
+.mosaic-ds .feature-tour-count {
+  margin-right: auto;
+  align-self: center;
+  color: var(--mds-text-muted);
+  font-size: var(--mds-text-small);
+}

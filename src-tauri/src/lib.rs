@@ -2,6 +2,7 @@
 
 mod assets;
 mod calendar_subscriptions;
+mod capture;
 mod chat;
 #[cfg(test)]
 mod contract_tests;
@@ -547,6 +548,22 @@ fn write_file(
     ws.files.write(&path, &content, expected_hash.as_deref())
 }
 
+/// Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture.
+#[tauri::command(async)]
+#[specta::specta]
+fn append_file(
+    state: State<AppState>,
+    path: String,
+    content: String,
+    root: Option<String>,
+) -> CmdResult<Written> {
+    let ws = state.get()?;
+    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
+        return Err(Error::Invalid("The vault changed. Try again.".into()));
+    }
+    ws.files.append(&path, &content)
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 fn make_dir(state: State<AppState>, path: String) -> CmdResult<()> {
@@ -1041,6 +1058,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             create_note,
             template_starters,
             write_file,
+            append_file,
             make_dir,
             rename_path,
             delete_path,
@@ -1079,6 +1097,9 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::cancel_update,
             update::finish_update,
             menu::sync_menu,
+            capture::set_capture_shortcut,
+            capture::show_capture,
+            capture::hide_capture,
         ])
         .constant("MENU_COMMANDS", menu::command_ids())
 }
@@ -1097,19 +1118,26 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(capture::plugin())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .manage(capture::CaptureState::default())
         .manage(update::UpdateState::default())
         .manage(chat::ChatState::default())
         .manage(tessera::TesseraState::default())
         .manage(menu::MenuState::default())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
-            if matches!(
-                event,
-                tauri::WindowEvent::CloseRequested { .. }
-                    | tauri::WindowEvent::Moved(_)
-                    | tauri::WindowEvent::Resized(_)
-            ) {
+            capture::on_window_event(window, event);
+            // Only the main window's place is remembered.
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. }
+                        | tauri::WindowEvent::Moved(_)
+                        | tauri::WindowEvent::Resized(_)
+                )
+            {
                 window_state::save(window);
             }
         })

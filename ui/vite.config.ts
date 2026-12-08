@@ -55,12 +55,22 @@ function coverageInstrumentation(): Plugin {
         filename.endsWith("/ipc/bindings.ts")
       )
         return;
+      // Rollup allows null entries in `sources`, which Babel's input map type rejects. Copy the fields
+      // by name: Rollup's SourceMap is a class, so spreading it does not carry them all.
+      const inputMap = this.getCombinedSourcemap();
       const transformed = await transformAsync(code, {
         filename,
         babelrc: false,
         configFile: false,
         sourceMaps: true,
-        inputSourceMap: this.getCombinedSourcemap(),
+        inputSourceMap: {
+          version: inputMap.version,
+          file: inputMap.file ?? "",
+          names: inputMap.names,
+          mappings: inputMap.mappings,
+          sources: inputMap.sources.map((source) => source ?? ""),
+          sourcesContent: inputMap.sourcesContent?.map((content) => content ?? ""),
+        },
         parserOpts: { plugins: ["typescript", "jsx"] },
         plugins: [[babelIstanbul, { cwd: import.meta.dirname }]],
       });

@@ -155,7 +155,7 @@ test("run a workflow on selected text from the toolbar and the palette", async (
   );
   await expect(message).toContainText("Translate finished on selected text in");
 
-  await page.keyboard.press("ControlOrMeta+p");
+  await page.keyboard.press("Meta+p");
   await page.getByRole("combobox", { name: "Type a command…", exact: true }).fill("selected text");
   await page.getByRole("option", { name: "Run workflow on selected text…", exact: true }).click();
   await page.getByRole("option", { name: "Translate…", exact: true }).click();

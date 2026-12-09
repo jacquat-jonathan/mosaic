@@ -23,6 +23,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Late and overnight sessions keep their length:** pressing the end of a session that runs past 23:00 (or the start of one before 05:00) shrank it to the visible hours. Sessions that run past midnight now draw to the bottom of their day and resize correctly.
 - **Moving an item keeps its time zone:** moving a work session or event to another time or day placed it by your Mac's time zone instead of the item's own, so items created in another zone shifted by the difference.
 - **Board fixes:** dragging cards into the same spot many times could leave two cards fighting over one place; the column is now renumbered when needed. An error while reordering epics is no longer cleared as soon as it appears. Completing a task just after midnight no longer counts today's all-day sessions as future ones.
+- **The Board asks before unsaved task changes are lost:** with changes in a task's details that you haven't saved, opening another task (by clicking its card, **Open** in its menu, a subtask, or a task's name on a workflow run), **Set up workflows…**, **New task**, switching to Archive or Deleted, dragging the task, closing its details or leaving the Board used to drop them without a word. Mosaic now asks first: **Discard changes**, or Cancel to keep editing.
 - **All-day sessions keep their length when edited:** saving a multi-day all-day work session in its editor cut it down to one day.
 
 ## 0.31.0 — 2026-11-30

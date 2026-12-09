@@ -9,7 +9,7 @@ import * as watch from "../../state/runOnWatch";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { ContextMenu, PromptDialog } from "../Overlays";
-import { TaskEditor } from "./TaskEditor";
+import { TaskEditor, type TaskDraft } from "./TaskEditor";
 
 vi.mock("./ActivityTimeline", () => ({ ActivityTimeline: () => <div data-testid="activity-timeline" /> }));
 
@@ -628,4 +628,95 @@ test("adds an active task to the to-do list once", async () => {
   await user.click(await screen.findByRole("button", { name: "Add to to-do list" }));
   expect(create).toHaveBeenCalledWith({ title: "", task_id: "task-1" });
   expect(await screen.findByRole("button", { name: "In to-do list" })).toHaveProperty("disabled", true);
+});
+
+describe("unsaved edits", () => {
+  const setup = () => {
+    const onDraft = vi.fn<(draft: TaskDraft | null) => void>();
+    const onClose = vi.fn();
+    render(
+      <TaskEditor
+        task={task()}
+        epics={[epic()]}
+        tasks={[]}
+        onChanged={vi.fn()}
+        onClose={onClose}
+        onReload={vi.fn()}
+        onDraft={onDraft}
+      />,
+    );
+    return { onDraft, onClose, draft: () => onDraft.mock.lastCall?.[0] };
+  };
+
+  test("close without a question when there are none", async () => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(useUi.getState(), "ask");
+    const { onDraft, onClose } = setup();
+    await user.click(screen.getByRole("button", { name: "Close task editor" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+    expect(onDraft).not.toHaveBeenCalled();
+  });
+
+  test("are asked about before Close: Cancel keeps them, Discard puts the task back", async () => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { onClose, draft } = setup();
+    await user.type(screen.getByLabelText("Title"), " now");
+    expect(draft()?.dirty()).toBe(true);
+
+    const close = screen.getByRole("button", { name: "Close task editor" });
+    await user.click(close);
+    await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Discard task changes?", confirmLabel: "Discard changes", danger: true }),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Ship release now");
+    expect(close).toBe(document.activeElement);
+
+    await user.click(close);
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Ship release");
+    expect(draft()).toBeNull();
+  });
+
+  test("are asked about once while the question is open", async () => {
+    const user = userEvent.setup();
+    let answer!: (ok: boolean) => void;
+    const ask = vi.spyOn(useUi.getState(), "ask").mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { draft } = setup();
+    await user.type(screen.getByLabelText("Description"), "!");
+    const current = draft()!;
+    const first = current.leave(),
+      second = current.leave();
+    expect(ask).toHaveBeenCalledOnce();
+    await act(async () => answer(false));
+    expect(await first).toBe(false);
+    expect(await second).toBe(false);
+    expect(current.dirty()).toBe(true);
+  });
+
+  test("are no longer unsaved once saved, before the Board reloads the task", async () => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(useUi.getState(), "ask");
+    vi.spyOn(api, "updatePlannerTask").mockResolvedValue(task({ revision: 4, title: "Ship it" }));
+    const { onClose, draft } = setup();
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "Ship it");
+    const current = draft()!;
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(draft()).toBeNull());
+    expect(current.dirty()).toBe(false);
+    expect(await current.leave()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Close task editor" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+  });
 });

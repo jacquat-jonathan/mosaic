@@ -20,6 +20,31 @@ import { PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 
+/** The editor's unsaved edits, while it has some. */
+export interface TaskDraft {
+  /** Whether the fields still differ from the task as last loaded or saved. */
+  dirty(): boolean;
+  /** True when there is nothing to lose, or once the person chose to discard the edits. */
+  leave(): Promise<boolean>;
+}
+
+interface Fields {
+  title: string;
+  description: string;
+  due: string;
+  estimate: string;
+}
+
+const fieldsOf = (task: PlannerTask): Fields => ({
+  title: task.title,
+  description: task.description,
+  due: task.due_date ?? "",
+  estimate: task.estimate_minutes?.toString() ?? "",
+});
+
+const differs = (a: Fields, b: Fields) =>
+  a.title !== b.title || a.description !== b.description || a.due !== b.due || a.estimate !== b.estimate;
+
 export function TaskEditor({
   task,
   epics,
@@ -28,6 +53,7 @@ export function TaskEditor({
   onClose,
   onReload,
   onSelect,
+  onDraft,
 }: {
   task: PlannerTask;
   epics: PlannerEpic[];
@@ -36,6 +62,8 @@ export function TaskEditor({
   onClose(): void;
   onReload(): void;
   onSelect?(id: string): void;
+  /** Called with the draft once the fields are edited, and with `null` once they no longer are. */
+  onDraft?(draft: TaskDraft | null): void;
 }) {
   const root = useVault((state) => state.vault?.root);
   const identity = `${root}/${task.id}/${task.revision}`;
@@ -144,8 +172,8 @@ export function TaskEditor({
         }, 0);
     }
   };
-  const save = () =>
-    run(() =>
+  const save = async () => {
+    const value = await run(() =>
       api.updatePlannerTask(task.id, {
         expected_revision: task.revision,
         title,
@@ -156,14 +184,71 @@ export function TaskEditor({
         clear_estimate: !estimate,
       }),
     );
-  const edited =
-    title !== task.title ||
-    description !== task.description ||
-    due !== (task.due_date ?? "") ||
-    estimate !== (task.estimate_minutes?.toString() ?? "");
+    // The Board reloads the task later: until then the saved task is the one the fields compare with.
+    if (value && live.current) {
+      known.current = value;
+      setSaved(value);
+    }
+    return value;
+  };
+  const [saved, setSaved] = useState<PlannerTask | null>(null);
+  /** The task as last loaded or saved, whichever is newer. */
+  const latest = saved && saved.id === task.id && saved.revision > task.revision ? saved : task;
+  const known = useRef(latest);
+  known.current = latest;
+  const fields = useRef<Fields>({ title, description, due, estimate });
+  fields.current = { title, description, due, estimate };
+  const readOnly = !!task.archived_at || !!task.trashed_at;
+  const edited = !readOnly && differs(fields.current, fieldsOf(latest));
+  const asking = useRef<Promise<boolean> | null>(null);
+  const leave = (): Promise<boolean> => {
+    if (!live.current || readOnly || !differs(fields.current, fieldsOf(known.current))) return Promise.resolve(true);
+    // The edits are being saved: stay to see whether that worked.
+    if (writing.current) return Promise.resolve(false);
+    if (asking.current) return asking.current;
+    const opener = document.activeElement as HTMLElement | null;
+    asking.current = useUi
+      .getState()
+      .ask({
+        title: "Discard task changes?",
+        body: `Your changes to "${known.current.title}" have not been saved.`,
+        confirmLabel: "Discard changes",
+        danger: true,
+      })
+      .then((ok) => {
+        asking.current = null;
+        if (opener?.isConnected) opener.focus({ preventScroll: true });
+        if (ok && live.current) {
+          const original = fieldsOf(known.current);
+          fields.current = original;
+          setTitle(original.title);
+          setDescription(original.description);
+          setDue(original.due);
+          setEstimate(original.estimate);
+        }
+        return ok;
+      });
+    return asking.current;
+  };
+  const latestLeave = useRef(leave),
+    latestDirty = useRef((): boolean => false);
+  latestLeave.current = leave;
+  latestDirty.current = () => live.current && !readOnly && differs(fields.current, fieldsOf(known.current));
+  // One object for the editor's life, so the Board can hold on to it.
+  const [draft] = useState<TaskDraft>(() => ({
+    dirty: () => latestDirty.current(),
+    leave: () => latestLeave.current(),
+  }));
+  const latestOnDraft = useRef(onDraft);
+  latestOnDraft.current = onDraft;
+  useEffect(() => {
+    if (!edited) return;
+    latestOnDraft.current?.(draft);
+    return () => latestOnDraft.current?.(null);
+  }, [edited, draft]);
   /** Saves the edits for the menu entry just chosen. `null` if they couldn't be saved. */
   const prepareRun = async (): Promise<RunSubject | null> => {
-    let saved: PlannerTask | null = task;
+    let saved: PlannerTask | null = latest;
     if (edited) {
       // The menu item that has the focus is going away.
       runButton.current?.focus();
@@ -459,7 +544,6 @@ export function TaskEditor({
       </ul>
     );
   };
-  const readOnly = !!task.archived_at || !!task.trashed_at;
   // Also archived or deleted with its epic or parent, which leaves the task itself editable.
   const onBoard = !readOnly && (lifecycles.get(task.id) ?? "active") === "active";
   const disabled = busy || decision;
@@ -472,7 +556,15 @@ export function TaskEditor({
     >
       <header>
         <h2>Task</h2>
-        <IconButton ref={closeButton} label="Close task editor" onClick={onClose}>
+        <IconButton
+          ref={closeButton}
+          label="Close task editor"
+          onClick={() =>
+            void leave().then((ok) => {
+              if (ok && live.current) onClose();
+            })
+          }
+        >
           <X size={16} />
         </IconButton>
       </header>

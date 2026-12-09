@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
@@ -10,23 +11,59 @@ import * as watch from "../../state/runOnWatch";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { useWorkspace } from "../../state/workspace";
+import type { TaskDraft } from "./TaskEditor";
 
+/** Whether the mocked editor has unsaved edits. Its `leave` asks like the real one. */
+const editorDraft = vi.hoisted(() => ({ dirty: false }));
 vi.mock("./TaskEditor", () => ({
   TaskEditor: ({
     task,
     onClose,
     onChanged,
+    onSelect,
+    onDraft,
   }: {
     task: PlannerTask;
     onClose(): void;
     onChanged(task: PlannerTask | null): void;
-  }) => (
-    <aside data-testid="task-editor">
-      Editing {task.title}
-      <button onClick={onClose}>Close task editor</button>
-      <button onClick={() => onChanged(null)}>Changed task</button>
-    </aside>
-  ),
+    onSelect?(id: string): void;
+    onDraft?(draft: TaskDraft | null): void;
+  }) => {
+    useEffect(() => () => onDraft?.(null), [onDraft]);
+    const draft: TaskDraft = {
+      dirty: () => editorDraft.dirty,
+      leave: async () => {
+        if (!editorDraft.dirty) return true;
+        const ok = await useUi.getState().ask({
+          title: "Discard task changes?",
+          body: "",
+          confirmLabel: "Discard changes",
+          danger: true,
+        });
+        if (ok) {
+          editorDraft.dirty = false;
+          onDraft?.(null);
+        }
+        return ok;
+      },
+    };
+    return (
+      <aside data-testid="task-editor">
+        Editing {task.title}
+        <button onClick={onClose}>Close task editor</button>
+        <button onClick={() => onChanged(null)}>Changed task</button>
+        <button
+          onClick={() => {
+            editorDraft.dirty = true;
+            onDraft?.(draft);
+          }}
+        >
+          Edit task
+        </button>
+        <button onClick={() => onSelect?.("t4")}>Open subtask</button>
+      </aside>
+    );
+  },
 }));
 vi.mock("./EpicEditor", () => ({
   EpicHistoryDialog: ({ epic, onClose }: { epic: PlannerEpic; onClose(): void }) => (
@@ -132,6 +169,7 @@ beforeEach(() => {
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   useVault.setState({ vault: { root: "/vault", name: "Vault" } });
   useUi.setState({ confirm: null, prompt: null });
+  editorDraft.dirty = false;
   stubLoads();
 });
 
@@ -798,6 +836,200 @@ describe("planner board", () => {
     useVault.setState({ vault: { root: "/other", name: "Other" } });
     finish("Late task");
     await waitFor(() => expect(create).not.toHaveBeenCalled());
+  });
+});
+
+describe("unsaved edits in the task editor", () => {
+  const { openView } = useUi.getState();
+  const editor = () => screen.queryByTestId("task-editor")?.textContent ?? null;
+  const card = (title: string) => screen.findByRole("article", { name: title });
+  /** The answers to "Discard task changes?", in order. */
+  let answers: boolean[];
+  let ask: ReturnType<typeof vi.fn<(opts: { title: string }) => Promise<boolean>>>;
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit task" }));
+  const asked = () => ask.mock.calls.filter(([opts]) => opts.title === "Discard task changes?").length;
+  beforeEach(() => {
+    answers = [];
+    ask = vi.fn(async (_opts: { title: string }) => answers.shift() ?? false);
+    // An earlier test replaces openView.
+    useUi.setState({ ask, menu: null, openView });
+    useWorkspace.setState({
+      panes: [{ id: "p", tabs: ["mosaic:board", "note.md"], active: "mosaic:board" }],
+      focused: "p",
+      buffers: {},
+    });
+  });
+  afterEach(() => useUi.setState({ menu: null }));
+
+  it("asks before another card, the menu's Open or a subtask replaces the editor, and only with edits", async () => {
+    render(
+      <>
+        <BoardView />
+        <ContextMenu />
+      </>,
+    );
+    fireEvent.click(await card("Task t1"));
+    fireEvent.click(await card("Task t2"));
+    expect(editor()).toContain("Task t2");
+    expect(asked()).toBe(0);
+
+    edit();
+    answers.push(false);
+    fireEvent.click(await card("Task t1"));
+    await waitFor(() => expect(asked()).toBe(1));
+    expect(editor()).toContain("Task t2");
+    answers.push(true);
+    fireEvent.click(await card("Task t1"));
+    await waitFor(() => expect(editor()).toContain("Task t1"));
+
+    edit();
+    answers.push(false, true);
+    for (let i = 0; i < 2; i++) {
+      fireEvent.contextMenu(await card("Task t2"));
+      await screen.findByRole("menu");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
+    }
+    await waitFor(() => expect(editor()).toContain("Task t2"));
+    // Discard was a question too.
+    expect(asked()).toBe(4);
+
+    edit();
+    answers.push(true);
+    fireEvent.click(screen.getByRole("button", { name: "Open subtask" }));
+    await waitFor(() => expect(editor()).toContain("Child open"));
+    expect(asked()).toBe(5);
+    // The same task again isn't a question.
+    edit();
+    fireEvent.click(screen.getByRole("button", { name: "Open subtask" }));
+    expect(asked()).toBe(5);
+  });
+
+  it("asks before the Board's tab is left, also for Set up workflows…", async () => {
+    useAttention.setState({ agents: [] });
+    render(
+      <>
+        <BoardView />
+        <ContextMenu />
+      </>,
+    );
+    fireEvent.click(await card("Task t1"));
+    await act(async () => useWorkspace.getState().activate("p", "note.md"));
+    expect(useWorkspace.getState().panes[0].active).toBe("note.md");
+    expect(asked()).toBe(0);
+    await act(async () => useWorkspace.getState().activate("p", "mosaic:board"));
+
+    fireEvent.click(await card("Task t1"));
+    edit();
+    answers.push(false);
+    await act(async () => useWorkspace.getState().activate("p", "note.md"));
+    await waitFor(() => expect(asked()).toBe(1));
+    expect(useWorkspace.getState().panes[0].active).toBe("mosaic:board");
+
+    answers.push(false, true);
+    for (let i = 0; i < 2; i++) {
+      fireEvent.contextMenu(await card("Task t2"));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Run workflow" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Set up workflows…" }));
+      await waitFor(() => expect(asked()).toBe(2 + i));
+    }
+    await waitFor(() => expect(useWorkspace.getState().panes[0].active).toBe("mosaic:workflows"));
+  });
+
+  it("asks before a task opened from a run replaces the editor, also from the archive", async () => {
+    render(<BoardView />);
+    fireEvent.click(await card("Task t1"));
+    edit();
+    answers.push(false);
+    await act(async () => openBoardTask("t2"));
+    await waitFor(() => expect(asked()).toBe(1));
+    expect(editor()).toContain("Task t1");
+    answers.push(true);
+    await act(async () => openBoardTask("t2"));
+    await waitFor(() => expect(editor()).toContain("Task t2"));
+
+    // A task archived only with its epic stays editable in the archive.
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    fireEvent.click(await card("Task archived-task"));
+    edit();
+    answers.push(false);
+    await act(async () => openBoardTask("t1"));
+    await waitFor(() => expect(asked()).toBe(3));
+    expect(editor()).toContain("Task archived-task");
+    expect((screen.getByLabelText("Planner lifecycle view") as HTMLSelectElement).value).toBe("archived");
+    answers.push(true);
+    await act(async () => openBoardTask("t1"));
+    await waitFor(() => expect(editor()).toContain("Task t1"));
+    expect((screen.getByLabelText("Planner lifecycle view") as HTMLSelectElement).value).toBe("active");
+  });
+
+  it("asks before New task, the archive and moving the edited task, and keeps the editor on it otherwise", async () => {
+    const askText = vi.fn(async () => null);
+    useUi.setState({ askText });
+    const move = vi.spyOn(api, "movePlannerTask").mockImplementation(async (id, input) => ({
+      ...activeTasks.find((item) => item.id === id)!,
+      status: input.status,
+      position: input.position,
+      revision: 2,
+    }));
+    vi.spyOn(api, "completePlannerTask").mockImplementation(async (id) => ({
+      ...activeTasks.find((item) => item.id === id)!,
+      status: "done",
+      revision: 2,
+    }));
+    vi.spyOn(api, "plannerWorkSessions").mockResolvedValue([]);
+    render(<BoardView />);
+    fireEvent.click(await card("Task t1"));
+    edit();
+
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    await waitFor(() => expect(asked()).toBe(1));
+    expect(askText).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    await waitFor(() => expect(asked()).toBe(2));
+    expect((screen.getByLabelText("Planner lifecycle view") as HTMLSelectElement).value).toBe("active");
+    expect(editor()).toContain("Task t1");
+
+    // Completing another task doesn't open it in place of the edited one.
+    fireEvent.click(screen.getByLabelText("Mark Child open done"));
+    await waitFor(() => expect(api.completePlannerTask).toHaveBeenCalled());
+    expect(asked()).toBe(2);
+    expect(editor()).toContain("Task t1");
+
+    const data = new Map<string, string>([["application/x-mosaic-planner-task", "t1"]]);
+    const dt = {
+      types: ["application/x-mosaic-planner-task"],
+      effectAllowed: "",
+      dropEffect: "",
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+    };
+    const column = screen.getByLabelText("Epic e1: Blocked");
+    fireEvent.dragOver(column, { dataTransfer: dt });
+    fireEvent.drop(column, { dataTransfer: dt });
+    await waitFor(() => expect(asked()).toBe(3));
+    expect(move).not.toHaveBeenCalled();
+
+    // Dropped on another card: asked before the column is renumbered.
+    const other = await card("Task t2");
+    fireEvent.dragOver(other, { dataTransfer: dt });
+    fireEvent.drop(other, { dataTransfer: dt });
+    await waitFor(() => expect(asked()).toBe(4));
+    expect(move).not.toHaveBeenCalled();
+
+    answers.push(true);
+    fireEvent.drop(column, { dataTransfer: dt });
+    await waitFor(() => expect(move).toHaveBeenCalledOnce());
+    expect(asked()).toBe(5);
+
+    // Discard on the lifecycle switch shows the archive.
+    edit();
+    answers.push(true);
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Planner lifecycle view") as HTMLSelectElement).value).toBe("archived"),
+    );
+    expect(asked()).toBe(6);
   });
 });
 

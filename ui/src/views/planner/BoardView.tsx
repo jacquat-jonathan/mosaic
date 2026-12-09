@@ -32,10 +32,12 @@ import {
   type PlannerTaskStatus,
 } from "../../ipc/types";
 import { takeBoardTask, useBoardTask } from "../../state/boardTask";
+import { registerDraft } from "../../state/drafts";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
-import { TaskEditor } from "./TaskEditor";
+import { TaskEditor, type TaskDraft } from "./TaskEditor";
+import { viewPath } from "../specialTabs";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
 import { treeAutoScrollStep } from "../treeAutoScroll";
@@ -54,6 +56,7 @@ import {
 const DRAG_TYPE = "application/x-mosaic-planner-task";
 const EPIC_DRAG_TYPE = "application/x-mosaic-planner-epic";
 const DEFAULT_EPIC_COLOR = "#6477d4";
+const BOARD = viewPath("board");
 export function BoardView() {
   const unavailable = useVault((state) => state.vault?.planner_unavailable);
   return unavailable ? (
@@ -95,6 +98,47 @@ function AvailableBoardView() {
   const mounted = useRef(true),
     loadVersion = useRef(0);
   const isCurrent = useCallback(() => mounted.current && vault === useVault.getState().vault, [vault]);
+  // The open task editor's unsaved edits. Leaving the Board, or opening another task, asks about them first.
+  const draft = useRef<TaskDraft | null>(null),
+    [drafting, setDrafting] = useState(false),
+    selectedRef = useRef(selectedId),
+    /** A task requested from elsewhere, kept while the Board switches to its active tasks. */
+    heldTask = useRef<string | null>(null);
+  selectedRef.current = selectedId;
+  const onDraft = useCallback((next: TaskDraft | null) => {
+    draft.current = next;
+    setDrafting(!!next);
+  }, []);
+  useEffect(() => {
+    if (!drafting) return;
+    const unregister = registerDraft(BOARD, () => draft.current?.leave() ?? Promise.resolve(true));
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      unregister();
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, [drafting]);
+  const editing = () => !!draft.current?.dirty();
+  /** True when the editor has no unsaved edits, or the person chose to discard them. */
+  const leaveEditor = () => draft.current?.leave() ?? Promise.resolve(true);
+  /** Whether the person chose to keep the editor's unsaved edits. Asks only when there are some. */
+  const keepsEdits = async () => editing() && !(await leaveEditor());
+  /** Opens a task in the editor, asking first about unsaved edits to another one. */
+  const choose = (id: string, then?: () => void) => {
+    const select = () => {
+      if (!isCurrent()) return;
+      setSelectedId(id);
+      then?.();
+    };
+    if (id === selectedRef.current || !editing()) return select();
+    void leaveEditor().then((ok) => ok && select());
+  };
+  const chooseRef = useRef(choose);
+  chooseRef.current = choose;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -189,15 +233,26 @@ function AvailableBoardView() {
         setSummary(nextSummary);
         setEpics(nextEpics);
         setTasks(nextTasks);
-        const wanted = takeBoardTask() ?? retry,
+        const wanted = takeBoardTask() ?? (lifecycle === "active" ? heldTask.current : null) ?? retry,
           requested = lifecycle === "active" ? nextTasks.find((item) => item.id === wanted) : undefined;
+        if (lifecycle === "active") heldTask.current = null;
+        // Unsaved edits to the open task are asked about before the requested task replaces it.
+        const ask =
+          !!requested &&
+          requested.id !== selectedRef.current &&
+          nextTasks.some((item) => item.id === selectedRef.current) &&
+          !!draft.current?.dirty();
         if (requested) {
-          reveal(requested.epic_id);
+          if (!ask) reveal(requested.epic_id);
           // The task's editor takes the focus, also after Retry.
           retryFocus.current = false;
         }
         retryTask.current = null;
-        setSelectedId((current) => requested?.id ?? (nextTasks.some((item) => item.id === current) ? current : null));
+        setSelectedId(
+          (current) =>
+            (ask ? undefined : requested?.id) ?? (nextTasks.some((item) => item.id === current) ? current : null),
+        );
+        if (ask) chooseRef.current(requested.id, () => reveal(requested.epic_id));
         setError(null);
       } catch (e) {
         if (valid()) {
@@ -218,8 +273,19 @@ function AvailableBoardView() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request reloads; a load under way takes it
   useEffect(() => {
     if (!request) return;
-    if (lifecycle !== "active") setLifecycle("active");
-    else if (!loading) void load();
+    if (lifecycle === "active") {
+      if (!loading) void load();
+    } else if (!draft.current?.dirty()) setLifecycle("active");
+    else {
+      // Switching to the active tasks closes the editor: the request waits for the person's answer.
+      const id = takeBoardTask();
+      if (!id) return;
+      void leaveEditor().then((ok) => {
+        if (!ok || !isCurrent()) return;
+        heldTask.current = id;
+        setLifecycle("active");
+      });
+    }
   }, [request]);
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -319,6 +385,10 @@ function AvailableBoardView() {
       return "keep" as const;
     return null;
   };
+  const endDrag = () => {
+    setDraggedId(null);
+    setDropTarget(null);
+  };
   const act = async (
     task: PlannerTask,
     epicId: string | null,
@@ -326,6 +396,9 @@ function AvailableBoardView() {
     requestedPosition?: number,
   ) => {
     if (!isCurrent() || busy.has(task.id) || task.archived_at) return;
+    // Moving the edited task gives it a new revision, which resets its editor.
+    if (task.id === selectedRef.current && (await keepsEdits())) return endDrag();
+    if (!isCurrent()) return;
     setTaskBusy(task.id, true);
     setError(null);
     try {
@@ -376,7 +449,8 @@ function AvailableBoardView() {
         if (!policy || !mounted.current || root !== useVault.getState().vault?.root) return;
         current = await api.completePlannerTask(current.id, current.revision, open, policy);
       }
-      setSelectedId(current.id);
+      // The editor stays on a task with unsaved edits.
+      if (!editing()) setSelectedId(current.id);
       await load();
     } catch (e) {
       setError(errorMessage(e));
@@ -406,6 +480,9 @@ function AvailableBoardView() {
         (item) =>
           item.id !== dragged.id && siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
       );
+    // Moving or renumbering the edited task gives it a new revision, which resets its editor. Asked before
+    // anything is written, so Cancel leaves the column as it was.
+    if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) return endDrag();
     try {
       for (const item of shifted) {
         if (!isCurrent()) return;
@@ -426,6 +503,7 @@ function AvailableBoardView() {
     await act(dragged, target.epic_id, target.status, position);
   };
   const createTask = async (epicId: string | null) => {
+    if ((await keepsEdits()) || !isCurrent()) return;
     const epicTitle = epics.find((item) => item.id === epicId)?.title;
     const title = await useUi.getState().askText({
       title: epicTitle ? `New task in ${epicTitle}` : "New task",
@@ -619,7 +697,14 @@ function AvailableBoardView() {
               label="Planner lifecycle view"
               title="Deleted items remain recoverable and can be restored."
               value={lifecycle}
-              onChange={(event) => setLifecycle(event.target.value as typeof lifecycle)}
+              onChange={(event) => {
+                const next = event.target.value as typeof lifecycle;
+                if (!editing()) setLifecycle(next);
+                else
+                  void leaveEditor().then((ok) => {
+                    if (ok && isCurrent()) setLifecycle(next);
+                  });
+              }}
             >
               <option value="active">Active</option>
               <option value="archived">Archive</option>
@@ -873,7 +958,7 @@ function AvailableBoardView() {
                                 }}
                                 onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
                                 selected={selectedId === task.id}
-                                onSelect={setSelectedId}
+                                onSelect={(id) => choose(id)}
                                 onToggleDone={(child) =>
                                   void act(child, child.epic_id, child.status === "done" ? "new" : "done")
                                 }
@@ -914,7 +999,8 @@ function AvailableBoardView() {
           task={selected}
           epics={epics}
           tasks={tasks}
-          onSelect={setSelectedId}
+          onSelect={(id) => choose(id)}
+          onDraft={onDraft}
           onClose={() => {
             setSelectedId(null);
             focusTask(selected.id);

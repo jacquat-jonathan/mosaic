@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+## 1.0.0 — 2026-12-09
+
 - **Run workflows on notes, selected text and Board tasks:** choose **Run workflow** by right-clicking a note, a tab or a Board card, from a task's details, from the toolbar that appears when you select text, or from the command palette. A workflow shows up there once you tick Notes, Selected text or Board tasks under **Run on this** in its form, and it can ask a question first, such as “Which language?”. Runs happen in the background and a message tells you when they finish or fail. A run started while the workflow is busy waits in Runs, where you can cancel it. Notes in folders hidden from AI can't be used.
 - **Workflow runs keep hidden folders private:** AI apps connected to Mosaic now see a run without its details when a note it started on, read or changed is in a folder hidden from AI, or was moved or deleted. Your own Runs list still shows everything.
 - **Graph view:** see how your notes link together, for the whole vault (“Open graph view” in the command palette) or for the notes around one note (**Open local graph** in its details). Click a note to open it, drag to pan, scroll to zoom and hover to highlight its links.

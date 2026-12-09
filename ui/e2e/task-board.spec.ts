@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import { openMockVault, runTwiceOnTask } from "./mock-vault";
 async function board(page: Page) {
   await page.goto("/");
   await openMockVault(page);
@@ -350,4 +350,108 @@ test("task details keep the parent selected while adding and persist subtask ord
   await expect(parentEditor.getByRole("list", { name: "Subtasks of Write notes", exact: true })).toContainText(
     "Check links",
   );
+});
+test("the task editor asks before its unsaved edits are lost", async ({ page }) => {
+  // Wide enough for the Board to show its cards beside the editor in a split pane.
+  await page.setViewportSize({ width: 2000, height: 1000 });
+  await page.goto("/");
+  await openMockVault(page);
+  const [runId] = await runTwiceOnTask(page);
+  // The Board on the left, the run on the right.
+  await page.evaluate(async (run) => {
+    const { mockInvoke, useWorkspace } = (
+      window as unknown as {
+        __mosaic: {
+          mockInvoke(command: string, args: object): Promise<unknown>;
+          useWorkspace: {
+            getState(): {
+              focused: string;
+              open(path: string, options: object): Promise<void>;
+              split(direction: string): void;
+              closeTab(pane: string, path: string): void;
+            };
+          };
+        };
+      }
+    ).__mosaic;
+    await mockInvoke("planner_create_task", {
+      input: {
+        epic_id: null,
+        parent_id: null,
+        title: "Ship release",
+        description: "",
+        status: "new",
+        due_date: null,
+        estimate_minutes: null,
+      },
+    });
+    await useWorkspace.getState().open("mosaic:board", { newTab: true });
+    useWorkspace.getState().split("row");
+    const right = useWorkspace.getState().focused;
+    await useWorkspace.getState().open(`mosaic:run/${run}`, { pane: right });
+    useWorkspace.getState().closeTab(right, "mosaic:board");
+  }, runId);
+  const board = page.getByRole("main", { name: "Task board", exact: true });
+  const ship = board.getByRole("article", { name: "Ship release", exact: true });
+  const fix = board.getByRole("article", { name: "Fix login", exact: true });
+  const editor = (title: string) => page.getByRole("complementary", { name: `Edit ${title}`, exact: true });
+  const question = page.getByRole("dialog").filter({ hasText: "Discard task changes?" });
+  const cancel = () => question.getByRole("button", { name: "Cancel", exact: true }).click();
+  const discard = () => question.getByRole("button", { name: "Discard changes", exact: true }).click();
+  const setUpWorkflows = async () => {
+    await fix.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Run workflow", exact: true }).hover();
+    await page.getByRole("menuitem", { name: "Set up workflows…", exact: true }).click();
+  };
+
+  // Nothing is asked without edits.
+  await ship.click();
+  await expect(editor("Ship release")).toBeVisible();
+  await fix.click();
+  await expect(editor("Fix login")).toBeVisible();
+  await expect(question).toHaveCount(0);
+
+  // Another card.
+  await editor("Fix login").getByLabel("Title", { exact: true }).fill("Fix login faster");
+  await ship.click();
+  await cancel();
+  await expect(question).toHaveCount(0);
+  await expect(editor("Fix login").getByLabel("Title", { exact: true })).toHaveValue("Fix login faster");
+  await ship.click();
+  await discard();
+  await expect(editor("Ship release")).toBeVisible();
+
+  // Open in a card's menu, and Set up workflows… in its Run workflow menu.
+  const description = editor("Ship release").getByLabel("Description", { exact: true });
+  await description.fill("Draft notes");
+  await fix.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open", exact: true }).click();
+  await cancel();
+  await setUpWorkflows();
+  await cancel();
+  await expect(board).toBeVisible();
+  await expect(description).toHaveValue("Draft notes");
+
+  // The task of a run.
+  const run = page.getByRole("group", { name: "Workflow run", exact: true });
+  await run.getByText("Run details", { exact: true }).click();
+  await run.getByRole("button", { name: "Fix login", exact: true }).click();
+  await cancel();
+  await expect(description).toHaveValue("Draft notes");
+  await run.getByRole("button", { name: "Fix login", exact: true }).click();
+  await discard();
+  await expect(editor("Fix login")).toBeVisible();
+
+  // Leaving the Board.
+  await editor("Fix login").getByLabel("Title", { exact: true }).fill("Fix login today");
+  await page
+    .getByRole("tab", { name: "Task board Close tab", exact: true })
+    .getByRole("button", { name: "Close tab", exact: true })
+    .click();
+  await cancel();
+  await expect(editor("Fix login").getByLabel("Title", { exact: true })).toHaveValue("Fix login today");
+  await setUpWorkflows();
+  await discard();
+  await expect(board).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Workflows", level: 1, exact: true })).toBeVisible();
 });

@@ -17,11 +17,11 @@
 use crate::Workspace;
 use crate::agents::{Agent, EventTrigger, SubjectKind};
 use crate::api::AppScope;
-use crate::chat::RunTranscript;
+use crate::chat::{ChatEvent, RunTranscript};
 use crate::error::{Error, Result};
 use crate::kind::FileKind;
 use crate::settings::{Access, AgentRule, AgentRun, SubjectRecord, TesseraSettings, access_for};
-use crate::vault::is_hidden_path;
+use crate::vault::{is_hidden_path, normalize};
 use crate::vault_state::VaultState;
 use crate::workflow::{Chain, RunSubject};
 use serde::{Deserialize, Serialize};
@@ -275,33 +275,142 @@ pub fn leave_queue(
     true
 }
 
-/// Removes what agents may not see from the runs: the person's replies, and everything about a
-/// subject that is hidden now or can't be checked. A note no longer at its recorded path counts as
-/// hidden, since it may have moved into a hidden folder; so deleted and openly moved notes do too.
-/// The output goes as well, as it usually describes the note. `ws` must be the agent's workspace:
-/// the app's own isn't limited by the folder rules.
+/// What a run shows agents in place of its answer when its details are left out.
+pub const REDACTED_ANSWER: &str = "(left out: this run involves a note you can't see now)";
+
+/// Removes what agents may not see from the runs. The person's replies always go. A run's details
+/// stay only if every note it names or touched (its subject, its trigger note, its changed notes
+/// and the notes of its transcript's tool calls, reads included) is still visible to agents, still
+/// at that path and, as far as the file history knows, still the same note; and if none of its
+/// text names a folder hidden from agents. Otherwise, or when this can't be checked (unreadable
+/// rules, a transcript cut short), its subject, trigger, changes, changed paths, transcript, answer
+/// and error go: the output can describe any of those notes, so it can't be kept in part. A note
+/// moved into a hidden folder, or replaced by another at its path, counts as hidden this way; so do
+/// deleted and openly moved ones. `ws` must be the agent's workspace: the app's own isn't limited
+/// by the folder rules.
 pub fn redact_for_agents(ws: &Workspace, status: &mut TesseraStatus) {
+    let hidden_folders = ws.rules().ok().map(|rules| {
+        rules
+            .into_iter()
+            .filter(|rule| rule.access == Access::Hidden)
+            .map(|rule| folded(&rule.path))
+            .filter(|path| !path.is_empty())
+            .collect::<Vec<_>>()
+    });
     for run in &mut status.runs {
         run.reply = None;
-        let hidden = run.subject.as_ref().is_some_and(|subject| {
-            subject.kind != SubjectKind::Task
-                && !subject.path.as_deref().is_some_and(|path| {
-                    ws.check_read(path).is_ok() && ws.vault.stat(path).is_ok_and(|e| !e.is_dir)
-                })
-        });
-        if !hidden {
+        if hidden_folders
+            .as_deref()
+            .is_some_and(|folders| shown_to_agents(ws, run, folders))
+        {
             continue;
         }
+        // Only fixed labels: a trigger's own text can name a note.
+        let trigger = match run.trigger.as_deref().unwrap_or_default() {
+            _ if run.subject.is_some() => "Run on this",
+            _ if run.trigger_path.is_some() => "Event",
+            t if t.starts_with("Scheduled") => "Scheduled",
+            "Manual" => "Manual",
+            "Requested" => "Requested",
+            _ => "Run",
+        };
+        run.trigger = Some(trigger.into());
         run.subject = None;
-        run.trigger = Some("Run on this".into());
         run.trigger_path = None;
         run.changes.clear();
         run.changed_paths.clear();
         run.transcript = RunTranscript::default();
-        run.answer = "(about a note hidden from agents)".into();
+        run.answer = REDACTED_ANSWER.into();
         if run.error.is_some() {
             run.error = Some("This run didn't complete.".into());
         }
+    }
+}
+
+/// Text compared with hidden folders' paths: one Unicode form, lower case.
+fn folded(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    text.nfc().collect::<String>().to_lowercase()
+}
+
+/// Whether `run`'s details may stay for an agent (`redact_for_agents`).
+fn shown_to_agents(ws: &Workspace, run: &AgentRun, hidden_folders: &[String]) -> bool {
+    if run.transcript.truncated {
+        return false;
+    }
+    // History times are in ms, a run's in whole seconds: its end is somewhere in that second, so
+    // only what happened before the second began is known to be from before the end. A note the
+    // run made in its last second counts as unknown, and is hidden rather than shown.
+    let at = run.finished.unwrap_or(run.started).saturating_mul(1000);
+    if let Some(subject) = &run.subject
+        && subject.kind != SubjectKind::Task
+        && !subject
+            .path
+            .as_deref()
+            .is_some_and(|path| same_note(ws, path, at, false))
+    {
+        return false;
+    }
+    let tool_paths = run
+        .transcript
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::Tool { path, .. } => path.as_deref(),
+            _ => None,
+        });
+    let paths_ok = run
+        .trigger_path
+        .iter()
+        .chain(&run.changed_paths)
+        .map(String::as_str)
+        .chain(tool_paths)
+        .all(|path| same_note(ws, path, at, true));
+    if !paths_ok {
+        return false;
+    }
+    let transcript_text = run
+        .transcript
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::Text { text } => Some(text.as_str()),
+            ChatEvent::Tool { summary, .. } => Some(summary.as_str()),
+            ChatEvent::ToolDone { error, .. } | ChatEvent::Done { error, .. } => error.as_deref(),
+            _ => None,
+        });
+    let text = run
+        .trigger
+        .iter()
+        .chain(&run.error)
+        .chain(&run.changes)
+        .map(String::as_str)
+        .chain([run.answer.as_str()])
+        .chain(transcript_text)
+        .map(folded)
+        .collect::<Vec<_>>();
+    !text
+        .iter()
+        .any(|text| hidden_folders.iter().any(|folder| text.contains(folder)))
+}
+
+/// Whether `path` is visible to agents and still holds what it held at `at` (ms): the same note by
+/// the file history (`History::unchanged_since`), or, if `folders` allows it, a folder. Anything
+/// that can't be checked isn't.
+fn same_note(ws: &Workspace, path: &str, at: i64, folders: bool) -> bool {
+    let (Ok(norm), Ok(real)) = (normalize(path), ws.vault.canonical_rel(path)) else {
+        return false;
+    };
+    if is_hidden_path(&real) || ws.check_read(path).is_err() {
+        return false;
+    }
+    match ws.vault.stat(path) {
+        Ok(entry) if entry.is_dir => folders,
+        Ok(_) => ws
+            .hist()
+            .unchanged_since(&[norm.as_str(), real.as_str()], at)
+            .unwrap_or(false),
+        Err(_) => false,
     }
 }
 
@@ -1006,6 +1115,43 @@ mod tests {
         assert!(!digest.running);
     }
 
+    /// A run that finished in a second after every note the test made so far.
+    fn finished_now(id: u64) -> AgentRun {
+        ended_in(id, crate::history::now_ms() / 1000 + 1)
+    }
+
+    fn ended_in(id: u64, second: i64) -> AgentRun {
+        AgentRun {
+            started: second,
+            finished: Some(second),
+            ..run_as(id, "done")
+        }
+    }
+
+    /// Waits for a new second to begin, and returns it.
+    fn next_second() -> i64 {
+        let ms = crate::history::now_ms();
+        std::thread::sleep(std::time::Duration::from_millis((1000 - ms % 1000) as u64));
+        crate::history::now_ms() / 1000
+    }
+
+    /// Asserts that none of `names` appears anywhere in the runs agents get.
+    fn assert_never_named(status: &TesseraStatus, names: &[&str]) {
+        let text = serde_json::to_string(&status.runs).unwrap();
+        for name in names {
+            assert!(!text.contains(name), "{name} in {text}");
+        }
+    }
+
+    fn tool(path: &str, writes: bool) -> ChatEvent {
+        ChatEvent::Tool {
+            id: path.into(),
+            summary: format!("Read {path}"),
+            path: Some(path.into()),
+            writes,
+        }
+    }
+
     #[test]
     fn agents_never_see_replies_or_subjects_that_are_or_may_be_hidden() {
         let f = fixture();
@@ -1017,10 +1163,11 @@ mod tests {
             f.ws.with_source(crate::history::Source::Agent)
                 .with_agent_rules(vec![rule("Priv\u{e9}", Access::Hidden)]);
         let on = |subject: RunSubject| AgentRun {
+            trigger: Some(subject.label()),
             subject: Some(subject_record(&subject)),
             reply: Some("in French".into()),
             answer: "Plan is done".into(),
-            ..run_as(1, "done")
+            ..finished_now(1)
         };
         let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
         status.runs = vec![
@@ -1043,9 +1190,10 @@ mod tests {
         for run in &status.runs[2..] {
             assert_eq!(run.subject, None);
             assert_eq!(run.trigger.as_deref(), Some("Run on this"));
-            assert_eq!(run.answer, "(about a note hidden from agents)");
+            assert_eq!(run.answer, REDACTED_ANSWER);
             assert_eq!(run.error, None);
         }
+        assert_never_named(&status, &["in French", "Priv", "PRIV"]);
     }
 
     #[test]
@@ -1078,11 +1226,171 @@ mod tests {
             let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
             status.runs = runs;
             redact_for_agents(&ws, &mut status);
-            for run in &status.runs {
-                let text = serde_json::to_string(run).unwrap();
-                assert!(!text.contains("Plan") && !text.contains("Open"), "{text}");
-            }
+            assert_never_named(&status, &["Plan", "Open"]);
         }
+    }
+
+    #[test]
+    fn event_runs_on_hidden_notes_are_hidden_from_agents() {
+        let f = fixture();
+        for path in ["Inbox/Open.md", "Secret/Idea.md"] {
+            f.ws.files.create(path, "text").unwrap();
+        }
+        let ws =
+            f.ws.with_source(crate::history::Source::Agent)
+                .with_agent_rules(vec![rule("Secret", Access::Hidden)]);
+        let on = |path: &str| AgentRun {
+            trigger: Some(format!("created in Inbox/ \u{b7} {path}")),
+            trigger_path: Some(path.into()),
+            answer: format!("Filed {path}"),
+            ..finished_now(1)
+        };
+        let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
+        status.runs = vec![on("Inbox/Open.md"), on("Secret/Idea.md")];
+        redact_for_agents(&ws, &mut status);
+        assert_eq!(
+            status.runs[0].trigger_path.as_deref(),
+            Some("Inbox/Open.md")
+        );
+        assert_eq!(status.runs[0].answer, "Filed Inbox/Open.md");
+        assert_eq!(status.runs[1].trigger.as_deref(), Some("Event"));
+        assert_eq!(status.runs[1].answer, REDACTED_ANSWER);
+        assert_never_named(&status, &["Secret", "Idea"]);
+    }
+
+    #[test]
+    fn runs_touching_notes_hidden_later_are_hidden_from_agents() {
+        let f = fixture();
+        for path in ["Open/A.md", "Journal/Day.md", "Journal/Read.md"] {
+            f.ws.files.create(path, "text").unwrap();
+        }
+        let base = || AgentRun {
+            trigger: Some("Manual".into()),
+            ..finished_now(1)
+        };
+        let runs = vec![
+            // Changed a note in a folder hidden since.
+            AgentRun {
+                changes: vec!["Edited Journal/Day".into()],
+                changed_paths: vec!["Journal/Day.md".into()],
+                answer: "Added a line to Day.".into(),
+                ..base()
+            },
+            // Only read one: the answer can describe it.
+            AgentRun {
+                transcript: RunTranscript {
+                    events: vec![tool("Journal/Read.md", false)],
+                    truncated: false,
+                },
+                answer: "It says hello.".into(),
+                ..base()
+            },
+            // Names the hidden folder only in its text.
+            AgentRun {
+                changes: vec!["Copied journal/Day to Open/A".into()],
+                changed_paths: vec!["Open/A.md".into()],
+                answer: "Copied it.".into(),
+                ..base()
+            },
+            AgentRun {
+                error: Some("couldn't read JOURNAL/Read.md".into()),
+                ..base()
+            },
+            // Its transcript was cut short, so what it read isn't known.
+            AgentRun {
+                transcript: RunTranscript {
+                    events: vec![],
+                    truncated: true,
+                },
+                answer: "Done.".into(),
+                ..base()
+            },
+            // Touched only visible notes, and a folder.
+            AgentRun {
+                changes: vec!["Edited Open/A".into()],
+                changed_paths: vec!["Open/A.md".into()],
+                transcript: RunTranscript {
+                    events: vec![tool("Open/A.md", true), tool("Open", false)],
+                    truncated: false,
+                },
+                answer: "Edited A.".into(),
+                ..base()
+            },
+        ];
+        let ws =
+            f.ws.with_source(crate::history::Source::Agent)
+                .with_agent_rules(vec![rule("Journal", Access::Hidden)]);
+        let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
+        status.runs = runs;
+        redact_for_agents(&ws, &mut status);
+        let (hidden, shown) = status.runs.split_at(5);
+        for run in hidden {
+            assert_eq!(run.answer, REDACTED_ANSWER);
+            assert_eq!(run.trigger.as_deref(), Some("Manual"));
+            assert!(run.changes.is_empty() && run.changed_paths.is_empty());
+            assert!(run.transcript.events.is_empty());
+        }
+        assert_eq!(
+            hidden[3].error.as_deref(),
+            Some("This run didn't complete.")
+        );
+        assert_never_named(
+            &TesseraStatus {
+                runs: hidden.to_vec(),
+                ..status_of(&ws)
+            },
+            &["Journal", "journal", "JOURNAL", "Day", "Read", "hello"],
+        );
+        assert_eq!(shown[0].answer, "Edited A.");
+        assert_eq!(shown[0].changed_paths, vec!["Open/A.md"]);
+        assert_eq!(shown[0].transcript.events.len(), 2);
+    }
+
+    #[test]
+    fn a_new_note_at_a_moved_notes_path_does_not_show_the_old_runs() {
+        // The move comes in the second the runs ended (times in seconds can't order the two), or
+        // in a later one.
+        for later in [false, true] {
+            let f = fixture();
+            f.ws.files.create("Open/Plan.md", "private plans").unwrap();
+            let ended = ended_in(1, next_second());
+            let runs = vec![
+                AgentRun {
+                    subject: Some(subject_record(&note("Open/Plan.md"))),
+                    trigger: Some("On Plan".into()),
+                    answer: "Summed up the private plans.".into(),
+                    ..ended.clone()
+                },
+                AgentRun {
+                    trigger: Some("created in Open/ \u{b7} Open/Plan.md".into()),
+                    trigger_path: Some("Open/Plan.md".into()),
+                    changes: vec!["Edited Open/Plan".into()],
+                    changed_paths: vec!["Open/Plan.md".into()],
+                    answer: "Tidied the private plans.".into(),
+                    ..ended
+                },
+            ];
+            if later {
+                next_second();
+            }
+            f.ws.files
+                .rename("Open/Plan.md", "Secret/Plan.md", false)
+                .unwrap();
+            f.ws.files.create("Open/Plan.md", "new").unwrap();
+            let ws =
+                f.ws.with_source(crate::history::Source::Agent)
+                    .with_agent_rules(vec![rule("Secret", Access::Hidden)]);
+            let mut status = status_of(&ws);
+            status.runs = runs;
+            redact_for_agents(&ws, &mut status);
+            assert_eq!(status.runs[0].trigger.as_deref(), Some("Run on this"));
+            assert_eq!(status.runs[1].trigger.as_deref(), Some("Event"));
+            assert_never_named(&status, &["Plan", "Open", "private"]);
+        }
+    }
+
+    fn status_of(ws: &Workspace) -> TesseraStatus {
+        status(ws, TesseraSettings::default(), |_| false, |_| 0).unwrap()
     }
 
     #[test]

@@ -308,8 +308,10 @@ Tessera runs the person's workflows (agents with a `schedule` or `on` events) in
 `get_tessera_status` shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
 requests and the waiting runs a person started on a note, selected text or a Board task. The person's
-replies to a workflow's question are never included, and a run on a note that has since been hidden
-from you, moved or deleted is listed without its details. Check `scheduler_active`: when it is false
+replies to a workflow's question are never included. A run is listed without its details (trigger,
+subject, changes, answer and error) when a note it was started on, triggered by, read or changed is
+hidden from you now, was moved or deleted, or was replaced by another note at its path, and when its
+text names a folder hidden from you. Check `scheduler_active`: when it is false
 the app isn't checking in (closed, on another vault, or it crashed), so a run shown as running may
 already have ended, and changes wait until Mosaic is open.
 

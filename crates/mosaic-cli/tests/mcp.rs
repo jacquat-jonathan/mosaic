@@ -1086,54 +1086,111 @@ fn tessera_tools_report_pause_and_request_runs() {
     assert!(err, "{missing}");
 }
 
-/// The person's reply to a workflow's question is theirs, and a run on a note that is hidden now
-/// says nothing about that note.
+/// The person's reply to a workflow's question is theirs, and a run involving a note that is hidden
+/// now (or moved, or replaced by another note at its path) says nothing about that note or the run's
+/// output: the whole status names none of them.
 #[test]
 fn tessera_status_hides_replies_and_hidden_subjects() {
     let (_home, vault, settings, cache) = tessera_vault();
-    for path in ["Open/A.md", "Secret/Plan.md"] {
-        let file = vault.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, "text").unwrap();
+    // Made through Mosaic, so its file history knows them.
+    let mut person = Client::start_restricted(Some(&vault), &settings, &cache, &[]);
+    for path in [
+        "Open/A.md",
+        "Secret/Plan.md",
+        "Secret/Idea.md",
+        "Open/Moved.md",
+    ] {
+        let (err, msg) = person.call("create_file", json!({ "path": path, "content": "private" }));
+        assert!(!err, "{msg}");
     }
     let store = tessera_store(&vault, &settings);
-    let run = |id: u64, path: &str, title: &str, extra: Value| {
+    // The runs end in a later second than the notes were made: run times are whole seconds.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let run = |id: u64, extra: Value| {
         let mut run = json!({
-            "id": id, "agent": "digest", "title": "Digest", "started": id,
-            "finished": 9, "late": false, "status": "done", "answer": format!("Rewrote {title}."),
-            "error": null, "proposals": 0, "trigger": format!("On {title}"),
-            "subject": { "kind": "note", "path": path, "task_id": null, "title": title },
-            "reply": "my private reply",
-            "transcript": { "events": [{ "kind": "text", "text": title }], "truncated": false },
+            "id": id, "agent": "digest", "title": "Digest", "started": now,
+            "finished": now, "late": false, "status": "done", "answer": "Done.",
+            "error": null, "proposals": 0, "trigger": "Manual", "reply": "my private reply",
         });
         for (key, value) in extra.as_object().unwrap() {
             run[key] = value.clone();
         }
         serde_json::from_value::<mosaic_core::settings::AgentRun>(run).unwrap()
     };
-    store
-        .update_tessera(|cfg| {
-            cfg.runs = vec![
-                run(3, "Open/A.md", "A", json!({})),
-                run(
-                    2,
-                    "Secret/Plan.md",
-                    "Plan",
-                    json!({
-                        "trigger_path": "Secret/Plan.md",
-                        "changes": ["Edited Secret/Plan"],
-                        "changed_paths": ["Secret/Plan.md"],
-                    }),
-                ),
-                run(
-                    1,
-                    "Secret/Plan.md",
-                    "Plan",
-                    json!({ "status": "skipped", "error": "not found: Secret/Plan.md" }),
-                ),
-            ];
+    let on = |path: &str, title: &str| {
+        json!({
+            "trigger": format!("On {title}"),
+            "subject": { "kind": "note", "path": path, "task_id": null, "title": title },
+            "answer": format!("Rewrote {title}."),
+            "transcript": { "events": [{ "kind": "text", "text": title }], "truncated": false },
         })
-        .unwrap();
+    };
+    let mut hidden_on_subject = on("Secret/Plan.md", "Plan");
+    for (key, value) in [
+        ("trigger_path", json!("Secret/Plan.md")),
+        ("changes", json!(["Edited Secret/Plan"])),
+        ("changed_paths", json!(["Secret/Plan.md"])),
+    ] {
+        hidden_on_subject[key] = value;
+    }
+    let mut skipped = on("Secret/Plan.md", "Plan");
+    skipped["status"] = "skipped".into();
+    skipped["error"] = "not found: Secret/Plan.md".into();
+    let runs = vec![
+        run(7, on("Open/A.md", "A")),
+        run(6, hidden_on_subject),
+        run(5, skipped),
+        // An event on a note in the hidden folder.
+        run(
+            4,
+            json!({
+                "trigger": "created in Inbox/ \u{b7} Secret/Idea.md",
+                "trigger_path": "Secret/Idea.md",
+                "answer": "Filed Idea.",
+            }),
+        ),
+        // A run that only read a hidden note, and wrote about it.
+        run(
+            3,
+            json!({
+                "answer": "Plan says: private",
+                "transcript": { "events": [
+                    { "kind": "tool", "id": "t", "summary": "Read Secret/Plan",
+                      "path": "Secret/Plan.md", "writes": false },
+                ], "truncated": false },
+            }),
+        ),
+        // Changed a visible note, but names the hidden folder.
+        run(
+            2,
+            json!({
+                "changes": ["Copied Secret/Plan to Open/A"],
+                "changed_paths": ["Open/A.md"],
+                "error": "Secret/Plan.md changed meanwhile",
+            }),
+        ),
+        // On a note moved into the hidden folder since, replaced by a new one at its path.
+        run(1, on("Open/Moved.md", "Moved")),
+    ];
+    store.update_tessera(|cfg| cfg.runs = runs).unwrap();
+    // Usually in the second the runs ended, which times in seconds can't order.
+    for (tool, args) in [
+        (
+            "rename",
+            json!({ "from": "Open/Moved.md", "to": "Secret/Moved.md" }),
+        ),
+        (
+            "create_file",
+            json!({ "path": "Open/Moved.md", "content": "new" }),
+        ),
+    ] {
+        let (err, msg) = person.call(tool, args);
+        assert!(!err, "{msg}");
+    }
     store
         .set_rules(vec![
             serde_json::from_value(json!({ "path": "Secret", "access": "hidden" })).unwrap(),
@@ -1144,18 +1201,27 @@ fn tessera_status_hides_replies_and_hidden_subjects() {
     let (err, status) = c.call("get_tessera_status", json!({}));
     assert!(!err, "{status}");
     let runs = status["runs"].as_array().unwrap();
-    assert_eq!(runs.len(), 3);
-    assert!(!status.to_string().contains("my private reply"), "{status}");
+    assert_eq!(runs.len(), 7);
     assert!(runs.iter().all(|r| r["reply"].is_null()), "{status}");
     assert_eq!(runs[0]["subject"]["path"], "Open/A.md");
     assert_eq!(runs[0]["trigger"], "On A");
     assert_eq!(runs[0]["answer"], "Rewrote A.");
+    let text = status.to_string();
+    for name in ["Secret", "Plan", "Idea", "Moved", "private"] {
+        assert!(!text.contains(name), "{name} in {status}");
+    }
+    let redacted = mosaic_core::tessera::REDACTED_ANSWER;
     for run in &runs[1..] {
-        let text = run.to_string();
-        assert!(!text.contains("Secret") && !text.contains("Plan"), "{text}");
         assert!(run["subject"].is_null());
-        assert_eq!(run["trigger"], "Run on this");
-        assert_eq!(run["answer"], "(about a note hidden from agents)");
+        assert_eq!(run["answer"], redacted);
+    }
+    for (i, trigger) in [
+        (1, "Run on this"),
+        (3, "Event"),
+        (4, "Manual"),
+        (6, "Run on this"),
+    ] {
+        assert_eq!(runs[i]["trigger"], trigger, "{status}");
     }
     assert!(runs[1]["error"].is_null());
     assert_eq!(runs[2]["error"], "This run didn't complete.");

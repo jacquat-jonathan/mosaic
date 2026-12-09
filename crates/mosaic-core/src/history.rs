@@ -278,6 +278,35 @@ impl History {
             .map_err(sql_err)
     }
 
+    /// Whether the file now at one of `paths` (spellings of one path) may still be the one that was
+    /// there at `at` (ms): the history has a row for it from before `at`, and nothing at the path
+    /// was deleted, and nothing moved to it or to a folder above it, from `at` on. A move rewrites
+    /// the moved file's rows to its new path, so a file that left has no earlier rows here, and one
+    /// that arrived brings a newer `renamed` row. Only what Mosaic did is known: a file moved or
+    /// replaced in the Finder still counts as the same one.
+    pub fn unchanged_since(&self, paths: &[&str], at: i64) -> Result<bool> {
+        let mut earlier = false;
+        for path in paths {
+            let (had, replaced): (bool, bool) = self
+                .conn
+                .query_row(
+                    "SELECT
+                        EXISTS(SELECT 1 FROM versions WHERE path = ?1 AND time < ?2),
+                        EXISTS(SELECT 1 FROM versions WHERE time >= ?2
+                            AND action IN ('deleted', 'renamed')
+                            AND (path = ?1 OR substr(?1, 1, length(path) + 1) = path || '/'))",
+                    params![path, at],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(sql_err)?;
+            if replaced {
+                return Ok(false);
+            }
+            earlier |= had;
+        }
+        Ok(earlier)
+    }
+
     /// Before Mosaic changes a file: keeps its current content if the history doesn't have it yet
     /// (first change through Mosaic, or another program changed it since).
     pub fn keep_before(
@@ -685,6 +714,80 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.list("n.md", 10).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_file_moved_away_deleted_or_replaced_is_not_the_same_one() {
+        let h = h();
+        let created = |path: &str| {
+            h.record(
+                path,
+                Some("x"),
+                "hx",
+                &Source::App,
+                None,
+                Action::Created,
+                None,
+            )
+            .unwrap()
+        };
+        // Rows land strictly before or after `at`.
+        let tick = || {
+            let start = now_ms();
+            while now_ms() <= start {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            now_ms()
+        };
+        for path in [
+            "Open/Plan.md",
+            "Open/Gone.md",
+            "Open/Kept.md",
+            "Old/Plan.md",
+        ] {
+            created(path);
+        }
+        let at = tick();
+        tick();
+        let same = |path: &str| h.unchanged_since(&[path], at).unwrap();
+        assert!(same("Open/Plan.md"));
+        assert!(!same("Never.md"), "no history: can't tell");
+
+        // Moved away, then another note created at its path.
+        h.renamed("Open/Plan.md", "Secret/Plan.md", &Source::App, None)
+            .unwrap();
+        assert!(!same("Open/Plan.md"));
+        created("Open/Plan.md");
+        assert!(!same("Open/Plan.md"));
+        // Deleted, then recreated.
+        h.record(
+            "Open/Gone.md",
+            Some("x"),
+            "hx",
+            &Source::App,
+            None,
+            Action::Deleted,
+            None,
+        )
+        .unwrap();
+        created("Open/Gone.md");
+        assert!(!same("Open/Gone.md"));
+        // An older note moved in, alone or with its folder, brings rows older than `at`.
+        h.renamed("Old/Plan.md", "Elsewhere/Plan.md", &Source::App, None)
+            .unwrap();
+        h.renamed("Elsewhere", "Moved", &Source::App, None).unwrap();
+        assert!(!same("Moved/Plan.md"));
+        // Edited since is still the same note; a later change at any spelling isn't.
+        created("Open/Kept.md");
+        assert!(same("Open/Kept.md"));
+        assert!(
+            h.unchanged_since(&["open/kept.md", "Open/Kept.md"], at)
+                .unwrap()
+        );
+        assert!(
+            !h.unchanged_since(&["Open/Kept.md", "Open/Gone.md"], at)
+                .unwrap()
+        );
     }
 
     #[test]

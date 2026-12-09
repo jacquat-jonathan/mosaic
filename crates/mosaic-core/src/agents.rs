@@ -6,7 +6,8 @@
 //! shape: `name` and `description` in the frontmatter (the name defaults to the file or folder name,
 //! the description to the first line of text), the instructions below. Mosaic's own fields:
 //! `schedule` / `on` (when it runs on its own), `model`, `may-change` (folders it may write
-//! without review) and `web` (its workflow runs may use web search and fetch; off by default).
+//! without review), `web` (its workflow runs may use web search and fetch; off by default),
+//! `run-on` (the kinds of thing a person can start it on) and `ask` (a question put to them first).
 //!
 //! So Claude treats them as agents rather than documents, they're published as MCP prompts (slash
 //! commands in Claude Code) and mirrored into the vault's `.claude/skills/`, where Claude Code
@@ -23,6 +24,27 @@ use std::path::Path;
 pub const AGENTS_DIR: &str = "Agents";
 const SKILLS_DIR: &str = ".claude/skills";
 const MANIFEST: &str = ".claude/skills/.mosaic-agents.json";
+
+/// What a person can start a workflow on: a note, text selected in one, or a Board task.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum SubjectKind {
+    Note,
+    Selection,
+    Task,
+}
+
+impl SubjectKind {
+    fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_lowercase().as_str() {
+            "note" => Some(Self::Note),
+            "selection" => Some(Self::Selection),
+            "task" => Some(Self::Task),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -45,6 +67,12 @@ pub struct Agent {
     pub may_change: Vec<String>,
     /// Whether its runs may use web search and fetch (`web: true`). Off unless the person opts in.
     pub web: bool,
+    /// What a person can run it on (`run-on: [note, selection, task]`); it appears in those menus only.
+    pub run_on: Vec<SubjectKind>,
+    /// `run-on` values Mosaic doesn't know, kept so the app can say so. They never block a start.
+    pub run_on_unknown: Vec<String>,
+    /// A question put to the person when they start it (`ask`), whose reply the run receives.
+    pub ask: Option<String>,
     /// The body: what the agent does.
     pub instructions: String,
 }
@@ -86,6 +114,10 @@ struct Front {
     may_change: Option<serde_norway::Value>,
     /// A value, not a bool: `web: yes` mustn't make the whole frontmatter unreadable.
     web: Option<serde_norway::Value>,
+    /// Values, not typed fields: an odd `run-on` or `ask` mustn't make the whole frontmatter unreadable.
+    #[serde(rename = "run-on", alias = "run_on")]
+    run_on: Option<serde_norway::Value>,
+    ask: Option<serde_norway::Value>,
 }
 
 /// A validated event trigger from an agent's `on:` frontmatter.
@@ -171,6 +203,24 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
         None => (Front::default(), text),
     };
     let instructions = body.trim().to_string();
+    let mut run_on = Vec::new();
+    let mut run_on_unknown: Vec<String> = Vec::new();
+    for value in front.run_on.as_ref().map(strings).unwrap_or_default() {
+        match SubjectKind::parse(&value) {
+            Some(kind) if !run_on.contains(&kind) => run_on.push(kind),
+            Some(_) => {}
+            None => {
+                let value = value.trim().to_string();
+                if !value.is_empty() && !run_on_unknown.contains(&value) {
+                    run_on_unknown.push(value);
+                }
+            }
+        }
+    }
+    let ask = match &front.ask {
+        Some(serde_norway::Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        _ => None,
+    };
     let description = front
         .description
         .filter(|d| !d.trim().is_empty())
@@ -213,6 +263,9 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
             }
             _ => false,
         },
+        run_on,
+        run_on_unknown,
+        ask,
         instructions,
     }
 }
@@ -384,6 +437,63 @@ mod tests {
     use super::*;
     use crate::index::Index;
     use crate::vault::Vault;
+
+    #[test]
+    fn run_on_and_ask_are_read_and_unknown_values_kept() {
+        let a = parse_agent(
+            "Agents/T.md",
+            "T",
+            false,
+            "---\nrun-on: [note, Selection, folder, note]\nask: \" Which language? \"\n---\nTranslate.\n",
+        );
+        assert_eq!(a.run_on, [SubjectKind::Note, SubjectKind::Selection]);
+        assert_eq!(a.run_on_unknown, ["folder"]);
+        assert_eq!(a.ask.as_deref(), Some("Which language?"));
+        let one = parse_agent(
+            "Agents/T.md",
+            "T",
+            false,
+            "---\nrun_on: task\nask: \"\"\n---\nGo.\n",
+        );
+        assert_eq!(one.run_on, [SubjectKind::Task]);
+        assert!(one.ask.is_none());
+        let none = parse_agent("Agents/T.md", "T", false, "Go.");
+        assert!(none.run_on.is_empty() && none.ask.is_none());
+        let odd = parse_agent(
+            "Agents/T.md",
+            "T",
+            false,
+            "---\nschedule: daily 08:00\nask: [a]\n---\nGo.\n",
+        );
+        assert_eq!(odd.schedule.as_deref(), Some("daily 08:00"));
+        assert!(odd.ask.is_none());
+    }
+
+    #[test]
+    fn a_double_quoted_question_reads_back_exactly() {
+        // The lines the workflow form writes for `ask`: always double-quoted, even `0b101` and `yes`.
+        let long = format!("{}end", "word ".repeat(30));
+        let cases = [
+            ("0b101", "ask: \"0b101\"".to_string()),
+            ("0o7", "ask: \"0o7\"".to_string()),
+            ("yes", "ask: \"yes\"".to_string()),
+            ("Language: which?", "ask: \"Language: which?\"".to_string()),
+            (
+                "say \"hi\" \\ back",
+                "ask: \"say \\\"hi\\\" \\\\ back\"".to_string(),
+            ),
+            (long.as_str(), format!("ask: \"{long}\"")),
+        ];
+        for (text, line) in cases {
+            let a = parse_agent(
+                "Agents/T.md",
+                "T",
+                false,
+                &format!("---\n{line}\n---\nGo.\n"),
+            );
+            assert_eq!(a.ask.as_deref(), Some(text.trim()), "{line}");
+        }
+    }
 
     fn ws(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();

@@ -6,7 +6,9 @@ import type { Agent, AgentRun, Proposal, TesseraStatus } from "../ipc/types";
 import { api } from "../ipc/api";
 import { parse as parseYaml } from "yaml";
 import { useAttention } from "../state/attention";
+import * as boardTask from "../state/boardTask";
 import { useReview } from "../state/review";
+import { watchRunOn } from "../state/runOnWatch";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
@@ -41,6 +43,9 @@ const agent = (name: string, overrides: Partial<Agent> = {}): Agent => ({
   model: null,
   may_change: [],
   web: false,
+  run_on: [],
+  run_on_unknown: [],
+  ask: null,
   instructions: `Do the ${name} work`,
   ...overrides,
 });
@@ -195,6 +200,8 @@ beforeEach(() => {
     menu: null,
     picker: null,
     confirm: null,
+    prompt: null,
+    message: null,
     openView: vi.fn(),
     ask: vi.fn().mockResolvedValue(true),
   });
@@ -256,9 +263,14 @@ describe("workflow helpers and detail views", () => {
     expect(runState(run(1, "a", "running"))).toBe("Running");
     expect(runState(run(1, "a", "failed"))).toBe("Failed");
     expect(runState(run(1, "a", "skipped"))).toBe("Skipped");
+    expect(runState(run(1, "a", "queued"))).toBe("Waiting");
+    expect(runState(run(1, "a", "cancelled"))).toBe("Cancelled");
     expect(runState(run(1, "a", "successful"), true)).toBe("Needs review");
     expect(runState(run(1, "a", "successful"))).toBe("Completed");
     expect(runDuration(run(1, "a", "running"))).toBe("In progress");
+    expect(runDuration(run(1, "a", "queued", { finished: null }))).toBe("Waiting");
+    // It never ran: the time it waited isn't a duration.
+    expect(runDuration(run(1, "a", "cancelled", { started: 10, finished: 52 }))).toBe("—");
     expect(runDuration(run(1, "a", "skipped", { finished: null }))).toBe("—");
     expect(runDuration(run(1, "a", "successful", { started: 10, finished: 52 }))).toBe("42s");
     expect(runDuration(run(1, "a", "successful", { started: 10, finished: 82 }))).toBe("1m 12s");
@@ -299,7 +311,7 @@ describe("workflow helpers and detail views", () => {
     rerender(<WorkflowContext name="running" />);
     expect(screen.getByText("Running")).toBeTruthy();
     rerender(<WorkflowContext name="queued" />);
-    expect(screen.getByText("Queued")).toBeTruthy();
+    expect(screen.getByText("Waiting")).toBeTruthy();
     rerender(<WorkflowContext name="paused" />);
     expect(screen.getByText("Paused")).toBeTruthy();
     rerender(<WorkflowContext name="broken" />);
@@ -313,7 +325,259 @@ describe("workflow helpers and detail views", () => {
   });
 });
 
+const meeting = { kind: "note", path: "Work/Meeting 12 Dec.md", task_id: null, title: "Meeting 12 Dec" } as const;
+const waiting = run(20, "ready", "queued", {
+  title: "Extract tasks",
+  trigger: "On Meeting 12 Dec",
+  finished: null,
+  answer: "",
+  subject: meeting,
+});
+const show = (...shown: AgentRun[]) => useAttention.setState({ status: { ...status, runs: shown } });
+
+describe("runs a person started on something", () => {
+  const cancelName = "Cancel Extract tasks: On Meeting 12 Dec";
+
+  it.each([
+    ["the list", () => <Workflows runsOnly />],
+    ["its details", () => <RunDetail id="20" />],
+  ])("cancels a waiting run from %s with the keyboard, without opening it", async (_, view) => {
+    const user = userEvent.setup();
+    const cancel = vi.spyOn(api, "tesseraCancelWaiting").mockResolvedValue(null);
+    const cancelled = { ...waiting, status: "cancelled", finished: waiting.started + 5 };
+    useAttention.setState({ refresh: vi.fn(async () => show(cancelled)) });
+    show(waiting);
+    render(view());
+    screen.getByRole("button", { name: cancelName }).focus();
+    await user.keyboard("{Enter}");
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(20);
+    expect(useUi.getState().openView).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: cancelName })).toBeNull());
+    expect(screen.getByText("Cancelled")).toBeTruthy();
+    // The button is gone, so focus moves to what is left of the run instead of the page.
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  });
+
+  it.each(["running", "done", "failed", "skipped", "cancelled"])("offers no Cancel for a %s run", (state) => {
+    show({ ...waiting, status: state });
+    const { rerender } = render(<Workflows runsOnly />);
+    expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
+    rerender(<RunDetail id="20" />);
+    expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
+  });
+
+  it("shows why a run can't be cancelled and what became of it", async () => {
+    vi.spyOn(api, "tesseraCancelWaiting").mockRejectedValue(new Error("This run has already started."));
+    useAttention.setState({ refresh: vi.fn(async () => show({ ...waiting, status: "running" })) });
+    show(waiting);
+    render(<Workflows runsOnly />);
+    fireEvent.click(screen.getByRole("button", { name: cancelName }));
+    await waitFor(() =>
+      expect(useUi.getState().message).toEqual({ text: "This run has already started.", tone: "error" }),
+    );
+    expect(await screen.findByText("Running")).toBeTruthy();
+  });
+
+  const started = { text: "This run has already started.", tone: "error" };
+  const cancelTooLate = async () => {
+    vi.spyOn(api, "tesseraCancelWaiting").mockRejectedValue(new Error(started.text));
+    render(<Workflows runsOnly />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: cancelName })));
+  };
+
+  it("leaves the error on screen when the refresh shows that a watched run has started", async () => {
+    show(waiting);
+    watchRunOn(20, '"Meeting 12 Dec"', true);
+    expect(useUi.getState().message?.text).toContain("is waiting");
+    const refresh = vi.fn(async () => show({ ...waiting, status: "running" }));
+    useAttention.setState({ refresh });
+    await cancelTooLate();
+    expect(refresh).toHaveBeenCalled();
+    expect(useUi.getState().message).toEqual(started);
+  });
+
+  it("leaves the error on screen when the result of the run before it was still up", async () => {
+    const before = { ...waiting, id: 19, started: waiting.started - 1, status: "running" };
+    show(waiting, before);
+    watchRunOn(19, '"Ideas"', false);
+    watchRunOn(20, '"Meeting 12 Dec"', true);
+    const now = () => show({ ...waiting, status: "running" }, { ...before, status: "done" });
+    useAttention.setState({ refresh: vi.fn(async () => now()) });
+    await cancelTooLate();
+    expect(useUi.getState().message).toEqual(started);
+    // The refresh for the start itself can arrive last.
+    act(now);
+    expect(useUi.getState().message).toEqual(started);
+    act(() => useUi.getState().hideMessage());
+    expect(useUi.getState().message?.text).toContain("is running on");
+  });
+
+  it("shows the cancel error even if the runs can't be refreshed", async () => {
+    vi.spyOn(api, "tesseraStatus").mockRejectedValue(new Error("Runs unavailable"));
+    useAttention.setState({ refresh: useAttention.getInitialState().refresh });
+    show(waiting);
+    await cancelTooLate();
+    await waitFor(() => expect(useUi.getState().message).toEqual(started));
+    expect(useAttention.getState().error).toBe("Runs unavailable");
+  });
+
+  it("drops the cancel error when the vault changes during the refresh", async () => {
+    let finish!: () => void;
+    const refresh = () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    useAttention.setState({ refresh });
+    show(waiting);
+    await cancelTooLate();
+    act(() => useVault.setState({ vault: { root: "/other", name: "Other" } }));
+    await act(async () => finish());
+    expect(useUi.getState().message).toBeNull();
+  });
+
+  it("drops a late cancel error after the vault changes", async () => {
+    let fail!: (cause: Error) => void;
+    vi.spyOn(api, "tesseraCancelWaiting").mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    show(waiting);
+    render(<Workflows runsOnly />);
+    fireEvent.click(screen.getByRole("button", { name: cancelName }));
+    act(() => useVault.setState({ vault: { root: "/other", name: "Other" } }));
+    await act(async () => fail(new Error("This run has already started.")));
+    expect(useUi.getState().message).toBeNull();
+    expect(useAttention.getState().refresh).not.toHaveBeenCalled();
+  });
+
+  it("says that a run is waiting or was cancelled where its output would be", () => {
+    show(waiting);
+    const { rerender } = render(<RunDetail id="20" />);
+    expect(screen.getByText("Waiting to start…")).toBeTruthy();
+    rerender(<Workflows agentsOnly />);
+    expect(within(screen.getByRole("article", { name: "Agent ready" })).getByText("Waiting to start…")).toBeTruthy();
+    act(() => show({ ...waiting, status: "cancelled" }));
+    const card = within(screen.getByRole("article", { name: "Agent ready" }));
+    expect(card.getByText("Not run yet")).toBeTruthy();
+    expect(card.getByText("Ready")).toBeTruthy();
+    expect(card.queryByText(/Cancelled/)).toBeNull();
+    rerender(<RunDetail id="20" />);
+    expect(screen.getByText("Cancelled before it started.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps showing a workflow's failure after a later waiting run was cancelled", () => {
+    const failed = run(19, "ready", "failed", { started: waiting.started - 60, error: "Source unavailable" });
+    show({ ...waiting, status: "cancelled" }, failed);
+    const { rerender } = render(<Workflows agentsOnly />);
+    const card = within(screen.getByRole("article", { name: "Agent ready" }));
+    expect(card.getAllByText("Failed")).toHaveLength(2);
+    expect(card.getByText("Source unavailable")).toBeTruthy();
+    fireEvent.click(card.getByRole("button", { name: "Open run log" }));
+    expect(useUi.getState().openView).toHaveBeenCalledWith("run", "19");
+    rerender(<WorkflowContext name="ready" />);
+    expect(screen.getByText("Failed")).toBeTruthy();
+  });
+
+  it.each([
+    ["queued", "Added"],
+    ["cancelled", "Added"],
+    ["running", "Started"],
+    ["done", "Started"],
+    ["skipped", "Started"],
+  ])("labels the time of a %s run %s", (state, label) => {
+    show({ ...waiting, status: state });
+    render(<RunDetail id="20" />);
+    const time = new Date(waiting.started * 1000).toLocaleString();
+    expect(screen.getByText(time).previousElementSibling?.textContent).toBe(label);
+  });
+
+  it.each(["note", "selection"] as const)("opens the note of a %s from the run's details", async (kind) => {
+    show({ ...waiting, subject: { ...meeting, kind } });
+    render(<RunDetail id="20" />);
+    const row = screen.getByText("Subject").parentElement!;
+    fireEvent.click(within(row).getByText("Meeting 12 Dec", { selector: "button" }));
+    expect(useWorkspace.getState().open).toHaveBeenCalledWith("Work/Meeting 12 Dec.md", { newTab: true });
+  });
+
+  it("opens the Board task from the run's details", () => {
+    const open = vi.spyOn(boardTask, "openBoardTask").mockImplementation(() => {});
+    show({ ...waiting, subject: { kind: "task", path: null, task_id: "t1", title: "Fix login" } });
+    render(<RunDetail id="20" />);
+    fireEvent.click(screen.getByText("Fix login", { selector: "button" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith("t1");
+    expect(useWorkspace.getState().open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["French", "French"],
+    ["", "Left blank"],
+    [null, null],
+  ])("shows the person's answer %j as %j", (reply, shown) => {
+    show({ ...waiting, reply });
+    render(<RunDetail id="20" />);
+    if (shown) expect(screen.getByText("Answer").nextElementSibling?.textContent).toBe(shown);
+    else expect(screen.queryByText("Answer")).toBeNull();
+  });
+
+  it("has no subject or answer for other runs", () => {
+    render(<RunDetail id="3" />);
+    expect(screen.queryByText("Subject")).toBeNull();
+    expect(screen.queryByText("Answer")).toBeNull();
+  });
+});
+
+describe("Run now on a workflow with a question", () => {
+  const runNow = () => {
+    render(<Workflows />);
+    const button = within(screen.getByRole("article", { name: "Agent ready" })).getByRole("button", {
+      name: "Run now",
+    });
+    button.focus();
+    fireEvent.click(button);
+    return button;
+  };
+  beforeEach(() => useAttention.setState({ agents: [agent("ready", { ask: "Which language?" })] }));
+
+  it.each(["French", ""])("asks first and passes on the reply %j", async (reply) => {
+    runNow();
+    expect(useUi.getState().prompt?.title).toBe("Which language?");
+    expect(api.tesseraRun).not.toHaveBeenCalled();
+    await act(async () => useUi.getState().answerText(reply));
+    expect(api.tesseraRun).toHaveBeenCalledExactlyOnceWith("ready", reply);
+    expect(useUi.getState().openView).toHaveBeenCalledWith("run", "42");
+  });
+
+  it("starts nothing when the person cancels, and returns to the button", async () => {
+    const button = runNow();
+    await act(async () => useUi.getState().answerText(null));
+    expect(api.tesseraRun).not.toHaveBeenCalled();
+    expect(useUi.getState().openView).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it.each(["/other", "/vault"])("starts nothing once %s was opened during the question", async (root) => {
+    runNow();
+    act(() => useVault.setState({ vault: { root, name: "Opened since" } }));
+    await act(async () => useUi.getState().answerText("French"));
+    expect(api.tesseraRun).not.toHaveBeenCalled();
+  });
+});
+
 describe("workflow list actions", () => {
+  it("warns about unknown run-on values without disabling Run now", () => {
+    useAttention.setState({
+      agents: [agent("ready", { run_on_unknown: ["folder", "page"] })],
+    });
+    render(<Workflows />);
+    const card = screen.getByRole("article", { name: "Agent ready" });
+    expect(
+      within(card).getByText('Unknown "run-on" values: folder, page. The rest of this workflow still works.'),
+    ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Run now" })).toHaveProperty("disabled", false);
+  });
+
   it("serializes mutations and ignores a run result after the vault changes", async () => {
     let finish!: (id: number) => void;
     vi.mocked(api.tesseraRun).mockImplementationOnce(
@@ -494,8 +758,9 @@ describe("workflow list actions", () => {
 
   it("renders every state and runs, pauses, tests and opens menu actions", async () => {
     render(<Workflows />);
-    expect(screen.getByText("Queued")).toBeTruthy();
-    expect(screen.getByText("Queued runs")).toBeTruthy();
+    expect(screen.getByText("Waiting")).toBeTruthy();
+    expect(screen.getByText("Waiting runs")).toBeTruthy();
+    expect(screen.queryByText(/^Queued/)).toBeNull();
     expect(screen.getAllByText("Needs review").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Scheduler error").length).toBeGreaterThan(0);
 
@@ -503,7 +768,7 @@ describe("workflow list actions", () => {
     await waitFor(() => expect(api.tesseraPauseAll).toHaveBeenCalledWith(true));
     const readyCard = screen.getByText("Agent ready").closest("article")!;
     fireEvent.click(within(readyCard).getByRole("button", { name: "Run now" }));
-    await waitFor(() => expect(api.tesseraRun).toHaveBeenCalledWith("ready"));
+    await waitFor(() => expect(api.tesseraRun).toHaveBeenCalledWith("ready", null));
 
     const pausedCard = screen.getByText("Agent paused").closest("article")!;
     fireEvent.click(pausedCard.querySelector<HTMLButtonElement>("footer button:nth-child(2)")!);
@@ -527,8 +792,18 @@ describe("workflow list actions", () => {
     await waitFor(() => expect(useVault.getState().remove).toHaveBeenCalledWith("Agents/ready.md"));
   });
 
-  it("preserves all eight ledger states, tool warnings, errors, and named filtering", () => {
-    const states = ["ready", "queued", "running", "paused", "successful", "needs-review", "failed", "skipped"];
+  it("preserves all nine ledger states, tool warnings, errors, and named filtering", () => {
+    const states = [
+      "ready",
+      "queued",
+      "running",
+      "paused",
+      "successful",
+      "needs-review",
+      "failed",
+      "skipped",
+      "cancelled",
+    ];
     useAttention.setState({
       status: {
         ...status,
@@ -552,13 +827,14 @@ describe("workflow list actions", () => {
     const { rerender } = render(<Workflows runsOnly />);
     const rows = screen.getByRole("table", { name: "Workflow runs" }).querySelectorAll("tbody tr");
     expect(Array.from(rows).map((row) => row.querySelector(".mds-status")?.textContent)).toEqual([
+      "Cancelled",
       "Skipped",
       "Failed",
       "Needs review",
       "Completed",
       "Paused",
       "Running",
-      "Queued",
+      "Waiting",
       "Ready",
     ]);
     const failed = screen.getByRole("button", { name: "Run 7" }).closest("tr")!;

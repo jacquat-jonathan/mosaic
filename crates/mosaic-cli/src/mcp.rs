@@ -1040,6 +1040,7 @@ fn tessera_status(ws: &Workspace, limit: usize) -> ToolResult {
     for run in &mut status.runs {
         run.transcript = Default::default();
     }
+    tessera::redact_for_agents(ws, &mut status);
     let mut v = serde_json::to_value(&status).map_err(|e| e.to_string())?;
     v["scheduler_active"] = active.into();
     if !active {
@@ -2594,7 +2595,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Tessera, Mosaic's workflow scheduler: whether everything is paused, the workflow-chain depth limit, each workflow (name, schedule, `on` events, paused, running, queued run requests, trigger error) and the most recent runs (status, cause, chain, answer, error). `scheduler_active` is false when the app isn't checking in (closed, on another vault, or it crashed); then a run shown as running may already have ended, and pauses and run requests only take effect once Mosaic is open on this vault."
+        description = "Tessera, Mosaic's workflow scheduler: whether everything is paused, the workflow-chain depth limit, each workflow (name, schedule, `on` events, paused, running, queued, trigger error) and the most recent runs (status, cause, chain, answer, error). `queued` counts run requests and the waiting runs a person started on a note, selected text or a Board task. The person's replies to a workflow's question are never included, and a run on a note that has since been hidden from you, moved or deleted is listed without its details. `scheduler_active` is false when the app isn't checking in (closed, on another vault, or it crashed); then a run shown as running may already have ended, and pauses and run requests only take effect once Mosaic is open on this vault."
     )]
     async fn get_tessera_status(&self, Parameters(a): Parameters<TesseraStatusArgs>) -> ToolResult {
         tessera_status(&self.ws(), a.limit.unwrap_or(20))

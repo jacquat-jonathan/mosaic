@@ -1,7 +1,7 @@
 // Typed access to the backend. Inside Tauri this goes through `invoke`; in a plain browser (UI
 // development and tests) it falls back to an in-memory mock vault.
 
-import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent } from "./types";
+import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject } from "./types";
 import { assetGeneration, vaultOperation, isCurrentSession, type VaultSession } from "../state/vaultSession";
 import { commands, type MenuItemSync } from "./bindings";
 import { mockCommands, mockInvoke } from "./mock";
@@ -104,7 +104,13 @@ export const api = {
   /** Mirrors the agents into the vault's .claude/skills/ for Claude Code. */
   mirrorAgents: () => cmd.mirrorAgents(),
   tesseraStatus: () => cmd.tesseraStatus(),
-  tesseraRun: (name: string) => cmd.tesseraRun(name),
+  /** Run now. `reply` answers the workflow's question: null if it wasn't asked, "" if left blank. */
+  tesseraRun: (name: string, reply: string | null = null) => cmd.tesseraRun(name, reply),
+  /** Runs a workflow on one item of the vault at `root`; it waits while the workflow is busy. */
+  tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) =>
+    cmd.tesseraRunOn(name, subject, reply, root),
+  /** Cancels a run that is still waiting; refused once it has started. */
+  tesseraCancelWaiting: (id: number) => cmd.tesseraCancelWaiting(id),
   tesseraTestEvent: (name: string, path: string) => cmd.tesseraTestEvent(name, path),
   tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
   tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),

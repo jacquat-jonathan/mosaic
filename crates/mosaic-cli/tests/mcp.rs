@@ -1086,6 +1086,81 @@ fn tessera_tools_report_pause_and_request_runs() {
     assert!(err, "{missing}");
 }
 
+/// The person's reply to a workflow's question is theirs, and a run on a note that is hidden now
+/// says nothing about that note.
+#[test]
+fn tessera_status_hides_replies_and_hidden_subjects() {
+    let (_home, vault, settings, cache) = tessera_vault();
+    for path in ["Open/A.md", "Secret/Plan.md"] {
+        let file = vault.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "text").unwrap();
+    }
+    let store = tessera_store(&vault, &settings);
+    let run = |id: u64, path: &str, title: &str, extra: Value| {
+        let mut run = json!({
+            "id": id, "agent": "digest", "title": "Digest", "started": id,
+            "finished": 9, "late": false, "status": "done", "answer": format!("Rewrote {title}."),
+            "error": null, "proposals": 0, "trigger": format!("On {title}"),
+            "subject": { "kind": "note", "path": path, "task_id": null, "title": title },
+            "reply": "my private reply",
+            "transcript": { "events": [{ "kind": "text", "text": title }], "truncated": false },
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            run[key] = value.clone();
+        }
+        serde_json::from_value::<mosaic_core::settings::AgentRun>(run).unwrap()
+    };
+    store
+        .update_tessera(|cfg| {
+            cfg.runs = vec![
+                run(3, "Open/A.md", "A", json!({})),
+                run(
+                    2,
+                    "Secret/Plan.md",
+                    "Plan",
+                    json!({
+                        "trigger_path": "Secret/Plan.md",
+                        "changes": ["Edited Secret/Plan"],
+                        "changed_paths": ["Secret/Plan.md"],
+                    }),
+                ),
+                run(
+                    1,
+                    "Secret/Plan.md",
+                    "Plan",
+                    json!({ "status": "skipped", "error": "not found: Secret/Plan.md" }),
+                ),
+            ];
+        })
+        .unwrap();
+    store
+        .set_rules(vec![
+            serde_json::from_value(json!({ "path": "Secret", "access": "hidden" })).unwrap(),
+        ])
+        .unwrap();
+
+    let mut c = Client::start_restricted(Some(&vault), &settings, &cache, &[]);
+    let (err, status) = c.call("get_tessera_status", json!({}));
+    assert!(!err, "{status}");
+    let runs = status["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert!(!status.to_string().contains("my private reply"), "{status}");
+    assert!(runs.iter().all(|r| r["reply"].is_null()), "{status}");
+    assert_eq!(runs[0]["subject"]["path"], "Open/A.md");
+    assert_eq!(runs[0]["trigger"], "On A");
+    assert_eq!(runs[0]["answer"], "Rewrote A.");
+    for run in &runs[1..] {
+        let text = run.to_string();
+        assert!(!text.contains("Secret") && !text.contains("Plan"), "{text}");
+        assert!(run["subject"].is_null());
+        assert_eq!(run["trigger"], "Run on this");
+        assert_eq!(run["answer"], "(about a note hidden from agents)");
+    }
+    assert!(runs[1]["error"].is_null());
+    assert_eq!(runs[2]["error"], "This run didn't complete.");
+}
+
 /// Under `--may-change`, pausing, resuming and requesting runs need `agents:`; the status stays
 /// readable.
 #[test]

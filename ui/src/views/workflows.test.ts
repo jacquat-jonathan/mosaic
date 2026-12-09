@@ -7,6 +7,8 @@ import {
   eventFolder,
   matchesEventFolder,
 } from "./Workflows";
+import { latestRun } from "./workflowPresentation";
+import { parse as parseYaml } from "yaml";
 import type { Agent, AgentRun, Proposal } from "../ipc/types";
 
 test("workflow editing preserves unrelated frontmatter and the source body", () => {
@@ -87,4 +89,110 @@ test("a manual workflow whose frontmatter is empty or null saves without a YAML 
 test("frontmatter that is not a mapping is rejected with a readable message", () => {
   for (const source of ["---\njust text\n---\nB", "---\n- a\n---\nB"])
     expect(() => workflowContent(source, null, [], null, [])).toThrow(/mapping/);
+});
+test("the menu writes run-on as a list and ask as text, in a fixed order", () => {
+  const src = "---\nname: x\nrun_on: [task]\n---\nBody\n";
+  const out = workflowContent(src, null, [], null, [], undefined, false, {
+    runOn: ["selection", "folder", "note", "folder"],
+    ask: "  Which language?  ",
+  });
+  expect(out).not.toContain("run_on");
+  const props = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]);
+  expect(props["run-on"]).toEqual(["note", "selection", "folder"]);
+  expect(props.ask).toBe("Which language?");
+  const cleared = workflowContent(out, null, [], null, [], undefined, false, { runOn: [], ask: "   " });
+  expect(cleared).not.toContain("run-on");
+  expect(cleared).not.toContain("ask");
+});
+test("without a menu, run-on and ask are left as they are", () => {
+  const src = "---\nname: x\nrun_on: [task]\nask: Why?\n---\nBody\n";
+  const out = workflowContent(src, null, [], null, []);
+  const props = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]);
+  expect(props.run_on).toEqual(["task"]);
+  expect(props.ask).toBe("Why?");
+  expect(props["run-on"]).toBeUndefined();
+});
+test("a question reads back exactly as typed", () => {
+  for (const ask of [
+    "Language: which?",
+    "yes",
+    "No",
+    "on",
+    "null",
+    "true",
+    "#tag",
+    'say "hi"',
+    "it's",
+    "42",
+    "- a",
+    "a # b",
+    "~",
+  ]) {
+    const out = workflowContent("---\nname: x\n---\nB\n", null, [], null, [], undefined, false, { runOn: [], ask });
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]).ask, ask).toBe(ask);
+  }
+});
+test("the question is always written double-quoted, on one line, so Rust reads it back as text", () => {
+  const long = `${"word ".repeat(30)}end`;
+  for (const ask of ["0b101", "0o7", "yes", "Language: which?", 'say "hi" \\ back', long]) {
+    const out = workflowContent("---\nname: x\n---\nB\n", null, [], null, [], undefined, false, { runOn: [], ask });
+    const lines = out.split("\n").filter((l) => l.startsWith("ask:") || /^\s/.test(l));
+    expect(lines, ask).toHaveLength(1);
+    expect(lines[0], ask).toMatch(/^ask: ".*"$/);
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)![1]).ask, ask).toBe(ask);
+  }
+});
+
+test.each<[string, [id: number, status: string][], number | undefined]>([
+  [
+    "a failure before a cancelled run",
+    [
+      [2, "cancelled"],
+      [1, "failed"],
+    ],
+    1,
+  ],
+  [
+    "the running one while another waits",
+    [
+      [2, "queued"],
+      [1, "running"],
+    ],
+    1,
+  ],
+  [
+    "the newest of several results, in any order",
+    [
+      [1, "done"],
+      [3, "skipped"],
+      [2, "failed"],
+    ],
+    3,
+  ],
+  [
+    "the newest waiting run if nothing ran",
+    [
+      [1, "queued"],
+      [2, "queued"],
+      [3, "cancelled"],
+    ],
+    2,
+  ],
+  [
+    "nothing if every run was cancelled",
+    [
+      [2, "cancelled"],
+      [1, "cancelled"],
+    ],
+    undefined,
+  ],
+])("a workflow's latest run is %s", (_, runs, expected) => {
+  const run = (id: number, status: string, agent = "a") => ({ id, agent, status, started: 100 + id }) as AgentRun;
+  const all = [run(9, "failed", "other"), ...runs.map(([id, status]) => run(id, status))];
+  expect(latestRun(all, "a")?.id).toBe(expected);
+});
+
+test("the higher id is the latest of two runs that started together", () => {
+  const run = (id: number) => ({ id, agent: "a", status: "done", started: 100 }) as AgentRun;
+  expect(latestRun([run(1), run(2)], "a")?.id).toBe(2);
 });

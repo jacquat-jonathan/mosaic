@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { runTwiceOnTask } from "./mock-vault";
 
 async function openWorkflows(page: Page) {
   await page.goto("/");
@@ -104,4 +105,27 @@ test("run history follows themes and adapts to pane width at maximum scale", asy
   await page.getByRole("button", { name: "Show sidebar", exact: true }).click();
   await expect(page.locator(".sidebar")).toHaveCSS("font-size", "13px");
   await expect(page.locator(".sidebar.mosaic-ds")).toHaveCount(0);
+});
+
+test("a waiting run is cancelled from its row with the keyboard, without opening it", async ({ page }, testInfo) => {
+  await openWorkflows(page);
+  await runTwiceOnTask(page);
+  await allRuns(page);
+  const rows = page.getByRole("table", { name: "Workflow runs", exact: true }).locator("tbody tr");
+  await expect(rows.locator(".mds-status")).toHaveText(["Waiting", "Running"]);
+  const cancel = page.getByRole("button", { name: /^Cancel .*: On task Fix login$/ });
+  await expect(cancel).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("runs-ledger-waiting.png") });
+  await page.setViewportSize({ width: 480, height: 900 });
+  await expect(cancel).toBeVisible();
+  const history = page.getByRole("group", { name: "Runs ledger", exact: true });
+  await expect
+    .poll(() => history.evaluate((element) => element.scrollWidth - element.clientWidth))
+    .toBeLessThanOrEqual(1);
+  await cancel.focus();
+  await cancel.press("Enter");
+  await expect(rows.locator(".mds-status")).toHaveText(["Cancelled", "Running"]);
+  await expect(cancel).toHaveCount(0);
+  await expect(history).toBeVisible();
+  await expect(rows.first().getByRole("button")).toBeFocused();
 });

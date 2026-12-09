@@ -235,6 +235,9 @@
 .mosaic-ds .mds-runs-table .mds-run-mobile {
   display: none;
 }
+.mosaic-ds .mds-run-action {
+  margin-top: var(--mds-space-4);
+}
 .mosaic-ds .mds-runs-table .mds-text-action {
   display: block;
   padding: 0;

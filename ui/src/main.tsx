@@ -31,6 +31,8 @@ if (import.meta.env.DEV && !isCapture) {
     Object.assign(window, {
       __mosaic: {
         mockInvoke: mock.mockInvoke,
+        /** Ends a run started with "Run on this", which otherwise stays running. */
+        finishMockRun: mock.finishMockRun,
         useWorkspace: ws.useWorkspace,
         useVault: vault.useVault,
         /** Plays an agent changing bookmarks through the CLI/MCP. */

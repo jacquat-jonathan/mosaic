@@ -6,6 +6,8 @@ import { useWorkspace } from "./workspace";
 import { useChat } from "./chat";
 import { noteSelection } from "../editor/noteViews";
 import { isSpecialTab, viewPath } from "../views/specialTabs";
+import { vaultOperation } from "./vaultSession";
+import { errorMessage } from "../ipc/types";
 import { prefs as appPrefs } from "./settings";
 
 export interface MenuItem {
@@ -51,6 +53,13 @@ interface Confirm {
   confirmLabel: string;
   danger?: boolean;
   resolve(ok: boolean): void;
+}
+
+/** A short message with at most one action. It closes by itself and never takes focus. */
+export interface StatusMessage {
+  text: string;
+  tone: "info" | "error";
+  action?: { label: string; run(): void };
 }
 
 export type SettingsSection =
@@ -159,6 +168,12 @@ interface UiState {
   hideMenu(): void;
   ask(opts: Omit<Confirm, "resolve">): Promise<boolean>;
   answer(ok: boolean): void;
+  message: StatusMessage | null;
+  /** Bumped for each message, so the same text twice is announced twice. */
+  messageCount: number;
+  /** Shows a message in place of the current one. */
+  showMessage(message: StatusMessage): void;
+  hideMessage(): void;
 }
 
 const prefs = loadPrefs();
@@ -251,6 +266,10 @@ export const useUi = create<UiState>((set, get) => ({
     get().confirm?.resolve(ok);
     set({ confirm: null });
   },
+  message: null,
+  messageCount: 0,
+  showMessage: (message) => set((s) => ({ message, messageCount: s.messageCount + 1 })),
+  hideMessage: () => set({ message: null }),
 }));
 
 // Panel sizes and visibility are app preferences (the app's own storage, never the vault).
@@ -278,3 +297,57 @@ useUi.subscribe((s, prev) => {
     // Storage unavailable: sizes just aren't remembered.
   }
 });
+
+let cancelPending: (() => void) | null = null;
+let latestRequest = 0;
+
+// Any other menu, picker or dialog taking the place of the overlays makes a pending request stale.
+useUi.subscribe((state, prev) => {
+  if (state.menu !== prev.menu || state.picker !== prev.picker) cancelPending?.();
+});
+
+/**
+ * Opens a menu whose items take time to build, at the pointer position given now. The latest request
+ * wins: a menu still open is closed at once, and the request is dropped if anything else opens, the
+ * person presses Escape or the pointer elsewhere, or the vault changes while it builds. With the button
+ * that opened it as `trigger`, the same button closes it again, and it doesn't open once the button is gone.
+ */
+export async function showMenuWhenReady(
+  x: number,
+  y: number,
+  build: () => Promise<MenuItem[]>,
+  trigger?: Element,
+): Promise<void> {
+  const toggled = !!trigger && useUi.getState().menu?.trigger === trigger;
+  useUi.setState({ menu: null });
+  if (toggled) return;
+  cancelPending?.();
+  const id = ++latestRequest;
+  const current = vaultOperation();
+  const stop = () => {
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("pointerdown", cancel, true);
+    if (cancelPending === cancel) cancelPending = null;
+  };
+  const cancel = () => {
+    stop();
+    latestRequest++;
+  };
+  const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && cancel();
+  cancelPending = cancel;
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("pointerdown", cancel, true);
+  let items: MenuItem[] = [];
+  let failure: unknown;
+  let failed = false;
+  try {
+    items = await build();
+  } catch (e) {
+    failed = true;
+    failure = e;
+  }
+  stop();
+  if (id !== latestRequest || !current() || trigger?.isConnected === false) return;
+  if (failed) useUi.getState().showMessage({ text: errorMessage(failure), tone: "error" });
+  else useUi.getState().showMenu(x, y, items, trigger);
+}

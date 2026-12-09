@@ -1,5 +1,15 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { Button, Notice, Select, TextField } from "../../design-system/components";
 import {
   BoardCard,
@@ -21,7 +31,9 @@ import {
   type PlannerTask,
   type PlannerTaskStatus,
 } from "../../ipc/types";
-import { useUi } from "../../state/ui";
+import { takeBoardTask, useBoardTask } from "../../state/boardTask";
+import { runWorkflowItem } from "../../state/runOn";
+import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TaskEditor } from "./TaskEditor";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
@@ -94,6 +106,7 @@ function AvailableBoardView() {
     historyReturn = useRef<HTMLElement | null>(null),
     columnReturn = useRef<HTMLElement | null>(null);
   const retryFocus = useRef(false),
+    retryTask = useRef<string | null>(null),
     boardHeading = useRef<HTMLHeadingElement>(null),
     retryButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -136,45 +149,78 @@ function AvailableBoardView() {
     },
     [],
   );
-  const load = useCallback(async () => {
-    if (!root || !isCurrent()) return;
-    const version = ++loadVersion.current;
-    const valid = () => isCurrent() && version === loadVersion.current;
-    setLoading(true);
-    try {
-      const historical = lifecycle !== "active",
-        trashed = lifecycle === "trash",
-        [nextSummary, rawEpics, rawTasks] = await Promise.all([
-          api.plannerSummary(),
-          api.plannerEpics(historical, trashed),
-          api.plannerTasks(historical, trashed),
-        ]),
-        taskLifecycle = taskLifecycles(rawTasks, rawEpics),
-        nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
-        nextEpics = rawEpics.filter(
-          (item) =>
-            (lifecycle === "active"
-              ? !item.archived_at && !item.trashed_at
-              : lifecycle === "archived"
-                ? !!item.archived_at && !item.trashed_at
-                : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
-        );
-      if (!valid()) return;
-      setSummary(nextSummary);
-      setEpics(nextEpics);
-      setTasks(nextTasks);
-      setSelectedId((current) => (nextTasks.some((item) => item.id === current) ? current : null));
-      setError(null);
-    } catch (e) {
-      if (valid()) setError(errorMessage(e));
-    } finally {
-      if (valid()) setLoading(false);
-    }
-  }, [root, lifecycle, isCurrent]);
+  /** Clears what could hide a task in this epic. */
+  const reveal = useCallback((epicId: string | null) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      next.delete(epicId ?? "__unassigned");
+      return next;
+    });
+    setSearch("");
+    setStatusFilter("");
+    setEpicFilter("");
+  }, []);
+  /** `retry` is the requested task that the failed load before this one couldn't select. */
+  const load = useCallback(
+    async (retry: string | null = null) => {
+      if (!root || !isCurrent()) return;
+      const version = ++loadVersion.current;
+      const valid = () => isCurrent() && version === loadVersion.current;
+      setLoading(true);
+      try {
+        const historical = lifecycle !== "active",
+          trashed = lifecycle === "trash",
+          [nextSummary, rawEpics, rawTasks] = await Promise.all([
+            api.plannerSummary(),
+            api.plannerEpics(historical, trashed),
+            api.plannerTasks(historical, trashed),
+          ]),
+          taskLifecycle = taskLifecycles(rawTasks, rawEpics),
+          nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
+          nextEpics = rawEpics.filter(
+            (item) =>
+              (lifecycle === "active"
+                ? !item.archived_at && !item.trashed_at
+                : lifecycle === "archived"
+                  ? !!item.archived_at && !item.trashed_at
+                  : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
+          );
+        if (!valid()) return;
+        setSummary(nextSummary);
+        setEpics(nextEpics);
+        setTasks(nextTasks);
+        const wanted = takeBoardTask() ?? retry,
+          requested = lifecycle === "active" ? nextTasks.find((item) => item.id === wanted) : undefined;
+        if (requested) {
+          reveal(requested.epic_id);
+          // The task's editor takes the focus, also after Retry.
+          retryFocus.current = false;
+        }
+        retryTask.current = null;
+        setSelectedId((current) => requested?.id ?? (nextTasks.some((item) => item.id === current) ? current : null));
+        setError(null);
+      } catch (e) {
+        if (valid()) {
+          retryTask.current = takeBoardTask() ?? retry;
+          setError(errorMessage(e));
+        }
+      } finally {
+        if (valid()) setLoading(false);
+      }
+    },
+    [root, lifecycle, isCurrent, reveal],
+  );
   useEffect(() => {
     setSelectedId(null);
     void load();
   }, [load]);
+  const request = useBoardTask((state) => state.request);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request reloads; a load under way takes it
+  useEffect(() => {
+    if (!request) return;
+    if (lifecycle !== "active") setLifecycle("active");
+    else if (!loading) void load();
+  }, [request]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let live = true;
@@ -398,14 +444,7 @@ function AvailableBoardView() {
         estimate_minutes: null,
       });
       if (!isCurrent()) return;
-      setCollapsed((current) => {
-        const next = new Set(current);
-        next.delete(epicId ?? "__unassigned");
-        return next;
-      });
-      setSearch("");
-      setStatusFilter("");
-      setEpicFilter("");
+      reveal(epicId);
       setSelectedId(task.id);
       await load();
     } catch (e) {
@@ -596,7 +635,7 @@ function AvailableBoardView() {
               variant="secondary"
               onClick={() => {
                 retryFocus.current = true;
-                void load();
+                void load(retryTask.current);
               }}
             >
               Retry
@@ -949,6 +988,27 @@ function TaskCard({
   const nested = descendantsFrom(hierarchy, task.id),
     progress = { done: nested.filter((item) => item.status === "done").length, total: nested.length };
   const historical = readOnly || !!task.archived_at || !!task.trashed_at;
+  /** Whether the latest mouse press opened the menu. WebKit goes on to click or drag with Control-click. */
+  const menuPress = useRef(false);
+  /** `item` is the card's task or one of its subtasks. */
+  const showMenu = (item: PlannerTask, x: number, y: number) =>
+    void showMenuWhenReady(x, y, async () => [
+      { label: "Open", action: () => onSelect(item.id) },
+      ...(historical ? [] : [await runWorkflowItem({ kind: "task", id: item.id, title: item.title })]),
+    ]);
+  const onPointerMenu = (event: MouseEvent, item: PlannerTask) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menuPress.current = true;
+    showMenu(item, event.clientX, event.clientY);
+  };
+  const onMenuKey = (event: KeyboardEvent, item: PlannerTask) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = (event.target as HTMLElement).getBoundingClientRect();
+    showMenu(item, box.left, box.bottom);
+  };
   return (
     <BoardCard
       title={task.title}
@@ -958,7 +1018,10 @@ function TaskCard({
       draggable={!busy && !historical}
       dragging={dragging}
       onOpen={() => onSelect(task.id)}
-      onDragStart={onDragStart}
+      onDragStart={(event) => {
+        if (menuPress.current) event.preventDefault();
+        else onDragStart(event);
+      }}
       onDragEnd={onDragEnd}
       onDragOver={(event) => {
         if (!historical && event.dataTransfer.types.includes(DRAG_TYPE)) {
@@ -977,9 +1040,20 @@ function TaskCard({
       onClick={(event) => {
         if (!(event.target as HTMLElement).closest("button,input")) onSelect(task.id);
       }}
+      onMouseDownCapture={() => {
+        menuPress.current = false;
+      }}
+      onClickCapture={(event) => {
+        // A click from the keyboard has no press, and a detail of 0.
+        if (!menuPress.current || !event.detail) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onContextMenu={(event) => onPointerMenu(event, task)}
       data-task-id={task.id}
       tabIndex={0}
       onKeyDown={(event) => {
+        onMenuKey(event, task);
         if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           onSelect(task.id);
@@ -1016,7 +1090,12 @@ function TaskCard({
       {nested.length > 0 && (
         <ul className="planner-subtasks">
           {nested.map((child) => (
-            <li key={child.id} style={{ paddingLeft: Math.max(0, child.parent_id === task.id ? 0 : 12) }}>
+            <li
+              key={child.id}
+              style={{ paddingLeft: Math.max(0, child.parent_id === task.id ? 0 : 12) }}
+              onContextMenu={(event) => onPointerMenu(event, child)}
+              onKeyDown={(event) => onMenuKey(event, child)}
+            >
               <input
                 type="checkbox"
                 checked={child.status === "done"}

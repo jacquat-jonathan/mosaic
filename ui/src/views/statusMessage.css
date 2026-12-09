@@ -1,0 +1,43 @@
+/* The status message and the error toast share the bottom of the window, so both stay readable. */
+.toast-stack {
+  position: fixed;
+  z-index: 70;
+  inset-inline: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast-stack > .mosaic-ds {
+  width: 100%;
+  max-width: 600px;
+  pointer-events: auto;
+}
+.toast-stack > .mosaic-ds.error-toast-scope {
+  position: static;
+}
+.mosaic-ds.status-message-scope {
+  color: var(--mds-text);
+  border-radius: var(--mds-radius-control);
+  overflow: hidden;
+}
+.mosaic-ds.status-message-scope.open {
+  box-shadow: var(--mds-shadow-floating);
+}
+.mosaic-ds.status-message-scope .mds-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-5);
+  border: 0;
+}
+.mosaic-ds.status-message-scope .status-message-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.status-message-scope .mds-button,
+.mosaic-ds.status-message-scope .mds-icon-button {
+  flex: none;
+}

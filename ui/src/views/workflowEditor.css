@@ -132,3 +132,26 @@
     scroll-padding-bottom: var(--mds-space-10);
   }
 }
+.mosaic-ds.workflow-editor .workflow-run-on {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mosaic-ds.workflow-editor .workflow-run-on legend {
+  padding: 0;
+  margin-bottom: var(--mds-space-4);
+}
+.mosaic-ds.workflow-editor .workflow-run-on-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-4);
+  margin-block: var(--mds-space-4);
+}
+.mosaic-ds.workflow-editor .workflow-run-on-choice input[type="checkbox"] {
+  margin: 0;
+  width: var(--mds-icon-size);
+  height: var(--mds-icon-size);
+  flex: none;
+  accent-color: var(--mds-accent);
+}

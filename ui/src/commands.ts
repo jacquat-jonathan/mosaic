@@ -2,7 +2,7 @@
 // show their shortcuts from here.
 
 import { useUi } from "./state/ui";
-import { addProperty } from "./editor/noteViews";
+import { addProperty, noteSelection } from "./editor/noteViews";
 import { parentOf, useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import {
@@ -18,6 +18,8 @@ import {
   openVaultFolder,
   revealInTree,
 } from "./actions";
+import { kindOf } from "./ipc/kinds";
+import { pickWorkflow } from "./state/runOn";
 import { graphTab, isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
@@ -86,6 +88,10 @@ const activeDir = () => {
   return a ? parentOf(a) : "";
 };
 const hasActive = () => active() !== null;
+const activeSelection = () => {
+  const a = active();
+  return a ? noteSelection(a) : null;
+};
 
 /** Settings › Appearance › Interface scale bounds (see `sanitize`). */
 const ZOOM_MIN = 0.85;
@@ -189,6 +195,24 @@ const buildCommands = (): Command[] => [
     keys: { code: "KeyP", meta: true, shift: true },
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     run: () => void import("./export/note").then((m) => m.printNote(active()!)),
+  },
+  {
+    id: "run-workflow-note",
+    label: "Run workflow on current note…",
+    when: () => {
+      const path = active();
+      return !!path && !isSpecialTab(path) && kindOf(path) === "markdown";
+    },
+    run: () => void pickWorkflow({ kind: "note", path: active()! }),
+  },
+  {
+    id: "run-workflow-selection",
+    label: "Run workflow on selected text…",
+    when: () => !!activeSelection(),
+    run: () => {
+      const selection = activeSelection();
+      if (selection) void pickWorkflow({ kind: "selection", path: selection.path, text: selection.text });
+    },
   },
   {
     id: "file-history",

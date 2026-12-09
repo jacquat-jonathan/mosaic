@@ -344,6 +344,8 @@ names in Notes are proposals for the slice, not commitments.
 | `chat_stop` | excluded (in-app chat is itself an AI client) | |
 | `tessera_status` | `get_tessera_status` | core: `tessera::stored_status`, `scheduler_active` |
 | `tessera_run` | `run_agent` | core: `tessera::request_run`; queued, counts as a chained run |
+| `tessera_run_on` | excluded (the person's choice of item: an agent can work on the item directly, and `run_agent` starts workflows) | |
+| `tessera_cancel_waiting` | excluded (a person's waiting runs are theirs to cancel) | |
 | `tessera_test_event` | excluded (starts a run outside the queue, pauses and chain limit; agents create the matching note or use `run_agent`) | see M7b |
 | `tessera_pause_all` | `pause_agents`, `resume_agents` | core: `tessera::pause_all` |
 | `tessera_pause_agent` | `pause_agent`, `resume_agent` | core: `tessera::pause_agent` |

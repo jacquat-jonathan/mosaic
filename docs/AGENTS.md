@@ -36,7 +36,9 @@ write shows up in the app within a second.
   and, for Mosaic, `schedule`, `on` (for example `created in Daily/`), `model`, `may-change`
   (folders it may write without review, plus `planner:` if its scheduled runs may change Board
   tasks and calendar items, and `subscriptions:` for calendar subscriptions; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
-  the web; off by default); the body is its instructions. `on` can be one event or a
+  the web; off by default), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
+  appears in that kind's menu and nowhere else; unknown values are ignored) and `ask` (a question put to the person only when they start it by hand,
+  never in scheduled or event runs; their reply reaches the run); the body is its instructions. `on` can be one event or a
   list and may coexist with `schedule`; automatic workflows run only while Mosaic is open. When the
   person points you at one, or names an agent, **act
   as that agent**: follow its instructions for this task. `list_agents` lists them; each is also an MCP
@@ -304,9 +306,12 @@ re-reads every file (slow in a large vault); it changes no notes.
 
 Tessera runs the person's workflows (agents with a `schedule` or `on` events) inside the Mosaic app.
 `get_tessera_status` shows whether everything is paused, the workflow-chain depth limit, each
-workflow (paused, running, queued requests, a broken trigger) and the most recent runs. Check
-`scheduler_active`: when it is false the app isn't checking in (closed, on another vault, or it
-crashed), so a run shown as running may already have ended, and changes wait until Mosaic is open.
+workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
+requests and the waiting runs a person started on a note, selected text or a Board task. The person's
+replies to a workflow's question are never included, and a run on a note that has since been hidden
+from you, moved or deleted is listed without its details. Check `scheduler_active`: when it is false
+the app isn't checking in (closed, on another vault, or it crashed), so a run shown as running may
+already have ended, and changes wait until Mosaic is open.
 
 `pause_agents` and `resume_agents` pause or resume every workflow; `pause_agent` and `resume_agent`
 one, by name (a workflow paused alone stays paused when everything is resumed). `run_agent` asks the

@@ -56,3 +56,93 @@ describe("custom shortcuts", () => {
     useSettings.getState().set("shortcuts", {});
   });
 });
+
+describe("run-workflow-note", () => {
+  it("is offered only for a Markdown note and opens the workflow picker", async () => {
+    const { useWorkspace } = await import("./state/workspace");
+    const { useUi } = await import("./state/ui");
+    const { useVault } = await import("./state/vault");
+    const { api } = await import("./ipc/api");
+    const { vi } = await import("vitest");
+    vi.spyOn(api, "agentRules").mockResolvedValue([]);
+    useVault.setState({ vault: { root: "/a", name: "a" } });
+    const command = () => commands().find((c) => c.id === "run-workflow-note")!;
+    expect(command().label).toBe("Run workflow on current note…");
+    const at = (active: string | null) =>
+      useWorkspace.setState({ panes: [{ id: "p", tabs: active ? [active] : [], active }], focused: "p" });
+    at("Notes/Idea.md");
+    expect(command().when!()).toBe(true);
+    for (const other of ["Board.canvas", "photo.png", "mosaic:workflows", null]) {
+      at(other);
+      expect(command().when!()).toBe(false);
+    }
+    at("Notes/Idea.md");
+    command().run();
+    await vi.waitFor(() => expect(useUi.getState().picker?.placeholder).toBe('Run workflow on "Idea"'));
+    vi.restoreAllMocks();
+  });
+});
+
+describe("run-workflow-selection", () => {
+  it("needs a non-blank selection in the active note and runs on the text selected when chosen", async () => {
+    const { EditorState } = await import("@codemirror/state");
+    const { setNoteView } = await import("./editor/noteViews");
+    const { useAttention } = await import("./state/attention");
+    const { useWorkspace } = await import("./state/workspace");
+    const { useUi } = await import("./state/ui");
+    const { useVault } = await import("./state/vault");
+    const { api } = await import("./ipc/api");
+    const runOn = await import("./state/runOnWatch");
+    const { vi } = await import("vitest");
+    type View = NonNullable<Parameters<typeof setNoteView>[1]>;
+    type Agent = ReturnType<typeof useAttention.getState>["agents"][number];
+    vi.spyOn(api, "agentRules").mockResolvedValue([]);
+    vi.spyOn(runOn, "watchRunOn").mockImplementation(() => {});
+    const start = vi.spyOn(api, "tesseraRunOn").mockResolvedValue({ id: 1, waiting: false });
+    useVault.setState({ vault: { root: "/a", name: "a" } });
+    useAttention.setState({
+      agents: [{ name: "explain", title: "Explain", run_on: ["selection"], ask: null } as unknown as Agent],
+    });
+    const command = () => commands().find((c) => c.id === "run-workflow-selection")!;
+    expect(command().label).toBe("Run workflow on selected text…");
+    const at = (active: string | null) =>
+      useWorkspace.setState({ panes: [{ id: "p", tabs: active ? [active] : [], active }], focused: "p" });
+    const select = (anchor: number, head: number) =>
+      setNoteView("Idea.md", {
+        state: EditorState.create({ doc: "One   two", selection: { anchor, head } }),
+      } as View);
+
+    at("Idea.md");
+    expect(command().when!()).toBe(false);
+    select(2, 2);
+    expect(command().when!()).toBe(false);
+    select(3, 6);
+    expect(command().when!()).toBe(false);
+    select(0, 3);
+    expect(command().when!()).toBe(true);
+    for (const other of ["Other.md", "mosaic:workflows", null]) {
+      at(other);
+      expect(command().when!()).toBe(false);
+    }
+
+    at("Idea.md");
+    command().run();
+    select(6, 9);
+    await vi.waitFor(() =>
+      expect(useUi.getState().picker?.placeholder).toBe('Run workflow on selected text in "Idea"'),
+    );
+    const picker = useUi.getState().picker!;
+    picker.onPick(picker.items[0]);
+    await vi.waitFor(() =>
+      expect(start).toHaveBeenCalledExactlyOnceWith(
+        "explain",
+        { kind: "selection", path: "Idea.md", text: "One" },
+        null,
+        "/a",
+      ),
+    );
+    setNoteView("Idea.md", null);
+    useAttention.setState({ agents: [] });
+    vi.restoreAllMocks();
+  });
+});

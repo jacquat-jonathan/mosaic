@@ -15,13 +15,15 @@
 //!   agent can't pause, resume or start workflows.
 
 use crate::Workspace;
-use crate::agents::{Agent, EventTrigger};
+use crate::agents::{Agent, EventTrigger, SubjectKind};
 use crate::api::AppScope;
 use crate::chat::RunTranscript;
 use crate::error::{Error, Result};
-use crate::settings::{AgentRun, TesseraSettings};
+use crate::kind::FileKind;
+use crate::settings::{Access, AgentRule, AgentRun, SubjectRecord, TesseraSettings, access_for};
+use crate::vault::is_hidden_path;
 use crate::vault_state::VaultState;
-use crate::workflow::Chain;
+use crate::workflow::{Chain, RunSubject};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,6 +35,10 @@ pub const MAX_REQUESTS: usize = 20;
 /// A request the app hasn't picked up within this long (it was closed, or on another vault) is
 /// dropped as skipped rather than run at a surprising time later.
 pub const REQUEST_TTL_SECS: i64 = 10 * 60;
+/// The longest selected text a run can be started on.
+pub const MAX_SELECTION_CHARS: usize = 20_000;
+/// Run records kept, besides the waiting ones.
+const MAX_RUNS: usize = 100;
 /// The app's scheduler rewrites `last_checked` every 30 s; older than this, it isn't running.
 const SCHEDULER_STALE_SECS: i64 = 90;
 /// Set by the app on the `mosaic mcp` server of each workflow run: that run's id, so a run it
@@ -144,9 +150,10 @@ pub fn status(
     })
 }
 
-/// The status as another process sees it: running from the run records, queued from the requests
-/// the app hasn't taken yet (its in-memory event queue isn't visible). A run the app was killed
-/// during stays "running" in the records; `scheduler_active` tells whether the app is there.
+/// The status as another process sees it: running from the run records, queued from the records of
+/// waiting runs and the requests the app hasn't taken yet (its in-memory event queue isn't visible).
+/// A run the app was killed during stays "running" in the records; `scheduler_active` tells whether
+/// the app is there.
 pub fn stored_status(ws: &Workspace, state: &VaultState) -> Result<TesseraStatus> {
     let cfg = state.tessera()?;
     let requests = state.run_requests()?;
@@ -157,8 +164,12 @@ pub fn stored_status(ws: &Workspace, state: &VaultState) -> Result<TesseraStatus
         .map(|r| r.agent.clone())
         .collect();
     let mut queued = HashMap::<String, usize>::new();
-    for r in &requests {
-        *queued.entry(r.agent.clone()).or_default() += 1;
+    let waiting = cfg.runs.iter().filter(|r| r.status == "queued");
+    for agent in waiting
+        .map(|r| &r.agent)
+        .chain(requests.iter().map(|r| &r.agent))
+    {
+        *queued.entry(agent.clone()).or_default() += 1;
     }
     status(
         ws,
@@ -166,6 +177,132 @@ pub fn stored_status(ws: &Workspace, state: &VaultState) -> Result<TesseraStatus
         |name| running.iter().any(|a| a == name),
         |name| queued.get(name).copied().unwrap_or(0),
     )
+}
+
+/// Checks that a workflow may run on `subject` now, and returns it with a task's current title.
+/// `rules` are the vault's folder rules for agents: the app's own workspace isn't limited by them,
+/// but the run will be. A path that can't be checked counts as hidden.
+pub fn check_subject(
+    ws: &Workspace,
+    rules: &[AgentRule],
+    subject: RunSubject,
+) -> Result<RunSubject> {
+    match &subject {
+        RunSubject::Note { path } => check_note(ws, rules, path)?,
+        RunSubject::Selection { path, text } => {
+            check_note(ws, rules, path)?;
+            if text.trim().is_empty() {
+                return Err(Error::Invalid("Select some text first.".into()));
+            }
+            if text.chars().count() > MAX_SELECTION_CHARS {
+                return Err(Error::Invalid(
+                    "Select at most 20,000 characters, or run the workflow on the whole note."
+                        .into(),
+                ));
+            }
+        }
+        RunSubject::Task { id, .. } => {
+            let task = ws
+                .planner
+                .tasks(false, false)?
+                .into_iter()
+                .find(|task| task.id == *id)
+                .ok_or_else(|| Error::Invalid("This task is no longer on the Board.".into()))?;
+            return Ok(RunSubject::Task {
+                id: task.id,
+                title: task.title,
+            });
+        }
+    }
+    Ok(subject)
+}
+
+/// Hidden comes first, so a refusal never tells whether a hidden note exists. No message names the
+/// path: the reason is stored as the run's error.
+fn check_note(ws: &Workspace, rules: &[AgentRule], path: &str) -> Result<()> {
+    let hidden = || Error::Invalid("This is hidden from AI, so workflows can't use it.".into());
+    // Matched on the on-disk spelling, as `check_read` does.
+    let real = ws.vault.canonical_rel(path).map_err(|_| hidden())?;
+    if is_hidden_path(&real) || access_for(rules, &real) == Some(Access::Hidden) {
+        return Err(hidden());
+    }
+    match ws.vault.stat(path) {
+        Ok(entry) if entry.kind == Some(FileKind::Markdown) => Ok(()),
+        Ok(_) => Err(Error::Invalid("Workflows can only run on notes.".into())),
+        Err(Error::NotFound(_)) => Err(Error::Invalid("This note no longer exists.".into())),
+        Err(_) => Err(hidden()),
+    }
+}
+
+/// What a run's record keeps of its subject: never the selected text.
+pub fn subject_record(subject: &RunSubject) -> SubjectRecord {
+    SubjectRecord {
+        kind: subject.kind(),
+        path: subject.path().map(str::to_string),
+        task_id: match subject {
+            RunSubject::Task { id, .. } => Some(id.clone()),
+            _ => None,
+        },
+        title: subject.title(),
+    }
+}
+
+/// Keeps the newest 100 records, and every waiting run however old. A `"running"` one isn't
+/// protected: if Mosaic quit during the run it stays that way, and would never go.
+pub fn trim_runs(runs: &mut Vec<AgentRun>) {
+    let mut newer = 0;
+    runs.retain(|run| {
+        newer += 1;
+        newer <= MAX_RUNS || run.status == "queued"
+    });
+}
+
+/// The only way a waiting record changes status, so a start and a cancel can't both win. If `run` is
+/// still `"queued"`, applies `change` and makes it the newest record, so a long wait doesn't get it
+/// trimmed as soon as it starts. Otherwise changes nothing and returns false.
+pub fn leave_queue(
+    cfg: &mut TesseraSettings,
+    run: u64,
+    change: impl FnOnce(&mut AgentRun),
+) -> bool {
+    let waiting = |r: &AgentRun| r.id == run && r.status == "queued";
+    let Some(position) = cfg.runs.iter().position(waiting) else {
+        return false;
+    };
+    let mut record = cfg.runs.remove(position);
+    change(&mut record);
+    cfg.runs.insert(0, record);
+    true
+}
+
+/// Removes what agents may not see from the runs: the person's replies, and everything about a
+/// subject that is hidden now or can't be checked. A note no longer at its recorded path counts as
+/// hidden, since it may have moved into a hidden folder; so deleted and openly moved notes do too.
+/// The output goes as well, as it usually describes the note. `ws` must be the agent's workspace:
+/// the app's own isn't limited by the folder rules.
+pub fn redact_for_agents(ws: &Workspace, status: &mut TesseraStatus) {
+    for run in &mut status.runs {
+        run.reply = None;
+        let hidden = run.subject.as_ref().is_some_and(|subject| {
+            subject.kind != SubjectKind::Task
+                && !subject.path.as_deref().is_some_and(|path| {
+                    ws.check_read(path).is_ok() && ws.vault.stat(path).is_ok_and(|e| !e.is_dir)
+                })
+        });
+        if !hidden {
+            continue;
+        }
+        run.subject = None;
+        run.trigger = Some("Run on this".into());
+        run.trigger_path = None;
+        run.changes.clear();
+        run.changed_paths.clear();
+        run.transcript = RunTranscript::default();
+        run.answer = "(about a note hidden from agents)".into();
+        if run.error.is_some() {
+            run.error = Some("This run didn't complete.".into());
+        }
+    }
 }
 
 /// Whether the app's scheduler checked in recently (its 30 s tick rewrites `last_checked`).
@@ -352,6 +489,28 @@ mod tests {
     use crate::workflow::{QueuedRun, RunCause, WorkflowQueue};
     use crate::{Vault, index::Index};
     use std::time::Instant;
+
+    #[test]
+    fn a_wrong_run_on_value_does_not_stop_a_schedule() {
+        use chrono::{Local, TimeZone};
+        let agent = crate::agents::parse_agent(
+            "Agents/Daily.md",
+            "Daily",
+            false,
+            "---\nrun-on: [folder]\nschedule: daily 08:00\n---\nGo.\n",
+        );
+        assert_eq!(trigger_error(&agent), None);
+        let now = Local
+            .with_ymd_and_hms(2026, 10, 7, 8, 1, 0)
+            .single()
+            .unwrap();
+        let cfg = TesseraSettings {
+            last_checked: now.timestamp() - 120,
+            ..TesseraSettings::default()
+        };
+        let runs = crate::workflow::scheduled_runs(&[agent], &cfg, now, false);
+        assert_eq!(runs.len(), 1);
+    }
 
     struct Fixture {
         _vault: tempfile::TempDir,
@@ -597,6 +756,333 @@ mod tests {
         let broken = status.agents.iter().find(|a| a.name == "broken").unwrap();
         assert!(broken.error.is_some() && !broken.running);
         assert_eq!(status.runs.len(), 1);
+    }
+
+    fn rule(path: &str, access: Access) -> AgentRule {
+        AgentRule {
+            path: path.into(),
+            access,
+            written_as: None,
+        }
+    }
+
+    fn note(path: &str) -> RunSubject {
+        RunSubject::Note { path: path.into() }
+    }
+
+    fn selection(path: &str, text: &str) -> RunSubject {
+        RunSubject::Selection {
+            path: path.into(),
+            text: text.into(),
+        }
+    }
+
+    /// `run` with another status, as a finished or waiting one is stored.
+    fn run_as(id: u64, status: &str) -> AgentRun {
+        AgentRun {
+            status: status.into(),
+            finished: (status == "done").then_some(2),
+            ..run(id, None)
+        }
+    }
+
+    fn ids(cfg: &TesseraSettings) -> Vec<u64> {
+        cfg.runs.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn subjects_hidden_from_ai_are_refused() {
+        let f = fixture();
+        f.ws.files.create("Priv\u{e9}/A.md", "secret").unwrap();
+        f.ws.files.create("Open/A.md", "open").unwrap();
+        std::os::unix::fs::symlink(
+            f.ws.vault.root().join("Priv\u{e9}/A.md"),
+            f.ws.vault.root().join("Open/Link.md"),
+        )
+        .unwrap();
+        let hidden = [rule("Priv\u{e9}", Access::Hidden)];
+        for path in [
+            "Priv\u{e9}/A.md",
+            "priv\u{e9}/A.md",
+            "Prive\u{301}/A.md",
+            // Not telling whether it exists.
+            "Priv\u{e9}/Missing.md",
+            "Open/Link.md",
+            ".claude/skills/A.md",
+            // A path that can't be checked counts as hidden.
+            "../A.md",
+        ] {
+            for subject in [note(path), selection(path, "text")] {
+                let error = check_subject(&f.ws, &hidden, subject).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "This is hidden from AI, so workflows can't use it.",
+                    "{path}"
+                );
+            }
+        }
+        check_subject(&f.ws, &hidden, note("Open/A.md")).unwrap();
+        for access in [Access::ReadOnly, Access::Review] {
+            let rules = [rule("Priv\u{e9}", access)];
+            let subject = note("Priv\u{e9}/A.md");
+            assert_eq!(
+                check_subject(&f.ws, &rules, subject.clone()).unwrap(),
+                subject
+            );
+        }
+    }
+
+    #[test]
+    fn subjects_must_exist_and_fit() {
+        let f = fixture();
+        f.ws.files.create("A.md", "a").unwrap();
+        f.ws.files.create("A.canvas", "{}").unwrap();
+        std::fs::create_dir(f.ws.vault.root().join("Folder.md")).unwrap();
+        let message = |subject| check_subject(&f.ws, &[], subject).unwrap_err().to_string();
+        for subject in [note("Gone.md"), selection("Gone.md", "text")] {
+            assert_eq!(message(subject), "This note no longer exists.");
+        }
+        for path in ["A.canvas", "Folder.md"] {
+            let error = check_subject(&f.ws, &[], note(path)).unwrap_err();
+            assert!(matches!(error, Error::Invalid(_)), "{path}: {error}");
+        }
+        // Characters, not bytes: each of these is two bytes long.
+        let fits = selection("A.md", &"\u{e9}".repeat(MAX_SELECTION_CHARS));
+        assert_eq!(check_subject(&f.ws, &[], fits.clone()).unwrap(), fits);
+        assert_eq!(
+            message(selection("A.md", &"a".repeat(20_001))),
+            "Select at most 20,000 characters, or run the workflow on the whole note."
+        );
+        assert!(check_subject(&f.ws, &[], selection("A.md", " \n\t")).is_err());
+    }
+
+    #[test]
+    fn task_subjects_must_be_on_the_board() {
+        let f = fixture();
+        let task = |title: &str| {
+            f.ws.planner
+                .create_task(crate::planner::CreateTask {
+                    epic_id: None,
+                    parent_id: None,
+                    title: title.into(),
+                    description: String::new(),
+                    status: crate::planner::TaskStatus::New,
+                    due_date: None,
+                    estimate_minutes: None,
+                })
+                .unwrap()
+        };
+        let subject = |id: &str| RunSubject::Task {
+            id: id.into(),
+            title: "Old title".into(),
+        };
+        let (active, archived, trashed) = (task("Current"), task("Archived"), task("Trashed"));
+        // A task is archived before it can go to Trash.
+        for task in [&archived, &trashed] {
+            f.ws.planner.archive_task(&task.id, task.revision).unwrap();
+        }
+        f.ws.planner
+            .trash_task(&trashed.id, trashed.revision + 1)
+            .unwrap();
+        assert_eq!(
+            check_subject(&f.ws, &[], subject(&active.id)).unwrap(),
+            RunSubject::Task {
+                id: active.id,
+                title: "Current".into()
+            }
+        );
+        for id in [archived.id.as_str(), trashed.id.as_str(), "unknown"] {
+            let error = check_subject(&f.ws, &[], subject(id)).unwrap_err();
+            assert_eq!(error.to_string(), "This task is no longer on the Board.");
+        }
+    }
+
+    #[test]
+    fn records_name_the_subject_without_the_selected_text() {
+        let record = subject_record(&selection("Open/Plan.md", "the selected words"));
+        assert_eq!(
+            record,
+            SubjectRecord {
+                kind: SubjectKind::Selection,
+                path: Some("Open/Plan.md".into()),
+                task_id: None,
+                title: "Plan".into(),
+            }
+        );
+        let record = subject_record(&RunSubject::Task {
+            id: "t1".into(),
+            title: "Call Ana".into(),
+        });
+        assert_eq!(
+            record,
+            SubjectRecord {
+                kind: SubjectKind::Task,
+                path: None,
+                task_id: Some("t1".into()),
+                title: "Call Ana".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn old_run_records_still_load() {
+        let run = run(1, None);
+        assert_eq!(run.subject, None);
+        assert_eq!(run.reply, None);
+    }
+
+    #[test]
+    fn trimming_keeps_waiting_runs() {
+        let finished = |n: u64| (1..=n).map(|id| run_as(id, "done")).collect::<Vec<_>>();
+        let mut runs = finished(100);
+        runs.push(run_as(500, "queued"));
+        trim_runs(&mut runs);
+        assert_eq!(runs.len(), 101);
+        assert_eq!(runs[100].id, 500);
+
+        let mut runs = finished(101);
+        trim_runs(&mut runs);
+        assert_eq!(runs.len(), 100);
+        assert_eq!(runs[99].id, 100);
+
+        // Left "running" when Mosaic quit: it goes like a finished one.
+        let mut runs = finished(100);
+        runs.push(run_as(500, "running"));
+        trim_runs(&mut runs);
+        assert_eq!(runs.len(), 100);
+        assert!(runs.iter().all(|r| r.id != 500));
+    }
+
+    #[test]
+    fn a_long_wait_does_not_lose_the_run() {
+        for (left_as, ends_as) in [("running", "done"), ("cancelled", "cancelled")] {
+            let mut cfg = TesseraSettings::default();
+            let add = |cfg: &mut TesseraSettings, run| {
+                cfg.runs.insert(0, run);
+                trim_runs(&mut cfg.runs);
+            };
+            add(&mut cfg, run_as(1, "queued"));
+            for id in 2..=101 {
+                add(&mut cfg, run_as(id, "done"));
+            }
+            assert!(leave_queue(&mut cfg, 1, |r| r.status = left_as.into()));
+            assert_eq!(cfg.runs[0].id, 1);
+            add(&mut cfg, run_as(102, "done"));
+            let run = cfg.runs.iter_mut().find(|r| r.id == 1).unwrap();
+            assert_eq!(run.status, left_as);
+            run.status = ends_as.into();
+            trim_runs(&mut cfg.runs);
+            assert_eq!(ids(&cfg)[..2], [102, 1]);
+            assert_eq!(cfg.runs[1].status, ends_as);
+        }
+    }
+
+    #[test]
+    fn only_a_waiting_run_can_leave_the_queue() {
+        let mut cfg = TesseraSettings {
+            runs: vec![run_as(3, "done"), run_as(2, "queued"), run_as(1, "queued")],
+            ..Default::default()
+        };
+        assert!(leave_queue(&mut cfg, 1, |r| r.status = "cancelled".into()));
+        assert_eq!(ids(&cfg), [1, 3, 2]);
+        for id in [1, 3, 404] {
+            assert!(!leave_queue(&mut cfg, id, |r| r.status = "running".into()));
+        }
+        assert_eq!(ids(&cfg), [1, 3, 2]);
+        let statuses: Vec<_> = cfg.runs.iter().map(|r| r.status.as_str()).collect();
+        assert_eq!(statuses, ["cancelled", "done", "queued"]);
+    }
+
+    #[test]
+    fn waiting_runs_count_as_queued_for_other_processes() {
+        let f = fixture();
+        f.state
+            .update_tessera(|cfg| cfg.runs = vec![run_as(1, "queued"), run_as(2, "done")])
+            .unwrap();
+        request_run(&f.ws, &f.state, "digest", None, 1).unwrap();
+        let status = stored_status(&f.ws, &f.state).unwrap();
+        let digest = status.agents.iter().find(|a| a.name == "digest").unwrap();
+        assert_eq!(digest.queued, 2);
+        assert!(!digest.running);
+    }
+
+    #[test]
+    fn agents_never_see_replies_or_subjects_that_are_or_may_be_hidden() {
+        let f = fixture();
+        // Both exist, so only the folder rule tells them apart.
+        for path in ["Open/Plan.md", "Priv\u{e9}/Plan.md"] {
+            f.ws.files.create(path, "text").unwrap();
+        }
+        let ws =
+            f.ws.with_source(crate::history::Source::Agent)
+                .with_agent_rules(vec![rule("Priv\u{e9}", Access::Hidden)]);
+        let on = |subject: RunSubject| AgentRun {
+            subject: Some(subject_record(&subject)),
+            reply: Some("in French".into()),
+            answer: "Plan is done".into(),
+            ..run_as(1, "done")
+        };
+        let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
+        status.runs = vec![
+            on(note("Open/Plan.md")),
+            on(RunSubject::Task {
+                id: "t1".into(),
+                title: "Plan".into(),
+            }),
+            on(note("Priv\u{e9}/Plan.md")),
+            on(note("PRIVE\u{301}/Plan.md")),
+            // Can't be checked, so treated as hidden.
+            on(note("../Plan.md")),
+        ];
+        redact_for_agents(&ws, &mut status);
+        assert!(status.runs.iter().all(|r| r.reply.is_none()));
+        for run in &status.runs[..2] {
+            assert!(run.subject.is_some());
+            assert_eq!(run.answer, "Plan is done");
+        }
+        for run in &status.runs[2..] {
+            assert_eq!(run.subject, None);
+            assert_eq!(run.trigger.as_deref(), Some("Run on this"));
+            assert_eq!(run.answer, "(about a note hidden from agents)");
+            assert_eq!(run.error, None);
+        }
+    }
+
+    #[test]
+    fn runs_on_notes_that_moved_away_are_hidden_from_agents() {
+        // (moved from, moved to, the folder hidden from agents)
+        for (from, to, hidden) in [
+            ("Open/Plan.md", "Secret/Plan.md", "Secret"),
+            ("Open", "Renamed", "Renamed"),
+        ] {
+            let f = fixture();
+            f.ws.files.create("Open/Plan.md", "text").unwrap();
+            f.ws.files.create("Secret/Other.md", "text").unwrap();
+            let on = |subject: RunSubject| AgentRun {
+                subject: Some(subject_record(&subject)),
+                trigger: Some("On Plan".into()),
+                answer: "Rewrote Plan.".into(),
+                error: Some("couldn't save Open/Plan.md".into()),
+                changes: vec!["Edited Open/Plan".into()],
+                changed_paths: vec!["Open/Plan.md".into()],
+                ..run_as(1, "failed")
+            };
+            let runs = vec![
+                on(note("Open/Plan.md")),
+                on(selection("Open/Plan.md", "text")),
+            ];
+            f.ws.files.rename(from, to, true).unwrap();
+            let ws =
+                f.ws.with_source(crate::history::Source::Agent)
+                    .with_agent_rules(vec![rule(hidden, Access::Hidden)]);
+            let mut status = status(&ws, TesseraSettings::default(), |_| false, |_| 0).unwrap();
+            status.runs = runs;
+            redact_for_agents(&ws, &mut status);
+            for run in &status.runs {
+                let text = serde_json::to_string(run).unwrap();
+                assert!(!text.contains("Plan") && !text.contains("Open"), "{text}");
+            }
+        }
     }
 
     #[test]

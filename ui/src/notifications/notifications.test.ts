@@ -78,6 +78,9 @@ describe("built-in sources", () => {
           run({ id: 1 }),
           run({ id: 2, status: "failed", error: "boom" }),
           run({ id: 3, status: "running", finished: null }),
+          run({ id: 4, status: "queued", finished: null }),
+          run({ id: 5, status: "cancelled" }),
+          run({ id: 6, status: "skipped", error: "This note no longer exists." }),
         ],
       }),
     );

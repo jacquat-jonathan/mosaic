@@ -8,7 +8,7 @@ import type {
   PlannerWorkSession,
   TemplatePreview,
 } from "./types";
-import { mockCommands, mockInvoke, mockPropose } from "./mock";
+import { finishMockRun, mockCommands, mockInvoke, mockPropose } from "./mock";
 
 // Seed the mock's relative daily notes before import so fixed-format fixtures stay deterministic.
 const fixtureTime = vi.hoisted(() => {
@@ -931,6 +931,124 @@ describe("browser mock integrations", () => {
     });
     vi.runAllTimers();
     await invoke("chat_stop", { run });
+  });
+
+  it("runs workflows on an item: waiting, cancelling, refusals and the end of a run", async () => {
+    const root = (await mockCommands.currentVault())!.root;
+    await mockCommands.createFile("Agents/Extract.md", "---\nrun-on: [note, selection, task]\n---\nGo.", null);
+    await mockCommands.createFile("Agents/Notes only.md", "---\nrun-on: note\n---\nGo.", null);
+    for (const path of ["On/A.md", "On/B.md", "On/C.md", "Secret/Plan.md"])
+      await mockCommands.createFile(path, "# Note", null);
+    const note = (path: string) => ({ kind: "note", path }) as const;
+    const on = (subject: Parameters<typeof mockCommands.tesseraRunOn>[1], reply: string | null = null) =>
+      mockCommands.tesseraRunOn("extract", subject, reply, root);
+    const run = async (id: number) => (await mockCommands.tesseraStatus()).runs.find((r) => r.id === id)!;
+    const refused = (attempt: Promise<unknown>, message: string) =>
+      expect(attempt).rejects.toMatchObject({ code: "invalid", message });
+
+    const first = await on(note("On/A.md"), "French");
+    expect(first.waiting).toBe(false);
+    const started = await run(first.id);
+    expect(started).toMatchObject({
+      status: "running",
+      trigger: "On A",
+      reply: "French",
+      subject: { kind: "note", path: "On/A.md", task_id: null, title: "A" },
+    });
+    await refused(mockCommands.tesseraRun("extract", null), "Extract is already running");
+
+    const second = await on({ kind: "selection", path: "On/B.md", text: "some text" });
+    const third = await on(note("On/C.md"));
+    const fourth = await on(note("On/B.md"));
+    expect([second.waiting, third.waiting, fourth.waiting]).toEqual([true, true, true]);
+    expect(JSON.stringify(await run(second.id))).not.toContain("some text");
+    await refused(on(note("On/C.md")), "This is already waiting.");
+    const status = await mockCommands.tesseraStatus();
+    expect(status.agents.find((a) => a.name === "extract")).toMatchObject({ running: true, queued: 3 });
+
+    await mockCommands.tesseraCancelWaiting(second.id);
+    expect(await run(second.id)).toMatchObject({ status: "cancelled", finished: expect.any(Number) });
+    await refused(mockCommands.tesseraCancelWaiting(second.id), "This run has already started.");
+    await refused(mockCommands.tesseraCancelWaiting(first.id), "This run has already started.");
+
+    // The next run whose note is still there starts; the one before it is skipped with the reason.
+    await mockCommands.deletePath("On/C.md");
+    finishMockRun(first.id, { proposal_ids: [3, 4] });
+    expect(await run(first.id)).toMatchObject({ status: "done", proposals: 2, proposal_ids: [3, 4] });
+    expect(started.status).toBe("running");
+    expect(await run(third.id)).toMatchObject({ status: "skipped", error: "This note no longer exists." });
+    expect(await run(fourth.id)).toMatchObject({ status: "running" });
+    finishMockRun(fourth.id, { error: "Stopped" });
+    expect(await run(fourth.id)).toMatchObject({ status: "failed", error: "Stopped" });
+    expect(() => finishMockRun(fourth.id)).toThrow();
+
+    await mockCommands.setAgentRules([{ path: "secret", access: "hidden" }]);
+    await refused(on(note("Secret/Plan.md")), "This is hidden from AI, so workflows can't use it.");
+    await mockCommands.setAgentRules([]);
+    await refused(on(note("On")), "Workflows can only run on notes.");
+    await refused(on({ kind: "selection", path: "On/A.md", text: " " }), "Select some text first.");
+    await refused(
+      on({ kind: "selection", path: "On/A.md", text: "x".repeat(20_001) }),
+      "Select at most 20,000 characters, or run the workflow on the whole note.",
+    );
+    await refused(on({ kind: "task", id: "gone" }), "This task is no longer on the Board.");
+    await refused(
+      mockCommands.tesseraRunOn("notes-only", { kind: "task", id: "gone" }, null, root),
+      "Notes only isn't set up to run on this",
+    );
+    await refused(
+      mockCommands.tesseraRunOn("extract", note("On/A.md"), null, "/other"),
+      "The vault changed. Try again.",
+    );
+    await expect(mockCommands.tesseraRunOn("missing", note("On/A.md"), null, root)).rejects.toMatchObject({
+      code: "not_found",
+    });
+
+    const [task] = await mockCommands.plannerTasks(false, false);
+    const onTask = await on({ kind: "task", id: task.id });
+    expect(await run(onTask.id)).toMatchObject({
+      status: "running",
+      trigger: `On task ${task.title}`,
+      subject: { kind: "task", path: null, task_id: task.id, title: task.title },
+    });
+    await on({ kind: "task", id: task.id, title: "Old title" });
+    await refused(on({ kind: "task", id: task.id }), "This is already waiting.");
+  });
+
+  it("skips a waiting run whose workflow no longer runs on that kind of item", async () => {
+    const root = (await mockCommands.currentVault())!.root;
+    const path = "Agents/Edited.md";
+    const { hash } = await mockCommands.createFile(path, "---\nrun-on: [note, selection]\n---\nGo.", null);
+    await mockCommands.createFile("Edited/A.md", "# A", null);
+    const note = { kind: "note", path: "Edited/A.md" } as const;
+    const first = await mockCommands.tesseraRunOn("edited", note, null, root);
+    const second = await mockCommands.tesseraRunOn("edited", note, null, root);
+    expect(second.waiting).toBe(true);
+    await mockCommands.writeFile(path, "---\nrun-on: selection\n---\nGo.", hash, null);
+    finishMockRun(first.id);
+    const { runs } = await mockCommands.tesseraStatus();
+    expect(runs.find((r) => r.id === second.id)).toMatchObject({
+      status: "skipped",
+      error: "Edited isn't set up to run on this",
+    });
+  });
+
+  it("skips a run waiting on a subtask once its parent task is archived", async () => {
+    const root = (await mockCommands.currentVault())!.root;
+    await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", null);
+    const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
+    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null });
+    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id });
+    const on = (id: string) => mockCommands.tesseraRunOn("sort", { kind: "task", id }, null, root);
+    const first = await on(parent.id);
+    const second = await on(child.id);
+    expect(second.waiting).toBe(true);
+    await mockCommands.plannerArchiveTask(parent.id, parent.revision);
+    finishMockRun(first.id);
+    const { runs } = await mockCommands.tesseraStatus();
+    const error = "This task is no longer on the Board.";
+    expect(runs.find((r) => r.id === second.id)).toMatchObject({ status: "skipped", error });
+    await expect(on(child.id)).rejects.toMatchObject({ code: "invalid", message: error });
   });
 
   it("covers proposal decisions, rules, bookmarks, vault creation and updater states", async () => {

@@ -21,7 +21,8 @@ import {
 import { errorMessage, type Entry, type FileKind } from "../ipc/types";
 import { parentOf, useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
-import { useUi, type MenuItem } from "../state/ui";
+import { showMenuWhenReady, useUi, type MenuItem } from "../state/ui";
+import { runWorkflowItem } from "../state/runOn";
 import {
   canMoveInto,
   copyText,
@@ -503,6 +504,8 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
   const dir = entry.is_dir ? entry.path : parentOf(entry.path);
   const ws = useWorkspace.getState();
   const template = entry.is_dir ? await folderTemplateMenu(entry.path) : null;
+  const markdown = !entry.is_dir && kindOf(entry.path) === "markdown";
+  const runWorkflow = markdown ? await runWorkflowItem({ kind: "note", path: entry.path }) : null;
   return [
     ...(entry.is_dir
       ? [
@@ -518,7 +521,7 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
           { label: "Open to the right", action: () => void openToTheRight(entry.path) },
           { label: "Open in default app", action: () => void openInDefaultApp(entry.path) },
           { label: "File history…", action: () => useUi.getState().openHistory(entry.path) },
-          ...(kindOf(entry.path) === "markdown"
+          ...(markdown
             ? [
                 {
                   label: "Export",
@@ -533,6 +536,7 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
                     },
                   ],
                 },
+                runWorkflow!,
               ]
             : []),
           { label: "", separator: true },
@@ -628,7 +632,7 @@ function TreeRow({
     const x = ev.clientX,
       y = ev.clientY;
     if (inSelection) return useUi.getState().showMenu(x, y, multiMenu(several));
-    void singleMenu(entry).then((items) => useUi.getState().showMenu(x, y, items));
+    void showMenuWhenReady(x, y, () => singleMenu(entry));
   };
 
   return (

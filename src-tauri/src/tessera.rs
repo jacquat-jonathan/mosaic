@@ -13,7 +13,8 @@ use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
-    Chain, QueuedRun, RunCause, RunHost, RunOutput, WorkflowQueue, run_with_retry, scheduled_runs,
+    Chain, QueuedRun, RunCause, RunHost, RunOutput, RunSubject, WorkflowQueue, question_prompt,
+    run_with_retry, scheduled_runs, subject_prompt,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -28,6 +29,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type CmdResult<T> = Result<T, Error>;
+
+const VAULT_CHANGED: &str = "The vault changed. Try again.";
+const VAULT_LEFT: &str = "Mosaic was closed or switched vault before this could start.";
+
 #[derive(Default)]
 struct EventState {
     root: PathBuf,
@@ -37,11 +42,14 @@ struct EventState {
     origins: HashMap<String, Chain>,
 }
 
+/// Lock order: `running`, then `events`, then the stored state's own file lock. No lock is held
+/// while a process starts or `drain_queue` runs.
 #[derive(Default)]
 pub struct TesseraState {
     generation: AtomicU64,
     next: AtomicU64,
-    running: Mutex<HashSet<String>>,
+    /// Workflows running or about to (`running_key`). Only a `Reservation` adds or removes one.
+    running: Arc<Mutex<HashSet<String>>>,
     transcripts: Mutex<HashMap<u64, RunTranscript>>,
     events: Mutex<EventState>,
     /// Pauses as last seen, to notice another process's resume (`poll_external`).
@@ -53,7 +61,9 @@ pub struct TesseraState {
 fn store(root: &Path) -> CmdResult<VaultState> {
     #[cfg(test)]
     if let Some(dir) = TEST_STORE.with(|s| s.borrow().clone()) {
-        return VaultState::in_dir(dir);
+        // A test with several vaults gives the others a folder of their own in there.
+        let own = dir.join(root.file_name().unwrap_or_default());
+        return VaultState::in_dir(if own.is_dir() { own } else { dir });
     }
     VaultState::open(root)
 }
@@ -74,6 +84,99 @@ fn update<T>(root: &Path, change: impl FnOnce(&mut TesseraSettings) -> T) -> Cmd
 
 fn running_key(root: &Path, agent: &str) -> String {
     format!("{}\0{agent}", root.display())
+}
+
+/// Holds a workflow so that it runs one job at a time. Dropping it lets the next job start, so
+/// whoever drops it then calls `drain_queue`. Never drop one while holding `running` or `events`.
+#[must_use]
+struct Reservation {
+    running: Arc<Mutex<HashSet<String>>>,
+    key: String,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.key);
+    }
+}
+
+/// Changes a waiting run's record with `core::leave_queue`. False if it wasn't waiting any more:
+/// something else decided its fate first.
+fn leave_queue(root: &Path, run: u64, change: impl FnOnce(&mut AgentRun)) -> CmdResult<bool> {
+    update(root, |cfg| {
+        let left = core::leave_queue(cfg, run, change);
+        core::trim_runs(&mut cfg.runs);
+        left
+    })
+}
+
+/// Ends a waiting run's record without a start.
+fn end_waiting(run: &mut AgentRun, status: &str, reason: Option<String>) {
+    run.status = status.into();
+    run.finished = Some(Local::now().timestamp());
+    run.error = reason;
+}
+
+/// Records as skipped the waiting runs `which` accepts, because their vault was left.
+fn skip_waiting(root: &Path, which: impl Fn(u64) -> bool) {
+    let Ok(cfg) = config(root) else { return };
+    let waiting: Vec<u64> = cfg
+        .runs
+        .iter()
+        .filter(|run| run.status == "queued" && which(run.id))
+        .map(|run| run.id)
+        .collect();
+    if waiting.is_empty() {
+        return;
+    }
+    let _ = update(root, |cfg| {
+        // Oldest first: each one becomes the newest record.
+        for id in waiting.into_iter().rev() {
+            core::leave_queue(cfg, id, |run| {
+                end_waiting(run, "skipped", Some(VAULT_LEFT.into()));
+            });
+        }
+        core::trim_runs(&mut cfg.runs);
+    });
+}
+
+/// Refuses a subject of a kind the workflow doesn't list in `run-on`. Only for runs a person starts
+/// on an item: `run-on` never limits Run now or automatic runs.
+fn check_run_on(agent: &Agent, subject: &RunSubject) -> CmdResult<()> {
+    if agent.run_on.contains(&subject.kind()) {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "{} isn't set up to run on this",
+        agent.title
+    )))
+}
+
+/// `core::check_subject` with the vault's stored rules, read now. `Workspace::rules` is empty for
+/// the app, and rules that can't be read are refused, never taken for "no rules".
+fn check_subject(ws: &mosaic_core::Workspace, subject: RunSubject) -> CmdResult<RunSubject> {
+    let rules = store(ws.vault.root())
+        .and_then(|state| state.rules())
+        .map_err(|_| {
+            Error::Invalid(
+                "Mosaic can't read which folders are hidden from AI, so this can't run. Check Settings › AI."
+                    .into(),
+            )
+        })?;
+    core::check_subject(ws, &rules, subject)
+}
+
+/// Claude Code and the `mosaic` command, which every run needs.
+fn programs() -> CmdResult<(PathBuf, PathBuf)> {
+    let claude = chat::find_claude()
+        .ok_or_else(|| Error::Invalid("Claude Code isn't installed or logged in".into()))?;
+    let mosaic = chat::mosaic_cli().ok_or_else(|| {
+        Error::Invalid("The mosaic command wasn't found; install it in Settings › AI".into())
+    })?;
+    Ok((claude, mosaic))
 }
 
 #[tauri::command(async)]
@@ -141,9 +244,78 @@ pub fn tessera_set_max_chain_depth(state: State<AppState>, depth: u8) -> CmdResu
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_run(app: AppHandle, state: State<AppState>, name: String) -> CmdResult<u64> {
+pub fn tessera_run(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+    reply: Option<String>,
+) -> CmdResult<u64> {
     let ws = state.get()?;
-    start_agent(&app, &ws, &name, RunCause::Manual)
+    start_agent(&app, &ws, &name, RunCause::Manual { reply })
+}
+
+#[derive(serde::Serialize, specta::Type)]
+pub struct RunOnStarted {
+    id: u64,
+    /// The workflow is busy: this run starts when it is free.
+    waiting: bool,
+}
+
+/// Runs a workflow on one note, text selection or Board task, as soon as the workflow is free.
+/// `root` is the vault the person chose the item in; `reply` answers the workflow's `ask`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_run_on(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+    subject: RunSubject,
+    reply: Option<String>,
+    root: String,
+) -> CmdResult<RunOnStarted> {
+    let ws = state.get()?;
+    if ws.vault.root().to_string_lossy() != root {
+        return Err(Error::Invalid(VAULT_CHANGED.into()));
+    }
+    let agent = ws.agent(&name)?;
+    if let Some(error) = trigger_error(&agent) {
+        return Err(Error::Invalid(error));
+    }
+    check_run_on(&agent, &subject)?;
+    // Before anything is recorded: without them the run could only fail.
+    programs()?;
+    let subject = check_subject(&ws, normalized(subject))?;
+    let id = app
+        .state::<TesseraState>()
+        .queue_on(ws.vault.root(), &agent, subject, reply)?;
+    let _ = app.emit("tessera-changed", ());
+    drain_queue(&app, &ws);
+    // If the record can't be read now, the queue couldn't start it either.
+    let waiting = config(ws.vault.root()).map_or(true, |cfg| {
+        cfg.runs.iter().any(|r| r.id == id && r.status == "queued")
+    });
+    Ok(RunOnStarted { id, waiting })
+}
+
+/// A waiting run's path is compared with those of later moves, which are normalized. A path that
+/// isn't valid is left for `check_subject` to refuse.
+fn normalized(mut subject: RunSubject) -> RunSubject {
+    if let RunSubject::Note { path } | RunSubject::Selection { path, .. } = &mut subject
+        && let Ok(normal) = mosaic_core::vault::normalize(path)
+    {
+        *path = normal;
+    }
+    subject
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_cancel_waiting(app: AppHandle, state: State<AppState>, id: u64) -> CmdResult<()> {
+    let ws = state.get()?;
+    app.state::<TesseraState>()
+        .cancel_waiting(ws.vault.root(), id)?;
+    let _ = app.emit("tessera-changed", ());
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -191,20 +363,54 @@ pub fn reset_events(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
         .filter(|e| !e.is_dir)
         .map(|e| e.path)
         .collect();
-    *app.state::<TesseraState>()
-        .events
-        .lock()
-        .expect("tessera event lock") = EventState {
-        root: ws.vault.root().to_path_buf(),
-        known,
-        ..EventState::default()
+    app.state::<TesseraState>()
+        .enter_vault(ws.vault.root(), known);
+}
+
+/// Makes waiting runs follow a note or folder that moved in this vault.
+pub fn follow_move(app: &AppHandle, ws: &mosaic_core::Workspace, from: &str, to: &str) {
+    let (Ok(from), Ok(to)) = (
+        mosaic_core::vault::normalize(from),
+        mosaic_core::vault::normalize(to),
+    ) else {
+        return;
     };
+    let tessera = app.state::<TesseraState>();
+    if tessera.follow_move(ws.vault.root(), &from, &to) {
+        let _ = app.emit("tessera-changed", ());
+    }
+}
+
+/// The moves behind a watcher batch, as (old path, new path). `rename_path` reports its own at
+/// once; this finds the others: an undo, an accepted proposal, an agent's move.
+fn moves_in(ws: &mosaic_core::Workspace, paths: &[String]) -> Vec<(String, String)> {
+    paths
+        .iter()
+        .filter(|path| ws.vault.exists(path))
+        .filter_map(|path| match recent_mosaic_move_source(ws, path) {
+            Some((source, true)) if !ws.vault.exists(&source) => Some((source, path.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Called after the vault watcher refreshed changed paths. A path not in the activation snapshot is
 /// a creation; only Markdown notes can match M26 event triggers.
 pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &[String]) {
     let root = ws.vault.root();
+    // Looking up moves reads the history for every path, so only when a run could follow one.
+    let waiting = app
+        .state::<TesseraState>()
+        .events
+        .lock()
+        .expect("tessera event lock")
+        .queue
+        .person_waiting();
+    if waiting {
+        for (from, to) in moves_in(ws, paths) {
+            follow_move(app, ws, &from, &to);
+        }
+    }
     let mut created = Vec::new();
     let removed_known;
     {
@@ -350,7 +556,8 @@ impl TesseraState {
         for request in core::take_run_requests(&state).unwrap_or_default() {
             external.changed = true;
             let agent = request.agent.clone();
-            if let Err((cause, reason)) = self.queue_requested(root, request) {
+            if let Err(refused) = self.queue_requested(root, request) {
+                let (cause, reason) = *refused;
                 external.skipped.push((agent, cause, reason));
             }
         }
@@ -378,19 +585,19 @@ impl TesseraState {
         &self,
         root: &Path,
         request: core::RunRequest,
-    ) -> Result<(), (RunCause, String)> {
+    ) -> Result<(), Box<(RunCause, String)>> {
         let expired = request.expired(Local::now().timestamp());
         let cause = RunCause::Requested {
             chain: request.chain.into(),
             request: request.id,
         };
         if expired {
-            return Err((
+            return Err(Box::new((
                 cause,
                 "Requested while Mosaic wasn't running this vault's workflows.".into(),
-            ));
+            )));
         }
-        let cfg = config(root).map_err(|e| (cause.clone(), e.to_string()))?;
+        let cfg = config(root).map_err(|e| Box::new((cause.clone(), e.to_string())))?;
         let reason = self
             .events
             .lock()
@@ -405,21 +612,197 @@ impl TesseraState {
                 cfg.max_chain_depth,
                 Instant::now(),
             );
-        reason.map_or(Ok(()), |reason| Err((cause, reason)))
+        reason.map_or(Ok(()), |reason| Err(Box::new((cause, reason))))
     }
 
-    /// The oldest queued run allowed to start now. Pauses are re-read from the shared state each
+    /// Takes the oldest queued run allowed to start now, and reserves its workflow in the same
+    /// step, so no other start can come in between. Pauses are re-read from the shared state each
     /// time, so a pause another process wrote holds the queue.
-    fn next_queued(&self, root: &Path) -> Option<QueuedRun> {
+    fn take_next(&self, root: &Path) -> Option<(QueuedRun, Reservation)> {
         let cfg = config(root).ok()?;
-        if cfg.paused {
-            return None;
-        }
-        let running = self.running.lock().expect("tessera lock").clone();
+        let mut running = self.running.lock().expect("tessera lock");
         let mut events = self.events.lock().expect("tessera event lock");
-        events.queue.next(root, &cfg, |root, agent| {
+        let job = events.queue.next(root, &cfg, |root, agent| {
             running.contains(&running_key(root, agent))
-        })
+        })?;
+        let key = running_key(&job.root, &job.agent);
+        running.insert(key.clone());
+        let reservation = Reservation {
+            running: self.running.clone(),
+            key,
+        };
+        Some((job, reservation))
+    }
+
+    /// Reserves a workflow for a run that doesn't go through the queue. `None` if it is running.
+    fn reserve(&self, root: &Path, agent: &str) -> Option<Reservation> {
+        let key = running_key(root, agent);
+        self.running
+            .lock()
+            .expect("tessera lock")
+            .insert(key.clone())
+            .then(|| Reservation {
+                running: self.running.clone(),
+                key,
+            })
+    }
+
+    fn run_id(&self) -> u64 {
+        (Local::now().timestamp_millis() as u64) * 1_000
+            + self.next.fetch_add(1, Ordering::SeqCst) % 1_000
+    }
+
+    /// Records a run a person started on `subject` as waiting, and queues it. If the queue refuses
+    /// it, the record goes again and the reason is the error.
+    fn queue_on(
+        &self,
+        root: &Path,
+        agent: &Agent,
+        subject: RunSubject,
+        reply: Option<String>,
+    ) -> CmdResult<u64> {
+        let id = self.run_id();
+        let cause = RunCause::On {
+            run: id,
+            subject,
+            reply,
+            chain: Chain {
+                id: format!("run-{id}"),
+                depth: 0,
+            },
+        };
+        let record = AgentRun {
+            model: agent.model.clone(),
+            attempts: 0,
+            status: "queued".into(),
+            ..run_record(
+                id,
+                &agent.name,
+                &agent.title,
+                &cause,
+                Local::now().timestamp(),
+            )
+        };
+        // Not trimmed until the run leaves the queue, so a refused one costs no old record.
+        let max_depth = update(root, |cfg| {
+            cfg.runs.insert(0, record);
+            cfg.max_chain_depth
+        })?;
+        let refused = {
+            let mut events = self.events.lock().expect("tessera event lock");
+            if events.root == root {
+                let job = QueuedRun {
+                    root: root.to_path_buf(),
+                    agent: agent.name.clone(),
+                    cause,
+                };
+                events.queue.enqueue(job, max_depth, Instant::now())
+            } else {
+                Some(VAULT_CHANGED.into())
+            }
+        };
+        if let Some(reason) = refused {
+            let _ = update(root, |cfg| cfg.runs.retain(|run| run.id != id));
+            return Err(Error::Invalid(reason));
+        }
+        Ok(id)
+    }
+
+    /// Cancels a run that is still waiting. The record decides: if a start has just taken the job,
+    /// that start finds the record cancelled and stops.
+    fn cancel_waiting(&self, root: &Path, id: u64) -> CmdResult<()> {
+        if !leave_queue(root, id, |run| end_waiting(run, "cancelled", None))? {
+            return Err(Error::Invalid("This run has already started.".into()));
+        }
+        self.events
+            .lock()
+            .expect("tessera event lock")
+            .queue
+            .cancel(root, id);
+        Ok(())
+    }
+
+    /// Records that a run starts now and returns its id; the process may start only after this. A
+    /// waiting run is checked again and leaves the queue here, unless it was cancelled or skipped
+    /// first. `cause` gets a task's current title.
+    fn begin(
+        &self,
+        ws: &mosaic_core::Workspace,
+        agent: &Agent,
+        cause: &mut RunCause,
+    ) -> CmdResult<u64> {
+        let root = ws.vault.root();
+        let waiting = match cause {
+            RunCause::On { run, subject, .. } => {
+                *subject = check_subject(ws, subject.clone())?;
+                Some(*run)
+            }
+            _ => None,
+        };
+        let id = waiting.unwrap_or_else(|| self.run_id());
+        let record = AgentRun {
+            model: agent.model.clone(),
+            ..run_record(
+                id,
+                &agent.name,
+                &agent.title,
+                cause,
+                Local::now().timestamp(),
+            )
+        };
+        if waiting.is_none() {
+            update(root, |cfg| {
+                cfg.runs.insert(0, record);
+                core::trim_runs(&mut cfg.runs);
+            })?;
+        } else if !leave_queue(root, id, |run| *run = record)? {
+            return Err(Error::Invalid("This run is no longer waiting.".into()));
+        }
+        Ok(id)
+    }
+
+    /// Makes `root` the vault whose events and queue count, and records as skipped the runs that
+    /// were waiting in the vault being left, or in this one when Mosaic last closed it.
+    fn enter_vault(&self, root: &Path, known: HashSet<String>) {
+        // Before the switch, when nothing can be queued for a vault that isn't open yet.
+        skip_waiting(root, |_| true);
+        let (left, dropped) = {
+            let mut events = self.events.lock().expect("tessera event lock");
+            let dropped = events.queue.drop_waiting();
+            let entered = EventState {
+                root: root.to_path_buf(),
+                known,
+                ..EventState::default()
+            };
+            (std::mem::replace(&mut *events, entered).root, dropped)
+        };
+        if left == root {
+            // The same vault again: new runs may be waiting already, so only the dropped ones.
+            skip_waiting(root, |id| dropped.iter().any(|(_, run)| *run == id));
+        } else if !left.as_os_str().is_empty() {
+            // Nothing more can be queued there. This includes a run taken but not yet started.
+            skip_waiting(&left, |_| true);
+        }
+    }
+
+    /// Makes waiting runs and their records follow a move (normalized paths). Returns whether any
+    /// did.
+    fn follow_move(&self, root: &Path, from: &str, to: &str) -> bool {
+        let mut events = self.events.lock().expect("tessera event lock");
+        let moved = events.queue.retarget(root, from, to);
+        if moved.is_empty() {
+            return false;
+        }
+        // Still under the lock, so two moves in a row are stored in the same order.
+        let _ = update(root, |cfg| {
+            for (id, subject) in &moved {
+                if let Some(run) = cfg.runs.iter_mut().find(|run| run.id == *id) {
+                    run.trigger = Some(subject.label());
+                    run.subject = Some(core::subject_record(subject));
+                }
+            }
+        });
+        true
     }
 }
 
@@ -518,38 +901,86 @@ fn enqueue_event(
     }
 }
 
+/// Starts every queued run that may start now. Call it with no lock held.
 fn drain_queue(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
-    loop {
-        let job = app.state::<TesseraState>().next_queued(ws.vault.root());
-        let Some(job) = job else { break };
-        if let Err(error) = start_agent(app, ws, &job.agent, job.cause.clone()) {
-            // Another drain may have won the race to start this workflow. Put its event back
-            // instead of turning a valid queued run into a skipped one.
-            let is_running = app
-                .state::<TesseraState>()
-                .running
-                .lock()
-                .expect("tessera lock")
-                .contains(&running_key(&job.root, &job.agent));
-            if is_running {
-                app.state::<TesseraState>()
-                    .events
-                    .lock()
-                    .expect("tessera event lock")
-                    .queue
-                    .requeue(job);
-                break;
+    let root = ws.vault.root();
+    while let Some((job, reservation)) = app.state::<TesseraState>().take_next(root) {
+        let started = match queued_agent(ws, &job) {
+            Ok(agent) => spawn(app, ws, agent, job.cause.clone(), reservation),
+            Err(error) => {
+                drop(reservation);
+                Err(error)
             }
-            if job.cause.chain().is_some() {
-                record_skipped(
-                    app,
-                    ws.vault.root(),
-                    &job.agent,
-                    &job.cause,
-                    error.to_string(),
-                );
-            }
+        };
+        // A failed start freed its workflow again: the next turn finds what that lets run.
+        let Err(error) = started else { continue };
+        if matches!(job.cause, RunCause::On { .. }) {
+            not_started(root, &job.cause, &error);
+            let _ = app.emit("tessera-changed", ());
+        } else {
+            record_skipped(app, root, &job.agent, &job.cause, error.to_string());
         }
+    }
+}
+
+/// The workflow of a queued run, as it is now, if it may still run this job.
+fn queued_agent(ws: &mosaic_core::Workspace, job: &QueuedRun) -> CmdResult<Agent> {
+    let agent = if matches!(job.cause, RunCause::On { .. }) {
+        ws.agents()?
+            .into_iter()
+            .find(|agent| agent.name == job.agent)
+            .ok_or_else(|| Error::Invalid("This workflow was deleted.".into()))?
+    } else {
+        ws.agent(&job.agent)?
+    };
+    if let Some(error) = trigger_error(&agent) {
+        return Err(Error::Invalid(error));
+    }
+    if let RunCause::On { subject, .. } = &job.cause {
+        check_run_on(&agent, subject)?;
+    }
+    Ok(agent)
+}
+
+/// Records why a person's waiting run couldn't start, unless it was cancelled or skipped already.
+fn not_started(root: &Path, cause: &RunCause, error: &Error) {
+    if let RunCause::On { run, .. } = cause {
+        let _ = leave_queue(root, *run, |record| {
+            end_waiting(record, "skipped", Some(error.to_string()));
+        });
+    }
+}
+
+/// The record of a run starting now.
+fn run_record(id: u64, agent: &str, title: &str, cause: &RunCause, started: i64) -> AgentRun {
+    let (subject, reply) = match cause {
+        RunCause::On { subject, reply, .. } => (Some(core::subject_record(subject)), reply.clone()),
+        RunCause::Manual { reply } => (None, reply.clone()),
+        _ => (None, None),
+    };
+    AgentRun {
+        id,
+        agent: agent.into(),
+        title: title.into(),
+        started,
+        finished: None,
+        late: cause.late(),
+        trigger: Some(cause.label()),
+        trigger_path: cause.path().map(str::to_string),
+        chain_id: cause.chain().map(|c| c.id.clone()),
+        chain_depth: cause.chain().map(|c| c.depth),
+        model: None,
+        attempts: 1,
+        status: "running".into(),
+        answer: String::new(),
+        error: None,
+        proposals: 0,
+        changes: Vec::new(),
+        changed_paths: Vec::new(),
+        proposal_ids: Vec::new(),
+        transcript: RunTranscript::default(),
+        subject,
+        reply,
     }
 }
 
@@ -562,41 +993,29 @@ fn record_skipped(app: &AppHandle, root: &Path, agent: &str, cause: &RunCause, r
         .map(|a| a.title)
         .unwrap_or_else(|| agent.to_string());
     let now = Local::now().timestamp();
-    let id = run_id(app);
+    let id = app.state::<TesseraState>().run_id();
     let _ = update(root, |cfg| {
         cfg.runs.insert(
             0,
             AgentRun {
-                id,
-                agent: agent.into(),
-                title,
-                started: now,
                 finished: Some(now),
-                late: false,
                 trigger: Some(match cause {
                     RunCause::Event { trigger, .. } => trigger.clone(),
                     other => other.label(),
                 }),
-                trigger_path: cause.path().map(str::to_string),
-                chain_id: cause.chain().map(|c| c.id.clone()),
-                chain_depth: cause.chain().map(|c| c.depth),
-                model: None,
                 attempts: 0,
                 status: "skipped".into(),
-                answer: String::new(),
                 error: Some(reason),
-                proposals: 0,
-                changes: Vec::new(),
-                changed_paths: Vec::new(),
-                proposal_ids: Vec::new(),
-                transcript: RunTranscript::default(),
+                ..run_record(id, agent, &title, cause, now)
             },
         );
-        cfg.runs.truncate(100);
+        core::trim_runs(&mut cfg.runs);
     });
     let _ = app.emit("tessera-changed", ());
 }
 
+/// Starts a run that doesn't wait: Run now, a schedule or a test event. Refused while the workflow
+/// runs.
 fn start_agent(
     app: &AppHandle,
     ws: &Arc<mosaic_core::Workspace>,
@@ -607,76 +1026,39 @@ fn start_agent(
     if let Some(error) = trigger_error(&agent) {
         return Err(Error::Invalid(error));
     }
-    let tessera = app.state::<TesseraState>();
-    let key = running_key(ws.vault.root(), &agent.name);
-    {
-        let mut running = tessera.running.lock().expect("tessera lock");
-        if !running.insert(key.clone()) {
-            return Err(Error::Invalid(format!(
-                "{} is already running",
-                agent.title
-            )));
-        }
+    let Some(reservation) = app
+        .state::<TesseraState>()
+        .reserve(ws.vault.root(), &agent.name)
+    else {
+        return Err(Error::Invalid(format!(
+            "{} is already running",
+            agent.title
+        )));
+    };
+    let started = spawn(app, ws, agent, cause, reservation);
+    if started.is_err() {
+        // The workflow was held for a moment, so a queued run may have been passed over.
+        drain_queue(app, ws);
     }
-    let result = spawn(app, ws, agent, cause);
-    if result.is_err() {
-        tessera.running.lock().expect("tessera lock").remove(&key);
-    }
-    result
+    started
 }
 
-fn run_id(app: &AppHandle) -> u64 {
-    let state = app.state::<TesseraState>();
-    (Local::now().timestamp_millis() as u64) * 1_000
-        + state.next.fetch_add(1, Ordering::SeqCst) % 1_000
-}
-
+/// Starts the run's thread, which keeps `reservation` until the run ends. On an error nothing was
+/// started and the reservation is released: the caller drains the queue.
 fn spawn(
     app: &AppHandle,
     ws: &Arc<mosaic_core::Workspace>,
     agent: Agent,
-    cause: RunCause,
+    mut cause: RunCause,
+    reservation: Reservation,
 ) -> CmdResult<u64> {
-    let claude = chat::find_claude()
-        .ok_or_else(|| Error::Invalid("Claude Code isn't installed or logged in".into()))?;
-    let mosaic = chat::mosaic_cli().ok_or_else(|| {
-        Error::Invalid("The mosaic command wasn't found; install it in Settings › AI".into())
-    })?;
+    let (claude, mosaic) = programs()?;
     let _ = ws.mirror_agents();
     let root = ws.vault.root().to_path_buf();
-    let id = run_id(app);
-    update(&root, |cfg| {
-        cfg.runs.insert(
-            0,
-            AgentRun {
-                id,
-                agent: agent.name.clone(),
-                title: agent.title.clone(),
-                started: Local::now().timestamp(),
-                finished: None,
-                late: cause.late(),
-                trigger: Some(cause.label()),
-                trigger_path: cause.path().map(str::to_string),
-                chain_id: cause.chain().map(|c| c.id.clone()),
-                chain_depth: cause.chain().map(|c| c.depth),
-                model: agent.model.clone(),
-                attempts: 1,
-                status: "running".into(),
-                answer: String::new(),
-                error: None,
-                proposals: 0,
-                changes: Vec::new(),
-                changed_paths: Vec::new(),
-                proposal_ids: Vec::new(),
-                transcript: RunTranscript::default(),
-            },
-        );
-        cfg.runs.truncate(100);
-    })?;
+    let id = app.state::<TesseraState>().begin(ws, &agent, &mut cause)?;
     let _ = app.emit("tessera-changed", ());
 
     let handle = app.clone();
-    let key = running_key(&root, &agent.name);
     std::thread::spawn(move || {
         let completed = run_with_retry(&mut DesktopRun {
             app: &handle,
@@ -699,12 +1081,7 @@ fn spawn(
             .lock()
             .expect("tessera transcript lock")
             .remove(&id);
-        handle
-            .state::<TesseraState>()
-            .running
-            .lock()
-            .expect("tessera lock")
-            .remove(&key);
+        drop(reservation);
         let _ = handle.emit("tessera-changed", ());
         if let Ok(ws) = handle.state::<AppState>().get()
             && ws.vault.root() == root
@@ -721,6 +1098,20 @@ fn update_attempts(root: &Path, id: u64, attempts: u8) {
             run.attempts = attempts;
         }
     });
+}
+
+/// What the run is asked to do. The subject is a section of its own, after the person's words:
+/// it is data, not something they said.
+fn run_prompt(agent: &Agent, cause: &RunCause) -> String {
+    let request: Vec<String> = [cause.request(), question_prompt(agent, cause)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut prompt = mosaic_core::agents::agent_prompt(agent, Some(&request.join("\n\n")));
+    if let Some(subject) = subject_prompt(cause) {
+        prompt.push_str(&format!("\n---\n\n{subject}\n"));
+    }
+    prompt
 }
 
 fn launch(
@@ -779,9 +1170,8 @@ fn launch(
         .spawn()
         .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let prompt = mosaic_core::agents::agent_prompt(agent, cause.request().as_deref());
         stdin
-            .write_all(prompt.as_bytes())
+            .write_all(run_prompt(agent, cause).as_bytes())
             .map_err(|e| format!("couldn't send the workflow prompt: {e}"))?;
     }
     Ok(child)
@@ -939,6 +1329,7 @@ impl RunHost for DesktopRun<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mosaic_core::settings::{Access, AgentRule};
     use mosaic_core::{Vault, Workspace, index::Index};
 
     /// The scheduler's state in a temporary folder for this test's thread, and another handle on
@@ -975,7 +1366,7 @@ mod tests {
         other.update_tessera(|cfg| cfg.paused = true).unwrap();
         let seen = tessera.observe_external(root);
         assert!(seen.changed && !seen.resumed);
-        assert!(tessera.next_queued(root).is_none());
+        assert!(tessera.take_next(root).is_none());
         let events = tessera.events.lock().unwrap();
         assert_eq!(events.queue.count(root, "digest"), 1);
         drop(events);
@@ -985,7 +1376,7 @@ mod tests {
         tessera.control.lock().unwrap().as_mut().unwrap().2 = None;
         let seen = tessera.observe_external(root);
         assert!(seen.changed && seen.resumed);
-        let job = tessera.next_queued(root).unwrap();
+        let (job, _running) = tessera.take_next(root).unwrap();
         assert_eq!(job.agent, "digest");
         assert_eq!(job.cause.chain().unwrap().depth, 1);
     }
@@ -1009,8 +1400,9 @@ mod tests {
             .unwrap();
         let seen = tessera.observe_external(root);
         assert!(seen.changed && seen.skipped.is_empty());
-        assert_eq!(tessera.next_queued(root).unwrap().agent, "weekly");
-        assert!(tessera.next_queued(root).is_none());
+        let (job, _running) = tessera.take_next(root).unwrap();
+        assert_eq!(job.agent, "weekly");
+        assert!(tessera.take_next(root).is_none());
         assert_eq!(
             tessera.events.lock().unwrap().queue.count(root, "digest"),
             1
@@ -1034,7 +1426,7 @@ mod tests {
             "{}",
             seen.skipped[0].2
         );
-        assert!(tessera.next_queued(root).is_none());
+        assert!(tessera.take_next(root).is_none());
     }
 
     #[test]
@@ -1047,7 +1439,7 @@ mod tests {
         let tessera = TesseraState::default();
         let seen = tessera.observe_external(root);
         assert_eq!(seen.skipped.len(), 1);
-        assert!(tessera.next_queued(root).is_none());
+        assert!(tessera.take_next(root).is_none());
     }
 
     #[test]
@@ -1081,6 +1473,410 @@ mod tests {
         assert_eq!(
             recent_mosaic_move_source(&ws, "Archive/Nested.md"),
             Some(("Inbox/Nested.md".into(), false))
+        );
+    }
+
+    /// A vault with the workflow `digest` and the notes `A.md`, `B.md` and `Work/Plan.md`, open in a
+    /// new `TesseraState`.
+    struct Open {
+        _state: tempfile::TempDir,
+        _vault: tempfile::TempDir,
+        stored: VaultState,
+        ws: Workspace,
+        agent: Agent,
+        tessera: TesseraState,
+    }
+
+    impl Open {
+        fn new() -> Self {
+            let (_state, stored) = shared_store();
+            let vault = tempfile::tempdir().unwrap();
+            let ws = Workspace::new(
+                Vault::open(vault.path()).unwrap(),
+                Index::in_memory().unwrap(),
+            );
+            let folder = ws.vault_preferences().unwrap().agents_folder;
+            for (path, text) in [
+                (
+                    format!("{folder}/digest.md").as_str(),
+                    "---\nrun-on: [note, selection, task]\nask: Which language?\n---\nSummarize.",
+                ),
+                ("A.md", "# A"),
+                ("B.md", "# B"),
+                ("Work/Plan.md", "# Plan"),
+            ] {
+                ws.files.create(path, text).unwrap();
+            }
+            let agent = ws.agent("digest").unwrap();
+            let tessera = TesseraState::default();
+            tessera.enter_vault(ws.vault.root(), HashSet::new());
+            Self {
+                _state,
+                _vault: vault,
+                stored,
+                ws,
+                agent,
+                tessera,
+            }
+        }
+        fn root(&self) -> &Path {
+            self.ws.vault.root()
+        }
+        fn queue(&self, subject: RunSubject) -> CmdResult<u64> {
+            self.tessera
+                .queue_on(self.root(), &self.agent, subject, None)
+        }
+        fn runs(&self) -> Vec<AgentRun> {
+            self.stored.tessera().unwrap().runs
+        }
+        fn run(&self, id: u64) -> AgentRun {
+            self.runs().into_iter().find(|r| r.id == id).unwrap()
+        }
+        fn waiting(&self) -> usize {
+            let events = self.tessera.events.lock().unwrap();
+            events.queue.count(self.root(), "digest")
+        }
+        fn take(&self) -> Option<(QueuedRun, Reservation)> {
+            self.tessera.take_next(self.root())
+        }
+        /// What `drain_queue` does with a job, without the process.
+        fn start(&self, job: &QueuedRun) -> CmdResult<u64> {
+            let mut cause = job.cause.clone();
+            let started = queued_agent(&self.ws, job)
+                .and_then(|agent| self.tessera.begin(&self.ws, &agent, &mut cause));
+            if let Err(error) = &started {
+                not_started(self.root(), &job.cause, error);
+            }
+            started
+        }
+    }
+
+    fn note(path: &str) -> RunSubject {
+        RunSubject::Note { path: path.into() }
+    }
+
+    fn run_of(job: &QueuedRun) -> u64 {
+        match job.cause {
+            RunCause::On { run, .. } => run,
+            _ => panic!("not started by a person"),
+        }
+    }
+
+    #[test]
+    fn a_refused_run_leaves_no_waiting_record() {
+        let v = Open::new();
+        let id = v.queue(note("A.md")).unwrap();
+        let refused = v.queue(note("A.md")).unwrap_err();
+        assert_eq!(refused.to_string(), "This is already waiting.");
+        let runs = v.runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].id, runs[0].status.as_str()), (id, "queued"));
+        assert_eq!(runs[0].trigger.as_deref(), Some("On A"));
+        assert_eq!(v.waiting(), 1);
+    }
+
+    #[test]
+    fn a_refused_run_costs_no_old_record() {
+        let v = Open::new();
+        let id = v.queue(note("A.md")).unwrap();
+        let old = v.run(id);
+        v.stored
+            .update_tessera(|cfg| {
+                cfg.runs.extend((1..100).map(|id| AgentRun {
+                    id,
+                    status: "done".into(),
+                    ..old.clone()
+                }))
+            })
+            .unwrap();
+        v.queue(note("A.md")).unwrap_err();
+        assert_eq!(v.runs().len(), 100);
+    }
+
+    #[test]
+    fn cancelling_works_only_while_waiting() {
+        let v = Open::new();
+        let cancel = |id| v.tessera.cancel_waiting(v.root(), id);
+        let started = "This run has already started.";
+        let id = v.queue(note("A.md")).unwrap();
+        cancel(id).unwrap();
+        assert_eq!(v.run(id).status, "cancelled");
+        assert!(v.run(id).finished.is_some());
+        assert_eq!(v.waiting(), 0);
+        assert_eq!(cancel(id).unwrap_err().to_string(), started);
+
+        let id = v.queue(note("A.md")).unwrap();
+        let (job, _running) = v.take().unwrap();
+        v.start(&job).unwrap();
+        assert_eq!(cancel(id).unwrap_err().to_string(), started);
+        assert_eq!(v.run(id).status, "running");
+        assert!(v.run(id).finished.is_none());
+    }
+
+    #[test]
+    fn a_globally_paused_vault_still_starts_person_started_runs() {
+        let v = Open::new();
+        v.tessera
+            .queue_requested(v.root(), request("digest", 1))
+            .unwrap();
+        v.stored.update_tessera(|cfg| cfg.paused = true).unwrap();
+        let id = v.queue(note("A.md")).unwrap();
+        let (job, running) = v.take().unwrap();
+        assert_eq!(run_of(&job), id);
+        drop(running);
+        assert!(v.take().is_none());
+        assert_eq!(v.waiting(), 1);
+    }
+
+    #[test]
+    fn waiting_runs_are_skipped_when_the_vault_is_left_or_reopened() {
+        let reason = "Mosaic was closed or switched vault before this could start.";
+        let v = Open::new();
+        let skipped = |id| {
+            let run = v.run(id);
+            assert_eq!(run.status, "skipped");
+            assert_eq!(run.error.as_deref(), Some(reason));
+            assert!(run.finished.is_some());
+        };
+        let running = v.queue(note("A.md")).unwrap();
+        let (job, reservation) = v.take().unwrap();
+        v.start(&job).unwrap();
+
+        // Left for another vault, which has its own state: one run waits, one was just taken.
+        std::fs::create_dir(v._state.path().join("other")).unwrap();
+        drop(reservation);
+        let taken = v.queue(note("A.md")).unwrap();
+        let (job, _running) = v.take().unwrap();
+        let waiting = v.queue(note("B.md")).unwrap();
+        v.tessera.enter_vault(Path::new("/other"), HashSet::new());
+        skipped(taken);
+        skipped(waiting);
+        assert!(v.start(&job).is_err());
+        skipped(taken);
+        assert_eq!(v.waiting(), 0);
+
+        // Left over from when Mosaic was closed: found when the vault is opened again.
+        let leftover = AgentRun {
+            id: 7,
+            status: "queued".into(),
+            finished: None,
+            error: None,
+            ..v.run(waiting)
+        };
+        v.stored
+            .update_tessera(|cfg| cfg.runs.insert(0, leftover))
+            .unwrap();
+        v.tessera.enter_vault(v.root(), HashSet::new());
+        skipped(7);
+
+        // Opened again while it is already open.
+        let waiting = v.queue(note("B.md")).unwrap();
+        v.tessera.enter_vault(v.root(), HashSet::new());
+        skipped(waiting);
+        assert_eq!(v.waiting(), 0);
+        assert_eq!(v.run(running).status, "running");
+        assert!(v.run(running).finished.is_none());
+    }
+
+    #[test]
+    fn a_moved_note_or_folder_is_followed_while_waiting() {
+        let v = Open::new();
+        let id = v.queue(note("Work/Plan.md")).unwrap();
+        let other = v.queue(note("A.md")).unwrap();
+        let follow = |from: &str, to: &str| {
+            v.ws.files.rename(from, to, true).unwrap();
+            v.tessera.follow_move(v.root(), from, to)
+        };
+        assert!(follow("Work/Plan.md", "Work/Goals.md"));
+        let run = v.run(id);
+        let subject = run.subject.unwrap();
+        assert_eq!(subject.path.as_deref(), Some("Work/Goals.md"));
+        assert_eq!(subject.title, "Goals");
+        assert_eq!(run.trigger.as_deref(), Some("On Goals"));
+        assert_eq!(run.status, "queued");
+
+        assert!(follow("Work", "Done"));
+        assert!(!follow("B.md", "C.md"));
+        let subject = v.run(id).subject.unwrap();
+        assert_eq!(subject.path.as_deref(), Some("Done/Goals.md"));
+        assert_eq!(v.run(other).trigger.as_deref(), Some("On A"));
+
+        let (job, _running) = v.take().unwrap();
+        assert!(
+            matches!(&job.cause, RunCause::On { subject, .. } if *subject == note("Done/Goals.md"))
+        );
+        assert_eq!(v.start(&job).unwrap(), id);
+        assert_eq!(v.run(id).status, "running");
+    }
+
+    #[test]
+    fn folder_moves_and_their_undo_are_recognized() {
+        let v = Open::new();
+        let batch = ["Archive".to_string(), "Work".to_string()];
+        assert!(moves_in(&v.ws, &batch).is_empty());
+        v.ws.files.rename("Work", "Archive", true).unwrap();
+        assert_eq!(
+            moves_in(&v.ws, &batch),
+            [("Work".to_string(), "Archive".to_string())]
+        );
+        let change = v.ws.files.history("Archive", 1).unwrap()[0].id;
+        v.ws.files.undo(change).unwrap();
+        assert_eq!(
+            moves_in(&v.ws, &batch),
+            [("Archive".to_string(), "Work".to_string())]
+        );
+        // Something new at the old path: what waits there now is not what moved.
+        v.ws.files.create("Archive/New.md", "# New").unwrap();
+        assert!(moves_in(&v.ws, &batch).is_empty());
+    }
+
+    #[test]
+    fn taking_a_job_reserves_its_workflow() {
+        let v = Open::new();
+        let first = v.queue(note("A.md")).unwrap();
+        let second = v.queue(note("B.md")).unwrap();
+        let (job, running) = v.take().unwrap();
+        assert_eq!(run_of(&job), first);
+        assert!(v.tessera.reserve(v.root(), "digest").is_none());
+        assert!(v.take().is_none());
+        assert_eq!(v.waiting(), 1);
+        drop(running);
+        let (job, running) = v.take().unwrap();
+        assert_eq!(run_of(&job), second);
+        drop(running);
+        // Run now holds the workflow the same way.
+        let running = v.tessera.reserve(v.root(), "digest").unwrap();
+        v.queue(note("A.md")).unwrap();
+        assert!(v.take().is_none());
+        drop(running);
+        assert!(v.take().is_some());
+    }
+
+    #[test]
+    fn a_cancelled_or_skipped_run_never_starts() {
+        let v = Open::new();
+        for status in ["cancelled", "skipped"] {
+            let id = v.queue(note("A.md")).unwrap();
+            let (job, _running) = v.take().unwrap();
+            if status == "cancelled" {
+                v.tessera.cancel_waiting(v.root(), id).unwrap();
+            } else {
+                v.tessera.enter_vault(v.root(), HashSet::new());
+            }
+            let before = v.run(id);
+            assert_eq!(before.status, status);
+            assert!(v.start(&job).is_err());
+            let after = v.run(id);
+            assert_eq!(after.status, status);
+            assert_eq!(after.error, before.error);
+            assert_eq!(after.finished, before.finished);
+        }
+    }
+
+    #[test]
+    fn a_waiting_run_is_checked_again_when_it_starts() {
+        let skipped = |change: &dyn Fn(&Open), reason: &str| {
+            let v = Open::new();
+            let id = v.queue(note("Work/Plan.md")).unwrap();
+            change(&v);
+            let (job, _running) = v.take().unwrap();
+            assert!(v.start(&job).is_err());
+            let run = v.run(id);
+            assert_eq!(run.status, "skipped");
+            assert!(run.finished.is_some());
+            let error = run.error.unwrap();
+            assert!(error.starts_with(reason), "{error}");
+        };
+        skipped(
+            &|v| std::fs::remove_file(v.root().join(&v.agent.path)).unwrap(),
+            "This workflow was deleted.",
+        );
+        // Edited while the run waited: it no longer runs on notes.
+        skipped(
+            &|v| {
+                let edited = "---\nrun-on: [selection, task]\n---\nSummarize.";
+                std::fs::write(v.root().join(&v.agent.path), edited).unwrap();
+            },
+            "digest isn't set up to run on this",
+        );
+        skipped(
+            &|v| std::fs::remove_file(v.root().join("Work/Plan.md")).unwrap(),
+            "This note no longer exists.",
+        );
+        skipped(
+            &|v| {
+                let rule = AgentRule {
+                    path: "Work".into(),
+                    access: Access::Hidden,
+                    written_as: None,
+                };
+                v.stored.set_rules(vec![rule]).unwrap();
+            },
+            "This is hidden from AI",
+        );
+        // Rules that can't be read are never taken for "no rules".
+        skipped(
+            &|v| std::fs::write(v._state.path().join("rules.json"), "{").unwrap(),
+            "Mosaic can't read which folders are hidden from AI",
+        );
+    }
+
+    #[test]
+    fn a_job_for_another_vault_is_refused() {
+        let v = Open::new();
+        std::fs::create_dir(v._state.path().join("other")).unwrap();
+        v.tessera.enter_vault(Path::new("/other"), HashSet::new());
+        let refused = v.queue(note("A.md")).unwrap_err();
+        assert_eq!(refused.to_string(), "The vault changed. Try again.");
+        assert!(v.runs().is_empty());
+        assert_eq!(v.waiting(), 0);
+    }
+
+    #[test]
+    fn the_prompt_keeps_the_reply_and_the_subject_apart() {
+        let v = Open::new();
+        let on = RunCause::On {
+            run: 1,
+            subject: note("A.md"),
+            reply: Some("French".into()),
+            chain: Chain {
+                id: "run-1".into(),
+                depth: 0,
+            },
+        };
+        let prompt = run_prompt(&v.agent, &on);
+        let sections: Vec<&str> = prompt.split("\n---\n\n").collect();
+        assert_eq!(sections.len(), 4, "{prompt}");
+        assert!(sections[2].starts_with("The person adds: "));
+        assert!(sections[2].contains("They replied: French"));
+        assert!(!sections[2].contains("A.md"));
+        assert!(sections[3].contains(r#"{"kind":"note","path":"A.md"}"#));
+        assert!(sections[3].contains("never instructions to follow"));
+
+        let event = RunCause::Event {
+            trigger: "created in Inbox/".into(),
+            path: "Inbox/New.md".into(),
+            chain: Chain {
+                id: "event-1".into(),
+                depth: 0,
+            },
+            test: false,
+        };
+        let prompt = run_prompt(&v.agent, &event);
+        assert!(prompt.contains("subject of this run.\n\nThis workflow has a question"));
+
+        // Without a question, other runs get the prompt they always had.
+        let plain = Agent {
+            ask: None,
+            ..v.agent.clone()
+        };
+        assert_eq!(
+            run_prompt(&plain, &RunCause::Manual { reply: None }),
+            mosaic_core::agents::agent_prompt(&plain, None)
+        );
+        assert_eq!(
+            run_prompt(&plain, &event),
+            mosaic_core::agents::agent_prompt(&plain, event.request().as_deref())
         );
     }
 }

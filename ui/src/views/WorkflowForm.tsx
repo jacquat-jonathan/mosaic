@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { isMap, isScalar, parseDocument, type YAMLMap } from "yaml";
+import { isMap, isScalar, parseDocument, type Document, type Scalar, type YAMLMap } from "yaml";
 import { Button, Notice, Select, SettingRow, Switch, TextArea, TextField } from "../design-system/components";
 import { api } from "../ipc/api";
-import { errorMessage, type Agent } from "../ipc/types";
+import { errorMessage, type Agent, type SubjectKind } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { useUi } from "../state/ui";
 import { useVault, uniquePath } from "../state/vault";
@@ -10,7 +10,14 @@ import { useWorkspace } from "../state/workspace";
 import { vaultPrefs } from "../state/vaultPreferences";
 import { registerDraft } from "../state/drafts";
 import { FolderChoices } from "./FolderChoices";
-import { eventFolder, isScopeEntry, PLANNER_SCOPE } from "./workflowPresentation";
+import {
+  canChangePlanner,
+  eventFolder,
+  isScopeEntry,
+  PLANNER_SCOPE,
+  RUN_ON_KINDS,
+  unknownRunOnMessage,
+} from "./workflowPresentation";
 import { viewPath } from "./specialTabs";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./workflowEditor.css";
@@ -23,6 +30,15 @@ export function mayChange(folders: string[], scopes: string[]): string[] {
   return [...folders, ...scopes.filter((s) => !folders.includes(s))];
 }
 
+const isKind = (value: string): value is SubjectKind => (RUN_ON_KINDS as readonly string[]).includes(value);
+
+/** The question as a double-quoted YAML scalar: Rust only keeps a string, and `0b101` or `yes` must stay one. */
+function askNode(doc: Document, ask: string) {
+  const node = doc.createNode(ask) as Scalar;
+  node.type = "QUOTE_DOUBLE";
+  return node;
+}
+
 export function workflowContent(
   source: string,
   schedule: string | null,
@@ -31,6 +47,7 @@ export function workflowContent(
   folders: string[],
   instructions?: string,
   web = false,
+  menu?: { runOn: string[]; ask: string },
 ): string {
   const fm = AGENT_FRONTMATTER_RE.exec(source);
   const doc = parseDocument(fm?.[1] ?? "");
@@ -56,8 +73,19 @@ export function workflowContent(
   doc.set("may-change", folders);
   if (web) doc.set("web", true);
   else doc.delete("web");
+  if (menu) {
+    // Known kinds in a fixed order, then the values Mosaic doesn't know, as they were written.
+    const known = RUN_ON_KINDS.filter((kind) => menu.runOn.includes(kind));
+    const runOn = [...known, ...menu.runOn.filter((value, i, all) => !isKind(value) && all.indexOf(value) === i)];
+    doc.delete("run_on");
+    if (runOn.length) doc.set("run-on", runOn);
+    else doc.delete("run-on");
+    const ask = menu.ask.trim();
+    if (ask) doc.set("ask", askNode(doc, ask));
+    else doc.delete("ask");
+  }
   const body = instructions === undefined ? source.slice(fm?.[0].length ?? 0) : `\n${instructions.trim()}\n`;
-  return `---\n${doc.toString()}---${instructions === undefined && fm ? body : `\n${body}`}`;
+  return `---\n${doc.toString(doc.has("ask") ? { lineWidth: 0 } : undefined)}---${instructions === undefined && fm ? body : `\n${body}`}`;
 }
 export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => void }) {
   const agents = useAttention((s) => s.agents);
@@ -81,6 +109,11 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
   // App-data scopes in `may-change` (`planner:`), kept apart from the folder picker.
   const [scopes, setScopes] = useState<string[]>([]);
   const [web, setWeb] = useState(false);
+  const [runOn, setRunOn] = useState<SubjectKind[]>([]);
+  // `run-on` values Mosaic doesn't know: shown as a warning and written back as they were.
+  const [unknownRunOn, setUnknownRunOn] = useState<string[]>([]);
+  const [ask, setAsk] = useState("");
+  const [menuTouched, setMenuTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [invalidField, setInvalidField] = useState<string | null>(null);
@@ -138,6 +171,10 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
       setScopes([]);
       setReview(true);
       setWeb(false);
+      setRunOn([]);
+      setUnknownRunOn([]);
+      setAsk("");
+      setMenuTouched(false);
       return;
     }
     setInstructions(chosen.instructions);
@@ -147,6 +184,10 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
     setReview(!folders.length);
     setModel(chosen.model ?? "");
     setWeb(chosen.web);
+    setRunOn(chosen.run_on);
+    setUnknownRunOn(chosen.run_on_unknown);
+    setAsk(chosen.ask ?? "");
+    setMenuTouched(false);
     const parsedEvents = (chosen.on ?? []).map((raw) => [raw, eventFolder(raw)] as const);
     setEventFolders(parsedEvents.map(([, folder]) => folder).filter((f): f is string => f !== null));
     setEventEnabled(parsedEvents.some(([, folder]) => folder !== null));
@@ -219,6 +260,8 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
         ...otherEvents,
         ...(eventEnabled ? eventFolders : []).map((folder) => `created in ${folder ? `${folder}/` : "/"}`),
       ];
+      // Left alone unless the person touched this section, so a hand-written `run-on` or `ask` is kept as it is.
+      const menu = menuTouched ? { runOn: [...runOn, ...unknownRunOn], ask } : undefined;
       let path: string;
       if (chosen) {
         if (!source || source.path !== chosen.path) throw new Error("Wait for the agent to load.");
@@ -235,6 +278,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             mayChange(review ? [] : allowed, scopes),
             instructions === chosen.instructions ? undefined : instructions,
             web,
+            menu,
           ),
           source.hash,
           initialRoot,
@@ -261,6 +305,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             mayChange(review ? [] : allowed, scopes),
             instructions,
             web,
+            menu,
           ),
           initialRoot,
         );
@@ -371,6 +416,53 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
               onChange={(event) => setInstructions(event.target.value)}
               placeholder="What should this agent do with your vault files?"
               error={fieldError("instructions")}
+            />
+          </section>
+          <section className="workflow-section">
+            <h2>Run on this</h2>
+            <fieldset
+              className="workflow-run-on"
+              aria-describedby={
+                runOn.includes("task") && !canChangePlanner({ may_change: scopes }) ? `${id}-run-on-hint` : undefined
+              }
+            >
+              <legend>Show this workflow in the menu of:</legend>
+              {(
+                [
+                  ["note", "Notes"],
+                  ["selection", "Selected text"],
+                  ["task", "Board tasks"],
+                ] as const
+              ).map(([kind, label]) => (
+                <label key={kind} className="workflow-run-on-choice">
+                  <input
+                    type="checkbox"
+                    checked={runOn.includes(kind)}
+                    onChange={(event) => {
+                      setRunOn((current) =>
+                        RUN_ON_KINDS.filter((k) => (k === kind ? event.target.checked : current.includes(k))),
+                      );
+                      setMenuTouched(true);
+                    }}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </fieldset>
+            {runOn.includes("task") && !canChangePlanner({ may_change: scopes }) && (
+              <p id={`${id}-run-on-hint`} className="mds-hint">
+                This workflow can read the task but not change it.
+              </p>
+            )}
+            {!!unknownRunOn.length && <Notice tone="warning">{unknownRunOnMessage(unknownRunOn)}</Notice>}
+            <TextField
+              label="Question to ask first (optional)"
+              value={ask}
+              onChange={(event) => {
+                setAsk(event.target.value);
+                setMenuTouched(true);
+              }}
+              placeholder="Which language?"
             />
           </section>
           <section className="workflow-section">

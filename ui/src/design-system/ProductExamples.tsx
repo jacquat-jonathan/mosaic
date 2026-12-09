@@ -155,7 +155,17 @@ export function WorkflowExamples({ onAnnounce }: Announce) {
   );
 }
 
-const runs: RunSummary[] = [
+const sampleRuns: RunSummary[] = [
+  {
+    id: "waiting",
+    title: "Extract tasks",
+    state: "queued",
+    trigger: "On Meeting 12 Dec",
+    model: "Default model",
+    started: "Today, 08:31",
+    dateTime: "2026-10-28T08:31:00+01:00",
+    duration: "Waiting",
+  },
   {
     id: "review",
     title: "Daily summary",
@@ -212,17 +222,50 @@ const runs: RunSummary[] = [
   },
 ];
 
+function CancelExample({ run, onCancel }: { run: RunSummary; onCancel(): void }) {
+  return (
+    <Button
+      variant="secondary"
+      aria-label={`Cancel ${run.title}: ${run.trigger}`}
+      onClick={(event) => {
+        // The button goes with the wait: keep the focus in its row.
+        event.currentTarget.closest("tr")?.querySelector<HTMLElement>(".mds-text-action")?.focus();
+        onCancel();
+      }}
+    >
+      Cancel
+    </Button>
+  );
+}
+
 export function RunExamples() {
   const [selected, setSelected] = useState("review");
+  const [cancelled, setCancelled] = useState(false);
+  const runs = sampleRuns.map((run): RunSummary => {
+    if (run.state !== "queued") return run;
+    if (cancelled) return { ...run, state: "cancelled", duration: "—" };
+    return { ...run, action: <CancelExample run={run} onCancel={() => setCancelled(true)} /> };
+  });
   const current = runs.find((run) => run.id === selected)!;
+  const started = current.state !== "queued" && current.state !== "cancelled";
   return (
     <div className="ds-stack">
       <div className="ds-status-specimens" aria-label="Workflow and run states">
-        {(["ready", "queued", "running", "paused", "completed", "needs-review", "failed", "skipped"] as const).map(
-          (state) => (
-            <StatusLabel key={state} state={state} />
-          ),
-        )}
+        {(
+          [
+            "ready",
+            "queued",
+            "running",
+            "paused",
+            "completed",
+            "needs-review",
+            "failed",
+            "skipped",
+            "cancelled",
+          ] as const
+        ).map((state) => (
+          <StatusLabel key={state} state={state} />
+        ))}
       </div>
       <RunsTable runs={runs} selectedId={selected} onOpenRun={setSelected} />
       <p className="ds-caption">Choose a workflow row to inspect its sample run log.</p>
@@ -232,7 +275,9 @@ export function RunExamples() {
         metadata={`${current.started} · ${current.trigger} · ${current.model}`}
         outcome={
           <>
-            <span>{current.state === "failed" || current.state === "skipped" ? "0" : "2"} files changed</span>
+            <span>
+              {!started || current.state === "failed" || current.state === "skipped" ? "0" : "2"} files changed
+            </span>
             <span>{current.state === "needs-review" ? "2 pending reviews" : "No pending reviews"}</span>
             {current.state === "needs-review" && (
               <a href="#activity" className="ds-pattern-link">
@@ -242,35 +287,41 @@ export function RunExamples() {
           </>
         }
       >
-        <ToolActivity
-          summary={
-            current.state === "failed"
-              ? "Read project notes"
+        {started && (
+          <ToolActivity
+            summary={
+              current.state === "failed"
+                ? "Read project notes"
+                : current.state === "skipped"
+                  ? "Check workflow trigger"
+                  : "Read daily notes"
+            }
+            state={current.state === "failed" ? "failed" : "completed"}
+          >
+            {current.state === "failed"
+              ? "Projects/Overview.md was unavailable. The run stopped before making a change."
               : current.state === "skipped"
-                ? "Check workflow trigger"
-                : "Read daily notes"
-          }
-          state={current.state === "failed" ? "failed" : "completed"}
-        >
-          {current.state === "failed"
-            ? "Projects/Overview.md was unavailable. The run stopped before making a change."
-            : current.state === "skipped"
-              ? "No notes matched this trigger; the workflow was skipped."
-              : "Read Daily/2026-10-28.md and its linked notes."}
-        </ToolActivity>
+                ? "No notes matched this trigger; the workflow was skipped."
+                : "Read Daily/2026-10-28.md and its linked notes."}
+          </ToolActivity>
+        )}
         {current.state === "needs-review" && (
           <ToolActivity summary="Proposed a summary update" state="needs-review">
             Waiting for review · Daily/Summary.md
           </ToolActivity>
         )}
         <TranscriptMessage speaker="assistant">
-          {current.state === "failed"
-            ? "I couldn't read the source note, so no files were changed."
-            : current.state === "skipped"
-              ? "No notes matched this trigger. There was nothing to change."
-              : current.state === "running"
-                ? "Reading the inbox and checking where each note belongs…"
-                : "Prepared a summary of the notes and grouped the next actions by project."}
+          {current.state === "queued"
+            ? "Waiting to start…"
+            : current.state === "cancelled"
+              ? "Cancelled before it started."
+              : current.state === "failed"
+                ? "I couldn't read the source note, so no files were changed."
+                : current.state === "skipped"
+                  ? "No notes matched this trigger. There was nothing to change."
+                  : current.state === "running"
+                    ? "Reading the inbox and checking where each note belongs…"
+                    : "Prepared a summary of the notes and grouped the next actions by project."}
         </TranscriptMessage>
         <details className="ds-run-details">
           <summary>Run details</summary>
@@ -285,7 +336,7 @@ export function RunExamples() {
             </div>
             <div>
               <dt>Attempts</dt>
-              <dd>1</dd>
+              <dd>{started ? 1 : 0}</dd>
             </div>
           </dl>
         </details>

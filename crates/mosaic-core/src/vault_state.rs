@@ -537,6 +537,8 @@ mod tests {
                 }],
                 truncated: false,
             },
+            subject: None,
+            reply: None,
         });
         state.update_tessera(|state| *state = t.clone()).unwrap();
         assert_eq!(state.tessera().unwrap().last_checked, 99);

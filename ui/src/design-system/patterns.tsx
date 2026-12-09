@@ -1,5 +1,6 @@
 import { useId, type ReactNode, type ComponentPropsWithRef } from "react";
 import {
+  Ban,
   CheckCircle2,
   CalendarClock,
   Circle,
@@ -18,16 +19,26 @@ import {
 } from "lucide-react";
 import { Badge, Button, IconButton, type ButtonProps } from "./components";
 
-export type RunState = "ready" | "queued" | "running" | "paused" | "completed" | "needs-review" | "failed" | "skipped";
+export type RunState =
+  | "ready"
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "needs-review"
+  | "failed"
+  | "skipped"
+  | "cancelled";
 const states = {
   ready: { label: "Ready", icon: Circle },
-  queued: { label: "Queued", icon: Clock3 },
+  queued: { label: "Waiting", icon: Clock3 },
   running: { label: "Running", icon: LoaderCircle },
   paused: { label: "Paused", icon: Pause },
   completed: { label: "Completed", icon: CheckCircle2 },
   "needs-review": { label: "Needs review", icon: Eye },
   failed: { label: "Failed", icon: CircleAlert },
   skipped: { label: "Skipped", icon: SkipForward },
+  cancelled: { label: "Cancelled", icon: Ban },
 };
 
 export function StatusLabel({ state }: { state: RunState }) {
@@ -140,6 +151,8 @@ export type RunSummary = {
   dateTime: string;
   duration: string;
   note?: string;
+  /** A control for this run, such as Cancel. It stays outside the button that opens the run. */
+  action?: ReactNode;
 };
 
 export function RunsTable({
@@ -195,6 +208,7 @@ export function RunsTable({
                 {run.newFailure && <span className="mds-new-failure">New</span>}
                 {run.note && <small>{run.note}</small>}
                 <small className="mds-run-mobile">{run.duration}</small>
+                {run.action && <div className="mds-run-action">{run.action}</div>}
               </td>
               <td className="mds-run-started">
                 <time dateTime={run.dateTime}>{run.started}</time>

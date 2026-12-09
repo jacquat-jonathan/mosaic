@@ -6,24 +6,50 @@ export function pendingForRun(run: AgentRun | undefined, pending: Proposal[]) {
   if (!run) return [];
   return pending.filter((p) => run.proposal_ids?.includes(p.id));
 }
+/**
+ * The run that tells how a workflow is doing. A run that waits or was cancelled has a later time than the
+ * run it waited for, so it never hides that one; waiting runs count only if there is nothing else.
+ */
+export function latestRun(runs: AgentRun[], agent: string): AgentRun | undefined {
+  const newest = runs.filter((run) => run.agent === agent).sort((a, b) => b.started - a.started || b.id - a.id);
+  return (
+    newest.find((run) => run.status !== "queued" && run.status !== "cancelled") ??
+    newest.find((run) => run.status === "queued")
+  );
+}
 export function runState(run: AgentRun, needsReview = false) {
-  return run.status === "running"
-    ? "Running"
-    : run.status === "failed"
-      ? "Failed"
-      : run.status === "skipped"
-        ? "Skipped"
-        : needsReview
-          ? "Needs review"
-          : "Completed";
+  switch (run.status) {
+    case "queued":
+      return "Waiting";
+    case "running":
+      return "Running";
+    case "failed":
+      return "Failed";
+    case "skipped":
+      return "Skipped";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return needsReview ? "Needs review" : "Completed";
+  }
 }
 export function runDuration(run: AgentRun) {
   if (run.status === "running") return "In progress";
-  if (run.finished === null) return "—";
+  if (run.status === "queued") return "Waiting";
+  // A cancelled run never ran: its times only tell how long it waited.
+  if (run.status === "cancelled" || run.finished === null) return "—";
   const seconds = Math.max(0, Math.round(run.finished - run.started));
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+/** The run's error or output, or what its state says when it has neither. */
+export function runResult(run: AgentRun, otherwise: string) {
+  if (run.error || run.answer) return run.error || run.answer;
+  if (run.status === "queued") return "Waiting to start…";
+  if (run.status === "running") return "Waiting for output…";
+  if (run.status === "cancelled") return "Cancelled before it started.";
+  return otherwise;
 }
 
 export const eventFolder = (event: string) =>
@@ -44,7 +70,8 @@ export function workflowRunState(run: AgentRun, needsReview = false): RunState {
     run.status === "queued" ||
     run.status === "paused" ||
     run.status === "failed" ||
-    run.status === "skipped"
+    run.status === "skipped" ||
+    run.status === "cancelled"
   )
     return run.status;
   return needsReview ? "needs-review" : "completed";
@@ -66,4 +93,12 @@ export function allowedFolders(agent: Pick<Agent, "may_change">): string[] {
 /** Whether a scheduled agent may change the planner directly (`planner:` in `may-change`). */
 export function canChangePlanner(agent: Pick<Agent, "may_change">): boolean {
   return agent.may_change.some((entry) => entry.trim().toLowerCase() === PLANNER_SCOPE);
+}
+
+/** The kinds a person can run a workflow on, in the order `run-on` is written. */
+export const RUN_ON_KINDS = ["note", "selection", "task"] as const;
+
+/** A warning for `run-on` values Mosaic doesn't know. It never stops a workflow from running. */
+export function unknownRunOnMessage(values: string[]): string {
+  return `Unknown "run-on" ${values.length === 1 ? "value" : "values"}: ${values.join(", ")}. The rest of this workflow still works.`;
 }

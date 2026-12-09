@@ -76,7 +76,13 @@ export const commands = {
 	/**  Stops an answer: kills Claude Code's whole process group. */
 	chatStop: (run: number) => __TAURI_INVOKE<null>("chat_stop", { run }),
 	tesseraStatus: () => __TAURI_INVOKE<TesseraStatus>("tessera_status"),
-	tesseraRun: (name: string) => __TAURI_INVOKE<number>("tessera_run", { name }),
+	tesseraRun: (name: string, reply: string | null) => __TAURI_INVOKE<number>("tessera_run", { name, reply }),
+	/**
+	 *  Runs a workflow on one note, text selection or Board task, as soon as the workflow is free.
+	 *  `root` is the vault the person chose the item in; `reply` answers the workflow's `ask`.
+	 */
+	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, root }),
+	tesseraCancelWaiting: (id: number) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id }),
 	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
 	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
 	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
@@ -285,6 +291,12 @@ export type Agent = {
 	may_change: string[],
 	/**  Whether its runs may use web search and fetch (`web: true`). Off unless the person opts in. */
 	web: boolean,
+	/**  What a person can run it on (`run-on: [note, selection, task]`); it appears in those menus only. */
+	run_on: SubjectKind[],
+	/**  `run-on` values Mosaic doesn't know, kept so the app can say so. They never block a start. */
+	run_on_unknown: string[],
+	/**  A question put to the person when they start it (`ask`), whose reply the run receives. */
+	ask: string | null,
 	/**  The body: what the agent does. */
 	instructions: string,
 };
@@ -298,7 +310,7 @@ export type AgentRun = {
 	started: number,
 	finished: number | null,
 	late: boolean,
-	/**  Human-readable cause: Manual, a schedule, or an event. */
+	/**  Human-readable cause: Manual, the item a person chose, a schedule, or an event. */
 	trigger?: string | null,
 	/**  Note that caused an event run. */
 	trigger_path?: string | null,
@@ -309,6 +321,10 @@ export type AgentRun = {
 	model?: string | null,
 	/**  Process attempts made for this run (one plus automatic retries). */
 	attempts?: number,
+	/**
+	 *  `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
+	 *  `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
+	 */
 	status: string,
 	answer: string,
 	error: string | null,
@@ -318,6 +334,10 @@ export type AgentRun = {
 	proposal_ids?: number[],
 	/**  Saved answers and tool calls; older runs have no transcript. */
 	transcript?: RunTranscript,
+	/**  The item a person started the run on. */
+	subject?: SubjectRecord | null,
+	/**  The person's answer to the workflow's `ask`. Never shown to agents. */
+	reply?: string | null,
 };
 
 export type AiSetupStatus = {
@@ -1010,6 +1030,20 @@ export type Renamed_Serialize = {
 	review?: number | null,
 };
 
+export type RunOnStarted = {
+	id: number,
+	/**  The workflow is busy: this run starts when it is free. */
+	waiting: boolean,
+};
+
+/**
+ *  The one item a person started a workflow on. Its content is data for the run, never
+ *  instructions: see `subject_prompt`.
+ */
+export type RunSubject = { kind: "note"; path: string } |
+/**  The text as it was when the person started the run, and the note it was selected in. */
+{ kind: "selection"; path: string; text: string } | { kind: "task"; id: string; title?: string };
+
 /**  A bounded, portable transcript of a workflow's answers and tool activity. */
 export type RunTranscript = {
 	events: ChatEvent[],
@@ -1028,6 +1062,18 @@ export type SearchHit = {
 export type ServerEntry = {
 	command: string,
 	args: string[],
+};
+
+/**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
+export type SubjectKind = "note" | "selection" | "task";
+
+/**  What a run was started on, as its record keeps it: never the selected text. */
+export type SubjectRecord = {
+	kind: SubjectKind,
+	/**  The note, also for text selected in it. */
+	path: string | null,
+	task_id: string | null,
+	title: string,
 };
 
 export type SubscriptionView = {

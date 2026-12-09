@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useWorkspace } from "../state/workspace";
 import { useUi } from "../state/ui";
+import { api } from "../ipc/api";
 import { Workspace } from "./Workspace";
 
 vi.mock("../viewers/FileView", () => ({ FileView: ({ path }: { path: string }) => <div>{path}</div> }));
@@ -70,18 +71,41 @@ test("unmounting a dragging split handle removes its listeners", () => {
   expect(resize).not.toHaveBeenCalled();
 });
 
+test("a Markdown tab's menu offers Run workflow after a separator; other tabs don't", async () => {
+  vi.spyOn(api, "agentRules").mockResolvedValue([]);
+  useWorkspace.setState({
+    panes: [{ id: "first", tabs: ["Ideas.md", "Board.canvas", "mosaic:workflows"], active: "Ideas.md", size: 1 }],
+  });
+  render(<Workspace />);
+  const labelsFor = async (name: RegExp) => {
+    useUi.setState({ menu: null });
+    fireEvent.contextMenu(screen.getByRole("tab", { name }), { clientX: 7, clientY: 8 });
+    await waitFor(() => expect(useUi.getState().menu).not.toBeNull());
+    expect(useUi.getState().menu).toMatchObject({ x: 7, y: 8 });
+    return useUi.getState().menu!.items;
+  };
+  const items = await labelsFor(/^Ideas/);
+  expect(items.map((item) => item.label).slice(-3)).toEqual(["Split down", "", "Run workflow"]);
+  expect(items.at(-2)?.separator).toBe(true);
+  expect((await labelsFor(/^Board/)).map((item) => item.label)).not.toContain("Run workflow");
+  expect((await labelsFor(/^Workflows/)).map((item) => item.label)).not.toContain("Run workflow");
+});
+
 test("tabs are pinned and unpinned from their menu and Close others keeps pins", async () => {
   render(<Workspace />);
-  fireEvent.contextMenu(screen.getByRole("tab", { name: /^Welcome/ }));
-  useUi.getState().menu!.items.find((item) => item.label === "Pin tab")!.action!();
+  const choose = async (tab: RegExp, label: string) => {
+    fireEvent.contextMenu(screen.getByRole("tab", { name: tab }));
+    await waitFor(() => expect(useUi.getState().menu).not.toBeNull());
+    useUi.getState().menu!.items.find((item) => item.label === label)!.action!();
+  };
+  await choose(/^Welcome/, "Pin tab");
   await waitFor(() => expect(useWorkspace.getState().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]));
   const welcome = screen.getByRole("tab", { name: /^Welcome/ });
   expect(welcome.dataset.pinned).toBe("true");
   // Middle-click doesn't close a pinned tab.
   fireEvent(welcome, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
   expect(useWorkspace.getState().panes[0].tabs).toContain("Welcome.md");
-  fireEvent.contextMenu(screen.getByRole("tab", { name: /^Ideas/ }));
-  useUi.getState().menu!.items.find((item) => item.label === "Close others")!.action!();
+  await choose(/^Ideas/, "Close others");
   expect(useWorkspace.getState().panes[0].tabs).toEqual(["Welcome.md", "Ideas.md"]);
   fireEvent.click(
     within(screen.getByRole("tab", { name: /^Welcome/ })).getByRole("button", { name: /^Unpin Welcome/ }),

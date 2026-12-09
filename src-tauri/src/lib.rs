@@ -572,8 +572,16 @@ fn make_dir(state: State<AppState>, path: String) -> CmdResult<()> {
 
 #[tauri::command(async)]
 #[specta::specta]
-fn rename_path(state: State<AppState>, from: String, to: String) -> CmdResult<Renamed> {
-    state.get()?.files.rename(&from, &to, true)
+fn rename_path(
+    app: AppHandle,
+    state: State<AppState>,
+    from: String,
+    to: String,
+) -> CmdResult<Renamed> {
+    let ws = state.get()?;
+    let renamed = ws.files.rename(&from, &to, true)?;
+    tessera::follow_move(&app, &ws, &from, &renamed.path);
+    Ok(renamed)
 }
 
 /// Moves whose link rewrites didn't all finish; the app offers **Fix links** for each.
@@ -1040,6 +1048,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             chat::chat_stop,
             tessera::tessera_status,
             tessera::tessera_run,
+            tessera::tessera_run_on,
+            tessera::tessera_cancel_waiting,
             tessera::tessera_test_event,
             tessera::tessera_pause_all,
             tessera::tessera_pause_agent,

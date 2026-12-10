@@ -1581,7 +1581,8 @@ export const mockCommands: typeof commands = {
                 item.id !== task.id &&
                 item.epic_id === input.epic_id &&
                 item.parent_id === input.parent_id &&
-                item.status === input.status,
+                // Subtasks share one list under their parent, whatever their status.
+                (input.parent_id !== null || item.status === input.status),
             ),
             input.before_id,
           )

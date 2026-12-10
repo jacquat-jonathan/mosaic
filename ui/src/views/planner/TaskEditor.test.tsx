@@ -174,6 +174,29 @@ test("asks before completing a task whose only unfinished subtask is a grandchil
   expect(ask.mock.calls.map(([request]) => request.title)).toEqual(["Complete task with unfinished subtasks?"]);
 });
 
+test("moves a subtask past a sibling of another status in one step", async () => {
+  const move = vi.spyOn(api, "movePlannerTask").mockResolvedValue(task({ id: "c", parent_id: "task-1" }));
+  const subtasks = [
+    task({ id: "a", title: "A", parent_id: "task-1", status: "new", position: 1024 }),
+    task({ id: "b", title: "B", parent_id: "task-1", status: "done", position: 1025 }),
+    task({ id: "c", title: "C", parent_id: "task-1", status: "new", position: 1026 }),
+  ];
+  render(
+    <TaskEditor
+      task={task()}
+      epics={[epic()]}
+      tasks={[task(), ...subtasks]}
+      onChanged={vi.fn()}
+      onClose={vi.fn()}
+      onReload={vi.fn()}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Move C earlier" }));
+  await waitFor(() =>
+    expect(move).toHaveBeenCalledExactlyOnceWith("c", expect.objectContaining({ status: "new", before_id: "b" })),
+  );
+});
+
 test("creates and promotes subtasks, reorders them, and archives the task", async () => {
   const user = userEvent.setup();
   const child = task({ parent_id: "parent", position: 2048 });

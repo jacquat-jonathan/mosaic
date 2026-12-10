@@ -200,8 +200,9 @@ pub struct MoveTask {
     pub status: TaskStatus,
     /// Ignored when `before_id` is set.
     pub position: i64,
-    /// Put the task just before this task of the destination column instead of at `position`;
-    /// the column is renumbered in the same transaction when there's no gap left.
+    /// Put the task just before this task of the destination column (for a subtask: of its
+    /// parent's subtasks, whatever their status) instead of at `position`; they are renumbered in
+    /// the same transaction when there's no gap left.
     #[serde(default)]
     pub before_id: Option<String>,
 }

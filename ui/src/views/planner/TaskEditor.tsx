@@ -493,7 +493,8 @@ export function TaskEditor({
               item.id !== from.id &&
               item.epic_id === from.epic_id &&
               item.parent_id === from.parent_id &&
-              item.status === from.status,
+              // A subtask moves within its parent's list, which holds every status.
+              (from.parent_id !== null || item.status === from.status),
           )
           .concat(from)
           .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)),

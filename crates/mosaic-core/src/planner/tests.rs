@@ -454,6 +454,22 @@ fn moving_before_a_task_renumbers_the_column_in_one_step() {
 }
 
 #[test]
+fn a_subtask_moves_before_a_sibling_of_another_status() {
+    let mut store = in_memory();
+    let parent = task(&mut store, None, None, "Parent");
+    let a = task(&mut store, None, Some(parent.id.clone()), "A");
+    let b = task(&mut store, None, Some(parent.id.clone()), "B");
+    let c = task(&mut store, None, Some(parent.id.clone()), "C");
+    let b = store
+        .complete_task(&b.id, b.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    // The parent's subtask list shows every status: C goes before B, which is done.
+    let c = store.move_task(&c.id, before(&c, &b.id)).unwrap();
+    assert!(fresh_task(&store, &a.id).position < c.position && c.position < b.position);
+    assert_eq!(c.status, TaskStatus::New);
+}
+
+#[test]
 fn moving_an_epic_before_another_renumbers_epics_in_one_step() {
     let mut store = in_memory();
     let first = epic(&mut store, "First");

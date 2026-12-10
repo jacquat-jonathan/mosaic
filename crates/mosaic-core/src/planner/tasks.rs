@@ -497,10 +497,13 @@ impl PlannerStore {
         let position = match input.before_id.as_deref() {
             None => input.position,
             Some(before_id) => {
+                // Top-level tasks are ordered within their Board column; subtasks within their
+                // parent, where every status shares one list.
                 let mut stmt = tx
                     .prepare(
                         "SELECT id, position FROM tasks
-                         WHERE epic_id IS ?1 AND parent_id IS ?2 AND status = ?3 AND id != ?4
+                         WHERE epic_id IS ?1 AND parent_id IS ?2
+                           AND (?2 IS NOT NULL OR status = ?3) AND id != ?4
                          ORDER BY position, id",
                     )
                     .map_err(sql_error)?;

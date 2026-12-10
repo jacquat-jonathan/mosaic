@@ -764,8 +764,9 @@ export type MoveTask = {
 	/**  Ignored when `before_id` is set. */
 	position: number,
 	/**
-	 *  Put the task just before this task of the destination column instead of at `position`;
-	 *  the column is renumbered in the same transaction when there's no gap left.
+	 *  Put the task just before this task of the destination column (for a subtask: of its
+	 *  parent's subtasks, whatever their status) instead of at `position`; they are renumbered in
+	 *  the same transaction when there's no gap left.
 	 */
 	before_id?: string | null,
 };

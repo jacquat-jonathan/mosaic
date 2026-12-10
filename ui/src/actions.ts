@@ -52,11 +52,14 @@ export async function moveInto(path: string, dir: string) {
 /** Moves several files and folders into `dir`, one by one (links follow each move). */
 export async function moveAllInto(paths: string[], dir: string) {
   const current = vaultOperation();
-  for (const p of topLevel(paths)) {
-    // These are the old vault's paths: stop if another vault was opened meanwhile.
-    if (!current()) return;
-    await moveInto(p, dir);
-  }
+  // The tree is listed once, after the last move.
+  await useVault.getState().batch(async () => {
+    for (const p of topLevel(paths)) {
+      // These are the old vault's paths: stop if another vault was opened meanwhile.
+      if (!current()) return;
+      await moveInto(p, dir);
+    }
+  });
 }
 
 /** "Move to…": pick a destination folder, then move `paths` there. */
@@ -107,14 +110,17 @@ export async function deletePaths(paths: string[]) {
           danger: true,
         });
   if (!ok) return;
-  for (const p of targets) {
-    if (!current() || !(await useVault.getState().remove(p))) break;
-    for (const b of Object.values(useWorkspace.getState().buffers)) {
-      if (b.path === p || b.path.startsWith(`${p}/`))
-        useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
+  // The tree is listed once, after the last deletion.
+  await useVault.getState().batch(async () => {
+    for (const p of targets) {
+      if (!current() || !(await useVault.getState().remove(p))) break;
+      for (const b of Object.values(useWorkspace.getState().buffers)) {
+        if (b.path === p || b.path.startsWith(`${p}/`))
+          useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
+      }
+      useWorkspace.getState().deleted(p);
     }
-    useWorkspace.getState().deleted(p);
-  }
+  });
   useVault.getState().clearSelection();
 }
 

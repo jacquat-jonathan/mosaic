@@ -11,6 +11,7 @@ import { useVault } from "./vault";
 import { sessionGeneration } from "./vaultSession";
 import { vaultPrefs } from "./vaultPreferences";
 import { hasDraft, leaveDraft } from "./drafts";
+import { flushPendingEdits } from "./pendingEdits";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
 import { HIDDEN_FILES_OFF, isHiddenPath } from "../hidden";
@@ -625,6 +626,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         if (!(isCoreError(e) && e.code === "not_found")) return;
       }
       if (!current() || underRename(path)) return;
+      // Typing an editor hasn't reported yet is an unsaved edit: the disk's version mustn't replace it.
+      flushPendingEdits();
       const now = get().buffers[path];
       if (!now) return;
       if (!disk) {

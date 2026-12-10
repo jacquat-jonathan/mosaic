@@ -41,6 +41,7 @@ import { languages } from "@codemirror/language-data";
 import { tags as t } from "@lezer/highlight";
 import { treeDragActive, treeDragData } from "../dragOut";
 import { editorContext, type EditorContext } from "./context";
+import { pendingEditorReports } from "../state/pendingEdits";
 import { livePreview } from "./livePreview";
 import "./blocks"; // registers the diagram renderers used by code blocks
 import { prefs, useSettings } from "../state/settings";
@@ -127,6 +128,7 @@ function changeReporter(onChange: (text: string, view: EditorView) => void) {
   return ViewPlugin.fromClass(
     class {
       timer: ReturnType<typeof setTimeout> | undefined;
+      readonly report = () => this.flush();
       constructor(readonly view: EditorView) {}
       update(u: ViewUpdate) {
         // A reload from outside (applyReload, marked remote) is already the stored text: reporting it
@@ -134,11 +136,14 @@ function changeReporter(onChange: (text: string, view: EditorView) => void) {
         if (!u.transactions.some((tr) => tr.docChanged && !tr.annotation(Transaction.remote))) return;
         clearTimeout(this.timer);
         this.timer = setTimeout(() => this.flush(), u.state.doc.length > 50_000 ? 150 : 0);
+        // Until reported, a change on disk must not take this typing for a clean buffer.
+        pendingEditorReports.add(this.report);
       }
       flush() {
         if (this.timer === undefined) return;
         clearTimeout(this.timer);
         this.timer = undefined;
+        pendingEditorReports.delete(this.report);
         onChange(this.view.state.doc.toString(), this.view);
       }
       destroy() {

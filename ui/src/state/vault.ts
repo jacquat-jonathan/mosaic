@@ -124,6 +124,8 @@ interface VaultState {
 
   openVault(path: string, options?: { preserveWorkspace?: boolean }): Promise<void>;
   refresh(): Promise<void>;
+  /** Runs `fn` (several moves or deletions) with one listing of the tree at the end, not one per item. */
+  batch<T>(fn: () => Promise<T>): Promise<T>;
   /** Re-lists the hidden children of these folders (see `startVaultSync`). */
   refreshHidden(dirs: string[]): Promise<void>;
   toggle(dir: string, open?: boolean): void;
@@ -149,6 +151,13 @@ interface VaultState {
 }
 
 let activationRequest = 0;
+
+/** The listing of the tree in flight, for the vault it lists; a refresh asked for meanwhile lists once more after it. */
+let refreshRun: { vault: VaultInfo | null; promise: Promise<void>; again: boolean } | null = null;
+/** Numbers listings in the order they start: an older one that returns later is never applied. */
+let refreshTicket = 0;
+/** A batch of moves or deletions running for this vault: their refreshes wait for its end. */
+let batching: { vault: VaultInfo | null; depth: number; pending: boolean } | null = null;
 let activationQueue: Promise<void> = Promise.resolve();
 
 export const useVault = create<VaultState>((set, get) => {
@@ -157,6 +166,40 @@ export const useVault = create<VaultState>((set, get) => {
     return null;
   };
   const existing = () => new Set(get().entries.map((e) => e.path.toLowerCase()));
+
+  /** Lists the tree once (see `refresh`). */
+  const listTree = async () => {
+    const current = vaultOperation();
+    const ticket = ++refreshTicket;
+    const latest = () => current() && ticket === refreshTicket;
+    try {
+      const show = showHidden();
+      const [listed, aliases, unfinishedRenames] = await Promise.all([
+        api.list("", true, show),
+        api.aliases().catch(() => []),
+        api.unfinishedRenames().catch(() => get().unfinishedRenames),
+      ]);
+      if (!latest()) return;
+      const entries = show ? listed.filter((e) => !isHiddenPath(e.path)) : listed;
+      let hiddenEntries: Entry[] = [];
+      if (show) {
+        const expanded = get().expanded;
+        hiddenEntries = listed.filter((e) => isHiddenPath(e.path));
+        const open = hiddenEntries.filter((e) => e.is_dir && expanded.has(e.path)).map((e) => e.path);
+        hiddenEntries = withListings(hiddenEntries, await listHidden(open, expanded));
+        if (!latest()) return;
+      }
+      const paths = new Set([...entries, ...hiddenEntries].map((e) => e.path));
+      set((s) => {
+        const selected = [...s.selected].every((p) => paths.has(p))
+          ? s.selected
+          : new Set([...s.selected].filter((p) => paths.has(p)));
+        return { entries, hiddenEntries, aliases, unfinishedRenames, revision: s.revision + 1, selected };
+      });
+    } catch (e) {
+      if (latest()) fail(e);
+    }
+  };
 
   return {
     vault: null,
@@ -274,34 +317,51 @@ export const useVault = create<VaultState>((set, get) => {
       await pending;
     },
 
-    async refresh() {
-      const current = vaultOperation();
-      try {
-        const show = showHidden();
-        const [listed, aliases, unfinishedRenames] = await Promise.all([
-          api.list("", true, show),
-          api.aliases().catch(() => []),
-          api.unfinishedRenames().catch(() => get().unfinishedRenames),
-        ]);
-        if (!current()) return;
-        const entries = show ? listed.filter((e) => !isHiddenPath(e.path)) : listed;
-        let hiddenEntries: Entry[] = [];
-        if (show) {
-          const expanded = get().expanded;
-          hiddenEntries = listed.filter((e) => isHiddenPath(e.path));
-          const open = hiddenEntries.filter((e) => e.is_dir && expanded.has(e.path)).map((e) => e.path);
-          hiddenEntries = withListings(hiddenEntries, await listHidden(open, expanded));
-          if (!current()) return;
+    refresh() {
+      const vault = get().vault;
+      if (batching && batching.vault === vault) {
+        batching.pending = true;
+        return Promise.resolve();
+      }
+      // One listing at a time: a refresh asked for while one runs joins it, and the tree is listed
+      // once more after it, so what the caller changed is in the tree when its refresh resolves.
+      if (refreshRun && refreshRun.vault === vault) {
+        refreshRun.again = true;
+        return refreshRun.promise;
+      }
+      const run: { vault: VaultInfo | null; promise: Promise<void>; again: boolean } = {
+        vault,
+        promise: Promise.resolve(),
+        again: false,
+      };
+      run.promise = (async () => {
+        try {
+          do {
+            run.again = false;
+            await listTree();
+          } while (run.again && get().vault === vault);
+        } finally {
+          if (refreshRun === run) refreshRun = null;
         }
-        const paths = new Set([...entries, ...hiddenEntries].map((e) => e.path));
-        set((s) => {
-          const selected = [...s.selected].every((p) => paths.has(p))
-            ? s.selected
-            : new Set([...s.selected].filter((p) => paths.has(p)));
-          return { entries, hiddenEntries, aliases, unfinishedRenames, revision: s.revision + 1, selected };
-        });
-      } catch (e) {
-        if (current()) fail(e);
+      })();
+      refreshRun = run;
+      return run.promise;
+    },
+
+    async batch(fn) {
+      const vault = get().vault;
+      const own = !batching || batching.vault !== vault;
+      if (own) batching = { vault, depth: 0, pending: false };
+      const state = batching!;
+      state.depth++;
+      try {
+        return await fn();
+      } finally {
+        state.depth--;
+        if (state.depth === 0) {
+          if (batching === state) batching = null;
+          if (state.pending && get().vault === vault) await get().refresh();
+        }
       }
     },
 

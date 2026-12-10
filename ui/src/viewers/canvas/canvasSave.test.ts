@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { commitDoc, reconcileFlow, toFlow } from "./CanvasEditor";
+import { commitDoc, draggedMove, reconcileFlow, toFlow } from "./CanvasEditor";
 import { detectCanvasFormat, parseCanvas, serializeCanvas } from "./jsonCanvas";
 
 // Opens a canvas, lets `change` act on the flow as the editor would, and saves it like the editor does.
@@ -164,4 +164,13 @@ test("a canvas changed on disk is taken into the open flow, keeping selection an
       toFlow(removed, "Board.canvas", () => {}),
     ).nodes.map((n) => n.id),
   ).toEqual(["a", "b"]);
+});
+
+test("only a dragged card snaps to the others, not one resized from its left or top edge", () => {
+  const drag = { id: "a", type: "position" as const, position: { x: 3, y: 4 }, dragging: true };
+  expect(draggedMove([drag])).toBe(drag);
+  expect(draggedMove([{ ...drag, dragging: false }])).not.toBeNull();
+  // What React Flow's resizer sends with the new size: a position without `dragging`.
+  expect(draggedMove([{ id: "a", type: "position" as const, position: { x: 3, y: 4 } }])).toBeNull();
+  expect(draggedMove([drag, { ...drag, id: "b" }])).toBeNull();
 });

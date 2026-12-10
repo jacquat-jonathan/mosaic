@@ -283,6 +283,11 @@ export function reconcileFlow(
   return { nodes, edges };
 }
 
+/** The one card being dragged by this change, to snap to the others; null for a resize or a group move. */
+export function draggedMove<T extends { position?: unknown; dragging?: boolean }>(moves: T[]): T | null {
+  return moves.length === 1 && moves[0].position && typeof moves[0].dragging === "boolean" ? moves[0] : null;
+}
+
 /** A stored coordinate or size is kept unless it really changed, so untouched cards save byte for byte. */
 const keep = (stored: unknown, now: number) =>
   typeof stored === "number" && Math.abs(now - stored) < 0.5 ? stored : Math.round(now);
@@ -669,7 +674,9 @@ function CanvasFlow({
     // changes what applyTo() applies.
     const moves = changes.getByType("position");
     // The drag's last change (dragging: false) carries a position too: snap it as well, or it undoes the snap.
-    const drag = moves.length === 1 && moves[0].position ? moves[0] : null;
+    // Resizing from the left or top edge moves the card too, without `dragging`: that isn't snapped,
+    // or the edge that should stay put would jump.
+    const drag = draggedMove(moves);
     if (drag?.position && !groupDrag.current) {
       const size = (n: FlowNode) => ({
         width: n.measured?.width ?? n.data.node.width,
@@ -1371,11 +1378,21 @@ function Handles({ node, extra = [] }: { node: CanvasNode; extra?: string[] }) {
   );
 }
 
-const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
+const Card = memo(function Card({ data, selected, width, height }: NodeProps<FlowNode>) {
   const n = data.node;
   const color = colorOf(n.color);
   if (n.type === "text" && isShape(n.shape))
-    return <ShapeCard data={data} selected={selected} shape={n.shape} color={color} />;
+    return (
+      <ShapeCard
+        data={data}
+        selected={selected}
+        shape={n.shape}
+        color={color}
+        // The live size: a card being resized is laid out at its new size, not the one it was loaded with.
+        width={width ?? n.width}
+        height={height ?? n.height}
+      />
+    );
   return (
     <div
       className={`canvas-card ${selected ? "selected" : ""}`}
@@ -1428,11 +1445,15 @@ function ShapeCard({
   selected,
   shape,
   color,
+  width,
+  height,
 }: {
   data: CardData;
   selected: boolean;
   shape: ShapeName;
   color: string | undefined;
+  width: number;
+  height: number;
 }) {
   const n = data.node;
   const style = {
@@ -1460,8 +1481,8 @@ function ShapeCard({
         <TimingCard
           id={n.id}
           text={n.text ?? ""}
-          width={n.width}
-          height={n.height}
+          width={width}
+          height={height}
           stroke={color}
           onText={data.onText}
         />

@@ -1,7 +1,9 @@
 //! Per-vault state Mosaic keeps outside the vault, next to its history in Application Support,
 //! under the vault's id (see `vault_id`): `vaults/<id>/rules.json` (agents' folder rules),
 //! `bookmarks.json`, `tessera-state.json` (the scheduler's bookkeeping, rewritten every 30 s) and
-//! `tessera-requests.json` (runs other processes asked the app to start; see `tessera`).
+//! `tessera-requests.json` (runs other processes asked the app to start; see `tessera`) and
+//! `workflow-approvals.json` (the workflow definitions the person allowed to run on their own here;
+//! see `workflow_approval`).
 //! Kept apart from settings.json, a scheduler write can never touch the rules, and all three follow
 //! a vault that is moved or renamed.
 //!
@@ -10,11 +12,12 @@
 //! still finds them. `rules.json` is written last: once it exists, the copy is done.
 
 use crate::error::{Error, Result};
-use crate::settings::{AgentRule, Settings, TesseraSettings, app_support_dir};
+use crate::settings::{AgentRule, Settings, TesseraSettings, app_support_dir, path_key};
 use crate::tessera::RunRequest;
 use crate::vault_id;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -22,6 +25,18 @@ pub const RULES_FILE: &str = "rules.json";
 pub const BOOKMARKS_FILE: &str = "bookmarks.json";
 pub const TESSERA_FILE: &str = "tessera-state.json";
 pub const REQUESTS_FILE: &str = "tessera-requests.json";
+pub const APPROVALS_FILE: &str = "workflow-approvals.json";
+
+/// Workflow definitions the person allowed to run without them on this Mac (see `workflow_approval`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkflowApprovals {
+    /// Definition path → the content hash that was approved.
+    pub approved: BTreeMap<String, String>,
+    /// Set when this file was first made for a vault whose workflows had already been scheduled or
+    /// run here: the definitions found next are approved as they are, so an upgrade stops nothing.
+    pub approve_existing: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct VaultState {
@@ -65,7 +80,53 @@ impl VaultState {
     /// State kept in `dir` (tests).
     pub fn in_dir(dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
-        Ok(Self { dir })
+        let state = Self { dir };
+        state.start_approvals();
+        Ok(state)
+    }
+
+    /// Makes `workflow-approvals.json` the first time, before anything else is copied or written
+    /// here, from this folder alone: nothing in the vault can mark it as used before. Not written
+    /// (an error) leaves nothing approved.
+    fn start_approvals(&self) {
+        if self.dir.join(APPROVALS_FILE).exists() {
+            return;
+        }
+        let _ = self.locked(|| {
+            if self.dir.join(APPROVALS_FILE).exists() {
+                return Ok(());
+            }
+            let used = self
+                .read::<TesseraSettings>(TESSERA_FILE)
+                .ok()
+                .flatten()
+                .is_some_and(|t| t.last_checked != 0 || !t.runs.is_empty());
+            self.write(
+                APPROVALS_FILE,
+                &WorkflowApprovals {
+                    approve_existing: used,
+                    ..Default::default()
+                },
+            )
+        });
+    }
+
+    /// The approved workflow definitions; a missing file approves nothing.
+    pub fn approvals(&self) -> Result<WorkflowApprovals> {
+        Ok(self.read(APPROVALS_FILE)?.unwrap_or_default())
+    }
+
+    /// Read, mutate and persist the approvals under the state lock.
+    pub fn update_approvals<T>(
+        &self,
+        change: impl FnOnce(&mut WorkflowApprovals) -> T,
+    ) -> Result<T> {
+        self.locked(|| {
+            let mut approvals = self.approvals()?;
+            let result = change(&mut approvals);
+            self.write(APPROVALS_FILE, &approvals)?;
+            Ok(result)
+        })
     }
 
     /// Copies this vault's entries out of settings.json once. If settings.json can't be read, nothing
@@ -105,11 +166,15 @@ impl VaultState {
     }
 
     /// Replaces the rules (an empty list is written too, so old ones are never copied back).
-    pub fn set_rules(&self, mut rules: Vec<AgentRule>) -> Result<()> {
+    pub fn set_rules(&self, rules: Vec<AgentRule>) -> Result<()> {
+        self.locked(|| self.set_rules_unlocked(rules))
+    }
+
+    fn set_rules_unlocked(&self, mut rules: Vec<AgentRule>) -> Result<()> {
         for r in &mut rules {
             r.path = r.path.nfc().collect();
         }
-        self.locked(|| self.write(RULES_FILE, &rules))
+        self.write(RULES_FILE, &rules)
     }
 
     pub fn bookmarks(&self) -> Result<Vec<String>> {
@@ -255,6 +320,113 @@ pub fn update_bookmarks_for(
         })
         .map_err(|e| unreadable_settings(&e)),
     }
+}
+
+/// Changes the vault's folder rules where they are kept (see `rules_for`), under the state lock.
+pub fn update_rules_for(
+    root: &Path,
+    change: impl FnOnce(&mut Vec<AgentRule>) -> bool,
+) -> Result<()> {
+    match VaultState::peek(root)? {
+        Some(state) => state.locked(|| {
+            let mut list = state.rules()?;
+            if change(&mut list) {
+                state.set_rules_unlocked(list)?;
+            }
+            Ok(())
+        }),
+        None => Settings::try_update(|s| {
+            let mut list = s.agent_rules(root);
+            let changed = change(&mut list);
+            if changed {
+                s.set_agent_rules(root, list);
+            }
+            Ok(((), changed))
+        })
+        .map_err(|e| unreadable_settings(&e)),
+    }
+}
+
+/// The rest of `path` below `from` when `path` is `from` or inside it, compared as rules are
+/// matched (`path_key`): `Some("")` for `from` itself, `Some("a/b")` for `from/a/b`.
+fn rest_below<'a>(from: &str, path: &'a str) -> Option<&'a str> {
+    let n = from.split('/').count();
+    let mut parts = path.splitn(n + 1, '/');
+    let head: Vec<&str> = parts.by_ref().take(n).collect();
+    if head.len() < n || path_key(&head.join("/")) != path_key(from) {
+        return None;
+    }
+    Some(parts.next().unwrap_or(""))
+}
+
+fn moved_rule(rule: &AgentRule, from: &str, to: &str) -> Option<AgentRule> {
+    if from.is_empty() {
+        return None;
+    }
+    let rest = rest_below(from, &rule.path)?;
+    let mut moved = rule.clone();
+    moved.path = if rest.is_empty() {
+        to.nfc().collect()
+    } else {
+        format!("{to}/{rest}").nfc().collect()
+    };
+    Some(moved)
+}
+
+/// First half of making rules follow a move of `from` to `to`: adds a copy of every rule on
+/// `from` or inside it at its new path, keeping the old ones, so both names stay covered while the
+/// move happens. A case-only move (same `path_key`) just respells them. Returns the copies added,
+/// for `forget_moved_rules` or, if the move fails, `undo_moved_rules`.
+pub fn copy_moved_rules(rules: &mut Vec<AgentRule>, from: &str, to: &str) -> Vec<AgentRule> {
+    if path_key(from) == path_key(to) {
+        for r in rules.iter_mut() {
+            if let Some(m) = moved_rule(r, from, to) {
+                *r = m;
+            }
+        }
+        return Vec::new();
+    }
+    let same = |a: &AgentRule, b: &AgentRule| {
+        path_key(&a.path) == path_key(&b.path)
+            && a.access == b.access
+            && a.written_as == b.written_as
+    };
+    // Each copy goes right after its rule, so the list keeps its order once the old ones go.
+    let mut added: Vec<AgentRule> = Vec::new();
+    let mut i = 0;
+    while i < rules.len() {
+        if let Some(m) = moved_rule(&rules[i], from, to)
+            && !rules.iter().chain(&added).any(|r| same(r, &m))
+        {
+            added.push(m.clone());
+            rules.insert(i + 1, m);
+            i += 1;
+        }
+        i += 1;
+    }
+    added
+}
+
+/// Second half, once the move happened: drops the rules on `from` and inside it (not those on
+/// the new name). Returns whether anything changed.
+pub fn forget_moved_rules(rules: &mut Vec<AgentRule>, from: &str, to: &str) -> bool {
+    if path_key(from) == path_key(to) || from.is_empty() {
+        return false;
+    }
+    let before = rules.len();
+    rules.retain(|r| rest_below(from, &r.path).is_none() || rest_below(to, &r.path).is_some());
+    rules.len() != before
+}
+
+/// When the move failed: removes the copies `copy_moved_rules` added, and nothing else.
+pub fn undo_moved_rules(rules: &mut Vec<AgentRule>, added: &[AgentRule]) -> bool {
+    let before = rules.len();
+    for a in added {
+        if let Some(i) = rules.iter().rposition(|r| r == a) {
+            rules.remove(i);
+        }
+    }
+    rules.len() != before
 }
 
 /// Makes bookmarks follow a move of `from` to `to` (also inside a moved folder). Returns whether
@@ -586,5 +758,55 @@ mod tests {
         );
         let mut list = state.bookmarks().unwrap();
         assert!(!remap_bookmarks(&mut list, "Missing.md", "Other.md"));
+    }
+
+    #[test]
+    fn rules_follow_a_move_by_the_key_they_are_matched_with() {
+        let paths = |l: &[AgentRule]| l.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+        let mut list = vec![
+            rule("private", Access::Hidden),
+            rule("Private/Sub", Access::ReadOnly),
+            rule("Private2", Access::Hidden),
+            rule("Café", Access::Review),
+            rule("", Access::Review),
+        ];
+        // The copies are added; the old names stay covered until the move is done.
+        let added = copy_moved_rules(&mut list, "Private", "Archive/Personal");
+        assert_eq!(paths(&added), ["Archive/Personal", "Archive/Personal/Sub"]);
+        assert_eq!(list.len(), 7);
+        assert!(forget_moved_rules(&mut list, "Private", "Archive/Personal"));
+        assert_eq!(
+            paths(&list),
+            [
+                "Archive/Personal",
+                "Archive/Personal/Sub",
+                "Private2",
+                "Café",
+                ""
+            ]
+        );
+        // NFD and NFC spellings are one name; the new path is stored in NFC.
+        copy_moved_rules(&mut list, "Cafe\u{301}", "Bistro\u{301}");
+        forget_moved_rules(&mut list, "Cafe\u{301}", "Bistro\u{301}");
+        assert!(paths(&list).contains(&"Bistr\u{f3}".to_string()));
+        // A case-only move just respells; nothing to forget afterwards.
+        assert!(copy_moved_rules(&mut list, "private2", "PRIVATE2").is_empty());
+        assert!(!forget_moved_rules(&mut list, "private2", "PRIVATE2"));
+        assert_eq!(paths(&list)[2], "PRIVATE2");
+        // A rule already there isn't doubled, and undo takes back only what was added.
+        let mut list = vec![rule("A", Access::Hidden), rule("B", Access::Hidden)];
+        assert!(copy_moved_rules(&mut list, "A", "B").is_empty());
+        let mut list = vec![rule("A", Access::Hidden), rule("B", Access::ReadOnly)];
+        let added = copy_moved_rules(&mut list, "A", "B");
+        assert!(undo_moved_rules(&mut list, &added));
+        assert_eq!(
+            list,
+            [rule("A", Access::Hidden), rule("B", Access::ReadOnly)]
+        );
+        assert!(!undo_moved_rules(&mut list, &[]));
+        // The vault root and unrelated names never move.
+        assert!(copy_moved_rules(&mut list, "", "X").is_empty());
+        assert!(!forget_moved_rules(&mut list, "", "X"));
+        assert!(copy_moved_rules(&mut list, "A/deeper", "Z").is_empty());
     }
 }

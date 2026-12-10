@@ -972,7 +972,7 @@ describe("browser mock integrations", () => {
     await refused(mockCommands.tesseraCancelWaiting(first.id), "This run has already started.");
 
     // The next run whose note is still there starts; the one before it is skipped with the reason.
-    await mockCommands.deletePath("On/C.md");
+    await mockCommands.deletePath("On/C.md", "");
     finishMockRun(first.id, { proposal_ids: [3, 4] });
     expect(await run(first.id)).toMatchObject({ status: "done", proposals: 2, proposal_ids: [3, 4] });
     expect(started.status).toBe("running");
@@ -982,9 +982,9 @@ describe("browser mock integrations", () => {
     expect(await run(fourth.id)).toMatchObject({ status: "failed", error: "Stopped" });
     expect(() => finishMockRun(fourth.id)).toThrow();
 
-    await mockCommands.setAgentRules([{ path: "secret", access: "hidden" }]);
+    await mockCommands.setAgentRules([{ path: "secret", access: "hidden" }], "");
     await refused(on(note("Secret/Plan.md")), "This is hidden from AI, so workflows can't use it.");
-    await mockCommands.setAgentRules([]);
+    await mockCommands.setAgentRules([], "");
     await refused(on(note("On")), "Workflows can only run on notes.");
     await refused(on({ kind: "selection", path: "On/A.md", text: " " }), "Select some text first.");
     await refused(
@@ -1024,7 +1024,7 @@ describe("browser mock integrations", () => {
     const first = await mockCommands.tesseraRunOn("edited", note, null, root);
     const second = await mockCommands.tesseraRunOn("edited", note, null, root);
     expect(second.waiting).toBe(true);
-    await mockCommands.writeFile(path, "---\nrun-on: selection\n---\nGo.", hash, null);
+    await mockCommands.writeFile(path, "---\nrun-on: selection\n---\nGo.", hash, "");
     finishMockRun(first.id);
     const { runs } = await mockCommands.tesseraStatus();
     expect(runs.find((r) => r.id === second.id)).toMatchObject({
@@ -1067,6 +1067,13 @@ describe("browser mock integrations", () => {
     await rejects("accept_proposal", { id: createdId, force: true, content: null }, "invalid");
     await rejects("reject_proposal", { id: 999999, reason: null }, "not_found");
     const rejectedId = mockPropose("Rejected.md", "no", "tester");
+    // Like the core, a later change updates the same proposal; a decision on the older version is refused.
+    const [{ updated }] = (await invoke<Array<{ id: number; updated: number }>>("proposals", {})).filter(
+      (p) => p.id === rejectedId,
+    );
+    expect(mockPropose("Rejected.md", "still no", "tester")).toBe(rejectedId);
+    await rejects("reject_proposal", { id: rejectedId, reason: null, seen: updated }, "conflict");
+    await rejects("accept_proposal", { id: rejectedId, force: true, content: null, seen: updated }, "conflict");
     await invoke("reject_proposal", { id: rejectedId, reason: undefined });
     expect(await invoke<Array<unknown>>("proposals", { includeDecided: true })).toHaveLength(4);
 

@@ -566,6 +566,9 @@ function AvailableBoardView() {
   };
   /** Archives each picked task on its own, so one stale task doesn't stop the others. */
   const archiveTasks = async (picked: PlannerTask[]) => {
+    // Archiving the edited task, or a task it belongs to, closes its editor.
+    const archived = picked.flatMap((task) => [task, ...descendantsFrom(hierarchy, task.id)]);
+    if (archived.some((task) => task.id === selectedRef.current) && (await keepsEdits())) return;
     const failures: string[] = [];
     for (const pickedTask of picked) {
       if (!isCurrent()) return;

@@ -38,3 +38,8 @@
   max-width: 100%;
   white-space: normal;
 }
+.document-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mds-space-3);
+}

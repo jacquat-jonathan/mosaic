@@ -4411,3 +4411,22 @@ pre.template-preview {
 :root[data-color-theme="high-contrast"] textarea:focus-visible {
   outline-width: 3px;
 }
+/* main.tsx: the window failed to render. */
+.app-crashed {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 48px;
+  overflow: auto;
+  color: var(--fg);
+  background: var(--bg);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.app-crashed pre {
+  white-space: pre-wrap;
+  color: var(--danger);
+}
+.app-crashed button {
+  border: 1px solid var(--border);
+  margin-right: 8px;
+}

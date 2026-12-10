@@ -6,6 +6,7 @@ import DOMPurify from "dompurify";
 import { parseWikiLink, linkLabel } from "./links";
 import { renderMath } from "./editor/render";
 import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
+import { openExternal } from "./ipc/api";
 
 /** Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. */
 export const MATH_INLINE_RE = /(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?!\d)/g;
@@ -160,3 +161,55 @@ export const renderInlineTokens = (tokens: Token[]): string =>
     ADD_ATTR: ["data-target"],
     FORBID_TAGS: ["style", "iframe", "form"],
   });
+
+const XLINK = "http://www.w3.org/1999/xlink";
+
+export interface RenderedLinkOptions {
+  /** A `[[wikilink]]` target (`markdown` false) or a relative href (`markdown` true) → vault path. */
+  resolve(target: string, markdown: boolean): string | null;
+  /** Opens a resolved vault path; ⌘-click asks for a new tab. */
+  openNote(path: string, newTab: boolean): unknown;
+  onError?(cause: unknown): void;
+}
+
+/**
+ * The one click handler for rendered HTML and SVG (Markdown, transcripts, diagrams): a link must never
+ * navigate the app window. http(s) and mailto links open in the browser, wikilinks and relative links
+ * open the note, anything else does nothing. Returns whether the click was on a link.
+ */
+export function handleRenderedLinkClick(
+  event: Pick<MouseEvent, "target" | "metaKey" | "preventDefault">,
+  { resolve, openNote, onError }: RenderedLinkOptions,
+): boolean {
+  if (!(event.target instanceof Element)) return false;
+  const link = event.target.closest("[data-target], a, area");
+  if (!link) return false;
+  const target = link.getAttribute("data-target");
+  // The attribute as written: `.href` is already absolute against the app's own origin.
+  const href = link.getAttribute("href") ?? link.getAttributeNS(XLINK, "href") ?? link.getAttribute("xlink:href");
+  if (target === null && (href === null || link.hasAttribute("download"))) return false;
+  event.preventDefault();
+  const fail = (cause: unknown) => onError?.(cause);
+  const open = (path: string | null) => {
+    if (path === null) return;
+    try {
+      const opening = openNote(path, event.metaKey);
+      if (opening instanceof Promise) opening.catch(fail);
+    } catch (cause) {
+      fail(cause);
+    }
+  };
+  if (target !== null) open(resolve(target, false));
+  else if (href && /^(https?|mailto):/i.test(href)) void openExternal(href).catch(fail);
+  else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("#")) {
+    const path = href.replace(/[?#].*$/, "");
+    let decoded: string | null = null;
+    try {
+      decoded = decodeURI(path);
+    } catch {
+      // A malformed escape: not a link to anything in the vault.
+    }
+    if (decoded) open(resolve(decoded, true));
+  }
+  return true;
+}

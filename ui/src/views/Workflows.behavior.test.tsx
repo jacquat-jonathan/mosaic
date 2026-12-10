@@ -211,6 +211,8 @@ beforeEach(() => {
   vi.spyOn(api, "tesseraRun").mockResolvedValue(42);
   vi.spyOn(api, "tesseraTestEvent").mockResolvedValue(43);
   vi.spyOn(api, "mirrorAgents").mockResolvedValue({ written: [], removed: [], skipped: [] });
+  vi.spyOn(api, "tesseraApprove").mockResolvedValue(null);
+  vi.spyOn(api, "tesseraPendingApprovals").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -926,6 +928,8 @@ describe("workflow form", () => {
     expect(content).toContain("created in /");
     expect(content).toContain("may-change:");
     expect(content).toContain("web: true");
+    // Made by the person in the form: it may run on its own as written.
+    expect(api.tesseraApprove).toHaveBeenCalledWith([{ path: "Agents/New workflow.md", hash: "hash" }]);
   });
 
   it("loads and updates an existing workflow with custom source settings", async () => {
@@ -956,6 +960,7 @@ describe("workflow form", () => {
     fireEvent.submit(document.querySelector("form")!);
     await waitFor(() => expect(api.write).toHaveBeenCalled());
     expect(done).toHaveBeenCalled();
+    expect(api.tesseraApprove).toHaveBeenCalledWith([{ path: custom.path, hash: "new" }]);
   });
 
   it("keeps a hand-written settings scope when the Board switch is turned on", async () => {

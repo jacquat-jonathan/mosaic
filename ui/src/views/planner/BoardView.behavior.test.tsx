@@ -756,7 +756,9 @@ describe("planner board", () => {
     expect(await screen.findByText(/Added 1 task to your to-do list\. 1 was already there\./)).toBeTruthy();
     expect(create.mock.calls).toEqual([[{ title: "", task_id: "d2" }]]);
     expect(archiveTask).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Open to-do list" }));
+    // The notice shows as the dialog closes, but the Board stays hidden from assistive technology until
+    // the dialog's effect cleanup runs after that render: wait for the button to be reachable.
+    fireEvent.click(await screen.findByRole("button", { name: "Open to-do list" }));
     expect(openView).toHaveBeenCalledWith("todo");
   });
 

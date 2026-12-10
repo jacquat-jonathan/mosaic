@@ -405,6 +405,7 @@ names in Notes are proposals for the slice, not commitments.
 | `absolute_path` | excluded (host paths; MCP uses vault-relative paths) | |
 | `asset_path` | excluded (UI asset URLs) | |
 | `open_in_default_app` | excluded (opens an app on the person's desktop) | |
+| `reveal_in_finder` | excluded (shows a file in Finder on the person's desktop) | |
 | `drag_out_attach` | excluded (window: native drag of tree items out to Finder) | |
 | `drag_out_detach` | excluded (window: native drag of tree items out to Finder) | |
 | `drag_out_end` | excluded (window: native drag of tree items out to Finder) | |

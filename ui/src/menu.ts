@@ -6,6 +6,7 @@ import { commands, keysFor, type Keys } from "./commands";
 import { api, onMenuCommand } from "./ipc/api";
 import { MENU_COMMANDS, type MenuItemSync } from "./ipc/bindings";
 import { useSettings } from "./state/settings";
+import { modalOpen } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useVaultPreferences } from "./state/vaultPreferences";
 import { useWorkspace } from "./state/workspace";
@@ -31,7 +32,9 @@ function runnable(id: string) {
 
 /** Runs a chosen menu item's command, if it can run now (the same checks as its keyboard shortcut). */
 export function runMenuCommand(id: string) {
-  runnable(id)?.run();
+  // A menu accelerator pressed under a dialog would act on the window behind it.
+  const command = runnable(id);
+  if (command && !(modalOpen() && !command.global)) command.run();
 }
 
 /** Each menu command's shortcut and whether it can run now. */

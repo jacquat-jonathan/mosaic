@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useVault } from "./state/vault";
+import { modalOpen } from "./state/ui";
 import { commands, keysFor, matches } from "./commands";
 
 /** App-wide keyboard shortcuts, taken from the command registry. */
@@ -19,6 +20,8 @@ export function useShortcuts() {
         return;
       }
       if (!e.metaKey || !useVault.getState().vault) return;
+      // Under a dialog, ⌘W, ⌘O and the rest would act on the window behind it.
+      if (modalOpen()) return;
       const cmd = commands().find((c) => {
         const k = keysFor(c);
         // A global shortcut never reaches the window; if one did, the system would run it too.

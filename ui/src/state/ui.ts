@@ -56,6 +56,12 @@ interface Confirm {
 }
 
 /** A short message with at most one action. It closes by itself and never takes focus. */
+/** Whether a modal layer (a confirmation, a question, any modal dialog) is open over the window. */
+export function modalOpen(): boolean {
+  const { confirm, prompt } = useUi.getState();
+  return !!confirm || !!prompt || (typeof document !== "undefined" && !!document.querySelector('[aria-modal="true"]'));
+}
+
 export interface StatusMessage {
   text: string;
   tone: "info" | "error";
@@ -255,7 +261,12 @@ export const useUi = create<UiState>((set, get) => ({
   menu: null,
   confirm: null,
   prompt: null,
-  askText: (opts) => new Promise<string | null>((resolve) => set({ prompt: { ...opts, resolve } })),
+  askText: (opts) =>
+    new Promise<string | null>((resolve) => {
+      // A question asked over another one answers the first "cancel", so nothing waits on it forever.
+      get().prompt?.resolve(null);
+      set({ prompt: { ...opts, resolve } });
+    }),
   answerText(value) {
     get().prompt?.resolve(value);
     set({ prompt: null });
@@ -263,7 +274,11 @@ export const useUi = create<UiState>((set, get) => ({
   showMenu: (x, y, items, trigger) =>
     set({ menu: trigger && get().menu?.trigger === trigger ? null : { x, y, items, trigger } }),
   hideMenu: () => set({ menu: null }),
-  ask: (opts) => new Promise<boolean>((resolve) => set({ confirm: { ...opts, resolve } })),
+  ask: (opts) =>
+    new Promise<boolean>((resolve) => {
+      get().confirm?.resolve(false);
+      set({ confirm: { ...opts, resolve } });
+    }),
   answer(ok) {
     get().confirm?.resolve(ok);
     set({ confirm: null });

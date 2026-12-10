@@ -191,6 +191,7 @@ export function MonthView({
             {entries.slice(0, 3).map((entry) =>
               entry.kind === "event" ? (
                 <button
+                  type="button"
                   className="planner-month-item event-card"
                   draggable
                   style={{ borderColor: entry.color }}
@@ -215,6 +216,7 @@ export function MonthView({
                 </button>
               ) : entry.kind === "overlay" ? (
                 <button
+                  type="button"
                   className="planner-month-item read-only event-card"
                   title={`${entry.label} · ${entry.overlay.source_name}`}
                   style={{ borderColor: entry.color }}
@@ -273,6 +275,7 @@ export function MonthView({
           onKeyDown={dismissOnEscape}
         >
           <button
+            type="button"
             role="menuitem"
             onClick={() => {
               if (contextTarget.kind === "event") onEventDelete(contextTarget.event);

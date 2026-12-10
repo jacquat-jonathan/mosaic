@@ -297,6 +297,7 @@ export function WeekView({
               )}
               {events.map((event) => (
                 <button
+                  type="button"
                   className="planner-event-chip"
                   draggable
                   style={{ borderColor: event.color ?? "var(--accent)" }}
@@ -326,6 +327,7 @@ export function WeekView({
               ))}
               {external.map((item) => (
                 <button
+                  type="button"
                   className="planner-event-chip read-only"
                   title={`${item.title} · ${item.source_name}`}
                   style={{ borderColor: item.color ?? "var(--muted)" }}
@@ -402,6 +404,7 @@ export function WeekView({
             >
               {HOURS.map((hour) => (
                 <button
+                  type="button"
                   className="planner-hour-cell"
                   onClick={(event) => {
                     if (event.detail === 0) onEmptyRange(day, hour, hour + 1);
@@ -479,6 +482,7 @@ export function WeekView({
           onKeyDown={dismissOnEscape}
         >
           <button
+            type="button"
             role="menuitem"
             onClick={() => {
               if (contextTarget.kind === "event") onEventDelete(contextTarget.event);
@@ -706,6 +710,7 @@ function TimedItem({
     const overlay = item.overlay as CalendarOverlayOccurrence;
     return (
       <button
+        type="button"
         className={`planner-timed-item overlay${height >= (designSystem ? 40 : MIN_MULTILINE_TITLE_HEIGHT) ? " multiline-title" : ""}`}
         title={`${overlay.title} · ${overlay.source_name}`}
         style={style}

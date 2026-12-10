@@ -11,7 +11,9 @@ vi.mock("./ReviewModal", () => ({
   proposalWho: (proposal: Proposal) => proposal.actor || "An agent",
   ReviewModal: ({ onClose }: { onClose(): void }) => (
     <div role="dialog">
-      <button onClick={onClose}>Close review</button>
+      <button type="button" onClick={onClose}>
+        Close review
+      </button>
     </div>
   ),
 }));

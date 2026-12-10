@@ -16,7 +16,7 @@ beforeEach(() => {
   useUi.setState({ message: null });
   render(
     <>
-      <button>Source</button>
+      <button type="button">Source</button>
       <StatusMessage />
     </>,
   );

@@ -1525,6 +1525,7 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
   return (
     <div className="canvas-file">
       <button
+        type="button"
         className="canvas-file-title nodrag"
         onClick={(e) => void useWorkspace.getState().open(file, { newTab: e.metaKey })}
         title={file}
@@ -1556,7 +1557,7 @@ function LinkCard({ url }: { url: string }) {
   return (
     <div className="canvas-link">
       <ExternalLink size={16} />
-      <button className="nodrag" onClick={() => void openExternal(url)} title="Open in browser">
+      <button type="button" className="nodrag" onClick={() => void openExternal(url)} title="Open in browser">
         {url}
       </button>
     </div>

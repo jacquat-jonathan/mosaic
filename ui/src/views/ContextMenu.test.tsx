@@ -11,7 +11,7 @@ test("nested keyboard menus skip disabled items, activate once and restore focus
   const action = vi.fn();
   render(
     <>
-      <button>Opener</button>
+      <button type="button">Opener</button>
       <ContextMenu />
     </>,
   );

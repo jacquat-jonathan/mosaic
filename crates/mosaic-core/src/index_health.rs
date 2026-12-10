@@ -35,6 +35,9 @@ pub struct IndexHealth {
     pub status: IndexStatus,
     pub watching: bool,
     pub diagnostic: Option<IndexDiagnostic>,
+    /// Files and folders the last full scan couldn't read (no permission, a looping link, an
+    /// iCloud file offline). The rest of the vault is indexed; these are tried again next time.
+    pub unreadable: usize,
 }
 
 pub(crate) struct Health {
@@ -50,6 +53,7 @@ impl Default for Health {
                 status: IndexStatus::Rebuilding,
                 watching: false,
                 diagnostic: None,
+                unreadable: 0,
             },
             synced_token: None,
             generation: 0,
@@ -216,11 +220,9 @@ mod tests {
             refresh.is_err(),
             "an inaccessible note must not be deleted from the index"
         );
-        assert!(scan.is_err());
-        assert_eq!(ws.index_health().status, IndexStatus::Degraded);
+        // The scan skips the folder it can't read, keeping its rows, instead of failing whole.
+        assert_eq!(scan.unwrap().unreadable, 1);
         assert_eq!(ws.search("otters", 1).unwrap()[0].path, "private/note.md");
-        ws.heartbeat();
-        assert!(!ws.index().watched_within(Duration::from_secs(30)));
         ws.sync(|_, _| {}).unwrap();
         assert_eq!(ws.index_health().status, IndexStatus::Healthy);
     }

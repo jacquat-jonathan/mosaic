@@ -713,6 +713,11 @@ export type IndexHealth = {
 	status: IndexStatus,
 	watching: boolean,
 	diagnostic: IndexDiagnostic | null,
+	/**
+	 *  Files and folders the last full scan couldn't read (no permission, a looping link, an
+	 *  iCloud file offline). The rest of the vault is indexed; these are tried again next time.
+	 */
+	unreadable: number,
 };
 
 export type IndexProblem = "watcher_start" | "watcher_event" | "refresh" | "scan" | "freshness";

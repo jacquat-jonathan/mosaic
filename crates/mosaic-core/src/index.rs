@@ -36,6 +36,9 @@ pub struct SyncStats {
     pub indexed: usize,
     pub removed: usize,
     pub unchanged: usize,
+    /// Files and folders that couldn't be read: kept as they were in the index (a folder) or
+    /// listed without their content (a file), and tried again on the next sync.
+    pub unreadable: usize,
 }
 
 /// Files indexed per transaction in a sync: a write waits for one batch at most, not the walk.
@@ -58,15 +61,20 @@ pub(crate) struct SyncBatch<'a> {
 
 impl SyncPlan {
     pub(crate) fn new(vault: &Vault, known: HashMap<String, (u64, u64)>) -> Result<Self> {
-        let entries: Vec<Entry> = vault
-            .list("", true)?
-            .into_iter()
-            .filter(|e| !e.is_dir)
-            .collect();
+        let (entries, skipped) = vault.list_checked("", true)?;
+        let entries: Vec<Entry> = entries.into_iter().filter(|e| !e.is_dir).collect();
         let present: HashSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        // What couldn't be read is not gone: its rows stay until it can be read again.
+        let unreadable = |p: &str| {
+            skipped.iter().any(|s| {
+                p == s
+                    || p.strip_prefix(s.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            })
+        };
         let removed: Vec<String> = known
             .keys()
-            .filter(|p| !present.contains(p.as_str()))
+            .filter(|p| !present.contains(p.as_str()) && !unreadable(p))
             .cloned()
             .collect();
         let total = entries.len();
@@ -78,6 +86,7 @@ impl SyncPlan {
             indexed: changed.len(),
             removed: removed.len(),
             unchanged: total - changed.len(),
+            unreadable: skipped.len(),
         };
         Ok(SyncPlan {
             changed,
@@ -710,12 +719,13 @@ impl Index {
         mut progress: impl FnMut(usize, usize),
     ) -> Result<SyncStats> {
         let plan = SyncPlan::new(vault, self.known_files()?)?;
+        let mut stats = plan.stats.clone();
         for batch in plan.batches() {
             progress(batch.done, plan.total);
-            self.apply_sync(vault, batch.changed, batch.removed)?;
+            stats.unreadable += self.apply_sync(vault, batch.changed, batch.removed)?;
         }
         progress(plan.total, plan.total);
-        Ok(plan.stats)
+        Ok(stats)
     }
 
     /// What the index holds: path → (mtime, size), to tell changed files from unchanged ones.
@@ -742,16 +752,21 @@ impl Index {
         vault: &Vault,
         changed: &[Entry],
         removed: &[String],
-    ) -> Result<()> {
+    ) -> Result<usize> {
         // IMMEDIATE: take the write lock up front. A deferred transaction that later upgrades gets
         // "database is locked" at once (no busy wait) when another process wrote in between.
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_err)?;
+        let mut unreadable = 0;
         for e in changed {
             match vault.stat(&e.path) {
-                Ok(now) if !now.is_dir => Self::index_entry(&tx, vault, &now)?,
+                Ok(now) if !now.is_dir => {
+                    if !Self::index_entry(&tx, vault, &now)? {
+                        unreadable += 1;
+                    }
+                }
                 Ok(_) | Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
                     Self::delete_rows(&tx, &e.path)?
                 }
@@ -763,7 +778,7 @@ impl Index {
         }
         tx.commit().map_err(sql_err)?;
         self.invalidate();
-        Ok(())
+        Ok(unreadable)
     }
 
     /// Re-indexes one path after a change (or forgets it if it no longer exists).
@@ -797,7 +812,9 @@ impl Index {
                     Self::index_entry(&tx, vault, &child)?;
                 }
             }
-            Ok(e) => Self::index_entry(&tx, vault, &e)?,
+            Ok(e) => {
+                Self::index_entry(&tx, vault, &e)?;
+            }
             Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => Self::forget_tx(&tx, &spelled)?,
             Err(e) => return Err(e),
         }
@@ -854,7 +871,9 @@ impl Index {
         Ok(())
     }
 
-    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<()> {
+    /// Indexes one file. Returns `false` when it is a text file that couldn't be read: it is then
+    /// listed by name only, with an mtime no file has, so the next sync tries it again.
+    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<bool> {
         // Rows are keyed by the spelling the vault lists, never by a caller's variant of it.
         debug_assert_eq!(
             vault.spelled(&e.path).ok().as_deref(),
@@ -863,15 +882,20 @@ impl Index {
         );
         Self::delete_rows(tx, &e.path)?;
         let kind = e.kind.unwrap_or(FileKind::Other);
+        let mut readable = true;
         let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
-            // Invalid UTF-8 is a non-text file; an unreadable text file is an index failure.
-            // Do not store its metadata as successfully indexed and skip it on every later scan.
+            // Invalid UTF-8 is a non-text file. An unreadable text file (no permission, an
+            // iCloud file offline) must not stop the scan, nor be stored as indexed.
             match vault.read_bytes(&e.path) {
                 Ok(bytes) => String::from_utf8(bytes).ok(),
                 Err(Error::NotFound(_)) => {
-                    return Self::delete_rows(tx, &e.path);
+                    Self::delete_rows(tx, &e.path)?;
+                    return Ok(true);
                 }
-                Err(error) => return Err(error),
+                Err(_) => {
+                    readable = false;
+                    None
+                }
             }
         } else {
             None
@@ -901,7 +925,7 @@ impl Index {
                 e.path,
                 serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
                 e.size as i64,
-                e.mtime as i64,
+                if readable { e.mtime as i64 } else { -1 },
                 hash,
                 ex.title,
                 serde_json::to_string(&ex.parsed.aliases).unwrap_or_else(|_| "[]".into()),
@@ -969,7 +993,7 @@ impl Index {
             params![tx.last_insert_rowid(), e.path],
         )
         .map_err(sql_err)?;
-        Ok(())
+        Ok(readable)
     }
 
     /// Full-text search over path, title and content. Supports `tag:name` and `path:folder` filters.
@@ -1400,7 +1424,8 @@ pub(crate) mod tests {
             SyncStats {
                 indexed: 0,
                 removed: 0,
-                unchanged: 7
+                unchanged: 7,
+                unreadable: 0,
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));

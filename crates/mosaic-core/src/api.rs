@@ -911,13 +911,15 @@ impl Workspace {
                     .for_each(|value| *value = (u64::MAX, u64::MAX));
             }
             let plan = SyncPlan::new(&self.vault, known)?;
+            let mut stats = plan.stats.clone();
             for batch in plan.batches() {
                 if !current() {
                     return Ok(None);
                 }
                 progress(batch.done, plan.total);
-                self.index()
-                    .apply_sync(&self.vault, batch.changed, batch.removed)?;
+                stats.unreadable +=
+                    self.index()
+                        .apply_sync(&self.vault, batch.changed, batch.removed)?;
             }
             if !current() {
                 return Ok(None);
@@ -931,13 +933,14 @@ impl Workspace {
                 ));
             }
             health.synced_token = Some(token);
+            health.snapshot.unreadable = stats.unreadable;
             if !health.watcher_required || health.snapshot.watching {
                 health.snapshot.status = IndexStatus::Healthy;
                 health.snapshot.diagnostic = None;
             } else {
                 health.snapshot.status = IndexStatus::Degraded;
             }
-            Ok(Some(plan.stats))
+            Ok(Some(stats))
         })();
         if let Err(e) = &result {
             self.index_failed(&self.index(), IndexProblem::Scan, e.code());
@@ -3222,6 +3225,42 @@ mod tests {
         ));
         w.files.rename(" Inbox/x.md", " Inbox/z.md", false).unwrap();
         assert_eq!(disk(&d, " Inbox/z.md"), "edited");
+    }
+
+    #[test]
+    fn an_unreadable_folder_keeps_its_index_and_the_rest_is_synced() {
+        let (d, w) = empty_ws();
+        w.files.write("x/a.md", "zebra\n", None).unwrap();
+        w.sync(|_, _| {}).unwrap();
+        // `x` can't be read any more (a link to itself fails like a folder without permission).
+        std::fs::rename(d.path().join("x"), d.path().join("y")).unwrap();
+        std::os::unix::fs::symlink("x", d.path().join("x")).unwrap();
+        std::fs::write(d.path().join("new.md"), "zebra\n").unwrap();
+        let stats = w.sync(|_, _| {}).unwrap();
+        assert_eq!(stats.unreadable, 1);
+        assert_eq!(w.index_health().unreadable, 1);
+        assert_eq!(hits(&w, "zebra"), ["new.md", "x/a.md", "y/a.md"]);
+    }
+
+    #[test]
+    fn an_unreadable_note_doesnt_stop_the_scan_and_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, w) = empty_ws();
+        let locked = d.path().join("a-locked.md");
+        std::fs::write(&locked, "secret zebra\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&locked).is_ok() {
+            return; // root reads it anyway
+        }
+        std::fs::write(d.path().join("b.md"), "zebra\n").unwrap();
+        let stats = w.sync(|_, _| {}).unwrap();
+        assert_eq!(stats.unreadable, 1);
+        assert_eq!(hits(&w, "zebra"), ["b.md"]);
+        assert!(w.index().file_set().unwrap().contains("a-locked.md"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let stats = w.sync(|_, _| {}).unwrap();
+        assert_eq!((stats.indexed, stats.unreadable), (1, 0));
+        assert_eq!(hits(&w, "zebra"), ["a-locked.md", "b.md"]);
     }
 
     #[test]

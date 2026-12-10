@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **One unreadable folder no longer breaks the whole vault:** a folder or note Mosaic can't read (no permission, a protected location, a link that loops back on itself) used to leave the file list empty and stop search indexing for every file after it. It is now skipped, its previous search results are kept, and it is tried again on the next scan. A folder reached through a link is listed but not walked, so its notes no longer appear twice. When indexing fails, Mosaic keeps retrying every minute instead of waiting for **Rebuild search index**.
 - **Links find notes named in Finder:** a link typed as `[[Café]]` now finds a `Café.md` created or renamed in Finder or another Mac app, which stores accented names differently; backlinks, the graph and link updates on rename include it too. Search is rebuilt once after updating.
 - **Folders whose names start with a space open correctly:** a folder such as ` Inbox` (a way to sort it first) opened, saved or renamed the plain `Inbox` instead. New names that start or end with a space are now refused.
 - **Fixing a name's capitals no longer duplicates it:** renaming `plan.md` to `Plan.md`, or a folder such as `daily` to `Daily`, left the old spelling in search, queries, tasks and backlinks until Mosaic restarted, and a renamed daily notes folder broke the calendar and **Today**. Each note is now listed once right away.

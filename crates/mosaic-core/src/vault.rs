@@ -348,13 +348,25 @@ impl Vault {
         Ok(())
     }
 
-    /// Lists a folder: folders first, then files, each sorted case-insensitively.
+    /// Lists a folder: folders first, then files, each sorted case-insensitively. Entries inside
+    /// it that can't be read are left out (see `list_checked`); only an unreadable `dir` fails.
     pub fn list(&self, dir: &str, recursive: bool) -> Result<Vec<Entry>> {
+        self.list_checked(dir, recursive)
+            .map(|(entries, _)| entries)
+    }
+
+    /// `list`, also returning the paths it had to leave out: a folder that can't be read (no
+    /// permission, a protected location) or an entry whose metadata can't be (a looping link).
+    /// One such entry never hides the rest of the vault. Folders reached through a symlink are
+    /// listed but not walked: their files are listed where they really are, and a link to an
+    /// ancestor would otherwise repeat the vault.
+    pub fn list_checked(&self, dir: &str, recursive: bool) -> Result<(Vec<Entry>, Vec<String>)> {
         let norm = normalize(dir)?;
         let abs = self.resolve(&norm)?;
         let mut out = Vec::new();
-        self.list_into(&norm, &abs, recursive, false, &mut out, 0)?;
-        Ok(out)
+        let mut skipped = Vec::new();
+        self.list_into(&norm, &abs, recursive, false, &mut out, &mut skipped, 0)?;
+        Ok((out, skipped))
     }
 
     /// `list` for the app's "Show hidden files and folders": also returns hidden entries (except
@@ -365,10 +377,11 @@ impl Vault {
         let abs = self.resolve_norm(&norm)?;
         let recursive = recursive && !is_hidden_path(&norm);
         let mut out = Vec::new();
-        self.list_into(&norm, &abs, recursive, true, &mut out, 0)?;
+        self.list_into(&norm, &abs, recursive, true, &mut out, &mut Vec::new(), 0)?;
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list_into(
         &self,
         rel: &str,
@@ -376,12 +389,25 @@ impl Vault {
         recursive: bool,
         hidden: bool,
         out: &mut Vec<Entry>,
+        skipped: &mut Vec<String>,
         depth: usize,
     ) -> Result<()> {
-        let rd = fs::read_dir(abs).map_err(|e| Error::io(rel, e))?;
+        let rd = match fs::read_dir(abs) {
+            Ok(rd) => rd,
+            // The folder asked for must be readable; one found during the walk is skipped.
+            Err(e) if depth == 0 => return Err(Error::io(rel, e)),
+            Err(_) => {
+                skipped.push(rel.to_string());
+                return Ok(());
+            }
+        };
         let mut entries = Vec::new();
+        let mut linked = std::collections::HashSet::new();
         for child in rd {
-            let child = child.map_err(|e| Error::io(rel, e))?;
+            let Ok(child) = child else {
+                skipped.push(rel.to_string());
+                continue;
+            };
             let Ok(name) = child.file_name().into_string() else {
                 continue;
             };
@@ -393,14 +419,17 @@ impl Vault {
             } else {
                 format!("{rel}/{name}")
             };
-            // A hidden entry that can't be read (a dangling or looping link) is skipped: showing
-            // hidden files must never make the ordinary listing fail.
+            if child.file_type().is_ok_and(|t| t.is_symlink()) {
+                linked.insert(child_rel.clone());
+            }
+            // A hidden entry that can't be read (a dangling or looping link) is skipped silently:
+            // showing hidden files must never make the ordinary listing fail.
             let shown_hidden = hidden && is_hidden_path(&child_rel);
-            match self.entry(child_rel, &child.path()) {
+            match self.entry(child_rel.clone(), &child.path()) {
                 Ok(Some(entry)) => entries.push(entry),
                 Ok(None) => {}
                 Err(_) if shown_hidden => {}
-                Err(error) => return Err(error),
+                Err(_) => skipped.push(child_rel),
             }
         }
         entries.sort_by(|a, b| {
@@ -409,12 +438,24 @@ impl Vault {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         for e in entries {
-            let recurse = recursive && e.is_dir && depth < 64 && !is_hidden(&e.name);
+            let recurse = recursive
+                && e.is_dir
+                && depth < 64
+                && !is_hidden(&e.name)
+                && !linked.contains(&e.path);
             let child_rel = e.path.clone();
             out.push(e);
             if recurse {
                 let child_abs = self.root.join(&child_rel);
-                self.list_into(&child_rel, &child_abs, true, hidden, out, depth + 1)?;
+                self.list_into(
+                    &child_rel,
+                    &child_abs,
+                    true,
+                    hidden,
+                    out,
+                    skipped,
+                    depth + 1,
+                )?;
             }
         }
         Ok(())
@@ -945,6 +986,33 @@ pub(crate) mod tests {
         } else {
             assert_eq!(v.spelled("notes/plan.md").unwrap(), "notes/plan.md");
         }
+    }
+
+    #[test]
+    fn looping_and_linked_folders_never_fail_or_repeat_the_listing() {
+        let (dir, v) = vault();
+        fs::create_dir_all(dir.path().join("Projects/2026")).unwrap();
+        fs::write(dir.path().join("Projects/2026/n.md"), "x").unwrap();
+        std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+        std::os::unix::fs::symlink(".", dir.path().join("Projects/self")).unwrap();
+        std::os::unix::fs::symlink("Projects/2026", dir.path().join("Current")).unwrap();
+        let (entries, skipped) = v.list_checked("", true).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        // Linked folders are listed, not walked: each note appears once, where it really is.
+        assert_eq!(
+            paths,
+            [
+                "Current",
+                "Projects",
+                "Projects/2026",
+                "Projects/2026/n.md",
+                "Projects/self"
+            ]
+        );
+        assert_eq!(skipped, ["loop"]);
+        assert_eq!(v.list("", true).unwrap().len(), 5);
+        // A linked folder can still be opened on its own.
+        assert_eq!(v.list("Current", true).unwrap()[0].path, "Current/n.md");
     }
 
     #[test]

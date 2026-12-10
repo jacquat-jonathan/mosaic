@@ -4,15 +4,21 @@ Notes remain the source of truth. A failed derived-index update never undoes or
 fails a successful note write. Search may be incomplete until reconciliation.
 
 `Workspace::index_health()` exposes `healthy`, `rebuilding`, or `degraded`, watcher
-availability, and the latest diagnostic (`problem`, stable `error_code`, timestamp).
+availability, the latest diagnostic (`problem`, stable `error_code`, timestamp) and
+the number of files and folders the last scan couldn't read (`unreadable`).
 Diagnostics are local to the running workspace and omit paths, note contents and
 raw OS messages. Repeated identical failures retain their timestamp.
 
 The desktop monitor starts the watcher and scans the vault. Startup errors,
 watcher errors/overflow, file refresh failures and failed scans invalidate index
-freshness. It attempts reconciliation after 2, 4, and 8 seconds; after those three
-retries it waits for **Rebuild search index** or a vault reconnect. Successful
-recovery restores the automatic-retry budget for a later failure. Rebuild rereads
+freshness. It attempts reconciliation after 2, 4, and 8 seconds, then every
+minute with an incremental sync until it succeeds; **Rebuild search index** retries
+at once. Successful recovery restores the short retry schedule for a later failure.
+A folder or file that can't be read (no permission, a looping link, an offline
+iCloud file) does not fail the scan: an unreadable folder keeps its previous index
+entries, an unreadable file is listed by name only and tried again on the next
+sync, and `unreadable` in the health counts both. Folders reached through a
+symbolic link are listed but not walked. Rebuild rereads
 all files, including those whose modification time and size have not changed,
 and removes absent entries. It does not reopen the vault or replace editor buffers.
 Persistent database/storage failures remain degraded and are never reported as a

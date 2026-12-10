@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useWorkspace } from "../state/workspace";
 import { useUi } from "../state/ui";
 import { api } from "../ipc/api";
+import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
 import { Workspace } from "./Workspace";
 
 vi.mock("../viewers/FileView", () => ({ FileView: ({ path }: { path: string }) => <div>{path}</div> }));
+vi.mock("../export/confluenceNote", () => ({
+  copyNoteForConfluence: vi.fn(async () => {}),
+  exportNoteForConfluence: vi.fn(async () => null),
+}));
 beforeEach(() => {
   useWorkspace.setState({
     panes: [
@@ -89,6 +94,32 @@ test("a Markdown tab's menu offers Run workflow after a separator; other tabs do
   expect(items.at(-2)?.separator).toBe(true);
   expect((await labelsFor(/^Board/)).map((item) => item.label)).not.toContain("Run workflow");
   expect((await labelsFor(/^Workflows/)).map((item) => item.label)).not.toContain("Run workflow");
+});
+
+test("a note's ⋯ menu offers Copy and Export for Confluence after the other exports", () => {
+  render(<Workspace />);
+  fireEvent.click(screen.getAllByRole("button", { name: "More workspace actions" })[0]);
+  const items = useUi.getState().menu!.items;
+  const labels = items.map((item) => item.label);
+  expect(
+    labels.slice(labels.indexOf("Export current note as HTML"), labels.indexOf("Export current note as HTML") + 4),
+  ).toEqual([
+    "Export current note as HTML",
+    "Export current note as PDF (print)…",
+    "Copy current note for Confluence",
+    "Export current note for Confluence…",
+  ]);
+  items.find((item) => item.label === "Copy current note for Confluence")!.action!();
+  expect(copyNoteForConfluence).toHaveBeenCalledWith("Ideas.md");
+  items.find((item) => item.label === "Export current note for Confluence…")!.action!();
+  expect(exportNoteForConfluence).toHaveBeenCalledWith("Ideas.md");
+
+  useUi.setState({ menu: null });
+  act(() =>
+    useWorkspace.setState({ panes: [{ id: "first", tabs: ["Board.canvas"], active: "Board.canvas", size: 1 }] }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "More workspace actions" }));
+  expect(useUi.getState().menu!.items.map((item) => item.label)).not.toContain("Copy current note for Confluence");
 });
 
 test("tabs are pinned and unpinned from their menu and Close others keeps pins", async () => {

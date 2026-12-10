@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Move notes to Confluence:** **Copy for Confluence** puts the note on the clipboard ready to paste into a Confluence page, with headings, lists, tables and code blocks kept; panels arrive as quotes under their title and tasks with a ☐ or ☑. **Export for Confluence…** saves `<note>.confluence.xml` next to the note in Confluence's storage format, for its storage-format editor or API, where panels, code blocks, checklists, properties and links between notes become real Confluence panels, code macros, task lists, Page Properties and page links. Find both in the note's **⋯** menu, under **Export** when you right-click a note, and in the command palette; File › **Export for Confluence…** also saves the file. Confluence wants images and other attached files uploaded to the page separately: the message after copying or exporting names the ones to upload. Diagrams and math keep their source in a code block.
+
 ## 1.0.0 — 2026-12-09
 
 - **Run workflows on notes, selected text and Board tasks:** choose **Run workflow** by right-clicking a note, a tab or a Board card, from a task's details, from the toolbar that appears when you select text, or from the command palette. A workflow shows up there once you tick Notes, Selected text or Board tasks under **Run on this** in its form, and it can ask a question first, such as “Which language?”. Runs happen in the background and a message tells you when they finish or fail. A run started while the workflow is busy waits in Runs, where you can cancel it. Notes in folders hidden from AI can't be used.

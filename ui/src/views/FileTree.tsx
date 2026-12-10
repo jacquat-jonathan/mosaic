@@ -48,6 +48,7 @@ import {
 import { api, openInDefaultApp, revealInFinder } from "../ipc/api";
 import { shortcutOf } from "../commands";
 import { kindOf } from "../ipc/kinds";
+import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
 import { endTreeDrag, startTreeDrag, treeDragActive } from "../dragOut";
 import { saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
 import { isQuietAttachment } from "../attachments";
@@ -533,6 +534,13 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
                     {
                       label: "As PDF (print)…",
                       action: () => void import("../export/note").then((m) => m.printNote(entry.path)),
+                    },
+                    { label: "", separator: true },
+                    // Not imported on demand: the clipboard write must start during the click.
+                    { label: "Copy for Confluence", action: () => void copyNoteForConfluence(entry.path) },
+                    {
+                      label: "As Confluence storage format",
+                      action: () => void exportNoteForConfluence(entry.path),
                     },
                   ],
                 },

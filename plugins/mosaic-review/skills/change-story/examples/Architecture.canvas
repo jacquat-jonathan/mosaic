@@ -1,0 +1,195 @@
+{
+	"nodes": [
+		{
+			"id": "title",
+			"type": "text",
+			"x": 0,
+			"y": -170,
+			"width": 1380,
+			"height": 70,
+			"text": "## Saved Board views: architecture\nBase 8af7e89 → head e8a4467. Hover a card to light the flows through it."
+		},
+		{
+			"id": "button",
+			"type": "text",
+			"x": 0,
+			"y": 0,
+			"width": 240,
+			"height": 120,
+			"text": "**Board button · ⌘3**\nDestinationNavigation.tsx\ncommands.ts",
+			"shape": "rounded",
+			"color": "2"
+		},
+		{
+			"id": "ui",
+			"type": "text",
+			"x": 380,
+			"y": 0,
+			"width": 240,
+			"height": 120,
+			"text": "**ui.ts**\nDestination gains \"board\"",
+			"shape": "rounded",
+			"color": "2"
+		},
+		{
+			"id": "sidebar",
+			"type": "text",
+			"x": 760,
+			"y": 0,
+			"width": 240,
+			"height": 120,
+			"text": "**BoardSidebar**\nAreaSidebar.tsx\nlist, rename, reorder, delete",
+			"shape": "rounded",
+			"color": "4"
+		},
+		{
+			"id": "planner",
+			"type": "text",
+			"x": 1140,
+			"y": 0,
+			"width": 240,
+			"height": 120,
+			"text": "**Planner epics**\nunchanged\ngives epic titles",
+			"shape": "cylinder"
+		},
+		{
+			"id": "board",
+			"type": "text",
+			"x": 380,
+			"y": 220,
+			"width": 240,
+			"height": 120,
+			"text": "**BoardView.tsx**\nSave view…, current view badge\nfilters read from the store",
+			"shape": "rounded",
+			"color": "2"
+		},
+		{
+			"id": "store",
+			"type": "text",
+			"x": 760,
+			"y": 220,
+			"width": 240,
+			"height": 120,
+			"text": "**boardViews.ts**\nnew zustand store\nfilters + saved views",
+			"shape": "rounded",
+			"color": "4"
+		},
+		{
+			"id": "storage",
+			"type": "text",
+			"x": 760,
+			"y": 440,
+			"width": 240,
+			"height": 120,
+			"text": "**localStorage**\nmosaic:board-views:\n{vault root}",
+			"shape": "cylinder",
+			"color": "4"
+		},
+		{
+			"id": "gone",
+			"type": "text",
+			"x": 0,
+			"y": 220,
+			"width": 240,
+			"height": 120,
+			"text": "**Filter state in BoardView**\nremoved: moved into\nboardViews.ts",
+			"shape": "rounded",
+			"border": "dashed",
+			"color": "1"
+		},
+		{
+			"id": "legend",
+			"type": "text",
+			"x": 0,
+			"y": 440,
+			"width": 240,
+			"height": 140,
+			"text": "**Legend**\ngreen: added\norange: changed\nred, dashed: removed\nno colour: unchanged",
+			"shape": "note"
+		}
+	],
+	"edges": [
+		{
+			"id": "e1",
+			"fromNode": "button",
+			"fromSide": "right",
+			"toNode": "ui",
+			"toSide": "left",
+			"label": "showBoard()",
+			"flows": [
+				"Open Board views"
+			]
+		},
+		{
+			"id": "e2",
+			"fromNode": "ui",
+			"fromSide": "right",
+			"toNode": "sidebar",
+			"toSide": "left",
+			"label": "sidebar: board",
+			"flows": [
+				"Open Board views"
+			]
+		},
+		{
+			"id": "e3",
+			"fromNode": "sidebar",
+			"fromSide": "bottom",
+			"toNode": "store",
+			"toSide": "top",
+			"label": "apply view",
+			"flows": [
+				"Apply a view"
+			]
+		},
+		{
+			"id": "e4",
+			"fromNode": "store",
+			"fromSide": "left",
+			"toNode": "board",
+			"toSide": "right",
+			"label": "filters",
+			"flows": [
+				"Apply a view"
+			],
+			"fromOffset": 0.75,
+			"toOffset": 0.75
+		},
+		{
+			"id": "e5",
+			"fromNode": "board",
+			"fromSide": "right",
+			"toNode": "store",
+			"toSide": "left",
+			"label": "save view",
+			"flows": [
+				"Save a view"
+			],
+			"fromOffset": 0.25,
+			"toOffset": 0.25
+		},
+		{
+			"id": "e6",
+			"fromNode": "store",
+			"fromSide": "bottom",
+			"toNode": "storage",
+			"toSide": "top",
+			"label": "save / load",
+			"flows": [
+				"Save a view"
+			],
+			"fromEnd": "arrow"
+		},
+		{
+			"id": "e7",
+			"fromNode": "planner",
+			"fromSide": "bottom",
+			"toNode": "store",
+			"toSide": "right",
+			"label": "epic title cached",
+			"flows": [
+				"Name the epic"
+			]
+		}
+	]
+}

@@ -1,0 +1,226 @@
+{
+	"nodes": [
+		{
+			"id": "title",
+			"type": "text",
+			"x": 0,
+			"y": -150,
+			"width": 1180,
+			"height": 70,
+			"text": "## Saved Board views: steps\nThe agent's run: row 1 left to right, then row 2 right to left. Grey dashed: a dead end and why it was dropped."
+		},
+		{
+			"id": "s1",
+			"type": "text",
+			"x": 0,
+			"y": 0,
+			"width": 220,
+			"height": 120,
+			"text": "**1 · Plan**\nSave the Board's filters as named views",
+			"shape": "rounded",
+			"color": "5"
+		},
+		{
+			"id": "s2",
+			"type": "text",
+			"x": 320,
+			"y": 0,
+			"width": 220,
+			"height": 120,
+			"text": "**2 · Explore**\nFilters live in BoardView state; lanes already use localStorage",
+			"shape": "rounded",
+			"color": "5"
+		},
+		{
+			"id": "s3",
+			"type": "text",
+			"x": 640,
+			"y": 0,
+			"width": 220,
+			"height": 120,
+			"text": "**3 · Decide**\nViews in localStorage, per vault\n[[Features/Board/Change stories/2026-12-10 Saved board views/Story#D1 Views live in localStorage, per vault|D1]]",
+			"shape": "rounded",
+			"color": "6"
+		},
+		{
+			"id": "s4",
+			"type": "text",
+			"x": 960,
+			"y": 0,
+			"width": 220,
+			"height": 120,
+			"text": "**4 · Decide**\nFilters move to a shared store\n[[Features/Board/Change stories/2026-12-10 Saved board views/Story#D2 Filters move to a shared store|D2]]",
+			"shape": "rounded",
+			"color": "6"
+		},
+		{
+			"id": "s5",
+			"type": "text",
+			"x": 960,
+			"y": 420,
+			"width": 220,
+			"height": 120,
+			"text": "**5 · Edit**\nboardViews.ts store and its tests",
+			"shape": "rounded",
+			"color": "4"
+		},
+		{
+			"id": "s6",
+			"type": "text",
+			"x": 640,
+			"y": 420,
+			"width": 220,
+			"height": 120,
+			"text": "**6 · Edit**\nBoardSidebar; Board button and ⌘3 call showBoard()\n[[Features/Board/Change stories/2026-12-10 Saved board views/Story#D3 The Board button opens the views sidebar|D3]]",
+			"shape": "rounded",
+			"color": "4"
+		},
+		{
+			"id": "s7",
+			"type": "text",
+			"x": 320,
+			"y": 420,
+			"width": 220,
+			"height": 120,
+			"text": "**7 · Edit**\nBoardView: Save view…, current view badge",
+			"shape": "rounded",
+			"color": "4"
+		},
+		{
+			"id": "s8",
+			"type": "text",
+			"x": 0,
+			"y": 420,
+			"width": 220,
+			"height": 120,
+			"text": "**8 · Test**\nvitest: 3 files, 43 passed; E2E spec added",
+			"shape": "rounded",
+			"color": "2"
+		},
+		{
+			"id": "dead",
+			"type": "text",
+			"x": 740,
+			"y": 200,
+			"width": 260,
+			"height": 130,
+			"text": "**Dead end**\nKeep filters in BoardView, send them by events\nDropped: the sidebar renders without the Board open",
+			"shape": "rounded",
+			"border": "dashed",
+			"color": "#8a8f9c"
+		},
+		{
+			"id": "legend",
+			"type": "text",
+			"x": 0,
+			"y": 200,
+			"width": 220,
+			"height": 150,
+			"text": "**Legend**\ncyan: plan, explore\npurple: decision\ngreen: edit\norange: test, fix\ngrey dashed: dead end",
+			"shape": "note"
+		}
+	],
+	"edges": [
+		{
+			"id": "m1",
+			"fromNode": "s1",
+			"fromSide": "right",
+			"toNode": "s2",
+			"toSide": "left",
+			"flows": [
+				"Shipped path"
+			]
+		},
+		{
+			"id": "m2",
+			"fromNode": "s2",
+			"fromSide": "right",
+			"toNode": "s3",
+			"toSide": "left",
+			"flows": [
+				"Shipped path"
+			]
+		},
+		{
+			"id": "m3",
+			"fromNode": "s3",
+			"fromSide": "right",
+			"toNode": "s4",
+			"toSide": "left",
+			"flows": [
+				"Shipped path"
+			]
+		},
+		{
+			"id": "m4",
+			"fromNode": "s4",
+			"fromSide": "bottom",
+			"toNode": "s5",
+			"toSide": "top",
+			"flows": [
+				"Shipped path"
+			],
+			"fromOffset": 0.8,
+			"toOffset": 0.8
+		},
+		{
+			"id": "m5",
+			"fromNode": "s5",
+			"fromSide": "left",
+			"toNode": "s6",
+			"toSide": "right",
+			"flows": [
+				"Shipped path"
+			]
+		},
+		{
+			"id": "m6",
+			"fromNode": "s6",
+			"fromSide": "left",
+			"toNode": "s7",
+			"toSide": "right",
+			"flows": [
+				"Shipped path"
+			]
+		},
+		{
+			"id": "m7",
+			"fromNode": "s7",
+			"fromSide": "left",
+			"toNode": "s8",
+			"toSide": "right",
+			"flows": [
+				"Shipped path"
+			]
+		},
+		{
+			"id": "d1",
+			"fromNode": "s3",
+			"fromSide": "bottom",
+			"toNode": "dead",
+			"toSide": "top",
+			"label": "tried",
+			"flows": [
+				"Dead end"
+			],
+			"line": "dashed",
+			"color": "#8a8f9c",
+			"toOffset": 0.2
+		},
+		{
+			"id": "d2",
+			"fromNode": "dead",
+			"fromSide": "top",
+			"toNode": "s4",
+			"toSide": "bottom",
+			"label": "dropped",
+			"flows": [
+				"Dead end"
+			],
+			"line": "dashed",
+			"color": "#8a8f9c",
+			"fromOffset": 0.8,
+			"toOffset": 0.3
+		}
+	]
+}

@@ -29,6 +29,10 @@ export function runState(run: AgentRun, needsReview = false) {
       return "Skipped";
     case "cancelled":
       return "Cancelled";
+    case "stopped":
+      return "Stopped";
+    case "interrupted":
+      return "Interrupted";
     default:
       return needsReview ? "Needs review" : "Completed";
   }
@@ -71,10 +75,25 @@ export function workflowRunState(run: AgentRun, needsReview = false): RunState {
     run.status === "paused" ||
     run.status === "failed" ||
     run.status === "skipped" ||
-    run.status === "cancelled"
+    run.status === "cancelled" ||
+    run.status === "stopped" ||
+    run.status === "interrupted"
   )
     return run.status;
   return needsReview ? "needs-review" : "completed";
+}
+
+/**
+ * The name a workflow titled `title` gets, as the backend makes it (`agents::slug`): lowercase letters
+ * and digits joined by single hyphens, at most 64 characters. Empty when it has no letter or digit.
+ */
+export function agentName(title: string): string {
+  let out = "";
+  for (const c of title.trim().toLowerCase()) {
+    if (/[\p{L}\p{N}]/u.test(c)) out += c;
+    else if (out && !out.endsWith("-")) out += "-";
+  }
+  return [...out.replace(/-+$/, "")].slice(0, 64).join("");
 }
 
 /** The `may-change` scope that lets a scheduled agent change the planner (Board and calendar). */

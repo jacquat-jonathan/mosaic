@@ -15,6 +15,7 @@ export type TaskRow = B.TaskRow;
 export type ClaudeInfo = B.ClaudeInfo;
 export type Agent = B.Agent;
 export type AgentRun = B.AgentRun;
+export type RunTranscript = B.RunTranscript;
 export type TesseraStatus = B.TesseraStatus;
 /** The kinds of item a workflow can be run on, and one such item. */
 export type SubjectKind = B.SubjectKind;

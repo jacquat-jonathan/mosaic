@@ -84,6 +84,11 @@ const RULES = {
     window.dispatchEvent(new Event(RULES_CHANGED));
   },
 };
+const RUN_MINUTES = {
+  read: async () => (await api.tesseraStatus()).max_run_minutes ?? 30,
+  write: (next: number) => api.tesseraSetMaxRunMinutes(next),
+};
+const RUN_MINUTE_CHOICES = [5, 10, 15, 30, 60, 120, 240];
 const DEPTH = {
   read: async () => (await api.tesseraStatus()).max_chain_depth,
   write: (next: number) => api.tesseraSetMaxChainDepth(next),
@@ -286,6 +291,7 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
       <AgentRules root={root} />
       <h2>5 · Workflow chains</h2>
       <WorkflowChainSettings root={root} />
+      <WorkflowTimeLimit root={root} />
     </>
   );
 }
@@ -589,6 +595,56 @@ function WorkflowChainSettings({ root }: { root: string }) {
                 {" "}
                 <Button variant="secondary" disabled={depth.loading} onClick={depth.retry}>
                   Retry workflow chain settings
+                </Button>
+              </>
+            )}
+          </Notice>
+        </div>
+      )}
+    </>
+  );
+}
+function WorkflowTimeLimit({ root }: { root: string }) {
+  const minutes = useVaultValue(root, RUN_MINUTES);
+  const id = useId();
+  const choices = [...new Set([...RUN_MINUTE_CHOICES, minutes.value ?? 30])].sort((a, b) => a - b);
+  return (
+    <>
+      <SettingRow
+        label="Workflow time limit"
+        controlId={id}
+        hintId={`${id}-hint`}
+        hint="A workflow run still going after this long is stopped, so a run that hangs or loops can't hold its workflow or keep changing the vault."
+      >
+        <select
+          id={id}
+          className="mds-input"
+          aria-describedby={`${id}-hint${minutes.error ? ` ${minutes.errorId}` : ""}`}
+          disabled={minutes.disabled}
+          value={minutes.value ?? 30}
+          onChange={(event) => void minutes.save(Number(event.target.value), event.currentTarget)}
+        >
+          {choices.map((value) => (
+            <option key={value} value={value}>
+              {value < 60 ? `${value} minutes` : `${value / 60} ${value === 60 ? "hour" : "hours"}`}
+            </option>
+          ))}
+        </select>
+      </SettingRow>
+      {minutes.busy && (
+        <p className="mds-hint connection-note" role="status">
+          Saving the workflow time limit…
+        </p>
+      )}
+      {minutes.error && (
+        <div id={minutes.errorId}>
+          <Notice tone="error">
+            {minutes.error}
+            {minutes.unavailable && (
+              <>
+                {" "}
+                <Button variant="secondary" disabled={minutes.loading} onClick={minutes.retry}>
+                  Retry the workflow time limit
                 </Button>
               </>
             )}

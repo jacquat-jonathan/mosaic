@@ -213,7 +213,17 @@ beforeEach(() => {
   vi.spyOn(api, "mirrorAgents").mockResolvedValue({ written: [], removed: [], skipped: [] });
   vi.spyOn(api, "tesseraApprove").mockResolvedValue(null);
   vi.spyOn(api, "tesseraPendingApprovals").mockResolvedValue([]);
+  // The status carries no transcripts in the app; these tests keep a run's transcript with it.
+  vi.spyOn(api, "tesseraTranscript").mockImplementation(
+    async (id) =>
+      useAttention.getState().status?.runs.find((r) => r.id === id)?.transcript ?? { events: [], truncated: false },
+  );
 });
+/** The backend saying a run's transcript grew. */
+const transcriptGrew = (run: number) =>
+  act(async () => {
+    window.dispatchEvent(new CustomEvent("mock-tessera-transcript", { detail: { run } }));
+  });
 
 afterEach(() => {
   cleanup();
@@ -366,6 +376,49 @@ describe("runs a person started on something", () => {
     expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
     rerender(<RunDetail id="20" />);
     expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
+  });
+
+  it.each([
+    ["the list", () => <Workflows runsOnly />],
+    ["its details", () => <RunDetail id="20" />],
+  ])("stops a run in progress from %s and shows that it was stopped", async (_, view) => {
+    const user = userEvent.setup();
+    const stop = vi.spyOn(api, "tesseraStop").mockResolvedValue(null);
+    const running = { ...waiting, status: "running" };
+    const stopped = { ...running, status: "stopped", finished: waiting.started + 5, error: "Stopped." };
+    useAttention.setState({ refresh: vi.fn(async () => show(stopped)) });
+    show(running);
+    render(view());
+    await user.click(screen.getByRole("button", { name: "Stop Extract tasks: On Meeting 12 Dec" }));
+    expect(stop).toHaveBeenCalledExactlyOnceWith(20);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull());
+    expect(screen.getAllByText("Stopped").length).toBeGreaterThan(0);
+  });
+
+  it.each(["queued", "done", "failed", "stopped", "interrupted"])("offers no Stop for a %s run", (state) => {
+    show({ ...waiting, status: state });
+    const { rerender } = render(<Workflows runsOnly />);
+    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+    rerender(<RunDetail id="20" />);
+    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
+  it("names a run Mosaic ended when it quit as interrupted, not completed", () => {
+    show({ ...waiting, status: "interrupted", finished: waiting.started + 60, error: "Mosaic quit during this run." });
+    render(<RunDetail id="20" />);
+    expect(screen.getByText("Interrupted")).toBeTruthy();
+    expect(screen.queryByText("Completed")).toBeNull();
+  });
+
+  it("shows why a run can't be stopped", async () => {
+    vi.spyOn(api, "tesseraStop").mockRejectedValue(new Error("This run isn't in progress any more."));
+    useAttention.setState({ refresh: vi.fn(async () => show({ ...waiting, status: "done" })) });
+    show({ ...waiting, status: "running" });
+    render(<RunDetail id="20" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Stop / }));
+    await waitFor(() =>
+      expect(useUi.getState().message).toEqual({ text: "This run isn't in progress any more.", tone: "error" }),
+    );
   });
 
   it("shows why a run can't be cancelled and what became of it", async () => {
@@ -568,6 +621,20 @@ describe("Run now on a workflow with a question", () => {
 });
 
 describe("workflow list actions", () => {
+  it("shows a notice about the workflow state until it is dismissed", async () => {
+    const notice = "Mosaic couldn't read the workflow run history and set it aside as tessera-runs.json.broken-1.";
+    const dismiss = vi.spyOn(api, "tesseraDismissNotice").mockResolvedValue(null);
+    useAttention.setState({
+      status: { ...status, notice },
+      refresh: vi.fn(async () => useAttention.setState({ status: { ...status, notice: null } })),
+    });
+    render(<Workflows />);
+    expect(screen.getByText(notice, { exact: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByText(notice, { exact: false })).toBeNull());
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
   it("warns about unknown run-on values without disabling Run now", () => {
     useAttention.setState({
       agents: [agent("ready", { run_on_unknown: ["folder", "page"] })],
@@ -677,7 +744,7 @@ describe("workflow list actions", () => {
       status: { ...status, runs: [run(77, "ready", "running", { transcript: { events, truncated: false } })] },
     });
     const { rerender } = render(<RunDetail id="77" />);
-    expect(screen.getByText("the note").tagName).toBe("STRONG");
+    expect((await screen.findByText("the note")).tagName).toBe("STRONG");
     fireEvent.click(screen.getByText("Read Other"));
     fireEvent.click(screen.getByRole("button", { name: "Open Other.md" }));
     expect(useWorkspace.getState().open).toHaveBeenCalledWith("Other.md", { newTab: true });
@@ -702,7 +769,7 @@ describe("workflow list actions", () => {
         },
       }),
     );
-    expect(screen.getByText("Permission denied")).toBeTruthy();
+    expect(await screen.findByText("Permission denied")).toBeTruthy();
     fireEvent.click(screen.getByText("Proposed Other"));
     expect(screen.getByText("Workflow stopped")).toBeTruthy();
     expect(screen.getByText(/log was shortened/)).toBeTruthy();
@@ -713,38 +780,57 @@ describe("workflow list actions", () => {
     expect(screen.getByText("Finished", { selector: "p" })).toBeTruthy();
   });
 
-  it("follows new run output only while the reader remains near the bottom", () => {
+  it("asks for a run's transcript only when that run's output grew", async () => {
     const current = run(77, "ready", "running", {
       transcript: { events: [{ kind: "text", text: "First" }], truncated: false },
     });
     useAttention.setState({ status: { ...status, runs: [current] } });
     render(<RunDetail id="77" />);
+    await screen.findByText("First");
+    const fetch = vi.mocked(api.tesseraTranscript);
+    const before = fetch.mock.calls.length;
+    await transcriptGrew(5);
+    expect(fetch.mock.calls.length).toBe(before);
+    await transcriptGrew(77);
+    expect(fetch.mock.calls.length).toBe(before + 1);
+    expect(fetch).toHaveBeenLastCalledWith(77, "");
+  });
+
+  it("follows new run output only while the reader remains near the bottom", async () => {
+    const current = run(77, "ready", "running", {
+      transcript: { events: [{ kind: "text", text: "First" }], truncated: false },
+    });
+    useAttention.setState({ status: { ...status, runs: [current] } });
+    render(<RunDetail id="77" />);
+    await screen.findByText("First");
     const log = screen.getByRole("region", { name: "Run log" });
     let height = 300;
     Object.defineProperties(log, { scrollHeight: { get: () => height }, clientHeight: { value: 100 } });
     log.scrollTop = 200;
     fireEvent.scroll(log);
-    const append = (text: string) =>
-      act(() =>
-        useAttention.setState({
-          status: {
-            ...status,
-            runs: [{ ...current, transcript: { events: [{ kind: "text", text }], truncated: false } }],
-          },
-        }),
-      );
+    // Only the transcript grows: the run's status is the same, and only the event says so.
+    const append = async (text: string) => {
+      useAttention.setState({
+        status: {
+          ...status,
+          runs: [{ ...current, transcript: { events: [{ kind: "text", text }], truncated: false } }],
+        },
+      });
+      await transcriptGrew(77);
+      await screen.findByText(text);
+    };
     height = 500;
-    append("Second");
+    await append("Second");
     expect(log.scrollTop).toBe(500);
     log.scrollTop = 0;
     fireEvent.scroll(log);
     height = 700;
-    append("Third");
+    await append("Third");
     expect(log.scrollTop).toBe(0);
     log.scrollTop = 600;
     fireEvent.scroll(log);
     height = 900;
-    append("Fourth");
+    await append("Fourth");
     expect(log.scrollTop).toBe(900);
   });
 
@@ -812,6 +898,7 @@ describe("workflow list actions", () => {
         runs: states.map((state, index) =>
           run(index + 1, index === 6 ? "broken" : "ready", state, {
             started: 100,
+            warnings: index === 6 ? 1 : 0,
             transcript:
               index === 6
                 ? {
@@ -961,6 +1048,80 @@ describe("workflow form", () => {
     await waitFor(() => expect(api.write).toHaveBeenCalled());
     expect(done).toHaveBeenCalled();
     expect(api.tesseraApprove).toHaveBeenCalledWith([{ path: custom.path, hash: "new" }]);
+  });
+
+  it("refuses a title whose name another workflow has, or that has no letter or digit", async () => {
+    const user = userEvent.setup();
+    const create = vi.spyOn(api, "create");
+    useAttention.setState({
+      agents: [agent("weekly-review", { title: "weekly-review", path: "Agents/weekly-review/SKILL.md" })],
+    });
+    render(<WorkflowForm />);
+    await user.type(screen.getByLabelText("Instructions"), "Sum up");
+    for (const [title, message] of [
+      ["Weekly-Review", "“weekly-review” already has the name weekly-review."],
+      ["🎉🎉", "Use at least one letter or number in the title."],
+    ]) {
+      await user.clear(screen.getByLabelText("Name"));
+      await user.type(screen.getByLabelText("Name"), title);
+      fireEvent.submit(document.querySelector("form")!);
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toContain(message));
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("says why when the saved workflow isn't listed, and closes so it isn't saved twice", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "create").mockResolvedValue({ path: "Agents/Digest.md", hash: "hash", review: null });
+    vi.spyOn(api, "mirrorAgents").mockResolvedValue({ written: [], removed: [], skipped: [] });
+    useAttention.setState({ agents: [], refresh: vi.fn().mockResolvedValue(undefined) });
+    const done = vi.fn();
+    render(<WorkflowForm onDone={done} />);
+    await user.type(screen.getByLabelText("Name"), "Digest");
+    await user.type(screen.getByLabelText("Instructions"), "Sum up");
+    fireEvent.submit(document.querySelector("form")!);
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(useUi.getState().message?.text).toContain("doesn't list it as a workflow");
+    expect(useUi.getState().openView).not.toHaveBeenCalled();
+  });
+
+  it("reloads a source that changed underneath and saves the form's changes onto it", async () => {
+    const custom = agent("custom", { schedule: "daily 08:00" });
+    useAttention.setState({ agents: [custom], refresh: vi.fn().mockResolvedValue(undefined) });
+    const file = (hash: string, content: string) => ({
+      path: custom.path,
+      kind: "markdown" as const,
+      size: 10,
+      mtime: 1,
+      hash,
+      content,
+      review: null,
+    });
+    const read = vi
+      .spyOn(api, "read")
+      .mockResolvedValueOnce(file("old", "---\nname: custom\nschedule: daily 08:00\n---\nBody"))
+      .mockResolvedValueOnce(
+        file("newer", "---\nname: custom\nschedule: daily 08:00\nnote: added elsewhere\n---\nBody"),
+      );
+    const write = vi
+      .spyOn(api, "write")
+      .mockRejectedValueOnce({ code: "conflict", message: "Agents/custom.md changed", current_hash: "newer" })
+      .mockResolvedValue({ path: custom.path, hash: "saved", review: null });
+    const done = vi.fn();
+    render(<WorkflowForm agent={custom} onDone={done} />);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "sonnet" } });
+    fireEvent.submit(document.querySelector("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Reload source and keep my changes" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByLabelText("Model")).toHaveProperty("value", "sonnet");
+    fireEvent.submit(document.querySelector("form")!);
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    const [, content, hash] = write.mock.calls[1];
+    expect(hash).toBe("newer");
+    expect(content).toContain("note: added elsewhere");
+    expect(content).toContain("model: sonnet");
   });
 
   it("keeps a hand-written settings scope when the Board switch is turned on", async () => {

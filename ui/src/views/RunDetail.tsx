@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button, Notice } from "../design-system/components";
 import { RunPanel } from "../design-system/patterns";
-import { errorMessage, type SubjectRecord } from "../ipc/types";
+import { api, onTesseraTranscript } from "../ipc/api";
+import { errorMessage, type RunTranscript, type SubjectRecord } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { openBoardTask } from "../state/boardTask";
 import type { ChatItem } from "../state/chat";
@@ -10,14 +11,60 @@ import { useReview } from "../state/review";
 import { appendTranscriptEvent } from "../state/transcript";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
+import { sessionGeneration } from "../state/vaultSession";
 import { useWorkspace } from "../state/workspace";
 import { CancelRun } from "./CancelRun";
+import { StopRun } from "./StopRun";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { TranscriptItem, openTranscriptLink } from "./Transcript";
 import { pendingForRun, runResult, workflowRunState } from "./workflowPresentation";
 import "../design-system/patterns.css";
 import "./workflowStatus.css";
 import "./runDetail.css";
+
+/**
+ * A run's transcript, fetched for this run alone: again when its state changes and when the backend
+ * says it grew. One request at a time; a change during one asks once more after it.
+ */
+function useRunTranscript(id: number | undefined, version: string) {
+  const [transcript, setTranscript] = useState<RunTranscript | null>(null);
+  // The activation this view opened in (it is remade for another vault).
+  const [generation] = useState(sessionGeneration);
+  useEffect(() => {
+    if (id === undefined) return;
+    let live = true;
+    let loading = false;
+    let again = false;
+    const load = async () => {
+      if (loading) {
+        again = true;
+        return;
+      }
+      loading = true;
+      try {
+        do {
+          again = false;
+          const next = await api.tesseraTranscript(id, generation);
+          if (live) setTranscript(next);
+        } while (again && live);
+      } catch {
+        // What is shown stays; the next change asks again.
+      } finally {
+        loading = false;
+      }
+    };
+    void load();
+    let off: (() => void) | null = null;
+    void onTesseraTranscript((run) => {
+      if (run === id) void load();
+    }).then((unlisten) => (live ? (off = unlisten) : unlisten()));
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, [id, version, generation]);
+  return transcript;
+}
 
 export function RunDetail({ id, compact = false }: { id: string; compact?: boolean }) {
   const root = useVault((state) => state.vault?.root);
@@ -29,7 +76,8 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
   const [error, setError] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const events = run?.transcript?.events;
+  const transcript = useRunTranscript(run?.id, run ? `${run.status}:${run.finished}:${run.attempts}` : "");
+  const events = transcript?.events;
   useEffect(() => {
     if (follow.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [events]);
@@ -48,7 +96,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
   };
   const neverStarted = run?.status === "queued" || run?.status === "cancelled";
   const proposals = pendingForRun(run, pending);
-  const items = (events ?? []).reduce<ChatItem[]>(appendTranscriptEvent, []);
+  const items = useMemo(() => (events ?? []).reduce<ChatItem[]>(appendTranscriptEvent, []), [events]);
   const warnings = items.filter((item) => item.kind === "tool" && item.error).length;
   return (
     <DesignSystemScope
@@ -163,6 +211,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                 </details>
               )}
               {run.status === "queued" && <CancelRun run={run} focusAfter={() => log.current} />}
+              {run.status === "running" && <StopRun run={run} />}
               <Button
                 variant="secondary"
                 onClick={() => {
@@ -175,7 +224,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
             </>
           }
         >
-          {run.transcript?.truncated && <Notice>Only the latest activity is shown; this log was shortened.</Notice>}
+          {transcript?.truncated && <Notice>Only the latest activity is shown; this log was shortened.</Notice>}
           {items.length ? (
             items.map((item, index) => <TranscriptItem key={index} item={item} />)
           ) : (

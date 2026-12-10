@@ -8,7 +8,7 @@ import { useAttention } from "./attention";
 import { watchRunOn } from "./runOnWatch";
 import { type MenuItem, useUi } from "./ui";
 import { baseName, useVault } from "./vault";
-import { vaultOperation } from "./vaultSession";
+import { sessionGeneration, vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
 
 /** The workflows a person can run on this kind of item, by title. */
@@ -74,9 +74,10 @@ function selectionProblem(text: string): string | null {
 
 /** Asks the question, saves the note and starts the workflow; messages say what happens to the run. */
 export async function startRunOn(agent: Agent, subject: RunSubject): Promise<void> {
-  const root = useVault.getState().vault?.root;
-  if (!root) return;
+  if (!useVault.getState().vault?.root) return;
   const current = vaultOperation();
+  // The activation the person chose the item in: a run started after a switch is refused.
+  const generation = sessionGeneration();
   const fail = (text: string) => useUi.getState().showMessage({ text, tone: "error" });
   const problem = subject.kind === "selection" ? selectionProblem(subject.text) : null;
   if (problem) return fail(problem);
@@ -89,7 +90,7 @@ export async function startRunOn(agent: Agent, subject: RunSubject): Promise<voi
     if (!saved) return fail(`Save ${noteTitle(subject.path)} first: it has changes Mosaic couldn't save.`);
   }
   try {
-    const { id, waiting } = await api.tesseraRunOn(agent.name, subject, answer.reply, root);
+    const { id, waiting } = await api.tesseraRunOn(agent.name, subject, answer.reply, generation);
     if (current()) watchRunOn(id, subjectLabel(subject), waiting);
   } catch (e) {
     if (current()) fail(errorMessage(e));

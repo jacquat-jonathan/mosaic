@@ -555,7 +555,7 @@ describe("Run workflow", () => {
         "plan",
         { kind: "task", id: "task-1", title: "Ship release" },
         null,
-        "/vault",
+        "",
       ),
     );
     expect(api.updatePlannerTask).not.toHaveBeenCalled();
@@ -600,7 +600,7 @@ describe("Run workflow", () => {
         "split",
         { kind: "task", id: "task-1", title: "Ship release now" },
         "Three",
-        "/vault",
+        "",
       ),
     );
     expect(document.activeElement).toBe(button());
@@ -701,7 +701,7 @@ describe("Run workflow", () => {
         "plan",
         { kind: "task", id: "task-1", title: "Renamed elsewhere" },
         null,
-        "/vault",
+        "",
       ),
     );
     expect(api.updatePlannerTask).not.toHaveBeenCalled();

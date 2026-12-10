@@ -986,3 +986,16 @@ fn marked(mut hits: Vec<mosaic_core::index::SearchHit>) -> Vec<mosaic_core::inde
     }
     hits
 }
+
+#[cfg(test)]
+mod may_change_tests {
+    use super::*;
+
+    /// The app passes each workflow's `may-change` entry as `--may-change=<entry>`, so one that
+    /// starts with "-" is a value, not an unknown option that stops the server.
+    #[test]
+    fn a_may_change_entry_starting_with_a_hyphen_is_a_value() {
+        let cli = Cli::try_parse_from(["mosaic", "--may-change=-archive", "mcp"]).unwrap();
+        assert_eq!(cli.may_change, ["-archive"]);
+    }
+}

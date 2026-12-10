@@ -96,6 +96,16 @@ fn weekday(s: &str) -> Option<Weekday> {
 
 /// Whether at least one occurrence falls in `(last, now]`.
 pub fn due(schedule: &Schedule, last: DateTime<Local>, now: DateTime<Local>) -> bool {
+    due_in(&Local, schedule, last, now)
+}
+
+/// `due` in the time zone `tz`.
+fn due_in<Tz: TimeZone>(
+    tz: &Tz,
+    schedule: &Schedule,
+    last: DateTime<Tz>,
+    now: DateTime<Tz>,
+) -> bool {
     if now <= last {
         return false;
     }
@@ -112,9 +122,7 @@ pub fn due(schedule: &Schedule, last: DateTime<Local>, now: DateTime<Local>) -> 
             let mut day = last.date_naive();
             while day <= now.date_naive() {
                 if weekdays.contains(&day.weekday())
-                    && let Some(at) = Local
-                        .with_ymd_and_hms(day.year(), day.month(), day.day(), *hour, *minute, 0)
-                        .single()
+                    && let Some(at) = occurrence(tz, day, *hour, *minute)
                     && at > last
                     && at <= now
                 {
@@ -124,6 +132,36 @@ pub fn due(schedule: &Schedule, last: DateTime<Local>, now: DateTime<Local>) -> 
             }
             false
         }
+    }
+}
+
+/// The moment `hour:minute` on `day` in `tz`. At a clock change it still happens once: the first of
+/// two (autumn), or, when the clock skips over it (spring), the first moment after the gap.
+fn occurrence<Tz: TimeZone>(
+    tz: &Tz,
+    day: chrono::NaiveDate,
+    hour: u32,
+    minute: u32,
+) -> Option<DateTime<Tz>> {
+    let mut at = day.and_hms_opt(hour, minute, 0)?;
+    // Gaps are at most a few hours; step to the first time that exists.
+    for _ in 0..(4 * 60) {
+        if let Some(found) = tz.from_local_datetime(&at).earliest() {
+            return Some(found);
+        }
+        at += chrono::Duration::minutes(1);
+    }
+    None
+}
+
+/// The scheduler's next `last_checked`: now, or the one stored if it is later by no more than a
+/// minute. A clock set ahead once and corrected would otherwise leave a future value that holds
+/// every schedule until that date comes.
+pub fn next_check(last_checked: i64, now: i64) -> i64 {
+    if last_checked > now + 60 {
+        now
+    } else {
+        last_checked.max(now)
     }
 }
 
@@ -187,6 +225,45 @@ mod tests {
                 let _ = due(&schedule, now - Duration::days(400), now);
             }
         }
+    }
+
+    #[test]
+    fn a_time_skipped_or_repeated_by_a_clock_change_still_runs_once() {
+        let paris = chrono_tz::Europe::Paris;
+        let daily = parse("daily 02:30").unwrap();
+        let at = |y, mo, d, h, mi| {
+            paris
+                .with_ymd_and_hms(y, mo, d, h, mi, 0)
+                .earliest()
+                .unwrap()
+        };
+        // Spring: 02:30 doesn't exist on 29 March 2026; it runs when the clock reaches 03:00.
+        assert!(due_in(
+            &paris,
+            &daily,
+            at(2026, 3, 29, 1, 0),
+            at(2026, 3, 29, 3, 5)
+        ));
+        assert!(!due_in(
+            &paris,
+            &daily,
+            at(2026, 3, 29, 3, 5),
+            at(2026, 3, 29, 23, 0)
+        ));
+        // Autumn: 02:30 happens twice on 25 October 2026; it runs at the first.
+        let first = at(2026, 10, 25, 2, 30);
+        assert!(due_in(&paris, &daily, at(2026, 10, 25, 1, 0), first));
+        let second = first + Duration::hours(1);
+        assert!(!due_in(&paris, &daily, first, second));
+    }
+
+    #[test]
+    fn a_check_time_set_ahead_comes_back_to_now() {
+        assert_eq!(next_check(1_000, 1_030), 1_030);
+        // Ahead by up to a minute (two app processes, a slow tick): kept.
+        assert_eq!(next_check(1_050, 1_000), 1_050);
+        // The clock was set a year ahead and back: now again, so schedules run.
+        assert_eq!(next_check(1_000 + 365 * 86_400, 1_000), 1_000);
     }
 
     #[test]

@@ -169,6 +169,11 @@ pub enum ChatEvent {
         path: Option<String>,
         /// True for tools that change the vault.
         writes: bool,
+        /// True for tools that may change the vault or app data (planner, bookmarks, preferences):
+        /// `writes`, and every Mosaic tool not known to only read. A run that used one isn't retried.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        mutates: bool,
     },
     /// A tool's outcome: failed, or (in a reviewed folder) became a proposal.
     ToolDone {
@@ -193,6 +198,14 @@ pub struct RunTranscript {
 }
 
 impl RunTranscript {
+    /// Tool calls that reported a failure.
+    pub fn failed_tools(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|e| matches!(e, ChatEvent::ToolDone { error: Some(_), .. }))
+            .count()
+    }
+
     pub fn push(&mut self, mut event: ChatEvent) {
         // Session metadata isn't part of the visible transcript.
         if matches!(event, ChatEvent::Started { .. }) {
@@ -233,6 +246,56 @@ fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 /// `Projects/Site.md` → `Projects/Site` for display.
 fn note(p: &str) -> String {
     p.strip_suffix(".md").unwrap_or(p).to_string()
+}
+
+/// Mosaic tools that only read. Every other Mosaic tool may change the vault or app data, even one
+/// added later: an unknown tool is never taken for a read.
+const READ_ONLY_TOOLS: &[&str] = &[
+    "vault_guide",
+    "list_files",
+    "read_file",
+    "outline",
+    "search",
+    "query",
+    "tasks_by_day",
+    "list_agents",
+    "list_planner_epics",
+    "list_planner_tasks",
+    "get_planner_task",
+    "planner_task_history",
+    "list_planner_todos",
+    "get_planner_summary",
+    "list_planner_activity",
+    "list_planner_events",
+    "get_planner_calendar",
+    "list_planner_work_sessions",
+    "preview_ical_import",
+    "list_proposals",
+    "list_templates",
+    "get_vault_preferences",
+    "get_template_config",
+    "list_template_starters",
+    "get_agent_rules",
+    "render_template",
+    "get_backlinks",
+    "list_tags",
+    "list_bookmarks",
+    "file_history",
+    "get_index_health",
+    "list_aliases",
+    "list_unlinked_mentions",
+    "list_unfinished_renames",
+    "read_version",
+    "list_ai_activity",
+    "get_tessera_status",
+    "list_calendar_subscriptions",
+    "get_calendar_overlay",
+];
+
+/// Whether a tool call may change the vault or app data: a Mosaic tool not known to only read.
+pub fn tool_mutates(name: &str) -> bool {
+    name.strip_prefix("mcp__mosaic__")
+        .is_some_and(|tool| !READ_ONLY_TOOLS.contains(&tool))
 }
 
 /// A person-readable line for a tool call, the vault path it's about, and whether it writes.
@@ -382,13 +445,14 @@ pub fn parse_line(line: &str) -> Vec<ChatEvent> {
                     // Claude Code loading its own tools: nothing the person needs to see.
                     Some("tool_use") if s(c, "name") == Some("ToolSearch") => {}
                     Some("tool_use") => {
-                        let (summary, path, writes) =
-                            summarize_tool(s(c, "name").unwrap_or_default(), &c["input"]);
+                        let name = s(c, "name").unwrap_or_default();
+                        let (summary, path, writes) = summarize_tool(name, &c["input"]);
                         out.push(ChatEvent::Tool {
                             id: s(c, "id").unwrap_or_default().to_string(),
                             summary,
                             path,
                             writes,
+                            mutates: writes || tool_mutates(name),
                         });
                     }
                     _ => {}
@@ -501,6 +565,7 @@ mod tests {
                 summary: "Edited Daily".into(),
                 path: Some("Daily.md".into()),
                 writes: true,
+                mutates: true,
             },
             super::ChatEvent::ToolDone {
                 id: "edit".into(),
@@ -543,6 +608,7 @@ mod tests {
                 summary: long.clone(),
                 path: Some("Daily.md".into()),
                 writes: true,
+                mutates: true,
             },
             super::ChatEvent::ToolDone {
                 id: "tool".into(),
@@ -564,6 +630,7 @@ mod tests {
             summary,
             path,
             writes,
+            ..
         } = &log.events[0]
         else {
             panic!("expected tool")
@@ -625,6 +692,7 @@ mod tests {
             summary: "Read".into(),
             path: Some("a".repeat(140_000)),
             writes: false,
+            mutates: false,
         });
         assert!(serde_json::to_vec(&log.events).unwrap().len() <= 131_072);
     }
@@ -684,7 +752,8 @@ mod tests {
                     id: "t1".into(),
                     summary: "Edited Projects/Site".into(),
                     path: Some("Projects/Site.md".into()),
-                    writes: true
+                    writes: true,
+                    mutates: true
                 },
                 ChatEvent::ToolDone {
                     id: "t1".into(),
@@ -777,5 +846,40 @@ mod tests {
         assert_eq!(v["active"], forged);
         // None of it is in the system prompt any more.
         assert!(!system_prompt("Work").contains("end selected text"));
+    }
+
+    #[test]
+    fn mosaic_tools_that_are_not_known_reads_may_change_something() {
+        for tool in [
+            "create_planner_task",
+            "set_vault_preferences",
+            "link_mention",
+            "fix_links",
+            "undo_change",
+            "add_bookmark",
+            "a_tool_added_later",
+        ] {
+            assert!(
+                super::tool_mutates(&format!("mcp__mosaic__{tool}")),
+                "{tool}"
+            );
+        }
+        for tool in [
+            "mcp__mosaic__read_file",
+            "mcp__mosaic__list_planner_tasks",
+            "WebSearch",
+            "Read",
+        ] {
+            assert!(!super::tool_mutates(tool), "{tool}");
+        }
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__mosaic__create_planner_task","input":{"title":"Plan"}}]}}"#;
+        assert!(matches!(
+            super::parse_line(line).as_slice(),
+            [super::ChatEvent::Tool {
+                writes: false,
+                mutates: true,
+                ..
+            }]
+        ));
     }
 }

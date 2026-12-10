@@ -1,6 +1,7 @@
 //! Per-vault state Mosaic keeps outside the vault, next to its history in Application Support,
 //! under the vault's id (see `vault_id`): `vaults/<id>/rules.json` (agents' folder rules),
-//! `bookmarks.json`, `tessera-state.json` (the scheduler's bookkeeping, rewritten every 30 s) and
+//! `bookmarks.json`, `tessera-state.json` (the scheduler's pauses and settings, and its heartbeat,
+//! rewritten every 30 s), `tessera-runs.json` (the run history, written only when a run changes),
 //! `tessera-requests.json` (runs other processes asked the app to start; see `tessera`) and
 //! `workflow-approvals.json` (the workflow definitions the person allowed to run on their own here;
 //! see `workflow_approval`).
@@ -24,6 +25,9 @@ use unicode_normalization::UnicodeNormalization;
 pub const RULES_FILE: &str = "rules.json";
 pub const BOOKMARKS_FILE: &str = "bookmarks.json";
 pub const TESSERA_FILE: &str = "tessera-state.json";
+/// The run history, kept apart so the scheduler's heartbeat doesn't rewrite it. Older versions kept
+/// the runs in `TESSERA_FILE`: they are read from there until this file exists.
+pub const TESSERA_RUNS_FILE: &str = "tessera-runs.json";
 pub const REQUESTS_FILE: &str = "tessera-requests.json";
 pub const APPROVALS_FILE: &str = "workflow-approvals.json";
 /// Present while this Mac has no folder rules of its own for a vault it didn't make the id of (see
@@ -103,7 +107,8 @@ impl VaultState {
                 .read::<TesseraSettings>(TESSERA_FILE)
                 .ok()
                 .flatten()
-                .is_some_and(|t| t.last_checked != 0 || !t.runs.is_empty());
+                .is_some_and(|t| t.last_checked != 0 || !t.runs.is_empty())
+                || self.dir.join(TESSERA_RUNS_FILE).exists();
             self.write(
                 APPROVALS_FILE,
                 &WorkflowApprovals {
@@ -269,19 +274,151 @@ impl VaultState {
         })
     }
 
-    /// The scheduler's state; only a missing file starts from the defaults.
+    /// The scheduler's state: its control file and its run history. A missing file starts from the
+    /// defaults. One that can't be read is set aside (`<name>.broken-<unix time>`) and replaced by the
+    /// defaults, with a `notice` saying so; broken pauses come back as "everything paused".
     pub fn tessera(&self) -> Result<TesseraSettings> {
-        Ok(self.read(TESSERA_FILE)?.unwrap_or_default())
+        match self.load_tessera(false) {
+            Ok((cfg, _)) => Ok(cfg),
+            Err(Broken::Io(e)) => Err(e),
+            Err(Broken::Parse) => self.locked(|| {
+                let (cfg, recovered) = self.recover_tessera()?;
+                if recovered {
+                    self.save_tessera(&cfg, None)?;
+                }
+                Ok(cfg)
+            }),
+        }
     }
 
     /// Read, mutate and persist under the same cross-process lock. Never replace a stale snapshot.
+    /// Only the files whose part changed are written: the runs first, then the control file.
     pub fn update_tessera<T>(&self, change: impl FnOnce(&mut TesseraSettings) -> T) -> Result<T> {
         self.locked(|| {
-            let mut state = self.tessera()?;
+            let (mut state, recovered) = self.recover_tessera()?;
+            let before = (!recovered).then(|| Saved::of(&state));
             let result = change(&mut state);
-            self.write(TESSERA_FILE, &state)?;
+            self.save_tessera(&state, before.as_ref())?;
             Ok(result)
         })
+    }
+
+    /// Like `update_tessera`, for a change to the control part only (pauses, limits, the
+    /// heartbeat): the run history is neither read nor written. `change` sees no runs.
+    pub fn update_tessera_control<T>(
+        &self,
+        change: impl FnOnce(&mut TesseraSettings) -> T,
+    ) -> Result<T> {
+        self.locked(|| {
+            let control = match self.parse::<TesseraSettings>(TESSERA_FILE) {
+                Ok(Some(state)) if self.dir.join(TESSERA_RUNS_FILE).exists() => state,
+                // Still to be split, missing or broken: the whole state, which migrates or
+                // recovers it.
+                _ => {
+                    let (mut state, recovered) = self.recover_tessera()?;
+                    let before = (!recovered).then(|| Saved::of(&state));
+                    let runs = std::mem::take(&mut state.runs);
+                    let result = change(&mut state);
+                    state.runs = runs;
+                    self.save_tessera(&state, before.as_ref())?;
+                    return Ok(result);
+                }
+            };
+            let mut state = TesseraSettings {
+                runs: Vec::new(),
+                ..control
+            };
+            let before = control_json(&state)?;
+            let result = change(&mut state);
+            let after = control_json(&state)?;
+            if after != before {
+                self.write_raw(TESSERA_FILE, &after)?;
+            }
+            Ok(result)
+        })
+    }
+
+    /// The state as stored, or why it can't be read. `recover` sets broken files aside (the lock
+    /// must be held).
+    fn load_tessera(&self, recover: bool) -> std::result::Result<(TesseraSettings, bool), Broken> {
+        let mut recovered = false;
+        let mut notices = Vec::new();
+        let mut cfg = match self.parse::<TesseraSettings>(TESSERA_FILE) {
+            Ok(cfg) => cfg.unwrap_or_default(),
+            Err(Broken::Parse) if recover => {
+                let aside = self.set_aside(TESSERA_FILE).map_err(Broken::Io)?;
+                recovered = true;
+                notices.push(format!(
+                    "Mosaic couldn't read its workflow settings and set them aside as {aside}. Automatic workflows are paused until you resume them."
+                ));
+                TesseraSettings {
+                    paused: true,
+                    ..TesseraSettings::default()
+                }
+            }
+            Err(e) => return Err(e),
+        };
+        match self.parse::<Vec<crate::settings::AgentRun>>(TESSERA_RUNS_FILE) {
+            Ok(Some(runs)) => cfg.runs = runs,
+            // Not split yet: the runs are still in the control file.
+            Ok(None) => {}
+            Err(Broken::Parse) if recover => {
+                let aside = self.set_aside(TESSERA_RUNS_FILE).map_err(Broken::Io)?;
+                recovered = true;
+                cfg.runs = Vec::new();
+                notices.push(format!(
+                    "Mosaic couldn't read the workflow run history and set it aside as {aside}. New runs start a new history."
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+        if !notices.is_empty() {
+            cfg.notice = Some(notices.join(" "));
+        }
+        Ok((cfg, recovered))
+    }
+
+    /// `load_tessera`, setting broken files aside. Holds the lock.
+    fn recover_tessera(&self) -> Result<(TesseraSettings, bool)> {
+        self.load_tessera(true).map_err(|e| match e {
+            Broken::Io(e) => e,
+            Broken::Parse => Error::Invalid("the workflow state can't be read".into()),
+        })
+    }
+
+    /// Writes what changed since `before` (everything without it): the runs first and synced, so a
+    /// crash before the control file is written never loses them, then the control file without
+    /// the runs.
+    fn save_tessera(&self, state: &TesseraSettings, before: Option<&Saved>) -> Result<()> {
+        let now = Saved::of(state);
+        let split = self.dir.join(TESSERA_RUNS_FILE).exists();
+        if !split || before.is_none_or(|b| b.runs != now.runs) {
+            self.write_raw(TESSERA_RUNS_FILE, &now.runs)?;
+        }
+        if !split || before.is_none_or(|b| b.control != now.control) {
+            self.write_raw(TESSERA_FILE, &now.control)?;
+        }
+        Ok(())
+    }
+
+    /// Renames a file that can't be read out of the way; returns its new name.
+    fn set_aside(&self, name: &str) -> Result<String> {
+        let aside = format!("{name}.broken-{}", chrono::Utc::now().timestamp());
+        std::fs::rename(self.dir.join(name), self.dir.join(&aside))
+            .map_err(|e| Error::io(self.dir.join(name).display().to_string(), e))?;
+        Ok(aside)
+    }
+
+    /// Reads a JSON file: `None` if missing, `Broken::Parse` if it isn't what it should be.
+    fn parse<T: DeserializeOwned>(&self, name: &str) -> std::result::Result<Option<T>, Broken> {
+        let path = self.dir.join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| Broken::Parse),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Broken::Io(Error::io(path.display().to_string(), e))),
+        }
     }
 
     /// When the scheduler's state was last written: lets the app notice another process's change
@@ -327,10 +464,16 @@ impl VaultState {
 
     /// Written whole, then renamed over the old file: a half-written file is never seen.
     fn write<T: Serialize + ?Sized>(&self, name: &str, value: &T) -> Result<()> {
-        let io = |e: std::io::Error| Error::io(self.dir.join(name).display().to_string(), e);
         let json = serde_json::to_vec_pretty(value).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.write_raw(name, &json)
+    }
+
+    /// Written whole and synced to disk, then renamed over the old file: neither a half-written
+    /// file nor (after a power loss) an empty one is ever seen.
+    fn write_raw(&self, name: &str, json: &[u8]) -> Result<()> {
+        let io = |e: std::io::Error| Error::io(self.dir.join(name).display().to_string(), e);
         let mut tmp = tempfile::NamedTempFile::new_in(&self.dir).map_err(io)?;
-        std::io::Write::write_all(&mut tmp, &json).map_err(io)?;
+        std::io::Write::write_all(&mut tmp, json).map_err(io)?;
         crate::settings::persist_durably(tmp, &self.dir.join(name)).map_err(io)
     }
 
@@ -348,6 +491,37 @@ impl VaultState {
         lock.lock().map_err(io)?;
         f()
     }
+}
+
+/// Why a state file couldn't be read.
+enum Broken {
+    Io(Error),
+    /// It isn't valid: set aside when recovering.
+    Parse,
+}
+
+/// The scheduler's state as its two files hold it.
+struct Saved {
+    control: Vec<u8>,
+    runs: Vec<u8>,
+}
+
+impl Saved {
+    fn of(state: &TesseraSettings) -> Self {
+        Saved {
+            control: control_json(state).unwrap_or_default(),
+            runs: serde_json::to_vec(&state.runs).unwrap_or_default(),
+        }
+    }
+}
+
+/// The control file: the state without its runs.
+fn control_json(state: &TesseraSettings) -> Result<Vec<u8>> {
+    let mut value = serde_json::to_value(state).map_err(|e| Error::Invalid(e.to_string()))?;
+    if let Some(map) = value.as_object_mut() {
+        map.remove("runs");
+    }
+    serde_json::to_vec_pretty(&value).map_err(|e| Error::Invalid(e.to_string()))
 }
 
 fn support() -> Result<PathBuf> {
@@ -636,14 +810,87 @@ mod tests {
     }
 
     #[test]
-    fn malformed_scheduler_state_is_preserved() {
+    fn a_broken_control_file_is_set_aside_and_workflows_pause() {
         let dir = tempfile::tempdir().unwrap();
         let state = VaultState::in_dir(dir.path().into()).unwrap();
-        let path = dir.path().join(TESSERA_FILE);
-        std::fs::write(&path, "{broken").unwrap();
-        assert!(state.tessera().is_err());
-        assert!(state.update_tessera(|s| s.paused = true).is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "{broken");
+        state.update_tessera(|s| s.runs = vec![run(1)]).unwrap();
+        // A crash or a full disk left the file truncated.
+        std::fs::write(dir.path().join(TESSERA_FILE), "{broken").unwrap();
+        let cfg = state.tessera().unwrap();
+        assert!(cfg.paused);
+        assert_eq!(cfg.runs.len(), 1);
+        let notice = cfg.notice.unwrap();
+        assert!(notice.contains("paused"), "{notice}");
+        let aside: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("tessera-state.json.broken-"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(&aside[0])).unwrap(),
+            "{broken"
+        );
+        // From then on it works as before, and remembers the notice until it is dismissed.
+        state.update_tessera(|s| s.last_checked = 5).unwrap();
+        let cfg = state.tessera().unwrap();
+        assert!(cfg.paused && cfg.notice.is_some() && cfg.last_checked == 5);
+        state.update_tessera_control(|s| s.notice = None).unwrap();
+        assert!(state.tessera().unwrap().notice.is_none());
+    }
+
+    #[test]
+    fn a_broken_run_history_is_set_aside_and_the_pauses_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = VaultState::in_dir(dir.path().into()).unwrap();
+        state
+            .update_tessera(|s| {
+                s.paused_agents = vec!["digest".into()];
+                s.runs = vec![run(1)];
+            })
+            .unwrap();
+        std::fs::write(dir.path().join(TESSERA_RUNS_FILE), "[{").unwrap();
+        let changed = state.update_tessera(|s| s.runs.len()).unwrap();
+        assert_eq!(changed, 0);
+        let cfg = state.tessera().unwrap();
+        assert!(!cfg.paused);
+        assert_eq!(cfg.paused_agents, ["digest"]);
+        assert!(cfg.notice.unwrap().contains("run history"));
+    }
+
+    #[test]
+    fn runs_move_to_their_own_file_and_the_heartbeat_leaves_them_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written by an older Mosaic: the runs are in the control file.
+        let old = serde_json::json!({"paused": true, "last_checked": 7, "runs": [run(1)]});
+        std::fs::write(dir.path().join(TESSERA_FILE), old.to_string()).unwrap();
+        let state = VaultState::in_dir(dir.path().into()).unwrap();
+        assert_eq!(state.tessera().unwrap().runs.len(), 1);
+
+        state
+            .update_tessera_control(|s| s.last_checked = 8)
+            .unwrap();
+        let control = std::fs::read_to_string(dir.path().join(TESSERA_FILE)).unwrap();
+        assert!(!control.contains("\"runs\""), "{control}");
+        let cfg = state.tessera().unwrap();
+        assert_eq!((cfg.runs.len(), cfg.last_checked, cfg.paused), (1, 8, true));
+
+        // The heartbeat writes the small file only.
+        let runs = dir.path().join(TESSERA_RUNS_FILE);
+        std::fs::write(
+            &runs,
+            format!("{}\n", std::fs::read_to_string(&runs).unwrap()),
+        )
+        .unwrap();
+        let before = std::fs::read(&runs).unwrap();
+        state
+            .update_tessera_control(|s| s.last_checked = 9)
+            .unwrap();
+        state.update_tessera(|s| s.paused = false).unwrap();
+        assert_eq!(std::fs::read(&runs).unwrap(), before);
+        state.update_tessera(|s| s.runs.clear()).unwrap();
+        assert_ne!(std::fs::read(&runs).unwrap(), before);
+        assert_eq!(state.tessera().unwrap().last_checked, 9);
     }
 
     #[test]
@@ -936,6 +1183,8 @@ mod tests {
             },
             subject: None,
             reply: None,
+            pid: None,
+            warnings: None,
         });
         state.update_tessera(|state| *state = t.clone()).unwrap();
         assert_eq!(state.tessera().unwrap().last_checked, 99);

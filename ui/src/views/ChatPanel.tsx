@@ -76,6 +76,8 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   const saveOpener = useRef<HTMLElement | null>(null);
   const saveLock = useRef(false);
   const list = useRef<HTMLDivElement>(null);
+  // Whether new output scrolls into view: only while the reader is at the end, as in a run log.
+  const follow = useRef(true);
   const message = useRef<HTMLTextAreaElement>(null);
   const renameButton = useRef<HTMLButtonElement>(null);
   const pickerOpener = useRef<HTMLElement | null>(null);
@@ -106,7 +108,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     };
   }, [checkTick]);
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+    if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight;
   }, [items, run]);
   useEffect(() => {
     if (!picker && pickerOpener.current) {
@@ -136,15 +138,21 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     if (!current() || run !== null || !claude?.path) return;
     let text = input.trim(),
       chosen = agent;
-    const slash = /^\/([\p{L}\p{N}-]+)\s*([\s\S]*)$/u.exec(text);
+    // `/name …` starts an agent. A message that only starts with a slash (`/Users/me/x.md is…`,
+    // `/tmp is full`) is sent as written; a lone `/name` that is no agent is most likely a typo.
+    const slash = /^\/([\p{L}\p{N}-]+)(?:\s+([\s\S]*))?$/u.exec(text);
     if (slash) {
       const found = agents.find((entry) => entry.name === slash[1].toLowerCase());
-      if (!found) return setError(`No agent named “${slash[1]}” in ${vaultPrefs().agents_folder}/.`);
-      chosen = found.name;
-      text = slash[2];
+      if (found) {
+        chosen = found.name;
+        text = slash[2] ?? "";
+      } else if (slash[2] === undefined)
+        return setError(`No agent named “${slash[1]}” in ${vaultPrefs().agents_folder}/.`);
     }
     if (!text && !chosen) return;
     setError(null);
+    // Sending shows the answer as it comes, wherever the reader was.
+    follow.current = true;
     update({ draft: "", selection: null });
     void useChat.getState().send(id, text || "Go ahead.", context, activeNote, chosen, selection, model || null);
   };
@@ -260,6 +268,10 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
             role="region"
             aria-label="Chat transcript"
             tabIndex={0}
+            onScroll={() => {
+              const el = list.current;
+              if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            }}
             onClick={(event) => {
               if (current()) openTranscriptLink(event, (cause) => setError(errorMessage(cause)));
             }}

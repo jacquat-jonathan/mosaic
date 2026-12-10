@@ -157,3 +157,13 @@ test('a release is signed only after the dependency audit passes on its exact so
   assert.equal(audit.steps[0].with.ref, '${{ needs.preflight.outputs.source }}');
   assert(!JSON.stringify(audit).includes('secrets.'), 'the audit gets no secrets');
 });
+
+test('the menu shortcut test parses with the muda version the app ships', () => {
+  const lock = readFileSync(join(root, 'Cargo.lock'), 'utf8');
+  const versions = [...lock.matchAll(/^name = "muda"\nversion = "([^"]+)"/gm)].map(m => m[1]);
+  assert.equal(versions.length, 1, `Cargo.lock holds muda ${versions.join(' and ')}; pin the dev-dependency to Tauri's`);
+  const manifest = readFileSync(join(root, 'src-tauri/Cargo.toml'), 'utf8');
+  assert.match(manifest, new RegExp(`^muda = \\{ version = "=${versions[0].replaceAll('.', '\\.')}"`, 'm'));
+  const cargo = YAML.parse(readFileSync(join(root, '.github/dependabot.yml'), 'utf8')).updates.find(u => u['package-ecosystem'] === 'cargo');
+  assert(cargo.ignore?.some(rule => rule['dependency-name'] === 'muda'));
+});

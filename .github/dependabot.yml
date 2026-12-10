@@ -10,6 +10,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # The menu test must parse shortcuts with the muda Tauri ships; it moves with Tauri.
+      - dependency-name: muda
     groups:
       rust-compatible:
         update-types: [minor, patch]

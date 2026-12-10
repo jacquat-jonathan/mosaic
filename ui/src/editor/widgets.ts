@@ -195,6 +195,9 @@ export class LinkWidget extends WidgetType {
   }
 }
 
+/** The image (by position) whose resize handle had focus when its width was written. */
+const resizeFocus = new WeakMap<EditorView, number>();
+
 export class ImageWidget extends WidgetType {
   constructor(
     readonly path: string | null,
@@ -233,7 +236,11 @@ export class ImageWidget extends WidgetType {
       wrap.appendChild(img);
       if (this.source && !view.state.readOnly) {
         const text = this.source.text;
-        wrap.dataset.imageFrom = String(this.source.from);
+        // Resizing redraws the image (its text changed): the new drawing takes the keyboard focus back.
+        if (resizeFocus.get(view) === this.source.from) {
+          resizeFocus.delete(view);
+          queueMicrotask(() => wrap.querySelector<HTMLElement>(".image-resize")?.focus());
+        }
         const handle = document.createElement("button");
         handle.type = "button";
         handle.className = "image-resize";
@@ -252,10 +259,10 @@ export class ImageWidget extends WidgetType {
           if (view.state.readOnly || !source) return;
           const insert = imageWithWidth(source.text, width);
           if (insert !== source.text) {
+            // Set before dispatching: the view draws the resized image during the dispatch.
+            resizeFocus.set(view, source.from);
             view.dispatch({ changes: { from: source.from, to: source.to, insert }, userEvent: "input.resize" });
-            queueMicrotask(() =>
-              view.dom.querySelector<HTMLElement>(`[data-image-from="${source.from}"] .image-resize`)?.focus(),
-            );
+            queueMicrotask(() => resizeFocus.delete(view));
           }
         };
         if (this.width) resetSize = () => commit(null);

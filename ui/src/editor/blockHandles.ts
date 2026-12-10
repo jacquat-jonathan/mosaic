@@ -178,8 +178,11 @@ class BlockHandles {
 
   private show(block: Block) {
     this.cancelHide();
+    // A mapped (stale) block keeps fields such as a list item's `group` from before the edit: take the
+    // fresh one even when it starts and ends at the same place.
+    const replace = this.stale || this.current?.from !== block.from || this.current.to !== block.to;
     this.stale = false;
-    if (this.current?.from !== block.from || this.current.to !== block.to) {
+    if (replace) {
       this.current = block;
       this.handle.setAttribute("aria-label", block.heading ? "Move section" : "Move block");
     }

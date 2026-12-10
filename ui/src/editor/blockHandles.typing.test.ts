@@ -48,3 +48,26 @@ test("typing with the block buttons shown doesn't rescan every block per keystro
     view.destroy();
   }
 });
+
+test("after typing above a list, the handle still moves the hovered item among its siblings", () => {
+  const parent = document.body.appendChild(document.createElement("div"));
+  const doc = "Intro\n\n- one\n- two\n";
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), blockHandles] }),
+  });
+  try {
+    const over = vi.spyOn(view, "posAtCoords").mockReturnValue(doc.indexOf("one"));
+    const hover = () =>
+      view.scrollDOM.dispatchEvent(new MouseEvent("mousemove", { clientX: 10, clientY: 0, bubbles: true }));
+    hover();
+    view.dispatch({ changes: { from: 5, insert: " more" } });
+    over.mockReturnValue(view.state.doc.toString().indexOf("one"));
+    hover();
+    const handle = view.scrollDOM.querySelector<HTMLButtonElement>('[aria-label="Move block"]')!;
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toBe("Intro more\n\n- two\n- one\n");
+  } finally {
+    view.destroy();
+  }
+});

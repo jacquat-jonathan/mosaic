@@ -526,3 +526,29 @@ test("typing above an image, a rendered block or a task keeps their drawing inst
     view.destroy();
   }
 });
+
+test("resizing an image from the keyboard writes the width and keeps the focus on its handle", async () => {
+  const doc = "Intro\n\n![[pic.png]]\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    vi.mocked(view.state.facet(editorContext).resolve).mockReturnValue("pic.png");
+    view.dispatch({ effects: refreshPreview.of(null), selection: { anchor: doc.indexOf("End") } });
+    // Text typed above moves the image after it was drawn.
+    view.dispatch({ changes: { from: 0, insert: "More " } });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    const handle = view.dom.querySelector<HTMLButtonElement>(".image-resize")!;
+    handle.focus();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toBe(doc.replace("Intro", "More Intro"));
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toContain("![[pic.png|210]]");
+    await Promise.resolve();
+    const redrawn = view.dom.querySelector<HTMLButtonElement>(".image-resize");
+    expect(redrawn).not.toBe(handle);
+    expect(document.activeElement).toBe(redrawn);
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});

@@ -45,7 +45,8 @@ jobs:
           MOSAIC_COVERAGE: '1'
         run: bash scripts/check-rust.sh
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload Rust coverage
         if: always()
@@ -92,7 +93,8 @@ jobs:
       - name: Run unit and component tests with coverage
         run: pnpm --dir ui coverage unit
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload unit test diagnostics
         if: always()
@@ -165,7 +167,8 @@ jobs:
             pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/$SHARDS" --workers=1
           fi
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload E2E failure diagnostics
         if: failure()
@@ -224,7 +227,8 @@ jobs:
       - name: Report and enforce combined UI coverage
         run: pnpm --dir ui coverage report
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload UI coverage
         if: always()
@@ -310,7 +314,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Diagnostic only: a GitHub API hiccup here must not turn a green Check run red.
       - name: Record timing, cache and failure evidence
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-

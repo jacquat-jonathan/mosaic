@@ -6,6 +6,7 @@ import subprocess
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -136,6 +137,24 @@ class CoverageFeedbackTests(unittest.TestCase):
         self.assertEqual(summary['duration_seconds'], 70)
         self.assertFalse(summary['logs_available'])
         self.assertEqual(summary['observed_test_retry_lines'], [])
+
+    def test_github_api_calls_retry_transient_failures(self):
+        calls, pauses = [], []
+        def flaky(command, text):
+            calls.append(command)
+            if len(calls) < 3:
+                raise subprocess.CalledProcessError(1, command)
+            return '{}'
+        with unittest.mock.patch.object(feedback.subprocess, 'check_output', flaky), \
+                unittest.mock.patch.object(feedback.time, 'sleep', pauses.append):
+            self.assertEqual(feedback.gh('repos/o/r/actions/runs/1'), '{}')
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(pauses, [5, 10])
+            calls.clear()
+            with unittest.mock.patch.object(feedback.subprocess, 'check_output', lambda command, text: (calls.append(command), (_ for _ in ()).throw(subprocess.CalledProcessError(1, command)))):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    feedback.gh('x')
+            self.assertEqual(len(calls), 3)
 
     def test_report_cli_uses_actual_git_diff_and_lcov(self):
         # Use a real repository diff to verify line identity; the production parser receives exactly this format.

@@ -60,7 +60,8 @@ jobs:
       - name: Check Rust
         run: bash scripts/check-rust.sh
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
 
   # Installs every npm and Cargo dependency and runs their build scripts, so it gets no secrets and

@@ -88,3 +88,13 @@ test('E2E shards are complete and each job runs its own share', () => {
   const shardArgs = step.run.match(/--shard=\S+/g);
   assert(shardArgs.length >= 2 && shardArgs.every(arg => arg === '--shard="$SHARD/$SHARDS"'), shardArgs.join(' '));
 });
+
+test('diagnostics never fail a run, and lockfile checks skip jobs that never checked out', () => {
+  const feedback = check.jobs.feedback.steps.find(step => step.run?.includes('ci-feedback.py'));
+  assert.equal(feedback['continue-on-error'], true);
+  for (const file of ['check.yml', 'release.yml']) {
+    const steps = Object.values(workflow(file).jobs).flatMap(job => job.steps ?? []).filter(step => step.name === 'Verify lockfiles unchanged');
+    assert(steps.length > 0);
+    for (const step of steps) assert.equal(step.if, "always() && hashFiles('Cargo.lock') != ''", file);
+  }
+});

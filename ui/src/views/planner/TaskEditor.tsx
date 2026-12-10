@@ -117,15 +117,28 @@ export function TaskEditor({
   };
   /** The revision this editor wrote last: the Board reloading it doesn't clear a later write's error. */
   const wrote = useRef<number | null>(null);
+  /** The revision the fields were loaded from, and their values then. A save expects this revision. */
+  const base = useRef({ id: task.id, revision: task.revision, fields: fieldsOf(task) });
   // biome-ignore lint/correctness/useExhaustiveDependencies: the form resets only when another task, or a newer revision of it, arrives
   useEffect(() => {
-    setTitle(task.title);
-    setDescription(task.description);
-    setDue(task.due_date ?? "");
-    setEstimate(task.estimate_minutes?.toString() ?? "");
-    if (task.revision === wrote.current) return;
+    const next = fieldsOf(task),
+      own = task.revision === wrote.current,
+      dirty = base.current.id === task.id && differs(fields.current, base.current.fields);
+    if (!dirty) {
+      setTitle(next.title);
+      setDescription(next.description);
+      setDue(next.due);
+      setEstimate(next.estimate);
+      base.current = { id: task.id, revision: task.revision, fields: next };
+    } else if (!differs(next, base.current.fields)) {
+      // The new revision left the edited fields as they were (a move, a reminder, a parent's move):
+      // the unsaved edits apply to it unchanged.
+      base.current = { id: task.id, revision: task.revision, fields: next };
+    }
+    if (own) return;
     setError(null);
-    setConflict(false);
+    // Unsaved edits to fields that changed elsewhere stay, and saving them reports the conflict.
+    setConflict(dirty && base.current.revision !== task.revision);
   }, [task.id, task.revision]);
   /**
    * Returns the written task, or `null` if nothing was written. `still` says whether the editor
@@ -187,7 +200,7 @@ export function TaskEditor({
   const save = async () => {
     const value = await run(() =>
       api.updatePlannerTask(task.id, {
-        expected_revision: task.revision,
+        expected_revision: base.current.revision,
         title,
         description,
         due_date: due || null,
@@ -199,6 +212,7 @@ export function TaskEditor({
     // The Board reloads the task later: until then the saved task is the one the fields compare with.
     if (value && live.current) {
       known.current = value;
+      base.current = { id: value.id, revision: value.revision, fields: fieldsOf(value) };
       setSaved(value);
     }
     return value;
@@ -232,6 +246,8 @@ export function TaskEditor({
         if (opener?.isConnected) opener.focus({ preventScroll: true });
         if (ok && live.current) {
           const original = fieldsOf(known.current);
+          base.current = { id: known.current.id, revision: known.current.revision, fields: original };
+          setConflict(false);
           fields.current = original;
           setTitle(original.title);
           setDescription(original.description);
@@ -327,12 +343,12 @@ export function TaskEditor({
       if (!current()) return;
       const policy = await futurePolicy();
       if (!policy || !current()) return;
-      return run(() => api.completePlannerTask(task.id, task.revision, open, policy));
+      return writeFrom((from) => api.completePlannerTask(from.id, from.revision, open, policy));
     }
     if (task.status === "done") {
-      return run(async () => {
-        const reopened = await api.reopenPlannerTask(task.id, task.revision);
-        if (!current()) return reopened;
+      return writeFrom(async (from, still) => {
+        const reopened = await api.reopenPlannerTask(from.id, from.revision);
+        if (!still()) return reopened;
         return next === "new"
           ? reopened
           : api.movePlannerTask(reopened.id, {
@@ -344,25 +360,28 @@ export function TaskEditor({
             });
       });
     }
-    return run(() =>
-      api.movePlannerTask(task.id, {
-        expected_revision: task.revision,
-        epic_id: task.epic_id,
-        parent_id: task.parent_id,
+    return writeFrom((from) =>
+      api.movePlannerTask(from.id, {
+        expected_revision: from.revision,
+        epic_id: from.epic_id,
+        parent_id: from.parent_id,
         status: next,
-        position: task.position,
+        position: from.position,
       }),
     );
   };
-  /** Sets or removes the reminder. Unsaved edits are saved first, so the new revision keeps them. */
-  const remind = async (remindAt: string | null) => {
-    let base: PlannerTask | null = latest;
-    if (edited) base = await save();
-    if (!base) return;
-    const from = base;
+  /**
+   * Writes a new revision of the task. Unsaved edits are saved first, so the new revision keeps them,
+   * and `action` writes from the saved task.
+   */
+  const writeFrom = async (action: (from: PlannerTask, still: () => boolean) => Promise<PlannerTask>) => {
+    let start: PlannerTask | null = latest;
+    if (edited) start = await save();
+    if (!start) return null;
+    const from = start;
     let written = from.revision;
     // Saving the edits makes the Board reload this task: showing that revision, or the one the
-    // reminder wrote, is still this task, so its result, error or conflict still shows.
+    // action wrote, is still this task, so its result, error or conflict still shows.
     const still = () =>
       live.current &&
       root === useVault.getState().vault?.root &&
@@ -371,19 +390,23 @@ export function TaskEditor({
       );
     const value = await run(
       async () => {
-        const next = await api.setPlannerTaskReminder(from.id, from.revision, remindAt);
+        const next = await action(from, still);
         written = next.revision;
         return next;
       },
       false,
       still,
     );
-    // The Board reloads the task later: until then the picker shows the written reminder.
+    // The Board reloads the task later: until then the editor shows the written task.
     if (value && live.current) {
       known.current = value;
       setSaved(value);
     }
+    return value;
   };
+  /** Sets or removes the reminder. */
+  const remind = (remindAt: string | null) =>
+    writeFrom((from) => api.setPlannerTaskReminder(from.id, from.revision, remindAt));
   const moveEpic = async (epicId: string | null) => {
     let parent = task.parent_id;
     if (parent && epicId !== task.epic_id) {
@@ -397,13 +420,13 @@ export function TaskEditor({
         return;
       parent = null;
     }
-    await run(() =>
-      api.movePlannerTask(task.id, {
-        expected_revision: task.revision,
+    await writeFrom((from) =>
+      api.movePlannerTask(from.id, {
+        expected_revision: from.revision,
         epic_id: epicId,
         parent_id: parent,
-        status: task.status,
-        position: task.position,
+        status: from.status,
+        position: from.position,
       }),
     );
   };
@@ -451,24 +474,24 @@ export function TaskEditor({
       }))
     )
       return;
-    await run(() =>
-      api.movePlannerTask(task.id, {
-        expected_revision: task.revision,
-        epic_id: task.epic_id,
+    await writeFrom((from) =>
+      api.movePlannerTask(from.id, {
+        expected_revision: from.revision,
+        epic_id: from.epic_id,
         parent_id: null,
-        status: task.status,
-        position: task.position + 1024,
+        status: from.status,
+        position: from.position + 1024,
       }),
     );
   };
   const reorder = (direction: -1 | 1) =>
-    run(() =>
-      api.movePlannerTask(task.id, {
-        expected_revision: task.revision,
-        epic_id: task.epic_id,
-        parent_id: task.parent_id,
-        status: task.status,
-        position: task.position + direction * 1536,
+    writeFrom((from) =>
+      api.movePlannerTask(from.id, {
+        expected_revision: from.revision,
+        epic_id: from.epic_id,
+        parent_id: from.parent_id,
+        status: from.status,
+        position: from.position + direction * 1536,
       }),
     );
   const orderSubtask = (child: PlannerTask, beforeId: string | null) => {
@@ -613,7 +636,23 @@ export function TaskEditor({
       {conflict && (
         <Notice tone="warning">
           This task changed elsewhere.{" "}
-          <Button disabled={disabled} onClick={onReload}>
+          <Button
+            disabled={disabled}
+            onClick={() =>
+              // Reloading replaces unsaved edits: they are asked about first.
+              void leave().then((ok) => {
+                if (!ok || !live.current) return;
+                // Unsaved fields equal to the other change ask nothing: they are its revision now.
+                base.current = {
+                  id: known.current.id,
+                  revision: known.current.revision,
+                  fields: fieldsOf(known.current),
+                };
+                setConflict(false);
+                onReload();
+              })
+            }
+          >
             Reload
           </Button>
         </Notice>

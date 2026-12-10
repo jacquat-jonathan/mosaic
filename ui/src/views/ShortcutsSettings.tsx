@@ -47,7 +47,10 @@ export function ShortcutsSettings() {
       if (!event.metaKey || event.ctrlKey)
         return setNote("Shortcuts start with ⌘ (add ⇧ or ⌥ if you like). Esc cancels, ⌫ removes the shortcut.");
       // The character typed, for the label, when no ⇧ or ⌥ changes it (a Swiss "ö" rather than ";").
-      const typed = !event.shiftKey && !event.altKey && [...event.key].length === 1 ? event.key.toUpperCase() : "";
+      const typed =
+        !event.shiftKey && !event.altKey && [...event.key].length === 1 && event.key.trim()
+          ? event.key.toUpperCase()
+          : "";
       const keys: Keys = {
         code: event.code,
         meta: true,

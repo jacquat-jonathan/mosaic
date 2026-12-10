@@ -98,8 +98,14 @@ const RESERVED: { key: string; shift?: boolean; alt?: boolean; what: string }[] 
 /** What macOS uses `keys` for, when it is one of the shortcuts a command must not take. */
 export function reservedBy(keys: Keys): string | null {
   if (!keys.meta) return null;
-  const key = keyLabel(keys).toUpperCase();
-  const hit = RESERVED.find((r) => r.key === key && !!r.shift === !!keys.shift && !!r.alt === !!keys.alt);
+  // By the character typed, and by the key's place: macOS still pastes with ⌘ and the V key on a
+  // layout where it types another letter (a Russian "М").
+  const typed = keyLabel(keys).toUpperCase();
+  const placed = keyLabel({ code: keys.code }).toUpperCase();
+  const latin = /^[A-Z`]$/.test(typed);
+  const hit = RESERVED.find(
+    (r) => (r.key === typed || (!latin && r.key === placed)) && !!r.shift === !!keys.shift && !!r.alt === !!keys.alt,
+  );
   return hit?.what ?? null;
 }
 

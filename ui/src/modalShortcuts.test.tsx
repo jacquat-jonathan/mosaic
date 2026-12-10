@@ -71,6 +71,8 @@ test("the shortcut recorder refuses the Mac's own editing and app shortcuts", ()
   expect(reservedBy({ code: "KeyQ", meta: true, key: "A" })).toBe("Select All");
   expect(reservedBy({ code: "KeyQ", meta: true, key: "A", alt: true })).toBeNull();
   expect(reservedBy({ code: "KeyW", meta: true })).toBeNull();
+  // A layout typing another script: the key's place decides.
+  expect(reservedBy({ code: "KeyV", meta: true, key: "М" })).toBe("Paste");
 
   render(<ShortcutsSettings />);
   const button = screen.getByRole("button", { name: "Change shortcut for Open command palette" });
@@ -82,4 +84,8 @@ test("the shortcut recorder refuses the Mac's own editing and app shortcuts", ()
   keydown({ code: "Semicolon", key: "ö", metaKey: true });
   expect(useSettings.getState().shortcuts.palette).toMatchObject({ code: "Semicolon", key: "Ö" });
   expect(formatKeys(useSettings.getState().shortcuts.palette!)).toBe("⌘Ö");
+  // ⌘Space types a space: its label stays "Space".
+  fireEvent.click(screen.getByRole("button", { name: "Change shortcut for Open command palette" }));
+  keydown({ code: "Space", key: " ", metaKey: true });
+  expect(useSettings.getState().shortcuts.palette).not.toHaveProperty("key");
 });

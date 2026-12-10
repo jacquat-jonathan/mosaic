@@ -1,4 +1,4 @@
-import { bindVaultSession, vaultOperation } from "./vaultSession";
+import { bindVaultSession, sessionGeneration, vaultOperation } from "./vaultSession";
 import { create } from "zustand";
 import { usePlanning } from "./planning";
 import { useChat, listenToChat } from "./chat";
@@ -8,7 +8,7 @@ import { useWorkspace } from "./workspace";
 import { loadVaultPreferences, vaultPrefs } from "./vaultPreferences";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
-import { leaveAllDrafts } from "./drafts";
+import { leaveWorkspace } from "./unsaved";
 import { isHiddenPath } from "../hidden";
 
 export function parentOf(path: string): string {
@@ -188,8 +188,16 @@ export const useVault = create<VaultState>((set, get) => {
           if (preserve && previous?.root !== path) return;
           const request = ++activationRequest;
           const requested = () => request === activationRequest;
+          let detached = false;
           try {
-            if (!preserve && !(await leaveAllDrafts())) return;
+            if (!preserve) {
+              if (!(await leaveWorkspace("switch"))) return;
+              if (!requested()) return;
+              // Everything is saved (or knowingly discarded): the old tabs go before the host
+              // switches, so no autosave can reach the new vault with an old note's path.
+              useWorkspace.getState().detach();
+              detached = true;
+            }
             const vault = await api.openVault(path);
             if (!requested()) return;
             if (preserve) {
@@ -208,8 +216,12 @@ export const useVault = create<VaultState>((set, get) => {
                   .filter((p) => !p.startsWith("mosaic:"))
                   .map((p) => useWorkspace.getState().externalChange(p)),
               );
+              // Retries saves that failed while the vault was away.
+              if (requested() && get().vault === vault) await useWorkspace.getState().flushAll();
               return;
             }
+            // Anything opened from the old tree while the host was switching is dropped too.
+            useWorkspace.getState().detach();
             set({
               vault,
               entries: [],
@@ -250,6 +262,12 @@ export const useVault = create<VaultState>((set, get) => {
             if (!requested()) return;
             const message = errorMessage(e);
             if (requested()) set({ error: message });
+            // The open failed: the host stayed on the last vault, so its tabs come back.
+            const last = get().vault;
+            if (detached && last) {
+              useWorkspace.getState().detach();
+              await useWorkspace.getState().restoreLayout(last.root);
+            }
           }
         });
       activationQueue = pending;
@@ -348,9 +366,10 @@ export const useVault = create<VaultState>((set, get) => {
 
     async rename(from, to) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       if (from === to) return from;
       try {
-        const { path: out, updated_links_in } = await api.rename(from, to);
+        const { path: out, updated_links_in } = await api.rename(from, to, generation);
         if (!current()) return null;
         // Reload open notes whose links were rewritten (unsaved ones get the conflict prompt).
         for (const p of updated_links_in) {
@@ -375,8 +394,9 @@ export const useVault = create<VaultState>((set, get) => {
 
     async fixLinks(id) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       try {
-        const { updated_links_in, failed_links_in } = await api.fixLinks(id);
+        const { updated_links_in, failed_links_in } = await api.fixLinks(id, generation);
         if (!current()) return false;
         for (const p of updated_links_in) {
           const b = useWorkspace.getState().buffers[p];
@@ -400,8 +420,9 @@ export const useVault = create<VaultState>((set, get) => {
 
     async remove(path) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       try {
-        await api.remove(path);
+        await api.remove(path, generation);
         if (!current()) return false;
         await get().refresh();
         if (!current()) return false;
@@ -447,10 +468,11 @@ export const useVault = create<VaultState>((set, get) => {
 
     async setBookmarks(paths) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       const prev = get().bookmarks;
       set({ bookmarks: paths });
       try {
-        await api.setBookmarks(paths);
+        await api.setBookmarks(paths, generation);
         if (!current()) return undefined;
       } catch (e) {
         if (!current()) return undefined;

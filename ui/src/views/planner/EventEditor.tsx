@@ -107,7 +107,9 @@ export function EventEditor({
     };
   }, []);
   const scopeName = useId();
-  const original = occurrence ?? series,
+  const [scope, setScope] = useState<"occurrence" | "series">(occurrence?.recurring ? "occurrence" : "series");
+  // The entire series starts and ends on its own dates, and keeps its own details, not the occurrence's.
+  const original = (scope === "series" ? series : occurrence) ?? occurrence ?? series,
     timezone = original?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
   const [title, setTitle] = useState(original?.title ?? ""),
     [description, setDescription] = useState(original?.description ?? ""),
@@ -117,6 +119,25 @@ export function EventEditor({
     [epic, setEpic] = useState(original?.epic_id ?? ""),
     [color, setColor] = useState(original?.color ?? ""),
     [allDay, setAllDay] = useState(original?.all_day ?? initialAllDay);
+  /** Switches between this occurrence and the entire series. Details typed here stay; the others follow. */
+  const chooseScope = (next: "occurrence" | "series") => {
+    const from = original,
+      to = (next === "series" ? series : occurrence) ?? from;
+    setScope(next);
+    if (!from || !to || from === to) return;
+    const follow = (value: string, was: string, then: string, set: (value: string) => void) => {
+      if (value === was) set(then);
+    };
+    follow(title, from.title, to.title, setTitle);
+    follow(description, from.description, to.description, setDescription);
+    follow(location, from.location, to.location, setLocation);
+    follow(meeting, from.meeting_url ?? "", to.meeting_url ?? "", setMeeting);
+    follow(participants, from.participants.join(", "), to.participants.join(", "), setParticipants);
+    follow(epic, from.epic_id ?? "", to.epic_id ?? "", setEpic);
+    follow(color, from.color ?? "", to.color ?? "", setColor);
+    // The dates and times show the chosen one's own.
+    setAllDay(to.all_day);
+  };
   const initialStartValue = original?.start_value ?? initialStart ?? new Date().toISOString(),
     initialEndValue = original?.end_value ?? initialEnd ?? new Date(Date.now() + 3600000).toISOString();
   const startParts = localParts(initialStartValue, allDay, "09:00"),
@@ -137,7 +158,6 @@ export function EventEditor({
     [recurrenceChanged, setRecurrenceChanged] = useState(false),
     [interval, setInterval] = useState(intervalFrom(series?.recurrence_rule ?? null)),
     [until, setUntil] = useState(untilFrom(series?.recurrence_rule ?? null)),
-    [scope, setScope] = useState<"occurrence" | "series">(occurrence?.recurring ? "occurrence" : "series"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
   const isExisting = !!series,
@@ -245,12 +265,17 @@ export function EventEditor({
                 name={scopeName}
                 type="radio"
                 checked={scope === "occurrence"}
-                onChange={() => setScope("occurrence")}
+                onChange={() => chooseScope("occurrence")}
               />{" "}
               This occurrence
             </label>
             <label>
-              <input name={scopeName} type="radio" checked={scope === "series"} onChange={() => setScope("series")} />{" "}
+              <input
+                name={scopeName}
+                type="radio"
+                checked={scope === "series"}
+                onChange={() => chooseScope("series")}
+              />{" "}
               Entire series
             </label>
           </fieldset>

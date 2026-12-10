@@ -359,18 +359,25 @@ impl Workspace {
             path: SKILLS_DIR.into(),
             source: e,
         };
+        check_skills_dir(&root)?;
         let manifest_path = root.join(MANIFEST);
+        // The manifest comes from the vault, which anyone may have written: only plain skill
+        // names count, so an entry can never name a path outside `.claude/skills/`.
         let made: BTreeSet<String> = std::fs::read(&manifest_path)
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+            .and_then(|b| serde_json::from_slice::<BTreeSet<String>>(&b).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| is_skill_name(e))
+            .collect();
         let agents = self.agents()?;
         let mut report = MirrorReport::default();
         let mut now = BTreeSet::new();
         for a in &agents {
             let dir = root.join(SKILLS_DIR).join(&a.name);
             // Never overwrite a skill the person (or another tool) put there.
-            if (dir.exists() || dir.is_symlink()) && !made.contains(&a.name) {
+            if (dir.exists() || dir.is_symlink()) && !(made.contains(&a.name) && mosaic_made(&dir))
+            {
                 report.skipped.push(a.name.clone());
                 continue;
             }
@@ -387,7 +394,7 @@ impl Workspace {
                 std::os::unix::fs::symlink(&target, &dir).map_err(io)?;
             } else {
                 let text = format!(
-                    "---\nname: {}\ndescription: {}\n---\n\n<!-- Made by Mosaic from {}. Edit that note; this file is rewritten. -->\n\n{}\n",
+                    "---\nname: {}\ndescription: {}\n---\n\n{MARKER}{}. Edit that note; this file is rewritten. -->\n\n{}\n",
                     a.name,
                     serde_json::to_string(&a.description).unwrap_or_default(),
                     a.path,
@@ -406,7 +413,12 @@ impl Workspace {
             report.written.push(a.name.clone());
         }
         for gone in made.difference(&now) {
-            remove(&root.join(SKILLS_DIR).join(gone)).map_err(io)?;
+            let dir = root.join(SKILLS_DIR).join(gone);
+            // Only what Mosaic made: a link, or a folder holding its generated `SKILL.md`.
+            if !mosaic_made(&dir) {
+                continue;
+            }
+            remove(&dir).map_err(io)?;
             report.removed.push(gone.clone());
         }
         if !now.is_empty() || !made.is_empty() {
@@ -419,6 +431,55 @@ impl Workspace {
         }
         Ok(report)
     }
+}
+
+/// The comment every `SKILL.md` Mosaic generates carries.
+const MARKER: &str = "<!-- Made by Mosaic from ";
+
+/// A manifest entry Mosaic could have written: a non-empty slug, so one plain path component.
+fn is_skill_name(entry: &str) -> bool {
+    !entry.is_empty() && slug(entry) == entry
+}
+
+/// Whether a skill in `.claude/skills/` is one Mosaic made: a link (to an agent's skill folder), or
+/// a real folder whose `SKILL.md` is a regular file carrying Mosaic's marker.
+fn mosaic_made(dir: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    let file = dir.join("SKILL.md");
+    meta.is_dir()
+        && std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())
+        && std::fs::read_to_string(&file).is_ok_and(|t| t.contains(MARKER))
+}
+
+/// Refuses to mirror when `.claude`, `.claude/skills` or the manifest is a link, or the skills
+/// folder resolves outside the vault: a vault could ship such a link to send writes elsewhere.
+fn check_skills_dir(root: &Path) -> Result<()> {
+    for rel in [".claude", SKILLS_DIR, MANIFEST] {
+        let p = root.join(rel);
+        if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(Error::Denied(format!(
+                "{rel} is a link; Mosaic won't mirror agents through it"
+            )));
+        }
+    }
+    let skills = root.join(SKILLS_DIR);
+    if skills.exists() {
+        let inside = match (root.canonicalize(), skills.canonicalize()) {
+            (Ok(r), Ok(s)) => s.starts_with(r),
+            _ => false,
+        };
+        if !inside {
+            return Err(Error::Denied(format!(
+                "{SKILLS_DIR} is outside the vault; Mosaic won't mirror agents there"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Removes a mirrored skill: a link, or a folder Mosaic wrote.
@@ -658,6 +719,59 @@ mod tests {
         assert!(!skills.join("weekly-review").exists());
         assert!(skills.join("mine/SKILL.md").exists());
         assert!(d.path().join("Agents/Triage/SKILL.md").exists());
+    }
+
+    #[test]
+    fn a_manifest_never_removes_anything_mosaic_did_not_make() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("keep.md"), "outside").unwrap();
+        let abs = outside.path().to_string_lossy().to_string();
+        let (d, w) = ws(&[
+            ("Notes/Keep.md", "A note"),
+            (".claude/skills/mine/SKILL.md", "A skill the person wrote"),
+            ("Agents/Mine.md", "Clashes with the person's skill"),
+        ]);
+        let manifest =
+            serde_json::to_string(&["../../Notes", "../..", "..", abs.as_str(), "", "mine"])
+                .unwrap();
+        std::fs::write(d.path().join(MANIFEST), manifest).unwrap();
+        let r = w.mirror_agents().unwrap();
+        assert!(r.removed.is_empty(), "{r:?}");
+        // Listed in the manifest but not Mosaic's: still never overwritten.
+        assert_eq!(r.skipped, ["mine"]);
+        assert_eq!(
+            std::fs::read_to_string(d.path().join(".claude/skills/mine/SKILL.md")).unwrap(),
+            "A skill the person wrote"
+        );
+        assert!(d.path().join("Notes/Keep.md").exists());
+        assert!(d.path().join("Agents/Mine.md").exists());
+        assert!(outside.path().join("keep.md").exists());
+        // The rewritten manifest keeps only what Mosaic made.
+        let left: Vec<String> =
+            serde_json::from_slice(&std::fs::read(d.path().join(MANIFEST)).unwrap()).unwrap();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn mirroring_refuses_a_linked_skills_folder() {
+        let outside = tempfile::tempdir().unwrap();
+        for linked in [".claude", ".claude/skills"] {
+            let (d, w) = ws(&[("Agents/Weekly review.md", "Read.\n")]);
+            let link = d.path().join(linked);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+            assert!(
+                matches!(w.mirror_agents(), Err(Error::Denied(_))),
+                "{linked}"
+            );
+            assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+        }
+        let (d, w) = ws(&[("Agents/Weekly review.md", "Read.\n")]);
+        std::fs::create_dir_all(d.path().join(SKILLS_DIR)).unwrap();
+        let target = outside.path().join("manifest.json");
+        std::os::unix::fs::symlink(&target, d.path().join(MANIFEST)).unwrap();
+        assert!(matches!(w.mirror_agents(), Err(Error::Denied(_))));
+        assert!(!target.exists());
     }
 
     #[test]

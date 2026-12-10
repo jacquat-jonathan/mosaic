@@ -153,6 +153,9 @@ for an agent must do the same.
   their names don't leak.
 - `tessera_set_max_chain_depth`: the limit on agents triggering agents is a permission too; an agent
   could raise its own runaway limit.
+- `tessera_approve`: allowing a workflow definition to run on its own on this Mac is the person's
+  consent; an agent could otherwise approve a definition it wrote. Core refuses it for non-app
+  sources.
 
 **Other exclusions**, by reason:
 
@@ -352,6 +355,8 @@ names in Notes are proposals for the slice, not commitments.
 | `tessera_pause_all` | `pause_agents`, `resume_agents` | core: `tessera::pause_all` |
 | `tessera_pause_agent` | `pause_agent`, `resume_agent` | core: `tessera::pause_agent` |
 | `tessera_set_max_chain_depth` | excluded (hard: the agent chain limit is a permission) | |
+| `tessera_pending_approvals` | excluded (the person's consent screen for workflows that run on their own) | |
+| `tessera_approve` | excluded (hard: an agent would allow its own workflows to run unattended) | core: `workflow_approval::approve` refuses non-app sources |
 | `proposals` | `list_proposals` | an agent sees its own proposals |
 | `proposal_content` | excluded (the person's review diff) | |
 | `proposal_base` | excluded (the person's review diff) | |
@@ -418,6 +423,8 @@ names in Notes are proposals for the slice, not commitments.
 | `cancel_update` | excluded (app updates) | |
 | `finish_update` | excluded (app updates) | |
 | `sync_menu` | excluded (window: native menu bar state) | |
+| `hold_quit` | excluded (window: quit and close confirmation) | |
+| `finish_quit` | excluded (window: quit and close confirmation) | |
 | `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |

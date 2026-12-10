@@ -20,7 +20,8 @@ export function workflowsFor(kind: SubjectKind): Agent[] {
 }
 
 /** Like `settings::path_key`: rules ignore letter case and Unicode form. */
-const pathKey = (path: string) => path.normalize("NFC").toLowerCase().normalize("NFC");
+/** A path as the backend matches folder rules (`path_key`): NFC-normalized and lower-cased. */
+export const pathKey = (path: string) => path.normalize("NFC").toLowerCase().normalize("NFC");
 
 /** Whether the backend would refuse this note as hidden: by a rule on it or on any folder above, or as a dotfile. */
 export function hiddenFromAi(rules: AgentRule[], path: string): boolean {

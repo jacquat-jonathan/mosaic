@@ -1,5 +1,5 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { Button, Notice, SegmentedControl } from "../../design-system/components";
 import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
@@ -93,6 +93,15 @@ export function CalendarView(props: { initialMode?: CalendarMode }) {
   );
 }
 
+/** A resize shown before the reload: its size, the revision its last write made, and the writes still to go. */
+interface Resizing {
+  start_value: string;
+  end_value: string;
+  revision: number;
+  pending: number;
+  failed: boolean;
+}
+
 function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) {
   const vault = useVault((state) => state.vault);
   const root = vault?.root ?? "",
@@ -112,6 +121,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     [sourcesOpen, setSourcesOpen] = useState(false),
     [archivesOpen, setArchivesOpen] = useState(false),
     [error, setError] = useState<string | null>(null),
+    /** A failed move, resize or scheduling: a reload doesn't clear it, the person or the next action does. */
+    [actionError, setActionError] = useState<string | null>(null),
     [loading, setLoading] = useState(true),
     [show, setShow] = useState({ events: true, sessions: true, due: true });
   const selectedOverlay = useRef(overlayDetails);
@@ -310,12 +321,71 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   };
   const sessionAction = async (action: () => Promise<unknown>) => {
     if (!current()) return;
+    setActionError(null);
     try {
       await action();
       if (current()) await load();
     } catch (reason) {
-      if (current()) setError(errorMessage(reason));
+      if (current()) setActionError(errorMessage(reason));
     }
+  };
+  /** Resizes in progress, by item: the size they show and the revision their last write made. */
+  const resizing = useRef(new Map<string, Resizing>()),
+    resizeQueue = useRef(new Map<string, Promise<void>>()),
+    [, redraw] = useReducer((count: number) => count + 1, 0);
+  /** The newest revision of each event series this view wrote. */
+  const seriesWritten = useRef(new Map<string, number>()),
+    latestEvents = useRef(events);
+  latestEvents.current = events;
+  // A reload that shows a resize's last write ends it.
+  useEffect(() => {
+    for (const [key, entry] of resizing.current) {
+      if (entry.pending) continue;
+      const [kind, id] = key.split(":"),
+        loaded =
+          kind === "session"
+            ? data?.work_sessions.find((item) => item.session.id === id)?.session.revision
+            : events.find((item) => item.id === id)?.revision;
+      if (loaded === undefined || loaded >= entry.revision) resizing.current.delete(key);
+    }
+  }, [data, events]);
+  /**
+   * Resizes an item from the size it shows now, including resizes still being written, and writes
+   * one resize at a time, each expecting the revision the one before it made.
+   */
+  const queueResize = (
+    key: string,
+    item: { start_value: string; end_value: string },
+    revision: number,
+    delta: number,
+    edge: ResizeEdge,
+    write: (range: { start_value: string; end_value: string }, revision: number) => Promise<number>,
+  ) => {
+    const entry = resizing.current.get(key) ?? { ...item, revision, pending: 0, failed: false },
+      range = resizeTimedRange(entry.start_value, entry.end_value, delta, edge);
+    Object.assign(entry, range);
+    entry.pending++;
+    resizing.current.set(key, entry);
+    setActionError(null);
+    redraw();
+    const step = async () => {
+      try {
+        if (entry.failed || !current()) return;
+        entry.revision = await write(range, entry.revision);
+      } catch (reason) {
+        // Later steps built on this one: they are dropped, and the item shows what is stored.
+        entry.failed = true;
+        if (resizing.current.get(key) === entry) resizing.current.delete(key);
+        if (current()) setActionError(errorMessage(reason));
+      } finally {
+        entry.pending--;
+        if (!entry.pending && current()) {
+          redraw();
+          void load();
+        }
+      }
+    };
+    resizeQueue.current.set(key, (resizeQueue.current.get(key) ?? Promise.resolve()).then(step));
   };
   const scheduleTask = (task: PlannerTask, day: string, hour: number | null) => {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
@@ -381,21 +451,41 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const moveSessionToDay = (session: PlannerWorkSession, day: string) =>
     moveSession(session, day, session.all_day ? null : localHour(session.start_value, session.timezone));
   const resizeSession = (session: PlannerWorkSession, delta: number, edge: ResizeEdge = "end") => {
-    if (session.all_day || !delta) return;
-    void sessionAction(() =>
-      api.updatePlannerWorkSession(session.id, {
-        expected_revision: session.revision,
+    if (session.all_day || !delta || !current()) return;
+    queueResize(`session:${session.id}`, session, session.revision, delta, edge, async (range, revision) => {
+      const written = await api.updatePlannerWorkSession(session.id, {
+        expected_revision: revision,
         all_day: false,
-        ...resizeTimedRange(session.start_value, session.end_value, delta, edge),
+        ...range,
         timezone: session.timezone,
-      }),
-    );
+      });
+      return written.revision;
+    });
   };
-  const resizeEvent = async (occurrence: EventOccurrence, delta: number, edge: ResizeEdge = "end") => {
+  const resizeEvent = (occurrence: EventOccurrence, delta: number, edge: ResizeEdge = "end") => {
     if (!current()) return;
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series || occurrence.all_day || !delta) return;
-    const next = { ...occurrence, ...resizeTimedRange(occurrence.start_value, occurrence.end_value, delta, edge) },
+    const key = `event:${occurrence.series_id}:${occurrence.occurrence_key}`;
+    queueResize(key, occurrence, series.revision, delta, edge, async (range) => {
+      // Resizing another occurrence of the series makes a newer revision too.
+      const revision = Math.max(
+        series.revision,
+        latestEvents.current.find((item) => item.id === series.id)?.revision ?? 0,
+        seriesWritten.current.get(series.id) ?? 0,
+      );
+      const written = await writeEventResize(occurrence, series, range, revision);
+      seriesWritten.current.set(series.id, Math.max(written.revision, seriesWritten.current.get(series.id) ?? 0));
+      return written.revision;
+    });
+  };
+  const writeEventResize = (
+    occurrence: EventOccurrence,
+    series: PlannerEvent,
+    range: { start_value: string; end_value: string },
+    revision: number,
+  ) => {
+    const next = { ...occurrence, ...range },
       input: CreatePlannerEvent = {
         title: next.title,
         description: next.description,
@@ -410,20 +500,15 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         timezone: next.timezone,
         recurrence_rule: next.recurring ? null : series.recurrence_rule,
       };
-    try {
-      if (next.recurring)
-        await api.replacePlannerEventOccurrence(series.id, series.revision, next.occurrence_key, input);
-      else await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision });
-      if (!current()) return;
-      await load();
-    } catch (reason) {
-      if (current()) setError(errorMessage(reason));
-    }
+    return next.recurring
+      ? api.replacePlannerEventOccurrence(series.id, revision, next.occurrence_key, input)
+      : api.updatePlannerEvent(series.id, { ...input, expected_revision: revision });
   };
   const moveEvent = async (occurrence: EventOccurrence, day: string, hour?: number | null) => {
     if (!current()) return;
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series) return;
+    setActionError(null);
     let start: string, end: string;
     if (occurrence.all_day) {
       const duration = Math.max(
@@ -463,7 +548,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       setEditor(null);
       await load();
     } catch (reason) {
-      if (current()) setError(errorMessage(reason));
+      if (current()) setActionError(errorMessage(reason));
     }
   };
   const deleteEvent = (occurrence: EventOccurrence) => {
@@ -565,7 +650,36 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       throw reason;
     }
   };
-  const selectedData = data ?? emptyRange(from, to),
+  const loadedData = data ?? emptyRange(from, to),
+    /** A resize still being written, or not reloaded yet, if the item has one. */
+    resized = (key: string, loadedRevision: number) => {
+      const entry = resizing.current.get(key);
+      return entry && (entry.pending > 0 || loadedRevision < entry.revision) ? entry : null;
+    },
+    seriesRevision = (id: string) => events.find((item) => item.id === id)?.revision ?? 0,
+    selectedData: PlannerCalendarRange = resizing.current.size
+      ? {
+          ...loadedData,
+          work_sessions: loadedData.work_sessions.map((item) => {
+            const entry = resized(`session:${item.session.id}`, item.session.revision);
+            return entry
+              ? {
+                  ...item,
+                  session: {
+                    ...item.session,
+                    start_value: entry.start_value,
+                    end_value: entry.end_value,
+                    revision: Math.max(entry.revision, item.session.revision),
+                  },
+                }
+              : item;
+          }),
+          events: loadedData.events.map((item) => {
+            const entry = resized(`event:${item.series_id}:${item.occurrence_key}`, seriesRevision(item.series_id));
+            return entry ? { ...item, start_value: entry.start_value, end_value: entry.end_value } : item;
+          }),
+        }
+      : loadedData,
     selectedSession = selectedSessionId
       ? (selectedData.work_sessions.find((item) => item.session.id === selectedSessionId) ?? null)
       : null,
@@ -706,6 +820,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             >
               Retry calendar
             </Button>
+          </Notice>
+        )}
+        {actionError && (
+          <Notice tone="error">
+            {actionError}
+            <Button onClick={() => setActionError(null)}>Dismiss</Button>
           </Notice>
         )}
         {overlay.subscriptions

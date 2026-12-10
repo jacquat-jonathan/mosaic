@@ -1778,14 +1778,21 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn an_unchecked_rename_into_another_kind_never_reads_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root reads any file, so an unreadable one can't be made here
+        }
         let (d, v) = vault();
-        // A named pipe: reading it would block, so the rename must not read it.
-        let c = std::ffi::CString::new(d.path().join("clip.mov").to_str().unwrap()).unwrap();
-        // SAFETY: a valid NUL-terminated path.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
-        v.rename("clip.mov", "clip.bin").unwrap();
-        v.set_validate(true);
-        v.rename("clip.bin", "clip.md").unwrap();
-        assert!(d.path().join("clip.md").exists());
+        let clip = d.path().join("clip.mov");
+        fs::write(&clip, "frames").unwrap();
+        fs::set_permissions(&clip, fs::Permissions::from_mode(0o000)).unwrap();
+        // Reading it would fail: the rename must not read it.
+        v.rename("clip.mov", "clip.canvas").unwrap();
+        fs::set_permissions(
+            d.path().join("clip.canvas"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
     }
 }

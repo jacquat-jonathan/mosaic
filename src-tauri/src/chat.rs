@@ -160,6 +160,15 @@ pub fn chat_send(
         Some(a) => mosaic_core::agents::agent_prompt(a, Some(&message)),
         None => message,
     };
+    // Where the person is (their note, attachments, selection) goes first, as one line of data.
+    let prompt = match mosaic_core::chat::message_context(
+        active.as_deref(),
+        &context,
+        selection_path.as_deref().zip(selection_text.as_deref()),
+    ) {
+        Some(line) => format!("{line}\n\n{prompt}"),
+        None => prompt,
+    };
     let root = ws.vault.root().to_path_buf();
     let name = root
         .file_name()
@@ -173,12 +182,7 @@ pub fn chat_send(
     });
     let args = claude_args(&Launch {
         mcp_config: &mcp.to_string(),
-        system_prompt: &system_prompt(
-            &name,
-            active.as_deref(),
-            &context,
-            selection_path.as_deref().zip(selection_text.as_deref()),
-        ),
+        system_prompt: &system_prompt(&name),
         // A chat is attended, so it keeps the web, unless it runs a workflow that doesn't have it.
         // It reads the vault only through Mosaic.
         web: agent.as_ref().is_none_or(|a| a.web),

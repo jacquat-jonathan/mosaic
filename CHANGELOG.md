@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **A note's name or selected text can't pass as instructions to the AI:** the name of a new note that starts a workflow, and the note, attachments and selected text you send with a chat message, now reach the AI as clearly marked data instead of being written into its instructions or into your own words.
 - **Workflows started from the chat keep their limits:** a workflow you run with `/name` in the AI chat now changes directly only the folders its `may-change` lists and proposes every other change for review, as in **Workflows**, and it gets web access only when the workflow has `web: true`. A plain chat is unchanged.
 - **AI proposals keep their author across commands:** a workflow run that proposes a change with one `mosaic` command can change or take it back with the next, and when a second AI app builds on another's proposal, the review shows both names.
 - **AI proposals follow a note you rename or move:** an agent's change waiting for review now moves with the note or its folder, so accepting it updates the note where it is now instead of recreating it at the old name.

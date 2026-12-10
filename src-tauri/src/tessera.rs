@@ -1183,8 +1183,8 @@ fn launch(
     let mcp = serde_json::json!({"mcpServers":{"mosaic":{"command":mosaic,"args":args,"env":env}}});
     let args = claude_args(&Launch {
         mcp_config: &mcp.to_string(),
-        system_prompt: &(system_prompt(&vault_name, None, &[], None)
-            + &cause.path().map(event_prompt).unwrap_or_default()),
+        system_prompt: &(system_prompt(&vault_name)
+            + &cause.path().map(|_| event_prompt()).unwrap_or_default()),
         // The web only when the workflow opts in (`web: true`), for every trigger.
         web: agent.web,
         model: agent.model.as_deref(),
@@ -1195,6 +1195,10 @@ fn launch(
     let mut child = command
         .current_dir(chat::claude_dir().map_err(|e| e.to_string())?)
         .env("PATH", chat::path_env())
+        .env(
+            mosaic_core::api::PROPOSAL_SESSION_ENV,
+            uuid::Uuid::new_v4().to_string(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1890,9 +1894,11 @@ mod tests {
             run_prompt(&plain, &RunCause::Manual { reply: None }),
             mosaic_core::agents::agent_prompt(&plain, None)
         );
+        // A new note's path follows as data, never in the person's words.
         assert_eq!(
             run_prompt(&plain, &event),
             mosaic_core::agents::agent_prompt(&plain, event.request().as_deref())
+                + &format!("\n---\n\n{}\n", subject_prompt(&event).unwrap())
         );
     }
 }

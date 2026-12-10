@@ -252,6 +252,7 @@ export const api = {
   installCli: () => cmd.installCli(),
   aiSetupStatus: () => cmd.aiSetupStatus(),
   writeClaudeDesktopConfig: () => cmd.writeClaudeDesktopConfig(),
+  removeClaudeDesktopEntry: () => cmd.removeClaudeDesktopEntry(),
   testMcpConnection: () => cmd.testMcpConnection(),
   updateStatus: () => cmd.updateStatus(),
   checkUpdates: () => cmd.checkUpdates(),

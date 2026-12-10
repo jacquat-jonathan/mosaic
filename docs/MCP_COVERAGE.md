@@ -416,6 +416,7 @@ names in Notes are proposals for the slice, not commitments.
 | `install_cli` | excluded (CLI installer; writes outside the vault) | |
 | `ai_setup_status` | excluded (AI client setup: reads Claude's own config files) | |
 | `write_claude_desktop_config` | excluded (AI client setup; writes outside the vault) | |
+| `remove_claude_desktop_entry` | excluded (AI client setup; writes outside the vault) | |
 | `test_mcp_connection` | excluded (AI client setup: starts this MCP server to check it) | |
 | `update_status` | excluded (app updates) | |
 | `check_updates` | excluded (app updates) | |

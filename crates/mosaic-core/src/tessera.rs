@@ -534,12 +534,17 @@ fn parse_parent_run(raw: Option<&std::ffi::OsStr>) -> Result<Option<u64>> {
 
 /// The `--may-change` entries the app passes to a workflow run's `mosaic mcp`: the workflow's own,
 /// minus `agents:` (a scheduled agent never controls Tessera, even if its front matter names the
-/// scope), or a marker that allows no folders when nothing is left.
+/// scope) and, without `web: true`, minus `subscriptions:` (adding a feed downloads from any web
+/// address), or a marker that allows no folders when nothing is left.
 pub fn workflow_may_change(agent: &Agent) -> Vec<String> {
     let mut entries: Vec<String> = agent
         .may_change
         .iter()
-        .filter(|e| AppScope::parse(e) != Some(AppScope::Agents))
+        .filter(|e| match AppScope::parse(e) {
+            Some(AppScope::Agents) => false,
+            Some(AppScope::Subscriptions) => agent.web,
+            _ => true,
+        })
         .cloned()
         .collect();
     if entries.is_empty() {

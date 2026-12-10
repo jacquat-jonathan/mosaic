@@ -239,23 +239,11 @@ fn warn_unknown_scopes(may_change: &[String]) {
 /// connect". Its tools then explain what to do, and the vault opens as soon as it can.
 fn serve_mcp(vault: Option<PathBuf>, mode: mcp::VaultMode, may_change: Vec<String>) -> Result<()> {
     let root = vault.clone().or_else(|| Settings::load().last_vault);
-    let ws = match root.as_deref().map(Workspace::open) {
-        Some(Ok(ws)) => {
-            let mut ws = ws.validating().with_source(Source::Agent);
-            if !may_change.is_empty() {
-                ws = ws.with_change_allowlist(may_change.clone());
-            }
-            // As `mcp` does for each vault it opens later: a workflow run's changes carry its run.
-            if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
-                ws = ws.with_run(run);
-            }
-            // The index is shared with the app (WAL); an incremental sync keeps results current.
-            // A failure here is retried before index-backed calls, so it must not stop the server.
-            if let Err(e) = ws.sync(|_, _| {}) {
-                eprintln!("mosaic: indexing the vault failed, retrying on use: {e}");
-            }
-            Some(ws)
-        }
+    let restricted = (!may_change.is_empty()).then_some(may_change.as_slice());
+    // Not indexed before serving: the client gets its handshake answer at once (see
+    // `mcp::open_for_agent`).
+    let ws = match root.as_deref().map(|r| mcp::open_for_agent(r, restricted)) {
+        Some(Ok(ws)) => Some(ws),
         Some(Err(e)) => {
             eprintln!(
                 "mosaic: can't open vault {}: {e}",
@@ -552,6 +540,9 @@ fn run(cli: Cli) -> Result<()> {
     if !cli.may_change.is_empty() {
         ws = ws.with_change_allowlist(cli.may_change.clone());
     }
+    // One agent session across `mosaic` commands: its proposals stay its own (see
+    // `PROPOSAL_SESSION_ENV`).
+    ws = ws.with_proposal_session(&mosaic_core::api::proposal_session_token());
     let json = cli.json;
     // The index is shared with the app (WAL); an incremental sync is fast and keeps results current.
     let needs_index = matches!(

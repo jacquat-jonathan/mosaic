@@ -408,18 +408,22 @@ function DesktopSetup({
   const [written, setWritten] = useState(false);
   const state = status?.state.state;
   const canWrite = state === "missing" || state === "not-configured" || state === "different";
-  const write = async () => {
+  const canRemove = state === "configured" || state === "different";
+  const [removed, setRemoved] = useState(false);
+  const change = async (action: "write" | "remove") => {
     setBusy(true);
     setError(null);
     try {
-      onChange(await api.writeClaudeDesktopConfig());
-      setWritten(true);
+      onChange(await (action === "write" ? api.writeClaudeDesktopConfig() : api.removeClaudeDesktopEntry()));
+      setWritten(action === "write");
+      setRemoved(action === "remove");
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
   };
+  const write = () => change("write");
   const path = status?.path ?? "~/Library/Application Support/Claude/claude_desktop_config.json";
   return (
     <>
@@ -445,6 +449,18 @@ function DesktopSetup({
             </Button>
           </div>
         </>
+      )}
+      {canRemove && (
+        <div className="connection-actions">
+          <Button variant="secondary" disabled={busy} onClick={() => void change("remove")}>
+            Remove Mosaic from Claude Desktop
+          </Button>
+        </div>
+      )}
+      {removed && state === "not-configured" && (
+        <p className="mds-hint connection-note" role="status">
+          Removed. Your other servers and settings are unchanged; quit and reopen Claude Desktop.
+        </p>
       )}
       {state === "invalid" && (
         <div className="connection-actions">

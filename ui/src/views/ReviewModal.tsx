@@ -4,7 +4,7 @@ import { Button, Dialog, Notice, SegmentedControl, TextArea } from "../design-sy
 import { DiffView } from "../design-system/patterns";
 import { api } from "../ipc/api";
 import { errorMessage, type Proposal } from "../ipc/types";
-import { acceptHunks, diffLines, reviewHunks } from "../diff";
+import { acceptHunks, diffLines, foldDiff, labelHunks, lineEndingChange } from "../diff";
 import { useReview } from "../state/review";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
@@ -122,9 +122,11 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
   }, [proposed, current]);
   const selectable =
     proposal.action === "edited" && !proposal.binary && typeof proposed === "string" && typeof current === "string";
-  const reviewLines = useMemo(
-    () => (selectable ? reviewHunks(current!, proposed!) : null),
-    [selectable, current, proposed],
+  // One diff per version: the hunks label the same lines.
+  const reviewLines = useMemo(() => (selectable && lines ? labelHunks(lines) : null), [selectable, lines]);
+  const endings = useMemo(
+    () => (typeof current === "string" && typeof proposed === "string" ? lineEndingChange(current, proposed) : null),
+    [current, proposed],
   );
   const hunkCount = useMemo(
     () => (reviewLines ? Math.max(-1, ...reviewLines.map((line) => line.hunk ?? -1)) + 1 : 0),
@@ -147,6 +149,39 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
       })) ?? null,
     [showYours, yours, reviewLines, lines],
   );
+  // Unchanged stretches fold away; the person opens the gaps they want (per diff shown).
+  const [opened, setOpened] = useState<{ lines: unknown; gaps: Set<number> } | null>(null);
+  const openGaps = opened && opened.lines === shown ? opened.gaps : null;
+  const rows = useMemo(() => (shown ? foldDiff(shown, openGaps ?? new Set()) : null), [shown, openGaps]);
+  const openGap = (start: number) => setOpened({ lines: shown, gaps: new Set([...(openGaps ?? []), start]) });
+  // Where each change starts, for Previous / Next change.
+  const changeStarts = useMemo(
+    () =>
+      shown?.flatMap((line, index) =>
+        line.op !== "same" && (index === 0 || shown[index - 1].op === "same") ? [index] : [],
+      ) ?? [],
+    [shown],
+  );
+  const diffBox = useRef<HTMLDivElement>(null);
+  const [goingTo, setGoingTo] = useState<{ change: number; index: number } | null>(null);
+  const goTo = (step: 1 | -1) => {
+    if (!changeStarts.length || !rows) return;
+    const change = goingTo
+      ? (goingTo.change + step + changeStarts.length) % changeStarts.length
+      : step > 0
+        ? 0
+        : changeStarts.length - 1;
+    const index = changeStarts[change];
+    const gap = rows.find((row) => row.kind === "gap" && index >= row.start && index < row.start + row.count);
+    if (gap?.kind === "gap") openGap(gap.start);
+    setGoingTo({ change, index });
+  };
+  useEffect(() => {
+    if (!goingTo || !rows) return;
+    const at = rows.findIndex((row) => row.kind === "line" && row.index === goingTo.index);
+    const row = diffBox.current?.querySelectorAll(".mds-diff-line")[at];
+    row?.scrollIntoView?.({ block: "center" });
+  }, [goingTo, rows]);
   /** After a `conflict`: whether the agent changed the proposal (the dialog then shows the new version). */
   const proposalChanged = async () => {
     await useReview.getState().refresh();
@@ -304,6 +339,9 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
             )}
           </Notice>
         )}
+        {endings && !showYours && (
+          <Notice>Line endings change ({endings}) on every line; the lines below show only changes to the text.</Notice>
+        )}
         {proposal.binary ? (
           <Notice>Binary files do not have a text diff.</Notice>
         ) : proposal.action === "renamed" ? (
@@ -311,32 +349,75 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
             <code>{proposal.path}</code> → <code>{proposal.to_path}</code>
             {proposal.update_links ? "; links will follow." : "."}
           </p>
-        ) : shown ? (
-          <DiffView
-            label={showYours ? "Changes since proposal" : "Proposed changes"}
-            lines={shown.map((line, index) => ({
-              type: line.op === "add" ? "add" : line.op === "del" ? "remove" : "context",
-              text: line.text || " ",
-              control:
-                !showYours && line.hunk !== null && (index === 0 || shown[index - 1].hunk !== line.hunk) ? (
-                  <input
-                    className="review-hunk"
-                    type="checkbox"
-                    checked={selectedHunks.has(line.hunk)}
-                    disabled={busy || !!decision}
-                    aria-label={`Accept change ${line.hunk + 1}`}
-                    onChange={(event) =>
-                      setSelectedHunks((previous) => {
-                        const next = new Set(previous);
-                        if (event.target.checked) next.add(line.hunk!);
-                        else next.delete(line.hunk!);
-                        return next;
-                      })
-                    }
-                  />
-                ) : undefined,
-            }))}
-          />
+        ) : shown && rows ? (
+          <div
+            ref={diffBox}
+            className="review-diff"
+            onKeyDown={(event) => {
+              if (event.altKey || event.metaKey || event.ctrlKey) return;
+              if (event.key === "n" || event.key === "p") {
+                event.preventDefault();
+                goTo(event.key === "n" ? 1 : -1);
+              }
+            }}
+          >
+            {changeStarts.length > 1 && (
+              <div className="review-diff-nav">
+                <span>
+                  {goingTo
+                    ? `Change ${goingTo.change + 1} of ${changeStarts.length}`
+                    : `${changeStarts.length} changes`}
+                </span>
+                <Button variant="secondary" onClick={() => goTo(-1)} title="Previous change (P)">
+                  Previous change
+                </Button>
+                <Button variant="secondary" onClick={() => goTo(1)} title="Next change (N)">
+                  Next change
+                </Button>
+              </div>
+            )}
+            <DiffView
+              label={showYours ? "Changes since proposal" : "Proposed changes"}
+              lines={rows.map((row) => {
+                if (row.kind === "gap") {
+                  const what = row.changed ? "more lines" : "unchanged lines";
+                  return {
+                    type: "context" as const,
+                    text: "",
+                    control: (
+                      <button type="button" className="review-gap" onClick={() => openGap(row.start)}>
+                        Show {row.count} {what}
+                      </button>
+                    ),
+                  };
+                }
+                const index = row.index;
+                const line = shown[index];
+                return {
+                  type: line.op === "add" ? "add" : line.op === "del" ? "remove" : "context",
+                  text: line.text || " ",
+                  control:
+                    !showYours && line.hunk !== null && (index === 0 || shown[index - 1].hunk !== line.hunk) ? (
+                      <input
+                        className="review-hunk"
+                        type="checkbox"
+                        checked={selectedHunks.has(line.hunk)}
+                        disabled={busy || !!decision}
+                        aria-label={`Accept change ${line.hunk + 1}`}
+                        onChange={(event) =>
+                          setSelectedHunks((previous) => {
+                            const next = new Set(previous);
+                            if (event.target.checked) next.add(line.hunk!);
+                            else next.delete(line.hunk!);
+                            return next;
+                          })
+                        }
+                      />
+                    ) : undefined,
+                };
+              })}
+            />
+          </div>
         ) : (
           !loadError && <Notice>Loading comparison…</Notice>
         )}

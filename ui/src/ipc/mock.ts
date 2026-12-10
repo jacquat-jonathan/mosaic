@@ -3515,6 +3515,11 @@ export const mockCommands: typeof commands = {
     mockDesktopState = { state: "configured" };
     return { path: MOCK_DESKTOP_CONFIG, state: mockDesktopState };
   },
+  removeClaudeDesktopEntry: async () => {
+    if (mockDesktopState.state === "configured" || mockDesktopState.state === "different")
+      mockDesktopState = { state: "not-configured" };
+    return { path: MOCK_DESKTOP_CONFIG, state: mockDesktopState };
+  },
   testMcpConnection: async () => ({
     ok: true,
     server_version: "0.0.0-mock",

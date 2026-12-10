@@ -152,9 +152,22 @@ pub fn chat_send(
     })?;
     // Kept fresh for Claude Code sessions people start in the vault; this one doesn't load them.
     let _ = ws.mirror_agents();
-    let prompt = match agent.as_deref().filter(|a| !a.is_empty()) {
-        Some(name) => mosaic_core::agents::agent_prompt(&ws.agent(name)?, Some(&message)),
+    let agent = match agent.as_deref().filter(|a| !a.is_empty()) {
+        Some(name) => Some(ws.agent(name)?),
+        None => None,
+    };
+    let prompt = match &agent {
+        Some(a) => mosaic_core::agents::agent_prompt(a, Some(&message)),
         None => message,
+    };
+    // Where the person is (their note, attachments, selection) goes first, as one line of data.
+    let prompt = match mosaic_core::chat::message_context(
+        active.as_deref(),
+        &context,
+        selection_path.as_deref().zip(selection_text.as_deref()),
+    ) {
+        Some(line) => format!("{line}\n\n{prompt}"),
+        None => prompt,
     };
     let root = ws.vault.root().to_path_buf();
     let name = root
@@ -164,19 +177,15 @@ pub fn chat_send(
     let mcp = serde_json::json!({
         "mcpServers": { "mosaic": {
             "command": mosaic.display().to_string(),
-            "args": ["--vault", root.display().to_string(), "mcp"],
+            "args": mcp_args(&root, agent.as_ref()),
         }}
     });
     let args = claude_args(&Launch {
         mcp_config: &mcp.to_string(),
-        system_prompt: &system_prompt(
-            &name,
-            active.as_deref(),
-            &context,
-            selection_path.as_deref().zip(selection_text.as_deref()),
-        ),
-        // A chat is attended, so it keeps the web; it reads the vault only through Mosaic.
-        web: true,
+        system_prompt: &system_prompt(&name),
+        // A chat is attended, so it keeps the web, unless it runs a workflow that doesn't have it.
+        // It reads the vault only through Mosaic.
+        web: agent.as_ref().is_none_or(|a| a.web),
         model: model.as_deref().filter(|m| !m.trim().is_empty()),
         resume: session.as_deref().filter(|s| !s.is_empty()),
     })
@@ -186,6 +195,10 @@ pub fn chat_send(
     let mut child = cmd
         .current_dir(claude_dir()?)
         .env("PATH", path_env())
+        .env(
+            mosaic_core::api::PROPOSAL_SESSION_ENV,
+            uuid::Uuid::new_v4().to_string(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -262,6 +275,21 @@ pub fn chat_send(
     Ok(run)
 }
 
+/// The Mosaic MCP server's arguments for a chat. A workflow run from the chat gets the same
+/// limits as in Workflows: only its `may-change` folders and app data are changed directly, and
+/// every other change is proposed for review.
+fn mcp_args(root: &std::path::Path, agent: Option<&mosaic_core::agents::Agent>) -> Vec<String> {
+    let mut args = vec!["--vault".to_string(), root.display().to_string()];
+    if let Some(agent) = agent {
+        for entry in mosaic_core::tessera::workflow_may_change(agent) {
+            args.push("--may-change".into());
+            args.push(entry);
+        }
+    }
+    args.push("mcp".into());
+    args
+}
+
 /// Stops an answer: kills Claude Code's whole process group.
 #[tauri::command(async)]
 #[specta::specta]
@@ -272,4 +300,62 @@ pub fn chat_stop(chats: State<ChatState>, run: u64) -> CmdResult<()> {
             .status();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workflow_in_the_chat_keeps_its_may_change_limits() {
+        let root = std::path::Path::new("/v");
+        assert_eq!(mcp_args(root, None), ["--vault", "/v", "mcp"]);
+        let agent = mosaic_core::agents::parse_agent(
+            "Agents/Weekly.md",
+            "Weekly",
+            false,
+            "---\nmay-change:\n  - Reviews\n  - \"planner:\"\n---\nDo it.\n",
+        );
+        assert_eq!(
+            mcp_args(root, Some(&agent)),
+            [
+                "--vault",
+                "/v",
+                "--may-change",
+                "Reviews",
+                "--may-change",
+                "planner:",
+                "mcp"
+            ]
+        );
+        assert!(!agent.web);
+        // Adding a calendar feed downloads from the web: only with `web: true`.
+        let feeds = |web: &str| {
+            let text =
+                format!("---\nweb: {web}\nmay-change:\n  - \"subscriptions:\"\n---\nDo it.\n");
+            mcp_args(
+                root,
+                Some(&mosaic_core::agents::parse_agent(
+                    "Agents/F.md",
+                    "F",
+                    false,
+                    &text,
+                )),
+            )
+        };
+        assert!(!feeds("false").contains(&"subscriptions:".to_string()));
+        assert!(feeds("true").contains(&"subscriptions:".to_string()));
+        // No `may-change`: nothing is changed directly.
+        let agent = mosaic_core::agents::parse_agent("Agents/Sum.md", "Sum", false, "Sum up.\n");
+        assert_eq!(
+            mcp_args(root, Some(&agent)),
+            [
+                "--vault",
+                "/v",
+                "--may-change",
+                mosaic_core::tessera::NO_DIRECT_WRITES,
+                "mcp"
+            ]
+        );
+    }
 }

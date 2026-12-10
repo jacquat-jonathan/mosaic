@@ -107,6 +107,7 @@ pub(super) fn app_feeds() -> Option<Arc<dyn Feeds>> {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AddSubscriptionArgs {
     /// Name shown in the calendar, e.g. `Team`.
     name: String,
@@ -122,6 +123,7 @@ struct AddSubscriptionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdateSubscriptionArgs {
     /// The subscription's `id` from `list_calendar_subscriptions`.
     id: String,
@@ -144,12 +146,14 @@ struct UpdateSubscriptionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SubscriptionIdArg {
     /// The subscription's `id` from `list_calendar_subscriptions`.
     id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RefreshArgs {
     /// Download every feed now, hidden ones included. By default only the visible feeds whose
     /// refresh interval has passed are downloaded, as the app does on its own.
@@ -158,6 +162,7 @@ struct RefreshArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct OverlayArgs {
     /// First day, `YYYY-MM-DD`.
     from: String,
@@ -166,6 +171,121 @@ struct OverlayArgs {
     /// IANA timezone the days and times are in, e.g. `Europe/Paris`. Default: this computer's.
     #[serde(default)]
     timezone: Option<String>,
+}
+
+/// The host of an `https://` or `webcal://` URL, read as the download will read it (`webcal`
+/// becomes `https`, as in core). `None` for anything else: core refuses it.
+fn feed_host(url: &str) -> Option<url::Host<String>> {
+    let url = url.trim();
+    let url = match url.get(..9) {
+        Some(p) if p.eq_ignore_ascii_case("webcal://") => format!("https://{}", &url[9..]),
+        _ => url.to_string(),
+    };
+    let parsed = url::Url::parse(&url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    parsed.host().map(|h| h.to_owned())
+}
+
+/// Whether `ip` is on this computer or a private, link-local or shared network, directly or
+/// wrapped in an IPv6 address.
+fn is_local(ip: std::net::IpAddr) -> bool {
+    use std::net::{IpAddr, Ipv4Addr};
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let embedded = |hi: u16, lo: u16| {
+                IpAddr::V4(Ipv4Addr::new(
+                    (hi >> 8) as u8,
+                    hi as u8,
+                    (lo >> 8) as u8,
+                    lo as u8,
+                ))
+            };
+            if let Some(v4) = v6.to_ipv4() {
+                // IPv4-mapped and IPv4-compatible (`::a.b.c.d`; `::1` is loopback).
+                return v6.is_loopback() || is_local(IpAddr::V4(v4));
+            }
+            v6.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address.
+                || (s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4] && is_local(embedded(s[6], s[7])))
+                || (s[0] == 0x2002 && is_local(embedded(s[1], s[2])))
+        }
+    }
+}
+
+/// The addresses `host` resolves to (none when it doesn't resolve).
+#[cfg(not(test))]
+fn resolve(host: &str) -> Vec<std::net::IpAddr> {
+    use std::net::ToSocketAddrs;
+    (host, 443)
+        .to_socket_addrs()
+        .map(|a| a.map(|a| a.ip()).collect())
+        .unwrap_or_default()
+}
+
+/// Tests never use the network: names resolve through `tests::DNS`.
+#[cfg(test)]
+fn resolve(host: &str) -> Vec<std::net::IpAddr> {
+    tests::DNS
+        .lock()
+        .unwrap()
+        .get(host)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// An agent's feed URL may not point at this computer or the local network: the download would
+/// reach services there on the agent's behalf. A name that doesn't resolve is left to core, which
+/// reports the failed download.
+async fn refuse_local_feed(url: &str) -> Result<()> {
+    let Some(host) = feed_host(url) else {
+        return Ok(());
+    };
+    let refused = || {
+        Err(Error::Denied(
+            "Refused: this feed is on this computer or a private network. Ask the person to add it in the Mosaic app if they want it.".into(),
+        ))
+    };
+    let host = match host {
+        url::Host::Ipv4(ip) => {
+            return if is_local(ip.into()) {
+                refused()
+            } else {
+                Ok(())
+            };
+        }
+        url::Host::Ipv6(ip) => {
+            return if is_local(ip.into()) {
+                refused()
+            } else {
+                Ok(())
+            };
+        }
+        url::Host::Domain(d) => d.trim_end_matches('.').to_ascii_lowercase(),
+    };
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return refused();
+    }
+    let addrs = tokio::task::spawn_blocking(move || resolve(&host))
+        .await
+        .unwrap_or_default();
+    if addrs.into_iter().any(is_local) {
+        return refused();
+    }
+    Ok(())
 }
 
 impl MosaicMcp {
@@ -197,6 +317,7 @@ impl MosaicMcp {
         Parameters(a): Parameters<AddSubscriptionArgs>,
     ) -> ToolResult {
         let feeds = self.feeds()?;
+        refuse_local_feed(&a.url).await.map_err(err)?;
         let ws = self.ws();
         feeds
             .add(
@@ -218,6 +339,9 @@ impl MosaicMcp {
         &self,
         Parameters(a): Parameters<UpdateSubscriptionArgs>,
     ) -> ToolResult {
+        if let Some(url) = &a.url {
+            refuse_local_feed(url).await.map_err(err)?;
+        }
         let patch = SubscriptionPatch {
             name: a.name,
             color: a.color,

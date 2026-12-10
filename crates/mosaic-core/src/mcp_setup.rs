@@ -136,11 +136,13 @@ pub fn desktop_status(path: &Path, expected: &ServerEntry) -> DesktopStatus {
     }
 }
 
-/// The config text with Mosaic's server set to `entry`. Every other server and setting is kept;
-/// an existing `mosaic` entry is replaced. Refuses a file it can't read as a JSON object rather
-/// than overwrite the human's other servers.
+/// The config text with Mosaic's server set to `entry`. Every other server and setting is kept,
+/// as written: only Mosaic's entry is spliced into the text, so the person's key order, spacing
+/// and other servers don't change. An existing `mosaic` entry is replaced. Refuses a file it can't
+/// read as a JSON object rather than overwrite the human's other servers.
 pub fn merge_desktop_config(existing: Option<&str>, entry: &ServerEntry) -> Result<String> {
-    let mut map = match existing {
+    let value = json!({ "command": entry.command, "args": entry.args });
+    let map = match existing {
         None => Map::new(),
         Some(text) => parse_config(text).map_err(|e| {
             Error::Invalid(format!(
@@ -148,47 +150,336 @@ pub fn merge_desktop_config(existing: Option<&str>, entry: &ServerEntry) -> Resu
             ))
         })?,
     };
+    if let Some(text) = existing.filter(|t| !t.trim().is_empty())
+        && let Some(spliced) = splice_server(text, Some(&value))
+        && parse_config(&spliced)
+            .is_ok_and(|m| m.get("mcpServers").and_then(|s| s.get(SERVER_NAME)) == Some(&value))
+    {
+        return Ok(spliced);
+    }
+    // No text to keep (or a layout the splice doesn't handle): written out whole.
+    let mut map = map;
     let servers = map
         .entry("mcpServers")
         .or_insert_with(|| Value::Object(Map::new()));
     servers
         .as_object_mut()
         .expect("checked by parse_config")
-        .insert(
-            SERVER_NAME.into(),
-            json!({ "command": entry.command, "args": entry.args }),
-        );
+        .insert(SERVER_NAME.into(), value);
     Ok(serde_json::to_string_pretty(&Value::Object(map)).expect("JSON values serialize") + "\n")
 }
 
-/// Registers Mosaic in Claude Desktop's config at `path`, keeping its other servers. The previous
-/// file is kept next to it as `claude_desktop_config.json.bak`.
-pub fn write_desktop_config(path: &Path, entry: &ServerEntry) -> Result<DesktopStatus> {
+/// A member of a JSON object in the config's text.
+struct Member {
+    key: String,
+    /// Where its key starts.
+    start: usize,
+    /// Where its value starts and ends.
+    value: (usize, usize),
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
+        i += 1;
+    }
+    i
+}
+
+/// The end of the JSON value starting at `i`, in text already checked to be valid JSON.
+fn skip_value(b: &[u8], mut i: usize) -> usize {
+    match b[i] {
+        b'"' => {
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                if b[i] == b'\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            (i + 1).min(b.len())
+        }
+        b'{' | b'[' => {
+            let mut depth = 0;
+            while i < b.len() {
+                match b[i] {
+                    b'"' => {
+                        i = skip_value(b, i);
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return i + 1;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            b.len()
+        }
+        _ => {
+            while i < b.len() && !matches!(b[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')
+            {
+                i += 1;
+            }
+            i
+        }
+    }
+}
+
+/// The members of the object whose `{` is at `open`, and where its `}` is.
+fn object_members(text: &str, open: usize) -> (Vec<Member>, usize) {
+    let b = text.as_bytes();
+    let mut members = Vec::new();
+    let mut i = open + 1;
+    loop {
+        i = skip_ws(b, i);
+        match b.get(i) {
+            None => return (members, b.len()),
+            Some(b'}') => return (members, i),
+            Some(b',') => i += 1,
+            Some(_) => {
+                let start = i;
+                let key_end = skip_value(b, i);
+                let key = serde_json::from_str(&text[start..key_end]).unwrap_or_default();
+                let value_start = skip_ws(b, skip_ws(b, key_end) + 1);
+                let value_end = skip_value(b, value_start);
+                members.push(Member {
+                    key,
+                    start,
+                    value: (value_start, value_end),
+                });
+                i = value_end;
+            }
+        }
+    }
+}
+
+/// The whitespace before `pos` on its line ("" when something else comes first).
+fn indent_at(text: &str, pos: usize) -> &str {
+    let line = text[..pos].rfind('\n').map_or(0, |n| n + 1);
+    let before = &text[line..pos];
+    if before.chars().all(|c| c == ' ' || c == '\t') {
+        before
+    } else {
+        ""
+    }
+}
+
+/// Sets (`Some`) or removes (`None`) `mcpServers.mosaic` in the config's text, changing nothing
+/// else. `None` when there's nothing to change or the text isn't a JSON object.
+fn splice_server(text: &str, value: Option<&Value>) -> Option<String> {
+    let open = skip_ws(text.as_bytes(), 0);
+    if text.as_bytes().get(open) != Some(&b'{') {
+        return None;
+    }
+    let pretty = text.contains('\n');
+    let nl = if pretty { "\n" } else { "" };
+    let render = |v: &Value, indent: &str| {
+        if pretty {
+            serde_json::to_string_pretty(v)
+                .expect("JSON values serialize")
+                .replace('\n', &format!("\n{indent}"))
+        } else {
+            v.to_string()
+        }
+    };
+    let (top, top_close) = object_members(text, open);
+    let unit = top
+        .first()
+        .map_or("  ", |m| indent_at(text, m.start))
+        .to_string();
+    let unit = if pretty && unit.is_empty() {
+        "  ".to_string()
+    } else {
+        unit
+    };
+    // Inserts `"key": value` as the last member of the object at `open`..`close`.
+    let insert =
+        |members: &[Member], open: usize, close: usize, outer: &str, key: &str, v: &Value| {
+            let indent = match members.first() {
+                Some(m) => indent_at(text, m.start).to_string(),
+                None if pretty => format!("{outer}{unit}"),
+                None => String::new(),
+            };
+            let member = format!(
+                "{}: {}",
+                serde_json::to_string(key).expect("a string serializes"),
+                render(v, &indent)
+            );
+            match members.last() {
+                Some(last) => format!(
+                    "{},{nl}{indent}{member}{}",
+                    &text[..last.value.1],
+                    &text[last.value.1..]
+                ),
+                None => format!(
+                    "{}{nl}{indent}{member}{nl}{outer}{}",
+                    &text[..=open],
+                    &text[close..]
+                ),
+            }
+        };
+    // A key given twice: the reader keeps the last one, the splice would edit the first. Such a
+    // file is written out whole instead.
+    let once = |members: &[Member], key: &str| members.iter().filter(|m| m.key == key).count() <= 1;
+    if !once(&top, "mcpServers") {
+        return None;
+    }
+    let Some(servers) = top.iter().find(|m| m.key == "mcpServers") else {
+        let v = value?;
+        return Some(insert(
+            &top,
+            open,
+            top_close,
+            "",
+            "mcpServers",
+            &json!({ SERVER_NAME: v }),
+        ));
+    };
+    if text.as_bytes().get(servers.value.0) != Some(&b'{') {
+        return None;
+    }
+    let outer = indent_at(text, servers.start).to_string();
+    let (list, close) = object_members(text, servers.value.0);
+    if !once(&list, SERVER_NAME) {
+        return None;
+    }
+    let found = list.iter().position(|m| m.key == SERVER_NAME);
+    match (found, value) {
+        (Some(at), Some(v)) => {
+            let m = &list[at];
+            let indent = indent_at(text, m.start);
+            Some(format!(
+                "{}{}{}",
+                &text[..m.value.0],
+                render(v, indent),
+                &text[m.value.1..]
+            ))
+        }
+        (None, Some(v)) => Some(insert(
+            &list,
+            servers.value.0,
+            close,
+            &outer,
+            SERVER_NAME,
+            v,
+        )),
+        (Some(at), None) => {
+            // With the comma before it, or after it when it comes first.
+            let m = &list[at];
+            let (from, to) = match (at, list.get(at + 1)) {
+                (0, Some(next)) => (m.start, next.start),
+                (0, None) => (servers.value.0 + 1, close),
+                _ => (list[at - 1].value.1, m.value.1),
+            };
+            Some(format!("{}{}", &text[..from], &text[to..]))
+        }
+        (None, None) => None,
+    }
+}
+
+/// Writes Claude Desktop's config: through a link to wherever it points (a dotfiles folder),
+/// keeping the file's permissions, flushed to disk before it replaces the old one. The previous
+/// file is kept as `<name>.bak`, and the one from before Mosaic first changed it as
+/// `<name>.before-mosaic.bak`, never overwritten.
+fn write_config_text(path: &Path, existing: Option<&str>, text: &str) -> Result<()> {
     let io = |source| Error::Io {
         path: path.display().to_string(),
         source,
     };
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(io(e)),
+    let target = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => match std::fs::canonicalize(path) {
+            Ok(real) => real,
+            Err(_) => {
+                let link = std::fs::read_link(path).map_err(io)?;
+                path.parent().map_or(link.clone(), |dir| dir.join(link))
+            }
+        },
+        _ => path.to_path_buf(),
     };
-    let text = merge_desktop_config(existing.as_deref(), entry)?;
-    let dir = path
+    let dir = target
         .parent()
         .ok_or_else(|| Error::Invalid(format!("no folder for {}", path.display())))?;
     std::fs::create_dir_all(dir).map_err(io)?;
-    if let Some(old) = &existing
-        && old != &text
+    if let Some(old) = existing
+        && old != text
     {
-        let mut backup = path.as_os_str().to_owned();
-        backup.push(".bak");
-        std::fs::write(PathBuf::from(backup), old).map_err(io)?;
+        let backup = |suffix: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        };
+        let original = backup(".before-mosaic.bak");
+        if !original.exists() {
+            std::fs::write(&original, old).map_err(io)?;
+        }
+        std::fs::write(backup(".bak"), old).map_err(io)?;
     }
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
     tmp.write_all(text.as_bytes()).map_err(io)?;
-    tmp.persist(path).map_err(|e| io(e.error))?;
+    if let Ok(meta) = std::fs::metadata(&target) {
+        tmp.as_file()
+            .set_permissions(meta.permissions())
+            .map_err(io)?;
+    }
+    tmp.as_file().sync_all().map_err(io)?;
+    tmp.persist(&target).map_err(|e| io(e.error))?;
+    Ok(())
+}
+
+fn read_config(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::Io {
+            path: path.display().to_string(),
+            source: e,
+        }),
+    }
+}
+
+/// Registers Mosaic in Claude Desktop's config at `path`, keeping its other servers (see
+/// `merge_desktop_config` and `write_config_text`).
+pub fn write_desktop_config(path: &Path, entry: &ServerEntry) -> Result<DesktopStatus> {
+    let existing = read_config(path)?;
+    let text = merge_desktop_config(existing.as_deref(), entry)?;
+    write_config_text(path, existing.as_deref(), &text)?;
     Ok(desktop_status(path, entry))
+}
+
+/// Takes Mosaic out of Claude Desktop's config at `path`, changing nothing else (after an uninstall
+/// or a move, Claude Desktop would otherwise report a failed server on every start). Refuses a
+/// file it can't read as a JSON object, like `write_desktop_config`; nothing to remove is fine.
+pub fn remove_desktop_entry(path: &Path, expected: &ServerEntry) -> Result<DesktopStatus> {
+    let Some(existing) = read_config(path)? else {
+        return Ok(desktop_status(path, expected));
+    };
+    let mut map = parse_config(&existing).map_err(|e| {
+        Error::Invalid(format!(
+            "Claude Desktop's config file isn't valid JSON ({e}); fix or remove it first"
+        ))
+    })?;
+    let Some(servers) = map.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return Ok(desktop_status(path, expected));
+    };
+    if servers.remove(SERVER_NAME).is_none() {
+        return Ok(desktop_status(path, expected));
+    }
+    let text = splice_server(&existing, None)
+        .filter(|t| {
+            parse_config(t).is_ok_and(|m| {
+                m.get("mcpServers")
+                    .is_some_and(|s| s.get(SERVER_NAME).is_none())
+            })
+        })
+        .unwrap_or_else(|| {
+            serde_json::to_string_pretty(&Value::Object(map)).expect("JSON values serialize") + "\n"
+        });
+    write_config_text(path, Some(&existing), &text)?;
+    Ok(desktop_status(path, expected))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -570,6 +861,156 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "{oops",
             "left alone"
+        );
+    }
+
+    #[test]
+    fn merging_changes_only_mosaics_entry() {
+        // Unsorted keys, tabs, other servers: all kept as written.
+        let existing = "{\n\t\"zeta\": 1,\n\t\"mcpServers\": {\n\t\t\"z\": {\"command\": \"/z\"},\n\t\t\"a\": {\"command\": \"/a\"}\n\t},\n\t\"alpha\": [1, 2]\n}\n";
+        let merged = merge_desktop_config(Some(existing), &entry()).unwrap();
+        assert!(
+            merged.starts_with(
+                "{\n\t\"zeta\": 1,\n\t\"mcpServers\": {\n\t\t\"z\": {\"command\": \"/z\"},\n\t\t\"a\": {\"command\": \"/a\"},\n\t\t\"mosaic\": {"
+            ),
+            "{merged}"
+        );
+        assert!(
+            merged.ends_with("\n\t},\n\t\"alpha\": [1, 2]\n}\n"),
+            "{merged}"
+        );
+        let v: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(v["mcpServers"]["mosaic"]["args"], json!(["mcp"]));
+        // Replacing it again changes only its value.
+        let again = merge_desktop_config(
+            Some(&merged),
+            &ServerEntry::for_cli(Path::new("/new/mosaic")),
+        )
+        .unwrap();
+        assert_eq!(again.replace("/new/mosaic", &entry().command), merged);
+        // A one-line file stays on one line; one without servers gets them.
+        let compact = merge_desktop_config(Some(r#"{"b":1,"a":2}"#), &entry()).unwrap();
+        assert!(
+            compact.starts_with(r#"{"b":1,"a":2,"mcpServers": {"mosaic":"#),
+            "{compact}"
+        );
+        assert!(!compact.contains('\n'));
+        let empty = merge_desktop_config(Some("{\n  \"mcpServers\": {}\n}\n"), &entry()).unwrap();
+        assert!(
+            empty.starts_with("{\n  \"mcpServers\": {\n    \"mosaic\": {\n      \"args\""),
+            "{empty}"
+        );
+    }
+
+    #[test]
+    fn removing_takes_out_only_mosaics_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude_desktop_config.json");
+        // Missing, or nothing to remove: nothing written.
+        assert_eq!(
+            remove_desktop_entry(&path, &entry()).unwrap().state,
+            DesktopState::Missing
+        );
+        for (before, after) in [
+            (
+                "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"/a\"},\n    \"mosaic\": {\"command\": \"/old\", \"args\": [\"mcp\"]},\n    \"z\": {\"command\": \"/z\"}\n  },\n  \"k\": 1\n}\n",
+                "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"/a\"},\n    \"z\": {\"command\": \"/z\"}\n  },\n  \"k\": 1\n}\n",
+            ),
+            (
+                "{\"mcpServers\":{\"mosaic\":{\"command\":\"/old\"},\"z\":{}}}",
+                "{\"mcpServers\":{\"z\":{}}}",
+            ),
+            (
+                "{\"mcpServers\":{\"z\":{},\"mosaic\":{\"command\":\"/old\"}}}",
+                "{\"mcpServers\":{\"z\":{}}}",
+            ),
+            (
+                "{\n  \"mcpServers\": {\n    \"mosaic\": {\"command\": \"/old\"}\n  }\n}\n",
+                "{\n  \"mcpServers\": {}\n}\n",
+            ),
+        ] {
+            std::fs::write(&path, before).unwrap();
+            assert_eq!(
+                remove_desktop_entry(&path, &entry()).unwrap().state,
+                DesktopState::NotConfigured
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+        }
+        let unchanged = "{\"mcpServers\":{\"z\":{}}}";
+        std::fs::write(&path, unchanged).unwrap();
+        remove_desktop_entry(&path, &entry()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), unchanged);
+        // A broken file is refused and left alone.
+        std::fs::write(&path, "{oops").unwrap();
+        assert!(remove_desktop_entry(&path, &entry()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn a_key_given_twice_is_written_out_whole() {
+        for text in [
+            r#"{"mcpServers": "x", "mcpServers": {}}"#,
+            r#"{"mcpServers": {"mosaic": {"command": "/a"}, "mosaic": {"command": "/b"}}}"#,
+            r#"{"mcpServers": {"mosaic": {"command": "/a"}}, "mcpServers": {"z": {}}}"#,
+        ] {
+            let merged: Value =
+                serde_json::from_str(&merge_desktop_config(Some(text), &entry()).unwrap()).unwrap();
+            assert_eq!(
+                merged["mcpServers"]["mosaic"]["args"],
+                json!(["mcp"]),
+                "{text}"
+            );
+            assert!(splice_server(text, None).is_none(), "{text}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.json");
+        std::fs::write(
+            &path,
+            r#"{"mcpServers": {"mosaic": {}, "mosaic": {"command": "/b"}, "z": {}}}"#,
+        )
+        .unwrap();
+        remove_desktop_entry(&path, &entry()).unwrap();
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(left, json!({"mcpServers": {"z": {}}}));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_follows_a_link_and_keeps_the_first_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("dotfiles")).unwrap();
+        let real = dir.path().join("dotfiles/claude.json");
+        std::fs::write(&real, "{\"mcpServers\": {\"x\": {\"command\": \"/x\"}}}\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let path = dir.path().join("claude_desktop_config.json");
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+
+        write_desktop_config(&path, &entry()).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let written = std::fs::read_to_string(&real).unwrap();
+        assert!(written.contains("\"mosaic\""), "{written}");
+        assert_eq!(
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        // A second change keeps the original under its own name.
+        write_desktop_config(&path, &ServerEntry::for_cli(Path::new("/moved/mosaic"))).unwrap();
+        let original = dir
+            .path()
+            .join("claude_desktop_config.json.before-mosaic.bak");
+        assert_eq!(
+            std::fs::read_to_string(original).unwrap(),
+            "{\"mcpServers\": {\"x\": {\"command\": \"/x\"}}}\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("claude_desktop_config.json.bak")).unwrap(),
+            written
         );
     }
 

@@ -203,6 +203,8 @@ export const commands = {
 	aiSetupStatus: () => __TAURI_INVOKE<AiSetupStatus>("ai_setup_status"),
 	/**  Adds (or updates) Mosaic in Claude Desktop's config, keeping its other servers. */
 	writeClaudeDesktopConfig: () => __TAURI_INVOKE<DesktopStatus>("write_claude_desktop_config"),
+	/**  Takes Mosaic out of Claude Desktop's config, keeping everything else. */
+	removeClaudeDesktopEntry: () => __TAURI_INVOKE<DesktopStatus>("remove_claude_desktop_entry"),
 	/**  Starts the bundled `mosaic mcp` the way Claude Desktop would and checks the MCP handshake. */
 	testMcpConnection: () => __TAURI_INVOKE<ProbeResult>("test_mcp_connection"),
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),

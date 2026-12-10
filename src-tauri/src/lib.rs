@@ -991,6 +991,14 @@ fn write_claude_desktop_config() -> CmdResult<mosaic_core::mcp_setup::DesktopSta
     mosaic_core::mcp_setup::write_desktop_config(&path, &entry)
 }
 
+/// Takes Mosaic out of Claude Desktop's config, keeping everything else.
+#[tauri::command(async)]
+#[specta::specta]
+fn remove_claude_desktop_entry() -> CmdResult<mosaic_core::mcp_setup::DesktopStatus> {
+    let (path, entry) = desktop_target()?;
+    mosaic_core::mcp_setup::remove_desktop_entry(&path, &entry)
+}
+
 /// Starts the bundled `mosaic mcp` the way Claude Desktop would and checks the MCP handshake.
 #[tauri::command(async)]
 #[specta::specta]
@@ -1167,6 +1175,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             install_cli,
             ai_setup_status,
             write_claude_desktop_config,
+            remove_claude_desktop_entry,
             test_mcp_connection,
             update::update_status,
             update::check_updates,

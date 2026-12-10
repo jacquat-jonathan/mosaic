@@ -336,6 +336,8 @@ impl History {
             ("proposals", "binary", "INTEGER NOT NULL DEFAULT 0"),
             ("proposals", "to_path", "TEXT"),
             ("proposals", "update_links", "INTEGER NOT NULL DEFAULT 1"),
+            // After 1.0.0: the agent session that made it (see `Context::proposal_session`).
+            ("proposals", "owner", "TEXT"),
             // After 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
             ("renames", "moved", "INTEGER NOT NULL DEFAULT 0"),
             // After 1.0.0: the workflow run behind a change.
@@ -644,6 +646,8 @@ impl History {
                 params![from, to],
             )
             .map_err(sql_err)?;
+        // Pending proposals follow the file, so accepting one doesn't recreate the old path.
+        self.proposals_renamed(from, to)?;
         self.insert(to, None, "", source, actor, Action::Renamed, Some(from))?;
         let id = self.conn.last_insert_rowid();
         if let Some(lineage) = moved {

@@ -52,8 +52,24 @@ fn renamed_value(r: &mosaic_core::api::Renamed) -> Result<serde_json::Value, Str
     Ok(v)
 }
 
+/// A tool's result as compact JSON (indentation would add a third to every result).
 fn ok<T: Serialize>(value: T) -> ToolResult {
-    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+    serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// The one-time refusal after the app switched vaults (see `MosaicMcp::switched`).
+fn vault_changed(from: &std::path::Path, to: &std::path::Path) -> String {
+    serde_json::json!({
+        "code": "vault_changed",
+        "from": from.display().to_string(),
+        "to": to.display().to_string(),
+        "message": format!(
+            "Not run: the person switched the Mosaic app from the vault at {} to the vault at {}, and this server now works on the new one. Paths, files and proposals you saw before belong to the old vault. If this call is meant for the new vault, make it again; otherwise tell the person.",
+            from.display(),
+            to.display()
+        ),
+    })
+    .to_string()
 }
 
 fn err(e: Error) -> String {
@@ -61,6 +77,7 @@ fn err(e: Error) -> String {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TesseraStatusArgs {
     /// Most recent runs to include (default 20), newest first, without their transcripts.
     limit: Option<usize>,
@@ -75,12 +92,14 @@ struct WorkflowArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PathArg {
     /// Vault-relative path, e.g. `Projects/Plan.md`.
     path: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ListArgs {
     /// Folder to list, vault-relative. Empty for the vault root.
     #[serde(default)]
@@ -88,9 +107,19 @@ struct ListArgs {
     /// Include everything below the folder.
     #[serde(default)]
     recursive: bool,
+    /// Most entries to return (default 2000).
+    #[serde(default)]
+    limit: Option<usize>,
+    /// Entries to skip, to continue a listing that came back truncated (its `next_offset`).
+    #[serde(default)]
+    offset: Option<usize>,
 }
 
+/// `list_files`' default page size.
+const LIST_LIMIT: usize = 2000;
+
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SearchArgs {
     /// Words to find (all must match, prefix match). Supports "exact phrase", tag:name, path:folder.
     query: String,
@@ -99,24 +128,28 @@ struct SearchArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ProposalsArgs {
     /// Maximum proposals (default 30): pending ones first, then recent decisions.
     limit: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IdArg {
     /// A proposal id from list_proposals.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct QueryArgs {
     /// The query, e.g. `tag:project status=active due<today+7 sort:due limit:20`. See the tool description.
     query: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct DaysArgs {
     /// First day, `2026-10-01`. Default: today.
     from: Option<String>,
@@ -125,12 +158,14 @@ struct DaysArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CarryOverArgs {
     /// The day to carry tasks into, `2026-10-04`. Default: today.
     day: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateArgs {
     /// Vault-relative path of the new file, including its extension (`.md`, `.canvas`, …).
     path: String,
@@ -140,6 +175,7 @@ struct CreateArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetPreferencesArgs {
     /// Only the preferences to change, e.g. `{"link_style": "markdown"}`. `folder_colors` changes
     /// only the folders it names: `{"Projects": "blue", "Old": null}` (null removes a color).
@@ -148,6 +184,7 @@ struct SetPreferencesArgs {
     expected_revision: String,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TemplateRuleArg {
     /// Vault-relative folder the rule applies to (and its subfolders); "" for the whole vault.
     folder: String,
@@ -156,6 +193,7 @@ struct TemplateRuleArg {
     template: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetTemplateConfigArgs {
     /// Vault-relative folder holding the templates (not the vault root).
     folder: String,
@@ -170,10 +208,12 @@ struct Starter {
     content: &'static str,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TemplatesArgs {
     path: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct NoteArgs {
     /// Destination note path, including .md. Defaults resolve using its parent folder.
     path: String,
@@ -200,6 +240,7 @@ impl From<NoteArgs> for mosaic_core::templates::TemplateRequest {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct EditArgs {
     path: String,
     /// The complete new content of the file.
@@ -209,6 +250,7 @@ struct EditArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PatchArgs {
     path: String,
     /// Exact text to replace; must occur exactly once in the file.
@@ -220,6 +262,7 @@ struct PatchArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AppendArgs {
     path: String,
     /// Text to add at the end (a newline is inserted first if needed). Creates the file if missing.
@@ -227,6 +270,7 @@ struct AppendArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RenameArgs {
     /// Current vault-relative path of the file or folder.
     from: String,
@@ -237,6 +281,7 @@ struct RenameArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct HistoryArgs {
     path: String,
     /// Maximum versions (default 20), newest first.
@@ -244,6 +289,7 @@ struct HistoryArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RestoreArgs {
     path: String,
     /// Version id from `file_history`.
@@ -253,6 +299,7 @@ struct RestoreArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MoveArgs {
     /// Vault-relative paths of the files and folders to move.
     paths: Vec<String>,
@@ -261,6 +308,7 @@ struct MoveArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ImportArgs {
     /// Vault-relative path for the new file, e.g. `Attachments/chart.png`.
     path: String,
@@ -307,6 +355,7 @@ impl From<FutureSessionPolicyArg> for FutureSessionPolicy {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerListArgs {
     /// Include archived items (default false).
     #[serde(default)]
@@ -317,12 +366,14 @@ struct PlannerListArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTaskIdArgs {
     /// Planner task UUID, obtained from list_planner_tasks.
     id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreatePlannerTaskArgs {
     /// Epic UUID from list_planner_epics, or null for Unassigned.
     #[serde(default)]
@@ -344,6 +395,7 @@ struct CreatePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerTaskArgs {
     /// Planner task UUID.
     id: String,
@@ -365,6 +417,7 @@ struct UpdatePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MovePlannerTaskArgs {
     /// Planner task UUID.
     id: String,
@@ -384,6 +437,7 @@ struct MovePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CompletePlannerTaskArgs {
     id: String,
     /// Revision returned by the latest read; stale revisions are refused.
@@ -397,6 +451,7 @@ struct CompletePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTaskRevisionArgs {
     id: String,
     /// Revision returned by the latest read; stale revisions are refused.
@@ -404,6 +459,7 @@ struct PlannerTaskRevisionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetPlannerTaskReminderArgs {
     /// Planner task UUID.
     id: String,
@@ -415,6 +471,7 @@ struct SetPlannerTaskReminderArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ListPlannerTodosArgs {
     /// Also list ticked-off to-dos (default false: only what is left to do).
     #[serde(default)]
@@ -422,6 +479,7 @@ struct ListPlannerTodosArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AddPlannerTodoArgs {
     /// The to-do's text, e.g. "Call the bank". Leave it out when adding a Board task.
     #[serde(default)]
@@ -437,6 +495,7 @@ struct AddPlannerTodoArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTodoRevisionArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -445,6 +504,7 @@ struct PlannerTodoRevisionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerTodoArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -456,6 +516,7 @@ struct UpdatePlannerTodoArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetPlannerTodoReminderArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -467,6 +528,7 @@ struct SetPlannerTodoReminderArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MovePlannerTodoArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -556,6 +618,7 @@ impl ActivityKindArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerActivityArgs {
     /// Only this kind of item. Omit for the whole planner's feed.
     #[serde(default)]
@@ -576,6 +639,7 @@ struct PlannerActivityArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreatePlannerEpicArgs {
     title: String,
     #[serde(default)]
@@ -586,6 +650,7 @@ struct CreatePlannerEpicArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerEpicArgs {
     /// Epic UUID from list_planner_epics.
     id: String,
@@ -605,6 +670,7 @@ struct UpdatePlannerEpicArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerEpicRevisionArgs {
     /// Epic UUID from list_planner_epics.
     id: String,
@@ -629,6 +695,7 @@ impl ExportFormatArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ExportPlannerArgs {
     /// json: the full backup (epics, tasks, work sessions, events and all activity); csv: one row
     /// per epic, task, work session and event.
@@ -704,6 +771,7 @@ fn export_page_end(content: &str, offset: usize, max: usize) -> usize {
 const ICAL_SOURCE: &str = "ics-file";
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerEventIdArgs {
     /// Event UUID, from list_planner_events or get_planner_calendar (an occurrence's series_id).
     id: String,
@@ -713,6 +781,7 @@ struct PlannerEventIdArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CalendarArgs {
     /// First day, YYYY-MM-DD (default today).
     #[serde(default)]
@@ -727,6 +796,7 @@ struct CalendarArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreatePlannerEventArgs {
     title: String,
     #[serde(default)]
@@ -764,6 +834,7 @@ struct CreatePlannerEventArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerEventArgs {
     /// Event UUID (a series or one-off event, not a replaced occurrence).
     id: String,
@@ -804,6 +875,7 @@ struct UpdatePlannerEventArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CancelOccurrenceArgs {
     /// The recurring event's UUID (series_id in get_planner_calendar).
     series_id: String,
@@ -815,6 +887,7 @@ struct CancelOccurrenceArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ReplaceOccurrenceArgs {
     /// The recurring event's UUID (series_id in get_planner_calendar).
     series_id: String,
@@ -849,6 +922,7 @@ struct ReplaceOccurrenceArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct WorkSessionListArgs {
     /// Only this Board task's sessions (UUID from list_planner_tasks).
     #[serde(default)]
@@ -859,6 +933,7 @@ struct WorkSessionListArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateWorkSessionArgs {
     /// Board task UUID from list_planner_tasks.
     task_id: String,
@@ -874,6 +949,7 @@ struct CreateWorkSessionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdateWorkSessionArgs {
     /// Work session UUID.
     id: String,
@@ -891,6 +967,7 @@ struct UpdateWorkSessionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IcalPreviewArgs {
     /// The iCalendar (.ics) text.
     content: String,
@@ -900,6 +977,7 @@ struct IcalPreviewArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IcalImportArgs {
     /// The same iCalendar (.ics) text you previewed.
     content: String,
@@ -1005,12 +1083,63 @@ mod tests {
         );
         assert_eq!(resource_path("file:///x"), None);
     }
+
+    /// The server answers the handshake before walking the vault: opening it doesn't index, and
+    /// the first index-backed call does.
+    #[tokio::test]
+    async fn opening_doesnt_index_and_the_first_search_does() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Note.md"), "findme\n").unwrap();
+        let ws = open_for_agent(dir.path(), None).unwrap();
+        assert_eq!(ws.index().hash_of("Note.md").unwrap(), None);
+        let mcp = MosaicMcp::new(
+            Some(ws),
+            VaultMode::Pinned,
+            Some(dir.path().to_path_buf()),
+            None,
+        );
+        let found = mcp
+            .search(Parameters(SearchArgs {
+                query: "findme".into(),
+                limit: None,
+            }))
+            .await
+            .unwrap();
+        assert!(found.contains("Note.md"), "{found}");
+    }
 }
 
 /// Largest file an agent can add in one `import_file` call.
 const MAX_IMPORT_BYTES: usize = 20 * 1024 * 1024;
 
+/// The longest JSON-RPC message the server reads: a 20 MB `import_file` in base64 (4/3 of it) with
+/// room for the rest of the call. Longer lines are dropped by the transport without a reply.
+const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+
+/// `import_file`'s data: base64 with or without padding, line breaks and spaces ignored, at most
+/// `MAX_IMPORT_BYTES` once decoded.
+fn decode_import(data: &str) -> Result<Vec<u8>, Error> {
+    use base64::Engine;
+    use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+    let engine = GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    let compact: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let bytes = engine
+        .decode(compact)
+        .map_err(|e| Error::Invalid(format!("data isn't valid base64: {e}")))?;
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(Error::Invalid(format!(
+            "the file is {:.1} MB; the limit is 20 MB",
+            bytes.len() as f64 / 1_048_576.0
+        )));
+    }
+    Ok(bytes)
+}
+
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RenderArgs {
     /// Vault-relative path of a .canvas (or .svg) file.
     path: String,
@@ -1019,6 +1148,7 @@ struct RenderArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CopyArgs {
     /// Vault-relative path of the file to copy.
     from: String,
@@ -1027,6 +1157,7 @@ struct CopyArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetTaskArgs {
     /// Vault-relative path of the note, from the `query` row.
     path: String,
@@ -1062,6 +1193,7 @@ impl TaskWorkflowArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetTaskWorkflowArgs {
     /// Vault-relative path of the note, from the `query` row.
     path: String,
@@ -1077,6 +1209,7 @@ struct SetTaskWorkflowArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MentionsArgs {
     /// Vault-relative path of the note whose title and aliases to look for.
     path: String,
@@ -1085,6 +1218,7 @@ struct MentionsArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct LinkMentionArgs {
     /// The note that mentions it (`source` from list_unlinked_mentions).
     source: String,
@@ -1097,24 +1231,28 @@ struct LinkMentionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ChangeIdArg {
     /// Change id: `id` from list_ai_activity or file_history.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct VersionIdArg {
     /// Version id from file_history or list_ai_activity.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MoveIdArg {
     /// Unfinished move id from list_unfinished_renames.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ActivityArgs {
     /// Maximum changes (default 50), newest first.
     limit: Option<usize>,
@@ -1198,11 +1336,39 @@ pub struct MosaicMcp {
     announced: Arc<std::sync::atomic::AtomicBool>,
     /// The MCP client's name, recorded with every change in the file history.
     actor: Arc<RwLock<Option<String>>>,
+    /// This session's proposal token, kept across vault reopens (see `proposal_session_token`).
+    proposal_session: String,
+    /// Follow mode: the vault the app switched away from and the one it switched to, until the
+    /// next tool call is refused once to tell the agent (see `call_tool`).
+    switched: Arc<Mutex<Option<(PathBuf, PathBuf)>>>,
     tool_router: ToolRouter<Self>,
     /// The app's calendar subscriptions (see `subscriptions`); `None` without an app data folder.
     feeds: Option<Arc<dyn subscriptions::Feeds>>,
     /// When this server last walked the vault, and which vault (it can follow the app's).
     last_sync: Arc<Mutex<Option<(PathBuf, Instant)>>>,
+}
+
+/// Opens `root` for an agent: as the agent, with `--may-change` and the workflow run this server
+/// works for. Every open (at startup, the lazy first one and each follow-mode switch) goes through
+/// here. The index isn't synced: answering the handshake and quick calls mustn't wait for a walk
+/// of a large vault, and the first index-backed call syncs when the app isn't keeping it current
+/// (`MosaicMcp::fresh`).
+pub fn open_for_agent(
+    root: &std::path::Path,
+    may_change: Option<&[String]>,
+) -> mosaic_core::Result<Workspace> {
+    let mut ws = Workspace::open(root)?
+        .validating()
+        .with_source(mosaic_core::history::Source::Agent);
+    if let Some(only) = may_change {
+        ws = ws.with_change_allowlist(only.to_vec());
+    }
+    // A workflow run's server stamps its run on every change, so the app can continue the run's
+    // workflow chain from any note it creates (with any tool).
+    if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
+        ws = ws.with_run(run);
+    }
+    Ok(ws)
 }
 
 /// The app's watcher marks the index every 2 s; older than this, it isn't running.
@@ -1223,9 +1389,14 @@ impl MosaicMcp {
         pinned: Option<PathBuf>,
         may_change: Option<Vec<String>>,
     ) -> Self {
+        let proposal_session = mosaic_core::api::proposal_session_token();
         Self {
             announced: Arc::new(std::sync::atomic::AtomicBool::new(ws.is_some())),
-            ws: Arc::new(RwLock::new(ws.map(Arc::new))),
+            ws: Arc::new(RwLock::new(
+                ws.map(|w| Arc::new(w.with_proposal_session(&proposal_session))),
+            )),
+            proposal_session,
+            switched: Default::default(),
             mode,
             pinned,
             may_change,
@@ -1285,22 +1456,9 @@ impl MosaicMcp {
         };
         if let Some(root) = wanted
             && current.as_ref().is_none_or(|c| root != c.vault.root())
-            && let Ok(next) = Workspace::open(&root)
+            && let Ok(next) = open_for_agent(&root, self.may_change.as_deref())
         {
-            let mut next = next
-                .validating()
-                .with_source(mosaic_core::history::Source::Agent);
-            // Every open (the lazy first one and each follow-mode switch) builds the workspace
-            // here, so the `--may-change` restriction is applied to each one.
-            if let Some(only) = &self.may_change {
-                next = next.with_change_allowlist(only.clone());
-            }
-            // A workflow run's server stamps its run on every change, so the app can continue the
-            // run's workflow chain from any note it creates (with any tool).
-            if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
-                next = next.with_run(run);
-            }
-            let next = Arc::new(next);
+            let next = Arc::new(next.with_proposal_session(&self.proposal_session));
             if let Some(name) = self
                 .actor
                 .read()
@@ -1309,9 +1467,10 @@ impl MosaicMcp {
             {
                 next.set_actor(name);
             }
-            let _ = next.sync(|_, _| {});
+            // Not synced here: the first index-backed call does it (`fresh`), unless the app's
+            // watcher keeps the index current.
             let mut slot = self.ws.write().unwrap_or_else(|p| p.into_inner());
-            // Another call may have switched while this one synced: keep whichever came first.
+            // Another call may have switched meanwhile: keep whichever came first.
             let unchanged = match (&*slot, &current) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1320,10 +1479,26 @@ impl MosaicMcp {
             if !unchanged {
                 return slot.clone();
             }
+            if let Some(old) = &current {
+                // The agent's next call is refused once, and clients relist resources and prompts.
+                *self.switched.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some((old.vault.root().to_path_buf(), root.clone()));
+                self.announced
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             *slot = Some(next.clone());
             return Some(next);
         }
         current
+    }
+
+    /// The MCP client's name, recorded with every change; a vault opened later picks it up in
+    /// `workspace()`.
+    fn remember_actor(&self, name: String) {
+        if let Some(ws) = self.workspace() {
+            ws.set_actor(&name);
+        }
+        *self.actor.write().unwrap_or_else(|p| p.into_inner()) = Some(name);
     }
 
     /// `pause_agents` / `resume_agents`: the new pause state.
@@ -1419,14 +1594,24 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List files and folders (vault-relative paths, kind, size, modified time)."
+        description = "List files and folders (vault-relative paths, kind, size, modified time). Returns an array. When there are more than `limit` entries (default 2000), it returns {entries, truncated: true, total, next_offset} instead: call again with that offset for the rest."
     )]
     async fn list_files(&self, Parameters(a): Parameters<ListArgs>) -> ToolResult {
-        self.ws()
-            .files
-            .list(&a.dir, a.recursive)
-            .map_err(err)
-            .and_then(ok)
+        let entries = self.ws().files.list(&a.dir, a.recursive).map_err(err)?;
+        let offset = a.offset.unwrap_or(0);
+        let limit = a.limit.unwrap_or(LIST_LIMIT).max(1);
+        if offset == 0 && entries.len() <= limit {
+            return ok(entries);
+        }
+        let total = entries.len();
+        let page: Vec<_> = entries.into_iter().skip(offset).take(limit).collect();
+        let next = offset + page.len();
+        ok(serde_json::json!({
+            "entries": page,
+            "truncated": next < total,
+            "total": total,
+            "next_offset": (next < total).then_some(next),
+        }))
     }
 
     #[tool(
@@ -2647,21 +2832,12 @@ impl MosaicMcp {
         description = "Add a binary file (image, PDF…) from base64 data. Never overwrites: a taken name gets \" 1\", \" 2\"… Returns the path used. Embed images in notes with ![[name.png]]."
     )]
     async fn import_file(&self, Parameters(a): Parameters<ImportArgs>) -> ToolResult {
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(a.data.trim())
-            .map_err(|e| err(Error::Invalid(format!("data isn't valid base64: {e}"))))?;
-        if bytes.len() > MAX_IMPORT_BYTES {
-            return Err(err(Error::Invalid(format!(
-                "the file is {} MB; the limit is 20 MB",
-                bytes.len() / 1_048_576
-            ))));
-        }
+        let bytes = decode_import(&a.data).map_err(err)?;
         self.ws()
             .files
             .import(&a.path, &bytes)
             .map_err(err)
-            .and_then(ok)
+            .and_then(written)
     }
 
     #[tool(
@@ -2999,8 +3175,31 @@ impl ServerHandler for MosaicMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // Clients that skip `initialize` (the stateless lifecycle) name themselves on each request.
+        if self
+            .actor
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_none()
+            && let Some(info) = context.meta.client_info()
+        {
+            self.remember_actor(info.name);
+        }
         if request.name != "vault_guide" && self.open_vault(&context.peer).await.is_none() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(self.no_vault())]).into());
+        }
+        // The person switched vaults in the app since the agent's last call: refuse this one call,
+        // so a change meant for the old vault isn't made in the new one without the agent knowing.
+        if request.name != "vault_guide"
+            && let Some((from, to)) = self
+                .switched
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+        {
+            return Ok(
+                CallToolResult::error(vec![ContentBlock::text(vault_changed(&from, &to))]).into(),
+            );
         }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await
@@ -3010,9 +3209,16 @@ impl ServerHandler for MosaicMcp {
     /// context without a tool call. Hidden folders (Settings › AI) are left out.
     async fn list_resources(
         &self,
-        _request: Option<PaginatedRequestParams>,
+        request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
+        // The cursor is how many notes earlier pages listed.
+        let skip = match request.and_then(|r| r.cursor) {
+            Some(cursor) => cursor.parse::<usize>().map_err(|_| {
+                ErrorData::invalid_params(format!("unknown cursor {cursor:?}"), None)
+            })?,
+            None => 0,
+        };
         if self.open_vault(&context.peer).await.is_none() {
             return Ok(ListResourcesResult::with_all_items(vec![]));
         }
@@ -3021,9 +3227,14 @@ impl ServerHandler for MosaicMcp {
             .files
             .list("", true)
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        let resources = entries
+        let notes: Vec<_> = entries
             .into_iter()
             .filter(|e| !e.is_dir && e.path.to_lowercase().ends_with(".md"))
+            .collect();
+        let more = notes.len() > skip + MAX_RESOURCES;
+        let resources = notes
+            .into_iter()
+            .skip(skip)
             .take(MAX_RESOURCES)
             .map(|e| {
                 let title = e.name.strip_suffix(".md").unwrap_or(&e.name).to_string();
@@ -3033,7 +3244,9 @@ impl ServerHandler for MosaicMcp {
                     .with_size(e.size)
             })
             .collect();
-        Ok(ListResourcesResult::with_all_items(resources))
+        let mut page = ListResourcesResult::with_all_items(resources);
+        page.next_cursor = more.then(|| (skip + MAX_RESOURCES).to_string());
+        Ok(page)
     }
 
     async fn read_resource(
@@ -3120,12 +3333,7 @@ impl ServerHandler for MosaicMcp {
         request: InitializeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
-        let name = request.client_info.name.clone();
-        // A vault opened later picks the name up in `workspace()`.
-        if let Some(ws) = self.workspace() {
-            ws.set_actor(&name);
-        }
-        *self.actor.write().unwrap_or_else(|p| p.into_inner()) = Some(name);
+        self.remember_actor(request.client_info.name.clone());
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }
@@ -3136,7 +3344,7 @@ impl ServerHandler for MosaicMcp {
             .map(|ws| ws.vault.root().display().to_string());
         let which = match (self.mode, root) {
             (VaultMode::FollowApp, Some(root)) => format!(
-                "the vault open in the Mosaic app (now {root}; it follows when the human switches vaults)"
+                "the vault open in the Mosaic app (now {root}; it follows when the human switches vaults, and the first call after a switch fails once with code vault_changed so you can check it was meant for the new vault)"
             ),
             (VaultMode::FollowApp, None) => "the vault open in the Mosaic app (none is open yet: until the human opens one, tools explain what to do)".to_string(),
             (VaultMode::Pinned, Some(root)) => format!("the Mosaic vault at {root}"),
@@ -3169,7 +3377,13 @@ pub async fn serve(
     may_change: Option<Vec<String>>,
 ) -> anyhow::Result<()> {
     let service = MosaicMcp::new(ws, mode, pinned, may_change)
-        .serve(rmcp::transport::stdio())
+        .serve(
+            rmcp::transport::async_rw::AsyncRwTransport::new_server(
+                tokio::io::stdin(),
+                tokio::io::stdout(),
+            )
+            .with_max_line_length(MAX_MESSAGE_BYTES),
+        )
         .await?;
     service.waiting().await?;
     Ok(())

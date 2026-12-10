@@ -179,6 +179,8 @@ enum Action<'a> {
     CloseWindow,
     Quit,
     OpenUrl(&'static str),
+    /// Close the quick capture window (⌘W while it is in front).
+    DismissCapture,
     Ignore,
 }
 
@@ -193,9 +195,28 @@ fn action(id: &str) -> Action<'_> {
     }
 }
 
+/// The command that ⌘W runs in the main window.
+const CLOSE_TAB: &str = "close-tab";
+
+/// Menu shortcuts are app-wide, but the vault commands act on the main window. While quick capture
+/// is in front they would run there unseen, so they are dropped; closing closes capture instead.
+fn route(action: Action<'_>, capture_in_front: bool) -> Action<'_> {
+    if !capture_in_front {
+        return action;
+    }
+    match action {
+        Action::CloseWindow | Action::RunCommand(CLOSE_TAB) => Action::DismissCapture,
+        Action::RunCommand(_) => Action::Ignore,
+        other => other,
+    }
+}
+
 /// Runs a chosen menu item (registered on every platform; only macOS has the items).
 pub(crate) fn on_event(app: &AppHandle, id: &str) {
-    match action(id) {
+    let capture_in_front = app
+        .get_webview_window(crate::capture::LABEL)
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    match route(action(id), capture_in_front) {
         Action::RunCommand(command) => {
             let _ = app.emit_to("main", MENU_COMMAND_EVENT, command);
         }
@@ -213,6 +234,7 @@ pub(crate) fn on_event(app: &AppHandle, id: &str) {
         Action::OpenUrl(url) => {
             let _ = app.opener().open_url(url, None::<&str>);
         }
+        Action::DismissCapture => crate::capture::dismiss(app),
         Action::Ignore => {}
     }
 }
@@ -398,6 +420,35 @@ mod tests {
         ] {
             assert!(edit.contains(&Entry::Native(native)), "{native:?}");
         }
+    }
+
+    #[test]
+    fn shortcuts_pressed_in_quick_capture_never_reach_the_main_window() {
+        assert!(command_ids().contains(&CLOSE_TAB));
+        // ⌘W closes the capture window, not a tab behind it.
+        assert_eq!(route(action(CLOSE_TAB), true), Action::DismissCapture);
+        assert_eq!(route(action(CLOSE_WINDOW), true), Action::DismissCapture);
+        // ⌘N, ⌘, and the rest would act on the vault unseen.
+        for id in command_ids() {
+            if id != CLOSE_TAB {
+                assert_eq!(route(action(id), true), Action::Ignore, "{id}");
+            }
+        }
+        assert_eq!(route(action(QUIT), true), Action::Quit);
+        assert_eq!(
+            route(action(OPEN_GITHUB), true),
+            Action::OpenUrl(GITHUB_URL)
+        );
+        // With the main window in front nothing changes.
+        assert_eq!(
+            route(action("new-note"), false),
+            Action::RunCommand("new-note")
+        );
+        assert_eq!(
+            route(action(CLOSE_TAB), false),
+            Action::RunCommand(CLOSE_TAB)
+        );
+        assert_eq!(route(action(CLOSE_WINDOW), false), Action::CloseWindow);
     }
 
     #[test]

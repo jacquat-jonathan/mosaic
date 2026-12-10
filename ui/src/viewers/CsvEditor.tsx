@@ -75,7 +75,10 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
   const doc = useMemo(() => parseCsv(buffer.content ?? "", buffer.path), [buffer.content, buffer.path]);
   const width = Math.max(1, ...doc.rows.map((r) => r.length));
 
-  const commit = (rows: string[][]) => useWorkspace.getState().edit(buffer.path, serializeCsv({ ...doc, rows }));
+  const commit = (rows: string[][], seeded = false) =>
+    useWorkspace
+      .getState()
+      .edit(buffer.path, serializeCsv({ ...doc, rows, trailingNewline: doc.trailingNewline || seeded }));
   const setCell = (r: number, c: number, value: string) => {
     if ((doc.rows[r]?.[c] ?? "") === value) return;
     const rows = doc.rows.map((row) => [...row]);
@@ -83,15 +86,19 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     rows[r][c] = value;
     commit(rows);
   };
+  // An empty file has no header to extend, so the first row or column starts one.
   const addRow = (at: number) => {
+    if (!doc.rows.length) return commit([["column 1"], [""]], true);
     const rows = doc.rows.map((row) => [...row]);
     rows.splice(at, 0, Array(width).fill(""));
     commit(rows);
   };
-  const addColumn = () =>
+  const addColumn = () => {
+    if (!doc.rows.length) return commit([["column 1"]], true);
     commit(
       doc.rows.map((row, i) => [...row, ...Array(width - row.length).fill(""), i === 0 ? `column ${width + 1}` : ""]),
     );
+  };
   const deleteRow = (r: number) => commit(doc.rows.filter((_, i) => i !== r));
   const deleteColumn = (c: number) => commit(doc.rows.map((row) => row.filter((_, i) => i !== c)));
 

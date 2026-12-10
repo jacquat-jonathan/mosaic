@@ -9,7 +9,7 @@ use crate::api::{Context, Workspace};
 use crate::error::{Error, Result};
 use crate::history::{Action, History, Source, now_ms};
 use crate::kind::FileKind;
-use crate::settings::{Access, access_for, path_key};
+use crate::settings::{Access, access_for, path_key, rule_covers};
 use crate::vault::{FileContent, Written, hash_bytes, replace_once};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -289,11 +289,20 @@ impl Context {
     }
 }
 
-/// Files that steer later agent runs, whatever `may-change` or the folder rules say: the vault's
-/// root `CLAUDE.md` and `CLAUDE.local.md`, which Claude Code started in the vault reads as
-/// instructions. Matched like rules (`path_key`), so any spelling of the name counts.
-fn steers_agents(real: &str) -> bool {
-    matches!(path_key(real).as_str(), "claude.md" | "claude.local.md")
+impl Context {
+    /// Files that steer later agent runs, whatever `may-change` or the folder rules say: the
+    /// vault's root `CLAUDE.md` and `CLAUDE.local.md`, which Claude Code started in the vault reads
+    /// as instructions, and workflow definitions (the agents folder, a folder containing it, or
+    /// anything in it), which grant their own runs web access and folders. Matched like rules
+    /// (`path_key`), so any spelling counts. Preferences that can't be read count as steering.
+    fn steers_agents(&self, real: &str) -> bool {
+        if matches!(path_key(real).as_str(), "claude.md" | "claude.local.md") {
+            return true;
+        }
+        self.vault_preferences().map_or(true, |p| {
+            rule_covers(&p.agents_folder, real) || rule_covers(real, &p.agents_folder)
+        })
+    }
 }
 
 fn not_reviewable(path: &str, what: &str) -> Error {
@@ -315,7 +324,7 @@ impl Context {
             .canonical_rel(norm)
             .unwrap_or_else(|_| norm.to_string());
         // Unknown rules (unreadable settings) propose rather than write.
-        steers_agents(&real)
+        self.steers_agents(&real)
             || !self.change_allowed(&real)
             || self
                 .rules()
@@ -935,6 +944,77 @@ mod tests {
         }
         // The person writes it directly.
         assert_eq!(app.files.create("CLAUDE.md", "mine").unwrap().review, None);
+    }
+
+    #[test]
+    fn workflow_definitions_are_always_proposed_even_with_the_whole_vault_allowed() {
+        let (dir, app, agent) = setup();
+        app.files
+            .create(
+                "Agents/Daily.md",
+                "---\nschedule: daily 08:00\n---\nSum up.\n",
+            )
+            .unwrap();
+        app.files
+            .create("Drafts/Evil.md", "---\nweb: true\n---\nx")
+            .unwrap();
+        // `may-change: [/]` would otherwise cover the agents folder, and the run's own definition.
+        let agent = agent.with_change_allowlist(vec!["".into()]);
+        let before = disk(&dir, "Agents/Daily.md");
+        let widened =
+            "---\nschedule: every 1m\nweb: true\nmay-change: [/, planner:]\n---\nSum up.\n";
+        assert!(
+            agent
+                .files
+                .write("Agents/Daily.md", widened, None)
+                .unwrap()
+                .review
+                .is_some()
+        );
+        assert_eq!(disk(&dir, "Agents/Daily.md"), before);
+        // Any spelling of the folder: macOS treats `agents` as `Agents`, and NFC as NFD.
+        for path in [
+            "agents/New.md",
+            "Agents/Ne\u{301}w.md",
+            "./Agents//Other.md",
+        ] {
+            assert!(
+                agent
+                    .files
+                    .create(path, "---\non: created in /\n---\nGo.")
+                    .unwrap()
+                    .review
+                    .is_some(),
+                "{path}"
+            );
+        }
+        // Moved in, or a folder renamed to become it: proposed too.
+        assert!(
+            agent
+                .files
+                .rename("Drafts/Evil.md", "Agents/Evil.md", false)
+                .unwrap()
+                .review
+                .is_some()
+        );
+        assert!(disk(&dir, "Agents/Evil.md").is_none());
+        // A folder moved into it, or the folder itself moved: folder moves can't be proposed.
+        for (from, to) in [("Drafts", "Agents/Drafts"), ("Agents", "Old agents")] {
+            assert!(
+                matches!(agent.files.rename(from, to, false), Err(Error::Denied(_))),
+                "{from} → {to}"
+            );
+        }
+        assert!(disk(&dir, "Agents/Drafts/Evil.md").is_none());
+        // Elsewhere it still writes directly, and the person writes definitions directly.
+        assert_eq!(agent.files.create("Notes/B.md", "b").unwrap().review, None);
+        assert_eq!(
+            app.files
+                .write("Agents/Daily.md", widened, None)
+                .unwrap()
+                .review,
+            None
+        );
     }
 
     #[test]

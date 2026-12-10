@@ -24,7 +24,9 @@ not; `tick` and `dispatch_created` leave unapproved workflows out, so they make 
 whose state folder is new starts with nothing approved; one whose state already showed scheduler use
 when the file was first made approves the definitions it has then (the upgrade). The app approves a
 definition when the person saves it in the editor or the workflow form, or allows it in Workflows;
-only the app can approve. Run now, run on an item and test events need no approval.
+only the app can approve. Run now, run on an item and test events need no approval. Changes by
+agents and the CLI under the agents folder (or to the root `CLAUDE.md`) are always proposals
+(`Context::steers_agents`), whatever `may-change` allows, and accepting one doesn't approve it.
 
 Claude Code is started with `mosaic_core::chat::claude_args` from a folder of Mosaic's own
 (`<Application Support>/claude`), never the vault: only the person's own settings load

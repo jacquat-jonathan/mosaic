@@ -318,6 +318,63 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_definition_runs_on_its_own_only_once_the_person_allows_it() {
+        let (d, app) = vault(&[("Notes/A.md", "a")]);
+        let agent = Workspace::with_history_file(
+            Vault::open(d.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &d.path().join(".history-test.db"),
+        )
+        .with_source(Source::Agent)
+        .with_change_allowlist(vec!["".into()]);
+        let support = tempfile::tempdir().unwrap();
+        let state = VaultState::in_dir(support.path().join("v")).unwrap();
+        let schedule = &causes()[0].0;
+        // Created by an agent: a proposal, and once the person accepts it, still not approved.
+        let id = agent
+            .files
+            .create("Agents/W.md", SCHEDULED)
+            .unwrap()
+            .review
+            .unwrap();
+        assert!(app.agents().unwrap().is_empty());
+        app.review().accept(id, false).unwrap();
+        let w = app.agent("w").unwrap();
+        assert!(check_run(&app, &state, &w, schedule).is_err());
+        assert!(approved_only(&app, &state, app.agents().unwrap()).is_empty());
+        let shown = pending(&app, &state).unwrap().remove(0);
+        approve(
+            &app,
+            &state,
+            &[WorkflowApproval {
+                path: shown.path,
+                hash: shown.hash,
+            }],
+        )
+        .unwrap();
+        assert!(check_run(&app, &state, &w, schedule).is_ok());
+        // Edited by an agent (its grants widened): proposed, and accepted it waits again.
+        let id = agent
+            .files
+            .write(
+                "Agents/W.md",
+                &SCHEDULED.replace("may-change: [/]", "may-change: [/, planner:]"),
+                None,
+            )
+            .unwrap()
+            .review
+            .unwrap();
+        assert!(
+            check_run(&app, &state, &w, schedule).is_ok(),
+            "unchanged until accepted"
+        );
+        app.review().accept(id, false).unwrap();
+        let w = app.agent("w").unwrap();
+        assert!(check_run(&app, &state, &w, schedule).is_err());
+        assert_eq!(pending(&app, &state).unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_vault_already_scheduled_here_keeps_its_workflows_after_the_upgrade() {
         let (_d, ws) = vault(&[("Agents/W.md", SCHEDULED)]);
         let support = tempfile::tempdir().unwrap();

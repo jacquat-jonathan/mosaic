@@ -3911,3 +3911,81 @@ fn a_client_without_initialize_is_still_named_in_the_history() {
         .unwrap_or_default();
     assert!(text.contains("stateless-client"), "{res}");
 }
+
+/// Big listings come in pages, and results are compact JSON.
+#[test]
+fn large_listings_are_paged() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..5 {
+        std::fs::write(dir.path().join(format!("N{i}.md")), "x").unwrap();
+    }
+    let mut c = Client::start(dir.path());
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "list_files", "arguments": {} }),
+    );
+    let text = res["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!text.contains('\n'), "compact: {text}");
+    let all: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 5);
+    let (err, first) = c.call("list_files", json!({ "limit": 2 }));
+    assert!(!err, "{first}");
+    assert_eq!(
+        (
+            first["truncated"].clone(),
+            first["total"].clone(),
+            first["next_offset"].clone()
+        ),
+        (json!(true), json!(5), json!(2))
+    );
+    let (_, last) = c.call("list_files", json!({ "limit": 2, "offset": 4 }));
+    assert_eq!(last["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(last["truncated"], false);
+    assert!(last["next_offset"].is_null());
+    let mut paths: Vec<Value> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let (_, page) = c.call("list_files", json!({ "limit": 2, "offset": offset }));
+        paths.extend(
+            page["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["path"].clone()),
+        );
+        match page["next_offset"].as_u64() {
+            Some(next) => offset = next,
+            None => break,
+        }
+    }
+    assert_eq!(
+        paths,
+        all.as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// More notes than one resources page holds: the list continues with `nextCursor`.
+#[test]
+fn resources_list_continues_with_a_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..5_003 {
+        std::fs::write(dir.path().join(format!("N{i}.md")), "").unwrap();
+    }
+    let mut c = Client::start(dir.path());
+    let first = c.request("resources/list", json!({}));
+    assert_eq!(
+        first["result"]["resources"].as_array().unwrap().len(),
+        5_000
+    );
+    let cursor = first["result"]["nextCursor"]
+        .as_str()
+        .expect("a cursor")
+        .to_string();
+    let rest = c.request("resources/list", json!({ "cursor": cursor }));
+    assert_eq!(rest["result"]["resources"].as_array().unwrap().len(), 3);
+    assert!(rest["result"]["nextCursor"].is_null());
+}

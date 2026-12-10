@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Big vaults stay readable for AI apps:** listing every file of a large vault now comes in pages of 2,000 that the AI app can continue, notes offered as attachments continue past the first 5,000, and every tool result is about a third smaller.
 - **AI apps connect at once to large vaults:** `mosaic mcp` answers an AI app's connection before reading the vault, so a large vault with a fresh search index no longer makes the app report that it failed to connect. While Mosaic is open and keeping the index current, starting an AI app no longer re-reads the whole vault.
 - **Long AI changes are easier to review:** the review dialog shows three lines around each change and folds the rest behind **Show N unchanged lines**, shows the first 400 lines of a very long new file with the rest one click away, and has **Previous change** and **Next change** buttons (or press P and N).
 - **Reviewing an AI change to a long note shows just the change:** a one-line edit in a note of thousands of lines no longer appears as the whole note deleted and added back, so each change can be accepted on its own. A note with Windows line breaks rewritten with Mac ones shows only its text changes, with a note that the line endings change.

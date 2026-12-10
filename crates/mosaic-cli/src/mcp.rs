@@ -52,8 +52,9 @@ fn renamed_value(r: &mosaic_core::api::Renamed) -> Result<serde_json::Value, Str
     Ok(v)
 }
 
+/// A tool's result as compact JSON (indentation would add a third to every result).
 fn ok<T: Serialize>(value: T) -> ToolResult {
-    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+    serde_json::to_string(&value).map_err(|e| e.to_string())
 }
 
 /// The one-time refusal after the app switched vaults (see `MosaicMcp::switched`).
@@ -106,7 +107,16 @@ struct ListArgs {
     /// Include everything below the folder.
     #[serde(default)]
     recursive: bool,
+    /// Most entries to return (default 2000).
+    #[serde(default)]
+    limit: Option<usize>,
+    /// Entries to skip, to continue a listing that came back truncated (its `next_offset`).
+    #[serde(default)]
+    offset: Option<usize>,
 }
+
+/// `list_files`' default page size.
+const LIST_LIMIT: usize = 2000;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1584,14 +1594,24 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List files and folders (vault-relative paths, kind, size, modified time)."
+        description = "List files and folders (vault-relative paths, kind, size, modified time). Returns an array. When there are more than `limit` entries (default 2000), it returns {entries, truncated: true, total, next_offset} instead: call again with that offset for the rest."
     )]
     async fn list_files(&self, Parameters(a): Parameters<ListArgs>) -> ToolResult {
-        self.ws()
-            .files
-            .list(&a.dir, a.recursive)
-            .map_err(err)
-            .and_then(ok)
+        let entries = self.ws().files.list(&a.dir, a.recursive).map_err(err)?;
+        let offset = a.offset.unwrap_or(0);
+        let limit = a.limit.unwrap_or(LIST_LIMIT).max(1);
+        if offset == 0 && entries.len() <= limit {
+            return ok(entries);
+        }
+        let total = entries.len();
+        let page: Vec<_> = entries.into_iter().skip(offset).take(limit).collect();
+        let next = offset + page.len();
+        ok(serde_json::json!({
+            "entries": page,
+            "truncated": next < total,
+            "total": total,
+            "next_offset": (next < total).then_some(next),
+        }))
     }
 
     #[tool(
@@ -3185,9 +3205,16 @@ impl ServerHandler for MosaicMcp {
     /// context without a tool call. Hidden folders (Settings › AI) are left out.
     async fn list_resources(
         &self,
-        _request: Option<PaginatedRequestParams>,
+        request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
+        // The cursor is how many notes earlier pages listed.
+        let skip = match request.and_then(|r| r.cursor) {
+            Some(cursor) => cursor.parse::<usize>().map_err(|_| {
+                ErrorData::invalid_params(format!("unknown cursor {cursor:?}"), None)
+            })?,
+            None => 0,
+        };
         if self.open_vault(&context.peer).await.is_none() {
             return Ok(ListResourcesResult::with_all_items(vec![]));
         }
@@ -3196,9 +3223,14 @@ impl ServerHandler for MosaicMcp {
             .files
             .list("", true)
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        let resources = entries
+        let notes: Vec<_> = entries
             .into_iter()
             .filter(|e| !e.is_dir && e.path.to_lowercase().ends_with(".md"))
+            .collect();
+        let more = notes.len() > skip + MAX_RESOURCES;
+        let resources = notes
+            .into_iter()
+            .skip(skip)
             .take(MAX_RESOURCES)
             .map(|e| {
                 let title = e.name.strip_suffix(".md").unwrap_or(&e.name).to_string();
@@ -3208,7 +3240,9 @@ impl ServerHandler for MosaicMcp {
                     .with_size(e.size)
             })
             .collect();
-        Ok(ListResourcesResult::with_all_items(resources))
+        let mut page = ListResourcesResult::with_all_items(resources);
+        page.next_cursor = more.then(|| (skip + MAX_RESOURCES).to_string());
+        Ok(page)
     }
 
     async fn read_resource(

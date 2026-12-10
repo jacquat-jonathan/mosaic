@@ -88,15 +88,18 @@ const codePointOrder = (a: string, b: string) => {
   }
 };
 
+/** How names are compared: lower case in NFC, as macOS treats `Plan`/`plan` and NFC/NFD `Café` as one. */
+const fold = (s: string): string => s.normalize("NFC").toLowerCase().normalize("NFC");
+
 /** An exact vault path, else a file whose path ends with `/name`: in `fromDir` first, then the shortest. */
 function lookup(name: string, files: Entry[], fromDir: string): string | null {
-  const exact = files.find((e) => e.path.toLowerCase() === name);
+  const exact = files.find((e) => fold(e.path) === name);
   if (exact) return exact.path;
   const matches = files
-    .filter((e) => e.path.toLowerCase().endsWith(`/${name}`))
+    .filter((e) => fold(e.path).endsWith(`/${name}`))
     .map((e) => e.path)
     .sort((a, b) => scalarLength(a) - scalarLength(b) || codePointOrder(a, b));
-  return matches.find((p) => parentOf(p).toLowerCase() === fromDir.toLowerCase()) ?? matches[0] ?? null;
+  return matches.find((p) => fold(parentOf(p)) === fold(fromDir)) ?? matches[0] ?? null;
 }
 
 /**
@@ -122,20 +125,20 @@ export function resolveLink(
   } else if (markdown || t.startsWith("../")) {
     const rel = joinRelative(fromDir, t);
     if (rel !== null) {
-      for (const name of candidates(rel.toLowerCase())) {
-        const exact = files.find((e) => e.path.toLowerCase() === name);
+      for (const name of candidates(fold(rel))) {
+        const exact = files.find((e) => fold(e.path) === name);
         if (exact) return exact.path;
       }
     }
     if (t.startsWith("../")) return null;
   }
-  const lower = t.toLowerCase();
+  const lower = fold(t);
   for (const name of candidates(lower)) {
     const found = lookup(name, files, fromDir);
     if (found) return found;
   }
   if (!lower.includes("/")) {
-    const alias = aliases.find(([a]) => a.toLowerCase() === lower);
+    const alias = aliases.find(([a]) => fold(a) === lower);
     if (alias) return alias[1];
   }
   return null;

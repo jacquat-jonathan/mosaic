@@ -1,5 +1,5 @@
-//! Owns derived-index recovery. At most three automatic retries (2/4/8 seconds), then an explicit
-//! rebuild is required. The worker is stopped on vault replacement and never holds an app lock
+//! Owns derived-index recovery. Retries after 2, 4 and 8 seconds, then every minute with an
+//! incremental sync (a disk or cloud folder that is away for a while comes back on its own). The worker is stopped on vault replacement and never holds an app lock
 //! while scanning. Diagnostics contain stable codes, not absolute paths or note content.
 use mosaic_core::Workspace;
 use mosaic_core::index_health::{IndexHealth, IndexStatus};
@@ -35,9 +35,8 @@ struct Retries {
 }
 impl Retries {
     fn failed(&mut self, now: Instant) {
-        self.next = [2, 4, 8]
-            .get(self.attempts)
-            .map(|seconds| now + Duration::from_secs(*seconds));
+        let seconds = [2, 4, 8].get(self.attempts).copied().unwrap_or(60);
+        self.next = Some(now + Duration::from_secs(seconds));
         self.attempts += 1;
     }
     fn ready(&self, now: Instant) -> bool {
@@ -174,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn retries_are_bounded_and_back_off_without_sleeping() {
+    fn retries_back_off_then_continue_every_minute_without_sleeping() {
         let mut retries = Retries::default();
         let now = Instant::now();
         for seconds in [2, 4, 8] {
@@ -182,8 +181,12 @@ mod tests {
             assert!(!retries.ready(now + Duration::from_secs(seconds - 1)));
             assert!(retries.ready(now + Duration::from_secs(seconds)));
         }
-        retries.failed(now);
-        assert!(!retries.ready(now + Duration::from_secs(10000)));
+        // Then once a minute, for as long as it fails.
+        for _ in 0..3 {
+            retries.failed(now);
+            assert!(!retries.ready(now + Duration::from_secs(59)));
+            assert!(retries.ready(now + Duration::from_secs(60)));
+        }
         retries = Retries::default();
         retries.failed(now);
         assert!(retries.ready(now + Duration::from_secs(2)));

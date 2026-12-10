@@ -22,9 +22,15 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Lookup key for a link target or a path: lower-case last segment without `.md`.
+/// How names are compared: lower case in NFC, because macOS treats `Plan` and `plan`, and the
+/// NFC and NFD spellings of `Café`, as one name (Finder stores NFD, typed links are NFC).
+fn fold(s: &str) -> String {
+    crate::settings::path_key(s)
+}
+
+/// Lookup key for a link target or a path: lower-case (NFC) last segment without `.md`.
 pub fn link_key(target: &str) -> String {
-    let name = file_name(target).to_lowercase();
+    let name = fold(file_name(target));
     name.strip_suffix(".md").map(str::to_string).unwrap_or(name)
 }
 
@@ -50,9 +56,9 @@ impl FileSet {
     ) -> Self {
         let mut fs = FileSet::default();
         for p in paths {
-            fs.by_lower_path.insert(p.to_lowercase(), p.to_string());
+            fs.by_lower_path.insert(fold(p), p.to_string());
             fs.by_name
-                .entry(file_name(p).to_lowercase())
+                .entry(fold(file_name(p)))
                 .or_default()
                 .push(p.to_string());
         }
@@ -68,14 +74,14 @@ impl FileSet {
         }
         for (alias, path) in aliases {
             fs.aliases
-                .entry(alias.to_lowercase())
+                .entry(fold(alias))
                 .or_insert_with(|| path.to_string());
         }
         fs
     }
 
     pub fn contains(&self, path: &str) -> bool {
-        self.by_lower_path.contains_key(&path.to_lowercase())
+        self.by_lower_path.contains_key(&fold(path))
     }
 
     fn lookup(&self, name: &str, from_dir: &str) -> Option<String> {
@@ -86,12 +92,12 @@ impl FileSet {
         let suffix = format!("/{name}");
         let matches: Vec<&String> = candidates
             .iter()
-            .filter(|p| p.to_lowercase().ends_with(&suffix))
+            .filter(|p| fold(p).ends_with(&suffix))
             .collect();
-        let from_dir = from_dir.to_lowercase();
+        let from_dir = fold(from_dir);
         matches
             .iter()
-            .find(|p| parent(p).to_lowercase() == from_dir)
+            .find(|p| fold(parent(p)) == from_dir)
             .or_else(|| matches.first())
             .map(|p| (*p).clone())
     }
@@ -110,7 +116,7 @@ impl FileSet {
             t = t.trim_start_matches('/').to_string();
         } else if markdown || t.starts_with("../") {
             if let Some(rel) = join_relative(from_dir, &t) {
-                let lower = rel.to_lowercase();
+                let lower = fold(&rel);
                 for name in candidates(&lower) {
                     if let Some(p) = self.by_lower_path.get(&name) {
                         return Some(p.clone());
@@ -121,7 +127,7 @@ impl FileSet {
                 return None;
             }
         }
-        let lower = t.to_lowercase();
+        let lower = fold(&t);
         for name in candidates(&lower) {
             if let Some(p) = self.lookup(&name, from_dir) {
                 return Some(p);

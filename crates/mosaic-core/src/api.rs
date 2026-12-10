@@ -921,6 +921,14 @@ impl Context {
         result
     }
 
+    /// Drops a moved path (and everything under it) from the index.
+    fn forget_indexed(&self, path: &str) {
+        let mut index = self.index();
+        if let Err(e) = index.forget(path) {
+            self.index_failed(&index, IndexProblem::Refresh, e.code());
+        }
+    }
+
     pub(crate) fn reindex(&self, path: &str) {
         // Index errors never fail a successful file operation; the next sync repairs them.
         let _ = self.refresh_index(path);
@@ -999,13 +1007,15 @@ impl Workspace {
                     .for_each(|value| *value = (u64::MAX, u64::MAX));
             }
             let plan = SyncPlan::new(&self.vault, known)?;
+            let mut stats = plan.stats.clone();
             for batch in plan.batches() {
                 if !current() {
                     return Ok(None);
                 }
                 progress(batch.done, plan.total);
-                self.index()
-                    .apply_sync(&self.vault, batch.changed, batch.removed)?;
+                stats.unreadable +=
+                    self.index()
+                        .apply_sync(&self.vault, batch.changed, batch.removed)?;
             }
             if !current() {
                 return Ok(None);
@@ -1019,13 +1029,14 @@ impl Workspace {
                 ));
             }
             health.synced_token = Some(token);
+            health.snapshot.unreadable = stats.unreadable;
             if !health.watcher_required || health.snapshot.watching {
                 health.snapshot.status = IndexStatus::Healthy;
                 health.snapshot.diagnostic = None;
             } else {
                 health.snapshot.status = IndexStatus::Degraded;
             }
-            Ok(Some(plan.stats))
+            Ok(Some(stats))
         })();
         if let Err(e) = &result {
             self.index_failed(&self.index(), IndexProblem::Scan, e.code());
@@ -1105,20 +1116,20 @@ impl FileService {
 
     pub fn read(&self, path: &str) -> Result<FileContent> {
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm)
             && let Some(f) = self.read_in_review(&norm)?
         {
             return Ok(f);
         }
-        self.vault.read(path)
+        self.vault.read(&norm)
     }
 
     /// A file's bytes as `read` sees it (any kind of file, an image too): a hidden path reads as
     /// "not found", and in a review folder your pending proposal is what you get.
     pub fn read_bytes(&self, path: &str) -> Result<Vec<u8>> {
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm)
             && let Some(f) = self.read_in_review(&norm)?
         {
@@ -1137,11 +1148,11 @@ impl FileService {
 
     pub fn create(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_create(&norm, content);
         }
-        let w = self.vault.create(path, content)?;
+        let w = self.vault.create(&norm, content)?;
         self.record(&w.path, Action::Created);
         self.reindex(&w.path);
         Ok(w)
@@ -1612,12 +1623,12 @@ impl Workspace {
 impl FileService {
     pub fn write(&self, path: &str, content: &str, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_write(&norm, content, expected_hash);
         }
-        let existed = self.keep_before(path);
-        let w = self.vault.write(path, content, expected_hash)?;
+        let existed = self.keep_before(&norm);
+        let w = self.vault.write(&norm, content, expected_hash)?;
         self.record(
             &w.path,
             if existed {
@@ -1632,12 +1643,12 @@ impl FileService {
 
     pub fn append(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_append(&norm, content);
         }
-        let existed = self.keep_before(path);
-        let w = self.vault.append(path, content)?;
+        let existed = self.keep_before(&norm);
+        let w = self.vault.append(&norm, content)?;
         self.record(
             &w.path,
             if existed {
@@ -1664,7 +1675,7 @@ impl FileService {
     pub fn set_task(&self, path: &str, line: usize, text: &str, done: bool) -> Result<Written> {
         // A hidden note reads as missing, before a conflict could reveal its hash.
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let (content, hash) = self
             .text_to_edit(&norm)?
             .ok_or_else(|| Error::NotFound(norm.clone()))?;
@@ -1698,7 +1709,7 @@ impl FileService {
             )));
         }
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let (content, hash) = self
             .text_to_edit(&norm)?
             .ok_or_else(|| Error::NotFound(norm.clone()))?;
@@ -1738,12 +1749,12 @@ impl FileService {
         expected_hash: Option<&str>,
     ) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_patch(&norm, find, replace, expected_hash);
         }
-        self.keep_before(path);
-        let w = self.vault.patch(path, find, replace, expected_hash)?;
+        self.keep_before(&norm);
+        let w = self.vault.patch(&norm, find, replace, expected_hash)?;
         self.record(&w.path, Action::Edited);
         self.reindex(&w.path);
         Ok(w)
@@ -1752,14 +1763,14 @@ impl FileService {
     pub fn copy(&self, from: &str, to: &str) -> Result<Written> {
         self.check_read(from)?;
         self.check_write(to)?;
-        let to_n = normalize(to)?;
+        let to_n = self.vault.spelled(to)?;
         if self.in_review(&to_n) {
             return match self.read(from)?.content {
                 Some(text) => self.propose_create(&to_n, &text),
                 None => self.propose_binary_create(&to_n, &self.vault.read_bytes(from)?),
             };
         }
-        let w = self.vault.copy(from, to)?;
+        let w = self.vault.copy(from, &to_n)?;
         self.record(&w.path, Action::Created);
         self.reindex(&w.path);
         Ok(w)
@@ -1769,46 +1780,54 @@ impl FileService {
     /// extension (like Finder), so nothing is ever overwritten.
     pub fn import(&self, path: &str, bytes: &[u8]) -> Result<Written> {
         self.check_write(path)?;
+        let path = self.vault.spelled(path)?;
+        let path = path.as_str();
         let name_start = path.rfind('/').map_or(0, |i| i + 1);
         let (stem, ext) = match path[name_start..].rfind('.') {
             Some(i) if i > 0 => path.split_at(name_start + i),
             _ => (path, ""),
         };
-        for n in 0.. {
+        // Only a candidate that is itself taken moves on to the next number; any other failure
+        // (a file where a folder on the way should be) is returned, never retried.
+        let mut last = None;
+        for n in 0..1000 {
             let candidate = if n == 0 {
                 path.to_string()
             } else {
                 format!("{stem} {n}{ext}")
             };
-            if self.in_review(&normalize(&candidate)?) {
-                match self.propose_binary_create(&candidate, bytes) {
-                    Err(Error::AlreadyExists(_)) => continue,
-                    r => return r,
-                }
-            }
-            match self.vault.create_bytes(&candidate, bytes) {
-                Err(Error::AlreadyExists(_)) => continue,
-                r => {
-                    let w = r?;
+            let proposed = self.in_review(&candidate);
+            let result = if proposed {
+                // A pending proposal can hold the name too, so any "taken" moves on here.
+                self.propose_binary_create(&candidate, bytes)
+            } else {
+                self.vault.create_bytes(&candidate, bytes).inspect(|w| {
                     self.record(&w.path, Action::Created);
                     self.reindex(&w.path);
-                    return Ok(w);
+                })
+            };
+            match result {
+                Err(Error::AlreadyExists(p)) if proposed || self.vault.exists(&candidate) => {
+                    last = Some(p);
                 }
+                r => return r,
             }
         }
-        unreachable!()
+        Err(Error::AlreadyExists(
+            last.unwrap_or_else(|| path.to_string()),
+        ))
     }
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         self.check_write(path)?;
-        self.vault.mkdir(path)
+        self.vault.mkdir(&self.vault.spelled(path)?)
     }
 
     /// Moves a file or folder to the Trash. Under review, proposes the deletion instead and
     /// returns the proposal's id.
     pub fn delete(&self, path: &str) -> Result<Option<i64>> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_delete(&norm);
         }
@@ -1847,10 +1866,22 @@ impl FileService {
     /// Moves several files and folders into `folder` (created if missing), keeping their names;
     /// links follow each move. Every destination is checked first, so nothing moves if one is taken.
     pub fn move_into(&self, paths: &[String], folder: &str) -> Result<Vec<Renamed>> {
-        let folder = normalize(folder)?;
+        let folder = self.vault.spelled(folder)?;
         let mut moves: Vec<(String, String)> = Vec::new();
-        for p in paths {
-            let from = normalize(p)?;
+        let paths = paths
+            .iter()
+            .map(|p| self.vault.spelled(p))
+            .collect::<Result<Vec<_>>>()?;
+        // A file inside a folder that is moved too goes with its folder (and is listed once).
+        let kept: Vec<&String> = paths
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                !paths[..*i].contains(p) && !paths.iter().any(|q| p.starts_with(&format!("{q}/")))
+            })
+            .map(|(_, p)| p)
+            .collect();
+        for from in kept.into_iter().cloned() {
             self.check_write(&from)?;
             self.vault.stat(&from)?;
             if folder == from || folder.starts_with(&format!("{from}/")) {
@@ -1867,9 +1898,8 @@ impl FileService {
             }
             self.check_write(&to)?;
             // Two files with one name (in any case: macOS disks ignore it) can't both go there.
-            let lower = to.to_lowercase();
-            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| t.to_lowercase() == lower)
-            {
+            let lower = path_key(&to);
+            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| path_key(t) == lower) {
                 return Err(Error::AlreadyExists(to));
             }
             self.check_rename(&from, &to)?;
@@ -1887,7 +1917,7 @@ impl FileService {
     /// Versions of a file, newest first (see `crate::history`).
     pub fn history(&self, path: &str, limit: usize) -> Result<Vec<Version>> {
         self.check_read(path)?;
-        self.hist().list(&normalize(path)?, limit)
+        self.hist().list(&self.vault.spelled(path)?, limit)
     }
 
     /// The content of one version.
@@ -1915,7 +1945,7 @@ impl FileService {
     /// this file's (the same "not found" whether another file's or missing, so nothing leaks).
     pub fn restore(&self, path: &str, id: i64, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let real = self
             .vault
             .canonical_rel(&norm)
@@ -2051,7 +2081,7 @@ impl LinkService {
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         self.check_read(path)?;
         let rules = self.rules()?;
-        let mut list = self.reading().backlinks(&normalize(path)?)?;
+        let mut list = self.reading().backlinks(&self.vault.spelled(path)?)?;
         list.retain(|b| Context::visible(&rules, &b.source));
         Ok(list)
     }
@@ -2118,7 +2148,7 @@ impl Workspace {
 impl LinkService {
     /// Notes that mention `path`'s title or aliases without linking to it (at most `limit` notes).
     pub fn unlinked_mentions(&self, path: &str, limit: usize) -> Result<Vec<Mention>> {
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         self.check_read(&norm)?;
         let name = crate::links::file_name(&norm);
         let mut names = vec![name.strip_suffix(".md").unwrap_or(name).to_string()];
@@ -2259,8 +2289,8 @@ impl FileService {
     pub fn rename(&self, from: &str, to: &str, update_links: bool) -> Result<Renamed> {
         self.check_write(from)?;
         self.check_write(to)?;
-        let from = normalize(from)?;
-        let to_n = normalize(to)?;
+        let from = self.vault.spelled(from)?;
+        let to_n = self.vault.spelled_destination(to)?;
         if self.in_review(&from) || self.in_review(&to_n) {
             return self.propose_rename(&from, &to_n, update_links);
         }
@@ -2374,7 +2404,7 @@ impl FileService {
 
         // A taken name is refused before anything is journaled or changed (a case-only rename
         // of the same file is fine; the vault checks that).
-        if from.to_lowercase() != to_n.to_lowercase() && self.vault.stat(to_n).is_ok() {
+        if path_key(from) != path_key(to_n) && self.vault.stat(to_n).is_ok() {
             return Err(Error::AlreadyExists(to_n.to_string()));
         }
 
@@ -2393,12 +2423,11 @@ impl FileService {
             ))
         })?;
 
-        // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known and
-        // its links can be fixed later. Without a history the move still happens, unjournaled.
+        // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known, and
+        // `fix_links` finishes its links and everything that follows the move (history, index,
+        // bookmarks, settings). Without a history the move still happens, unjournaled.
         let sources: Vec<String> = sources.into_iter().collect();
-        let journal = (old_set.is_some() && !sources.is_empty())
-            .then(|| self.hist().begin_rename(from, to_n, &sources).ok())
-            .flatten();
+        let journal = self.hist().begin_rename(from, to_n, &sources).ok();
         let out = match self.vault.rename(from, to_n) {
             Ok(out) => out,
             Err(e) => {
@@ -2414,15 +2443,12 @@ impl FileService {
                 return Err(e);
             }
         };
-        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
-        // a later file of that name hidden or read-only too.
-        let _ = crate::vault_state::update_rules_for(root, |list| {
-            crate::vault_state::forget_moved_rules(list, from, &out)
-        });
+        // The history follows before the journal says "moved": a recovery of a move not marked
+        // moved still has the history to move (see `fix_links`).
+        let version_id = self.hist().renamed(from, &out, source, actor).ok();
         if let Some(id) = journal {
             let _ = self.hist().moved_to(id, &out);
         }
-        let version_id = self.hist().renamed(from, &out, source, actor).ok();
         let (mut updated, mut failed, mut proposed) = (Vec::new(), Vec::new(), Vec::new());
 
         if let Some(old_set) = old_set {
@@ -2455,41 +2481,14 @@ impl FileService {
             let _ = self.hist().finish_rename(id);
         }
 
-        self.reindex(from);
+        // The old name is forgotten, not looked up: after a case-only rename on macOS it still
+        // opens the moved file, and indexing it again would list the note twice.
+        self.forget_indexed(from);
         self.reindex(&out);
         for p in &updated {
             self.reindex(p);
         }
-        // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
-        let _ = crate::vault_state::update_bookmarks_for(root, |list| {
-            crate::vault_state::remap_bookmarks(list, from, &out)
-        });
-        let _ = Settings::update(|s| {
-            let mut changed = false;
-            if let Some(raw) = s.vault_preferences.get_mut(root)
-                && let Ok(mut config) =
-                    serde_json::from_value::<crate::preferences::VaultPreferences>(raw.clone())
-            {
-                let old = config.clone();
-                config.remap(from, &out);
-                if config != old {
-                    *raw = serde_json::to_value(config).expect("preferences");
-                    changed = true;
-                }
-            }
-            if let Some(raw) = s.templates.get_mut(root)
-                && let Ok(mut config) =
-                    serde_json::from_value::<crate::templates::TemplateConfig>(raw.clone())
-            {
-                let old = config.clone();
-                config.remap(from, &out);
-                if config != old {
-                    *raw = serde_json::to_value(config).expect("template configuration");
-                    changed = true;
-                }
-            }
-            changed
-        });
+        self.after_move(from, &out);
         Ok((
             Renamed {
                 path: out,
@@ -2500,6 +2499,48 @@ impl FileService {
             },
             version_id,
         ))
+    }
+
+    /// What follows a move besides links: the folder rules, bookmarks and preferences that name
+    /// the old path. Each step is idempotent, so `fix_links` runs it again after an interruption.
+    /// These are secondary: a failure here doesn't undo the rename.
+    fn after_move(&self, from: &str, out: &str) {
+        let root = self.vault.root();
+        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
+        // a later file of that name hidden or read-only too.
+        let _ = crate::vault_state::update_rules_for(root, |list| {
+            crate::vault_state::forget_moved_rules(list, from, out)
+        });
+        // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
+        let _ = crate::vault_state::update_bookmarks_for(root, |list| {
+            crate::vault_state::remap_bookmarks(list, from, out)
+        });
+        let _ = Settings::update(|s| {
+            let mut changed = false;
+            if let Some(raw) = s.vault_preferences.get_mut(root)
+                && let Ok(mut config) =
+                    serde_json::from_value::<crate::preferences::VaultPreferences>(raw.clone())
+            {
+                let old = config.clone();
+                config.remap(from, out);
+                if config != old {
+                    *raw = serde_json::to_value(config).expect("preferences");
+                    changed = true;
+                }
+            }
+            if let Some(raw) = s.templates.get_mut(root)
+                && let Ok(mut config) =
+                    serde_json::from_value::<crate::templates::TemplateConfig>(raw.clone())
+            {
+                let old = config.clone();
+                config.remap(from, out);
+                if config != old {
+                    *raw = serde_json::to_value(config).expect("template configuration");
+                    changed = true;
+                }
+            }
+            changed
+        });
     }
 
     /// The vault's bookmarks, in the user's order. They live in the app's settings, not in the vault.
@@ -2546,7 +2587,7 @@ impl FileService {
         } else {
             // A hidden path reads as "not found", like a missing one.
             self.check_read(path)?;
-            self.vault.stat(path)?.path
+            self.vault.stat(&self.vault.spelled(path)?)?.path
         };
         if path.is_empty() {
             return Err(Error::InvalidPath("cannot bookmark the vault root".into()));
@@ -2564,11 +2605,18 @@ impl FileService {
     /// Removes a bookmark (also one whose file no longer exists).
     pub fn remove_bookmark(&self, path: &str) -> Result<Vec<Bookmark>> {
         self.check_app_write(AppScope::Bookmarks)?;
-        let path = normalize(path)?;
-        if !path.starts_with("search:") && !path.starts_with("query:") {
+        // Searches and queries are stored as `add_bookmark` keeps them (trimmed), not as paths:
+        // `search:https://x/` or `query:path:Daily/` must match exactly.
+        let path = if let Some(q) = path.strip_prefix("search:") {
+            format!("search:{}", q.trim())
+        } else if let Some(q) = path.strip_prefix("query:") {
+            format!("query:{}", q.trim())
+        } else {
+            let path = normalize(path)?;
             // A hidden path reads as "not found", bookmarked or not.
             self.check_read(&path)?;
-        }
+            path
+        };
         let mut found = false;
         crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
             let before = list.len();
@@ -2673,6 +2721,14 @@ impl FileService {
             // Stopped before the move itself: nothing points at a new name.
             return done(Rewritten::default(), from);
         };
+        let actor = self.actor();
+        // Stopped between the move and its journal entry "moved": the history hasn't followed yet.
+        if !op.moved {
+            let _ = self
+                .hist()
+                .renamed(from, to, &self.source(), actor.as_deref());
+            let _ = self.hist().moved_to(id, to);
+        }
         let moved: Vec<String> = if dest.is_dir {
             self.vault
                 .list(to, true)?
@@ -2716,7 +2772,6 @@ impl FileService {
         );
         let moved_before: Vec<String> = moved.iter().map(|p| swap(p, to, from)).collect();
         let map_path = |p: &str| swap(p, from, to);
-        let actor = self.actor();
         // The app's own Fix links writes directly, as a rename does; anyone else (an agent, the
         // CLI) goes through the normal write path, so folder rules and review apply per note.
         let guarded = self.source() != Source::App;
@@ -2730,9 +2785,13 @@ impl FileService {
             actor.as_deref(),
             guarded,
         );
+        // What else follows a move: each step is idempotent, so a finished part is not redone.
+        self.forget_indexed(from);
+        self.reindex(to);
         for p in &rewritten.updated {
             self.reindex(p);
         }
+        self.after_move(from, to);
         done(rewritten, to)
     }
 
@@ -2788,8 +2847,10 @@ impl FileService {
                         continue;
                     };
                     let target_moved = moved.contains_key(&target);
-                    // Relative Markdown links in a moved note break even if their target stayed put.
-                    if !target_moved && !(src_moved && markdown) {
+                    // In a moved note every link is checked: a relative Markdown link breaks even if
+                    // its target stayed put, and a wiki link can resolve to another note of the same
+                    // name in the new folder (the "still resolves" check below keeps the others).
+                    if !target_moved && !src_moved {
                         continue;
                     }
                     let new_target = map_path(&target);
@@ -3224,9 +3285,20 @@ mod tests {
 
     #[test]
     fn importing_under_a_file_fails_instead_of_numbering_forever() {
-        let (_d, w) = ws();
-        let err = w.files.import("Ideas.md/pic.png", b"png").unwrap_err();
-        assert_eq!(err.code(), "invalid_path", "{err}");
+        let (d, w) = empty_ws();
+        w.files.write("Ideas.md", "x", None).unwrap();
+        std::os::unix::fs::symlink("gone", d.path().join("Dangling")).unwrap();
+        for path in [
+            "Ideas.md/pic.png",
+            "Ideas.md/sub/pic.png",
+            "Dangling/pic.png",
+        ] {
+            assert!(
+                matches!(w.files.import(path, b"png"), Err(Error::InvalidPath(_))),
+                "{path}"
+            );
+        }
+        assert!(!d.path().join("Ideas 1.md").exists());
     }
 
     #[test]
@@ -3261,6 +3333,221 @@ mod tests {
                 .iter()
                 .any(|b| b.source == "Home.md")
         );
+    }
+
+    fn empty_ws() -> (tempfile::TempDir, Workspace) {
+        let d = tempfile::tempdir().unwrap();
+        let w = Workspace::new(Vault::open(d.path()).unwrap(), Index::in_memory().unwrap());
+        (d, w)
+    }
+
+    fn hits(w: &Workspace, query: &str) -> Vec<String> {
+        let mut paths: Vec<String> = w
+            .search(query, 20)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn a_case_only_rename_leaves_each_note_indexed_once() {
+        let (d, w) = empty_ws();
+        if !crate::vault::tests::ignores_case(d.path()) {
+            return;
+        }
+        w.files.write("plan.md", "zebra\n", None).unwrap();
+        w.files
+            .write("daily/2026-10-01.md", "zebra\n", None)
+            .unwrap();
+        w.files.rename("plan.md", "Plan.md", true).unwrap();
+        w.files.rename("daily", "Daily", true).unwrap();
+        let mut listed: Vec<String> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        listed.sort();
+        assert_eq!(
+            listed,
+            ["Daily", "Plan.md"],
+            "the case-only renames should change the names on disk"
+        );
+        let expected = ["Daily/2026-10-01.md", "Plan.md"];
+        assert_eq!(
+            hits(&w, "zebra"),
+            expected,
+            "after a case-only rename each note should be indexed once, under its new spelling"
+        );
+        // A watcher event for the old spelling doesn't bring it back either.
+        w.refresh("plan.md").unwrap();
+        w.refresh("daily").unwrap();
+        assert_eq!(
+            hits(&w, "zebra"),
+            expected,
+            "a refresh of the old spelling should not index it again"
+        );
+    }
+
+    #[test]
+    fn another_spelling_of_a_path_acts_on_the_file_as_listed() {
+        let (d, w) = empty_ws();
+        if !crate::vault::tests::ignores_case(d.path()) {
+            return;
+        }
+        w.files.write("Notes/Plan.md", "zebra\n", None).unwrap();
+        w.files.write("Other.md", "See [[Plan]].\n", None).unwrap();
+        // A write by another spelling is indexed and kept in history under the listed one.
+        w.files.write("notes/plan.md", "zebra 2\n", None).unwrap();
+        assert_eq!(
+            hits(&w, "zebra"),
+            ["Notes/Plan.md"],
+            "a write by another spelling should be indexed under the listed one"
+        );
+        assert_eq!(
+            w.files.history("Notes/Plan.md", 10).unwrap().len(),
+            2,
+            "a write by another spelling should be kept in the listed path's history"
+        );
+        let r = w
+            .files
+            .rename("notes/plan.md", "notes/Roadmap.md", true)
+            .unwrap();
+        assert_eq!(
+            r.path, "Notes/Roadmap.md",
+            "the destination folder as listed"
+        );
+        assert_eq!(
+            r.updated_links_in,
+            ["Other.md"],
+            "links to a note renamed by another spelling should be rewritten"
+        );
+        assert_eq!(text(&w, "Other.md"), "See [[Roadmap]].\n");
+        assert_eq!(
+            hits(&w, "zebra"),
+            ["Notes/Roadmap.md"],
+            "no row should stay under the old or the typed spelling"
+        );
+    }
+
+    #[test]
+    fn a_name_with_spaces_at_its_ends_is_its_own_file() {
+        let (d, w) = empty_ws();
+        std::fs::create_dir(d.path().join(" Inbox")).unwrap();
+        std::fs::write(d.path().join(" Inbox/x.md"), "spaced").unwrap();
+        w.files.write("Inbox/x.md", "plain", None).unwrap();
+        assert_eq!(text(&w, " Inbox/x.md"), "spaced");
+        w.files.write(" Inbox/x.md", "edited", None).unwrap();
+        assert_eq!(disk(&d, " Inbox/x.md"), "edited");
+        assert_eq!(disk(&d, "Inbox/x.md"), "plain");
+        // New names can't start or end with a space.
+        for bad in [" new.md", "Inbox/new.md ", "new /x.md"] {
+            assert!(matches!(
+                w.files.create(bad, "x"),
+                Err(Error::InvalidPath(_))
+            ));
+        }
+        assert!(matches!(
+            w.files.rename("Inbox/x.md", "Inbox/y.md ", false),
+            Err(Error::InvalidPath(_))
+        ));
+        w.files.rename(" Inbox/x.md", " Inbox/z.md", false).unwrap();
+        assert_eq!(disk(&d, " Inbox/z.md"), "edited");
+    }
+
+    #[test]
+    fn an_unreadable_folder_keeps_its_index_and_the_rest_is_synced() {
+        let (d, w) = empty_ws();
+        w.files.write("x/a.md", "zebra\n", None).unwrap();
+        w.sync(|_, _| {}).unwrap();
+        // `x` can't be read any more (a link to itself fails like a folder without permission).
+        std::fs::rename(d.path().join("x"), d.path().join("y")).unwrap();
+        std::os::unix::fs::symlink("x", d.path().join("x")).unwrap();
+        std::fs::write(d.path().join("new.md"), "zebra\n").unwrap();
+        let stats = w.sync(|_, _| {}).unwrap();
+        assert_eq!(stats.unreadable, 1);
+        assert_eq!(w.index_health().unreadable, 1);
+        assert_eq!(hits(&w, "zebra"), ["new.md", "x/a.md", "y/a.md"]);
+    }
+
+    #[test]
+    fn an_unreadable_note_doesnt_stop_the_scan_and_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, w) = empty_ws();
+        let locked = d.path().join("a-locked.md");
+        std::fs::write(&locked, "secret zebra\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&locked).is_ok() {
+            return; // root reads it anyway
+        }
+        std::fs::write(d.path().join("b.md"), "zebra\n").unwrap();
+        let stats = w.sync(|_, _| {}).unwrap();
+        assert_eq!(stats.unreadable, 1);
+        assert_eq!(hits(&w, "zebra"), ["b.md"]);
+        assert!(w.index().file_set().unwrap().contains("a-locked.md"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let stats = w.sync(|_, _| {}).unwrap();
+        assert_eq!((stats.indexed, stats.unreadable), (1, 0));
+        assert_eq!(hits(&w, "zebra"), ["a-locked.md", "b.md"]);
+    }
+
+    #[test]
+    fn removing_a_folder_keeps_the_index_of_one_spelled_differently() {
+        let (d, w) = empty_ws();
+        if crate::vault::tests::ignores_case(d.path()) {
+            return;
+        }
+        w.files.write("daily/a.md", "zebra\n", None).unwrap();
+        w.files.write("Daily/b.md", "zebra\n", None).unwrap();
+        std::fs::remove_dir_all(d.path().join("daily")).unwrap();
+        w.refresh("daily").unwrap();
+        assert_eq!(hits(&w, "zebra"), ["Daily/b.md"]);
+    }
+
+    #[test]
+    fn moving_a_note_keeps_its_wiki_links_on_the_notes_they_meant() {
+        let (_d, w) = empty_ws();
+        for (p, c) in [
+            ("ProjA/notes.md", "See [[README]] and [[Shared]].\n"),
+            ("ProjA/README.md", "A"),
+            ("ProjB/README.md", "B"),
+            ("Shared.md", "S"),
+        ] {
+            w.files.write(p, c, None).unwrap();
+        }
+        let r = w
+            .files
+            .rename("ProjA/notes.md", "ProjB/notes.md", true)
+            .unwrap();
+        // `[[README]]` would now find ProjB's README, the one in its new folder.
+        assert_eq!(
+            text(&w, "ProjB/notes.md"),
+            "See [[ProjA/README]] and [[Shared]].\n"
+        );
+        assert_eq!(r.updated_links_in, ["ProjB/notes.md"]);
+    }
+
+    #[test]
+    fn saved_searches_with_slashes_or_dots_can_be_removed() {
+        let (_d, w) = empty_ws();
+        let saved = [
+            "search:https://example.com/x",
+            "search:Projects/",
+            "search:foo/.bar",
+            "search:../x",
+            "query:path:Daily/",
+        ];
+        for b in saved {
+            w.files.add_bookmark(b).unwrap();
+        }
+        for b in saved {
+            w.files
+                .remove_bookmark(b)
+                .unwrap_or_else(|e| panic!("{b}: {e}"));
+        }
+        assert!(w.files.bookmarks().is_empty());
     }
 
     #[test]
@@ -3768,6 +4055,46 @@ mod tests {
             assert_eq!(text(&w, &p), "See [[B]].");
         }
         assert!(w.files.unfinished_renames().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fixing_an_interrupted_move_also_moves_its_history_index_and_bookmarks() {
+        let (d, db, w) = linked_vault();
+        w.files.write("A.md", "# A\nzebra", None).unwrap();
+        w.files.add_bookmark("A.md").unwrap();
+        // Mosaic stopped right after moving the file, before anything followed it.
+        w.hist().begin_rename("A.md", "B.md", &[]).unwrap();
+        w.vault.rename("A.md", "B.md").unwrap();
+        drop(w);
+
+        let w = Workspace::with_history_file(
+            Vault::open(d.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &db,
+        );
+        let open = w.files.unfinished_renames().unwrap();
+        w.files.fix_links(open[0].id).unwrap();
+        assert!(w.files.history("A.md", 10).unwrap().is_empty());
+        assert!(w.files.history("B.md", 10).unwrap().len() >= 2);
+        let marks: Vec<String> = w.files.bookmarks().into_iter().map(|b| b.path).collect();
+        assert!(marks.contains(&"B.md".to_string()) && !marks.contains(&"A.md".to_string()));
+        assert_eq!(hits(&w, "zebra"), ["B.md"]);
+        assert!(w.files.unfinished_renames().unwrap().is_empty());
+        // Running it again changes nothing: there is nothing left to fix.
+        assert!(w.files.fix_links(open[0].id).is_err());
+    }
+
+    #[test]
+    fn moving_a_folder_and_a_file_inside_it_moves_everything_once() {
+        let (d, w) = empty_ws();
+        for p in ["A/x.md", "C.md"] {
+            w.files.write(p, "x", None).unwrap();
+        }
+        let paths = ["A", "A/x.md", "C.md", "C.md"].map(String::from);
+        let moved = w.files.move_into(&paths, "B").unwrap();
+        let moved: Vec<&str> = moved.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(moved, ["B/A", "B/C.md"]);
+        assert!(d.path().join("B/A/x.md").exists() && d.path().join("B/C.md").exists());
     }
 
     #[test]

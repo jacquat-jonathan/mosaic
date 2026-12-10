@@ -10,6 +10,7 @@ const degraded: IndexHealth = {
   status: "degraded",
   watching: false,
   diagnostic: { problem: "watcher_start", error_code: "io", occurred_at_ms: 1 },
+  unreadable: 0,
 };
 afterEach(() => {
   cleanup();
@@ -37,7 +38,9 @@ test("degraded indexing stays visible and rebuild requests are serialized withou
   await act(async () => {
     finish();
   });
-  act(() => useIndexHealth.setState({ health: { status: "healthy", watching: true, diagnostic: null } }));
+  act(() =>
+    useIndexHealth.setState({ health: { status: "healthy", watching: true, diagnostic: null, unreadable: 0 } }),
+  );
   expect(screen.queryByRole("region")).toBeNull();
 });
 test("old vault health results and notifications cannot replace current health", async () => {
@@ -50,7 +53,7 @@ test("old vault health results and notifications cannot replace current health",
       ? new Promise((resolve) => {
           finishA = resolve;
         })
-      : Promise.resolve({ status: "healthy", watching: true, diagnostic: null }),
+      : Promise.resolve({ status: "healthy", watching: true, diagnostic: null, unreadable: 0 }),
   );
   const stop = await startIndexHealth();
   useVault.setState({ vault: b });

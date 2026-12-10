@@ -19,7 +19,8 @@ const MAX_INDEXED_BYTES: u64 = 2 * 1024 * 1024;
 /// 2: Excalidraw text only, canvas backlink context, chart data files as embeds.
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
 /// 4: checkbox tasks (`tasks`), for task queries.
-const SCHEMA_VERSION: i64 = 4;
+/// 5: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
+const SCHEMA_VERSION: i64 = 5;
 
 pub struct Index {
     conn: Connection,
@@ -35,6 +36,9 @@ pub struct SyncStats {
     pub indexed: usize,
     pub removed: usize,
     pub unchanged: usize,
+    /// Files and folders that couldn't be read: kept as they were in the index (a folder) or
+    /// listed without their content (a file), and tried again on the next sync.
+    pub unreadable: usize,
 }
 
 /// Files indexed per transaction in a sync: a write waits for one batch at most, not the walk.
@@ -57,15 +61,20 @@ pub(crate) struct SyncBatch<'a> {
 
 impl SyncPlan {
     pub(crate) fn new(vault: &Vault, known: HashMap<String, (u64, u64)>) -> Result<Self> {
-        let entries: Vec<Entry> = vault
-            .list("", true)?
-            .into_iter()
-            .filter(|e| !e.is_dir)
-            .collect();
+        let (entries, skipped) = vault.list_checked("", true)?;
+        let entries: Vec<Entry> = entries.into_iter().filter(|e| !e.is_dir).collect();
         let present: HashSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        // What couldn't be read is not gone: its rows stay until it can be read again.
+        let unreadable = |p: &str| {
+            skipped.iter().any(|s| {
+                p == s
+                    || p.strip_prefix(s.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            })
+        };
         let removed: Vec<String> = known
             .keys()
-            .filter(|p| !present.contains(p.as_str()))
+            .filter(|p| !present.contains(p.as_str()) && !unreadable(p))
             .cloned()
             .collect();
         let total = entries.len();
@@ -77,6 +86,7 @@ impl SyncPlan {
             indexed: changed.len(),
             removed: removed.len(),
             unchanged: total - changed.len(),
+            unreadable: skipped.len(),
         };
         Ok(SyncPlan {
             changed,
@@ -709,12 +719,13 @@ impl Index {
         mut progress: impl FnMut(usize, usize),
     ) -> Result<SyncStats> {
         let plan = SyncPlan::new(vault, self.known_files()?)?;
+        let mut stats = plan.stats.clone();
         for batch in plan.batches() {
             progress(batch.done, plan.total);
-            self.apply_sync(vault, batch.changed, batch.removed)?;
+            stats.unreadable += self.apply_sync(vault, batch.changed, batch.removed)?;
         }
         progress(plan.total, plan.total);
-        Ok(plan.stats)
+        Ok(stats)
     }
 
     /// What the index holds: path → (mtime, size), to tell changed files from unchanged ones.
@@ -741,16 +752,21 @@ impl Index {
         vault: &Vault,
         changed: &[Entry],
         removed: &[String],
-    ) -> Result<()> {
+    ) -> Result<usize> {
         // IMMEDIATE: take the write lock up front. A deferred transaction that later upgrades gets
         // "database is locked" at once (no busy wait) when another process wrote in between.
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_err)?;
+        let mut unreadable = 0;
         for e in changed {
             match vault.stat(&e.path) {
-                Ok(now) if !now.is_dir => Self::index_entry(&tx, vault, &now)?,
+                Ok(now) if !now.is_dir => {
+                    if !Self::index_entry(&tx, vault, &now)? {
+                        unreadable += 1;
+                    }
+                }
                 Ok(_) | Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
                     Self::delete_rows(&tx, &e.path)?
                 }
@@ -762,7 +778,7 @@ impl Index {
         }
         tx.commit().map_err(sql_err)?;
         self.invalidate();
-        Ok(())
+        Ok(unreadable)
     }
 
     /// Re-indexes one path after a change (or forgets it if it no longer exists).
@@ -773,34 +789,71 @@ impl Index {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_err)?;
-        match vault.stat(path) {
+        // Rows are keyed by the spelling the vault lists. On a case-insensitive volume `plan.md`
+        // still opens `Plan.md` after a case-only rename, so rows under another spelling of the
+        // same path are forgotten rather than indexed again.
+        let (path, spelled) = match crate::vault::normalize(path) {
+            Ok(norm) => {
+                let spelled = vault.spelled(&norm).unwrap_or_else(|_| norm.clone());
+                (norm, spelled)
+            }
+            Err(_) => (path.to_string(), path.to_string()),
+        };
+        if spelled != path {
+            Self::forget_tx(&tx, &path)?;
+        }
+        match vault.stat(&spelled) {
             Ok(e) if e.is_dir => {
-                for child in vault.list(path, true)?.into_iter().filter(|c| !c.is_dir) {
+                for child in vault
+                    .list(&spelled, true)?
+                    .into_iter()
+                    .filter(|c| !c.is_dir)
+                {
                     Self::index_entry(&tx, vault, &child)?;
                 }
             }
-            Ok(e) => Self::index_entry(&tx, vault, &e)?,
-            Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
-                Self::delete_rows(&tx, path)?;
-                // A folder: forget everything under it.
-                let like = format!("{}/%", path.replace('%', "\\%").replace('_', "\\_"));
-                let children: Vec<String> = {
-                    let mut stmt = tx
-                        .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")
-                        .map_err(sql_err)?;
-                    stmt.query_map([like], |r| r.get(0))
-                        .map_err(sql_err)?
-                        .collect::<std::result::Result<_, _>>()
-                        .map_err(sql_err)?
-                };
-                for c in children {
-                    Self::delete_rows(&tx, &c)?;
-                }
+            Ok(e) => {
+                Self::index_entry(&tx, vault, &e)?;
             }
+            Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => Self::forget_tx(&tx, &spelled)?,
             Err(e) => return Err(e),
         }
         tx.commit().map_err(sql_err)?;
         self.invalidate();
+        Ok(())
+    }
+
+    /// Forgets a path and, for a folder, everything under it, whatever is on disk now: after a
+    /// move, the old name may still open the moved file (a case-only rename on macOS).
+    pub fn forget(&mut self, path: &str) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_err)?;
+        Self::forget_tx(&tx, path)?;
+        tx.commit().map_err(sql_err)?;
+        self.invalidate();
+        Ok(())
+    }
+
+    fn forget_tx(tx: &rusqlite::Transaction, path: &str) -> Result<()> {
+        Self::delete_rows(tx, path)?;
+        let like = format!("{}/%", path.replace('%', "\\%").replace('_', "\\_"));
+        let children: Vec<String> = {
+            let mut stmt = tx
+                .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")
+                .map_err(sql_err)?;
+            stmt.query_map([like], |r| r.get(0))
+                .map_err(sql_err)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(sql_err)?
+        };
+        // LIKE ignores ASCII case: `daily/%` also matches `Daily/x.md`, a different folder on a
+        // case-sensitive volume.
+        let prefix = format!("{path}/");
+        for c in children.iter().filter(|c| c.starts_with(&prefix)) {
+            Self::delete_rows(tx, c)?;
+        }
         Ok(())
     }
 
@@ -818,18 +871,31 @@ impl Index {
         Ok(())
     }
 
-    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<()> {
+    /// Indexes one file. Returns `false` when it is a text file that couldn't be read: it is then
+    /// listed by name only, with an mtime no file has, so the next sync tries it again.
+    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<bool> {
+        // Rows are keyed by the spelling the vault lists, never by a caller's variant of it.
+        debug_assert_eq!(
+            vault.spelled(&e.path).ok().as_deref(),
+            Some(e.path.as_str()),
+            "index row not spelled as on disk"
+        );
         Self::delete_rows(tx, &e.path)?;
         let kind = e.kind.unwrap_or(FileKind::Other);
+        let mut readable = true;
         let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
-            // Invalid UTF-8 is a non-text file; an unreadable text file is an index failure.
-            // Do not store its metadata as successfully indexed and skip it on every later scan.
+            // Invalid UTF-8 is a non-text file. An unreadable text file (no permission, an
+            // iCloud file offline) must not stop the scan, nor be stored as indexed.
             match vault.read_bytes(&e.path) {
                 Ok(bytes) => String::from_utf8(bytes).ok(),
                 Err(Error::NotFound(_)) => {
-                    return Self::delete_rows(tx, &e.path);
+                    Self::delete_rows(tx, &e.path)?;
+                    return Ok(true);
                 }
-                Err(error) => return Err(error),
+                Err(_) => {
+                    readable = false;
+                    None
+                }
             }
         } else {
             None
@@ -859,7 +925,7 @@ impl Index {
                 e.path,
                 serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
                 e.size as i64,
-                e.mtime as i64,
+                if readable { e.mtime as i64 } else { -1 },
                 hash,
                 ex.title,
                 serde_json::to_string(&ex.parsed.aliases).unwrap_or_else(|_| "[]".into()),
@@ -927,7 +993,7 @@ impl Index {
             params![tx.last_insert_rowid(), e.path],
         )
         .map_err(sql_err)?;
-        Ok(())
+        Ok(readable)
     }
 
     /// Full-text search over path, title and content. Supports `tag:name` and `path:folder` filters.
@@ -1030,7 +1096,7 @@ impl Index {
             serde_json::from_str::<Vec<String>>(&aliases.unwrap_or_default())
                 .unwrap_or_default()
                 .iter()
-                .map(|a| a.to_lowercase()),
+                .map(|a| crate::settings::path_key(a)),
         );
         let mut out = Vec::new();
         let mut stmt = self
@@ -1358,7 +1424,8 @@ pub(crate) mod tests {
             SyncStats {
                 indexed: 0,
                 removed: 0,
-                unchanged: 7
+                unchanged: 7,
+                unreadable: 0,
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
@@ -1498,6 +1565,24 @@ pub(crate) mod tests {
         assert!(tags.iter().any(|t| t.tag == "hub" && t.count == 1));
         assert!(tags.iter().any(|t| t.tag == "journal"));
         assert!(!tags.iter().any(|t| t.tag == "notatag"));
+    }
+
+    #[test]
+    fn an_nfc_link_reaches_a_note_named_in_nfd() {
+        let d = tempfile::tempdir().unwrap();
+        // Finder stores `Café.md` decomposed; a typed link is precomposed.
+        fs::write(d.path().join("Cafe\u{301}.md"), "menu").unwrap();
+        fs::write(d.path().join("Other.md"), "See [[Caf\u{e9}]].").unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let mut idx = Index::in_memory().unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        let sources: Vec<String> = idx
+            .backlinks("Cafe\u{301}.md")
+            .unwrap()
+            .into_iter()
+            .map(|b| b.source)
+            .collect();
+        assert_eq!(sources, ["Other.md"]);
     }
 
     #[test]

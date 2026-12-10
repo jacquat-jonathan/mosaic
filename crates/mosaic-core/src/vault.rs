@@ -124,7 +124,8 @@ pub fn is_hidden_path(rel: &str) -> bool {
 }
 
 fn normalize_with(rel: &str, allow_hidden: bool) -> Result<String> {
-    let rel = rel.trim();
+    // Not trimmed: ` Inbox` is a real folder name (a common way to sort a folder first), and
+    // trimming it would address `Inbox` instead. New names are checked by `check_new_names`.
     let rel = if cfg!(windows) {
         rel.replace('\\', "/")
     } else {
@@ -261,6 +262,40 @@ impl Vault {
             .ok_or_else(|| Error::InvalidPath(format!("{norm} (resolves outside the vault)")))
     }
 
+    /// The path as the vault lists it: each existing segment spelled as its folder holds it, the
+    /// missing tail (a new file) as given. Unlike `canonical_rel`, symlinks are not followed, so
+    /// the result is the spelling `list` returns. On a case-insensitive volume `notes/plan.md`
+    /// gives `Notes/Plan.md`, and the NFC spelling of an NFD `Café.md` gives the NFD one. Index
+    /// rows, history and journals are keyed by this spelling.
+    pub fn spelled(&self, rel: &str) -> Result<String> {
+        let norm = normalize(rel)?;
+        self.resolve_norm(&norm)?;
+        let mut dir = self.root.clone();
+        let mut out: Vec<String> = Vec::new();
+        let mut parts = norm.split('/').filter(|s| !s.is_empty());
+        while let Some(part) = parts.next() {
+            let Some(name) = listed_name(&dir, part) else {
+                out.push(part.to_string());
+                out.extend(parts.map(str::to_string));
+                break;
+            };
+            dir.push(&name);
+            out.push(name);
+        }
+        Ok(out.join("/"))
+    }
+
+    /// `spelled` for the destination of a rename: its folder as the vault lists it, its last
+    /// segment as typed. On macOS `Plan.md` already opens `plan.md`, so respelling the whole path
+    /// would turn the case-only rename `plan.md` → `Plan.md` into a rename onto itself.
+    pub fn spelled_destination(&self, rel: &str) -> Result<String> {
+        let norm = normalize(rel)?;
+        Ok(match norm.rsplit_once('/') {
+            Some((dir, name)) => format!("{}/{name}", self.spelled(dir)?),
+            None => norm,
+        })
+    }
+
     /// Vault-relative form of an absolute path inside the root, if it is part of the vault.
     pub fn relative(&self, abs: &Path) -> Option<String> {
         self.relative_with(abs, false)
@@ -318,13 +353,43 @@ impl Vault {
         }))
     }
 
-    /// Lists a folder: folders first, then files, each sorted case-insensitively.
+    /// Refuses a path whose new segments (those not on disk yet) start or end with whitespace:
+    /// typed names easily carry a stray space, and such a name is hard to tell from its twin.
+    /// Existing names are left alone, so a folder named ` Inbox` keeps working.
+    fn check_new_names(&self, norm: &str) -> Result<()> {
+        let mut abs = self.root.clone();
+        let mut new = false;
+        for part in norm.split('/').filter(|s| !s.is_empty()) {
+            abs.push(part);
+            new = new || fs::symlink_metadata(&abs).is_err();
+            if new && part.trim() != part {
+                return Err(Error::InvalidPath(format!(
+                    "{norm:?} (a name can't start or end with a space)"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Lists a folder: folders first, then files, each sorted case-insensitively. Entries inside
+    /// it that can't be read are left out (see `list_checked`); only an unreadable `dir` fails.
     pub fn list(&self, dir: &str, recursive: bool) -> Result<Vec<Entry>> {
+        self.list_checked(dir, recursive)
+            .map(|(entries, _)| entries)
+    }
+
+    /// `list`, also returning the paths it had to leave out: a folder that can't be read (no
+    /// permission, a protected location) or an entry whose metadata can't be (a looping link).
+    /// One such entry never hides the rest of the vault. Folders reached through a symlink are
+    /// listed but not walked: their files are listed where they really are, and a link to an
+    /// ancestor would otherwise repeat the vault.
+    pub fn list_checked(&self, dir: &str, recursive: bool) -> Result<(Vec<Entry>, Vec<String>)> {
         let norm = normalize(dir)?;
         let abs = self.resolve(&norm)?;
         let mut out = Vec::new();
-        self.list_into(&norm, &abs, recursive, false, &mut out, 0)?;
-        Ok(out)
+        let mut skipped = Vec::new();
+        self.list_into(&norm, &abs, recursive, false, &mut out, &mut skipped, 0)?;
+        Ok((out, skipped))
     }
 
     /// `list` for the app's "Show hidden files and folders": also returns hidden entries (except
@@ -335,10 +400,11 @@ impl Vault {
         let abs = self.resolve_norm(&norm)?;
         let recursive = recursive && !is_hidden_path(&norm);
         let mut out = Vec::new();
-        self.list_into(&norm, &abs, recursive, true, &mut out, 0)?;
+        self.list_into(&norm, &abs, recursive, true, &mut out, &mut Vec::new(), 0)?;
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list_into(
         &self,
         rel: &str,
@@ -346,12 +412,25 @@ impl Vault {
         recursive: bool,
         hidden: bool,
         out: &mut Vec<Entry>,
+        skipped: &mut Vec<String>,
         depth: usize,
     ) -> Result<()> {
-        let rd = fs::read_dir(abs).map_err(|e| Error::io(rel, e))?;
+        let rd = match fs::read_dir(abs) {
+            Ok(rd) => rd,
+            // The folder asked for must be readable; one found during the walk is skipped.
+            Err(e) if depth == 0 => return Err(Error::io(rel, e)),
+            Err(_) => {
+                skipped.push(rel.to_string());
+                return Ok(());
+            }
+        };
         let mut entries = Vec::new();
+        let mut linked = std::collections::HashSet::new();
         for child in rd {
-            let child = child.map_err(|e| Error::io(rel, e))?;
+            let Ok(child) = child else {
+                skipped.push(rel.to_string());
+                continue;
+            };
             let Ok(name) = child.file_name().into_string() else {
                 continue;
             };
@@ -363,14 +442,17 @@ impl Vault {
             } else {
                 format!("{rel}/{name}")
             };
-            // A hidden entry that can't be read (a dangling or looping link) is skipped: showing
-            // hidden files must never make the ordinary listing fail.
+            if child.file_type().is_ok_and(|t| t.is_symlink()) {
+                linked.insert(child_rel.clone());
+            }
+            // A hidden entry that can't be read (a dangling or looping link) is skipped silently:
+            // showing hidden files must never make the ordinary listing fail.
             let shown_hidden = hidden && is_hidden_path(&child_rel);
-            match self.entry(child_rel, &child.path()) {
+            match self.entry(child_rel.clone(), &child.path()) {
                 Ok(Some(entry)) => entries.push(entry),
                 Ok(None) => {}
                 Err(_) if shown_hidden => {}
-                Err(error) => return Err(error),
+                Err(_) => skipped.push(child_rel),
             }
         }
         entries.sort_by(|a, b| {
@@ -379,12 +461,24 @@ impl Vault {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         for e in entries {
-            let recurse = recursive && e.is_dir && depth < 64 && !is_hidden(&e.name);
+            let recurse = recursive
+                && e.is_dir
+                && depth < 64
+                && !is_hidden(&e.name)
+                && !linked.contains(&e.path);
             let child_rel = e.path.clone();
             out.push(e);
             if recurse {
                 let child_abs = self.root.join(&child_rel);
-                self.list_into(&child_rel, &child_abs, true, hidden, out, depth + 1)?;
+                self.list_into(
+                    &child_rel,
+                    &child_abs,
+                    true,
+                    hidden,
+                    out,
+                    skipped,
+                    depth + 1,
+                )?;
             }
         }
         Ok(())
@@ -560,6 +654,7 @@ impl Vault {
         if norm.is_empty() {
             return Err(Error::InvalidPath("empty path".into()));
         }
+        self.check_new_names(&norm)?;
         Self::require_text_kind(&norm)?;
         let abs = self.resolve(&norm)?;
         if abs.exists() {
@@ -585,6 +680,7 @@ impl Vault {
             return Err(Error::AlreadyExists(norm));
         }
         self.check_bytes(&norm, bytes)?;
+        self.check_new_names(&norm)?;
         self.atomic_write(&norm, &abs, bytes, true)?;
         Ok(Written {
             hash: hash_bytes(bytes),
@@ -612,6 +708,7 @@ impl Vault {
         if norm.is_empty() {
             return Err(Error::InvalidPath("empty path".into()));
         }
+        self.check_new_names(&norm)?;
         Self::require_text_kind(&norm)?;
         let abs = self.resolve(&norm)?;
         if abs.is_dir() {
@@ -734,6 +831,7 @@ impl Vault {
         if abs.is_file() {
             return Err(Error::AlreadyExists(norm));
         }
+        self.check_new_names(&norm)?;
         fs::create_dir_all(&abs).map_err(|e| folder_error(&norm, e))
     }
 
@@ -754,12 +852,16 @@ impl Vault {
         if !src.exists() {
             return Err(Error::NotFound(from_n));
         }
-        // A case-only rename is fine on a case-insensitive volume, where both
-        // names are the same file. On a case-sensitive volume they are different
-        // files, and the target must not be overwritten.
-        let case_only = from_n.to_lowercase() == to_n.to_lowercase() && same_file(&src, &dst);
+        // A rename that only changes case or Unicode normalization (NFD `Café` to NFC) is fine
+        // on macOS, where both names are the same file. On a case-sensitive volume they are
+        // different files, and the target must not be overwritten.
+        let case_only = crate::settings::path_key(&from_n) == crate::settings::path_key(&to_n)
+            && same_file(&src, &dst);
         if dst.exists() && !case_only {
             return Err(Error::AlreadyExists(to_n));
+        }
+        if !case_only {
+            self.check_new_names(&to_n)?;
         }
         // A file renamed into a structured kind (`draft.md` to `draft.canvas`) is checked like a
         // write. Renames within one kind keep content that was already checked or the person's own.
@@ -799,6 +901,7 @@ impl Vault {
             return Err(Error::AlreadyExists(to_n));
         }
         self.check_bytes(&to_n, &bytes)?;
+        self.check_new_names(&to_n)?;
         self.atomic_write(&to_n, &dst, &bytes, true)?;
         Ok(Written {
             hash: hash_bytes(&bytes),
@@ -1071,6 +1174,51 @@ const LAUNCHABLE_EXTENSIONS: &[&str] = &[
     "dylib",
 ];
 
+/// How `dir` lists the entry `name` opens, or `None` when nothing is there. On a case-sensitive
+/// volume that is `name` itself; on macOS `plan.md` may open `Plan.md`, and an NFC name its NFD
+/// spelling. The resolved name is checked first, so a folder is read only when they differ.
+fn listed_name(dir: &Path, name: &str) -> Option<String> {
+    let given = dir.join(name);
+    let meta = fs::symlink_metadata(&given).ok()?;
+    if !meta.file_type().is_symlink()
+        && let Ok(real) = fs::canonicalize(&given)
+        && real.file_name().and_then(|n| n.to_str()) == Some(name)
+    {
+        return Some(name.to_string());
+    }
+    let key = crate::settings::path_key(name);
+    let mut found = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let Ok(listed) = entry.file_name().into_string() else {
+            continue;
+        };
+        if listed == name {
+            return Some(listed);
+        }
+        if found.is_none()
+            && crate::settings::path_key(&listed) == key
+            && same_entry(&meta, &entry.path())
+        {
+            found = Some(listed);
+        }
+    }
+    Some(found.unwrap_or_else(|| name.to_string()))
+}
+
+/// Whether `path` (not followed if it is a symlink) is the entry `meta` describes.
+fn same_entry(meta: &fs::Metadata, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(path).is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, path);
+        false
+    }
+}
+
 /// True when both paths exist and refer to the same underlying file.
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
@@ -1091,7 +1239,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn vault() -> (tempfile::TempDir, Vault) {
@@ -1124,6 +1272,81 @@ mod tests {
         fs::write(&stub, b"bplist00").unwrap();
         v.delete("a.md").unwrap();
         assert!(!file.exists() && fs::symlink_metadata(&stub).is_err());
+    }
+
+    /// Whether `dir` is on a volume that ignores case (macOS's default), where `plan.md` opens
+    /// `Plan.md`. Tests of that behaviour return early on a case-sensitive volume (Linux CI).
+    pub(crate) fn ignores_case(dir: &Path) -> bool {
+        let probe = dir.join("Mosaic-case-probe");
+        fs::write(&probe, "").unwrap();
+        let yes = dir.join("mosaic-case-probe").exists();
+        fs::remove_file(&probe).unwrap();
+        yes
+    }
+
+    #[test]
+    fn spelled_keeps_listed_names_links_and_a_new_tail() {
+        let (dir, v) = vault();
+        fs::create_dir(dir.path().join("Notes")).unwrap();
+        fs::write(dir.path().join("Notes/Plan.md"), "x").unwrap();
+        std::os::unix::fs::symlink("Plan.md", dir.path().join("Notes/Link.md")).unwrap();
+        assert_eq!(v.spelled("Notes/Plan.md").unwrap(), "Notes/Plan.md");
+        // A symlink keeps its own name: it is listed under it.
+        assert_eq!(v.spelled("Notes/Link.md").unwrap(), "Notes/Link.md");
+        assert_eq!(v.spelled("Notes/new/x.md").unwrap(), "Notes/new/x.md");
+        assert_eq!(v.spelled("").unwrap(), "");
+        assert_eq!(
+            v.spelled_destination("Notes/plan.md").unwrap(),
+            "Notes/plan.md"
+        );
+        assert_eq!(v.spelled_destination("Plan.md").unwrap(), "Plan.md");
+        assert!(v.spelled("../x").is_err());
+        if ignores_case(dir.path()) {
+            assert_eq!(
+                v.spelled("notes/plan.md").unwrap(),
+                "Notes/Plan.md",
+                "another spelling of an existing path should give the listed one"
+            );
+            assert_eq!(
+                v.spelled("notes/new.md").unwrap(),
+                "Notes/new.md",
+                "a new name keeps its spelling, its folder takes the listed one"
+            );
+            // A rename keeps the new name as typed, only its folder takes the listed spelling.
+            assert_eq!(
+                v.spelled_destination("notes/plan.md").unwrap(),
+                "Notes/plan.md"
+            );
+        } else {
+            assert_eq!(v.spelled("notes/plan.md").unwrap(), "notes/plan.md");
+        }
+    }
+
+    #[test]
+    fn looping_and_linked_folders_never_fail_or_repeat_the_listing() {
+        let (dir, v) = vault();
+        fs::create_dir_all(dir.path().join("Projects/2026")).unwrap();
+        fs::write(dir.path().join("Projects/2026/n.md"), "x").unwrap();
+        std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+        std::os::unix::fs::symlink(".", dir.path().join("Projects/self")).unwrap();
+        std::os::unix::fs::symlink("Projects/2026", dir.path().join("Current")).unwrap();
+        let (entries, skipped) = v.list_checked("", true).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        // Linked folders are listed, not walked: each note appears once, where it really is.
+        assert_eq!(
+            paths,
+            [
+                "Current",
+                "Projects",
+                "Projects/2026",
+                "Projects/2026/n.md",
+                "Projects/self"
+            ]
+        );
+        assert_eq!(skipped, ["loop"]);
+        assert_eq!(v.list("", true).unwrap().len(), 5);
+        // A linked folder can still be opened on its own.
+        assert_eq!(v.list("Current", true).unwrap()[0].path, "Current/n.md");
     }
 
     #[test]

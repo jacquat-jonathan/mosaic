@@ -17,9 +17,10 @@
     "ab/Star.md",
     "😀/Star.md",
     "～/Tie.md",
-    "😀/Tie.md"
+    "😀/Tie.md",
+    "Notes/Cafe\u0301.md"
   ],
-  "aliases": [["Start", "Home.md"]],
+  "aliases": [["Start", "Home.md"], ["Cre\u0300me", "Ideas.md"]],
   "resolve": [
     { "why": "case-insensitive, .md optional", "target": "home", "from": null, "expected": "Home.md" },
     { "why": "written with .md", "target": "Ideas.md", "from": null, "expected": "Ideas.md" },
@@ -27,6 +28,8 @@
     { "why": "other files by full name, anywhere", "target": "diagram.png", "from": null, "expected": "Attachments/diagram.png" },
     { "why": "note in a subfolder by name", "target": "2026-09-30", "from": null, "expected": "Daily/2026-09-30.md" },
     { "why": "unresolved", "target": "Nope", "from": null, "expected": null },
+    { "why": "an NFC link finds a name Finder stored in NFD", "target": "Caf\u00e9", "from": null, "expected": "Notes/Cafe\u0301.md" },
+    { "why": "an NFC link finds an NFD alias", "target": "CR\u00c8ME", "from": null, "expected": "Ideas.md" },
     { "why": "exact vault path wins", "target": "Archive/Plan", "from": null, "expected": "Archive/Plan.md" },
     { "why": "partial path suffix", "target": "Mosaic/Plan", "from": "Home.md", "expected": "Projects/Mosaic/Plan.md" },
     { "why": "same folder as the source wins", "target": "Plan", "from": "Projects/Mosaic/Other.md", "expected": "Projects/Mosaic/Plan.md" },

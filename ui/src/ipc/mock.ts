@@ -1492,12 +1492,12 @@ const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop
 let mockDesktopState: DesktopState = { state: "not-configured" };
 
 export const mockCommands: typeof commands = {
-  indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null }),
+  indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null, unreadable: 0 }),
   rebuildIndex: async () => {
     emit("index-health", {
       session: mockSession(),
       root: mockRoot,
-      health: { status: "healthy", watching: true, diagnostic: null },
+      health: { status: "healthy", watching: true, diagnostic: null, unreadable: 0 },
     });
     return null;
   },

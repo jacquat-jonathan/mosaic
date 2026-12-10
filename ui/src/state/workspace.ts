@@ -789,6 +789,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         set({ panes: [{ id, tabs: [], active: null }], focused: id, buffers: {}, direction: "row" });
         return;
       }
+      // Tabs of files gone since the vault was last open are dropped, not shown as empty tabs. The
+      // tree was listed just before; hidden files and views (Board, Calendar) aren't in it.
+      const vault = useVault.getState();
+      if (vault.vault?.root === root && vault.entries.length) {
+        const listed = new Set(vault.entries.filter((e) => !e.is_dir).map((e) => e.path));
+        const kept = (tab: string) => listed.has(tab) || isSpecialTab(tab) || isHiddenPath(tab);
+        const before = saved.panes.length;
+        saved.panes = saved.panes
+          .map((p) => {
+            const tabs = p.tabs.filter(kept);
+            return withPins({ ...p, tabs, active: p.active && kept(p.active) ? p.active : (tabs[0] ?? null) });
+          })
+          .filter((p, i, all) => p.tabs.length || (i === 0 && all.every((q) => !q.tabs.length)));
+        if (saved.panes.length !== before) saved.panes = normalizePaneSizes(saved.panes);
+      }
       const panes = saved.panes.map((p) => ({ ...p, id: newPaneId() }));
       const focusedIndex = Math.max(
         0,

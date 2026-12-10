@@ -315,8 +315,15 @@ export async function newOfKind(dir: string, kind: (typeof NEW_KINDS)[number]) {
 export async function openDailyNote(d = new Date(), opts: { newTab?: boolean } = {}) {
   if (!vaultPrefs().daily_notes_enabled) return;
   const vault = useVault.getState();
-  const path = await ensureDailyNote(d, { prefs: vaultPrefs(), entries: vault.entries, warn: vault.setError });
-  await useWorkspace.getState().open(path, { newTab: opts.newTab ?? false });
+  const current = vaultOperation();
+  try {
+    const path = await ensureDailyNote(d, { prefs: vaultPrefs(), entries: vault.entries, warn: vault.setError });
+    if (!current()) return;
+    await useWorkspace.getState().open(path, { newTab: opts.newTab ?? false });
+  } catch (e) {
+    // An offline vault, a daily folder or template that can't be used: say so instead of doing nothing.
+    if (current()) useVault.getState().setError(`Today's note couldn't be opened: ${errorMessage(e)}`);
+  }
 }
 
 /** Opens the calendar tab (or shows it if it's open). */

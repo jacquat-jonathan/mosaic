@@ -62,3 +62,25 @@ test("a new version of the file tries the viewer again", () => {
   act(() => useWorkspace.setState({ buffers: { "Board.canvas": buffer('{"nodes":[]}', 2) } }));
   expect(screen.getByText("canvas shown")).toBeTruthy();
 });
+
+test("a tab whose file is gone says so and offers to close it", () => {
+  useWorkspace.setState({
+    panes: [{ id: "p", tabs: ["Gone.md"], active: "Gone.md" }],
+    focused: "p",
+    buffers: {
+      "Gone.md": {
+        ...buffer(""),
+        path: "Gone.md",
+        kind: "other",
+        content: null,
+        deleted: true,
+        error: "not found: Gone.md",
+      },
+    },
+  });
+  render(<FileView path="Gone.md" paneId="p" />);
+  expect(screen.getByText("This file no longer exists.")).toBeTruthy();
+  expect(screen.queryByText(/no viewer/i)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+  expect(useWorkspace.getState().panes[0].tabs).toEqual([]);
+});

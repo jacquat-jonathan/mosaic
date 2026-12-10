@@ -209,3 +209,25 @@ test("a move is never applied onto a file that is open itself", async () => {
   expect(ws().buffers["Meeting.md"]).toMatchObject({ content: "unsaved typing", dirty: true });
   expect(ws().buffers["Untitled.md"].content).toBe("new note");
 });
+
+test("restoring a vault's tabs drops those whose files are gone, keeping views and listed files", async () => {
+  localStorage.setItem(
+    "mosaic:layout:/v",
+    JSON.stringify({
+      version: 2,
+      panes: [
+        { id: "a", tabs: ["Kept.md", "Gone.md", "mosaic:board"], active: "Gone.md", pinned: ["Gone.md"] },
+        { id: "b", tabs: ["AlsoGone.md"], active: "AlsoGone.md" },
+      ],
+      focused: "b",
+      direction: "row",
+    }),
+  );
+  useVault.setState({ entries: [{ path: "Kept.md", name: "Kept.md", is_dir: false } as never] });
+  vi.spyOn(api, "read").mockImplementation(async (path) => file(path, "text", "h0"));
+  await ws().restoreLayout("/v");
+  expect(ws().panes).toHaveLength(1);
+  expect(ws().panes[0]).toMatchObject({ tabs: ["Kept.md", "mosaic:board"], active: "Kept.md", size: 1 });
+  expect(ws().panes[0].pinned).toBeUndefined();
+  useVault.setState({ entries: [] });
+});

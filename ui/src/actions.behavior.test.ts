@@ -359,7 +359,8 @@ describe("daily notes, diagrams and imports", () => {
     await openDailyNote(new Date("2030-01-03T12:00:00Z"));
     expect(setError).toHaveBeenCalledWith(expect.stringContaining("wasn't found"));
     create.mockRejectedValueOnce(new Error("create failed"));
-    await expect(openDailyNote(new Date("2030-01-04T12:00:00Z"))).rejects.toThrow("create failed");
+    await openDailyNote(new Date("2030-01-04T12:00:00Z"));
+    expect(setError).toHaveBeenLastCalledWith("Today's note couldn't be opened: create failed");
   });
 
   it("creates canvas JSON, selection canvases and every new-kind branch", async () => {

@@ -372,11 +372,20 @@ impl History {
                 .map_err(sql_err)?;
         }
         // Run on every open, so an upgrade interrupted between the two steps is finished later.
-        conn.execute(
-            "UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path) WHERE lineage IS NULL",
-            [],
-        )
-        .map_err(sql_err)?;
+        let untagged: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM versions WHERE lineage IS NULL)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if untagged {
+            conn.execute(
+                "UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path) WHERE lineage IS NULL",
+                [],
+            )
+            .map_err(sql_err)?;
+        }
         let h = History {
             conn,
             run: None,

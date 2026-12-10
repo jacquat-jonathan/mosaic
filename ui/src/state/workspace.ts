@@ -32,6 +32,8 @@ export interface Buffer {
   readOnly?: boolean;
   /** The file's line break when it isn't "\n". Editors work in "\n"; edits are stored with this. */
   eol?: "\r\n" | "\r";
+  /** The editor that made the last edit; other editors showing this buffer (a split) apply it. */
+  editedBy?: unknown;
 }
 
 /** The line break a text uses, when it isn't "\n" (the first one found decides). */
@@ -84,7 +86,8 @@ interface WorkspaceState {
   moveTab(path: string, from: string, to: string, index?: number): void;
   /** Pins or unpins a tab of a pane. */
   togglePin(paneId: string, path: string): void;
-  edit(path: string, content: string): void;
+  /** `origin` is the editor the edit comes from, so the file's other editors show it too. */
+  edit(path: string, content: string, origin?: unknown): void;
   replaceContent(path: string, content: string): void;
   save(path: string): Promise<void>;
   reload(path: string): Promise<void>;
@@ -398,13 +401,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       }));
     },
 
-    edit(path, content) {
+    edit(path, content, origin) {
       const b = get().buffers[path];
       if (!b || b.readOnly) return;
       // Keep the file's own line breaks (a CRLF file stays CRLF).
       if (b.eol) content = content.replace(/\r\n?|\n/g, b.eol);
       if (b.content === content) return;
-      updateBuffer(path, { content, dirty: true });
+      updateBuffer(path, { content, dirty: true, editedBy: origin });
       clearTimeout(saveTimers.get(path));
       saveTimers.set(
         path,

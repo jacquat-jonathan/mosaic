@@ -55,7 +55,7 @@ export function CodeEditor({
       lang === undefined
         ? null
         : [
-            codeExtensions(lang, (t) => useWorkspace.getState().edit(path, t), readOnly, wrap),
+            codeExtensions(lang, (t, v) => useWorkspace.getState().edit(path, t, v), readOnly, wrap),
             numbers ? lineNumbers() : [],
           ],
     [lang, path, readOnly, wrap, numbers],
@@ -73,7 +73,13 @@ export function CodeEditor({
       ) : (
         viewOnly && <Notice>Hidden files are view-only in Mosaic.</Notice>
       )}
-      <CodeMirror className="code-editor" doc={buffer.content ?? ""} version={buffer.version} extensions={extensions} />
+      <CodeMirror
+        className="code-editor"
+        doc={buffer.content ?? ""}
+        version={buffer.version}
+        editedBy={buffer.editedBy}
+        extensions={extensions}
+      />
     </DesignSystemScope>
   );
 }

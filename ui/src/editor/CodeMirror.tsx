@@ -25,12 +25,14 @@ export function applyReload(view: EditorView, doc: string) {
 }
 
 /**
- * Hosts one CodeMirror view. `doc` is only applied when `version` changes (a reload from disk), so
+ * Hosts one CodeMirror view. `doc` is only applied when `version` changes (a reload from disk) or
+ * when another editor of the same buffer (`editedBy`, e.g. the same note in a split) changed it, so
  * typing never round-trips through React.
  */
 export function CodeMirror({
   doc,
   version,
+  editedBy,
   extensions,
   className,
   autoFocus,
@@ -38,6 +40,7 @@ export function CodeMirror({
 }: {
   doc: string;
   version: number;
+  editedBy?: unknown;
   extensions: Extension;
   className?: string;
   autoFocus?: boolean;
@@ -63,6 +66,12 @@ export function CodeMirror({
     const v = view.current;
     if (v) applyReload(v, doc);
   }, [version]);
+
+  useEffect(() => {
+    const v = view.current;
+    // Another editor of this buffer changed it: show the edit here (marked remote, so not reported back).
+    if (v && editedBy !== undefined && editedBy !== v) applyReload(v, doc);
+  }, [doc, editedBy]);
 
   return <div ref={host} className={className} />;
 }

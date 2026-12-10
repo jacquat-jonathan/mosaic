@@ -123,7 +123,7 @@ const stableVerticalKeys = [
  * Reports the document to the store shortly after typing pauses (serialising a large note on every
  * keystroke is what makes big files feel slow). Pending changes are flushed when the editor closes.
  */
-function changeReporter(onChange: (text: string) => void) {
+function changeReporter(onChange: (text: string, view: EditorView) => void) {
   return ViewPlugin.fromClass(
     class {
       timer: ReturnType<typeof setTimeout> | undefined;
@@ -139,7 +139,7 @@ function changeReporter(onChange: (text: string) => void) {
         if (this.timer === undefined) return;
         clearTimeout(this.timer);
         this.timer = undefined;
-        onChange(this.view.state.doc.toString());
+        onChange(this.view.state.doc.toString(), this.view);
       }
       destroy() {
         this.flush();
@@ -148,7 +148,7 @@ function changeReporter(onChange: (text: string) => void) {
   );
 }
 
-function base(onChange: (text: string) => void): Extension {
+function base(onChange: (text: string, view: EditorView) => void): Extension {
   return [
     history(),
     drawSelection(),
@@ -261,7 +261,11 @@ const finderDrop = EditorView.domEventHandlers({
   },
 });
 
-export function markdownExtensions(ctx: EditorContext, onChange: (text: string) => void, readOnly: boolean): Extension {
+export function markdownExtensions(
+  ctx: EditorContext,
+  onChange: (text: string, view: EditorView) => void,
+  readOnly: boolean,
+): Extension {
   return [
     base(onChange),
     editorContext.of(ctx),
@@ -293,7 +297,7 @@ export function markdownExtensions(ctx: EditorContext, onChange: (text: string) 
 
 export function codeExtensions(
   lang: LanguageSupport | null,
-  onChange: (text: string) => void,
+  onChange: (text: string, view: EditorView) => void,
   readOnly: boolean,
   wrap = false,
 ): Extension {

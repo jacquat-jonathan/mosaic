@@ -1,7 +1,7 @@
 import { type EditorView, WidgetType } from "@codemirror/view";
 import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { renderMath } from "./render";
+import { cacheGet, cacheSet, renderMath } from "./render";
 import { handleRenderedLinkClick } from "../markdown";
 import { splitFrontmatter } from "../markdownSource";
 import { sanitizeSvg } from "../sanitizeSvg";
@@ -97,7 +97,7 @@ export class RenderedBlockWidget extends WidgetType {
     const r = blockRenderers.get(this.lang);
     const key = this.previewKey;
     const failed = (e: unknown) => {
-      const good = key && lastGood.get(key);
+      const good = key && cacheGet(lastGood, key);
       if (!good) return showError(el, e);
       // Keep the last good drawing, with the error under it, instead of a blank box while typing.
       el.innerHTML = good;
@@ -107,7 +107,7 @@ export class RenderedBlockWidget extends WidgetType {
       el.appendChild(note);
     };
     const succeeded = () => {
-      if (key) lastGood.set(key, el.innerHTML);
+      if (key) cacheSet(lastGood, key, el.innerHTML);
       // Added after rendering: the renderer replaces the block's content when the drawing arrives.
       else this.addOpenAsDiagram(el);
     };

@@ -10,6 +10,27 @@ export function sanitizeSvg(svg: string): string {
   return DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } });
 }
 
+/** Controls a diagram or formula has no use for: nothing rendered may post or collect input. */
+const NO_FORMS = {
+  FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option"],
+  FORBID_ATTR: ["action", "formaction"],
+};
+
+/**
+ * Cleans KaTeX's HTML (with its MathML and SVG parts) before it enters the page or an export. KaTeX
+ * doesn't emit links or forms unless told to trust input; this is a second boundary. Its inline
+ * styles are kept: formulas are laid out with them.
+ */
+export function sanitizeMathHtml(html: string): string {
+  return DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true, svg: true, mathMl: true },
+    // KaTeX keeps the TeX source in MathML's <annotation>; dropping the tag would leave it as visible text.
+    ADD_TAGS: ["semantics", "annotation"],
+    ADD_ATTR: ["encoding"],
+    ...NO_FORMS,
+  });
+}
+
 /** Cleans Mermaid's SVG while retaining the HTML labels it emits inside `foreignObject`. Mermaid
  * also renders with `securityLevel: "strict"`; this second boundary protects the HTML preview from
  * renderer regressions without requiring arbitrary page scripts. */
@@ -18,7 +39,7 @@ export function sanitizeMermaidSvg(svg: string): string {
   const root = parsed.documentElement;
   if (root.localName === "parsererror") return "";
   const labels = [...root.querySelectorAll("foreignObject")].map((foreignObject, index) => {
-    const html = DOMPurify.sanitize(foreignObject.innerHTML, { USE_PROFILES: { html: true } });
+    const html = DOMPurify.sanitize(foreignObject.innerHTML, { USE_PROFILES: { html: true }, ...NO_FORMS });
     foreignObject.replaceChildren();
     foreignObject.setAttribute("data-mosaic-mermaid-label", String(index));
     return html;
@@ -26,6 +47,7 @@ export function sanitizeMermaidSvg(svg: string): string {
   const cleanSvg = DOMPurify.sanitize(new XMLSerializer().serializeToString(root), {
     USE_PROFILES: { html: true, svg: true, svgFilters: true },
     ADD_TAGS: ["foreignObject"],
+    ...NO_FORMS,
   });
   const container = document.createElement("div");
   container.innerHTML = cleanSvg;

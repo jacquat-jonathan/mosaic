@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Safer diagrams and formulas:** Mermaid diagrams and math formulas are cleaned before they are shown or exported, so a diagram can't place forms or input fields in a note or in an exported HTML file, and Mosaic's window allows fewer kinds of embedded content. Editing a long diagram no longer keeps every intermediate drawing in memory.
 - **Images stored inside a note show up:** an image written into the note itself (`![logo](data:image/png;base64,…)`, common in notes imported from other apps) now shows as the image instead of “Remote image not loaded” followed by pages of encoded text. Remote images that aren't loaded show a shortened address.
 - **`$$` in a code block stays code:** a code block that shows how to write math (`$$` on its own line) keeps its code styling instead of turning into a math formula, and a lone `$$` in code no longer hides the text that follows it.
 - **Moving a block keeps the others apart:** dragging a block or moving it with Ctrl+Shift+↑/↓ no longer joins the paragraph, list or text it leaves behind into one, when they were separated by a single line break.

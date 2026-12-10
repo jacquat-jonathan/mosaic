@@ -351,6 +351,10 @@ derived from the snapshots. Use
 changes. Moving requires the complete destination epic, parent and status. Completion refuses open
 subtasks unless explicitly confirmed; future work sessions are cancelled by default or can explicitly
 be kept.
+`set_planner_task_reminder` sets when Mosaic reminds the person about a task (`remind_at`, an RFC 3339
+instant with its offset, returned in UTC): once that time has passed, the app shows a notification,
+unless the task is done, archived or trashed by then. A new time notifies again;
+`clear_planner_task_reminder` removes it.
 
 Epics group Board tasks. `create_planner_epic` takes a title, an optional description and a CSS color
 (the app's default when left out); `update_planner_epic` changes only the fields you pass, with the

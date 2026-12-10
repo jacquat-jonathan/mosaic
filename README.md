@@ -208,7 +208,7 @@ be opened until you update the registration.
 
 ### Tools
 
-The server has 98 tools (this list is checked against the server by a test):
+The server has 100 tools (this list is checked against the server by a test):
 
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder
@@ -233,8 +233,8 @@ The server has 98 tools (this list is checked against the server by a test):
   `archive_planner_epic`, `restore_planner_epic`, `trash_planner_epic`, `list_planner_tasks`,
   `get_planner_task`, `planner_task_history`, `create_planner_task`, `update_planner_task`,
   `move_planner_task`, `complete_planner_task`, `reopen_planner_task`, `archive_planner_task`,
-  `restore_planner_task`, `trash_planner_task`, `export_planner` (the backup as JSON or CSV,
-  returned in pages).
+  `restore_planner_task`, `trash_planner_task`, `set_planner_task_reminder`,
+  `clear_planner_task_reminder`, `export_planner` (the backup as JSON or CSV, returned in pages).
 - Calendar (revision-safe planner events and work sessions): `get_planner_calendar` (a range of days
   with recurrences expanded, work sessions and due Board tasks), `list_planner_events`,
   `create_planner_event`, `update_planner_event`, `archive_planner_event`, `restore_planner_event`,

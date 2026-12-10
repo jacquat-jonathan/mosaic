@@ -29,6 +29,7 @@ const task = (overrides: Partial<PlannerTask> = {}): PlannerTask => ({
   completed_at: null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
   ...overrides,
 });
 
@@ -621,6 +622,7 @@ test("adds an active task to the to-do list once", async () => {
     created_at: "x",
     updated_at: "x",
     completed_at: null,
+    remind_at: null,
   });
   render(
     <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />,

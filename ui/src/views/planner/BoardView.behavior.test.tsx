@@ -119,6 +119,7 @@ const task = (id: string, status: PlannerTask["status"], overrides: Partial<Plan
   completed_at: status === "done" ? "2026-10-02T00:00:00Z" : null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
   ...overrides,
 });
 
@@ -702,6 +703,7 @@ describe("planner board", () => {
         created_at: "x",
         updated_at: "x",
         completed_at: null,
+        remind_at: null,
       },
     ]);
     const create = vi.spyOn(api, "createPlannerTodo").mockImplementation(async (input) => ({
@@ -713,6 +715,7 @@ describe("planner board", () => {
       created_at: "x",
       updated_at: "x",
       completed_at: null,
+      remind_at: null,
     }));
     const archiveTask = vi.spyOn(api, "archivePlannerTask");
     const openView = vi.fn();

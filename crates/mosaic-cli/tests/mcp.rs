@@ -274,6 +274,8 @@ fn every_tool_works_end_to_end() {
         "archive_planner_task",
         "restore_planner_task",
         "trash_planner_task",
+        "set_planner_task_reminder",
+        "clear_planner_task_reminder",
     ] {
         assert!(
             names.contains(&expected),
@@ -436,6 +438,77 @@ fn every_tool_works_end_to_end() {
     let (err, _) = c.call("create_folder", json!({ "path": "AI/Later" }));
     assert!(!err);
     assert!(dir.path().join("AI/Later").is_dir());
+}
+
+#[test]
+fn agents_set_and_clear_a_planner_task_reminder() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, created) = c.call("create_planner_task", json!({ "title": "Call the bank" }));
+    assert!(!err, "{created}");
+    assert_eq!(created["remind_at"], Value::Null);
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let (err, set) = c.call(
+        "set_planner_task_reminder",
+        json!({
+            "id": id,
+            "expected_revision": created["revision"],
+            "remind_at": "2026-12-10T09:30:00+01:00"
+        }),
+    );
+    assert!(!err, "{set}");
+    assert_eq!(set["remind_at"], "2026-12-10T08:30:00Z");
+    let (_, read) = c.call("get_planner_task", json!({ "id": id }));
+    assert_eq!(read["remind_at"], "2026-12-10T08:30:00Z");
+
+    let (err, stale) = c.call(
+        "set_planner_task_reminder",
+        json!({ "id": id, "expected_revision": created["revision"], "remind_at": "2026-12-11T08:00:00Z" }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (err, invalid) = c.call(
+        "set_planner_task_reminder",
+        json!({ "id": id, "expected_revision": set["revision"], "remind_at": "tomorrow" }),
+    );
+    assert!(err && invalid["code"] == "invalid", "{invalid}");
+
+    let (err, cleared) = c.call(
+        "clear_planner_task_reminder",
+        json!({ "id": id, "expected_revision": set["revision"] }),
+    );
+    assert!(!err, "{cleared}");
+    assert_eq!(cleared["remind_at"], Value::Null);
+    let (_, history) = c.call("planner_task_history", json!({ "id": id }));
+    let summaries: Vec<&str> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["summary"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        summaries[1..],
+        [
+            "Set a reminder on task \"Call the bank\" for 2026-12-10T08:30:00Z",
+            "Removed the reminder from task \"Call the bank\"",
+        ]
+    );
+
+    // An agent restricted to folders without `planner:` can't set one.
+    let home = tempfile::tempdir().unwrap();
+    let vault = home.path().join("V");
+    std::fs::create_dir_all(vault.join("Allowed")).unwrap();
+    let mut restricted = Client::start_restricted(
+        Some(&vault),
+        &home.path().join("settings"),
+        &home.path().join("cache"),
+        &["Allowed"],
+    );
+    let (err, refused) = restricted.call(
+        "set_planner_task_reminder",
+        json!({ "id": id, "expected_revision": 1, "remind_at": "2026-12-10T08:00:00Z" }),
+    );
+    assert!(err && refused["code"] == "denied", "{refused}");
 }
 
 #[test]
@@ -1342,7 +1415,7 @@ fn without_any_vault_it_connects_and_picks_up_the_first_one_opened() {
     // Never opened a vault in the app (no settings.json): the handshake still succeeds.
     let mut c = Client::start_with(None, &settings, &home.path().join("cache"));
     let tools = c.request("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 98);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 100);
     let resources = c.request("resources/list", json!({}));
     assert_eq!(resources["result"]["resources"], json!([]));
     let (err, msg) = c.call("list_files", json!({}));
@@ -1921,7 +1994,7 @@ fn the_connection_test_reports_a_working_server_with_and_without_a_vault() {
 
     let r = probe(bin, &["mcp".into()], &env, timeout);
     assert!(r.ok, "{r:?}");
-    assert_eq!(r.tools, 98);
+    assert_eq!(r.tools, 100);
     assert_eq!(r.server_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(r.no_vault.unwrap().contains("No Mosaic vault is open"));
 

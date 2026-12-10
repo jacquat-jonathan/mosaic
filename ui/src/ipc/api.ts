@@ -146,6 +146,9 @@ export const api = {
   archivePlannerTask: (id: string, expectedRevision: number) => cmd.plannerArchiveTask(id, expectedRevision),
   restorePlannerTask: (id: string, expectedRevision: number) => cmd.plannerRestoreTask(id, expectedRevision),
   trashPlannerTask: (id: string, expectedRevision: number) => cmd.plannerTrashTask(id, expectedRevision),
+  /** Sets a Board task's reminder (an RFC 3339 instant), or clears it with null. */
+  setPlannerTaskReminder: (id: string, expectedRevision: number, remindAt: string | null) =>
+    cmd.plannerSetTaskReminder(id, expectedRevision, remindAt),
   plannerTodos: () => cmd.plannerTodos(),
   createPlannerTodo: (input: CreatePlannerTodo) => cmd.plannerCreateTodo(input),
   updatePlannerTodo: (id: string, input: UpdatePlannerTodo) => cmd.plannerUpdateTodo(id, input),
@@ -153,6 +156,9 @@ export const api = {
     cmd.plannerMoveTodo(id, expectedRevision, beforeId),
   deletePlannerTodo: (id: string, expectedRevision: number) => cmd.plannerDeleteTodo(id, expectedRevision),
   clearCompletedPlannerTodos: () => cmd.plannerClearCompletedTodos(),
+  /** Sets a to-do's reminder (an RFC 3339 instant), or clears it with null. */
+  setPlannerTodoReminder: (id: string, expectedRevision: number, remindAt: string | null) =>
+    cmd.plannerSetTodoReminder(id, expectedRevision, remindAt),
   plannerWorkSessions: (taskId: string | null = null, includeCancelled = false) =>
     cmd.plannerWorkSessions(taskId, includeCancelled),
   createPlannerWorkSession: (input: CreatePlannerWorkSession) => cmd.plannerCreateWorkSession(input),

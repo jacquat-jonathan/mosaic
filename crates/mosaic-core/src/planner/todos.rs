@@ -4,14 +4,14 @@
 use super::service::PlannerService;
 use super::tasks::hidden_from_planning;
 use super::{
-    CreateTodo, PlannerStore, Todo, UpdateTodo, bump_store_revision, expect_revision, now,
-    required_title, sql_error,
+    CreateTodo, PlannerStore, Todo, UpdateTodo, bump_store_revision, expect_revision,
+    normalize_remind_at, now, required_title, sql_error,
 };
 use crate::error::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const COLUMNS: &str =
-    "id, title, task_id, position, revision, created_at, updated_at, completed_at";
+    "id, title, task_id, position, revision, created_at, updated_at, completed_at, remind_at";
 const ORDER: &str = "ORDER BY position, created_at, id";
 const GAP: i64 = 1024;
 
@@ -25,6 +25,7 @@ fn row_to_todo(row: &Row<'_>) -> rusqlite::Result<Todo> {
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
         completed_at: row.get(7)?,
+        remind_at: row.get(8)?,
     })
 }
 
@@ -148,6 +149,29 @@ impl PlannerStore {
         Ok(after)
     }
 
+    /// Sets (`Some`, any RFC 3339 instant, stored in UTC) or clears (`None`) the to-do's reminder.
+    pub fn set_todo_reminder(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        let remind_at = remind_at.map(normalize_remind_at).transpose()?;
+        let tx = super::write_transaction(&mut self.conn)?;
+        expect_revision(&tx, "todos", id, expected_revision)?;
+        let at = now();
+        tx.execute(
+            "UPDATE todos SET remind_at = ?2, revision = revision + 1, updated_at = ?3
+             WHERE id = ?1",
+            params![id, remind_at, at],
+        )
+        .map_err(sql_error)?;
+        let after = todo_in(&tx, id)?;
+        bump_store_revision(&tx, &at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(after)
+    }
+
     /// Moves a to-do before `before_id`, or to the end when it is `None`, in one transaction:
     /// the list is renumbered when there's no gap left, so positions never collide.
     pub fn move_todo(
@@ -228,6 +252,16 @@ impl PlannerService {
 
     pub fn update_todo(&self, id: &str, input: UpdateTodo) -> Result<Todo> {
         self.write_store()?.update_todo(id, input)
+    }
+
+    pub fn set_todo_reminder(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        self.write_store()?
+            .set_todo_reminder(id, expected_revision, remind_at)
     }
 
     pub fn move_todo(

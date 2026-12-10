@@ -402,6 +402,17 @@ struct PlannerTaskRevisionArgs {
     expected_revision: i64,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SetPlannerTaskReminderArgs {
+    /// Planner task UUID.
+    id: String,
+    /// Revision returned by the latest read; stale revisions are refused.
+    expected_revision: i64,
+    /// When to remind the person: an RFC 3339 instant with its offset, e.g.
+    /// 2026-12-10T09:00:00+01:00 or 2026-12-10T08:00:00Z. Stored in UTC.
+    remind_at: String,
+}
+
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum ActivityKindArg {
@@ -1344,7 +1355,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested."
+        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested."
     )]
     async fn list_planner_tasks(&self, Parameters(a): Parameters<PlannerListArgs>) -> ToolResult {
         self.ws()
@@ -1555,6 +1566,34 @@ impl MosaicMcp {
         self.ws()
             .planner
             .trash_task(&a.id, a.expected_revision)
+            .map_err(err)
+            .and_then(ok)
+    }
+
+    #[tool(
+        description = "Set when Mosaic reminds the person about an app-owned planner task: a native notification and a Notifications entry once remind_at has passed, unless the task is done, archived or trashed by then. Replaces any earlier reminder (a new time notifies again). remind_at is an RFC 3339 instant with its offset; it is stored and returned in UTC (the task's remind_at). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn set_planner_task_reminder(
+        &self,
+        Parameters(a): Parameters<SetPlannerTaskReminderArgs>,
+    ) -> ToolResult {
+        self.ws()
+            .planner
+            .set_task_reminder(&a.id, a.expected_revision, Some(&a.remind_at))
+            .map_err(err)
+            .and_then(ok)
+    }
+
+    #[tool(
+        description = "Remove the reminder from an app-owned planner task (its remind_at becomes null). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn clear_planner_task_reminder(
+        &self,
+        Parameters(a): Parameters<PlannerTaskRevisionArgs>,
+    ) -> ToolResult {
+        self.ws()
+            .planner
+            .set_task_reminder(&a.id, a.expected_revision, None)
             .map_err(err)
             .and_then(ok)
     }

@@ -23,7 +23,8 @@ const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// 4: checkbox tasks (`tasks`), for task queries.
 /// 5: escaped-pipe aliases in tables, anchor links, fences in list items, byte order marks.
 /// 6: substring search for CJK text (`fts_cjk`).
-const SCHEMA_VERSION: i64 = 6;
+/// 7: tags folded to lower case in Rust (`tags.key`), for non-ASCII tags.
+const SCHEMA_VERSION: i64 = 7;
 
 pub struct Index {
     conn: Connection,
@@ -748,8 +749,8 @@ impl Index {
                 embed INTEGER NOT NULL, markdown INTEGER NOT NULL, line INTEGER NOT NULL, context TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS links_key ON links(key);
              CREATE INDEX IF NOT EXISTS links_src ON links(src);
-             CREATE TABLE IF NOT EXISTS tags (path TEXT NOT NULL, tag TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS tags_tag ON tags(tag COLLATE NOCASE);
+             CREATE TABLE IF NOT EXISTS tags (path TEXT NOT NULL, tag TEXT NOT NULL, key TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS tags_key ON tags(key);
              CREATE INDEX IF NOT EXISTS tags_path ON tags(path);
              CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path, title, body, tokenize = 'unicode61 remove_diacritics 2');
              CREATE TABLE IF NOT EXISTS fts_paths (rowid INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
@@ -1069,8 +1070,8 @@ impl Index {
         }
         for t in &ex.parsed.tags {
             tx.execute(
-                "INSERT INTO tags (path, tag) VALUES (?1, ?2)",
-                params![e.path, t],
+                "INSERT INTO tags (path, tag, key) VALUES (?1, ?2, ?3)",
+                params![e.path, t, t.to_lowercase()],
             )
             .map_err(sql_err)?;
         }
@@ -1359,13 +1360,19 @@ impl Index {
         let tag = tag.trim_start_matches('#');
         let mut stmt = self
             .conn
-            .prepare_cached("SELECT DISTINCT path FROM tags WHERE tag = ?1 COLLATE NOCASE OR tag LIKE ?2 ESCAPE '\\' ORDER BY path")
+            .prepare_cached(
+                "SELECT DISTINCT path FROM tags WHERE key = ?1 OR (key > ?2 AND key < ?3) ORDER BY path",
+            )
             .map_err(sql_err)?;
-        let like = format!("{}/%", tag.replace('%', "\\%").replace('_', "\\_"));
-        stmt.query_map(params![tag, like], |r| r.get(0))
-            .map_err(sql_err)?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(sql_err)
+        // Case folded in Rust (`Été` = `été`), which SQLite's NOCASE and lower() only do for ASCII.
+        // Nested tags are the keys between `tag/` and `tag0` ('0' follows '/').
+        let key = tag.to_lowercase();
+        stmt.query_map(params![key, format!("{key}/"), format!("{key}0")], |r| {
+            r.get(0)
+        })
+        .map_err(sql_err)?
+        .collect::<std::result::Result<_, _>>()
+        .map_err(sql_err)
     }
 
     /// Notes that link to (or embed) `path`.
@@ -1547,7 +1554,7 @@ impl Index {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT tag, COUNT(DISTINCT path) FROM tags GROUP BY lower(tag) ORDER BY 2 DESC, 1",
+                "SELECT tag, COUNT(DISTINCT path) FROM tags GROUP BY key ORDER BY 2 DESC, 1",
             )
             .map_err(sql_err)?;
         stmt.query_map([], |r| {
@@ -1904,6 +1911,49 @@ pub(crate) mod tests {
         );
         assert!(idx.search("hello path:Daily", 10).unwrap().is_empty());
         assert!(idx.search("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn non_ascii_tags_match_and_merge_ignoring_case() {
+        let (_d, v, mut idx) = synced();
+        v.write("A.md", "#Été #Été/juillet\n", None).unwrap();
+        v.write("B.md", "#été\n", None).unwrap();
+        idx.update_path(&v, "A.md").unwrap();
+        idx.update_path(&v, "B.md").unwrap();
+        assert_eq!(idx.paths_with_tag("ÉTÉ").unwrap(), ["A.md", "B.md"]);
+        assert_eq!(idx.paths_with_tag("été/JUILLET").unwrap(), ["A.md"]);
+        let counts: Vec<(String, usize)> = idx
+            .tags()
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.tag.to_lowercase().starts_with("été"))
+            .map(|t| (t.tag.to_lowercase(), t.count))
+            .collect();
+        assert_eq!(
+            counts,
+            [("été".to_string(), 2), ("été/juillet".to_string(), 1)]
+        );
+        assert_eq!(idx.search("tag:Été", 10).unwrap().len(), 2);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+        /// Every word of a note finds it, punctuation and all (as written, case aside).
+        #[test]
+        fn every_word_of_a_note_finds_it(
+            words in proptest::collection::vec("[A-Za-zéüß0-9][A-Za-zéüß0-9.,;:'@#+/&_-]{0,10}", 1..12)
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let v = Vault::open(dir.path()).unwrap();
+            let text = words.join(" ");
+            v.write("Note.md", &format!("{text}\n"), None).unwrap();
+            let mut idx = Index::in_memory().unwrap();
+            idx.sync(&v, |_, _| {}).unwrap();
+            for w in &words {
+                let found = idx.search(w, 5).unwrap().iter().any(|h| h.path == "Note.md");
+                proptest::prop_assert!(found, "{w:?} in {text:?}");
+            }
+        }
     }
 
     #[test]

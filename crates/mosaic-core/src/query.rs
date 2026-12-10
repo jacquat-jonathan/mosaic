@@ -1096,6 +1096,33 @@ mod tests {
         assert_eq!(paths("status>=today", &idx), ["Dated.md"]);
     }
 
+    fn scalar() -> impl proptest::strategy::Strategy<Value = Scalar> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (-1000.0f64..1000.0).prop_map(Scalar::Num),
+            "[0-9]{1,3}(\\.[0-9]{1,2}){0,2}".prop_map(Scalar::Text),
+            "[0-9a-zA-Z .-]{0,6}".prop_map(Scalar::Text),
+        ]
+    }
+
+    proptest::proptest! {
+        /// The `sort:` comparator is a total order, so sorting never panics.
+        #[test]
+        fn sort_comparator_is_a_total_order(a in scalar(), b in scalar(), c in scalar()) {
+            let cmp = |x: &Scalar, y: &Scalar| sort_key_cmp(std::slice::from_ref(x), std::slice::from_ref(y));
+            proptest::prop_assert_eq!(cmp(&a, &b), cmp(&b, &a).reverse());
+            if cmp(&a, &b) != Ordering::Greater && cmp(&b, &c) != Ordering::Greater {
+                proptest::prop_assert_ne!(cmp(&a, &c), Ordering::Greater);
+            }
+        }
+
+        #[test]
+        fn sorting_any_values_never_panics(values in proptest::collection::vec(scalar(), 0..80)) {
+            let mut keys: Vec<Vec<Scalar>> = values.into_iter().map(|v| vec![v]).collect();
+            keys.sort_by(|x, y| sort_key_cmp(x, y));
+        }
+    }
+
     #[test]
     fn sorting_mixed_numbers_and_text_is_a_total_order() {
         // 9 < 10 numerically, but as text "10" < "2.1.0" < "9": comparing mixed pairs as text

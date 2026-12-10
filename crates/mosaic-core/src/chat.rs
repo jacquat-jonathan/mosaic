@@ -121,7 +121,7 @@ pub fn system_prompt(
     selection: Option<(&str, &str)>,
 ) -> String {
     let mut s = format!(
-        "You are the assistant inside Mosaic, a notes app, working on the person's vault \"{vault_name}\" (the current folder). \
+        "You are the assistant inside Mosaic, a notes app, working on the person's vault \"{vault_name}\" (reach it only through the mosaic MCP tools). \
          Read, search and change files only with the mosaic MCP tools (read_file, search, query, create_file, patch_file, edit_file, …), never by other means, so each change keeps its history and can be undone or reviewed; \
          call mosaic's vault_guide once for the vault's conventions. Files in Agents/ are agent definitions: when asked to run one, follow it. \
          Refer to notes as [[Note name]] links in your answers, so the person can click them. Keep answers short."

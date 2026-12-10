@@ -1,9 +1,9 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { CompletionContext, type CompletionSection } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
-import { slashCompletion } from "./slashMenu";
+import { formatDate, formatDateTime, slashCompletion } from "./slashMenu";
 
 function completion(doc: string, pos = doc.length, readOnly = false) {
   const state = EditorState.create({
@@ -13,14 +13,31 @@ function completion(doc: string, pos = doc.length, readOnly = false) {
   });
   return slashCompletion(new CompletionContext(state, pos, false));
 }
-test("slash menu only opens in an empty Markdown block", () => {
+test("slash menu opens at the start of a line or after a space anywhere on it", () => {
   expect(completion("# Note\n\n/")?.options.map((o) => o.label)).toContain("Table");
   expect(completion("  /heading")?.from).toBe(3);
   expect(completion("---\n\n/table")?.options.map((o) => o.label)).toContain("Table");
-  for (const doc of ["https://", "Words /table", "```js\n/table", "---\nname: x\n/table", "<!--\n/table"])
+  expect(completion("Words /table")?.from).toBe(7);
+  expect(completion("Meeting on /da")?.from).toBe(12);
+  expect(completion("Meeting on / with Bob", 12)?.from).toBe(12);
+  expect(completion("/table remaining", 6)?.from).toBe(1);
+  for (const doc of ["https://", "a/b", "1/2", "Words / or", "```js\n/table", "---\nname: x\n/table", "<!--\n/table"])
     expect(completion(doc)).toBeNull();
-  expect(completion("/table remaining", 6)).toBeNull();
+  // Right in front of a word, or inside inline code, a slash is just text.
+  expect(completion("/table", 1)).toBeNull();
+  expect(completion("Say `a /b ` here", 9)).toBeNull();
   expect(completion("/table", 6, true)).toBeNull();
+});
+
+test("in the middle of a line, a space right after the slash closes the menu", () => {
+  const midLine = completion("Words /")!;
+  expect(midLine.validFor).toBeInstanceOf(RegExp);
+  const validFor = midLine.validFor as RegExp;
+  expect(validFor.test("")).toBe(true);
+  expect(validFor.test("date and")).toBe(true);
+  expect(validFor.test(" or")).toBe(false);
+  // At the start of a line the filter may start with a space, as before.
+  expect((completion("/")!.validFor as RegExp).test(" heading")).toBe(true);
 });
 
 test("slash commands are grouped and include the agreed text, block, link and media helpers", () => {
@@ -32,7 +49,7 @@ test("slash commands are grouped and include the agreed text, block, link and me
   const ranked = [...new Set(options.map((option) => option.section as CompletionSection))].sort(
     (a, b) => Number(a.rank ?? 0) - Number(b.rank ?? 0),
   );
-  expect(ranked.map((section) => section.name)).toEqual(["Basic", "Panels", "Blocks", "Links & media"]);
+  expect(ranked.map((section) => section.name)).toEqual(["Basic", "Date & time", "Panels", "Blocks", "Links & media"]);
   expect(options.every((option) => option.type?.startsWith("mosaic-slash:"))).toBe(true);
 });
 
@@ -133,7 +150,79 @@ test("most options show the Markdown you could type instead", () => {
   expect(hint("Code block")).toBe("```");
 });
 
-test("a slash inside a quote or panel doesn't open the menu", () => {
-  expect(completion("> /")).toBeNull();
-  expect(completion("> [!info]\n> /")).toBeNull();
+function run(doc: string, label: string, pos = doc.indexOf("|")) {
+  doc = doc.replace("|", "");
+  let state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdown()] });
+  const result = slashCompletion(new CompletionContext(state, pos, false))!;
+  const option = result.options.find((o) => o.label === label)!;
+  const view = {
+    get state() {
+      return state;
+    },
+    dispatch(spec: TransactionSpec) {
+      state = state.update(spec).state;
+    },
+  } as EditorView;
+  if (typeof option.apply !== "function") throw new Error("Expected an insertion command");
+  option.apply(view, option, result.from, pos);
+  const { from, to, head } = state.selection.main;
+  const text = state.doc.toString();
+  // The caret shows as `|`, a selection as `[...]`.
+  return from === to
+    ? `${text.slice(0, head)}|${text.slice(head)}`
+    : `${text.slice(0, from)}[${text.slice(from, to)}]${text.slice(to)}`;
+}
+
+test("links and dates are inserted in place in the middle of a line", () => {
+  expect(run("See /wiki| for more", "Wikilink")).toBe("See [[[Note]]] for more");
+  expect(run("Read /link|", "Web link")).toBe("Read [[Link text]](https://example.com)");
+});
+
+test("a block chosen in the middle of a line starts a paragraph below it, taking the text after the caret", () => {
+  expect(run("Hello /h1|", "Heading 1")).toBe("Hello\n\n# |");
+  expect(run("Hello /h1| world", "Heading 1")).toBe("Hello\n\n# |world");
+  expect(run("Plan /todo| call Bob", "Checkbox")).toBe("Plan\n\n- [ ] |call Bob");
+  expect(run("Note /info| careful", "Info panel")).toBe("Note\n\n> [!info]\n> |careful");
+  // A divider straight under text would turn it into a heading, so there's a blank line between.
+  expect(run("Hello /div|", "Divider")).toBe("Hello\n\n---\n\n|");
+});
+
+test("text after a table, code or math block chosen mid-line follows the block after a blank line", () => {
+  expect(run("Hello /table| world", "Table")).toBe(
+    "Hello\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n|world",
+  );
+  expect(run("Hello /code| world", "Code block")).toBe("Hello\n\n```\n|\n```\n\nworld");
+  expect(run("/math| world", "Math block")).toBe("$$\n|\n$$\n\nworld");
+  expect(run("Hello /table|\nAfter", "Table")).toBe(
+    "Hello\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n|After",
+  );
+});
+
+test("in a quote, panel or list item, blocks stay inside it", () => {
+  expect(run("> /h1|", "Heading 1")).toBe("> # |");
+  expect(run("- /todo|", "Checkbox")).toBe("- - [ ] |");
+  expect(run("> [!info]\n> /code|", "Code block")).toBe("> [!info]\n> ```\n> |\n> ```\n> ");
+  expect(run("> note /warn|", "Warning panel")).toBe("> note\n>\n> > [!warning]\n> > |");
+  expect(run("- item /quote| text", "Quote")).toBe("- item\n\n  > |text");
+  expect(run("> /custom|", "Custom panel")).toBe("> > [!custom] [Title]\n> > ");
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("dates are written dd.mm.yyyy, with a 24-hour time", () => {
+  expect(formatDate(new Date(2026, 0, 5, 9, 7))).toBe("05.01.2026");
+  expect(formatDateTime(new Date(2026, 11, 31, 18, 4))).toBe("31.12.2026 18:04");
+});
+
+test("the date options insert the current date, and show it before you choose", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 10, 14, 30));
+  const options = completion("/")!.options as { label: string; hint?: string; section?: unknown }[];
+  expect(options.find((o) => o.label === "Date")?.hint).toBe("10.12.2026");
+  expect(options.find((o) => o.label === "Date and time")?.hint).toBe("10.12.2026 14:30");
+  expect(run("Meeting on /date|", "Date")).toBe("Meeting on 10.12.2026|");
+  expect(run("Sent /date| to Bob", "Date and time")).toBe("Sent 10.12.2026 14:30| to Bob");
+  expect(run("/date|", "Date")).toBe("10.12.2026|");
 });

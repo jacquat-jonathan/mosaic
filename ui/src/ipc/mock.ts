@@ -347,6 +347,18 @@ function mockOverlayRange(from: string, to: string): CalendarOverlayOccurrence[]
 export function mockPropose(path: string, content: string | null, actor = "claude-code"): number {
   const now = Date.now();
   const existing = files.get(path);
+  // Like the core: a later change updates the pending proposal, and `updated` always moves on.
+  const pending = proposals.find((x) => x.path === path && x.status === "pending");
+  if (pending) {
+    Object.assign(pending, {
+      action: content === null ? "deleted" : pending.base_hash === null ? "created" : "edited",
+      content,
+      hash: content === null ? null : hash(content),
+      updated: Math.max(now, pending.updated + 1),
+    });
+    emit("history-changed", mockSession());
+    return pending.id;
+  }
   const p = {
     id: proposals.length + 1,
     path,
@@ -1124,6 +1136,13 @@ function pendingProposal(id: number) {
   const p = proposals.find((x) => x.id === id);
   if (!p) throw err("not_found", `proposal ${id}`);
   if (p.status !== "pending") throw err("invalid", `proposal ${id} is already ${p.status}`);
+  return p;
+}
+
+/** Like the core: deciding on a version of the proposal the person didn't see is a conflict. */
+function seenProposal(id: number, seen: number | null | undefined) {
+  const p = pendingProposal(id);
+  if (seen != null && seen !== p.updated) throw err("conflict", `proposal ${id} changed since it was reviewed`);
   return p;
 }
 
@@ -2519,8 +2538,8 @@ export const mockCommands: typeof commands = {
   proposalBase: async (_id) => {
     return null;
   },
-  acceptProposal: async (id, force, content) => {
-    const p = pendingProposal(id);
+  acceptProposal: async (id, force, content, seen) => {
+    const p = seenProposal(id, seen);
     const current = files.has(p.path) ? hash(files.get(p.path)!.content) : null;
     if (current !== p.base_hash && !force) throw err("conflict", `file changed since it was read: ${p.path}`);
     const accepted = typeof content === "string" ? content : p.content;
@@ -2531,8 +2550,8 @@ export const mockCommands: typeof commands = {
     Object.assign(p, { status: "accepted", reason: null, decided: Date.now() });
     return p.path;
   },
-  rejectProposal: async (id, reason) => {
-    const p = pendingProposal(id);
+  rejectProposal: async (id, reason, seen) => {
+    const p = seenProposal(id, seen);
     Object.assign(p, { status: "rejected", reason: reason ?? null, decided: Date.now() });
     return null;
   },
@@ -3246,8 +3265,8 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   proposals: ["proposals", ["includeDecided"]],
   proposal_content: ["proposalContent", ["id"]],
   proposal_base: ["proposalBase", ["id"]],
-  accept_proposal: ["acceptProposal", ["id", "force", "content"]],
-  reject_proposal: ["rejectProposal", ["id", "reason"]],
+  accept_proposal: ["acceptProposal", ["id", "force", "content", "seen"]],
+  reject_proposal: ["rejectProposal", ["id", "reason", "seen"]],
   create_vault: ["createVault", ["parent", "name"]],
   recent_vaults: ["recentVaults", []],
   forget_vault: ["forgetVault", ["path"]],

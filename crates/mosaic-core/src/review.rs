@@ -169,7 +169,9 @@ impl History {
         if let Some((p, _)) = self.pending_for(path)? {
             self.conn
                 .execute(
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = ?4, binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
+                    // `updated` always moves on, even within the same millisecond: it is what
+                    // the person's Accept or Reject names as the version they saw.
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
                     params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
                 )
                 .map_err(sql_err)?;
@@ -655,6 +657,20 @@ impl ReviewService<'_> {
         Ok(p)
     }
 
+    /// A pending proposal as the person saw it: `seen` is its `updated` when they looked. An
+    /// agent may still be changing it; deciding on a version they haven't seen is refused with
+    /// `conflict`, even with `force`, so the app shows them the new one.
+    fn pending_as_seen(&self, id: i64, seen: Option<i64>) -> Result<Proposal> {
+        let p = self.pending(id)?;
+        match seen {
+            Some(seen) if seen != p.updated => Err(Error::Conflict {
+                current_hash: self.ws.vault.hash_of(&p.path)?.unwrap_or_default(),
+                path: p.path,
+            }),
+            _ => Ok(p),
+        }
+    }
+
     fn person_only(&self, what: &str) -> Result<()> {
         if self.ws.source() == Source::App {
             Ok(())
@@ -669,18 +685,20 @@ impl ReviewService<'_> {
     /// since it was proposed, unless `force`. The change is logged as the agent's, so it shows in
     /// the AI activity and can be undone. Returns the file's path.
     pub fn accept(&self, id: i64, force: bool) -> Result<String> {
-        self.accept_selected(id, force, None)
+        self.accept_selected(id, force, None, None)
     }
 
-    /// Accepts a proposal, optionally with a person-selected subset of its text changes.
+    /// Accepts a proposal, optionally with a person-selected subset of its text changes. With
+    /// `seen` (the proposal's `updated` the person reviewed), a proposal changed since is refused.
     pub fn accept_selected(
         &self,
         id: i64,
         force: bool,
         selected_content: Option<&str>,
+        seen: Option<i64>,
     ) -> Result<String> {
         self.person_only("accept")?;
-        let p = self.pending(id)?;
+        let p = self.pending_as_seen(id, seen)?;
         let current = self.ws.vault.hash_of(&p.path)?;
         if current != p.base_hash && !force {
             return Err(Error::Conflict {
@@ -774,9 +792,10 @@ impl ReviewService<'_> {
     }
 
     /// Turns a proposal down (the person, in the app); `reason` is shown to the agent.
-    pub fn reject(&self, id: i64, reason: Option<&str>) -> Result<()> {
+    /// With `seen`, as for `accept_selected`: a newer version the person hasn't seen isn't discarded.
+    pub fn reject(&self, id: i64, reason: Option<&str>, seen: Option<i64>) -> Result<()> {
         self.person_only("reject")?;
-        self.pending(id)?;
+        self.pending_as_seen(id, seen)?;
         let reason = reason.map(str::trim).filter(|r| !r.is_empty());
         self.ws.hist().decide(id, "rejected", reason)
     }
@@ -827,6 +846,74 @@ mod tests {
 
     fn disk(dir: &tempfile::TempDir, p: &str) -> Option<String> {
         std::fs::read_to_string(dir.path().join(p)).ok()
+    }
+
+    #[test]
+    fn the_person_decides_only_on_the_version_of_a_proposal_they_saw() {
+        let (dir, app, agent) = setup();
+        let seen_now = |id: i64| app.hist().proposal(id).unwrap().unwrap().updated;
+        let is_conflict = |r: Result<String>| matches!(r, Err(Error::Conflict { .. }));
+
+        // All hunks: the agent appends after the person opened the review.
+        let id = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- one\n- two\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        let seen = seen_now(id);
+        agent
+            .files
+            .append("Reviewed/Plan.md", "- secret\n")
+            .unwrap();
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            false,
+            None,
+            Some(seen)
+        )));
+        // Not even forced, and not rejected unseen either.
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            true,
+            None,
+            Some(seen)
+        )));
+        assert!(matches!(
+            app.review().reject(id, None, Some(seen)),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(disk(&dir, "Reviewed/Plan.md").unwrap(), "# Plan\n- one\n");
+
+        // Some hunks: the subset of the old version isn't applied over the agent's newer one.
+        let seen = seen_now(id);
+        agent.files.append("Reviewed/Plan.md", "- four\n").unwrap();
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            false,
+            Some("# Plan\n- one\n- two\n"),
+            Some(seen)
+        )));
+        assert_eq!(app.review().list(false, 10).unwrap()[0].status, "pending");
+
+        // The edit turned into a deletion: nothing goes to the Trash.
+        let seen = seen_now(id);
+        agent.files.delete("Reviewed/Plan.md").unwrap();
+        assert!(seen_now(id) > seen);
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            false,
+            None,
+            Some(seen)
+        )));
+        assert_eq!(disk(&dir, "Reviewed/Plan.md").unwrap(), "# Plan\n- one\n");
+
+        // The version seen is accepted as it is.
+        let seen = seen_now(id);
+        app.review()
+            .accept_selected(id, false, None, Some(seen))
+            .unwrap();
+        assert_eq!(disk(&dir, "Reviewed/Plan.md"), None);
     }
 
     #[test]
@@ -1117,7 +1204,7 @@ mod tests {
             .write("Reviewed/Plan.md", "# Plan\n- changed\n- extra\n", None)
             .unwrap();
         app.review()
-            .accept_selected(w.review.unwrap(), false, Some("# Plan\n- changed\n"))
+            .accept_selected(w.review.unwrap(), false, Some("# Plan\n- changed\n"), None)
             .unwrap();
         assert_eq!(
             disk(&dir, "Reviewed/Plan.md").as_deref(),
@@ -1146,7 +1233,9 @@ mod tests {
         ));
         let p = &app.review().list(false, 10).unwrap()[0];
         assert_eq!(p.action, "deleted");
-        app.review().reject(p.id, Some("keep the plan")).unwrap();
+        app.review()
+            .reject(p.id, Some("keep the plan"), None)
+            .unwrap();
         assert!(disk(&dir, "Reviewed/Plan.md").is_some());
         let decided = &agent.review().list(true, 10).unwrap()[0];
         assert_eq!(

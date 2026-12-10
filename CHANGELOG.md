@@ -16,6 +16,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Folder rules for AI follow renames and moves:** renaming or moving a folder (or a note, or a folder above it) in Mosaic now moves its Settings › AI rule with it, so a Hidden, Read-only or Review folder stays protected under its new name and a new folder with the old name isn't covered by mistake. Settings › AI marks a rule whose folder is missing, for example after a rename in Finder, with **Choose folder…** to point it at the folder again, and no longer offers `private` when `Private` already has a rule.
 - **No more false “Fix links” after a refused move:** renaming or dragging a note onto a name that's already taken no longer leaves a “didn't finish” warning whose **Fix links** pointed the note's backlinks at the other note. Leftover warnings of that kind are cleared when the vault opens.
 - **Search finds words with punctuation:** searching `report.pdf`, `l'école`, `don't`, `v1.2`, an email address or a path such as `Projects/Mosaic` now finds the notes that contain it, in the search panel, in queries and for connected AI apps. `C++` and `C#` look for the word C instead of every word starting with c.
+- **Accept applies exactly what you reviewed:** if an agent changes a proposal while you're reviewing it, the review dialog now shows its latest version, with a note, instead of letting Accept apply (or Reject discard) a version you haven't seen. Changes you picked hunk by hunk are never applied over a newer version.
 
 ## 1.0.0 — 2026-12-09
 

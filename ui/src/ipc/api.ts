@@ -217,8 +217,11 @@ export const api = {
   proposalContent: (id: number) => cmd.proposalContent(id),
   /** The file as it was when the agent proposed (to show what the person changed since). */
   proposalBase: (id: number) => cmd.proposalBase(id),
-  acceptProposal: (id: number, force = false, content: string | null = null) => cmd.acceptProposal(id, force, content),
-  rejectProposal: (id: number, reason: string | null) => cmd.rejectProposal(id, reason),
+  /** `seen`: the proposal's `updated` the person reviewed; a newer version is refused with `conflict`. */
+  acceptProposal: (id: number, force = false, content: string | null = null, seen: number | null = null) =>
+    cmd.acceptProposal(id, force, content, seen),
+  rejectProposal: (id: number, reason: string | null, seen: number | null = null) =>
+    cmd.rejectProposal(id, reason, seen),
   backlinks: (path: string) => cmd.backlinks(path),
   /** Every note and the links between notes, for the graph view. */
   linkGraph: () => cmd.linkGraph(),

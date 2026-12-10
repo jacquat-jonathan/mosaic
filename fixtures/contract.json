@@ -1063,6 +1063,404 @@
           }
         }
       ]
+    },
+    {
+      "name": "planner ranges are checked and stored in UTC",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Planned",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Planned"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T10:00:00+02:00",
+              "end_value": "2099-10-13T09:00:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T09:00:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T10:00:00+02:00",
+              "timezone": "Mars/Olympus"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T10:00:00+02:00",
+              "timezone": ""
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "tomorrow",
+              "end_value": "2099-10-13T10:00:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": true,
+              "start_value": "2099-10-13",
+              "end_value": "2099-10-13",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T10:30:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "expect": {
+            "start_value": "2099-10-13T07:00:00.000Z",
+            "end_value": "2099-10-13T08:30:00.000Z",
+            "timezone": "Europe/Zurich",
+            "state": "planned"
+          },
+          "save": "session"
+        },
+        {
+          "cmd": "planner_update_work_session",
+          "args": {
+            "id": "$saved.session.id",
+            "input": {
+              "expected_revision": 1,
+              "all_day": true,
+              "start_value": "2099-10-14",
+              "end_value": "2099-10-13",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_work_session",
+          "args": {
+            "id": "$saved.session.id",
+            "input": {
+              "expected_revision": 1,
+              "all_day": true,
+              "start_value": "2099-10-13",
+              "end_value": "2099-10-14",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "expect": {
+            "all_day": true,
+            "start_value": "2099-10-13",
+            "end_value": "2099-10-14",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00Z",
+              "end_value": "2026-03-02T08:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-02-30",
+              "end_value": "2026-03-02",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00Z",
+              "end_value": "2026-03-02T10:00:00Z",
+              "timezone": "Nowhere/City",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00+01:00",
+              "end_value": "2026-03-02T09:00:00+01:00",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "start_value": "2026-03-02T08:00:00.000Z",
+            "end_value": "2026-03-02T08:00:00.000Z"
+          },
+          "save": "event"
+        },
+        {
+          "cmd": "planner_update_event",
+          "args": {
+            "id": "$saved.event.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-03-03",
+              "end_value": "2026-03-02",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_event",
+          "args": {
+            "id": "$saved.event.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T10:00:00+01:00",
+              "end_value": "2026-03-02T11:00:00+01:00",
+              "timezone": "Europe/Paris",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "start_value": "2026-03-02T09:00:00.000Z",
+            "revision": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "a task tree is planned as a whole",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Parent",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Parent"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Child",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": "$saved.Parent.id",
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Child"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Grandchild",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": "$saved.Child.id",
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Grandchild"
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.Child.id",
+            "expectedRevision": 1,
+            "allowIncompleteSubtasks": true,
+            "futureSessions": "keep"
+          },
+          "expect": {
+            "status": "done"
+          }
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.Parent.id",
+            "expectedRevision": 1,
+            "allowIncompleteSubtasks": false,
+            "futureSessions": "keep"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.Parent.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "title": "Parent"
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {},
+            {},
+            {}
+          ]
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Grandchild.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00Z",
+              "end_value": "2099-10-13T10:00:00Z",
+              "timezone": "UTC"
+            }
+          },
+          "error": "invalid"
+        }
+      ]
     }
   ]
 }

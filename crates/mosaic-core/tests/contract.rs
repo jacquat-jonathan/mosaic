@@ -56,6 +56,18 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .create_event(serde_json::from_value(a["input"].clone()).unwrap())?
         ),
+        "planner_update_event" => json!(ws.planner.update_event(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_create_work_session" => json!(
+            ws.planner
+                .create_work_session(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_work_session" => json!(ws.planner.update_work_session(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
         "planner_calendar_range" => json!(
             ws.planner
                 .calendar_range(&s("from").unwrap(), &s("to").unwrap())?

@@ -226,6 +226,49 @@ function mockTaskHidden(id: string): boolean {
   }
   return false;
 }
+/** Whether the task sits in core's `archived_tree` or `trashed_tree` (`HIDDEN_TASK_TREES`): it, a
+ *  parent task or its epic has that flag. */
+function mockInTree(id: string, flag: "archived_at" | "trashed_at"): boolean {
+  for (let task = plannerTasks.find((item) => item.id === id); task; ) {
+    if (task[flag] || plannerEpics.find((epic) => epic.id === task!.epic_id)?.[flag]) return true;
+    task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
+  }
+  return false;
+}
+/** Like core's `normalize_range` (planner/calendar.rs): a known IANA zone; all-day dates as
+ *  YYYY-MM-DD with the end after the start; otherwise RFC 3339 instants stored in UTC to the
+ *  millisecond, the end after the start (or equal to it, for events). */
+function mockRange(allDay: boolean, start: string, end: string, timezone: string, allowZero: boolean) {
+  const zone = timezone.trim();
+  if (!zone) throw err("invalid", "work-session timezone cannot be empty");
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+  } catch {
+    throw err("invalid", `unknown IANA timezone "${zone}"`);
+  }
+  if (allDay) {
+    const date = (value: string, what: string) => {
+      const day = value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day)
+        throw err("invalid", `"${value}" isn't an ISO all-day ${what} date`);
+      return day;
+    };
+    const [from, to] = [date(start, "start"), date(end, "end")];
+    if (to <= from) throw err("invalid", "work-session end must be after its start");
+    return { start_value: from, end_value: to, timezone: zone };
+  }
+  const instant = (value: string) => {
+    if (
+      !/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.test(value) ||
+      Number.isNaN(Date.parse(value))
+    )
+      throw err("invalid", `"${value}" isn't an RFC 3339 instant`);
+    return Date.parse(value.replace(" ", "T"));
+  };
+  const [from, to] = [instant(start), instant(end)];
+  if (to < from || (!allowZero && to === from)) throw err("invalid", "work-session end must be after its start");
+  return { start_value: new Date(from).toISOString(), end_value: new Date(to).toISOString(), timezone: zone };
+}
 /** Like core's normalize_remind_at: an RFC 3339 instant with its offset, stored in UTC to the second. */
 function mockRemindAt(value: string | null): string | null {
   if (value === null) return null;
@@ -1431,6 +1474,7 @@ function fileEntries(): Entry[] {
 function eventFields(input: CreatePlannerEvent) {
   return {
     ...input,
+    ...mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true),
     meeting_url: input.meeting_url ?? null,
     epic_id: input.epic_id ?? null,
     color: input.color ?? null,
@@ -1535,7 +1579,11 @@ export const mockCommands: typeof commands = {
   plannerTasks: async (includeArchived, includeTrashed) => {
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerTasks
-      .filter((task) => (a.includeArchived || !task.archived_at) && (a.includeTrashed || !task.trashed_at))
+      .filter(
+        (task) =>
+          (a.includeArchived || !mockInTree(task.id, "archived_at")) &&
+          (a.includeTrashed || !mockInTree(task.id, "trashed_at")),
+      )
       .sort((x, y) => x.position - y.position)
       .map((task) => ({ ...task }));
   },
@@ -1806,11 +1854,24 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
-      if (
-        !a.allowIncompleteSubtasks &&
-        plannerTasks.some((item) => item.parent_id === task.id && item.status !== "done" && !item.archived_at)
-      )
-        throw err("invalid", "Task has incomplete subtasks; confirm before completing it");
+      if (!a.allowIncompleteSubtasks) {
+        // Like core: every descendant counts, not only direct subtasks.
+        const below = new Set([task.id]);
+        for (let grew = true; grew; ) {
+          grew = false;
+          for (const item of plannerTasks)
+            if (item.parent_id && below.has(item.parent_id) && !below.has(item.id)) {
+              below.add(item.id);
+              grew = true;
+            }
+        }
+        below.delete(task.id);
+        const incomplete = plannerTasks.filter(
+          (item) => below.has(item.id) && item.status !== "done" && !item.archived_at && !item.trashed_at,
+        ).length;
+        if (incomplete)
+          throw err("invalid", `task has ${incomplete} incomplete subtasks; confirm before completing it`);
+      }
       const at = plannerNow();
       task.status = "done";
       task.completed_at ??= at;
@@ -2126,21 +2187,21 @@ export const mockCommands: typeof commands = {
     {
       const input = a.input as CreatePlannerWorkSession,
         task = plannerTasks.find((item) => item.id === input.task_id);
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, false);
       if (!task) throw err("not_found", "Planner task not found");
-      if (task.status === "done" || task.archived_at)
-        throw err("invalid", "Work sessions can only be added to active incomplete tasks");
-      if (Date.parse(input.end_value) <= Date.parse(input.start_value) && !input.all_day)
-        throw err("invalid", "Session end must be after start");
-      if (input.all_day && input.end_value <= input.start_value)
-        throw err("invalid", "Session end must be after start");
+      if (task.status === "done" || task.archived_at || task.trashed_at)
+        throw err("invalid", "work sessions can only be added to active incomplete tasks");
+      if (mockTaskHidden(task.id))
+        throw err(
+          "invalid",
+          "work sessions can't be added to a task whose parent task or epic is archived or trashed; restore it first",
+        );
       const at = plannerNow(),
         session: PlannerWorkSession = {
           id: nextPlannerId("session"),
           task_id: input.task_id,
           all_day: input.all_day,
-          start_value: input.start_value,
-          end_value: input.end_value,
-          timezone: input.timezone,
+          ...range,
           state: "planned",
           revision: 1,
           created_at: at,
@@ -2158,12 +2219,16 @@ export const mockCommands: typeof commands = {
       if (!session) throw err("not_found", "Planner work session not found");
       const input = a.input as UpdatePlannerWorkSession;
       plannerConflict(session, input.expected_revision);
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, false);
       if (session.state === "cancelled") throw err("invalid", "A cancelled work session cannot be moved or resized");
+      if (mockTaskHidden(session.task_id))
+        throw err(
+          "invalid",
+          "a work session can't be moved or resized while its task, a parent task or its epic is archived or trashed; restore it first",
+        );
       Object.assign(session, {
         all_day: input.all_day,
-        start_value: input.start_value,
-        end_value: input.end_value,
-        timezone: input.timezone,
+        ...range,
         revision: session.revision + 1,
         updated_at: plannerNow(),
       });
@@ -2279,7 +2344,8 @@ export const mockCommands: typeof commands = {
       const input = a.input as UpdatePlannerEvent;
       plannerConflict(event, input.expected_revision);
       if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
-      Object.assign(event, structuredClone(input), {
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
+      Object.assign(event, structuredClone(input), range, {
         title: input.title.trim(),
         revision: event.revision + 1,
         updated_at: plannerNow(),

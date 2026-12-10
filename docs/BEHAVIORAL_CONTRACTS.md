@@ -47,7 +47,7 @@ formatting matters and avoid comparing nondeterministic IDs/times across impleme
 | File writes | Current hash, conflict preserves data, duplicate create | Generated handler dispatch, camelCase `expectedHash`, serialized error/current hash | Packaged editing/restart smoke |
 | Rename | Link rewrite, old path absent, partial failure retains completed move | Error shape covered by common serialization | OS permissions and crash recovery remain core integration tests |
 | Review | Accept/reject, conflict, explicit force, repeated decision | Ordinary command routing uses generated handler | Cross-process history notifications require native smoke |
-| Planner | Nested stale revision, completion guard, reopen/archive/trash/restore, visibility | Actual `PlannerChanged` through Tauri emitter | Real planner command/event journey belongs to packaged smoke |
+| Planner | Nested stale revision, completion guard over every descendant, reopen/archive/trash/restore, an archived parent hiding its tree, event/session ranges (order, zero length, time zone, UTC storage) | Actual `PlannerChanged` through Tauri emitter | Real planner command/event journey belongs to packaged smoke |
 | Templates | Preview hash conflict, no file created on conflict, refreshed create | Nested request dispatched through real generated handlers | UI selection remains browser coverage |
 | Source rules | Hidden read, read-only write, person override | Not forced through a UI command that deliberately runs as person | CLI/MCP permission tests remain authoritative |
 | Calendar | Weekly (BYDAY, UNTIL) and monthly all-day recurrence expanded in `planner_calendar_range` | `PlannerChanged` as above | Time-zone/DST expansion remains core tests |
@@ -57,7 +57,7 @@ formatting matters and avoid comparing nondeterministic IDs/times across impleme
 | Import | Binary/null text content, collision suffix, invalid traversal | Raw bytes, percent-encoded Unicode header, malformed/missing headers, JSON-body rejection, exact stored bytes | Finder drag/drop remains native/manual |
 | Events | Shared `fixtures/events.json` verifies actual mock history/vault/planner emissions | Actual progress/changes/planner structs serialized through Tauri emitter | Transport ordering/lifecycle and WKWebView belong to native smoke/session regressions |
 
-The corpus currently has 17 scenarios. It is risk-focused, not a claim of complete command coverage.
+The corpus currently has 20 scenarios. It is risk-focused, not a claim of complete command coverage.
 Index progress is not simulated by the in-memory mock; its fixture also typechecks against the UI
 consumer. Session/health envelope changes must update `events.json` and both sides' assertions.
 

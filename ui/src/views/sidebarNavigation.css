@@ -137,3 +137,44 @@
   outline: var(--mds-focus-width) solid var(--mds-accent);
   outline-offset: var(--mds-focus-offset);
 }
+.mosaic-ds.board-nav .board-nav-heading {
+  margin: var(--mds-space-7) 0 var(--mds-space-2);
+  padding: 0 var(--mds-space-4);
+  font-size: var(--mds-text-small);
+  font-weight: 600;
+  color: var(--mds-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mosaic-ds.board-nav .board-view-list {
+  display: grid;
+  gap: var(--mds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mosaic-ds.board-nav .board-view-link {
+  align-items: flex-start;
+  min-height: 40px;
+}
+.mosaic-ds.board-nav .board-view-link svg {
+  margin-top: 2px;
+}
+.mosaic-ds.board-nav .board-view-text {
+  display: grid;
+  gap: 1px;
+}
+.mosaic-ds.board-nav .board-view-summary {
+  font-size: var(--mds-text-small);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.board-nav .board-view-summary:empty {
+  display: none;
+}
+.mosaic-ds.board-nav .board-nav-empty {
+  padding: 0 var(--mds-space-4);
+  margin: 0;
+}
+.mosaic-ds.board-nav .board-nav-save {
+  margin-top: var(--mds-space-4);
+}

@@ -1,6 +1,7 @@
 // Every app command in one place: the command palette lists them, keyboard shortcuts run them and menus
 // show their shortcuts from here.
 
+import { showBoard } from "./state/boardViews";
 import { useUi } from "./state/ui";
 import { addProperty, noteSelection } from "./editor/noteViews";
 import { parentOf, useVault } from "./state/vault";
@@ -296,7 +297,7 @@ const buildCommands = (): Command[] => [
     id: `open-${kind}`,
     label: kind === "board" ? "Open task board" : kind === "todo" ? "Open to-do list" : `Open ${kind}`,
     ...(kind === "board" ? { keys: { code: "Digit3", meta: true } } : {}),
-    run: () => useUi.getState().openView(kind),
+    run: () => (kind === "board" ? showBoard() : useUi.getState().openView(kind)),
   })),
   { id: "create-workflow", label: "Create workflow", run: () => useUi.getState().openView("new-workflow") },
   { id: "move-file", label: "Move current file…", when: hasActive, run: () => pickFolderAndMove([active()!]) },

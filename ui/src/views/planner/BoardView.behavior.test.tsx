@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
 import { useAttention } from "../../state/attention";
+import { NO_FILTERS, useBoardViews } from "../../state/boardViews";
 import { openBoardTask } from "../../state/boardTask";
 import * as watch from "../../state/runOnWatch";
 import { useUi } from "../../state/ui";
@@ -168,6 +169,7 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+  useBoardViews.setState({ root: "", views: [], filters: NO_FILTERS, epicNames: {} });
   useUi.setState({ confirm: null, prompt: null });
   editorDraft.dirty = false;
   stubLoads();
@@ -836,6 +838,58 @@ describe("planner board", () => {
     useVault.setState({ vault: { root: "/other", name: "Other" } });
     finish("Late task");
     await waitFor(() => expect(create).not.toHaveBeenCalled());
+  });
+});
+
+describe("saved views", () => {
+  it("saves the search and filters under a name and then shows that name instead of Save view…", async () => {
+    const askText = vi.fn(async () => "Unassigned done");
+    useUi.setState({ askText, destination: "notes", leftSidebar: false, message: null });
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    const save = screen.getByRole("button", { name: "Save view…" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "done" } });
+    fireEvent.change(screen.getByLabelText("Filter by epic"), { target: { value: "__unassigned" } });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    await waitFor(() => expect(useBoardViews.getState().views).toHaveLength(1));
+    expect(useBoardViews.getState().views[0]).toMatchObject({
+      name: "Unassigned done",
+      status: "done",
+      epic: "__unassigned",
+    });
+    expect(screen.queryByRole("button", { name: "Save view…" })).toBeNull();
+    expect(screen.getByText("Unassigned done", { selector: ".board-current-view" })).toBeTruthy();
+    expect(useUi.getState()).toMatchObject({ destination: "board", leftSidebar: true });
+    expect(useUi.getState().message?.text).toContain("Unassigned done");
+    expect(JSON.parse(localStorage.getItem("mosaic:board-views:/vault")!)).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save view…" })).toBeTruthy();
+    act(() => useBoardViews.getState().apply(useBoardViews.getState().views[0].id));
+    expect((screen.getByLabelText("Filter by status") as HTMLSelectElement).value).toBe("done");
+    expect(screen.getByText("Task t3")).toBeTruthy();
+    expect(screen.queryByText("Task t1")).toBeNull();
+  });
+
+  it("names the epic a view filters, and says so when that epic is gone", async () => {
+    useUi.setState({ askText: vi.fn(async () => "Epic one") });
+    const first = render(<BoardView />);
+    await screen.findByText("Task t1");
+    fireEvent.change(screen.getByLabelText("Filter by epic"), { target: { value: "e1" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save view…" }));
+    await waitFor(() => expect(useBoardViews.getState().views[0]?.epicTitle).toBe("Epic e1"));
+    first.unmount();
+    act(() => useBoardViews.getState().apply(useBoardViews.getState().views[0].id));
+    vi.mocked(api.plannerEpics).mockImplementation(async (historical) => (historical ? [] : [activeEpics[1]]));
+    render(<BoardView />);
+    await waitFor(() =>
+      expect((screen.getByLabelText("Filter by epic") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+        "An epic that's no longer here",
+      ),
+    );
+    expect(screen.queryByText("Task t2")).toBeNull();
   });
 });
 

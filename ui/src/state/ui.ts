@@ -75,9 +75,9 @@ export type SettingsSection =
 
 export type SidebarTab = "files" | "search" | "tags" | "bookmarks" | "activity";
 
-/** The left bar's sidebars. (Plan, which only listed the Board, To-do list and Calendar, became those
- *  views' own buttons in 1.1.) */
-export type Destination = "notes" | "find" | "ai";
+/** The left bar's sidebars, and the Board's list of saved views, which its rail button shows. (Plan, which
+ *  only listed the Board, To-do list and Calendar, became those views' own buttons in 1.1.) */
+export type Destination = "notes" | "find" | "ai" | "board";
 
 export const SIDEBAR_DEFAULT = 260;
 export const RIGHT_DEFAULT = 280;
@@ -110,7 +110,9 @@ function loadPrefs(): Prefs {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as Partial<Prefs> | null;
     if (!saved) return d;
     return {
-      destination: ["notes", "find", "ai"].includes(saved.destination ?? "") ? saved.destination! : d.destination,
+      destination: ["notes", "find", "ai", "board"].includes(saved.destination ?? "")
+        ? saved.destination!
+        : d.destination,
       aiSection: saved.aiSection === "automations" ? "automations" : "chats",
       sidebarWidth: typeof saved.sidebarWidth === "number" ? clampPanel(saved.sidebarWidth) : d.sidebarWidth,
       rightWidth: typeof saved.rightWidth === "number" ? clampPanel(saved.rightWidth) : d.rightWidth,

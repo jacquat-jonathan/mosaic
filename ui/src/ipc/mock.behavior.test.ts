@@ -1004,7 +1004,7 @@ describe("browser mock integrations", () => {
       code: "not_found",
     });
 
-    const [task] = await mockCommands.plannerTasks(false, false);
+    const [task] = await mockCommands.plannerTasks(false, false, "");
     const onTask = await on({ kind: "task", id: task.id });
     expect(await run(onTask.id)).toMatchObject({
       status: "running",
@@ -1037,13 +1037,13 @@ describe("browser mock integrations", () => {
     const root = (await mockCommands.currentVault())!.root;
     await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", null);
     const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
-    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null });
-    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id });
+    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null }, "");
+    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id }, "");
     const on = (id: string) => mockCommands.tesseraRunOn("sort", { kind: "task", id }, null, root);
     const first = await on(parent.id);
     const second = await on(child.id);
     expect(second.waiting).toBe(true);
-    await mockCommands.plannerArchiveTask(parent.id, parent.revision);
+    await mockCommands.plannerArchiveTask(parent.id, parent.revision, "");
     finishMockRun(first.id);
     const { runs } = await mockCommands.tesseraStatus();
     const error = "This task is no longer on the Board.";
@@ -1104,34 +1104,47 @@ describe("browser mock integrations", () => {
 describe("browser mock planner ordering", () => {
   it("places a task or an epic before another one and renumbers when no gap is left, as the core does", async () => {
     const make = (title: string) =>
-      mockCommands.plannerCreateTask({
-        epic_id: null,
-        parent_id: null,
-        title,
-        description: "",
-        status: "blocked",
-        due_date: null,
-        estimate_minutes: null,
-      });
+      mockCommands.plannerCreateTask(
+        {
+          epic_id: null,
+          parent_id: null,
+          title,
+          description: "",
+          status: "blocked",
+          due_date: null,
+          estimate_minutes: null,
+        },
+        "",
+      );
     const a = await make("Ordering A"),
       b = await make("Ordering B");
     let c = await make("Ordering C");
-    c = await mockCommands.plannerMoveTask(c.id, {
-      expected_revision: c.revision,
-      epic_id: null,
-      parent_id: null,
-      status: "blocked",
-      position: a.position + 1,
-    });
-    const moved = await mockCommands.plannerMoveTask(b.id, {
-      expected_revision: b.revision,
-      epic_id: null,
-      parent_id: null,
-      status: "blocked",
-      position: 0,
-      before_id: c.id,
-    });
-    const column = (await mockCommands.plannerTasks(false, false)).filter((task) => task.title.startsWith("Ordering"));
+    c = await mockCommands.plannerMoveTask(
+      c.id,
+      {
+        expected_revision: c.revision,
+        epic_id: null,
+        parent_id: null,
+        status: "blocked",
+        position: a.position + 1,
+      },
+      "",
+    );
+    const moved = await mockCommands.plannerMoveTask(
+      b.id,
+      {
+        expected_revision: b.revision,
+        epic_id: null,
+        parent_id: null,
+        status: "blocked",
+        position: 0,
+        before_id: c.id,
+      },
+      "",
+    );
+    const column = (await mockCommands.plannerTasks(false, false, "")).filter((task) =>
+      task.title.startsWith("Ordering"),
+    );
     expect(column.map((task) => [task.title, task.position])).toEqual([
       ["Ordering A", 1024],
       ["Ordering B", 2048],
@@ -1139,20 +1152,51 @@ describe("browser mock planner ordering", () => {
     ]);
     expect(moved.position).toBe(2048);
     await expect(
-      mockCommands.plannerMoveTask(a.id, {
-        expected_revision: a.revision,
-        epic_id: null,
-        parent_id: null,
-        status: "blocked",
-        position: 0,
-        before_id: "missing",
-      }),
+      mockCommands.plannerMoveTask(
+        a.id,
+        {
+          expected_revision: a.revision,
+          epic_id: null,
+          parent_id: null,
+          status: "blocked",
+          position: 0,
+          before_id: "missing",
+        },
+        "",
+      ),
     ).rejects.toMatchObject({ code: "invalid" });
 
-    const first = await mockCommands.plannerCreateEpic({ title: "First", description: "", color: "blue" }),
-      second = await mockCommands.plannerCreateEpic({ title: "Second", description: "", color: "blue" });
-    await mockCommands.plannerUpdateEpic(second.id, { expected_revision: second.revision, before_id: first.id });
-    const epics = await mockCommands.plannerEpics(false, false);
+    const first = await mockCommands.plannerCreateEpic({ title: "First", description: "", color: "blue" }, ""),
+      second = await mockCommands.plannerCreateEpic({ title: "Second", description: "", color: "blue" }, "");
+    await mockCommands.plannerUpdateEpic(second.id, { expected_revision: second.revision, before_id: first.id }, "");
+    const epics = await mockCommands.plannerEpics(false, false, "");
     expect(epics.map((epic) => epic.title).slice(-2)).toEqual(["Second", "First"]);
+  });
+});
+
+describe("browser mock planner vault sessions", () => {
+  it("refuses planner calls from an earlier activation after switching A, B and back to A", async () => {
+    const first = (await mockCommands.openVault("/a")).session!.generation;
+    await mockCommands.openVault("/b");
+    const current = (await mockCommands.openVault("/a")).session!.generation;
+    const input = {
+      epic_id: null,
+      parent_id: null,
+      title: "Late",
+      description: "",
+      status: "new" as const,
+      due_date: null,
+      estimate_minutes: null,
+    };
+    const before = (await mockCommands.plannerTasks(true, true, current)).length;
+    await expect(mockCommands.plannerCreateTask(input, first)).rejects.toMatchObject({ code: "stale_session" });
+    await expect(mockCommands.plannerTasks(false, false, first)).rejects.toMatchObject({ code: "stale_session" });
+    await expect(invoke("planner_summary", { generation: first })).rejects.toMatchObject({ code: "stale_session" });
+    expect(await mockCommands.plannerTasks(true, true, current)).toHaveLength(before);
+    // Unlike the app, which refuses it, the mock accepts an empty generation: test fixtures
+    // without a session send one (see `checkGeneration`).
+    await mockCommands.plannerCreateTask(input, "");
+    await mockCommands.plannerCreateTask(input, current);
+    expect(await mockCommands.plannerTasks(true, true, current)).toHaveLength(before + 2);
   });
 });

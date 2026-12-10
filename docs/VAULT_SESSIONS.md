@@ -34,12 +34,13 @@ Commands that change a vault by relative path or by per-vault id take the activa
 `generation` and are refused with `stale_session` in any other activation
 (`AppState::get_for`): `write_file`, `make_dir`, `rename_path`, `delete_path`,
 `copy_path`, `import_file` (`x-generation` header), `set_bookmarks`, `set_agent_rules`,
-`fix_links`, `restore_version`, `undo_change`, `accept_proposal`, `reject_proposal` and
-`tessera_approve`.
+`fix_links`, `restore_version`, `undo_change`, `accept_proposal`, `reject_proposal`,
+`tessera_approve` and every `planner_*` command, reads included.
 `ui/src/ipc/api.ts` fills it from `sessionGeneration()` unless the caller captured it
-when the person acted. Still unguarded: `create_file`, `append_file` and
+when the person acted; the planner's task, epic, event and work-session editors and its import
+and archive dialogs capture it when they open. Still unguarded: `create_file`, `append_file` and
 `set_vault_preferences` (root string check only), `index_health` and `rebuild_index`
-(root), the planner commands, `link_mention`, `set_task`, `set_task_workflow`,
+(root), `link_mention`, `set_task`, `set_task_workflow`,
 `carry_over`, `create_note`, `set_template_config`, `mirror_agents` and `tessera_*`.
 
 The browser mock emits the same session fields as the native host. Legacy test

@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { api } from "../../ipc/api";
 import type { Agent, PlannerEpic, PlannerTask, PlannerWorkSession } from "../../ipc/types";
 import { useAttention } from "../../state/attention";
@@ -102,17 +102,21 @@ test("edits optional fields, saves them, and moves an active task", async () => 
   await user.click(screen.getByRole("button", { name: "Save changes" }));
 
   await waitFor(() => expect(update).toHaveBeenCalled());
-  expect(update).toHaveBeenCalledWith("task-1", {
-    expected_revision: 3,
-    title: "Release Mosaic",
-    description: "Verify signing",
-    due_date: "2026-11-02",
-    clear_due_date: false,
-    estimate_minutes: 45,
-    clear_estimate: false,
-  });
+  expect(update).toHaveBeenCalledWith(
+    "task-1",
+    {
+      expected_revision: 3,
+      title: "Release Mosaic",
+      description: "Verify signing",
+      due_date: "2026-11-02",
+      clear_due_date: false,
+      estimate_minutes: 45,
+      clear_estimate: false,
+    },
+    "",
+  );
   await user.selectOptions(screen.getByLabelText("Status"), "blocked");
-  await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ status: "blocked" })));
+  await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ status: "blocked" }), ""));
   expect(changed).toHaveBeenCalledTimes(2);
 });
 
@@ -141,7 +145,7 @@ test("confirms unfinished subtasks and keeps future work sessions when completin
   );
 
   await user.selectOptions(screen.getByLabelText("Status"), "done");
-  await waitFor(() => expect(complete).toHaveBeenCalledWith("task-1", 3, true, "keep"));
+  await waitFor(() => expect(complete).toHaveBeenCalledWith("task-1", 3, true, "keep", ""));
   expect(ask.mock.calls.map(([request]) => request.title)).toEqual([
     "Complete task with unfinished subtasks?",
     "Cancel future work sessions?",
@@ -170,7 +174,7 @@ test("asks before completing a task whose only unfinished subtask is a grandchil
   );
 
   await user.selectOptions(screen.getByLabelText("Status"), "done");
-  await waitFor(() => expect(complete).toHaveBeenCalledWith("task-1", 3, true, "cancel"));
+  await waitFor(() => expect(complete).toHaveBeenCalledWith("task-1", 3, true, "cancel", ""));
   expect(ask.mock.calls.map(([request]) => request.title)).toEqual(["Complete task with unfinished subtasks?"]);
 });
 
@@ -193,8 +197,24 @@ test("moves a subtask past a sibling of another status in one step", async () =>
   );
   await userEvent.click(screen.getByRole("button", { name: "Move C earlier" }));
   await waitFor(() =>
-    expect(move).toHaveBeenCalledExactlyOnceWith("c", expect.objectContaining({ status: "new", before_id: "b" })),
+    expect(move).toHaveBeenCalledExactlyOnceWith("c", expect.objectContaining({ status: "new", before_id: "b" }), ""),
   );
+});
+
+test("changes keep the vault activation the editor opened in, so a switch refuses them", async () => {
+  const session = (generation: string) => ({ root: "/vault", generation, vault_id: "v" });
+  const previous = useVault.getState().vault;
+  onTestFinished(() => useVault.setState({ vault: previous }));
+  useVault.setState({ vault: { root: "/vault", name: "Vault", session: session("1") } });
+  const archive = vi.spyOn(api, "archivePlannerTask").mockResolvedValue(task({ archived_at: "2026-10-27" }));
+  vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
+  render(
+    <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />,
+  );
+  // The same root opened again is another activation.
+  useVault.setState({ vault: { root: "/vault", name: "Vault", session: session("2") } });
+  await userEvent.click(screen.getByRole("button", { name: "Archive" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledWith("task-1", 3, "1"));
 });
 
 test("creates and promotes subtasks, reorders them, and archives the task", async () => {
@@ -228,10 +248,10 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
   expect(screen.getByText(/Revision 3 · Subtask/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add subtask" }));
   await waitFor(() =>
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ parent_id: "task-1", title: "Verify updater" })),
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ parent_id: "task-1", title: "Verify updater" }), ""),
   );
   await user.click(screen.getByRole("button", { name: "Promote" }));
-  await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ parent_id: null })));
+  await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ parent_id: null }), ""));
   await user.click(screen.getByRole("button", { name: "Move task earlier" }));
   await user.click(screen.getByRole("button", { name: "Move task later" }));
   await waitFor(() => expect(move).toHaveBeenCalledTimes(3));
@@ -242,7 +262,7 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
     [5, "b"],
   ]);
   await user.click(screen.getByRole("button", { name: "Archive" }));
-  await waitFor(() => expect(archive).toHaveBeenCalledWith("task-1", 3));
+  await waitFor(() => expect(archive).toHaveBeenCalledWith("task-1", 3, ""));
   expect(changed).toHaveBeenCalledWith(null);
 });
 
@@ -279,9 +299,9 @@ test("shows revision conflicts and handles archived, deleted, and reopened tasks
   );
   expect(screen.getByLabelText("Title")).toHaveProperty("disabled", true);
   await user.click(screen.getByRole("button", { name: "Restore" }));
-  await waitFor(() => expect(restore).toHaveBeenCalledWith("task-1", 3));
+  await waitFor(() => expect(restore).toHaveBeenCalledWith("task-1", 3, ""));
   await user.click(screen.getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(trash).toHaveBeenCalledWith("task-1", 3));
+  await waitFor(() => expect(trash).toHaveBeenCalledWith("task-1", 3, ""));
   archived.unmount();
   vi.restoreAllMocks();
 
@@ -298,8 +318,8 @@ test("shows revision conflicts and handles archived, deleted, and reopened tasks
     />,
   );
   await user.selectOptions(screen.getByLabelText("Status"), "in-qa");
-  await waitFor(() => expect(reopen).toHaveBeenCalledWith("task-1", 3));
-  expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4, status: "in-qa" }));
+  await waitFor(() => expect(reopen).toHaveBeenCalledWith("task-1", 3, ""));
+  expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4, status: "in-qa" }), "");
 });
 
 test("failed archive retains the task and failed saves preserve the draft while serializing controls", async () => {
@@ -407,6 +427,7 @@ test("task details render nested subtasks and reorder only siblings while retain
         position: 0,
         expected_revision: second.revision,
       }),
+      "",
     ),
   );
   expect(changed).toHaveBeenCalledWith(parent);
@@ -461,6 +482,7 @@ describe("unsaved edits and a new revision", () => {
       expect(update).toHaveBeenCalledWith(
         "task-1",
         expect.objectContaining({ expected_revision: 4, description: typed }),
+        "",
       ),
     );
   });
@@ -481,7 +503,7 @@ describe("unsaved edits and a new revision", () => {
     // Saving goes through the conflict: it expects the revision the edits were made on.
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
-      expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 3 })),
+      expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 3 }), ""),
     );
     expect(await screen.findByText("revision changed")).toBeTruthy();
     expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
@@ -522,10 +544,13 @@ describe("unsaved edits and a new revision", () => {
     );
     await typeDescription(user);
     await act(user);
-    await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 })));
+    await waitFor(() =>
+      expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 }), ""),
+    );
     expect(update).toHaveBeenCalledWith(
       "task-1",
       expect.objectContaining({ expected_revision: 3, description: typed }),
+      "",
     );
     expect(update.mock.invocationCallOrder[0]).toBeLessThan(move.mock.invocationCallOrder[0]);
     expect(ask.mock.calls.every(([request]) => request.title !== "Discard task changes?")).toBe(true);
@@ -637,6 +662,7 @@ describe("Run workflow", () => {
     expect(api.updatePlannerTask).toHaveBeenCalledExactlyOnceWith(
       "task-1",
       expect.objectContaining({ expected_revision: 3, ...saved }),
+      "",
     );
   });
 
@@ -705,6 +731,7 @@ describe("Run workflow", () => {
       expect(api.updatePlannerTask).toHaveBeenCalledExactlyOnceWith(
         "task-1",
         expect.objectContaining({ expected_revision: 3, title: "Ship release now" }),
+        "",
       );
       expect(openView).not.toHaveBeenCalled();
       const saved = task({ revision: 4, title: "Ship release now" });
@@ -797,7 +824,7 @@ test("adds an active task to the to-do list once", async () => {
     <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />,
   );
   await user.click(await screen.findByRole("button", { name: "Add to to-do list" }));
-  expect(create).toHaveBeenCalledWith({ title: "", task_id: "task-1" });
+  expect(create).toHaveBeenCalledWith({ title: "", task_id: "task-1" }, "");
   expect(await screen.findByRole("button", { name: "In to-do list" })).toHaveProperty("disabled", true);
 });
 
@@ -950,7 +977,7 @@ describe("the reminder", () => {
       />,
     );
     await pick(user, /^Reminder: .*Change it$/, /^Remove reminder$/);
-    await waitFor(() => expect(remind).toHaveBeenCalledWith("task-1", 3, null));
+    await waitFor(() => expect(remind).toHaveBeenCalledWith("task-1", 3, null, ""));
     expect(await screen.findByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
   });
 
@@ -970,6 +997,7 @@ describe("the reminder", () => {
     expect(update).toHaveBeenCalledWith(
       "task-1",
       expect.objectContaining({ expected_revision: 3, description: "Check every platform twice" }),
+      "",
     );
     expect(update.mock.invocationCallOrder[0]).toBeLessThan(remind.mock.invocationCallOrder[0]);
     expect(remind.mock.calls[0][1]).toBe(4);
@@ -1021,5 +1049,7 @@ test("Reload after a conflict with the same text as the other change saves on th
   await waitFor(() => expect(props.onReload).toHaveBeenCalledOnce());
   expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Save changes" }));
-  await waitFor(() => expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 })));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 }), ""),
+  );
 });

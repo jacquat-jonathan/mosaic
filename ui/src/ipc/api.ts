@@ -139,76 +139,122 @@ export const api = {
   setTask: (path: string, line: number, text: string, done: boolean) => cmd.setTask(path, line, text, done),
   setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string) =>
     cmd.setTaskWorkflow(path, line, text, expectedState, next),
-  plannerSummary: () => cmd.plannerSummary(),
-  plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string) =>
-    cmd.plannerActivity(entityKind, entityId),
-  plannerEpics: (includeArchived = false, includeTrashed = false) => cmd.plannerEpics(includeArchived, includeTrashed),
-  plannerTasks: (includeArchived = false, includeTrashed = false) => cmd.plannerTasks(includeArchived, includeTrashed),
-  createPlannerEpic: (input: CreatePlannerEpic) => cmd.plannerCreateEpic(input),
-  updatePlannerEpic: (id: string, input: UpdatePlannerEpic) => cmd.plannerUpdateEpic(id, input),
-  archivePlannerEpic: (id: string, expectedRevision: number) => cmd.plannerArchiveEpic(id, expectedRevision),
-  restorePlannerEpic: (id: string, expectedRevision: number) => cmd.plannerRestoreEpic(id, expectedRevision),
-  trashPlannerEpic: (id: string, expectedRevision: number) => cmd.plannerTrashEpic(id, expectedRevision),
-  createPlannerTask: (input: CreatePlannerTask) => cmd.plannerCreateTask(input),
-  updatePlannerTask: (id: string, input: UpdatePlannerTask) => cmd.plannerUpdateTask(id, input),
-  movePlannerTask: (id: string, input: MovePlannerTask) => cmd.plannerMoveTask(id, input),
+  plannerSummary: (generation = sessionGeneration()) => cmd.plannerSummary(generation),
+  plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string, generation = sessionGeneration()) =>
+    cmd.plannerActivity(entityKind, entityId, generation),
+  plannerEpics: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
+    cmd.plannerEpics(includeArchived, includeTrashed, generation),
+  plannerTasks: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
+    cmd.plannerTasks(includeArchived, includeTrashed, generation),
+  createPlannerEpic: (input: CreatePlannerEpic, generation = sessionGeneration()) =>
+    cmd.plannerCreateEpic(input, generation),
+  updatePlannerEpic: (id: string, input: UpdatePlannerEpic, generation = sessionGeneration()) =>
+    cmd.plannerUpdateEpic(id, input, generation),
+  archivePlannerEpic: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerArchiveEpic(id, expectedRevision, generation),
+  restorePlannerEpic: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerRestoreEpic(id, expectedRevision, generation),
+  trashPlannerEpic: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerTrashEpic(id, expectedRevision, generation),
+  createPlannerTask: (input: CreatePlannerTask, generation = sessionGeneration()) =>
+    cmd.plannerCreateTask(input, generation),
+  updatePlannerTask: (id: string, input: UpdatePlannerTask, generation = sessionGeneration()) =>
+    cmd.plannerUpdateTask(id, input, generation),
+  movePlannerTask: (id: string, input: MovePlannerTask, generation = sessionGeneration()) =>
+    cmd.plannerMoveTask(id, input, generation),
   completePlannerTask: (
     id: string,
     expectedRevision: number,
     allowIncompleteSubtasks: boolean,
     futureSessions: "cancel" | "keep" = "cancel",
-  ) => cmd.plannerCompleteTask(id, expectedRevision, allowIncompleteSubtasks, futureSessions),
-  reopenPlannerTask: (id: string, expectedRevision: number) => cmd.plannerReopenTask(id, expectedRevision),
-  archivePlannerTask: (id: string, expectedRevision: number) => cmd.plannerArchiveTask(id, expectedRevision),
-  restorePlannerTask: (id: string, expectedRevision: number) => cmd.plannerRestoreTask(id, expectedRevision),
-  trashPlannerTask: (id: string, expectedRevision: number) => cmd.plannerTrashTask(id, expectedRevision),
+    generation = sessionGeneration(),
+  ) => cmd.plannerCompleteTask(id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation),
+  reopenPlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerReopenTask(id, expectedRevision, generation),
+  archivePlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerArchiveTask(id, expectedRevision, generation),
+  restorePlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerRestoreTask(id, expectedRevision, generation),
+  trashPlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerTrashTask(id, expectedRevision, generation),
   /** Sets a Board task's reminder (an RFC 3339 instant), or clears it with null. */
-  setPlannerTaskReminder: (id: string, expectedRevision: number, remindAt: string | null) =>
-    cmd.plannerSetTaskReminder(id, expectedRevision, remindAt),
-  plannerTodos: () => cmd.plannerTodos(),
-  createPlannerTodo: (input: CreatePlannerTodo) => cmd.plannerCreateTodo(input),
-  updatePlannerTodo: (id: string, input: UpdatePlannerTodo) => cmd.plannerUpdateTodo(id, input),
-  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null) =>
-    cmd.plannerMoveTodo(id, expectedRevision, beforeId),
-  deletePlannerTodo: (id: string, expectedRevision: number) => cmd.plannerDeleteTodo(id, expectedRevision),
-  clearCompletedPlannerTodos: () => cmd.plannerClearCompletedTodos(),
+  setPlannerTaskReminder: (
+    id: string,
+    expectedRevision: number,
+    remindAt: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.plannerSetTaskReminder(id, expectedRevision, remindAt, generation),
+  plannerTodos: (generation = sessionGeneration()) => cmd.plannerTodos(generation),
+  createPlannerTodo: (input: CreatePlannerTodo, generation = sessionGeneration()) =>
+    cmd.plannerCreateTodo(input, generation),
+  updatePlannerTodo: (id: string, input: UpdatePlannerTodo, generation = sessionGeneration()) =>
+    cmd.plannerUpdateTodo(id, input, generation),
+  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null, generation = sessionGeneration()) =>
+    cmd.plannerMoveTodo(id, expectedRevision, beforeId, generation),
+  deletePlannerTodo: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerDeleteTodo(id, expectedRevision, generation),
+  clearCompletedPlannerTodos: (generation = sessionGeneration()) => cmd.plannerClearCompletedTodos(generation),
   /** Sets a to-do's reminder (an RFC 3339 instant), or clears it with null. */
-  setPlannerTodoReminder: (id: string, expectedRevision: number, remindAt: string | null) =>
-    cmd.plannerSetTodoReminder(id, expectedRevision, remindAt),
-  plannerWorkSessions: (taskId: string | null = null, includeCancelled = false) =>
-    cmd.plannerWorkSessions(taskId, includeCancelled),
-  createPlannerWorkSession: (input: CreatePlannerWorkSession) => cmd.plannerCreateWorkSession(input),
-  updatePlannerWorkSession: (id: string, input: UpdatePlannerWorkSession) => cmd.plannerUpdateWorkSession(id, input),
-  cancelPlannerWorkSession: (id: string, expectedRevision: number) =>
-    cmd.plannerCancelWorkSession(id, expectedRevision),
-  plannerCalendarRange: (from: string, to: string) => cmd.plannerCalendarRange(from, to),
-  plannerEvents: (includeArchived = false, includeTrashed = false) =>
-    cmd.plannerEvents(includeArchived, includeTrashed),
-  createPlannerEvent: (input: CreatePlannerEvent) => cmd.plannerCreateEvent(input),
-  updatePlannerEvent: (id: string, input: UpdatePlannerEvent) => cmd.plannerUpdateEvent(id, input),
-  archivePlannerEvent: (id: string, expectedRevision: number) => cmd.plannerArchiveEvent(id, expectedRevision),
-  restorePlannerEvent: (id: string, expectedRevision: number) => cmd.plannerRestoreEvent(id, expectedRevision),
-  trashPlannerEvent: (id: string, expectedRevision: number) => cmd.plannerTrashEvent(id, expectedRevision),
-  cancelPlannerEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string) =>
-    cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey),
+  setPlannerTodoReminder: (
+    id: string,
+    expectedRevision: number,
+    remindAt: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.plannerSetTodoReminder(id, expectedRevision, remindAt, generation),
+  plannerWorkSessions: (taskId: string | null = null, includeCancelled = false, generation = sessionGeneration()) =>
+    cmd.plannerWorkSessions(taskId, includeCancelled, generation),
+  createPlannerWorkSession: (input: CreatePlannerWorkSession, generation = sessionGeneration()) =>
+    cmd.plannerCreateWorkSession(input, generation),
+  updatePlannerWorkSession: (id: string, input: UpdatePlannerWorkSession, generation = sessionGeneration()) =>
+    cmd.plannerUpdateWorkSession(id, input, generation),
+  cancelPlannerWorkSession: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerCancelWorkSession(id, expectedRevision, generation),
+  plannerCalendarRange: (from: string, to: string, generation = sessionGeneration()) =>
+    cmd.plannerCalendarRange(from, to, generation),
+  plannerEvents: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
+    cmd.plannerEvents(includeArchived, includeTrashed, generation),
+  createPlannerEvent: (input: CreatePlannerEvent, generation = sessionGeneration()) =>
+    cmd.plannerCreateEvent(input, generation),
+  updatePlannerEvent: (id: string, input: UpdatePlannerEvent, generation = sessionGeneration()) =>
+    cmd.plannerUpdateEvent(id, input, generation),
+  archivePlannerEvent: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerArchiveEvent(id, expectedRevision, generation),
+  restorePlannerEvent: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerRestoreEvent(id, expectedRevision, generation),
+  trashPlannerEvent: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerTrashEvent(id, expectedRevision, generation),
+  cancelPlannerEventOccurrence: (
+    seriesId: string,
+    expectedRevision: number,
+    occurrenceKey: string,
+    generation = sessionGeneration(),
+  ) => cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey, generation),
   replacePlannerEventOccurrence: (
     seriesId: string,
     expectedRevision: number,
     occurrenceKey: string,
     input: CreatePlannerEvent,
-  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input),
+    generation = sessionGeneration(),
+  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input, generation),
   previewPlannerIcal: (
     content: string,
     sourceKind = "ics-file",
     fallbackTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-  ) => cmd.plannerIcalPreview(sourceKind, content, fallbackTimezone),
-  importPlannerIcal: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean) =>
-    cmd.plannerIcalImport(preview, selectedKeys, allowDuplicates),
-  exportPlannerIcal: () => cmd.plannerIcalExport(),
-  exportPlannerIcalFile: (path: string) => cmd.plannerIcalExportFile(path),
-  exportPlanner: (format: "json" | "csv") => cmd.plannerExport(format),
-  exportPlannerFile: (format: "json" | "csv", path: string) => cmd.plannerExportFile(format, path),
-  restorePlannerBackup: (path: string) => cmd.plannerRestoreBackup(path),
+    generation = sessionGeneration(),
+  ) => cmd.plannerIcalPreview(sourceKind, content, fallbackTimezone, generation),
+  importPlannerIcal: (
+    preview: IcalImportPreview,
+    selectedKeys: string[],
+    allowDuplicates: boolean,
+    generation = sessionGeneration(),
+  ) => cmd.plannerIcalImport(preview, selectedKeys, allowDuplicates, generation),
+  exportPlannerIcal: (generation = sessionGeneration()) => cmd.plannerIcalExport(generation),
+  exportPlannerIcalFile: (path: string, generation = sessionGeneration()) =>
+    cmd.plannerIcalExportFile(path, generation),
+  exportPlanner: (format: "json" | "csv", generation = sessionGeneration()) => cmd.plannerExport(format, generation),
+  exportPlannerFile: (format: "json" | "csv", path: string, generation = sessionGeneration()) =>
+    cmd.plannerExportFile(format, path, generation),
+  restorePlannerBackup: (path: string, generation = sessionGeneration()) => cmd.plannerRestoreBackup(path, generation),
   calendarSubscriptions: () => cmd.calendarSubscriptions(),
   addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) =>
     cmd.addCalendarSubscription(name, url, color, refreshMinutes),

@@ -1284,7 +1284,8 @@ export const mockCommands: typeof commands = {
   carryOver: async (day, path, _newNote) => {
     return { from: null, to: path ?? `${day}.md`, moved: 0, created: false };
   },
-  plannerSummary: async () => {
+  plannerSummary: async (generation) => {
+    checkGeneration(generation);
     return {
       schema_version: 1,
       revision: plannerRevision,
@@ -1299,13 +1300,15 @@ export const mockCommands: typeof commands = {
         plannerEvents.length === 0,
     };
   },
-  plannerActivity: async (entityKind, entityId) => {
+  plannerActivity: async (entityKind, entityId, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { entityKind, entityId };
     return plannerActivities
       .filter((item) => item.entity_kind === a.entityKind && item.entity_id === a.entityId)
       .map((item) => structuredClone(item));
   },
-  plannerEpics: async (includeArchived, includeTrashed) => {
+  plannerEpics: async (includeArchived, includeTrashed, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerEpics
       .filter(
@@ -1314,7 +1317,8 @@ export const mockCommands: typeof commands = {
       .sort((x, y) => x.position - y.position)
       .map((epic) => ({ ...epic }));
   },
-  plannerTasks: async (includeArchived, includeTrashed) => {
+  plannerTasks: async (includeArchived, includeTrashed, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerTasks
       .filter(
@@ -1323,7 +1327,8 @@ export const mockCommands: typeof commands = {
       .sort((x, y) => x.position - y.position)
       .map((task) => ({ ...task }));
   },
-  plannerCreateEpic: async (input) => {
+  plannerCreateEpic: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerEpic,
@@ -1348,7 +1353,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerUpdateEpic: async (id, input) => {
+  plannerUpdateEpic: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const epic = plannerEpics.find((item) => item.id === a.id);
@@ -1376,7 +1382,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerArchiveEpic: async (id, expectedRevision) => {
+  plannerArchiveEpic: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_archive_epic";
     {
@@ -1408,7 +1415,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerRestoreEpic: async (id, expectedRevision) => {
+  plannerRestoreEpic: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_restore_epic";
     {
@@ -1440,7 +1448,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerTrashEpic: async (id, expectedRevision) => {
+  plannerTrashEpic: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_trash_epic";
     {
@@ -1472,7 +1481,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerCreateTask: async (input) => {
+  plannerCreateTask: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerTask,
@@ -1520,7 +1530,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerUpdateTask: async (id, input) => {
+  plannerUpdateTask: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const task = plannerTasks.find((item) => item.id === a.id);
@@ -1543,7 +1554,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerMoveTask: async (id, input) => {
+  plannerMoveTask: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const task = plannerTasks.find((item) => item.id === a.id);
@@ -1608,7 +1620,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerCompleteTask: async (id, expectedRevision, allowIncompleteSubtasks, futureSessions) => {
+  plannerCompleteTask: async (id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision, allowIncompleteSubtasks, futureSessions };
     {
       const task = plannerTasks.find((item) => item.id === a.id);
@@ -1634,7 +1647,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerReopenTask: async (id, expectedRevision) => {
+  plannerReopenTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_reopen_task";
     {
@@ -1678,7 +1692,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerArchiveTask: async (id, expectedRevision) => {
+  plannerArchiveTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_archive_task";
     {
@@ -1721,7 +1736,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerSetTaskReminder: async (id, expectedRevision, remindAt) => {
+  plannerSetTaskReminder: async (id, expectedRevision, remindAt, generation) => {
+    checkGeneration(generation);
     const remind_at = mockRemindAt(remindAt);
     const task = plannerTasks.find((item) => item.id === id);
     if (!task) throw err("not_found", "Planner task not found");
@@ -1740,7 +1756,8 @@ export const mockCommands: typeof commands = {
     plannerChanged([task.id]);
     return { ...task };
   },
-  plannerSetTodoReminder: async (id, expectedRevision, remindAt) => {
+  plannerSetTodoReminder: async (id, expectedRevision, remindAt, generation) => {
+    checkGeneration(generation);
     const remind_at = mockRemindAt(remindAt);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
@@ -1751,11 +1768,14 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerTodos: async () =>
-    [...plannerTodos]
+  plannerTodos: async (generation) => {
+    checkGeneration(generation);
+    return [...plannerTodos]
       .sort((x, y) => x.position - y.position || x.created_at.localeCompare(y.created_at))
-      .map((todo) => ({ ...todo })),
-  plannerCreateTodo: async (input) => {
+      .map((todo) => ({ ...todo }));
+  },
+  plannerCreateTodo: async (input, generation) => {
+    checkGeneration(generation);
     const title = input.title?.trim() ?? "",
       taskId = input.task_id ?? null;
     if (taskId && title) throw err("invalid", "A to-do has either its own text or a task, not both");
@@ -1783,7 +1803,8 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerUpdateTodo: async (id, input) => {
+  plannerUpdateTodo: async (id, input, generation) => {
+    checkGeneration(generation);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
     plannerConflict(todo, input.expected_revision);
@@ -1800,11 +1821,12 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerMoveTodo: async (id, expectedRevision, beforeId) => {
+  plannerMoveTodo: async (id, expectedRevision, beforeId, generation) => {
+    checkGeneration(generation);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
     plannerConflict(todo, expectedRevision);
-    const list = (await mockCommands.plannerTodos()).filter((item) => item.id !== id),
+    const list = (await mockCommands.plannerTodos(generation)).filter((item) => item.id !== id),
       index = beforeId === null ? list.length : list.findIndex((item) => item.id === beforeId);
     if (index < 0) throw err("not_found", "Planner to-do not found");
     list.splice(index, 0, todo);
@@ -1816,9 +1838,10 @@ export const mockCommands: typeof commands = {
       }
     });
     plannerChanged([id]);
-    return mockCommands.plannerTodos();
+    return mockCommands.plannerTodos(generation);
   },
-  plannerDeleteTodo: async (id, expectedRevision) => {
+  plannerDeleteTodo: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const index = plannerTodos.findIndex((item) => item.id === id);
     if (index < 0) throw err("not_found", "Planner to-do not found");
     plannerConflict(plannerTodos[index], expectedRevision);
@@ -1826,14 +1849,16 @@ export const mockCommands: typeof commands = {
     plannerChanged([id]);
     return null;
   },
-  plannerClearCompletedTodos: async () => {
+  plannerClearCompletedTodos: async (generation) => {
+    checkGeneration(generation);
     const before = plannerTodos.length;
     for (let index = plannerTodos.length - 1; index >= 0; index--)
       if (plannerTodos[index].completed_at) plannerTodos.splice(index, 1);
     if (before !== plannerTodos.length) plannerChanged([]);
     return before - plannerTodos.length;
   },
-  plannerRestoreTask: async (id, expectedRevision) => {
+  plannerRestoreTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_restore_task";
     {
@@ -1876,7 +1901,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerTrashTask: async (id, expectedRevision) => {
+  plannerTrashTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_trash_task";
     {
@@ -1919,7 +1945,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerWorkSessions: async (taskId, includeCancelled) => {
+  plannerWorkSessions: async (taskId, includeCancelled, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { taskId, includeCancelled };
     return plannerWorkSessions
       .filter(
@@ -1928,7 +1955,8 @@ export const mockCommands: typeof commands = {
       )
       .map((session) => ({ ...session }));
   },
-  plannerCreateWorkSession: async (input) => {
+  plannerCreateWorkSession: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerWorkSession,
@@ -1958,7 +1986,8 @@ export const mockCommands: typeof commands = {
       return { ...session };
     }
   },
-  plannerUpdateWorkSession: async (id, input) => {
+  plannerUpdateWorkSession: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const session = plannerWorkSessions.find((item) => item.id === a.id);
@@ -1978,7 +2007,8 @@ export const mockCommands: typeof commands = {
       return { ...session };
     }
   },
-  plannerCancelWorkSession: async (id, expectedRevision) => {
+  plannerCancelWorkSession: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     {
       const session = plannerWorkSessions.find((item) => item.id === a.id);
@@ -1991,7 +2021,8 @@ export const mockCommands: typeof commands = {
       return { ...session };
     }
   },
-  plannerCalendarRange: async (from, to) => {
+  plannerCalendarRange: async (from, to, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
       const from = String(a.from),
@@ -2045,7 +2076,8 @@ export const mockCommands: typeof commands = {
       return { from, to, events, work_sessions: sessions, due_markers, unscheduled_tasks, workload };
     }
   },
-  plannerEvents: async (includeArchived, includeTrashed) => {
+  plannerEvents: async (includeArchived, includeTrashed, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerEvents
       .filter(
@@ -2056,7 +2088,8 @@ export const mockCommands: typeof commands = {
       )
       .map((event) => structuredClone(event));
   },
-  plannerCreateEvent: async (input) => {
+  plannerCreateEvent: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerEvent,
@@ -2080,7 +2113,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerUpdateEvent: async (id, input) => {
+  plannerUpdateEvent: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const event = plannerEvents.find((item) => item.id === a.id);
@@ -2098,7 +2132,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerArchiveEvent: async (id, expectedRevision) => {
+  plannerArchiveEvent: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_archive_event";
     {
@@ -2130,7 +2165,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerRestoreEvent: async (id, expectedRevision) => {
+  plannerRestoreEvent: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_restore_event";
     {
@@ -2162,7 +2198,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerTrashEvent: async (id, expectedRevision) => {
+  plannerTrashEvent: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_trash_event";
     {
@@ -2194,7 +2231,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerCancelEventOccurrence: async (seriesId, expectedRevision, occurrenceKey) => {
+  plannerCancelEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { seriesId, expectedRevision, occurrenceKey };
     {
       const event = plannerEvents.find((item) => item.id === a.seriesId);
@@ -2207,7 +2245,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerReplaceEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, input) => {
+  plannerReplaceEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { seriesId, expectedRevision, occurrenceKey, input };
     {
       const event = plannerEvents.find((item) => item.id === a.seriesId);
@@ -2234,11 +2273,13 @@ export const mockCommands: typeof commands = {
       return structuredClone(replacement);
     }
   },
-  plannerIcalPreview: async (sourceKind, content, fallbackTimezone) => {
+  plannerIcalPreview: async (sourceKind, content, fallbackTimezone, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { sourceKind, content, fallbackTimezone };
     return mockIcalPreview(String(a.content), String(a.sourceKind));
   },
-  plannerIcalImport: async (preview, selectedKeys, allowDuplicates) => {
+  plannerIcalImport: async (preview, selectedKeys, allowDuplicates, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { preview, selectedKeys, allowDuplicates };
     {
       const preview = a.preview as IcalImportPreview,
@@ -2273,7 +2314,8 @@ export const mockCommands: typeof commands = {
       return { planner_revision: plannerRevision, imported_event_ids, skipped_duplicates };
     }
   },
-  plannerIcalExport: async () => {
+  plannerIcalExport: async (generation) => {
+    checkGeneration(generation);
     return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Mosaic//Planner//EN\r\n${plannerEvents
       .filter((item) => !item.series_id && !item.archived_at && !item.trashed_at)
       .map(
@@ -2282,11 +2324,13 @@ export const mockCommands: typeof commands = {
       )
       .join("")}END:VCALENDAR\r\n`;
   },
-  plannerIcalExportFile: async (path) => {
+  plannerIcalExportFile: async (path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     return String(a.path);
   },
-  plannerExport: async (format) => {
+  plannerExport: async (format, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { format };
     if (a.format === "json")
       return `${JSON.stringify(
@@ -2323,11 +2367,13 @@ export const mockCommands: typeof commands = {
       );
     throw err("invalid", "planner export must be JSON or CSV");
   },
-  plannerExportFile: async (format, path) => {
+  plannerExportFile: async (format, path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { format, path };
     return String(a.path);
   },
-  plannerRestoreBackup: async (path) => {
+  plannerRestoreBackup: async (path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     return `${String(a.path)}/.mosaic/planner.sqlite3`;
   },
@@ -3310,57 +3356,60 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   set_task_workflow: ["setTaskWorkflow", ["path", "line", "text", "expectedState", "next"]],
   days: ["days", ["from", "to", "today"]],
   carry_over: ["carryOver", ["day", "path", "newNote"]],
-  planner_summary: ["plannerSummary", []],
-  planner_activity: ["plannerActivity", ["entityKind", "entityId"]],
-  planner_epics: ["plannerEpics", ["includeArchived", "includeTrashed"]],
-  planner_tasks: ["plannerTasks", ["includeArchived", "includeTrashed"]],
-  planner_create_epic: ["plannerCreateEpic", ["input"]],
-  planner_update_epic: ["plannerUpdateEpic", ["id", "input"]],
-  planner_archive_epic: ["plannerArchiveEpic", ["id", "expectedRevision"]],
-  planner_restore_epic: ["plannerRestoreEpic", ["id", "expectedRevision"]],
-  planner_trash_epic: ["plannerTrashEpic", ["id", "expectedRevision"]],
-  planner_create_task: ["plannerCreateTask", ["input"]],
-  planner_update_task: ["plannerUpdateTask", ["id", "input"]],
-  planner_move_task: ["plannerMoveTask", ["id", "input"]],
+  planner_summary: ["plannerSummary", ["generation"]],
+  planner_activity: ["plannerActivity", ["entityKind", "entityId", "generation"]],
+  planner_epics: ["plannerEpics", ["includeArchived", "includeTrashed", "generation"]],
+  planner_tasks: ["plannerTasks", ["includeArchived", "includeTrashed", "generation"]],
+  planner_create_epic: ["plannerCreateEpic", ["input", "generation"]],
+  planner_update_epic: ["plannerUpdateEpic", ["id", "input", "generation"]],
+  planner_archive_epic: ["plannerArchiveEpic", ["id", "expectedRevision", "generation"]],
+  planner_restore_epic: ["plannerRestoreEpic", ["id", "expectedRevision", "generation"]],
+  planner_trash_epic: ["plannerTrashEpic", ["id", "expectedRevision", "generation"]],
+  planner_create_task: ["plannerCreateTask", ["input", "generation"]],
+  planner_update_task: ["plannerUpdateTask", ["id", "input", "generation"]],
+  planner_move_task: ["plannerMoveTask", ["id", "input", "generation"]],
   planner_complete_task: [
     "plannerCompleteTask",
-    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
+    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions", "generation"],
   ],
-  planner_reopen_task: ["plannerReopenTask", ["id", "expectedRevision"]],
-  planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision"]],
-  planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision"]],
-  planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision"]],
-  planner_set_task_reminder: ["plannerSetTaskReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_set_todo_reminder: ["plannerSetTodoReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_todos: ["plannerTodos", []],
-  planner_create_todo: ["plannerCreateTodo", ["input"]],
-  planner_update_todo: ["plannerUpdateTodo", ["id", "input"]],
-  planner_move_todo: ["plannerMoveTodo", ["id", "expectedRevision", "beforeId"]],
-  planner_delete_todo: ["plannerDeleteTodo", ["id", "expectedRevision"]],
-  planner_clear_completed_todos: ["plannerClearCompletedTodos", []],
-  planner_work_sessions: ["plannerWorkSessions", ["taskId", "includeCancelled"]],
-  planner_create_work_session: ["plannerCreateWorkSession", ["input"]],
-  planner_update_work_session: ["plannerUpdateWorkSession", ["id", "input"]],
-  planner_cancel_work_session: ["plannerCancelWorkSession", ["id", "expectedRevision"]],
-  planner_calendar_range: ["plannerCalendarRange", ["from", "to"]],
-  planner_events: ["plannerEvents", ["includeArchived", "includeTrashed"]],
-  planner_create_event: ["plannerCreateEvent", ["input"]],
-  planner_update_event: ["plannerUpdateEvent", ["id", "input"]],
-  planner_archive_event: ["plannerArchiveEvent", ["id", "expectedRevision"]],
-  planner_restore_event: ["plannerRestoreEvent", ["id", "expectedRevision"]],
-  planner_trash_event: ["plannerTrashEvent", ["id", "expectedRevision"]],
-  planner_cancel_event_occurrence: ["plannerCancelEventOccurrence", ["seriesId", "expectedRevision", "occurrenceKey"]],
+  planner_reopen_task: ["plannerReopenTask", ["id", "expectedRevision", "generation"]],
+  planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision", "generation"]],
+  planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision", "generation"]],
+  planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision", "generation"]],
+  planner_set_task_reminder: ["plannerSetTaskReminder", ["id", "expectedRevision", "remindAt", "generation"]],
+  planner_set_todo_reminder: ["plannerSetTodoReminder", ["id", "expectedRevision", "remindAt", "generation"]],
+  planner_todos: ["plannerTodos", ["generation"]],
+  planner_create_todo: ["plannerCreateTodo", ["input", "generation"]],
+  planner_update_todo: ["plannerUpdateTodo", ["id", "input", "generation"]],
+  planner_move_todo: ["plannerMoveTodo", ["id", "expectedRevision", "beforeId", "generation"]],
+  planner_delete_todo: ["plannerDeleteTodo", ["id", "expectedRevision", "generation"]],
+  planner_clear_completed_todos: ["plannerClearCompletedTodos", ["generation"]],
+  planner_work_sessions: ["plannerWorkSessions", ["taskId", "includeCancelled", "generation"]],
+  planner_create_work_session: ["plannerCreateWorkSession", ["input", "generation"]],
+  planner_update_work_session: ["plannerUpdateWorkSession", ["id", "input", "generation"]],
+  planner_cancel_work_session: ["plannerCancelWorkSession", ["id", "expectedRevision", "generation"]],
+  planner_calendar_range: ["plannerCalendarRange", ["from", "to", "generation"]],
+  planner_events: ["plannerEvents", ["includeArchived", "includeTrashed", "generation"]],
+  planner_create_event: ["plannerCreateEvent", ["input", "generation"]],
+  planner_update_event: ["plannerUpdateEvent", ["id", "input", "generation"]],
+  planner_archive_event: ["plannerArchiveEvent", ["id", "expectedRevision", "generation"]],
+  planner_restore_event: ["plannerRestoreEvent", ["id", "expectedRevision", "generation"]],
+  planner_trash_event: ["plannerTrashEvent", ["id", "expectedRevision", "generation"]],
+  planner_cancel_event_occurrence: [
+    "plannerCancelEventOccurrence",
+    ["seriesId", "expectedRevision", "occurrenceKey", "generation"],
+  ],
   planner_replace_event_occurrence: [
     "plannerReplaceEventOccurrence",
-    ["seriesId", "expectedRevision", "occurrenceKey", "input"],
+    ["seriesId", "expectedRevision", "occurrenceKey", "input", "generation"],
   ],
-  planner_ical_preview: ["plannerIcalPreview", ["sourceKind", "content", "fallbackTimezone"]],
-  planner_ical_import: ["plannerIcalImport", ["preview", "selectedKeys", "allowDuplicates"]],
-  planner_ical_export: ["plannerIcalExport", []],
-  planner_ical_export_file: ["plannerIcalExportFile", ["path"]],
-  planner_export: ["plannerExport", ["format"]],
-  planner_export_file: ["plannerExportFile", ["format", "path"]],
-  planner_restore_backup: ["plannerRestoreBackup", ["path"]],
+  planner_ical_preview: ["plannerIcalPreview", ["sourceKind", "content", "fallbackTimezone", "generation"]],
+  planner_ical_import: ["plannerIcalImport", ["preview", "selectedKeys", "allowDuplicates", "generation"]],
+  planner_ical_export: ["plannerIcalExport", ["generation"]],
+  planner_ical_export_file: ["plannerIcalExportFile", ["path", "generation"]],
+  planner_export: ["plannerExport", ["format", "generation"]],
+  planner_export_file: ["plannerExportFile", ["format", "path", "generation"]],
+  planner_restore_backup: ["plannerRestoreBackup", ["path", "generation"]],
   calendar_subscriptions: ["calendarSubscriptions", []],
   add_calendar_subscription: ["addCalendarSubscription", ["name", "url", "color", "refreshMinutes"]],
   update_calendar_subscription: [

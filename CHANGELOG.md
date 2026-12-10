@@ -45,6 +45,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **To-dos move where you put them:** moving an open to-do down to the end of the list, or dropping it there, no longer sends it to the top when a ticked to-do sat earlier in the list.
 - **Move earlier/later moves one place:** in a task's details, **Move earlier** and **Move later** now move the task exactly past its neighbour, even after cards were reordered by dragging, instead of sometimes jumping over two cards.
 - **Reordering the Board is one step:** dropping a card between two others or moving an epic up or down is saved as a single change that renumbers the column or the epics when needed, so a conflict can no longer leave a column half-reordered or fill the history with one "Reordered" entry per card. Connected AI apps can place a task or an epic before another one with `before_id`.
+- **Planner changes stay in their vault:** a Board, calendar or to-do change that finishes after you switched vaults, or after you reopened the same one, is now refused with "The vault changed. Try again." instead of landing in the vault that is open now.
 
 ## 1.0.0 — 2026-12-09
 

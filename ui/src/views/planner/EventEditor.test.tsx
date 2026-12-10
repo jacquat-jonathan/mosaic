@@ -51,6 +51,7 @@ test("editing an imported series title preserves its month-day recurrence rule",
       title: "Month end review",
       recurrence_rule: "FREQ=MONTHLY;BYMONTHDAY=-1",
     }),
+    "",
   );
 });
 test("event fields retain recurrence and date parsing while failed saves keep the draft", async () => {
@@ -73,6 +74,7 @@ test("event fields retain recurrence and date parsing while failed saves keep th
   expect(create).toHaveBeenCalledTimes(1);
   expect(create).toHaveBeenCalledWith(
     expect.objectContaining({ title: "Release planning", recurrence_rule: "FREQ=DAILY;INTERVAL=2" }),
+    "",
   );
   reject(new Error("save failed"));
   expect(await screen.findByText("save failed")).toBeTruthy();
@@ -154,6 +156,7 @@ describe("Entire series opened from a later occurrence", () => {
         end_value: iso(weekly.end_value),
         recurrence_rule: "FREQ=WEEKLY;COUNT=20",
       }),
+      "",
     );
   });
 
@@ -185,6 +188,7 @@ describe("Entire series opened from a later occurrence", () => {
         start_value: iso(weekly.start_value),
         end_value: iso(weekly.end_value),
       }),
+      "",
     );
 
     // Back to the occurrence: its own dates and details again.
@@ -202,6 +206,7 @@ describe("Entire series opened from a later occurrence", () => {
         end_value: iso(moved.end_value),
         recurrence_rule: null,
       }),
+      "",
     );
   });
 });

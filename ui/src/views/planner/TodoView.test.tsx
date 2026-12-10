@@ -9,15 +9,18 @@ import { useVault } from "../../state/vault";
 import { TodoView } from "./TodoView";
 
 const newTask = (title: string, epicId: string | null, status: PlannerTask["status"] = "new") =>
-  mockCommands.plannerCreateTask({
-    epic_id: epicId,
-    parent_id: null,
-    title,
-    description: "",
-    status,
-    due_date: null,
-    estimate_minutes: null,
-  });
+  mockCommands.plannerCreateTask(
+    {
+      epic_id: epicId,
+      parent_id: null,
+      title,
+      description: "",
+      status,
+      due_date: null,
+      estimate_minutes: null,
+    },
+    "",
+  );
 
 const rowOf = (title: string) => screen.getByText(title).closest("li") as HTMLElement;
 const titles = (list: HTMLElement) => [...list.querySelectorAll(".todo-title")].map((node) => node.textContent);
@@ -67,11 +70,11 @@ describe("to-do list", () => {
 
     fireEvent.click(screen.getByLabelText("Remove Book flights from the to-do list"));
     await waitFor(() => expect(screen.queryByText("Book flights")).toBeNull());
-    expect((await mockCommands.plannerTodos()).map((todo) => todo.title)).toEqual(["Call the bank today"]);
+    expect((await mockCommands.plannerTodos("")).map((todo) => todo.title)).toEqual(["Call the bank today"]);
   });
 
   it("adds Board tasks and shows their live title, epic and state", async () => {
-    const epic = await mockCommands.plannerCreateEpic({ title: "Epic A", description: "", color: "#f00" });
+    const epic = await mockCommands.plannerCreateEpic({ title: "Epic A", description: "", color: "#f00" }, "");
     const ship = await newTask("Ship beta", epic.id, "in-progress");
     await newTask("Fix login", null);
     await newTask("Already done", epic.id, "done");
@@ -94,19 +97,23 @@ describe("to-do list", () => {
     // Ticking the to-do leaves the task as it is.
     fireEvent.click(screen.getByLabelText("Mark Ship beta done"));
     await screen.findByRole("region", { name: "Done" });
-    expect((await mockCommands.plannerTasks(false, false)).find((task) => task.id === ship.id)?.status).toBe(
+    expect((await mockCommands.plannerTasks(false, false, "")).find((task) => task.id === ship.id)?.status).toBe(
       "in-progress",
     );
 
     // Renaming or archiving the task shows on the to-do list.
-    await mockCommands.plannerUpdateTask(ship.id, {
-      expected_revision: ship.revision,
-      title: "Ship beta 2",
-      clear_due_date: false,
-      clear_estimate: false,
-    });
-    const renamed = (await mockCommands.plannerTasks(false, false)).find((task) => task.id === ship.id)!;
-    await mockCommands.plannerArchiveTask(ship.id, renamed.revision);
+    await mockCommands.plannerUpdateTask(
+      ship.id,
+      {
+        expected_revision: ship.revision,
+        title: "Ship beta 2",
+        clear_due_date: false,
+        clear_estimate: false,
+      },
+      "",
+    );
+    const renamed = (await mockCommands.plannerTasks(false, false, "")).find((task) => task.id === ship.id)!;
+    await mockCommands.plannerArchiveTask(ship.id, renamed.revision, "");
     // The mock vault's change events name another root, so open the list again.
     cleanup();
     render(<TodoView />);
@@ -116,7 +123,7 @@ describe("to-do list", () => {
   });
 
   it("shows failures and keeps the list as stored", async () => {
-    await mockCommands.plannerCreateTodo({ title: "Stale", task_id: null });
+    await mockCommands.plannerCreateTodo({ title: "Stale", task_id: null }, "");
     vi.spyOn(api, "updatePlannerTodo").mockRejectedValue({ code: "conflict", message: "Planner object changed" });
     render(<TodoView />);
     fireEvent.click(await screen.findByLabelText("Mark Stale done"));
@@ -128,29 +135,33 @@ describe("to-do list", () => {
 describe("mock to-do commands", () => {
   it("refuse duplicates, hidden tasks, empty text and mixed input like the core", async () => {
     const task = await newTask("Task", null);
-    await mockCommands.plannerCreateTodo({ title: "", task_id: task.id });
-    await expect(mockCommands.plannerCreateTodo({ title: "", task_id: task.id })).rejects.toMatchObject({
+    await mockCommands.plannerCreateTodo({ title: "", task_id: task.id }, "");
+    await expect(mockCommands.plannerCreateTodo({ title: "", task_id: task.id }, "")).rejects.toMatchObject({
       code: "invalid",
     });
-    await expect(mockCommands.plannerCreateTodo({ title: "  ", task_id: null })).rejects.toMatchObject({
+    await expect(mockCommands.plannerCreateTodo({ title: "  ", task_id: null }, "")).rejects.toMatchObject({
       code: "invalid",
     });
-    await expect(mockCommands.plannerCreateTodo({ title: "x", task_id: task.id })).rejects.toMatchObject({
+    await expect(mockCommands.plannerCreateTodo({ title: "x", task_id: task.id }, "")).rejects.toMatchObject({
       code: "invalid",
     });
     const hidden = await newTask("Hidden", null);
-    await mockCommands.plannerArchiveTask(hidden.id, hidden.revision);
-    await expect(mockCommands.plannerCreateTodo({ title: "", task_id: hidden.id })).rejects.toMatchObject({
+    await mockCommands.plannerArchiveTask(hidden.id, hidden.revision, "");
+    await expect(mockCommands.plannerCreateTodo({ title: "", task_id: hidden.id }, "")).rejects.toMatchObject({
       code: "invalid",
     });
-    const [linked] = await mockCommands.plannerTodos();
+    const [linked] = await mockCommands.plannerTodos("");
     await expect(
-      mockCommands.plannerUpdateTodo(linked.id, { expected_revision: linked.revision, title: "Rename", done: null }),
+      mockCommands.plannerUpdateTodo(
+        linked.id,
+        { expected_revision: linked.revision, title: "Rename", done: null },
+        "",
+      ),
     ).rejects.toMatchObject({ code: "invalid" });
-    await expect(mockCommands.plannerDeleteTodo(linked.id, linked.revision + 1)).rejects.toMatchObject({
+    await expect(mockCommands.plannerDeleteTodo(linked.id, linked.revision + 1, "")).rejects.toMatchObject({
       code: "conflict",
     });
-    await expect(mockCommands.plannerMoveTodo(linked.id, linked.revision, "missing")).rejects.toMatchObject({
+    await expect(mockCommands.plannerMoveTodo(linked.id, linked.revision, "missing", "")).rejects.toMatchObject({
       code: "not_found",
     });
   });
@@ -161,7 +172,7 @@ describe("to-do reminders, dragging and the Done section", () => {
 
   it("sets a reminder from a preset or a time of your own, shows it, and removes it", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 10, 20) });
-    await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null });
+    await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null }, "");
     render(<TodoView />);
     const row = await waitFor(() => rowOf("Buy milk"));
     fireEvent.click(within(row).getByRole("button", { name: "Set a reminder for Buy milk" }));
@@ -169,7 +180,7 @@ describe("to-do reminders, dragging and the Done section", () => {
     expect(within(picker).getByRole("button", { name: /This evening/ })).toBeTruthy();
     fireEvent.click(within(picker).getByRole("button", { name: /In 1 hour/ }));
     await waitFor(async () =>
-      expect((await mockCommands.plannerTodos())[0].remind_at).toBe(
+      expect((await mockCommands.plannerTodos(""))[0].remind_at).toBe(
         new Date(2026, 11, 10, 11, 20).toISOString().replace(".000Z", "Z"),
       ),
     );
@@ -181,18 +192,18 @@ describe("to-do reminders, dragging and the Done section", () => {
     fireEvent.change(custom, { target: { value: "2026-12-24T08:30" } });
     fireEvent.click(within(rowOf("Buy milk")).getByRole("button", { name: "Set" }));
     await waitFor(async () =>
-      expect((await mockCommands.plannerTodos())[0].remind_at).toBe(
+      expect((await mockCommands.plannerTodos(""))[0].remind_at).toBe(
         new Date(2026, 11, 24, 8, 30).toISOString().replace(".000Z", "Z"),
       ),
     );
 
     fireEvent.click(await within(rowOf("Buy milk")).findByRole("button", { name: "Change reminder for Buy milk" }));
     fireEvent.click(within(rowOf("Buy milk")).getByRole("button", { name: "Remove reminder" }));
-    await waitFor(async () => expect((await mockCommands.plannerTodos())[0].remind_at).toBeNull());
+    await waitFor(async () => expect((await mockCommands.plannerTodos(""))[0].remind_at).toBeNull());
   });
 
   it("closes the reminder picker with Escape and returns the focus", async () => {
-    await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null });
+    await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null }, "");
     render(<TodoView />);
     const trigger = await screen.findByRole("button", { name: "Set a reminder for Buy milk" });
     fireEvent.click(trigger);
@@ -207,9 +218,9 @@ describe("to-do reminders, dragging and the Done section", () => {
 
   it("moves the last-but-one open to-do down past a ticked one that sits earlier", async () => {
     for (const title of ["Alpha", "Bravo", "Charlie", "Delta"])
-      await mockCommands.plannerCreateTodo({ title, task_id: null });
-    const alpha = (await mockCommands.plannerTodos())[0];
-    await mockCommands.plannerUpdateTodo(alpha.id, { expected_revision: alpha.revision, done: true });
+      await mockCommands.plannerCreateTodo({ title, task_id: null }, "");
+    const alpha = (await mockCommands.plannerTodos(""))[0];
+    await mockCommands.plannerUpdateTodo(alpha.id, { expected_revision: alpha.revision, done: true }, "");
     render(<TodoView />);
     await screen.findByText("Delta");
     const list = screen.getByRole("list", { name: "To do" });
@@ -219,7 +230,8 @@ describe("to-do reminders, dragging and the Done section", () => {
   });
 
   it("reorders by dragging the handle onto another to-do", async () => {
-    for (const title of ["First", "Second", "Third"]) await mockCommands.plannerCreateTodo({ title, task_id: null });
+    for (const title of ["First", "Second", "Third"])
+      await mockCommands.plannerCreateTodo({ title, task_id: null }, "");
     render(<TodoView />);
     await screen.findByText("Third");
     const list = screen.getByRole("list", { name: "To do" });
@@ -242,8 +254,8 @@ describe("to-do reminders, dragging and the Done section", () => {
   });
 
   it("collapses the Done section and remembers it per vault", async () => {
-    const todo = await mockCommands.plannerCreateTodo({ title: "Old", task_id: null });
-    await mockCommands.plannerUpdateTodo(todo.id, { expected_revision: todo.revision, done: true, title: null });
+    const todo = await mockCommands.plannerCreateTodo({ title: "Old", task_id: null }, "");
+    await mockCommands.plannerUpdateTodo(todo.id, { expected_revision: todo.revision, done: true, title: null }, "");
     render(<TodoView />);
     const toggle = await screen.findByRole("button", { name: /^Done/ });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -259,7 +271,7 @@ describe("to-do reminders, dragging and the Done section", () => {
 
   it("opens a Board task's to-do in the Board", async () => {
     const task = await newTask("Ship beta", null);
-    await mockCommands.plannerCreateTodo({ title: "", task_id: task.id });
+    await mockCommands.plannerCreateTodo({ title: "", task_id: task.id }, "");
     const open = vi.spyOn(await import("../../state/boardTask"), "openBoardTask").mockImplementation(() => {});
     render(<TodoView />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Ship beta on the Board" }));
@@ -269,19 +281,21 @@ describe("to-do reminders, dragging and the Done section", () => {
 
 describe("mock reminder commands", () => {
   it("store reminders in UTC, check revisions and refuse times that aren't RFC 3339", async () => {
-    const todo = await mockCommands.plannerCreateTodo({ title: "Call", task_id: null });
-    const set = await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, "2026-12-10T09:30:00+01:00");
+    const todo = await mockCommands.plannerCreateTodo({ title: "Call", task_id: null }, "");
+    const set = await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, "2026-12-10T09:30:00+01:00", "");
     expect(set.remind_at).toBe("2026-12-10T08:30:00Z");
-    await expect(mockCommands.plannerSetTodoReminder(todo.id, todo.revision, null)).rejects.toMatchObject({
+    await expect(mockCommands.plannerSetTodoReminder(todo.id, todo.revision, null, "")).rejects.toMatchObject({
       code: "conflict",
     });
-    await expect(mockCommands.plannerSetTodoReminder(todo.id, set.revision, "tomorrow")).rejects.toMatchObject({
+    await expect(mockCommands.plannerSetTodoReminder(todo.id, set.revision, "tomorrow", "")).rejects.toMatchObject({
       code: "invalid",
     });
     const task = await newTask("Task", null);
-    const reminded = await mockCommands.plannerSetTaskReminder(task.id, task.revision, "2026-12-10T08:00:00Z");
+    const reminded = await mockCommands.plannerSetTaskReminder(task.id, task.revision, "2026-12-10T08:00:00Z", "");
     expect(reminded.remind_at).toBe("2026-12-10T08:00:00Z");
-    expect((await mockCommands.plannerSetTaskReminder(task.id, reminded.revision, null)).remind_at).toBeNull();
-    await expect(mockCommands.plannerSetTaskReminder("missing", 1, null)).rejects.toMatchObject({ code: "not_found" });
+    expect((await mockCommands.plannerSetTaskReminder(task.id, reminded.revision, null, "")).remind_at).toBeNull();
+    await expect(mockCommands.plannerSetTaskReminder("missing", 1, null, "")).rejects.toMatchObject({
+      code: "not_found",
+    });
   });
 });

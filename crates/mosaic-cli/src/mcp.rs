@@ -508,7 +508,28 @@ struct TodoTaskView {
     trashed: bool,
 }
 
-fn todo_views(todos: Vec<Todo>, tasks: &[PlannerTask]) -> Vec<TodoView> {
+/// The ids of the tasks active planning shows, and of those not in Trash: a task counts as
+/// archived or trashed when it, a parent task or its epic is.
+struct TaskVisibility {
+    active: std::collections::HashSet<String>,
+    not_trashed: std::collections::HashSet<String>,
+}
+
+impl TaskVisibility {
+    fn of(ws: &Workspace) -> std::result::Result<Self, String> {
+        let ids = |tasks: Vec<PlannerTask>| tasks.into_iter().map(|task| task.id).collect();
+        Ok(Self {
+            active: ids(ws.planner.tasks(false, false).map_err(err)?),
+            not_trashed: ids(ws.planner.tasks(true, false).map_err(err)?),
+        })
+    }
+}
+
+fn todo_views(
+    todos: Vec<Todo>,
+    tasks: &[PlannerTask],
+    visibility: &TaskVisibility,
+) -> Vec<TodoView> {
     todos
         .into_iter()
         .map(|todo| {
@@ -522,8 +543,8 @@ fn todo_views(todos: Vec<Todo>, tasks: &[PlannerTask]) -> Vec<TodoView> {
                     status: task.status,
                     epic_id: task.epic_id.clone(),
                     due_date: task.due_date.clone(),
-                    archived: task.archived_at.is_some(),
-                    trashed: task.trashed_at.is_some(),
+                    archived: !visibility.active.contains(&task.id),
+                    trashed: !visibility.not_trashed.contains(&task.id),
                 });
             TodoView {
                 id: todo.id,
@@ -1258,13 +1279,15 @@ impl MosaicMcp {
 
     /// To-dos as the person sees them, with their Board tasks' titles and statuses.
     fn todo_result(&self, todos: Vec<Todo>) -> ToolResult {
-        let tasks = self.ws().planner.tasks(true, true).map_err(err)?;
-        ok(todo_views(todos, &tasks))
+        let ws = self.ws();
+        let tasks = ws.planner.tasks(true, true).map_err(err)?;
+        ok(todo_views(todos, &tasks, &TaskVisibility::of(&ws)?))
     }
 
     fn one_todo(&self, todo: Todo) -> ToolResult {
-        let tasks = self.ws().planner.tasks(true, true).map_err(err)?;
-        ok(todo_views(vec![todo], &tasks).pop())
+        let ws = self.ws();
+        let tasks = ws.planner.tasks(true, true).map_err(err)?;
+        ok(todo_views(vec![todo], &tasks, &TaskVisibility::of(&ws)?).pop())
     }
 
     fn tick_todo(&self, a: PlannerTodoRevisionArgs, done: bool) -> ToolResult {

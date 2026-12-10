@@ -71,7 +71,8 @@ function coverageInstrumentation(): Plugin {
           sources: inputMap.sources.map((source) => source ?? ""),
           sourcesContent: inputMap.sourcesContent?.map((content) => content ?? ""),
         },
-        parserOpts: { plugins: ["typescript", "jsx"] },
+        // Only .tsx and .jsx hold JSX: in a .ts file `<T>(x: T) => x` is a generic arrow function.
+        parserOpts: { plugins: /x$/.test(filename) ? ["typescript", "jsx"] : ["typescript"] },
         plugins: [[babelIstanbul, { cwd: import.meta.dirname }]],
       });
       if (!transformed?.code) return;

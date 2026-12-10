@@ -127,3 +127,44 @@ export function acceptHunks(current: string, proposed: string, selected: Set<num
   }
   return out.join("\n");
 }
+
+/** A row of a folded diff: line `index` of the diff, or `count` hidden lines from `start`. */
+export type FoldedRow =
+  | { kind: "line"; index: number }
+  | { kind: "gap"; start: number; count: number; changed: boolean };
+
+/** Folds a diff for reading: unchanged lines further than `context` from a change collapse into a
+ * gap, and a run of more than `maxRun` lines shows its first `maxRun` and a gap for the rest. A
+ * gap whose `start` is in `expanded` shows its lines. Gaps of fewer than 3 lines are shown. */
+export function foldDiff(
+  lines: readonly DiffLine[],
+  expanded: ReadonlySet<number>,
+  context = 3,
+  maxRun = 400,
+): FoldedRow[] {
+  const n = lines.length;
+  const near = new Uint8Array(n);
+  lines.forEach((line, index) => {
+    if (line.op === "same") return;
+    for (let k = Math.max(0, index - context); k <= Math.min(n - 1, index + context); k++) near[k] = 1;
+  });
+  const rows: FoldedRow[] = [];
+  const show = (from: number, to: number) => {
+    for (let index = from; index < to; index++) rows.push({ kind: "line", index });
+  };
+  let i = 0;
+  while (i < n) {
+    const kind = near[i];
+    let j = i;
+    while (j < n && near[j] === kind) j++;
+    if (!kind) {
+      if (j - i < 3 || expanded.has(i)) show(i, j);
+      else rows.push({ kind: "gap", start: i, count: j - i, changed: false });
+    } else if (j - i > maxRun && !expanded.has(i + maxRun)) {
+      show(i, i + maxRun);
+      rows.push({ kind: "gap", start: i + maxRun, count: j - i - maxRun, changed: true });
+    } else show(i, j);
+    i = j;
+  }
+  return rows;
+}

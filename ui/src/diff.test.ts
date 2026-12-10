@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { acceptHunks, diffLines, lineEndingChange, reviewHunks } from "./diff";
+import { acceptHunks, diffLines, foldDiff, lineEndingChange, reviewHunks } from "./diff";
 
 test("accepts line changes one hunk at a time", () => {
   const current = "one\nold\nmiddle\nremove\nend\n";
@@ -65,4 +65,23 @@ test("every diff rebuilds both texts", () => {
     expect(acceptHunks(a, b, all)).toBe(b);
     expect(acceptHunks(a, b, new Set())).toBe(a);
   }
+});
+
+test("unchanged stretches fold to three lines of context, and long runs are capped", () => {
+  const note = Array.from({ length: 1_500 }, (_, i) => `line ${i}`);
+  const edited = [...note];
+  edited[700] = "changed";
+  const lines = diffLines(note.join("\n"), edited.join("\n"));
+  const rows = foldDiff(lines, new Set());
+  expect(rows.filter((row) => row.kind === "line")).toHaveLength(3 + 2 + 3);
+  const gaps = rows.filter((row) => row.kind === "gap");
+  expect(gaps.map((gap) => gap.count)).toEqual([697, 796]);
+  // An opened gap shows its lines.
+  expect(foldDiff(lines, new Set([0])).filter((row) => row.kind === "line")).toHaveLength(697 + 8);
+  // A created 10,000-line file shows 400 lines and the rest behind a gap.
+  const created = Array.from({ length: 10_000 }, () => ({ op: "add" as const, text: "x" }));
+  const capped = foldDiff(created, new Set());
+  expect(capped).toHaveLength(401);
+  expect(capped[400]).toEqual({ kind: "gap", start: 400, count: 9_600, changed: true });
+  expect(foldDiff(created, new Set([400]))).toHaveLength(10_000);
 });

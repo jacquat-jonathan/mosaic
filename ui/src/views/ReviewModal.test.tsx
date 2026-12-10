@@ -286,3 +286,25 @@ test("a CRLF note rewritten with LF shows its one text change and says the line 
   expect(await screen.findByText(/Line endings change \(CRLF → LF\)/)).toBeTruthy();
   expect(screen.getAllByRole("checkbox", { name: /Accept change/ })).toHaveLength(1);
 });
+
+test("a small edit in a long note folds the unchanged lines and steps between changes", async () => {
+  const user = userEvent.setup();
+  const note = Array.from({ length: 1_500 }, (_, i) => `line ${i}`);
+  const edited = [...note];
+  edited[200] = "first change";
+  edited[1_200] = "second change";
+  mockContents(note.join("\n"), edited.join("\n"));
+  const { container } = render(<ReviewModal proposal={proposal()} onClose={vi.fn()} />);
+  expect(await screen.findByText("first change")).toBeTruthy();
+  expect(container.querySelectorAll(".mds-diff-line").length).toBeLessThan(30);
+  expect(screen.queryByText("line 600")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show 993 unchanged lines" }));
+  expect(screen.getByText("line 600")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Next change" }));
+  expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Next change" }));
+  expect(screen.getByText("Change 2 of 2")).toBeTruthy();
+  screen.getAllByRole("checkbox", { name: /Accept change/ })[0].focus();
+  await user.keyboard("p");
+  expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+});

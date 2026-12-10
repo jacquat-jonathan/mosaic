@@ -1147,11 +1147,6 @@ function write(p: string, content: string) {
 }
 
 const vaultPreferences = new Map<string, Record<string, unknown>>();
-/** Commands whose arguments name a vault root refuse another vault, like the real backend. */
-function checkRoot(a: Record<string, unknown>) {
-  if (typeof a.root === "string" && a.root !== mockRoot) throw err("invalid", "The vault changed");
-}
-
 /** Like `AppState::get_for`: a change meant for another activation is refused. An empty generation
  *  comes only from test fixtures without a session (see `sessionGeneration`). */
 function checkGeneration(generation: unknown) {
@@ -1200,8 +1195,12 @@ const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop
 let mockDesktopState: DesktopState = { state: "not-configured" };
 
 export const mockCommands: typeof commands = {
-  indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null }),
-  rebuildIndex: async () => {
+  indexHealth: async (generation) => {
+    checkGeneration(generation);
+    return { status: "healthy", watching: true, diagnostic: null };
+  },
+  rebuildIndex: async (generation) => {
+    checkGeneration(generation);
     emit("index-health", {
       session: mockSession(),
       root: mockRoot,
@@ -1220,7 +1219,8 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { query };
     return mockQuery(String(a.query ?? ""));
   },
-  setTask: async (path, line, text, done) => {
+  setTask: async (path, line, text, done, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, line, text, done };
     {
       const f = files.get(a.path as string);
@@ -1237,7 +1237,8 @@ export const mockCommands: typeof commands = {
       return { path, hash: hash(f.content) };
     }
   },
-  setTaskWorkflow: async (path, line, text, expectedState, next) => {
+  setTaskWorkflow: async (path, line, text, expectedState, next, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, line, text, expectedState, next };
     {
       const f = files.get(a.path as string);
@@ -1259,7 +1260,8 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { from, to, today };
     return mockDays(a.from as string, a.to as string, a.today as string);
   },
-  carryOver: async (day, path, _newNote) => {
+  carryOver: async (day, path, _newNote, generation) => {
+    checkGeneration(generation);
     return { from: null, to: path ?? `${day}.md`, moved: 0, created: false };
   },
   plannerSummary: async () => {
@@ -2345,7 +2347,8 @@ export const mockCommands: typeof commands = {
   agents: async () => {
     return mockAgents();
   },
-  mirrorAgents: async () => {
+  mirrorAgents: async (generation) => {
+    checkGeneration(generation);
     return { written: [], removed: [], skipped: [] };
   },
   chatCheck: async () => {
@@ -2692,9 +2695,9 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
-  createFile: async (path, content, root) => {
-    const a: Record<string, unknown> = { path, content, root };
-    checkRoot(a);
+  createFile: async (path, content, generation) => {
+    const a: Record<string, unknown> = { path, content };
+    checkGeneration(generation);
     {
       const p = norm(a.path);
       if (exists(p)) throw err("already_exists", `already exists: ${p}`);
@@ -2710,15 +2713,15 @@ export const mockCommands: typeof commands = {
       return { ...DEFAULT_VAULT_PREFS, ...vaultPreferences.get(mockRoot) };
     }
   },
-  setVaultPreferences: async (patch, root) => {
-    const a: Record<string, unknown> = { patch, root };
-    checkRoot(a);
-    if (a.root !== mockRoot) throw err("invalid", "The vault changed");
+  setVaultPreferences: async (patch, generation) => {
+    const a: Record<string, unknown> = { patch };
+    checkGeneration(generation);
     vaultPreferences.set(mockRoot, { ...vaultPreferences.get(mockRoot), ...(a.patch as object) });
     emit("settings-changed", {});
     return null;
   },
-  setTemplateConfig: async (config) => {
+  setTemplateConfig: async (config, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { config };
     {
       const c = a.config as TemplateConfig;
@@ -2798,7 +2801,8 @@ export const mockCommands: typeof commands = {
       };
     }
   },
-  createNote: async (request) => {
+  createNote: async (request, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { request };
     {
       const p = (await mockInvoke("render_template", a)) as import("./types").TemplatePreview;
@@ -2834,8 +2838,8 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
-  appendFile: async (path, content, root) => {
-    checkRoot({ root });
+  appendFile: async (path, content, generation) => {
+    checkGeneration(generation);
     const p = norm(path);
     const existed = files.has(p);
     const cur = files.get(p)?.content ?? "";
@@ -2992,7 +2996,8 @@ export const mockCommands: typeof commands = {
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
   hideCapture: async () => {},
-  linkMention: async (source, line, text, target) => {
+  linkMention: async (source, line, text, target, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { source, line, text, target };
     {
       const p = norm(a.source);
@@ -3246,13 +3251,13 @@ export const mockCommands: typeof commands = {
 /** Parameter order of each command, to call `mockCommands` with an arguments object. */
 const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   open_vault: ["openVault", ["path"]],
-  index_health: ["indexHealth", ["root"]],
-  rebuild_index: ["rebuildIndex", ["root"]],
+  index_health: ["indexHealth", ["generation"]],
+  rebuild_index: ["rebuildIndex", ["generation"]],
   query_notes: ["queryNotes", ["query"]],
-  set_task: ["setTask", ["path", "line", "text", "done"]],
-  set_task_workflow: ["setTaskWorkflow", ["path", "line", "text", "expectedState", "next"]],
+  set_task: ["setTask", ["path", "line", "text", "done", "generation"]],
+  set_task_workflow: ["setTaskWorkflow", ["path", "line", "text", "expectedState", "next", "generation"]],
   days: ["days", ["from", "to", "today"]],
-  carry_over: ["carryOver", ["day", "path", "newNote"]],
+  carry_over: ["carryOver", ["day", "path", "newNote", "generation"]],
   planner_summary: ["plannerSummary", []],
   planner_activity: ["plannerActivity", ["entityKind", "entityId"]],
   planner_epics: ["plannerEpics", ["includeArchived", "includeTrashed"]],
@@ -3314,7 +3319,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   refresh_calendar_subscriptions: ["refreshCalendarSubscriptions", ["force"]],
   calendar_overlay_range: ["calendarOverlayRange", ["from", "to", "timezone"]],
   agents: ["agents", []],
-  mirror_agents: ["mirrorAgents", []],
+  mirror_agents: ["mirrorAgents", ["generation"]],
   chat_check: ["chatCheck", []],
   chat_send: [
     "chatSend",
@@ -3347,17 +3352,17 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   list_dir: ["listDir", ["dir", "recursive", "includeHidden"]],
   read_file: ["readFile", ["path"]],
   read_hidden_file: ["readHiddenFile", ["path"]],
-  create_file: ["createFile", ["path", "content", "root"]],
+  create_file: ["createFile", ["path", "content", "generation"]],
   template_config: ["templateConfig", []],
   vault_preferences: ["vaultPreferences", []],
-  set_vault_preferences: ["setVaultPreferences", ["patch", "root"]],
-  set_template_config: ["setTemplateConfig", ["config"]],
+  set_vault_preferences: ["setVaultPreferences", ["patch", "generation"]],
+  set_template_config: ["setTemplateConfig", ["config", "generation"]],
   list_templates: ["listTemplates", ["path"]],
   render_template: ["renderTemplate", ["request"]],
-  create_note: ["createNote", ["request"]],
+  create_note: ["createNote", ["request", "generation"]],
   template_starters: ["templateStarters", []],
   write_file: ["writeFile", ["path", "content", "expectedHash", "generation"]],
-  append_file: ["appendFile", ["path", "content", "root"]],
+  append_file: ["appendFile", ["path", "content", "generation"]],
   make_dir: ["makeDir", ["path", "generation"]],
   rename_path: ["renamePath", ["from", "to", "generation"]],
   delete_path: ["deletePath", ["path", "generation"]],
@@ -3370,7 +3375,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
   show_capture: ["showCapture", []],
   hide_capture: ["hideCapture", []],
-  link_mention: ["linkMention", ["source", "line", "text", "target"]],
+  link_mention: ["linkMention", ["source", "line", "text", "target", "generation"]],
   get_agent_rules: ["getAgentRules", []],
   set_agent_rules: ["setAgentRules", ["rules", "generation"]],
   version_content: ["versionContent", ["id"]],

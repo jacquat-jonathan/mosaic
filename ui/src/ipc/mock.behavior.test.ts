@@ -935,10 +935,10 @@ describe("browser mock integrations", () => {
 
   it("runs workflows on an item: waiting, cancelling, refusals and the end of a run", async () => {
     const root = (await mockCommands.currentVault())!.root;
-    await mockCommands.createFile("Agents/Extract.md", "---\nrun-on: [note, selection, task]\n---\nGo.", null);
-    await mockCommands.createFile("Agents/Notes only.md", "---\nrun-on: note\n---\nGo.", null);
+    await mockCommands.createFile("Agents/Extract.md", "---\nrun-on: [note, selection, task]\n---\nGo.", "");
+    await mockCommands.createFile("Agents/Notes only.md", "---\nrun-on: note\n---\nGo.", "");
     for (const path of ["On/A.md", "On/B.md", "On/C.md", "Secret/Plan.md"])
-      await mockCommands.createFile(path, "# Note", null);
+      await mockCommands.createFile(path, "# Note", "");
     const note = (path: string) => ({ kind: "note", path }) as const;
     const on = (subject: Parameters<typeof mockCommands.tesseraRunOn>[1], reply: string | null = null) =>
       mockCommands.tesseraRunOn("extract", subject, reply, root);
@@ -1018,8 +1018,8 @@ describe("browser mock integrations", () => {
   it("skips a waiting run whose workflow no longer runs on that kind of item", async () => {
     const root = (await mockCommands.currentVault())!.root;
     const path = "Agents/Edited.md";
-    const { hash } = await mockCommands.createFile(path, "---\nrun-on: [note, selection]\n---\nGo.", null);
-    await mockCommands.createFile("Edited/A.md", "# A", null);
+    const { hash } = await mockCommands.createFile(path, "---\nrun-on: [note, selection]\n---\nGo.", "");
+    await mockCommands.createFile("Edited/A.md", "# A", "");
     const note = { kind: "note", path: "Edited/A.md" } as const;
     const first = await mockCommands.tesseraRunOn("edited", note, null, root);
     const second = await mockCommands.tesseraRunOn("edited", note, null, root);
@@ -1035,7 +1035,7 @@ describe("browser mock integrations", () => {
 
   it("skips a run waiting on a subtask once its parent task is archived", async () => {
     const root = (await mockCommands.currentVault())!.root;
-    await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", null);
+    await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", "");
     const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
     const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null });
     const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id });

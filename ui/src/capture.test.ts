@@ -18,7 +18,7 @@ beforeEach(async () => {
   localStorage.clear();
   const vault = await api.openVault("/mock/vault");
   useVault.setState({ vault: { ...vault, session: vault.session ?? null } as never });
-  await api.setVaultPreferences("/mock/vault", { daily_notes_enabled: true, daily_folder: "Daily" });
+  await api.setVaultPreferences({ daily_notes_enabled: true, daily_folder: "Daily" });
 });
 
 afterEach(() => {
@@ -65,7 +65,7 @@ describe("capture", () => {
   });
 
   it("refuses the daily note when daily notes are off", async () => {
-    await api.setVaultPreferences("/mock/vault", { daily_notes_enabled: false });
+    await api.setVaultPreferences({ daily_notes_enabled: false });
     await expect(capture("daily", "x", at)).rejects.toThrow("Daily notes are turned off");
   });
 

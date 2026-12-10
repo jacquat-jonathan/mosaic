@@ -31,7 +31,7 @@ beforeEach(() => {
   });
   useVaultPreferences.setState({ root: "/vault", value: saved, error: null });
   useUi.setState({ picker: null, prompt: null, confirm: null });
-  vi.spyOn(api, "setVaultPreferences").mockImplementation(async (_root, patch) => {
+  vi.spyOn(api, "setVaultPreferences").mockImplementation(async (patch) => {
     saved = { ...saved, ...patch };
     return null;
   });
@@ -50,7 +50,7 @@ test("folder saves serialize controls and refresh agent mirrors", async () => {
   const pending = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  vi.mocked(api.setVaultPreferences).mockImplementationOnce(async (_root, patch) => {
+  vi.mocked(api.setVaultPreferences).mockImplementationOnce(async (patch) => {
     await pending;
     saved = { ...saved, ...patch };
     return null;
@@ -140,7 +140,7 @@ test("section reset preserves other vault preferences and supports cancellation"
   await user.click(screen.getByRole("button", { name: "Reset vault folders…" }));
   await act(async () => useUi.getState().answer(true));
   await waitFor(() => expect(saved.daily_folder).toBe("Daily"));
-  const patch = vi.mocked(api.setVaultPreferences).mock.calls[0][1];
+  const patch = vi.mocked(api.setVaultPreferences).mock.calls[0][0];
   expect(Object.keys(patch).sort()).toEqual(
     [
       "agents_folder",

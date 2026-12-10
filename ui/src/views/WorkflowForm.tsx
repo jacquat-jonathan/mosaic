@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { sessionGeneration } from "../state/vaultSession";
 import { isMap, isScalar, parseDocument, type Document, type Scalar, type YAMLMap } from "yaml";
 import { Button, Notice, Select, SettingRow, Switch, TextArea, TextField } from "../design-system/components";
 import { api } from "../ipc/api";
@@ -122,6 +123,8 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
   const chosen = agents.find((a) => a.name === choice);
   const root = useVault((s) => s.vault?.root);
   const [initialRoot] = useState(root);
+  // Changes go to the activation the form was opened in, even if the same vault is reopened.
+  const [initialGeneration] = useState(sessionGeneration);
   const [draftPath] = useState(() => (agent ? viewPath("workflow", agent.name) : "mosaic:new-workflow"));
   const unregister = useRef<(() => void) | null>(null);
   const discard = async (opener = document.activeElement as HTMLElement | null) => {
@@ -308,13 +311,13 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             web,
             menu,
           ),
-          initialRoot,
+          initialGeneration,
         );
         if (useVault.getState().vault?.root !== initialRoot) return;
         await api.tesseraApprove([{ path: created.path, hash: created.hash }]);
       }
       if (useVault.getState().vault?.root !== initialRoot) return;
-      await api.mirrorAgents();
+      await api.mirrorAgents(initialGeneration);
       if (useVault.getState().vault?.root !== initialRoot) return;
       await useVault.getState().refresh();
       if (useVault.getState().vault?.root !== initialRoot) return;

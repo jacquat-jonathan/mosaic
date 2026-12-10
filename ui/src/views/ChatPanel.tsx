@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { sessionGeneration } from "../state/vaultSession";
 import { Bot, Paperclip, Plus, Save, TextSelect, X } from "lucide-react";
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { ChatComposer } from "../design-system/patterns";
@@ -167,6 +168,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   };
   const save = async (opener: HTMLElement) => {
     if (!current() || saveLock.current || run !== null || !items.length) return;
+    const generation = sessionGeneration();
     saveLock.current = true;
     saveOpener.current = opener;
     setSaving(true);
@@ -180,7 +182,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     const time = new Date().toTimeString().slice(0, 5).replace(":", "");
     const path = `${vaultPrefs().agents_folder}/Chats/${dayStamp()} ${time} ${words}.md`.replace(/\s+\.md$/, ".md");
     try {
-      await api.create(path, `# ${words}\n\n${chatAsMarkdown(items)}\n`, root!);
+      await api.create(path, `# ${words}\n\n${chatAsMarkdown(items)}\n`, generation);
       if (current()) await useWorkspace.getState().open(path, { newTab: true });
     } catch (cause) {
       if (current()) setError(errorMessage(cause));

@@ -16,7 +16,7 @@ export async function rebuildIndex() {
   if (!vault || useIndexHealth.getState().requested) return;
   useIndexHealth.setState({ vault, requested: true, error: null });
   try {
-    await api.rebuildIndex(vault.root);
+    await api.rebuildIndex(vault.session?.generation ?? "");
   } catch (error) {
     if (useVault.getState().vault === vault) useIndexHealth.setState({ error: errorMessage(error) });
   } finally {
@@ -31,7 +31,7 @@ export async function startIndexHealth(): Promise<() => void> {
     const ticket = ++version;
     useIndexHealth.setState({ vault, health: null, requested: false, error: null });
     if (!vault) return;
-    void api.indexHealth(vault.root).then(
+    void api.indexHealth(vault.session?.generation ?? "").then(
       (health) => {
         if (live && version === ticket && useVault.getState().vault === vault) {
           useIndexHealth.setState({ health });

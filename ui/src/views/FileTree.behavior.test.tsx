@@ -282,7 +282,7 @@ describe("file tree menus and rename editing", () => {
   it("sets, clears and reports folder colors from the folder Color submenu", async () => {
     vi.spyOn(api, "templates").mockResolvedValue({ templates: [], default: { template: null, rule_folder: null } });
     let stored: Record<string, string> = { Folder: "blue" };
-    const save = vi.spyOn(api, "setVaultPreferences").mockImplementation(async (_root, patch) => {
+    const save = vi.spyOn(api, "setVaultPreferences").mockImplementation(async (patch) => {
       stored = { ...patch.folder_colors };
       return null;
     });

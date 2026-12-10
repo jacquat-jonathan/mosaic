@@ -298,25 +298,23 @@ struct IndexHealthEvent {
 #[specta::specta]
 fn index_health(
     state: State<AppState>,
-    root: String,
+    generation: String,
 ) -> CmdResult<mosaic_core::index_health::IndexHealth> {
-    let ws = state.get()?;
-    if ws.vault.root().to_string_lossy() != root {
-        return Err(Error::Invalid("vault changed".into()));
-    }
-    Ok(ws.index_health())
+    Ok(state.get_for(&generation)?.index_health())
 }
 
 /// Requests an asynchronous full reindex. Does not reopen the vault or replace editor buffers.
 #[tauri::command(async)]
 #[specta::specta]
-fn rebuild_index(state: State<AppState>, root: String) -> CmdResult<()> {
+fn rebuild_index(state: State<AppState>, generation: String) -> CmdResult<()> {
+    // Held while the rebuild is requested, so the watcher still belongs to this activation.
     let ws = state.ws.read().expect("workspace lock poisoned");
-    if ws
-        .as_ref()
-        .is_none_or(|(ws, _)| ws.vault.root().to_string_lossy() != root)
-    {
-        return Err(Error::Invalid("vault changed".into()));
+    match ws.as_ref() {
+        None => return Err(Error::Invalid("no vault is open".into())),
+        Some((_, session)) if session.generation != generation => {
+            return Err(Error::StaleSession);
+        }
+        Some(_) => {}
     }
     state
         .watcher
@@ -500,13 +498,9 @@ fn create_file(
     state: State<AppState>,
     path: String,
     content: String,
-    root: Option<String>,
+    generation: String,
 ) -> CmdResult<Written> {
-    let ws = state.get()?;
-    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
-        return Err(Error::Invalid("The vault changed. Reopen the form.".into()));
-    }
-    ws.files.create(&path, &content)
+    state.get_for(&generation)?.files.create(&path, &content)
 }
 
 #[tauri::command(async)]
@@ -523,21 +517,22 @@ fn vault_preferences(
 }
 #[tauri::command(async)]
 #[specta::specta]
-fn set_vault_preferences(state: State<AppState>, patch: JsonValue, root: String) -> CmdResult<()> {
+fn set_vault_preferences(
+    state: State<AppState>,
+    patch: JsonValue,
+    generation: String,
+) -> CmdResult<()> {
     let JsonValue(patch) = patch;
-    let ws = state.get()?;
-    if ws.vault.root().to_string_lossy() != root {
-        return Err(Error::Invalid("The vault changed. Reopen Settings.".into()));
-    }
-    ws.set_vault_preferences(patch)
+    state.get_for(&generation)?.set_vault_preferences(patch)
 }
 #[tauri::command(async)]
 #[specta::specta]
 fn set_template_config(
     state: State<AppState>,
     config: mosaic_core::templates::TemplateConfig,
+    generation: String,
 ) -> CmdResult<()> {
-    state.get()?.set_template_config(config)
+    state.get_for(&generation)?.set_template_config(config)
 }
 #[tauri::command(async)]
 #[specta::specta]
@@ -560,8 +555,9 @@ fn render_template(
 fn create_note(
     state: State<AppState>,
     request: mosaic_core::templates::TemplateRequest,
+    generation: String,
 ) -> CmdResult<mosaic_core::templates::CreatedNote> {
-    state.get()?.create_note(&request)
+    state.get_for(&generation)?.create_note(&request)
 }
 #[tauri::command(async)]
 #[specta::specta]
@@ -591,13 +587,9 @@ fn append_file(
     state: State<AppState>,
     path: String,
     content: String,
-    root: Option<String>,
+    generation: String,
 ) -> CmdResult<Written> {
-    let ws = state.get()?;
-    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
-        return Err(Error::Invalid("The vault changed. Try again.".into()));
-    }
-    ws.files.append(&path, &content)
+    state.get_for(&generation)?.files.append(&path, &content)
 }
 
 #[tauri::command(async)]
@@ -664,9 +656,10 @@ fn link_mention(
     line: usize,
     text: String,
     target: String,
+    generation: String,
 ) -> CmdResult<Written> {
     state
-        .get()?
+        .get_for(&generation)?
         .links
         .link_mention(&source, line, &text, &target)
 }
@@ -805,8 +798,11 @@ fn agents(state: State<AppState>) -> CmdResult<Vec<mosaic_core::agents::Agent>> 
 
 #[tauri::command(async)]
 #[specta::specta]
-fn mirror_agents(state: State<AppState>) -> CmdResult<mosaic_core::agents::MirrorReport> {
-    state.get()?.mirror_agents()
+fn mirror_agents(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<mosaic_core::agents::MirrorReport> {
+    state.get_for(&generation)?.mirror_agents()
 }
 
 #[tauri::command(async)]
@@ -827,9 +823,10 @@ fn carry_over(
     day: String,
     path: Option<String>,
     new_note: Option<String>,
+    generation: String,
 ) -> CmdResult<mosaic_core::days::CarryOver> {
     state
-        .get()?
+        .get_for(&generation)?
         .carry_over(&day, path.as_deref(), new_note.as_deref())
 }
 
@@ -841,8 +838,12 @@ fn set_task(
     line: usize,
     text: String,
     done: bool,
+    generation: String,
 ) -> CmdResult<Written> {
-    state.get()?.files.set_task(&path, line, &text, done)
+    state
+        .get_for(&generation)?
+        .files
+        .set_task(&path, line, &text, done)
 }
 
 #[tauri::command(async)]
@@ -854,9 +855,10 @@ fn set_task_workflow(
     text: String,
     expected_state: String,
     next: String,
+    generation: String,
 ) -> CmdResult<Written> {
     state
-        .get()?
+        .get_for(&generation)?
         .files
         .set_task_workflow(&path, line, &text, &expected_state, &next)
 }

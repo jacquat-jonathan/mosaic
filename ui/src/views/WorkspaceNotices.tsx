@@ -1,8 +1,12 @@
 import { PlannerUnavailable } from "./planner/PlannerUnavailable";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, Notice } from "../design-system/components";
-import { errorMessage } from "../ipc/types";
+import { api } from "../ipc/api";
+import { type AgentRule, errorMessage } from "../ipc/types";
+import { pathKey } from "../state/runOn";
+import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
+import { RULES_CHANGED, rulesConfirmed } from "./ConnectAi";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./workspaceNotices.css";
 export function WorkspaceNotices() {
@@ -16,6 +20,30 @@ export function WorkspaceNotices() {
     lock = useRef(false),
     mounted = useRef(true);
   const root = vault?.root;
+  const entries = useVault((s) => s.entries),
+    hiddenEntries = useVault((s) => s.hiddenEntries);
+  // Folder rules for AI whose folder is gone (renamed, moved or deleted outside Mosaic): the
+  // backend keeps AI apps out until the person fixes them, so it's said here, not only in Settings.
+  const [rules, setRules] = useState<AgentRule[]>([]);
+  useEffect(() => {
+    if (!root) return;
+    let live = true;
+    const load = () =>
+      void api
+        .agentRules()
+        .then((list) => live && useVault.getState().vault?.root === root && setRules(list))
+        .catch(() => live && setRules([]));
+    load();
+    window.addEventListener(RULES_CHANGED, load);
+    return () => {
+      live = false;
+      window.removeEventListener(RULES_CHANGED, load);
+    };
+  }, [root, entries]);
+  const existing = new Set([...entries, ...hiddenEntries].map((entry) => pathKey(entry.path)));
+  const missingRules = entries.length
+    ? rules.filter((rule) => rule.path !== "" && !existing.has(pathKey(rule.path))).map((rule) => rule.path)
+    : [];
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -56,7 +84,16 @@ export function WorkspaceNotices() {
       }
     }
   };
-  if (!vault || (!offline && !vault.history_warning && !vault.planner_unavailable && !renames.length && !error))
+  if (
+    !vault ||
+    (!offline &&
+      !vault.history_warning &&
+      !vault.planner_unavailable &&
+      !vault.rules_unconfirmed &&
+      !missingRules.length &&
+      !renames.length &&
+      !error)
+  )
     return null;
   return (
     <DesignSystemScope
@@ -85,6 +122,42 @@ export function WorkspaceNotices() {
       {vault.history_warning && (
         <Notice tone="warning" role="alert">
           <span>{vault.history_warning}</span>
+        </Notice>
+      )}
+      {missingRules.length > 0 && (
+        <Notice tone="warning" role="alert">
+          <span>
+            {missingRules.length === 1 ? "A folder" : "Folders"} with a rule for AI{" "}
+            {missingRules.length === 1 ? "is" : "are"} missing: {missingRules.join(", ")}. If{" "}
+            {missingRules.length === 1 ? "it was" : "they were"} renamed, moved or deleted outside Mosaic, AI apps are
+            paused until you choose where {missingRules.length === 1 ? "it" : "they"} went or remove the{" "}
+            {missingRules.length === 1 ? "rule" : "rules"}.
+          </span>
+          <Button disabled={!!pending} onClick={() => useUi.getState().openSettings("ai")}>
+            Fix folder rules…
+          </Button>
+        </Notice>
+      )}
+      {vault.rules_unconfirmed && (
+        <Notice tone="warning" role="alert">
+          <span>
+            This vault has no folder rules for AI on this Mac yet. If you hid folders from AI on another Mac, in the
+            vault this one was copied from or before a restore, AI apps can see them here until you set the rules again.
+          </span>
+          <Button disabled={!!pending} onClick={() => useUi.getState().openSettings("ai")}>
+            Review folder rules…
+          </Button>
+          <Button
+            disabled={!!pending}
+            onClick={() =>
+              void run("rules", async () => {
+                await api.setAgentRules(await api.agentRules());
+                rulesConfirmed(vault.root);
+              })
+            }
+          >
+            {pending === "rules" ? "Saving…" : "Keep current rules"}
+          </Button>
         </Notice>
       )}
       {renames.map((op) => (

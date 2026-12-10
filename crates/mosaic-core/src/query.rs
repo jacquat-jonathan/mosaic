@@ -585,8 +585,10 @@ impl Query {
             .collect();
         let files = index.file_set()?;
         let resolve = |target: &str| -> Result<String> {
+            // A note the caller may not see reads as missing, so its existence and links stay hidden.
             files
                 .resolve(&unquote(target), None, false)
+                .filter(|p| visible(p))
                 .ok_or_else(|| Error::NotFound(format!("no note named {target:?}")))
         };
         // Each filter checks a note, or a task in it (task queries).

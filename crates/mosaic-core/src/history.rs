@@ -242,7 +242,7 @@ impl History {
         cache: Option<&Path>,
         busy: std::time::Duration,
     ) -> Result<Self> {
-        let vault = crate::vault_id::identify(vault_root)?;
+        let vault = crate::vault_id::identify_with(vault_root, Some(support))?;
         let dir = support.join("vaults").join(&vault.id);
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
         let db = dir.join("history.db");

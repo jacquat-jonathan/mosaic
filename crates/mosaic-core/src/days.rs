@@ -15,7 +15,7 @@
 //! notes written under them (copied), and tasks the day's note already holds open aren't added
 //! again, so carrying over twice is safe.
 
-use crate::api::{Context, Workspace};
+use crate::api::Workspace;
 use crate::error::{Error, Result};
 use crate::index::TaskMeta;
 use crate::query::task_status;
@@ -130,11 +130,11 @@ impl Workspace {
     /// Daily notes the caller may see, by date. A date with several notes lists them all, the
     /// preferred one first: the one in the daily folder, else the shortest path.
     fn daily_notes(&self) -> Result<BTreeMap<NaiveDate, Vec<String>>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut out: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();
         let preferences = self.vault_preferences()?;
         for path in self.reading().note_paths()? {
-            if Context::visible(&rules, &path)
+            if visibility.sees(&path)
                 && let Some(d) = preferences.daily_date(&path)
             {
                 out.entry(d).or_default().push(path);
@@ -159,7 +159,7 @@ impl Workspace {
                 "the range must run forward and span at most 62 days".into(),
             ));
         }
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let notes = self.daily_notes()?;
         let preferences = self.vault_preferences()?;
         let mut days: BTreeMap<NaiveDate, Day> = BTreeMap::new();
@@ -185,7 +185,7 @@ impl Workspace {
             .flat_map(|(_, paths)| paths.iter().cloned())
             .collect();
         for t in self.reading().tasks_due_or_in(&in_range)? {
-            if !Context::visible(&rules, &t.path) {
+            if !visibility.sees(&t.path) {
                 continue;
             }
             match preferences.daily_date(&t.path) {

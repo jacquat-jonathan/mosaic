@@ -791,10 +791,63 @@ impl Context {
                 "Mosaic's folder rules can't be read, so agent access is paused; ask the person to check Settings › AI".into(),
             )
         })?;
+        // A ruled folder renamed or moved outside Mosaic leaves its content unprotected wherever it
+        // went, so agents are kept out until the person points the rule at it again or removes
+        // it. The message names nothing: the folder may be hidden.
+        if self.rule_folder_vanished(&rules) {
+            return Err(Error::Denied(
+                "A folder with a rule for AI is missing (renamed, moved or deleted outside Mosaic), so agent access is paused; ask the person to check Settings › AI".into(),
+            ));
+        }
         if frozen.depth > 0 {
             frozen.rules = Some(rules.clone());
         }
         Ok(rules)
+    }
+}
+
+impl Context {
+    /// Whether a folder one of `rules` names existed and is gone now (renamed, moved or deleted
+    /// outside Mosaic): agents are kept out meanwhile. Anything that can't be checked counts.
+    pub fn rule_folder_vanished(&self, rules: &[AgentRule]) -> bool {
+        match crate::vault_state::VaultState::peek(self.vault.root()) {
+            Ok(Some(state)) => state
+                .vanished_rule(rules, |p| self.rule_target_exists(p))
+                .unwrap_or(true),
+            Ok(None) => false,
+            Err(_) => true,
+        }
+    }
+
+    /// Remembers which of the stored rules' folders exist now, so that one disappearing later
+    /// (renamed in Finder before any agent asked) keeps agents out (see `rule_folder_vanished`).
+    /// Called when the person sets the rules, when the app opens the vault, and after a move in
+    /// Mosaic carries a rule to a new name. Best effort.
+    pub fn remember_rule_folders(&self) {
+        if let Ok(Some(state)) = crate::vault_state::VaultState::peek(self.vault.root())
+            && let Ok(rules) = state.rules()
+        {
+            let _ = state.vanished_rule(&rules, |p| self.rule_target_exists(p));
+        }
+    }
+
+    /// Whether the file or folder a rule names exists, matched as rules are (ignoring letter case
+    /// and Unicode form), so a rule written `private` for `Private` counts on any disk.
+    fn rule_target_exists(&self, path: &str) -> bool {
+        let mut dir = self.vault.root().to_path_buf();
+        for segment in path.split('/').filter(|s| !s.is_empty()) {
+            let want = path_key(segment);
+            let found = std::fs::read_dir(&dir).ok().and_then(|entries| {
+                entries
+                    .flatten()
+                    .find(|e| e.file_name().to_str().is_some_and(|n| path_key(n) == want))
+            });
+            match found {
+                Some(entry) => dir = entry.path(),
+                None => return false,
+            }
+        }
+        true
     }
 }
 
@@ -811,9 +864,78 @@ impl Workspace {
     }
 }
 
+/// What the caller may see, for filtering lists of paths (listings, search, queries, links). A
+/// path is matched as given and as it resolves on disk: a link `Public -> Private` inside the vault
+/// doesn't make `Private`'s notes visible as `Public/…`. Folders are resolved once each.
+pub(crate) struct Visibility<'a> {
+    rules: Vec<AgentRule>,
+    vault: &'a Vault,
+    /// Whether any rule hides anything; without one nothing is resolved.
+    hides: bool,
+    dirs: std::cell::RefCell<HashMap<String, Option<String>>>,
+    /// Paths already checked.
+    seen: std::cell::RefCell<HashMap<String, bool>>,
+}
+
+impl Visibility<'_> {
+    pub(crate) fn sees(&self, path: &str) -> bool {
+        if !Context::visible(&self.rules, path) {
+            return false;
+        }
+        if !self.hides {
+            return true;
+        }
+        if let Some(seen) = self.seen.borrow().get(path) {
+            return *seen;
+        }
+        // Anything that can't be resolved stays out.
+        let sees = match self.real(path) {
+            Some(real) => real == path || Context::visible(&self.rules, &real),
+            None => false,
+        };
+        self.seen.borrow_mut().insert(path.to_string(), sees);
+        sees
+    }
+
+    fn real(&self, path: &str) -> Option<String> {
+        if std::fs::symlink_metadata(self.vault.root().join(path))
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return self.vault.canonical_rel(path).ok();
+        }
+        let (dir, name) = match path.rfind('/') {
+            Some(i) => (&path[..i], &path[i + 1..]),
+            None => return Some(path.to_string()),
+        };
+        let real_dir = self
+            .dirs
+            .borrow_mut()
+            .entry(dir.to_string())
+            .or_insert_with(|| self.vault.canonical_rel(dir).ok())
+            .clone()?;
+        Some(if real_dir.is_empty() {
+            name.to_string()
+        } else {
+            format!("{real_dir}/{name}")
+        })
+    }
+}
+
 impl Context {
     pub(crate) fn visible(rules: &[AgentRule], path: &str) -> bool {
         access_for(rules, path) != Some(Access::Hidden)
+    }
+
+    /// The caller's folder rules as a [`Visibility`] filter.
+    pub(crate) fn visibility(&self) -> Result<Visibility<'_>> {
+        let rules = self.rules()?;
+        Ok(Visibility {
+            hides: rules.iter().any(|r| r.access == Access::Hidden),
+            rules,
+            vault: &self.vault,
+            dirs: Default::default(),
+            seen: Default::default(),
+        })
     }
 
     /// A hidden path reads as "not found", so agents can't tell it exists.
@@ -1118,9 +1240,9 @@ impl Workspace {
 impl FileService {
     pub fn list(&self, dir: &str, recursive: bool) -> Result<Vec<Entry>> {
         self.check_read(dir)?;
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut entries = self.vault.list(dir, recursive)?;
-        entries.retain(|e| Context::visible(&rules, &e.path));
+        entries.retain(|e| visibility.sees(&e.path));
         Ok(entries)
     }
 
@@ -1136,9 +1258,9 @@ impl FileService {
         } else {
             self.check_read(&norm)?;
         }
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut entries = self.vault.list_shown(&norm, recursive)?;
-        entries.retain(|e| Context::visible(&rules, &e.path));
+        entries.retain(|e| visibility.sees(&e.path));
         Ok(entries)
     }
 
@@ -1353,11 +1475,18 @@ impl Workspace {
                     }
                     self.check_agent_sees(folder)?;
                 }
+            } else if value.as_str() == Some("")
+                && crate::preferences::DESTINATION_PREFERENCES.contains(&key.as_str())
+            {
+                self.check_destination(key, "")?;
             } else if let Some(path) = value.as_str()
                 && crate::preferences::PATH_PREFERENCES.contains(&key.as_str())
                 && !path.is_empty()
             {
                 self.check_agent_sees(path)?;
+                if crate::preferences::DESTINATION_PREFERENCES.contains(&key.as_str()) {
+                    self.check_destination(key, path)?;
+                }
             }
         }
         let mut outcome = None;
@@ -1418,6 +1547,37 @@ impl Workspace {
 
     /// Refuses a setting that names a path hidden from the agent, as reading it would ("not
     /// found"). Invalid paths are left to the settings' own validation.
+    /// A folder the person's own new notes or attachments go to must be one the caller could change
+    /// directly: otherwise an agent could have the app write there for it, such as a workflow it
+    /// wrote into the agents folder, a read-only folder, or one under review or outside its
+    /// `--may-change` folders.
+    fn check_destination(&self, key: &str, path: &str) -> Result<()> {
+        let refused = || {
+            Error::Denied(format!(
+                "{key} can't be {path}: the person's new files would go where you can't change files directly"
+            ))
+        };
+        // The vault's top level: only for a caller that may change it.
+        if path.is_empty() {
+            let blocked = self.source() != Source::App
+                && (!self.change_allowed("")
+                    || crate::settings::access_for(&self.rules()?, "").is_some());
+            return if blocked { Err(refused()) } else { Ok(()) };
+        }
+        // A path that isn't valid is left for the preferences' own validation to refuse.
+        let Ok(norm) = normalize(path) else {
+            return Ok(());
+        };
+        self.check_write(&norm).map_err(|e| match e {
+            Error::NotFound(_) | Error::InvalidPath(_) => e,
+            _ => refused(),
+        })?;
+        if self.in_review(&norm) {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
     fn check_agent_sees(&self, path: &str) -> Result<()> {
         match self.check_read(path) {
             Err(Error::InvalidPath(_)) | Ok(()) => Ok(()),
@@ -1861,6 +2021,12 @@ impl FileService {
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         self.check_write(path)?;
+        // An empty folder can't be proposed; it appears when a proposed file in it is accepted.
+        if self.in_review(&normalize(path)?) {
+            return Err(Error::Denied(format!(
+                "{path} is where the person reviews your changes, or outside the folders you may change, and an empty folder can't be proposed; create a file in it instead, and the folder appears when the person accepts it"
+            )));
+        }
         self.vault.mkdir(&self.vault.spelled(path)?)
     }
 
@@ -1946,8 +2112,13 @@ impl FileService {
             self.check_rename(&from, &to)?;
             moves.push((from, to));
         }
-        if !folder.is_empty() && self.vault.stat(&folder).is_err() {
-            self.mkdir(&folder)?;
+        // Made only for a move that is applied now: a proposed move makes it when accepted.
+        let direct = moves
+            .iter()
+            .any(|(from, to)| !self.in_review(from) && !self.in_review(to));
+        if direct && !folder.is_empty() && self.vault.stat(&folder).is_err() {
+            self.check_write(&folder)?;
+            self.vault.mkdir(&folder)?;
         }
         moves
             .into_iter()
@@ -1958,15 +2129,66 @@ impl FileService {
     /// Versions of a file, newest first (see `crate::history`).
     pub fn history(&self, path: &str, limit: usize) -> Result<Vec<Version>> {
         self.check_read(path)?;
-        self.hist().list(&self.vault.spelled(path)?, limit)
+        let norm = self.vault.spelled(path)?;
+        let Some(since) = self.visible_versions_since(&norm)? else {
+            return Err(Error::NotFound(norm));
+        };
+        let mut list = self.hist().list(&norm, limit)?;
+        list.retain(|v| v.id >= since);
+        self.hide_origins(&mut list)?;
+        Ok(list)
+    }
+
+    /// The oldest version id under `path` the caller may read (`None`: none of them). A file gone
+    /// from disk may have been moved into a hidden folder outside Mosaic (Finder, sync), where its
+    /// versions must not follow it: they are served only when Mosaic recorded the deletion. A
+    /// note made (or moved) at that path again later starts a new history, so the earlier versions
+    /// stay out. Without hidden folders there is nothing to protect.
+    fn visible_versions_since(&self, path: &str) -> Result<Option<i64>> {
+        if !self.visibility()?.hides {
+            return Ok(Some(0));
+        }
+        let mut versions = self.hist().list(path, usize::MAX >> 1)?;
+        versions.reverse();
+        if self.vault.stat(path).is_err() {
+            return Ok(versions
+                .last()
+                .is_none_or(|v| v.action == "deleted")
+                .then_some(0));
+        }
+        let mut since = 0;
+        for pair in versions.windows(2) {
+            let (before, v) = (&pair[0], &pair[1]);
+            if matches!(v.action.as_str(), "created" | "renamed") && before.action != "deleted" {
+                since = v.id;
+            }
+        }
+        Ok(Some(since))
+    }
+
+    /// Blanks where a move came from when that is hidden from the caller.
+    fn hide_origins(&self, list: &mut [Version]) -> Result<()> {
+        let visibility = self.visibility()?;
+        for v in list {
+            if v.from_path.as_deref().is_some_and(|p| !visibility.sees(p)) {
+                v.from_path = None;
+            }
+        }
+        Ok(())
     }
 
     /// The content of one version.
     pub fn version_content(&self, id: i64) -> Result<String> {
-        if let Some(v) = self.hist().get(id)? {
+        let version = self.hist().get(id)?;
+        if let Some(v) = version {
             // A hidden file's version reads as missing, without naming the file.
-            self.check_read(&v.path)
-                .map_err(|_| Error::NotFound(format!("version {id}")))?;
+            let hidden = self.check_read(&v.path).is_err()
+                || self
+                    .visible_versions_since(&v.path)?
+                    .is_none_or(|since| v.id < since);
+            if hidden {
+                return Err(Error::NotFound(format!("version {id}")));
+            }
         }
         self.hist()
             .content(id)?
@@ -1978,6 +2200,7 @@ impl FileService {
         let rules = self.rules()?;
         let mut list = self.hist().activity(limit)?;
         list.retain(|v| Context::visible(&rules, &v.path));
+        self.hide_origins(&mut list)?;
         Ok(list)
     }
 
@@ -2083,6 +2306,10 @@ impl FileService {
                     .from_path
                     .clone()
                     .ok_or_else(|| Error::Invalid("this rename has no origin".into()))?;
+                // Moving it back into a folder hidden from the caller would name that folder.
+                if self.check_read(&from).is_err() {
+                    return Err(missing());
+                }
                 let r = self.rename(&v.path, &from, true)?;
                 Ok(Undone {
                     path: r.path,
@@ -2098,39 +2325,47 @@ impl FileService {
 
 impl Workspace {
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        let visibility = self.visibility()?;
+        if visibility.rules.is_empty() {
             return self.reading().search(query, limit);
         }
-        // Ask for more, so hidden hits don't leave the agent with a short list.
-        let mut hits = self.reading().search(query, limit + 100)?;
-        hits.retain(|h| Context::visible(&rules, &h.path));
-        hits.truncate(limit);
-        Ok(hits)
+        // Ask for more until `limit` visible hits are found or there are no more, so hidden hits
+        // never leave the agent with a short list.
+        let mut want = limit.saturating_add(100);
+        loop {
+            let mut hits = self.reading().search(query, want)?;
+            let exhausted = hits.len() < want;
+            hits.retain(|h| visibility.sees(&h.path));
+            if exhausted || hits.len() >= limit || want >= 100_000 {
+                hits.truncate(limit);
+                return Ok(hits);
+            }
+            want = want.saturating_mul(4).min(100_000);
+        }
     }
 
     /// Notes matching a structured query (see `crate::query` for the language). Agents only see
     /// what their folder rules let them see.
     pub fn query(&self, query: &str) -> Result<crate::query::QueryResult> {
         let q = crate::query::parse(query)?;
-        let rules = self.rules()?;
-        q.run(&self.reading(), |p| Context::visible(&rules, p))
+        let visibility = self.visibility()?;
+        q.run(&self.reading(), |p| visibility.sees(p))
     }
 }
 
 impl LinkService {
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         self.check_read(path)?;
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut list = self.reading().backlinks(&self.vault.spelled(path)?)?;
-        list.retain(|b| Context::visible(&rules, &b.source));
+        list.retain(|b| visibility.sees(&b.source));
         Ok(list)
     }
 
     /// Every note and the links between notes, for the graph view. Notes hidden from agents are left
     /// out, and so is a missing note only they link to.
     pub fn graph(&self) -> Result<LinkGraph> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut graph = self.reading().link_graph()?;
         let missing: std::collections::HashSet<String> = graph
             .nodes
@@ -2139,13 +2374,13 @@ impl LinkService {
             .map(|n| n.id.clone())
             .collect();
         graph.edges.retain(|e| {
-            Context::visible(&rules, &e.source)
-                && (missing.contains(&e.target) || Context::visible(&rules, &e.target))
+            visibility.sees(&e.source)
+                && (missing.contains(&e.target) || visibility.sees(&e.target))
         });
         let linked: std::collections::HashSet<&str> =
             graph.edges.iter().map(|e| e.target.as_str()).collect();
         graph.nodes.retain(|n| match &n.path {
-            Some(path) => Context::visible(&rules, path),
+            Some(path) => visibility.sees(path),
             None => linked.contains(n.id.as_str()),
         });
         Ok(graph)
@@ -2155,9 +2390,9 @@ impl LinkService {
 impl Workspace {
     /// Tags with counts. With hidden folders, only notes agents can see are counted.
     pub fn tags(&self) -> Result<Vec<TagCount>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let all = self.reading().tags()?;
-        if !rules.iter().any(|r| r.access == Access::Hidden) {
+        if !visibility.hides {
             return Ok(all);
         }
         // One pass over the tag rows: each visible note counts for its tag and the tags above it
@@ -2165,7 +2400,7 @@ impl Workspace {
         let mut paths: std::collections::HashMap<String, std::collections::HashSet<String>> =
             std::collections::HashMap::new();
         for (path, tag) in self.reading().tag_rows()? {
-            if !Context::visible(&rules, &path) {
+            if !visibility.sees(&path) {
                 continue;
             }
             let tag = tag.to_lowercase();
@@ -2186,17 +2421,17 @@ impl Workspace {
     }
 
     pub fn paths_with_tag(&self, tag: &str) -> Result<Vec<String>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut paths = self.reading().paths_with_tag(tag)?;
-        paths.retain(|p| Context::visible(&rules, p));
+        paths.retain(|p| visibility.sees(p));
         Ok(paths)
     }
 
     /// Every frontmatter alias and the note it names, without notes hidden from agents.
     pub fn aliases(&self) -> Result<Vec<(String, String)>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut aliases = self.reading().aliases()?;
-        aliases.retain(|(_, path)| Context::visible(&rules, path));
+        aliases.retain(|(_, path)| visibility.sees(path));
         Ok(aliases)
     }
 }
@@ -2217,7 +2452,7 @@ impl LinkService {
             .into_iter()
             .map(|b| b.source)
             .collect();
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         for n in &names {
@@ -2232,7 +2467,7 @@ impl LinkService {
                 if h.path == norm
                     || linking.contains(&h.path)
                     || !h.path.to_lowercase().ends_with(".md")
-                    || !Context::visible(&rules, &h.path)
+                    || !visibility.sees(&h.path)
                     || !seen.insert(h.path.clone())
                 {
                     continue;
@@ -2319,12 +2554,19 @@ impl LinkService {
                 vec![],
             ),
         };
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let index = self.reading();
         let mut backlinks = index.backlinks(&file.path)?;
-        backlinks.retain(|b| Context::visible(&rules, &b.source));
+        backlinks.retain(|b| visibility.sees(&b.source));
+        // A link into a hidden folder reads as one to a note that doesn't exist.
+        let mut links = index.outlinks(&file.path)?;
+        for l in &mut links {
+            if l.resolved.as_deref().is_some_and(|p| !visibility.sees(p)) {
+                l.resolved = None;
+            }
+        }
         Ok(Outline {
-            links: index.outlinks(&file.path)?,
+            links,
             backlinks,
             path: file.path,
             kind: file.kind,
@@ -2384,12 +2626,14 @@ impl FileService {
         Ok(sources)
     }
 
-    /// Links are rewritten in other notes; an agent may not change read-only ones that way.
+    /// Links are rewritten in other notes; an agent may not change read-only ones that way. Notes
+    /// hidden from it don't refuse the move (that would tell which hidden notes link where): they
+    /// are left for the person, and the move stays unfinished (see `rewrite_sources`).
     fn check_link_sources(&self, from: &str, sources: &BTreeSet<String>) -> Result<()> {
         let rules = self.rules()?;
         let blocked: Vec<&String> = sources
             .iter()
-            .filter(|p| access_for(&rules, p).is_some())
+            .filter(|p| access_for(&rules, p).is_some_and(|a| a != Access::Hidden))
             .collect();
         if blocked.is_empty() {
             return Ok(());
@@ -2567,6 +2811,7 @@ impl FileService {
         let _ = crate::vault_state::update_rules_for(root, |list| {
             crate::vault_state::forget_moved_rules(list, from, out)
         });
+        self.remember_rule_folders();
         // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
         let _ = crate::vault_state::update_bookmarks_for(root, |list| {
             crate::vault_state::remap_bookmarks(list, from, out)
@@ -2604,19 +2849,31 @@ impl FileService {
     /// file bookmarks at all while the folder rules can't be read).
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let rules = self.rules().ok();
+        // A saved search or query that names a hidden folder would tell its name.
+        let names_hidden = |text: &str| {
+            let text = path_key(text);
+            rules.as_ref().is_none_or(|rules| {
+                rules.iter().any(|r| {
+                    r.access == Access::Hidden
+                        && !r.path.is_empty()
+                        && text.contains(&path_key(&r.path))
+                })
+            })
+        };
         crate::vault_state::bookmarks_for(self.vault.root())
             .unwrap_or_default()
             .into_iter()
             .filter(|path| {
-                path.starts_with("search:")
-                    || path.starts_with("query:")
-                    || rules.as_ref().is_some_and(|rules| {
-                        let real = self
-                            .vault
-                            .canonical_rel(path)
-                            .unwrap_or_else(|_| path.clone());
-                        Context::visible(rules, &real)
-                    })
+                if path.starts_with("search:") || path.starts_with("query:") {
+                    return !names_hidden(path);
+                }
+                rules.as_ref().is_some_and(|rules| {
+                    let real = self
+                        .vault
+                        .canonical_rel(path)
+                        .unwrap_or_else(|_| path.clone());
+                    Context::visible(rules, &real)
+                })
             })
             .map(|path| Bookmark {
                 // Saved searches and structured queries always "exist".
@@ -2705,7 +2962,7 @@ impl FileService {
         let mut out = Rewritten::default();
         for old_src in sources {
             let new_src = map_path(old_src);
-            if guarded && self.check_read(&new_src).is_err() {
+            if self.source() != Source::App && self.check_read(&new_src).is_err() {
                 // Its name stays hidden too; the person can finish the move in the app.
                 out.failed.push(FailedLink {
                     path: HIDDEN_NOTE.to_string(),
@@ -4014,6 +4271,228 @@ mod tests {
         );
     }
 
+    /// A vault from `(path, content)` pairs, synced, seen by an agent under `rules`.
+    fn agent_vault(
+        files: &[(&str, &str)],
+        rules: Vec<AgentRule>,
+    ) -> (tempfile::TempDir, Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        for (p, c) in files {
+            let full = dir.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, c).unwrap();
+        }
+        let w = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        )
+        .with_agent_rules(rules)
+        .with_source(Source::Agent);
+        w.sync(|_, _| {}).unwrap();
+        (dir, w)
+    }
+
+    #[test]
+    fn outline_and_queries_treat_notes_hidden_from_agents_as_missing() {
+        let (_d, w) = agent_vault(
+            &[
+                ("Open.md", "[[Salary]] and [[Plan]] and [[Nope]]"),
+                ("Plan.md", "plan"),
+                ("Private/Salary.md", "[[Plan]]"),
+            ],
+            vec![rule("Private", Access::Hidden)],
+        );
+        let links = w.links.outline("Open.md").unwrap().links;
+        let resolved: Vec<(&str, Option<&str>)> = links
+            .iter()
+            .map(|l| (l.target.as_str(), l.resolved.as_deref()))
+            .collect();
+        assert_eq!(
+            resolved,
+            [("Salary", None), ("Plan", Some("Plan.md")), ("Nope", None)]
+        );
+        // A hidden note can't be named in a query: same answer as a note that doesn't exist.
+        for q in [
+            "linked-from:Salary",
+            "links-to:Salary",
+            "linked-from:Private/Salary",
+        ] {
+            let hidden = w.query(q).unwrap_err().to_string();
+            let missing = w
+                .query(&q.replace("Salary", "Nope"))
+                .unwrap_err()
+                .to_string();
+            assert_eq!(hidden, missing.replace("Nope", "Salary"), "{q}");
+        }
+        assert_eq!(w.query("linked-from:Open").unwrap().rows.len(), 1);
+    }
+
+    #[test]
+    fn search_keeps_looking_past_many_hidden_hits() {
+        let mut files: Vec<(String, String)> = (0..130)
+            .map(|i| {
+                (
+                    format!("Private/n{i}.md"),
+                    "zebra zebra zebra zebra".to_string(),
+                )
+            })
+            .collect();
+        for i in 0..3 {
+            files.push((
+                format!("Open{i}.md"),
+                format!("zebra {}", "filler ".repeat(200)),
+            ));
+        }
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (_d, w) = agent_vault(&refs, vec![rule("Private", Access::Hidden)]);
+        let hits = w.search("zebra", 3).unwrap();
+        let paths: BTreeSet<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(paths, BTreeSet::from(["Open0.md", "Open1.md", "Open2.md"]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_hidden_folder_shows_agents_nothing_through_it() {
+        let (d, _) = agent_vault(
+            &[
+                ("Private/Secret.md", "the salary is zebra42 #pay [[Open]]"),
+                ("Open.md", "open"),
+                ("Notes/Daily.md", "daily"),
+            ],
+            vec![],
+        );
+        std::os::unix::fs::symlink(d.path().join("Private"), d.path().join("Public")).unwrap();
+        std::os::unix::fs::symlink(
+            d.path().join("Private/Secret.md"),
+            d.path().join("Notes/Link.md"),
+        )
+        .unwrap();
+        let w = Workspace::new(Vault::open(d.path()).unwrap(), Index::in_memory().unwrap());
+        w.sync(|_, _| {}).unwrap();
+        // The app sees the alias like any folder.
+        assert!(w.search("zebra42", 10).unwrap().len() >= 2);
+        let w = w
+            .with_agent_rules(vec![rule("Private", Access::Hidden)])
+            .with_source(Source::Agent);
+        let listed: Vec<String> = w
+            .files
+            .list("", true)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
+        assert_eq!(listed, ["Notes", "Notes/Daily.md", "Open.md"]);
+        assert!(w.search("zebra42", 10).unwrap().is_empty());
+        assert!(w.query("zebra42").unwrap().rows.is_empty());
+        assert!(w.links.backlinks("Open.md").unwrap().is_empty());
+        assert!(w.tags().unwrap().is_empty());
+        assert!(w.paths_with_tag("pay").unwrap().is_empty());
+        assert!(
+            w.links
+                .graph()
+                .unwrap()
+                .nodes
+                .iter()
+                .all(|n| n.id == "Open.md" || n.id == "Notes/Daily.md")
+        );
+        assert!(matches!(
+            w.files.read("Public/Secret.md"),
+            Err(Error::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_move_linked_from_a_hidden_note_goes_ahead_and_stays_unfinished() {
+        let (d, w) = agent_vault(
+            &[
+                ("A.md", "a"),
+                ("Notes/One.md", "See [[A]]."),
+                ("Private/Two.md", "See [[A]]."),
+            ],
+            vec![rule("Private", Access::Hidden)],
+        );
+        let moved = w.files.rename("A.md", "B.md", true).unwrap();
+        assert_eq!(moved.updated_links_in, ["Notes/One.md"]);
+        // The hidden note is left for the person, unnamed.
+        assert_eq!(moved.failed_links_in.len(), 1);
+        assert_eq!(moved.failed_links_in[0].path, HIDDEN_NOTE);
+        assert_eq!(disk(&d, "Private/Two.md"), "See [[A]].");
+        assert_eq!(w.files.unfinished_renames().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn versions_dont_follow_a_note_moved_into_a_hidden_folder_outside_mosaic() {
+        let (d, w) = agent_vault(&[("Notes/Plan.md", "v1")], vec![]);
+        w.files.write("Notes/Plan.md", "v2", None).unwrap();
+        w.files.create("Notes/Gone.md", "bye").unwrap();
+        w.files.delete("Notes/Gone.md").unwrap();
+        let ids: Vec<i64> = w
+            .files
+            .history("Notes/Plan.md", 10)
+            .unwrap()
+            .iter()
+            .map(|v| v.id)
+            .collect();
+        assert!(!ids.is_empty());
+        // Finder moves the note into the hidden folder.
+        std::fs::create_dir_all(d.path().join("Private")).unwrap();
+        std::fs::rename(
+            d.path().join("Notes/Plan.md"),
+            d.path().join("Private/Plan.md"),
+        )
+        .unwrap();
+        let w = w.with_agent_rules(vec![rule("Private", Access::Hidden)]);
+        for &id in &ids {
+            assert!(
+                matches!(w.files.version_content(id), Err(Error::NotFound(m)) if m == format!("version {id}"))
+            );
+        }
+        assert!(matches!(
+            w.files.history("Notes/Plan.md", 10),
+            Err(Error::NotFound(_))
+        ));
+        // A new note at the old name doesn't bring them back.
+        w.files.create("Notes/Plan.md", "new").unwrap();
+        let shown: Vec<i64> = w
+            .files
+            .history("Notes/Plan.md", 10)
+            .unwrap()
+            .iter()
+            .map(|v| v.id)
+            .collect();
+        for id in &ids {
+            assert!(!shown.contains(id));
+            assert!(w.files.version_content(*id).is_err());
+        }
+        // A note Mosaic deleted keeps its versions, so it can still be brought back.
+        let gone = w.files.history("Notes/Gone.md", 10).unwrap();
+        assert!(w.files.version_content(gone.last().unwrap().id).is_ok());
+    }
+
+    #[test]
+    fn a_move_out_of_a_hidden_folder_doesnt_name_it() {
+        let (_d, w) = agent_vault(&[("Private/Plan.md", "plan")], vec![]);
+        w.files.rename("Private/Plan.md", "Plan.md", true).unwrap();
+        let w = w.with_agent_rules(vec![rule("Private", Access::Hidden)]);
+        let versions = w.files.history("Plan.md", 10).unwrap();
+        let moved = versions.iter().find(|v| v.action == "renamed").unwrap();
+        assert_eq!(moved.from_path, None);
+        assert!(
+            w.files
+                .activity(10)
+                .unwrap()
+                .iter()
+                .all(|v| v.from_path.is_none())
+        );
+        let id = moved.id;
+        assert!(
+            matches!(w.files.undo_detailed(id), Err(Error::NotFound(m)) if m == format!("change {id}"))
+        );
+    }
+
     #[test]
     fn the_link_graph_leaves_out_notes_hidden_from_agents() {
         let dir = tempfile::tempdir().unwrap();
@@ -4333,6 +4812,33 @@ mod tests {
 
     const B0: &str = "See [A](../Daily/A.md) and [E](../Daily/Sub/E.md).";
     const B_A2: &str = "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md).";
+
+    #[test]
+    fn folders_are_made_only_where_the_agent_may_change_files_directly() {
+        let (d, _person, agent) = daily_vault(Some(&["Daily"]));
+        let agent = agent.with_agent_rules(vec![rule("Projects", Access::Review)]);
+        agent.files.mkdir("Daily/New").unwrap();
+        assert!(d.path().join("Daily/New").is_dir());
+        for path in ["Projects/New", "Elsewhere/Deep"] {
+            let e = agent.files.mkdir(path).unwrap_err();
+            assert_eq!(e.code(), "denied", "{path}: {e}");
+            assert!(!d.path().join(path).exists());
+        }
+        // A move that is only proposed leaves no folder behind.
+        let moved = agent
+            .files
+            .move_into(&["Projects/B.md".to_string()], "Projects/Archive")
+            .unwrap();
+        assert!(moved[0].review.is_some());
+        assert!(!d.path().join("Projects/Archive").exists());
+        // A direct one makes it.
+        agent.files.create("Daily/Z.md", "z").unwrap();
+        agent
+            .files
+            .move_into(&["Daily/Z.md".to_string()], "Daily/Old")
+            .unwrap();
+        assert!(d.path().join("Daily/Old/Z.md").is_file());
+    }
 
     /// `Projects/B.md` links into `Daily` from outside it; `Daily/C.md` and `Daily/Sub/D.md` link
     /// from inside. Returns the person's workspace and an agent's, restricted to `may_change`.

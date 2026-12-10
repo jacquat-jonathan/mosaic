@@ -3,8 +3,9 @@ import { Bot, Paperclip, Plus, Save, TextSelect, X } from "lucide-react";
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { ChatComposer } from "../design-system/patterns";
 import { api } from "../ipc/api";
-import { errorMessage, type Agent, type ClaudeInfo } from "../ipc/types";
+import { errorMessage, type Agent, type AgentRule, type ClaudeInfo } from "../ipc/types";
 import { chatAsMarkdown, listenToChat, useChat, type ChatItem } from "../state/chat";
+import { hiddenFromAi } from "../state/runOn";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
@@ -53,6 +54,20 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checkTick, setCheckTick] = useState(0);
   const [skipped, setSkipped] = useState<string | null>(null);
+  // Folder rules for AI: notes hidden from it are never offered to the chat. The backend checks
+  // again on send, and treats rules it can't read as hiding everything.
+  const [rules, setRules] = useState<AgentRule[]>([]);
+  useEffect(() => {
+    let live = true;
+    api
+      .agentRules()
+      .then((list) => live && setRules(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [root]);
+  const hidden = (path: string) => hiddenFromAi(rules, path);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -111,10 +126,10 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     }
   }, [saving]);
   const candidate = active && !isSpecialTab(active) ? active : (attached[0] ?? null);
-  const activeNote = candidate !== skipped ? candidate : null;
+  const activeNote = candidate !== skipped && !(candidate && hiddenFromAi(rules, candidate)) ? candidate : null;
   const context = useMemo(
-    () => [...new Set([...(activeNote ? [activeNote] : []), ...attached])],
-    [activeNote, attached],
+    () => [...new Set([...(activeNote ? [activeNote] : []), ...attached])].filter((path) => !hiddenFromAi(rules, path)),
+    [activeNote, attached, rules],
   );
   const send = () => {
     if (!current() || run !== null || !claude?.path) return;
@@ -144,7 +159,11 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     const notes = useVault
       .getState()
       .entries.filter(
-        (entry) => !entry.is_dir && entry.path.toLowerCase().endsWith(".md") && !context.includes(entry.path),
+        (entry) =>
+          !entry.is_dir &&
+          entry.path.toLowerCase().endsWith(".md") &&
+          !context.includes(entry.path) &&
+          !hidden(entry.path),
       );
     useUi.getState().openPicker({
       placeholder: "Attach a note to the chat",
@@ -156,6 +175,8 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     });
   };
   const attachSelection = () => {
+    if (candidate && candidate !== skipped && hidden(candidate))
+      return setError("This note is hidden from AI, so the chat can't use it.");
     if (!activeNote) return setError("Open a note and select some text first.");
     const picked = noteSelection(activeNote);
     if (!picked) return setError("Select some text in the open note first.");

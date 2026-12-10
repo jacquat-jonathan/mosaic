@@ -949,7 +949,8 @@ fn run(cli: Cli) -> Result<()> {
                 None => format!("undone: {}", u.path),
             })
         }
-        Cmd::Preferences => print(json, &ws.vault_preferences()?, |p| {
+        // As agents see them: paths in folders hidden from agents are left out.
+        Cmd::Preferences => print(json, &ws.revised_vault_preferences()?.value, |p| {
             serde_json::to_string_pretty(p).expect("preferences")
         }),
         Cmd::Guide => unreachable!(),

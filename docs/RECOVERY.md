@@ -40,8 +40,8 @@ private staging-directory mode; preserve that protection when copying them elsew
 | Notes, attachments, vault folders and hidden content such as `.obsidian` | Included | Included | New vault content |
 | `.mosaic/planner.sqlite3` | Consistent SQLite backup snapshot | Same | Integrity checked; supported older schemas migrate in staging |
 | Undo history and proposals (`history.db`) | Excluded | SQLite backup snapshot | New vault's independent history |
-| Agent rules, bookmarks, scheduler state/transcripts | Excluded | Known per-vault JSON files | Restored under fresh identity; workflows paused, unfinished runs marked interrupted |
-| Vault preferences and template configuration | Excluded | Only this vault's entries | Installed for destination without changing source/global settings |
+| Agent rules, bookmarks, scheduler state/transcripts | Excluded (workflows start paused) | Known per-vault JSON files | Restored under fresh identity; workflows paused, unfinished runs marked interrupted. Without restored rules, the vault shows a banner until the person sets or keeps its folder rules for AI |
+| Vault preferences and template configuration | Excluded | Only this vault's entries | Installed for destination without changing source/global settings; HTML preview script and internet permissions are reset |
 | Calendar subscriptions | Count/reconnection notice only | Same | Re-add subscriptions explicitly; credentials and feed URLs excluded |
 | Search indexes, calendar caches, SQLite journal/SHM files | Excluded | Excluded | Derived index rebuilt in memory during validation and rebuilt normally on open |
 | Source vault ID, old planner migration backup, unknown `.mosaic` files, Git metadata | Excluded | Excluded | Fresh identity, no accidental history sharing |
@@ -51,6 +51,13 @@ Absent Application Support state produces a warning, not invented history. Legac
 that has never been migrated into the per-vault identity location is not silently imported by backup;
 open it with Mosaic first if that state is needed. Moving the original vault preserves its identity;
 restoring always behaves as a **copy**, even when the original no longer exists.
+
+Folder rules for AI live in Application Support, so they don't travel inside the vault. A Finder
+duplicate starts with its original's rules (recognised by the `.mosaic` folder's device and inode
+where available, so a copy stays a copy even if the original was moved too), and so does a vault
+whose `.mosaic` folder went missing (Application Support remembers which id each folder had). A
+vault opened on another Mac, or restored without its private state, has no rules there: Mosaic
+shows a banner until the person sets the rules or keeps them as they are.
 
 ## Consistency and recovery limits
 

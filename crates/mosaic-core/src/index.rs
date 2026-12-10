@@ -993,21 +993,21 @@ impl Index {
 
     fn forget_tx(tx: &rusqlite::Transaction, path: &str) -> Result<()> {
         Self::delete_rows(tx, path)?;
-        let like = format!("{}/%", path.replace('%', "\\%").replace('_', "\\_"));
+        // A folder: forget everything under it. Compared byte for byte: LIKE would ignore letter
+        // case (`daily/` would take `Daily/x.md`, another folder on a case-sensitive volume) and
+        // take `_` and `%` in names for wildcards.
+        let prefix = format!("{path}/");
         let children: Vec<String> = {
             let mut stmt = tx
-                .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")
+                .prepare("SELECT path FROM files WHERE substr(path, 1, length(?1)) = ?1")
                 .map_err(sql_err)?;
-            stmt.query_map([like], |r| r.get(0))
+            stmt.query_map([prefix], |r| r.get(0))
                 .map_err(sql_err)?
                 .collect::<std::result::Result<_, _>>()
                 .map_err(sql_err)?
         };
-        // LIKE ignores ASCII case: `daily/%` also matches `Daily/x.md`, a different folder on a
-        // case-sensitive volume.
-        let prefix = format!("{path}/");
-        for c in children.iter().filter(|c| c.starts_with(&prefix)) {
-            Self::delete_rows(tx, c)?;
+        for c in children {
+            Self::delete_rows(tx, &c)?;
         }
         Ok(())
     }
@@ -1842,6 +1842,49 @@ pub(crate) mod tests {
         let mut idx = Index::in_memory().unwrap();
         idx.sync(&v, |_, _| {}).unwrap();
         (d, v, idx)
+    }
+
+    #[test]
+    fn a_removed_folder_forgets_only_its_own_paths_and_tags_match_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            ("Daily/One.md", "#a/x"),
+            ("daily/Two.md", "two"),
+            ("axb/Three.md", "three"),
+            ("a_b/Four.md", "four"),
+        ] {
+            let file = dir.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let v = Vault::open(dir.path()).unwrap();
+        let mut idx = Index::in_memory().unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        let paths = |idx: &Index| -> Vec<String> {
+            let mut p: Vec<String> = idx
+                .notes_meta()
+                .unwrap()
+                .into_iter()
+                .map(|n| n.path)
+                .collect();
+            p.sort();
+            p
+        };
+        // On a disk that tells letter case apart, `daily` going leaves `Daily` alone, and `a_b`
+        // leaves `axb` (LIKE would have taken `_` for any letter).
+        if fs::metadata(dir.path().join("DAILY")).is_err() {
+            fs::remove_dir_all(dir.path().join("daily")).unwrap();
+            idx.update_path(&v, "daily").unwrap();
+            assert!(paths(&idx).contains(&"Daily/One.md".to_string()));
+            assert!(!paths(&idx).contains(&"daily/Two.md".to_string()));
+        }
+        fs::remove_dir_all(dir.path().join("a_b")).unwrap();
+        idx.update_path(&v, "a_b").unwrap();
+        assert!(paths(&idx).contains(&"axb/Three.md".to_string()));
+        assert!(!paths(&idx).contains(&"a_b/Four.md".to_string()));
+        // A backslash in a tag is literal, not an escape.
+        assert_eq!(idx.paths_with_tag("a").unwrap(), ["Daily/One.md"]);
+        assert!(idx.paths_with_tag("a\\").unwrap().is_empty());
     }
 
     #[test]

@@ -125,6 +125,11 @@ export const commands = {
 	/**  Set when undo history and proposals can't be saved for this vault (shown as a banner). */
 	history_warning?: string | null,
 	planner_unavailable?: PlannerUnavailable | null,
+	/**
+	 *  Set when this Mac has no folder rules for AI of its own for a vault that existed before
+	 *  (another Mac, a copy, a restore): shown as a banner until the person sets them.
+	 */
+	rules_unconfirmed?: boolean | null,
 } | null>("current_vault"),
 	lastVault: () => __TAURI_INVOKE<string | null>("last_vault"),
 	listDir: (dir: string, recursive: boolean, includeHidden: boolean) => __TAURI_INVOKE<Entry[]>("list_dir", { dir, recursive, includeHidden }),
@@ -1328,6 +1333,11 @@ export type VaultInfo_Deserialize = {
 	/**  Set when undo history and proposals can't be saved for this vault (shown as a banner). */
 	history_warning: string | null,
 	planner_unavailable: PlannerUnavailable | null,
+	/**
+	 *  Set when this Mac has no folder rules for AI of its own for a vault that existed before
+	 *  (another Mac, a copy, a restore): shown as a banner until the person sets them.
+	 */
+	rules_unconfirmed: boolean | null,
 };
 
 export type VaultInfo_Serialize = {
@@ -1337,6 +1347,11 @@ export type VaultInfo_Serialize = {
 	/**  Set when undo history and proposals can't be saved for this vault (shown as a banner). */
 	history_warning?: string | null,
 	planner_unavailable?: PlannerUnavailable | null,
+	/**
+	 *  Set when this Mac has no folder rules for AI of its own for a vault that existed before
+	 *  (another Mac, a copy, a restore): shown as a banner until the person sets them.
+	 */
+	rules_unconfirmed?: boolean | null,
 };
 
 export type VaultPreferences = {

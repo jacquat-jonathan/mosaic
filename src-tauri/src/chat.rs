@@ -17,6 +17,43 @@ use tauri::{AppHandle, Emitter, State};
 
 type CmdResult<T> = Result<T, Error>;
 
+/// Whether `path` is hidden from AI by `rules` (the vault's stored ones; `None` when they can't be
+/// read, which hides everything). Matched on the on-disk spelling, as agents' reads are.
+pub(crate) fn hidden_from_ai(
+    ws: &mosaic_core::Workspace,
+    rules: Option<&[mosaic_core::settings::AgentRule]>,
+    path: &str,
+) -> bool {
+    let (Some(rules), Ok(real)) = (rules, ws.vault.canonical_rel(path)) else {
+        return true;
+    };
+    mosaic_core::vault::is_hidden_path(&real)
+        || mosaic_core::settings::access_for(rules, &real)
+            == Some(mosaic_core::settings::Access::Hidden)
+}
+
+/// What a chat may tell the model about the person's notes: the open note and attachments hidden
+/// from AI are left out, and a selection from a hidden note is refused, as the run-on menus are.
+type ChatContext = (Option<String>, Vec<String>, Option<(String, String)>);
+fn chat_context(
+    ws: &mosaic_core::Workspace,
+    rules: Option<&[mosaic_core::settings::AgentRule]>,
+    active: Option<String>,
+    mut context: Vec<String>,
+    selection: Option<(String, String)>,
+) -> CmdResult<ChatContext> {
+    let active = active.filter(|p| !hidden_from_ai(ws, rules, p));
+    context.retain(|p| !hidden_from_ai(ws, rules, p));
+    if let Some((path, _)) = &selection
+        && hidden_from_ai(ws, rules, path)
+    {
+        return Err(Error::Invalid(
+            "This is hidden from AI, so the chat can't use it.".into(),
+        ));
+    }
+    Ok((active, context, selection))
+}
+
 #[derive(Default, specta::Type)]
 pub struct ChatState {
     next: AtomicU64,
@@ -150,6 +187,19 @@ pub fn chat_send(
     let mosaic = mosaic_cli().ok_or_else(|| {
         Error::Invalid("The mosaic command wasn't found: install it in Settings › AI first.".into())
     })?;
+    // `Workspace::rules` is empty for the app, so the stored rules are read here.
+    // While a ruled folder is missing (see `rule_folder_vanished`), every note counts as hidden.
+    let rules = mosaic_core::vault_state::VaultState::open(ws.vault.root())
+        .and_then(|state| state.rules())
+        .ok()
+        .filter(|rules| !ws.rule_folder_vanished(rules));
+    let (active, context, selection) = chat_context(
+        &ws,
+        rules.as_deref(),
+        active,
+        context,
+        selection_path.zip(selection_text),
+    )?;
     // Kept fresh for Claude Code sessions people start in the vault; this one doesn't load them.
     let _ = ws.mirror_agents();
     let agent = match agent.as_deref().filter(|a| !a.is_empty()) {
@@ -164,7 +214,7 @@ pub fn chat_send(
     let prompt = match mosaic_core::chat::message_context(
         active.as_deref(),
         &context,
-        selection_path.as_deref().zip(selection_text.as_deref()),
+        selection.as_ref().map(|(p, t)| (p.as_str(), t.as_str())),
     ) {
         Some(line) => format!("{line}\n\n{prompt}"),
         None => prompt,
@@ -301,7 +351,6 @@ pub fn chat_stop(chats: State<ChatState>, run: u64) -> CmdResult<()> {
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,5 +406,45 @@ mod tests {
                 "mcp"
             ]
         );
+    }
+
+    #[test]
+    fn the_chat_tells_the_model_nothing_about_notes_hidden_from_ai() {
+        use mosaic_core::settings::{Access, AgentRule};
+        use mosaic_core::{Vault, Workspace, index::Index};
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        ws.files.create("Private/Diagnosis.md", "d").unwrap();
+        ws.files.create("Open.md", "o").unwrap();
+        let rules = [AgentRule {
+            path: "Private".into(),
+            access: Access::Hidden,
+            written_as: None,
+        }];
+        let context = |rules: Option<&[AgentRule]>, active: &str, selection: Option<&str>| {
+            chat_context(
+                &ws,
+                rules,
+                Some(active.into()),
+                vec!["private/Diagnosis.md".into(), "Open.md".into()],
+                selection.map(|p| (p.to_string(), "text".to_string())),
+            )
+        };
+        let (active, attached, _) = context(Some(&rules), "Private/Diagnosis.md", None).unwrap();
+        assert_eq!(active, None);
+        assert_eq!(attached, ["Open.md"]);
+        let (active, _, selection) = context(Some(&rules), "Open.md", Some("Open.md")).unwrap();
+        assert_eq!(active.as_deref(), Some("Open.md"));
+        assert!(selection.is_some());
+        let refused = context(Some(&rules), "Open.md", Some("Private/Diagnosis.md")).unwrap_err();
+        assert!(refused.to_string().starts_with("This is hidden from AI"));
+        assert!(!refused.to_string().contains("Diagnosis"));
+        // Rules that can't be read hide every note.
+        let (active, attached, _) = context(None, "Open.md", None).unwrap();
+        assert_eq!((active, attached.len()), (None, 0));
+        assert!(context(None, "Open.md", Some("Open.md")).is_err());
     }
 }

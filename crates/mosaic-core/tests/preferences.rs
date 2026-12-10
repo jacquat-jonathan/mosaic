@@ -454,3 +454,60 @@ fn unreadable_settings_stop_templates_instead_of_dropping_their_defaults() {
     assert!(app.template_config().is_err());
     assert!(app.list_templates(None).is_err());
 }
+
+#[test]
+fn agents_cant_point_the_persons_new_files_where_they_cant_write() {
+    if !isolated("agents_cant_point_the_persons_new_files_where_they_cant_write") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    let rule = |path: &str, access| mosaic_core::settings::AgentRule {
+        path: path.into(),
+        access,
+        written_as: None,
+    };
+    let agent = || {
+        Workspace::open(dir.path())
+            .unwrap()
+            .with_source(Source::Agent)
+            .with_agent_rules(vec![
+                rule("Locked", mosaic_core::settings::Access::ReadOnly),
+                rule("Projects", mosaic_core::settings::Access::Review),
+            ])
+    };
+    let revision = || agent().revised_vault_preferences().unwrap().revision;
+    // The agents folder (or inside it), a read-only folder, one under review, or outside the
+    // folders a scheduled workflow may change: the app would write there for the agent.
+    for (key, path) in [
+        ("daily_folder", "Agents"),
+        ("daily_folder", "agents/Days"),
+        ("new_note_folder", "Locked"),
+        ("attachment_folder", "Projects/Files"),
+    ] {
+        let e = agent()
+            .change_vault_preferences(json!({ key: path }), &revision())
+            .unwrap_err();
+        assert_eq!(e.code(), "denied", "{key} {path}: {e}");
+    }
+    let restricted = || agent().with_change_allowlist(vec!["Daily".into(), "settings:".into()]);
+    for folder in ["Elsewhere", ""] {
+        let e = restricted()
+            .change_vault_preferences(json!({ "daily_folder": folder }), &revision())
+            .unwrap_err();
+        assert_eq!(e.code(), "denied", "{folder:?}");
+    }
+    let stored = app.vault_preferences().unwrap();
+    assert_eq!(
+        stored.daily_folder,
+        mosaic_core::preferences::VaultPreferences::default().daily_folder
+    );
+    // Where it may write directly, the change is made; the template may sit anywhere it can see.
+    restricted()
+        .change_vault_preferences(
+            json!({"daily_folder":"Daily/Days","daily_template":"Projects/tpl.md"}),
+            &revision(),
+        )
+        .unwrap();
+    assert_eq!(app.vault_preferences().unwrap().daily_folder, "Daily/Days");
+}

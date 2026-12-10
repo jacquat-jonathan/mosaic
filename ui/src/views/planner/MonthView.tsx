@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type MouseEvent, useRef } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent, useRef } from "react";
 import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
 import type {
   CalendarOverlayOccurrence,
@@ -66,6 +66,20 @@ export function MonthView({
     return () => window.removeEventListener("blur", close);
   }, [contextTarget]);
   const weekdays = days.slice(0, 5).map((day) => day.toLocaleDateString(undefined, { weekday: "short" }));
+  // Each timed item's day is worked out once per data change (a new cache when the items change), not once per cell.
+  const localDays = useMemo(() => new Map<object, string>(), [data, overlays]);
+  const fallsOn = (
+    item: { all_day: boolean; start_value: string; end_value: string; timezone: string },
+    day: string,
+  ) => {
+    if (item.all_day) return item.start_value <= day && item.end_value > day;
+    let local = localDays.get(item);
+    if (local === undefined) {
+      local = localDate(item.start_value, item.timezone);
+      localDays.set(item, local);
+    }
+    return local === day;
+  };
   const openMenu = (event: MouseEvent, target: ContextItem) => {
     event.preventDefault();
     event.stopPropagation();
@@ -80,25 +94,9 @@ export function MonthView({
       ))}
       {days.map((date) => {
         const day = isoDay(date),
-          events = show.events
-            ? data.events.filter((item) =>
-                item.all_day
-                  ? item.start_value <= day && item.end_value > day
-                  : localDate(item.start_value, item.timezone) === day,
-              )
-            : [],
-          external = overlays.filter((item) =>
-            item.all_day
-              ? item.start_value <= day && item.end_value > day
-              : localDate(item.start_value, item.timezone) === day,
-          ),
-          sessions = show.sessions
-            ? data.work_sessions.filter((item) =>
-                item.session.all_day
-                  ? item.session.start_value <= day && item.session.end_value > day
-                  : localDate(item.session.start_value, item.session.timezone) === day,
-              )
-            : [],
+          events = show.events ? data.events.filter((item) => fallsOn(item, day)) : [],
+          external = overlays.filter((item) => fallsOn(item, day)),
+          sessions = show.sessions ? data.work_sessions.filter((item) => fallsOn(item.session, day)) : [],
           due = show.due ? data.due_markers.filter((item) => item.date === day) : [],
           work = data.workload.find((item) => item.date === day)?.minutes ?? 0;
         const entries: MonthEntry[] = [

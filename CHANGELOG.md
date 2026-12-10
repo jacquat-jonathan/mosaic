@@ -53,6 +53,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **The planner recovers on its own from a passing error:** if the planner can't open because another Mosaic process holds it for a moment or a synced folder isn't ready, it tries again on the next action instead of staying unavailable until you reopen the vault. The app and a connected AI app opening an older planner at the same time no longer leave one of them unable to use it.
 - **To-do changes show in the planner's history:** adding, renaming, ticking, reordering, reminders and removing to-dos (including **Clear completed**) are now recorded in planner activity with who did it, so a to-do an AI app removed or rewrote can be found and its text read back. Connected AI apps can filter the activity feed to to-dos.
 - **Fewer Board and calendar reloads:** the planner no longer reloads a second time for its own changes when it notices them on disk.
+- **A faster month view:** with busy calendars subscribed, the month and week views draw faster, including while you drag something across them.
 
 ## 1.0.0 — 2026-12-09
 

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  localDate,
+  localHour,
   sessionHours,
   CALENDAR_END_HOUR,
   CALENDAR_START_HOUR,
@@ -104,4 +106,15 @@ it("a scheduled session lasts the task's estimate in 15-minute steps, or an hour
   expect(sessionHours(180)).toBe(3);
   expect(sessionHours(50)).toBe(0.75);
   expect(sessionHours(5)).toBe(0.25);
+});
+
+it("keeps one date formatter per time zone", () => {
+  const made = vi.spyOn(Intl, "DateTimeFormat");
+  for (let index = 0; index < 50; index++) {
+    localDate(`2026-03-${String((index % 28) + 1).padStart(2, "0")}T10:00:00Z`, "Pacific/Auckland");
+    localHour("2026-03-10T10:00:00Z", "Pacific/Auckland");
+  }
+  expect(made.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(localDate("2026-03-10T20:00:00Z", "Pacific/Auckland")).toBe("2026-03-11");
+  made.mockRestore();
 });

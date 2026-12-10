@@ -46,17 +46,36 @@ export function visibleDays(anchor: Date, mode: CalendarMode, sunday = false): D
   const count = mode === "week" ? 5 : 30;
   return Array.from({ length: count }, (_, index) => addDays(start, Math.floor(index / 5) * 7 + (index % 5)));
 }
+// Building an Intl.DateTimeFormat is slow next to using one, and the calendar asks for every
+// item's day and hour on every render: keep one formatter per time zone.
+const dayFormats = new Map<string, Intl.DateTimeFormat>(),
+  hourFormats = new Map<string, Intl.DateTimeFormat>();
+const cached = (cache: Map<string, Intl.DateTimeFormat>, timezone: string, make: () => Intl.DateTimeFormat) => {
+  let format = cache.get(timezone);
+  if (!format) {
+    format = make();
+    cache.set(timezone, format);
+  }
+  return format;
+};
 export const localDate = (value: string, timezone: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
-    new Date(value),
-  );
+  cached(
+    dayFormats,
+    timezone,
+    () => new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }),
+  ).format(new Date(value));
 export const localHour = (value: string, timezone: string) => {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: timezone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(value));
+  const parts = cached(
+    hourFormats,
+    timezone,
+    () =>
+      new Intl.DateTimeFormat("en", {
+        timeZone: timezone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }),
+  ).formatToParts(new Date(value));
   return (
     Number(parts.find((part) => part.type === "hour")?.value ?? 0) +
     Number(parts.find((part) => part.type === "minute")?.value ?? 0) / 60

@@ -723,6 +723,8 @@ fn proposal_base(state: State<AppState>, id: i64) -> CmdResult<Option<String>> {
     state.get()?.review().base(id)
 }
 
+/// `seen` is the proposal's `updated` the person reviewed; a proposal changed since is refused
+/// with `conflict`.
 #[tauri::command(async)]
 #[specta::specta]
 fn accept_proposal(
@@ -730,17 +732,24 @@ fn accept_proposal(
     id: i64,
     force: Option<bool>,
     content: Option<String>,
+    seen: Option<i64>,
 ) -> CmdResult<String> {
     state
         .get()?
         .review()
-        .accept_selected(id, force.unwrap_or(false), content.as_deref())
+        .accept_selected(id, force.unwrap_or(false), content.as_deref(), seen)
 }
 
+/// `seen`, as for `accept_proposal`: the proposal's `updated` the person reviewed.
 #[tauri::command(async)]
 #[specta::specta]
-fn reject_proposal(state: State<AppState>, id: i64, reason: Option<String>) -> CmdResult<()> {
-    state.get()?.review().reject(id, reason.as_deref())
+fn reject_proposal(
+    state: State<AppState>,
+    id: i64,
+    reason: Option<String>,
+    seen: Option<i64>,
+) -> CmdResult<()> {
+    state.get()?.review().reject(id, reason.as_deref(), seen)
 }
 
 #[tauri::command(async)]

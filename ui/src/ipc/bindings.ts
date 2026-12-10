@@ -104,8 +104,13 @@ export const commands = {
 	proposals: (includeDecided: boolean | null) => __TAURI_INVOKE<Proposal[]>("proposals", { includeDecided }),
 	proposalContent: (id: number) => __TAURI_INVOKE<string | null>("proposal_content", { id }),
 	proposalBase: (id: number) => __TAURI_INVOKE<string | null>("proposal_base", { id }),
-	acceptProposal: (id: number, force: boolean | null, content: string | null) => __TAURI_INVOKE<string>("accept_proposal", { id, force, content }),
-	rejectProposal: (id: number, reason: string | null) => __TAURI_INVOKE<null>("reject_proposal", { id, reason }),
+	/**
+	 *  `seen` is the proposal's `updated` the person reviewed; a proposal changed since is refused
+	 *  with `conflict`.
+	 */
+	acceptProposal: (id: number, force: boolean | null, content: string | null, seen: number | null) => __TAURI_INVOKE<string>("accept_proposal", { id, force, content, seen }),
+	/**  `seen`, as for `accept_proposal`: the proposal's `updated` the person reviewed. */
+	rejectProposal: (id: number, reason: string | null, seen: number | null) => __TAURI_INVOKE<null>("reject_proposal", { id, reason, seen }),
 	/**  Creates `<parent>/<name>` as a new, empty vault folder. The UI then opens it with `open_vault`. */
 	createVault: (parent: string, name: string) => __TAURI_INVOKE<VaultInfo_Serialize>("create_vault", { parent, name }),
 	recentVaults: () => __TAURI_INVOKE<RecentVault[]>("recent_vaults"),

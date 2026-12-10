@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pdfjs } from "./pdfEngine";
+import { pdfDataOptions } from "./pdfData";
 import { fileUrl } from "../ipc/api";
 import { Button, Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
@@ -26,7 +27,8 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
         const data = url.startsWith("data:")
           ? Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0))
           : undefined;
-        task = pdfjs.getDocument(data ? { data } : { url });
+        // Without these, scans (CCITT fax, JBIG2), JPEG 2000 images and CJK text render blank.
+        task = pdfjs.getDocument({ ...(data ? { data } : { url }), ...pdfDataOptions(document.baseURI) });
         const loaded = await task.promise;
         if (live) setDoc(loaded);
       } catch (e) {

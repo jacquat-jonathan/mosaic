@@ -1,0 +1,9 @@
+{
+  "cMapUrl": { "folder": "cmaps", "skip": [] },
+  "iccUrl": { "folder": "iccs", "skip": [] },
+  "standardFontDataUrl": { "folder": "standard_fonts", "skip": [] },
+  "wasmUrl": {
+    "folder": "wasm",
+    "skip": ["quickjs-eval.js", "quickjs-eval.wasm", "LICENSE_PDFJS_QUICKJS", "LICENSE_QUICKJS"]
+  }
+}

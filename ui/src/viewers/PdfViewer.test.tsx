@@ -43,3 +43,18 @@ test("PDF failures offer a fresh read without retaining the failed document", as
   expect(mocks.fileUrl).toHaveBeenCalledTimes(2);
   expect(destroy).toHaveBeenCalledOnce();
 });
+test("PDFs load with the bundled decoders, CMaps, fonts and colour profile", async () => {
+  useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+  mocks.fileUrl.mockResolvedValue("mosaic-asset://cap/vault/scan.pdf");
+  mocks.getDocument.mockReturnValue({ promise: new Promise(() => {}), destroy: vi.fn() });
+  render(<PdfViewer path="scan.pdf" />);
+  await act(async () => {});
+  const at = (folder: string) => new URL(`pdfjs/${folder}/`, document.baseURI).href;
+  expect(mocks.getDocument).toHaveBeenCalledWith({
+    url: "mosaic-asset://cap/vault/scan.pdf",
+    cMapUrl: at("cmaps"),
+    iccUrl: at("iccs"),
+    standardFontDataUrl: at("standard_fonts"),
+    wasmUrl: at("wasm"),
+  });
+});

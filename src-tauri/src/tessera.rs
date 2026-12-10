@@ -6,15 +6,14 @@ use chrono::Local;
 use mosaic_core::Error;
 use mosaic_core::agents::{Agent, EventTrigger};
 use mosaic_core::chat::{
-    ChatEvent, RunTranscript, allowed_tools, disallowed_tools, event_prompt, parse_line,
-    system_prompt,
+    RunTranscript, allowed_tools, disallowed_tools, event_prompt, parse_line, system_prompt,
 };
 use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
-    Chain, QueuedRun, RunCause, RunHost, RunOutput, RunSubject, WorkflowQueue, question_prompt,
-    run_with_retry, scheduled_runs, subject_prompt,
+    Author, Chain, QueuedRun, RunCause, RunHost, RunOutput, RunSubject, WorkflowQueue,
+    creation_chain, question_prompt, run_with_retry, scheduled_runs, subject_prompt,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,8 +37,6 @@ struct EventState {
     root: PathBuf,
     known: HashSet<String>,
     queue: WorkflowQueue,
-    /// A workflow registers the chain before its create tool runs; the watcher consumes it.
-    origins: HashMap<String, Chain>,
 }
 
 /// Lock order: `running`, then `events`, then the stored state's own file lock. No lock is held
@@ -441,19 +438,14 @@ pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &
             if exists {
                 events.known.insert(path.clone());
                 if !known && path.to_ascii_lowercase().ends_with(".md") {
-                    created.push((path.clone(), events.origins.remove(path)));
-                } else if !known {
-                    // Origins are registered before an agent creates any kind of file. Only
-                    // Markdown can trigger a workflow, so don't retain binary-file origins.
-                    events.origins.remove(path);
+                    created.push(path.clone());
                 }
             } else {
                 events.known.remove(path);
-                events.origins.remove(path);
             }
         }
     }
-    for (path, origin) in created {
+    for path in created {
         // A move has a new destination path too, but it is not a creation trigger. Mosaic records
         // the rename before the watcher fires. For a moved folder, map the destination child back
         // to its source and require that source to have disappeared in the same watcher batch.
@@ -462,18 +454,11 @@ pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &
         if ws.files.read(&path).is_err() || moved {
             continue;
         }
-        let chain = origin.unwrap_or_else(|| {
-            let from_agent = ws
-                .files
-                .history(&path, 1)
-                .ok()
-                .and_then(|v| v.into_iter().next())
-                .is_some_and(|v| v.source == "agent");
-            Chain {
-                id: new_id(app, "event"),
-                depth: u8::from(from_agent),
-            }
-        });
+        // The history says who made the note: a workflow run's server stamps its run on every
+        // change, whichever tool made it, so the run's chain continues.
+        let author = Author::of(&ws.files.history(&path, 10).unwrap_or_default());
+        let cfg = config(root).unwrap_or_default();
+        let chain = creation_chain(&cfg, author, || new_id(app, "event"));
         dispatch_created(app, ws, &path, chain);
     }
 }
@@ -1188,7 +1173,6 @@ fn publish_transcript(app: &AppHandle, id: u64, transcript: &RunTranscript) {
 fn collect_child(
     app: &AppHandle,
     mut child: Child,
-    cause: &RunCause,
     run_id: u64,
     transcript: &mut RunTranscript,
 ) -> RunOutput {
@@ -1201,41 +1185,11 @@ fn collect_child(
         }
         s
     });
-    let child_chain = cause.chain().map_or_else(
-        || Chain {
-            id: format!("run-{run_id}"),
-            depth: 1,
-        },
-        |chain| Chain {
-            id: chain.id.clone(),
-            depth: chain.depth.saturating_add(1),
-        },
-    );
     let mut output = RunOutput::default();
     let mut published = Instant::now() - Duration::from_secs(1);
-    let mut creation_tools: HashMap<String, String> = HashMap::new();
     if let Some(out) = stdout {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             for event in parse_line(&line) {
-                match &event {
-                    ChatEvent::Tool {
-                        id,
-                        summary,
-                        path: Some(path),
-                        writes: true,
-                    } if creation_summary(summary) => {
-                        creation_tools.insert(id.clone(), path.clone());
-                        register_origin(app, path, child_chain.clone());
-                    }
-                    ChatEvent::ToolDone { id, error, review }
-                        if error.is_some() || review.is_some() =>
-                    {
-                        if let Some(path) = creation_tools.remove(id) {
-                            remove_origin(app, &path, &child_chain.id);
-                        }
-                    }
-                    _ => {}
-                }
                 transcript.push(event.clone());
                 output.apply(event);
                 if published.elapsed() >= Duration::from_millis(250) {
@@ -1267,26 +1221,6 @@ fn collect_child(
     output
 }
 
-fn creation_summary(summary: &str) -> bool {
-    summary.starts_with("Created ")
-        || summary.starts_with("Copied ")
-        || (summary.starts_with("Added ") && !summary.starts_with("Added to "))
-}
-
-fn register_origin(app: &AppHandle, path: &str, chain: Chain) {
-    lock(&app.state::<TesseraState>().events)
-        .origins
-        .insert(path.to_string(), chain);
-}
-
-fn remove_origin(app: &AppHandle, path: &str, chain_id: &str) {
-    let state = app.state::<TesseraState>();
-    let mut events = lock(&state.events);
-    if events.origins.get(path).is_some_and(|c| c.id == chain_id) {
-        events.origins.remove(path);
-    }
-}
-
 /// Tauri/process/storage adapter; retry and result-transition decisions live in mosaic-core.
 struct DesktopRun<'a> {
     app: &'a AppHandle,
@@ -1311,7 +1245,7 @@ impl RunHost for DesktopRun<'_> {
             self.cause,
             self.id,
         )
-        .map(|child| collect_child(self.app, child, self.cause, self.id, transcript))
+        .map(|child| collect_child(self.app, child, self.id, transcript))
         .unwrap_or_else(RunOutput::failed)
     }
     fn publish(&mut self, transcript: &RunTranscript) {
@@ -1455,13 +1389,6 @@ mod tests {
                 .count(Path::new("/vault"), "digest"),
             0
         );
-    }
-
-    #[test]
-    fn creation_detection_is_precise() {
-        assert!(creation_summary("Created Daily/2026-10-07"));
-        assert!(creation_summary("Copied Template to Daily/2026-10-07"));
-        assert!(!creation_summary("Added to Daily/2026-10-07"));
     }
 
     #[test]

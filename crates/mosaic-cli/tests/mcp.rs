@@ -1573,6 +1573,45 @@ fn tessera_writes_need_the_agents_scope_under_may_change() {
     }
 }
 
+/// A workflow run's server stamps its run on the history of every note it changes, including notes
+/// `append_to_file` and `edit_file` create, so the app continues the run's chain from them.
+#[test]
+fn a_workflow_runs_changes_carry_its_run_in_the_history() {
+    let (_home, vault, settings, cache) = tessera_vault();
+    let mut c = Client::start_env(
+        Some(&vault),
+        &settings,
+        &cache,
+        &["Daily"],
+        &[("MOSAIC_TESSERA_RUN", "42")],
+    );
+    for (tool, path) in [
+        ("append_to_file", "Daily/Tomorrow.md"),
+        ("edit_file", "Daily/Next.md"),
+    ] {
+        let (err, result) = c.call(tool, json!({ "path": path, "content": "- open question" }));
+        assert!(!err, "{tool}: {result}");
+    }
+    drop(c);
+    let mut c = Client::start_env(Some(&vault), &settings, &cache, &["Daily"], &[]);
+    let (err, result) = c.call(
+        "append_to_file",
+        json!({ "path": "Daily/Outside.md", "content": "x" }),
+    );
+    assert!(!err, "{result}");
+    drop(c);
+    let history = mosaic_core::history::History::open_in(&vault, &settings, Some(&cache)).unwrap();
+    for (path, run) in [
+        ("Daily/Tomorrow.md", Some(42)),
+        ("Daily/Next.md", Some(42)),
+        ("Daily/Outside.md", None),
+    ] {
+        let versions = history.list(path, 5).unwrap();
+        assert_eq!(versions[0].action, "created", "{path}");
+        assert_eq!(versions[0].run, run, "{path}");
+    }
+}
+
 /// A server started for a workflow run (`MOSAIC_TESSERA_RUN`) requests runs one step deeper in that
 /// run's chain, refuses them past the limit, and ignores any parent given as an argument.
 #[test]

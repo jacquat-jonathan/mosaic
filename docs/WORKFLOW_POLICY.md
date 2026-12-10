@@ -5,7 +5,7 @@ question are described to it, schedule eligibility, the run queue and chain supp
 decisions, transcript aggregation, and the completed-run transition. It has no dependency on Tauri,
 a process executable, filesystem storage, or network access.
 
-`src-tauri/src/tessera.rs` owns the desktop lifecycle, watcher-origin bookkeeping, running-agent
+`src-tauri/src/tessera.rs` owns the desktop lifecycle, the watcher's created-note snapshot, running-agent
 reservation mutex, Claude discovery/launch and stream collection, and Tauri notifications. It
 implements the small `RunHost` effect boundary: persist an attempt, run a process, publish a
 transcript, and wait. Core orchestration invokes those effects in that order; tests supply a fake
@@ -21,6 +21,10 @@ For automatic runs (events and requests), paused or busy jobs stay queued, the o
 runs, chain depth and a 20-run ceiling suppress loops, and repeated agent/event/path entries are
 suppressed for 30 minutes after chain activity.
 The 100-job cap also consumes the rejected event's deduplication key, matching existing behavior.
+A note created by a workflow run continues that run's chain one step deeper, whichever tool made it
+(`create_file`, `append_to_file`, `edit_file`…): the run's `mosaic mcp` stamps its run id
+(`MOSAIC_TESSERA_RUN`) on every history version it records, and `workflow::creation_chain` reads
+it. Notes other agents create start a chain at depth 1, anyone else's at depth 0.
 Run now and test invocations continue to bypass automatic pause/queue policy.
 
 A run a person starts on a note, selected text or Board task (`RunCause::On`) uses the same queue:
@@ -52,7 +56,7 @@ The subject reaches the workflow as one line of JSON, described as untrusted dat
 the workflow's `ask` question is passed on as the person's own words.
 
 Run `cargo test -p mosaic-core workflow` for deterministic policy fixtures: no AppHandle, Claude,
-network, or real waits. Desktop tests retain adapter-specific rename/origin behavior and generated
+network, or real waits. Desktop tests retain adapter-specific rename behavior and generated
 IPC freshness. Command names, serialized status fields, and `tessera-changed` events are unchanged.
 Calendar Keychain/network adapters and workflow stream transport remain desktop-owned; further
 extraction should follow a concrete test need instead of moving platform effects into core.

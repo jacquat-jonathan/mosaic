@@ -108,10 +108,16 @@ pub struct Version {
     pub size: i64,
     /// For renames: where the file came from.
     pub from_path: Option<String>,
+    /// The workflow run whose agent made the change (`tessera::RUN_ENV`), if one did. Tessera
+    /// continues that run's workflow chain from a note it created, however it created it.
+    #[serde(skip)]
+    pub run: Option<u64>,
 }
 
 pub struct History {
     pub(crate) conn: Connection,
+    /// The workflow run changing files through this history, stamped on every version it records.
+    pub(crate) run: Option<u64>,
 }
 
 fn sql_err(e: rusqlite::Error) -> Error {
@@ -245,7 +251,19 @@ impl History {
                     .map_err(sql_err)?;
             }
         }
-        let h = History { conn };
+        // Added in 1.0.1: the workflow run behind a change.
+        let has_run: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'run'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if !has_run {
+            conn.execute_batch("ALTER TABLE versions ADD COLUMN run INTEGER")
+                .map_err(sql_err)?;
+        }
+        let h = History { conn, run: None };
         h.prune()?;
         Ok(h)
     }
@@ -261,10 +279,14 @@ impl History {
             hash: r.get(6)?,
             size: r.get(7)?,
             from_path: r.get(8)?,
+            run: r
+                .get::<_, Option<i64>>(9)?
+                .and_then(|run| u64::try_from(run).ok()),
         })
     }
 
-    const COLUMNS: &'static str = "id, path, time, source, actor, action, hash, size, from_path";
+    const COLUMNS: &'static str =
+        "id, path, time, source, actor, action, hash, size, from_path, run";
 
     /// The newest version of `path` that has content (not a rename marker).
     pub fn latest(&self, path: &str) -> Result<Option<Version>> {
@@ -385,8 +407,8 @@ impl History {
     ) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from],
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok())],
             )
             .map_err(sql_err)?;
         Ok(())

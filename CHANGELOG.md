@@ -15,6 +15,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Change stories for reviewing AI-made code (Claude Code plugin):** install `mosaic-review` in Claude Code (`/plugin marketplace add jacquat-jonathan/mosaic`, then `/plugin install mosaic-review@mosaic`) and ask for a change story after a change. The agent writes it into the feature's folder in your vault: the ask, its decisions and the alternatives it rejected, its steps with dead ends, an architecture canvas whose flows light up on hover, and Mermaid diagrams. Write questions in the story and ask the agent to answer them; it posts the story to the pull request only when you ask.
 
 - **Fixed: one odd workflow schedule stopping every workflow:** a schedule such as `every 30м` (with a non-Latin letter) or an interval longer than a year is now shown as an error on that workflow. It used to stop all schedules and run requests until Mosaic restarted, and could stop Mosaic from noticing notes changed by other apps.
+- **Fixed: workflows triggering themselves without end:** a note a workflow adds to or writes into being (for example by appending to tomorrow's daily note) now counts as part of that workflow's chain, so the chain-depth limit stops a workflow that keeps creating notes its own trigger watches. Only notes made with the "create" tools used to count.
 
 ## 1.0.0 — 2026-12-09
 

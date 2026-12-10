@@ -97,6 +97,10 @@ export const commands = {
 	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
 	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
 	tesseraSetMaxChainDepth: (depth: number) => __TAURI_INVOKE<null>("tessera_set_max_chain_depth", { depth }),
+	/**  Workflow definitions that can't run on their own on this Mac until the person allows them. */
+	tesseraPendingApprovals: () => __TAURI_INVOKE<PendingWorkflow[]>("tessera_pending_approvals"),
+	/**  Allows workflow definitions, as shown or as just saved, to run on their own on this Mac. */
+	tesseraApprove: (items: WorkflowApproval[]) => __TAURI_INVOKE<null>("tessera_approve", { items }),
 	proposals: (includeDecided: boolean | null) => __TAURI_INVOKE<Proposal[]>("proposals", { includeDecided }),
 	proposalContent: (id: number) => __TAURI_INVOKE<string | null>("proposal_content", { id }),
 	proposalBase: (id: number) => __TAURI_INVOKE<string | null>("proposal_base", { id }),
@@ -802,6 +806,19 @@ export type OverlayRange = {
 	occurrences: OverlayOccurrence[],
 };
 
+/**  A workflow definition that can't run on its own until the person allows it. */
+export type PendingWorkflow = {
+	name: string,
+	title: string,
+	path: string,
+	/**  The definition's content hash: approving it approves exactly this. */
+	hash: string,
+	schedule: string | null,
+	on: string[],
+	web: boolean,
+	may_change: string[],
+};
+
 export type PlannerEvent = {
 	id: string,
 	series_id: string | null,
@@ -1397,6 +1414,12 @@ export type WorkflowAgent = {
 	running: boolean,
 	queued: number,
 	error: string | null,
+};
+
+/**  One definition to approve, as the person saw or wrote it. */
+export type WorkflowApproval = {
+	path: string,
+	hash: string,
 };
 
 export type Written = Written_Serialize | Written_Deserialize;

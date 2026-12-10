@@ -6,8 +6,7 @@ use chrono::Local;
 use mosaic_core::Error;
 use mosaic_core::agents::{Agent, EventTrigger};
 use mosaic_core::chat::{
-    ChatEvent, RunTranscript, allowed_tools, disallowed_tools, event_prompt, parse_line,
-    system_prompt,
+    ChatEvent, Launch, RunTranscript, claude_args, event_prompt, parse_line, system_prompt,
 };
 use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
@@ -16,6 +15,7 @@ use mosaic_core::workflow::{
     Chain, QueuedRun, RunCause, RunHost, RunOutput, RunSubject, WorkflowQueue, question_prompt,
     run_with_retry, scheduled_runs, subject_prompt,
 };
+use mosaic_core::workflow_approval::{self as approval, PendingWorkflow, WorkflowApproval};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -225,6 +225,28 @@ pub fn tessera_pause_agent(
     if !paused {
         drain_queue(&app, &ws);
     }
+    Ok(())
+}
+
+/// Workflow definitions that can't run on their own on this Mac until the person allows them.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_pending_approvals(state: State<AppState>) -> CmdResult<Vec<PendingWorkflow>> {
+    let ws = state.get()?;
+    approval::pending(&ws, &store(ws.vault.root())?)
+}
+
+/// Allows workflow definitions, as shown or as just saved, to run on their own on this Mac.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_approve(
+    app: AppHandle,
+    state: State<AppState>,
+    items: Vec<WorkflowApproval>,
+) -> CmdResult<()> {
+    let ws = state.get()?;
+    approval::approve(&ws, &store(ws.vault.root())?, &items)?;
+    let _ = app.emit("tessera-changed", ());
     Ok(())
 }
 
@@ -819,7 +841,11 @@ fn tick(app: &AppHandle, startup: bool) {
     }) else {
         return;
     };
-    for (name, cause) in scheduled_runs(&ws.agents().unwrap_or_default(), &cfg, now, startup) {
+    let Ok(state) = store(&root) else {
+        return;
+    };
+    let agents = approval::approved_only(&ws, &state, ws.agents().unwrap_or_default());
+    for (name, cause) in scheduled_runs(&agents, &cfg, now, startup) {
         let _ = start_agent(app, &ws, &name, cause);
     }
 }
@@ -840,8 +866,11 @@ fn dispatch_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, path: &st
     if cfg.paused {
         return;
     }
+    let Ok(state) = store(ws.vault.root()) else {
+        return;
+    };
     let mut matching = Vec::new();
-    for agent in ws.agents().unwrap_or_default() {
+    for agent in approval::approved_only(ws, &state, ws.agents().unwrap_or_default()) {
         if cfg.paused_agents.contains(&agent.name) {
             continue;
         }
@@ -1052,6 +1081,8 @@ fn spawn(
     mut cause: RunCause,
     reservation: Reservation,
 ) -> CmdResult<u64> {
+    // Every start ends here, queued or not: the definition as it is now must be allowed.
+    let agent = approval::runnable(ws, &store(ws.vault.root())?, agent, &cause)?;
     let (claude, mosaic) = programs()?;
     let _ = ws.mirror_agents();
     let root = ws.vault.root().to_path_buf();
@@ -1136,32 +1167,19 @@ fn launch(
     // The run's id lets a run this agent requests (M7b) continue this run's workflow chain.
     let env = serde_json::json!({ core::RUN_ENV: run_id.to_string() });
     let mcp = serde_json::json!({"mcpServers":{"mosaic":{"command":mosaic,"args":args,"env":env}}});
-    let mut command = Command::new(claude);
-    command
-        .args([
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--strict-mcp-config",
-        ])
-        .arg("--mcp-config")
-        .arg(mcp.to_string())
-        .arg("--append-system-prompt")
-        .arg(
-            system_prompt(&vault_name, None, &[], None)
-                + &cause.path().map(event_prompt).unwrap_or_default(),
-        )
+    let args = claude_args(&Launch {
+        mcp_config: &mcp.to_string(),
+        system_prompt: &(system_prompt(&vault_name, None, &[], None)
+            + &cause.path().map(event_prompt).unwrap_or_default()),
         // The web only when the workflow opts in (`web: true`), for every trigger.
-        .arg("--allowedTools")
-        .args(allowed_tools(agent.web))
-        .arg("--disallowedTools")
-        .args(disallowed_tools(agent.web));
-    if let Some(model) = agent.model.as_deref() {
-        command.arg("--model").arg(model);
-    }
+        web: agent.web,
+        model: agent.model.as_deref(),
+        resume: None,
+    })?;
+    let mut command = Command::new(claude);
+    command.args(args);
     let mut child = command
-        .current_dir(root)
+        .current_dir(chat::claude_dir().map_err(|e| e.to_string())?)
         .env("PATH", chat::path_env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

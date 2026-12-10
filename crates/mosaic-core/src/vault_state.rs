@@ -1,7 +1,9 @@
 //! Per-vault state Mosaic keeps outside the vault, next to its history in Application Support,
 //! under the vault's id (see `vault_id`): `vaults/<id>/rules.json` (agents' folder rules),
 //! `bookmarks.json`, `tessera-state.json` (the scheduler's bookkeeping, rewritten every 30 s) and
-//! `tessera-requests.json` (runs other processes asked the app to start; see `tessera`).
+//! `tessera-requests.json` (runs other processes asked the app to start; see `tessera`) and
+//! `workflow-approvals.json` (the workflow definitions the person allowed to run on their own here;
+//! see `workflow_approval`).
 //! Kept apart from settings.json, a scheduler write can never touch the rules, and all three follow
 //! a vault that is moved or renamed.
 //!
@@ -13,8 +15,9 @@ use crate::error::{Error, Result};
 use crate::settings::{AgentRule, Settings, TesseraSettings, app_support_dir, path_key};
 use crate::tessera::RunRequest;
 use crate::vault_id;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -22,6 +25,18 @@ pub const RULES_FILE: &str = "rules.json";
 pub const BOOKMARKS_FILE: &str = "bookmarks.json";
 pub const TESSERA_FILE: &str = "tessera-state.json";
 pub const REQUESTS_FILE: &str = "tessera-requests.json";
+pub const APPROVALS_FILE: &str = "workflow-approvals.json";
+
+/// Workflow definitions the person allowed to run without them on this Mac (see `workflow_approval`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkflowApprovals {
+    /// Definition path → the content hash that was approved.
+    pub approved: BTreeMap<String, String>,
+    /// Set when this file was first made for a vault whose workflows had already been scheduled or
+    /// run here: the definitions found next are approved as they are, so an upgrade stops nothing.
+    pub approve_existing: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct VaultState {
@@ -65,7 +80,53 @@ impl VaultState {
     /// State kept in `dir` (tests).
     pub fn in_dir(dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
-        Ok(Self { dir })
+        let state = Self { dir };
+        state.start_approvals();
+        Ok(state)
+    }
+
+    /// Makes `workflow-approvals.json` the first time, before anything else is copied or written
+    /// here, from this folder alone: nothing in the vault can mark it as used before. Not written
+    /// (an error) leaves nothing approved.
+    fn start_approvals(&self) {
+        if self.dir.join(APPROVALS_FILE).exists() {
+            return;
+        }
+        let _ = self.locked(|| {
+            if self.dir.join(APPROVALS_FILE).exists() {
+                return Ok(());
+            }
+            let used = self
+                .read::<TesseraSettings>(TESSERA_FILE)
+                .ok()
+                .flatten()
+                .is_some_and(|t| t.last_checked != 0 || !t.runs.is_empty());
+            self.write(
+                APPROVALS_FILE,
+                &WorkflowApprovals {
+                    approve_existing: used,
+                    ..Default::default()
+                },
+            )
+        });
+    }
+
+    /// The approved workflow definitions; a missing file approves nothing.
+    pub fn approvals(&self) -> Result<WorkflowApprovals> {
+        Ok(self.read(APPROVALS_FILE)?.unwrap_or_default())
+    }
+
+    /// Read, mutate and persist the approvals under the state lock.
+    pub fn update_approvals<T>(
+        &self,
+        change: impl FnOnce(&mut WorkflowApprovals) -> T,
+    ) -> Result<T> {
+        self.locked(|| {
+            let mut approvals = self.approvals()?;
+            let result = change(&mut approvals);
+            self.write(APPROVALS_FILE, &approvals)?;
+            Ok(result)
+        })
     }
 
     /// Copies this vault's entries out of settings.json once. If settings.json can't be read, nothing

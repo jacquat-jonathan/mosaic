@@ -1038,7 +1038,7 @@ impl FileService {
     }
 }
 
-impl Workspace {
+impl Context {
     pub fn vault_preferences(&self) -> Result<crate::preferences::VaultPreferences> {
         let raw = Settings::try_load()
             .map_err(|e| Error::io("settings.json", e))?
@@ -1059,7 +1059,9 @@ impl Workspace {
             .or_insert(serde_json::Value::Bool(configured));
         Ok(preferences)
     }
+}
 
+impl Workspace {
     /// A partial update preserves both unrelated and unknown settings.
     pub fn set_vault_preferences(&self, patch: serde_json::Value) -> Result<()> {
         if self.source() != Source::App {

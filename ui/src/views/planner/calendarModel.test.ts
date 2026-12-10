@@ -66,6 +66,8 @@ describe("planner calendar presentation", () => {
       ],
       [] as CalendarWorkSession[],
       "2026-10-13",
+      [],
+      "UTC",
     );
     expect(items.map((item) => item.column)).toEqual([0, 1, 0]);
     expect(items.slice(0, 2).every((item) => item.columns === 2)).toBe(true);
@@ -75,8 +77,18 @@ describe("planner calendar presentation", () => {
       [event("late", "2026-10-13T22:00:00Z", "2026-10-14T01:30:00Z")],
       [] as CalendarWorkSession[],
       "2026-10-13",
+      [],
+      "UTC",
     );
     expect(item).toMatchObject({ start: 22, end: 25.5 });
+  });
+  it("draws items at the viewer's clock, not the zone they were created in", () => {
+    const standup = { ...event("ny", "2026-12-10T14:00:00Z", "2026-12-10T14:30:00Z"), timezone: "America/New_York" },
+      evening = { ...event("late", "2026-12-11T01:00:00Z", "2026-12-11T02:00:00Z"), timezone: "America/New_York" };
+    const thursday = timedLayout([standup, evening], [], "2026-12-10", [], "Europe/Zurich"),
+      friday = timedLayout([standup, evening], [], "2026-12-11", [], "Europe/Zurich");
+    expect(thursday.map((item) => [item.event?.series_id, item.start, item.end])).toEqual([["ny", 15, 15.5]]);
+    expect(friday.map((item) => [item.event?.series_id, item.start, item.end])).toEqual([["late", 2, 3]]);
   });
 });
 

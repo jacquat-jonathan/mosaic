@@ -12,7 +12,8 @@ import {
   type PlannerEpic,
   type PlannerEvent,
 } from "../../ipc/types";
-import { formatCalendarDate, fromLocalInput, parseCalendarDate, toLocalInput } from "./calendarModel";
+import { formatCalendarDate, parseCalendarDate } from "./calendarModel";
+import { fromZoned, toZoned, viewerZone } from "./zonedTime";
 import { ActivityTimeline } from "./ActivityTimeline";
 
 type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
@@ -35,12 +36,14 @@ function nextDay(value: string) {
   date.setDate(date.getDate() + 1);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+/** Fields show the viewer's clock, as the grid does; the event's own zone only drives recurrence. */
 function localParts(value: string, allDay: boolean, fallbackTime: string) {
-  const local = allDay ? value : toLocalInput(value);
-  return { day: local.slice(0, 10), time: local.slice(11, 16) || fallbackTime };
+  if (allDay) return { day: value.slice(0, 10), time: fallbackTime };
+  const zoned = toZoned(value, viewerZone());
+  return { day: zoned.day, time: zoned.time };
 }
 function localInstant(day: string, time: string) {
-  return day && time ? fromLocalInput(`${day}T${time}`) : "";
+  return day && time ? fromZoned(day, time, viewerZone()) : "";
 }
 function recurrence(repeat: Repeat, interval: number, until: string) {
   if (repeat === "none") return null;
@@ -110,7 +113,7 @@ export function EventEditor({
   const [scope, setScope] = useState<"occurrence" | "series">(occurrence?.recurring ? "occurrence" : "series");
   // The entire series starts and ends on its own dates, and keeps its own details, not the occurrence's.
   const original = (scope === "series" ? series : occurrence) ?? occurrence ?? series,
-    timezone = original?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+    timezone = original?.timezone ?? viewerZone();
   const [title, setTitle] = useState(original?.title ?? ""),
     [description, setDescription] = useState(original?.description ?? ""),
     [location, setLocation] = useState(original?.location ?? ""),
@@ -330,7 +333,10 @@ export function EventEditor({
             </label>
           )}
         </div>
-        <p className="panel-meta">Time zone: {timezone}</p>
+        <p className="panel-meta">
+          Times in {viewerZone()}
+          {timezone !== viewerZone() && ` · the event's time zone is ${timezone}`}
+        </p>
         {scope === "series" && (
           <>
             <div className="planner-editor-row">

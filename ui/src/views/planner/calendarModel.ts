@@ -1,4 +1,5 @@
 import type { CalendarOverlayOccurrence, CalendarWorkSession, EventOccurrence } from "../../ipc/types";
+import { toZoned, viewerZone } from "./zonedTime";
 
 export type CalendarMode = "month" | "week" | "day";
 export type ResizeEdge = "start" | "end";
@@ -37,22 +38,10 @@ export function visibleDays(anchor: Date, mode: CalendarMode, sunday = false): D
   const count = mode === "week" ? 5 : 30;
   return Array.from({ length: count }, (_, index) => addDays(start, Math.floor(index / 5) * 7 + (index % 5)));
 }
-export const localDate = (value: string, timezone: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
-    new Date(value),
-  );
-export const localHour = (value: string, timezone: string) => {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: timezone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(value));
-  return (
-    Number(parts.find((part) => part.type === "hour")?.value ?? 0) +
-    Number(parts.find((part) => part.type === "minute")?.value ?? 0) / 60
-  );
-};
+/** The day an instant falls on in a zone (the viewer's, for anything drawn). */
+export const localDate = (value: string, timezone: string) => toZoned(value, timezone).day;
+/** Hours since midnight of an instant in a zone. */
+export const localHour = (value: string, timezone: string) => toZoned(value, timezone).hour;
 export type TimedCalendarItem = {
   id: string;
   start: number;
@@ -76,29 +65,31 @@ export function timedLayout(
   sessions: CalendarWorkSession[],
   day: string,
   overlays: CalendarOverlayOccurrence[] = [],
+  /** Items are placed at their wall-clock time here, whatever zone they were created in. */
+  displayZone: string = viewerZone(),
 ): TimedCalendarItem[] {
   const raw: Omit<TimedCalendarItem, "column" | "columns">[] = [
     ...events
-      .filter((item) => !item.all_day && localDate(item.start_value, item.timezone) === day)
+      .filter((item) => !item.all_day && localDate(item.start_value, displayZone) === day)
       .map((event) => ({
         id: `event:${event.series_id}:${event.occurrence_key}`,
-        ...hourSpan(event.start_value, event.end_value, event.timezone),
+        ...hourSpan(event.start_value, event.end_value, displayZone),
         kind: "event" as const,
         event,
       })),
     ...sessions
-      .filter((item) => !item.session.all_day && localDate(item.session.start_value, item.session.timezone) === day)
+      .filter((item) => !item.session.all_day && localDate(item.session.start_value, displayZone) === day)
       .map((session) => ({
         id: `session:${session.session.id}`,
-        ...hourSpan(session.session.start_value, session.session.end_value, session.session.timezone),
+        ...hourSpan(session.session.start_value, session.session.end_value, displayZone),
         kind: "session" as const,
         session,
       })),
     ...overlays
-      .filter((item) => !item.all_day && localDate(item.start_value, item.timezone) === day)
+      .filter((item) => !item.all_day && localDate(item.start_value, displayZone) === day)
       .map((overlay) => ({
         id: `overlay:${overlay.source_id}:${overlay.uid}:${overlay.occurrence_key}`,
-        ...hourSpan(overlay.start_value, overlay.end_value, overlay.timezone),
+        ...hourSpan(overlay.start_value, overlay.end_value, displayZone),
         kind: "overlay" as const,
         overlay,
       })),
@@ -129,12 +120,6 @@ export function timedLayout(
   flush();
   return result;
 }
-export const toLocalInput = (value: string) => {
-  const date = new Date(value),
-    offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
-};
-export const fromLocalInput = (value: string) => new Date(value).toISOString();
 export const formatCalendarDate = (value: string) => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return match ? `${match[3]}/${match[2]}/${match[1]}` : value;

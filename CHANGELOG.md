@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Calendar times follow your clock:** events, subscribed meetings and work sessions created in another time zone are drawn, edited and moved at your own local time, so a 09:00 New York stand-up shows at 15:00 in Zurich, on the right day, matching its details and notifications. The event and work-session editors say which time zone their fields use.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.
 - **Canvas saves change only what you changed:** moving a card no longer re-indents the whole file, rounds every position or adds sides to every connection, so a canvas made in Obsidian or by an agent keeps its layout and a diff shows just that card. Connections an agent placed at any point along a card stay exactly there instead of snapping to the nearest dot, and choosing **Card (no shape)**, **No icon** or a **Solid** border now removes the setting from the file too.
 - **Links never replace the Mosaic window:** clicking a web link in an AI answer, a run log, a canvas card or file preview, a Graphviz graph, a drawing or the print preview opens it in your browser, and a link to a note opens the note. Before, some of these loaded the page in place of Mosaic and you had to quit and reopen it.

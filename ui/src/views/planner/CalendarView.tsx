@@ -31,7 +31,7 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
-import { zonedInstant } from "./workSessionModel";
+import { fromZonedHour, viewerZone } from "./zonedTime";
 import {
   addDays,
   atNoon,
@@ -70,16 +70,8 @@ type EditorState = {
   initialAllDay?: boolean;
 };
 type SelectedRange = { day: string; startHour: number; endHour: number };
-const localInstant = (day: string, hour: number) => {
-  const whole = Math.floor(hour),
-    minutes = Math.round((hour - whole) * 60);
-  return new Date(`${day}T${String(whole).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00`).toISOString();
-};
-const zonedHourInstant = (day: string, hour: number, timezone: string) => {
-  const whole = Math.floor(hour),
-    minutes = Math.round((hour - whole) * 60);
-  return zonedInstant(day, `${String(whole).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`, timezone);
-};
+/** Grid positions are hours on the viewer's clock. */
+const localInstant = (day: string, hour: number) => fromZonedHour(day, hour, viewerZone());
 const plusIsoDays = (day: string, count: number) => isoDay(addDays(new Date(`${day}T12:00:00`), count));
 
 export function CalendarView(props: { initialMode?: CalendarMode }) {
@@ -184,7 +176,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const days = useMemo(() => visibleDays(anchor, mode, sunday), [anchor, mode, sunday]),
     from = isoDay(days[0]),
     to = isoDay(days.at(-1)!);
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const timezone = viewerZone();
   const loadedRoot = useRef(root);
   const load = useCallback(async () => {
     if (!root || !current()) return;
@@ -388,7 +380,6 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     resizeQueue.current.set(key, (resizeQueue.current.get(key) ?? Promise.resolve()).then(step));
   };
   const scheduleTask = (task: PlannerTask, day: string, hour: number | null) => {
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
     return sessionAction(() =>
       api.createPlannerWorkSession({
         task_id: task.id,
@@ -426,11 +417,11 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       );
       return;
     }
-    // The grid shows a session at its wall-clock time in its own time zone, so place it there too.
+    // The grid shows a session at the viewer's wall-clock time, so place it there too.
     const duration = session.all_day
         ? 60
         : Math.max(15, (Date.parse(session.end_value) - Date.parse(session.start_value)) / 60000),
-      start = zonedHourInstant(day, hour, session.timezone),
+      start = localInstant(day, hour),
       end = new Date(Date.parse(start) + duration * 60000).toISOString();
     if (
       !session.all_day &&
@@ -449,7 +440,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     );
   };
   const moveSessionToDay = (session: PlannerWorkSession, day: string) =>
-    moveSession(session, day, session.all_day ? null : localHour(session.start_value, session.timezone));
+    moveSession(session, day, session.all_day ? null : localHour(session.start_value, viewerZone()));
   const resizeSession = (session: PlannerWorkSession, delta: number, edge: ResizeEdge = "end") => {
     if (session.all_day || !delta || !current()) return;
     queueResize(`session:${session.id}`, session, session.revision, delta, edge, async (range, revision) => {
@@ -522,8 +513,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       end = plusIsoDays(day, duration);
     } else {
       const duration = Math.max(15, (Date.parse(occurrence.end_value) - Date.parse(occurrence.start_value)) / 60000),
-        targetHour = hour ?? localHour(occurrence.start_value, occurrence.timezone);
-      start = zonedHourInstant(day, targetHour, occurrence.timezone);
+        targetHour = hour ?? localHour(occurrence.start_value, viewerZone());
+      start = localInstant(day, targetHour);
       end = new Date(Date.parse(start) + duration * 60000).toISOString();
     }
     const input: CreatePlannerEvent = {

@@ -5,6 +5,7 @@ import { api } from "../../ipc/api";
 import { errorMessage, isCoreError, type PlannerWorkSession } from "../../ipc/types";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
+import { viewerZone } from "./zonedTime";
 import { workSessionDraft, workSessionError, workSessionUpdate, type WorkSessionDraft } from "./workSessionModel";
 import "./plannerEditor.css";
 
@@ -44,7 +45,7 @@ export function WorkSessionEditor({
     setError(null);
     setConflict(false);
   }, [session.id, session.revision]);
-  const validation = workSessionError(draft, session.timezone);
+  const validation = workSessionError(draft, viewerZone());
   const run = async (action: () => Promise<unknown>) => {
     if (lock.current || !current()) return;
     lock.current = true;
@@ -137,7 +138,7 @@ export function WorkSessionEditor({
           />
         </div>
       )}
-      <p className="mds-hint">Time zone: {session.timezone}</p>
+      <p className="mds-hint">Times in {viewerZone()}</p>
       {validation && (
         <div id={errorId}>
           <Notice tone="error">{validation}</Notice>

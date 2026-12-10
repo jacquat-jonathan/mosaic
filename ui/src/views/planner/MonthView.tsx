@@ -9,6 +9,7 @@ import type {
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG, isoDay, localDate } from "./calendarModel";
 import { SubscribedMark } from "./SubscribedMark";
+import { viewerZone } from "./zonedTime";
 
 type MonthEntry =
   | { kind: "event"; key: string; label: string; color: string; event: EventOccurrence }
@@ -65,6 +66,8 @@ export function MonthView({
     window.addEventListener("blur", close);
     return () => window.removeEventListener("blur", close);
   }, [contextTarget]);
+  // Timed items sit on the day they start on the viewer's clock, as in Week view.
+  const zone = viewerZone();
   const weekdays = days.slice(0, 5).map((day) => day.toLocaleDateString(undefined, { weekday: "short" }));
   const openMenu = (event: MouseEvent, target: ContextItem) => {
     event.preventDefault();
@@ -84,19 +87,17 @@ export function MonthView({
             ? data.events.filter((item) =>
                 item.all_day
                   ? item.start_value <= day && item.end_value > day
-                  : localDate(item.start_value, item.timezone) === day,
+                  : localDate(item.start_value, zone) === day,
               )
             : [],
           external = overlays.filter((item) =>
-            item.all_day
-              ? item.start_value <= day && item.end_value > day
-              : localDate(item.start_value, item.timezone) === day,
+            item.all_day ? item.start_value <= day && item.end_value > day : localDate(item.start_value, zone) === day,
           ),
           sessions = show.sessions
             ? data.work_sessions.filter((item) =>
                 item.session.all_day
                   ? item.session.start_value <= day && item.session.end_value > day
-                  : localDate(item.session.start_value, item.session.timezone) === day,
+                  : localDate(item.session.start_value, zone) === day,
               )
             : [],
           due = show.due ? data.due_markers.filter((item) => item.date === day) : [],

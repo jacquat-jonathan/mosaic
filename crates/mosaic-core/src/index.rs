@@ -773,34 +773,69 @@ impl Index {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_err)?;
-        match vault.stat(path) {
+        // Rows are keyed by the spelling the vault lists. On a case-insensitive volume `plan.md`
+        // still opens `Plan.md` after a case-only rename, so rows under another spelling of the
+        // same path are forgotten rather than indexed again.
+        let (path, spelled) = match crate::vault::normalize(path) {
+            Ok(norm) => {
+                let spelled = vault.spelled(&norm).unwrap_or_else(|_| norm.clone());
+                (norm, spelled)
+            }
+            Err(_) => (path.to_string(), path.to_string()),
+        };
+        if spelled != path {
+            Self::forget_tx(&tx, &path)?;
+        }
+        match vault.stat(&spelled) {
             Ok(e) if e.is_dir => {
-                for child in vault.list(path, true)?.into_iter().filter(|c| !c.is_dir) {
+                for child in vault
+                    .list(&spelled, true)?
+                    .into_iter()
+                    .filter(|c| !c.is_dir)
+                {
                     Self::index_entry(&tx, vault, &child)?;
                 }
             }
             Ok(e) => Self::index_entry(&tx, vault, &e)?,
-            Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
-                Self::delete_rows(&tx, path)?;
-                // A folder: forget everything under it.
-                let like = format!("{}/%", path.replace('%', "\\%").replace('_', "\\_"));
-                let children: Vec<String> = {
-                    let mut stmt = tx
-                        .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")
-                        .map_err(sql_err)?;
-                    stmt.query_map([like], |r| r.get(0))
-                        .map_err(sql_err)?
-                        .collect::<std::result::Result<_, _>>()
-                        .map_err(sql_err)?
-                };
-                for c in children {
-                    Self::delete_rows(&tx, &c)?;
-                }
-            }
+            Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => Self::forget_tx(&tx, &spelled)?,
             Err(e) => return Err(e),
         }
         tx.commit().map_err(sql_err)?;
         self.invalidate();
+        Ok(())
+    }
+
+    /// Forgets a path and, for a folder, everything under it, whatever is on disk now: after a
+    /// move, the old name may still open the moved file (a case-only rename on macOS).
+    pub fn forget(&mut self, path: &str) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_err)?;
+        Self::forget_tx(&tx, path)?;
+        tx.commit().map_err(sql_err)?;
+        self.invalidate();
+        Ok(())
+    }
+
+    fn forget_tx(tx: &rusqlite::Transaction, path: &str) -> Result<()> {
+        Self::delete_rows(tx, path)?;
+        let like = format!("{}/%", path.replace('%', "\\%").replace('_', "\\_"));
+        let children: Vec<String> = {
+            let mut stmt = tx
+                .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")
+                .map_err(sql_err)?;
+            stmt.query_map([like], |r| r.get(0))
+                .map_err(sql_err)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(sql_err)?
+        };
+        // LIKE ignores ASCII case: `daily/%` also matches `Daily/x.md`, a different folder on a
+        // case-sensitive volume.
+        let prefix = format!("{path}/");
+        for c in children.iter().filter(|c| c.starts_with(&prefix)) {
+            Self::delete_rows(tx, c)?;
+        }
         Ok(())
     }
 

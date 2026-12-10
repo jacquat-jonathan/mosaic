@@ -825,6 +825,14 @@ impl Context {
         result
     }
 
+    /// Drops a moved path (and everything under it) from the index.
+    fn forget_indexed(&self, path: &str) {
+        let mut index = self.index();
+        if let Err(e) = index.forget(path) {
+            self.index_failed(&index, IndexProblem::Refresh, e.code());
+        }
+    }
+
     pub(crate) fn reindex(&self, path: &str) {
         // Index errors never fail a successful file operation; the next sync repairs them.
         let _ = self.refresh_index(path);
@@ -2358,7 +2366,9 @@ impl FileService {
             let _ = self.hist().finish_rename(id);
         }
 
-        self.reindex(from);
+        // The old name is forgotten, not looked up: after a case-only rename on macOS it still
+        // opens the moved file, and indexing it again would list the note twice.
+        self.forget_indexed(from);
         self.reindex(&out);
         for p in &updated {
             self.reindex(p);
@@ -3127,6 +3137,56 @@ mod tests {
                 .iter()
                 .any(|b| b.source == "Home.md")
         );
+    }
+
+    fn empty_ws() -> (tempfile::TempDir, Workspace) {
+        let d = tempfile::tempdir().unwrap();
+        let w = Workspace::new(Vault::open(d.path()).unwrap(), Index::in_memory().unwrap());
+        (d, w)
+    }
+
+    fn hits(w: &Workspace, query: &str) -> Vec<String> {
+        let mut paths: Vec<String> = w
+            .search(query, 20)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn a_case_only_rename_leaves_each_note_indexed_once() {
+        let (d, w) = empty_ws();
+        if !crate::vault::tests::ignores_case(d.path()) {
+            return;
+        }
+        w.files.write("plan.md", "zebra\n", None).unwrap();
+        w.files
+            .write("daily/2026-10-01.md", "zebra\n", None)
+            .unwrap();
+        w.files.rename("plan.md", "Plan.md", true).unwrap();
+        w.files.rename("daily", "Daily", true).unwrap();
+        let expected = ["Daily/2026-10-01.md", "Plan.md"];
+        assert_eq!(hits(&w, "zebra"), expected);
+        // A watcher event for the old spelling doesn't bring it back either.
+        w.refresh("plan.md").unwrap();
+        w.refresh("daily").unwrap();
+        assert_eq!(hits(&w, "zebra"), expected);
+    }
+
+    #[test]
+    fn removing_a_folder_keeps_the_index_of_one_spelled_differently() {
+        let (d, w) = empty_ws();
+        if crate::vault::tests::ignores_case(d.path()) {
+            return;
+        }
+        w.files.write("daily/a.md", "zebra\n", None).unwrap();
+        w.files.write("Daily/b.md", "zebra\n", None).unwrap();
+        std::fs::remove_dir_all(d.path().join("daily")).unwrap();
+        w.refresh("daily").unwrap();
+        assert_eq!(hits(&w, "zebra"), ["Daily/b.md"]);
     }
 
     #[test]

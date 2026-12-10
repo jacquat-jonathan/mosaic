@@ -249,6 +249,29 @@ impl Vault {
             .ok_or_else(|| Error::InvalidPath(format!("{norm} (resolves outside the vault)")))
     }
 
+    /// The path as the vault lists it: each existing segment spelled as its folder holds it, the
+    /// missing tail (a new file) as given. Unlike `canonical_rel`, symlinks are not followed, so
+    /// the result is the spelling `list` returns. On a case-insensitive volume `notes/plan.md`
+    /// gives `Notes/Plan.md`, and the NFC spelling of an NFD `Café.md` gives the NFD one. Index
+    /// rows, history and journals are keyed by this spelling.
+    pub fn spelled(&self, rel: &str) -> Result<String> {
+        let norm = normalize(rel)?;
+        self.resolve_norm(&norm)?;
+        let mut dir = self.root.clone();
+        let mut out: Vec<String> = Vec::new();
+        let mut parts = norm.split('/').filter(|s| !s.is_empty());
+        while let Some(part) = parts.next() {
+            let Some(name) = listed_name(&dir, part) else {
+                out.push(part.to_string());
+                out.extend(parts.map(str::to_string));
+                break;
+            };
+            dir.push(&name);
+            out.push(name);
+        }
+        Ok(out.join("/"))
+    }
+
     /// Vault-relative form of an absolute path inside the root, if it is part of the vault.
     pub fn relative(&self, abs: &Path) -> Option<String> {
         self.relative_with(abs, false)
@@ -767,6 +790,51 @@ const LAUNCHABLE_EXTENSIONS: &[&str] = &[
 ];
 
 /// True when both paths exist and refer to the same underlying file.
+/// How `dir` lists the entry `name` opens, or `None` when nothing is there. On a case-sensitive
+/// volume that is `name` itself; on macOS `plan.md` may open `Plan.md`, and an NFC name its NFD
+/// spelling. The resolved name is checked first, so a folder is read only when they differ.
+fn listed_name(dir: &Path, name: &str) -> Option<String> {
+    let given = dir.join(name);
+    let meta = fs::symlink_metadata(&given).ok()?;
+    if !meta.file_type().is_symlink()
+        && let Ok(real) = fs::canonicalize(&given)
+        && real.file_name().and_then(|n| n.to_str()) == Some(name)
+    {
+        return Some(name.to_string());
+    }
+    let key = crate::settings::path_key(name);
+    let mut found = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let Ok(listed) = entry.file_name().into_string() else {
+            continue;
+        };
+        if listed == name {
+            return Some(listed);
+        }
+        if found.is_none()
+            && crate::settings::path_key(&listed) == key
+            && same_entry(&meta, &entry.path())
+        {
+            found = Some(listed);
+        }
+    }
+    Some(found.unwrap_or_else(|| name.to_string()))
+}
+
+/// Whether `path` (not followed if it is a symlink) is the entry `meta` describes.
+fn same_entry(meta: &fs::Metadata, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(path).is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, path);
+        false
+    }
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -786,7 +854,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn vault() -> (tempfile::TempDir, Vault) {
@@ -819,6 +887,36 @@ mod tests {
         fs::write(&stub, b"bplist00").unwrap();
         v.delete("a.md").unwrap();
         assert!(!file.exists() && fs::symlink_metadata(&stub).is_err());
+    }
+
+    /// Whether `dir` is on a volume that ignores case (macOS's default), where `plan.md` opens
+    /// `Plan.md`. Tests of that behaviour return early on a case-sensitive volume (Linux CI).
+    pub(crate) fn ignores_case(dir: &Path) -> bool {
+        let probe = dir.join("Mosaic-case-probe");
+        fs::write(&probe, "").unwrap();
+        let yes = dir.join("mosaic-case-probe").exists();
+        fs::remove_file(&probe).unwrap();
+        yes
+    }
+
+    #[test]
+    fn spelled_keeps_listed_names_links_and_a_new_tail() {
+        let (dir, v) = vault();
+        fs::create_dir(dir.path().join("Notes")).unwrap();
+        fs::write(dir.path().join("Notes/Plan.md"), "x").unwrap();
+        std::os::unix::fs::symlink("Plan.md", dir.path().join("Notes/Link.md")).unwrap();
+        assert_eq!(v.spelled("Notes/Plan.md").unwrap(), "Notes/Plan.md");
+        // A symlink keeps its own name: it is listed under it.
+        assert_eq!(v.spelled("Notes/Link.md").unwrap(), "Notes/Link.md");
+        assert_eq!(v.spelled("Notes/new/x.md").unwrap(), "Notes/new/x.md");
+        assert_eq!(v.spelled("").unwrap(), "");
+        assert!(v.spelled("../x").is_err());
+        if ignores_case(dir.path()) {
+            assert_eq!(v.spelled("notes/plan.md").unwrap(), "Notes/Plan.md");
+            assert_eq!(v.spelled("notes/new.md").unwrap(), "Notes/new.md");
+        } else {
+            assert_eq!(v.spelled("notes/plan.md").unwrap(), "notes/plan.md");
+        }
     }
 
     #[test]

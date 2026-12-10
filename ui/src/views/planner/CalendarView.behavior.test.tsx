@@ -433,6 +433,24 @@ describe("planner calendar container", () => {
     await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
   });
 
+  it("shows a moved session at its new time with its new revision before the reload comes back", async () => {
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(api.plannerCalendarRange).toHaveBeenCalled());
+    const moved = calendarRange.work_sessions[0].session,
+      written = { ...moved, start_value: "2026-10-30T09:00:00Z", end_value: "2026-10-30T10:00:00Z", revision: 9 };
+    vi.mocked(api.updatePlannerWorkSession).mockResolvedValue(written);
+    // The reload after the write never finishes here.
+    vi.mocked(api.plannerCalendarRange).mockReturnValue(new Promise(() => {}));
+    act(() => invoke(childProps.week, "onSessionMove", moved, "2026-10-30", 9));
+    await waitFor(() => {
+      const shown = (childProps.week as { data: PlannerCalendarRange }).data.work_sessions.find(
+        (item) => item.session.id === moved.id,
+      );
+      expect(shown?.session).toMatchObject({ start_value: written.start_value, revision: 9 });
+    });
+  });
+
   it("imports, exports and reports calendar operation failures", async () => {
     render(<CalendarView initialMode="week" />);
     await screen.findByTestId("week-view");

@@ -10,7 +10,7 @@
 //! move from that one note, so a task left open for days travels along day by day instead of being
 //! gathered from the whole history.
 
-use crate::api::{Context, Workspace};
+use crate::api::Workspace;
 use crate::error::{Error, Result};
 use crate::index::TaskMeta;
 use crate::query::task_status;
@@ -112,12 +112,12 @@ fn day_task(t: TaskMeta, daily: bool) -> DayTask {
 impl Workspace {
     /// Daily notes the caller may see; ambiguous dates are never silently overwritten.
     fn daily_notes(&self) -> Result<BTreeMap<NaiveDate, String>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut out = BTreeMap::new();
         let preferences = self.vault_preferences()?;
         for n in self.reading().notes_meta()? {
             if n.kind == "markdown"
-                && Context::visible(&rules, &n.path)
+                && visibility.sees(&n.path)
                 && let Some(d) = preferences.daily_date(&n.path)
                 && let Some(previous) = out.insert(d, n.path.clone())
             {
@@ -139,7 +139,7 @@ impl Workspace {
                 "the range must run forward and span at most 62 days".into(),
             ));
         }
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let notes = self.daily_notes()?;
         let preferences = self.vault_preferences()?;
         let mut days: BTreeMap<NaiveDate, Day> = BTreeMap::new();
@@ -160,7 +160,7 @@ impl Workspace {
         }
         let mut overdue = Vec::new();
         for t in self.reading().tasks()? {
-            if !Context::visible(&rules, &t.path) {
+            if !visibility.sees(&t.path) {
                 continue;
             }
             match preferences.daily_date(&t.path) {

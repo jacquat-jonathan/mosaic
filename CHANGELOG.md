@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Moving a block keeps the others apart:** dragging a block or moving it with Ctrl+Shift+↑/↓ no longer joins the paragraph, list or text it leaves behind into one, when they were separated by a single line break.
 - **Charts load data files with `%` in their name:** a chart whose data file is named like `50%.csv`, or written with escapes like `Q%26A.csv`, now loads that file instead of failing to draw.
 - **Links in query results and diagrams open the right note:** a Markdown link drawn by a query block or a Graphviz diagram opens the note next to the current one first, and a `#` in a file name no longer cuts the link short.
 - **Typing no longer reloads images, charts and queries:** typing above an image, a chart, a query, a diagram or a task in a note keeps them as they are, instead of reloading each one on every keystroke (with query blocks flashing “Loading query results…” and the text below jumping). Typing in a long note with the pointer over it is also lighter.

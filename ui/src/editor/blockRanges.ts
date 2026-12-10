@@ -178,13 +178,10 @@ export function moveBlock(text: string, blocks: readonly Block[], source: Block,
   if (source.kind === "ListItem") {
     keepNumbers(pieces, moved);
   } else {
-    // A single newline next to the moved block would merge it into its neighbour.
-    const at = order.indexOf(index);
-    const wide = (k: number) => {
-      if (k >= 0 && k < seps.length && (seps[k].match(/\n/g)?.length ?? 0) < 2) seps[k] = "\n\n";
-    };
-    wide(at - 1);
-    wide(at);
+    // A single newline between two blocks that weren't neighbours before would merge them: next to
+    // the moved block, and where it was (`Intro:` and `Next.` around a moved fence become one paragraph).
+    for (let k = 0; k < seps.length; k++)
+      if (order[k + 1] !== order[k] + 1 && (seps[k].match(/\n/g)?.length ?? 0) < 2) seps[k] = "\n\n";
   }
   let region = moved[0];
   let focus = start;

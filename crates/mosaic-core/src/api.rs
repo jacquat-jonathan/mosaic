@@ -27,9 +27,6 @@ pub struct Workspace {
     pub planner: PlannerService,
 }
 
-/// State shared by the workspace's services. `Workspace` dereferences to this context so existing
-/// integrations that inspect `ws.vault` keep working while file and link operations move behind
-/// their focused services.
 /// The workspace's history and how it was opened.
 #[derive(Default)]
 struct HistorySlot {
@@ -67,6 +64,9 @@ impl std::ops::DerefMut for HistoryGuard<'_> {
     }
 }
 
+/// State shared by the workspace's services. `Workspace` dereferences to this context so existing
+/// integrations that inspect `ws.vault` keep working while file and link operations move behind
+/// their focused services.
 pub struct Context {
     pub vault: Vault,
     health: Mutex<Health>,

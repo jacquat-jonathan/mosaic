@@ -156,6 +156,11 @@ fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
         .map_err(sql_err)?;
     src.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(sql_err)?;
+    // A first read waits at most the busy timeout; the copy below retries a busy file forever.
+    src.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map_err(sql_err)?;
     // Into a temporary file first, so an interrupted copy never looks like a history.
     let tmp = db.with_extension(format!("db.{}.migrating", uuid::Uuid::new_v4()));
     {
@@ -235,13 +240,15 @@ impl History {
                 match migrate(&legacy, &db, &vault.id) {
                     Ok(true) => break,
                     Ok(false) => {}
-                    // Marked, so it isn't retried on every open; the old file stays where it is.
-                    Err(e) => {
+                    // A damaged old file is marked, so it isn't retried on every open (it stays
+                    // where it is). Any other failure may pass: the open fails and is tried again.
+                    Err(e) if is_damaged(&legacy) => {
                         let _ = std::fs::write(
                             legacy.with_extension("db.migrated"),
                             format!("not moved to vault {}: {e}\n", vault.id),
                         );
                     }
+                    Err(e) => return Err(e),
                 }
             }
         }
@@ -361,12 +368,15 @@ impl History {
             )
             .map_err(sql_err)?;
         if !has_lineage {
-            conn.execute_batch(
-                "ALTER TABLE versions ADD COLUMN lineage INTEGER;
-                 UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path);",
-            )
-            .map_err(sql_err)?;
+            conn.execute_batch("ALTER TABLE versions ADD COLUMN lineage INTEGER")
+                .map_err(sql_err)?;
         }
+        // Run on every open, so an upgrade interrupted between the two steps is finished later.
+        conn.execute(
+            "UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path) WHERE lineage IS NULL",
+            [],
+        )
+        .map_err(sql_err)?;
         let h = History {
             conn,
             run: None,
@@ -540,21 +550,14 @@ impl History {
         from: Option<&str>,
     ) -> Result<()> {
         let lineage = self.lineage_for(path, action)?;
+        // A new file's lineage is its first version's id, set in the same statement.
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
                 params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage],
             )
             .map_err(sql_err)?;
-        if lineage.is_none() {
-            // A new file: its lineage is its first version's id.
-            self.conn
-                .execute(
-                    "UPDATE versions SET lineage = id WHERE id = last_insert_rowid()",
-                    [],
-                )
-                .map_err(sql_err)?;
-        }
         Ok(())
     }
 
@@ -890,6 +893,78 @@ mod tests {
 
         // Clearing Caches no longer loses anything.
         std::fs::remove_dir_all(&cache).unwrap();
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        assert_eq!(h.list("Note.md", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_interrupted_lineage_upgrade_is_finished_on_the_next_open() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let h = History::open_at(&db).unwrap();
+        h.record(
+            "n.md",
+            Some("a"),
+            "a",
+            &Source::Agent,
+            None,
+            Action::Created,
+            None,
+        )
+        .unwrap();
+        h.record(
+            "n.md",
+            Some("b"),
+            "b",
+            &Source::Agent,
+            None,
+            Action::Edited,
+            None,
+        )
+        .unwrap();
+        // The column was added, but the process stopped before the backfill.
+        h.conn
+            .execute("UPDATE versions SET lineage = NULL", [])
+            .unwrap();
+        drop(h);
+        let h = History::open_at(&db).unwrap();
+        h.record(
+            "n.md",
+            Some("c"),
+            "c",
+            &Source::Agent,
+            None,
+            Action::Edited,
+            None,
+        )
+        .unwrap();
+        let edit = h.latest("n.md").unwrap().unwrap().id;
+        let prev = h.previous(edit).unwrap().unwrap();
+        assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_legacy_history_that_fails_to_move_for_another_reason_is_tried_again() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, cache) = (d.path().join("support"), d.path().join("cache"));
+        let root = d.path().join("Vault");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let legacy = legacy_db_path(&cache, &root);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let old = History::open_at(&legacy).unwrap();
+        old.keep_before("Note.md", "old text", "h1", &Source::Cli)
+            .unwrap();
+        // Another process holds the old file locked: the move fails, but nothing is damaged.
+        old.conn
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
+        old.conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(History::open_in(&root, &support, Some(&cache)).is_err());
+        assert!(!legacy.with_extension("db.migrated").exists());
+        old.conn.execute_batch("COMMIT").unwrap();
+        drop(old);
+        // Once it is free, the next open moves it.
         let h = History::open_in(&root, &support, Some(&cache)).unwrap();
         assert_eq!(h.list("Note.md", 10).unwrap().len(), 1);
     }

@@ -83,9 +83,14 @@ export class RenderedBlockWidget extends WidgetType {
     // Links drawn by a renderer (query tables, Graphviz `URL`s): the editor ignores events inside
     // widgets, so open them here, never in the window.
     el.addEventListener("click", (e) => {
+      // A Markdown link opens as one (relative to the note, `#` kept in names), like the editor's own.
+      let markdownLink = false;
       const linked = handleRenderedLinkClick(e, {
-        resolve: (target, markdown) => (markdown ? target.replace(/\.md$/i, "") : target),
-        openNote: (target, newTab) => this.ctx.openLink(target, newTab),
+        resolve: (target, markdown) => {
+          markdownLink = markdown;
+          return target;
+        },
+        openNote: (target, newTab) => this.ctx.openLink(target, newTab, markdownLink),
       });
       if (linked) e.stopPropagation();
     });

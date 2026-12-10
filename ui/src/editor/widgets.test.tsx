@@ -146,7 +146,7 @@ test("rendered blocks handle links, source replacement, async success and errors
   const widget = new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, 2);
   const element = widget.toDOM(view);
   element.querySelector("button")?.click();
-  expect(context.openLink).toHaveBeenCalledWith("Target", false);
+  expect(context.openLink).toHaveBeenCalledWith("Target", false, false);
   expect(view.dispatch).toHaveBeenCalledWith({ changes: { from: 2, to: 9, insert: "replacement" } });
   expect(widget.eq(new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, 2))).toBe(true);
   expect(widget.ignoreEvent()).toBe(true);
@@ -352,4 +352,16 @@ describe("table widths comment is never repaired behind the user's back", () => 
     const spec = vi.mocked(view.dispatch).mock.calls[0][0] as { changes: { from: number }[] };
     expect(spec.changes.every((c) => c.from > stale.length)).toBe(true);
   });
+});
+
+test("links in a rendered block open Markdown links as Markdown links", () => {
+  const view = fakeView();
+  blockRenderers.set("coverage-sync", (_source, element) => {
+    element.innerHTML = '<a href="C%23%20tips.md#Intro">md</a><span data-target="Note#Part">wiki</span>';
+  });
+  const element = new RenderedBlockWidget("coverage-sync", "links", context, false).toDOM(view);
+  element.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(context.openLink).toHaveBeenLastCalledWith("C# tips.md", false, true);
+  element.querySelector("span")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(context.openLink).toHaveBeenLastCalledWith("Note#Part", false, false);
 });

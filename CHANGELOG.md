@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Links in query results and diagrams open the right note:** a Markdown link drawn by a query block or a Graphviz diagram opens the note next to the current one first, and a `#` in a file name no longer cuts the link short.
 - **Typing no longer reloads images, charts and queries:** typing above an image, a chart, a query, a diagram or a task in a note keeps them as they are, instead of reloading each one on every keystroke (with query blocks flashing “Loading query results…” and the text below jumping). Typing in a long note with the pointer over it is also lighter.
 - **Links to names with `#`, `^`, `|` or brackets work:** picking a note such as “C# tips” from `[[` completion, dropping or pasting a file like `Figure #3.png`, linking selected text to such a note, and **Link** on an unlinked mention now write a Markdown link that opens the right file, instead of a `[[…]]` link that pointed at a note named “C”. Clicking a Markdown link (`[see](Note.md)`) now opens the note next to the current one first, as backlinks and search already did, and an unresolved one offers a new note in that folder.
 - **Task states survive editing the end of a task:** pressing Backspace at the end of a task line that has a Board status now deletes the last character you see, instead of breaking the hidden status marker and sending the task back to New. The arrow keys move past the marker in one step.

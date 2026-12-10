@@ -544,7 +544,7 @@ pub fn start_scheduler(app: AppHandle) {
         .generation
         .fetch_add(1, Ordering::SeqCst)
         + 1;
-    std::thread::spawn(move || {
+    mosaic_core::diag::spawn("workflow-scheduler", move || {
         guarded(|| tick(&app, true));
         let mut last_tick = Instant::now();
         loop {

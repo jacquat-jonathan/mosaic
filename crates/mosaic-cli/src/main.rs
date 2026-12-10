@@ -443,6 +443,15 @@ enum BackupCmd {
 fn main() {
     let cli = Cli::parse();
     let json = cli.json;
+    mosaic_core::diag::set_process(if matches!(cli.cmd, Cmd::Mcp) {
+        "mcp"
+    } else {
+        "cli"
+    });
+    mosaic_core::diag::install_panic_hook(None);
+    if matches!(cli.cmd, Cmd::Mcp) {
+        mcp::log_warnings_to_stderr();
+    }
     if let Err(e) = run(cli) {
         if json {
             let body = match e.downcast_ref::<Error>() {

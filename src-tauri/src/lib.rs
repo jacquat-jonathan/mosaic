@@ -191,12 +191,16 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     let _activation = state.activation.lock().expect("activation lock poisoned");
     let ws = Arc::new(ws);
     let session = state.install(ws.clone());
-    let _ = Settings::update(|settings| {
+    if let Err(e) = Settings::update(|settings| {
         settings.remember_vault(ws.vault.root().to_path_buf());
         true
-    });
+    }) {
+        mosaic_core::diag::record("activation", "remember_vault_failed", &e.to_string());
+    }
     // Moves this vault's rules, bookmarks and scheduler state out of settings.json the first time.
-    let _ = VaultState::open(ws.vault.root());
+    if let Err(e) = VaultState::open(ws.vault.root()) {
+        mosaic_core::diag::record("activation", "vault_state_failed", &e.to_string());
+    }
     let history_events = app.clone();
     let history_session = session.clone();
     *state.history_watcher.lock().expect("watcher lock poisoned") =
@@ -1196,6 +1200,9 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 }
 
 pub fn run() {
+    // Panics anywhere (a background thread included) leave a line in ~/Library/Logs/Mosaic.
+    mosaic_core::diag::set_process("app");
+    mosaic_core::diag::install_panic_hook(None);
     #[cfg(feature = "native-smoke")]
     native_smoke::validate_environment().expect("native smoke requires isolated roots");
     #[cfg(target_os = "macos")]

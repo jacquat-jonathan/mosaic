@@ -994,6 +994,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_tool_that_panics_is_answered_with_an_internal_error() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let answer = runtime
+            .block_on(contained("broken_tool", || panic!("tool bug")))
+            .expect("an answer, not a protocol error");
+        let text = format!("{answer:?}");
+        assert!(text.contains("is_error: Some(true)"), "{text}");
+        assert!(text.contains(r#"\"code\":\"internal\""#), "{text}");
+        assert!(text.contains("broken_tool"), "{text}");
+        let fine = runtime
+            .block_on(contained("fine", || {
+                Ok(CallToolResult::success(vec![ContentBlock::text("ok")]).into())
+            }))
+            .unwrap();
+        assert!(!format!("{fine:?}").contains("internal"));
+    }
+
+    #[test]
+    fn rmcp_warnings_reach_stderr_but_chatter_does_not() {
+        use tracing::Subscriber;
+        let warn = tracing::Metadata::new(
+            "w",
+            "rmcp::transport",
+            tracing::Level::WARN,
+            None,
+            None,
+            None,
+            tracing::field::FieldSet::new(&[], tracing::callsite::Identifier(&CALLSITE)),
+            tracing::metadata::Kind::EVENT,
+        );
+        assert!(StderrWarnings.enabled(&warn));
+        assert_eq!(
+            StderrWarnings.max_level_hint(),
+            Some(tracing::level_filters::LevelFilter::WARN)
+        );
+        tracing::subscriber::with_default(Capture, || {
+            tracing::warn!(target: "rmcp::service", size = 3, "line too long; dropped");
+            tracing::info!("not shown");
+        });
+        let lines = CAPTURED.lock().unwrap().clone();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(
+            lines[0],
+            "mosaic mcp: WARN rmcp::service: line too long; dropped size=3"
+        );
+    }
+
+    struct Callsite;
+    static CALLSITE: Callsite = Callsite;
+    impl tracing::callsite::Callsite for Callsite {
+        fn set_interest(&self, _: tracing::subscriber::Interest) {}
+        fn metadata(&self) -> &tracing::Metadata<'_> {
+            unreachable!()
+        }
+    }
+
+    static CAPTURED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// `StderrWarnings`, with its lines kept for the test instead of printed.
+    struct Capture;
+    impl tracing::Subscriber for Capture {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            StderrWarnings.enabled(metadata)
+        }
+        fn new_span(&self, a: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            StderrWarnings.new_span(a)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            CAPTURED.lock().unwrap().push(StderrWarnings::line(event));
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
     fn resource_uris_round_trip() {
         for p in ["Home.md", "Folder/My note #1?.md", "Ünïcode/100% done.md"] {
             assert_eq!(resource_path(&resource_uri(p)).as_deref(), Some(p));
@@ -2998,8 +3078,19 @@ impl ServerHandler for MosaicMcp {
         if request.name != "vault_guide" && self.open_vault(&context.peer).await.is_none() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(self.no_vault())]).into());
         }
-        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        self.tool_router.call(tcc).await
+        // Each call runs on the blocking pool (tools do synchronous file and index work) and a
+        // panic becomes an error result, so the client gets an answer instead of waiting forever.
+        let server = self.clone();
+        let tool = request.name.to_string();
+        let runtime = tokio::runtime::Handle::current();
+        contained(&tool, move || {
+            runtime.block_on(async {
+                let tcc =
+                    rmcp::handler::server::tool::ToolCallContext::new(&server, request, context);
+                server.tool_router.call(tcc).await
+            })
+        })
+        .await
     }
 
     /// Every note as an MCP resource (`mosaic:///Folder/Note.md`), so clients can attach notes as
@@ -3154,6 +3245,85 @@ impl ServerHandler for MosaicMcp {
                 self.mismatch_note().unwrap_or_default()
             ))
     }
+}
+
+/// Runs one tool call on the blocking pool; a panic in it is answered with `internal_failure`.
+async fn contained(
+    tool: &str,
+    work: impl FnOnce() -> Result<CallToolResponse, ErrorData> + Send + 'static,
+) -> Result<CallToolResponse, ErrorData> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(_) => Ok(internal_failure(tool).into()),
+    }
+}
+
+/// The answer to a tool call that panicked: `{"code":"internal"}`. The panic hook has already
+/// written the panic and where it happened to the diagnostics log.
+fn internal_failure(tool: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(
+        serde_json::json!({
+            "code": "internal",
+            "message": format!("{tool} failed unexpectedly; details are in ~/Library/Logs/Mosaic/mosaic.log"),
+        })
+        .to_string(),
+    )])
+}
+
+/// rmcp reports dropped or unreadable messages and transport errors only through `tracing`. This
+/// prints warnings and errors to stderr, which MCP clients keep in their server logs (stdout
+/// carries the protocol).
+pub fn log_warnings_to_stderr() {
+    let _ = tracing::subscriber::set_global_default(StderrWarnings);
+}
+
+struct StderrWarnings;
+
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        use std::fmt::Write;
+        let sep = if self.0.is_empty() { "" } else { " " };
+        if field.name() == "message" {
+            let _ = write!(self.0, "{sep}{value:?}");
+        } else {
+            let _ = write!(self.0, "{sep}{}={value:?}", field.name());
+        }
+    }
+}
+
+impl StderrWarnings {
+    fn line(event: &tracing::Event<'_>) -> String {
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        let meta = event.metadata();
+        format!(
+            "mosaic mcp: {} {}: {}",
+            meta.level(),
+            meta.target(),
+            message.0
+        )
+    }
+}
+
+impl tracing::Subscriber for StderrWarnings {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() <= tracing::Level::WARN
+    }
+    fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+        Some(tracing::level_filters::LevelFilter::WARN)
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        eprintln!("{}", Self::line(event));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
 }
 
 /// Serves even when no vault can be opened (`ws` is `None`): a client that can't complete the

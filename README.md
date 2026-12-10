@@ -331,6 +331,8 @@ manually (or rebuild once); those older apps don't acquire the new updater just 
 `git pull` and `scripts/install.sh`.
 
 **If an update fails:** inspect the update log in Settings and `~/Library/Logs/Mosaic/update.log`.
+Other unexpected failures (Mosaic, the CLI and the MCP server) are logged to
+`~/Library/Logs/Mosaic/mosaic.log`, one JSON line each; attach it when you report a problem.
 Corrupt packages or signature failures never replace the app. An interrupted download is safe to retry.
 For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after quitting Mosaic.
 

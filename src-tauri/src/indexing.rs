@@ -56,7 +56,7 @@ pub fn start(
     let stopped = stop.clone();
     let requested = rebuild.clone();
     let changed = Arc::new(changed);
-    let worker = std::thread::spawn(move || {
+    let worker = mosaic_core::diag::spawn("index-monitor", move || {
         let mut watcher: Option<Watcher> = None;
         let mut retries = Retries::default();
         let mut last_health = None;

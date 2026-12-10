@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Failures out of sight leave a trace:** Mosaic, the `mosaic` command and the AI-app server now write unexpected failures, such as a crash in background indexing or a workflow scheduler, to `~/Library/Logs/Mosaic/mosaic.log` (kept small, with your home folder shown as `~`). A tool that fails unexpectedly in a connected AI app now answers with an error instead of leaving the app waiting, and the server's connection warnings appear in the AI app's server log.
 - **Old copies of Mosaic no longer pile up:** each update or `scripts/install.sh` run kept the replaced app in a hidden folder in Applications forever. Now only the newest is kept for recovery, and older ones are removed. Downloaded updates and HTML previews are also removed when Mosaic quits, and leftovers from earlier versions are cleared at launch.
 - **Updates download on slow connections:** the in-app update no longer stops after ten minutes; it only gives up when the connection stays silent for a minute.
 - **Cancel stops an update right away:** **Cancel** now also stops the update while it looks for the release, connects, waits on a stalled connection, unpacks or verifies, instead of when that step ends.

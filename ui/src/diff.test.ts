@@ -43,7 +43,7 @@ test("every diff rebuilds both texts", () => {
   let seed = 7;
   const random = () => (seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31;
   for (let round = 0; round < 200; round++) {
-    const words = ["a", "b", "c", "d", ""];
+    const words = ["a", "b", "c", "d", "", "a\r", "b\r"];
     const text = (length: number) =>
       Array.from({ length }, () => words[Math.floor(random() * words.length)]).join("\n");
     const a = text(Math.floor(random() * 30));
@@ -55,12 +55,16 @@ test("every diff rebuilds both texts", () => {
         .map((l) => l.text)
         .join("\n"),
     ).toBe(a);
+    // Unchanged lines keep `a`'s text, so `b` is rebuilt up to its line endings.
+    const noCr = (text: string) => text.replaceAll("\r", "");
     expect(
-      lines
-        .filter((l) => l.op !== "del")
-        .map((l) => l.text)
-        .join("\n"),
-    ).toBe(b);
+      noCr(
+        lines
+          .filter((l) => l.op !== "del")
+          .map((l) => l.text)
+          .join("\n"),
+      ),
+    ).toBe(noCr(b));
     const all = new Set(reviewHunks(a, b).flatMap((l) => (l.hunk == null ? [] : [l.hunk])));
     expect(acceptHunks(a, b, all)).toBe(b);
     expect(acceptHunks(a, b, new Set())).toBe(a);
@@ -84,4 +88,14 @@ test("unchanged stretches fold to three lines of context, and long runs are capp
   expect(capped).toHaveLength(401);
   expect(capped[400]).toEqual({ kind: "gap", start: 400, count: 9_600, changed: true });
   expect(foldDiff(created, new Set([400]))).toHaveLength(10_000);
+});
+
+test("a partly accepted CRLF note keeps CRLF, and accepting everything gives the proposal", () => {
+  const current = "a\r\nb\r\nc\r\nd\r\n";
+  const proposed = "a\nB\nc\nD\n";
+  expect(acceptHunks(current, proposed, new Set([0]))).toBe("a\r\nB\r\nc\r\nd\r\n");
+  expect(acceptHunks(current, proposed, new Set([1]))).toBe("a\r\nb\r\nc\r\nD\r\n");
+  expect(acceptHunks(current, proposed, new Set([0, 1]))).toBe(proposed);
+  // An LF note given CRLF lines stays LF.
+  expect(acceptHunks("a\nb\nc\nd\n", "a\r\nB\r\nc\r\nD\r\n", new Set([0]))).toBe("a\nB\nc\nd\n");
 });

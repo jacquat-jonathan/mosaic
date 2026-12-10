@@ -114,17 +114,23 @@ export function labelHunks(lines: readonly DiffLine[]): ReviewDiffLine[] {
   });
 }
 
-/** Applies only the selected proposed hunks; unselected hunks keep the current text. */
+/** Applies only the selected proposed hunks; unselected hunks keep the current text. With every
+ * hunk selected that is the proposed text exactly; otherwise added lines take the current file's
+ * line endings, so a partly accepted CRLF file stays CRLF. */
 export function acceptHunks(current: string, proposed: string, selected: Set<number>): string {
+  const lines = reviewHunks(current, proposed);
+  const hunks = new Set(lines.flatMap((line) => (line.hunk == null ? [] : [line.hunk])));
+  if (hunks.size > 0 && [...hunks].every((hunk) => selected.has(hunk))) return proposed;
+  const crlf = current.includes("\r\n");
+  const ending = (text: string) =>
+    crlf ? (text.endsWith("\r") ? text : `${text}\r`) : text.endsWith("\r") ? text.slice(0, -1) : text;
   const out: string[] = [];
-  for (const line of reviewHunks(current, proposed)) {
-    if (
-      line.op === "same" ||
-      (line.op === "add" && selected.has(line.hunk!)) ||
-      (line.op === "del" && !selected.has(line.hunk!))
-    )
-      out.push(line.text);
-  }
+  lines.forEach((line, index) => {
+    if (line.op === "same" || (line.op === "del" && !selected.has(line.hunk!))) out.push(line.text);
+    else if (line.op === "add" && selected.has(line.hunk!))
+      // The last piece follows the final line break (or is a last line without one): kept as is.
+      out.push(index === lines.length - 1 || !current.includes("\n") ? line.text : ending(line.text));
+  });
   return out.join("\n");
 }
 

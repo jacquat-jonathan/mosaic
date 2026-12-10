@@ -638,8 +638,8 @@ impl History {
             .flatten();
         self.conn
             .execute(
-                "UPDATE versions SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR path LIKE ?3 ESCAPE '\\'",
-                params![from, to, format!("{}/%", from.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))],
+                "UPDATE versions SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
+                params![from, to],
             )
             .map_err(sql_err)?;
         self.insert(to, None, "", source, actor, Action::Renamed, Some(from))?;
@@ -1387,6 +1387,30 @@ mod tests {
         let edit = h.latest("A.md").unwrap().unwrap().id;
         let prev = h.previous(edit).unwrap().unwrap();
         assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("fresh"));
+    }
+
+    #[test]
+    fn renaming_a_folder_leaves_folders_differing_only_in_case_alone() {
+        let h = h();
+        for path in ["daily/a.md", "Daily/b.md", "daily_x/c.md", "daily%/d.md"] {
+            h.record(
+                path,
+                Some("x"),
+                "hx",
+                &Source::App,
+                None,
+                Action::Created,
+                None,
+            )
+            .unwrap();
+        }
+        h.renamed("daily", "journal", &Source::App, None).unwrap();
+        assert_eq!(h.list("journal/a.md", 5).unwrap().len(), 1);
+        // A case-sensitive volume holds both folders: the other one's history stays.
+        assert_eq!(h.list("Daily/b.md", 5).unwrap().len(), 1);
+        assert_eq!(h.list("daily_x/c.md", 5).unwrap().len(), 1);
+        assert_eq!(h.list("daily%/d.md", 5).unwrap().len(), 1);
+        assert!(h.list("journal/b.md", 5).unwrap().is_empty());
     }
 
     #[test]

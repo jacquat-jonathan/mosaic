@@ -140,6 +140,8 @@ interface VaultState {
   remove(path: string): Promise<boolean>;
   setError(msg: string | null): void;
   touched(): void;
+  /** The app saved `path` (`size` bytes): its entry's size and time change, and derived views refetch. */
+  wrote(path: string, size: number): void;
   /** `order` is the visible tree order, needed for ⇧-click ranges. */
   select(path: string, mode: "single" | "toggle" | "range", order?: string[]): void;
   /** Arrow keys: moves the cursor one row; with `extend` (⇧), selects from the anchor to it. */
@@ -509,6 +511,14 @@ export const useVault = create<VaultState>((set, get) => {
 
     setError: (error) => set({ error }),
     touched: () => set((s) => ({ revision: s.revision + 1 })),
+    wrote: (path, size) =>
+      set((s) => {
+        const at = s.entries.findIndex((e) => e.path === path);
+        if (at < 0) return { revision: s.revision + 1 };
+        const entries = [...s.entries];
+        entries[at] = { ...entries[at], size, mtime: Date.now() };
+        return { entries, revision: s.revision + 1 };
+      }),
 
     select(path, mode, order = []) {
       const s = get();

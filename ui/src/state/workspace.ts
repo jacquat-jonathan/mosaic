@@ -187,6 +187,19 @@ const underRename = (path: string) => {
   for (const from of renameSources.keys()) if (path === from || path.startsWith(`${from}/`)) return true;
   return false;
 };
+/** The app's own writes, by path and when they returned: the watcher's report of one is its echo. */
+const ownWrites = new Map<string, number>();
+/** How long after a save the watcher's report of that path is taken for its echo. */
+export const OWN_WRITE_ECHO_MS = 2000;
+/** Whether a change reported at `path` is the echo of a save the app just made. */
+export function isOwnWriteEcho(path: string, now = Date.now()): boolean {
+  const at = ownWrites.get(path);
+  if (at === undefined) return false;
+  if (now - at < OWN_WRITE_ECHO_MS) return true;
+  ownWrites.delete(path);
+  return false;
+}
+
 /** Resolves once no save of `path`, or of a file inside it, is on its way to disk. */
 export async function savesSettled(path: string): Promise<void> {
   const running = [...pipelines.values()]
@@ -271,6 +284,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const now = get().buffers[p.path];
       p.failures = 0;
       if (now) updateBuffer(p.path, { baseHash: w.hash, dirty: now.content !== content, error: null });
+      if (w.review == null) {
+        // Written, not proposed: the tree's entry is patched here, and the watcher's echo of this
+        // write doesn't list the whole vault again (see sync.ts).
+        ownWrites.set(w.path, Date.now());
+        useVault.getState().wrote(w.path, new TextEncoder().encode(content).length);
+      }
       if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
         mirrorAgentsSoon();
         // The person's own edit of a workflow: what they saved may run on its own. Only a save that
@@ -278,7 +297,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         if (w.hash !== b.baseHash)
           void api.tesseraApprove([{ path: w.path, hash: w.hash }], generation).catch(() => {});
       }
-      useVault.getState().touched();
+      if (w.review != null) useVault.getState().touched();
     } catch (e) {
       if (!current()) return;
       if (isCoreError(e) && e.code === "conflict") updateBuffer(p.path, { conflict: { diskHash: e.current_hash } });

@@ -3,7 +3,7 @@
 import { vaultOperation } from "./state/vaultSession";
 import { api, onSettingsChanged, onVaultChanged } from "./ipc/api";
 import { parentOf, useVault } from "./state/vault";
-import { useWorkspace } from "./state/workspace";
+import { isOwnWriteEcho, useWorkspace } from "./state/workspace";
 import { loadVaultPreferences, useVaultPreferences, vaultPrefs } from "./state/vaultPreferences";
 import { isHiddenPath } from "./hidden";
 import type { Entry } from "./ipc/types";
@@ -66,8 +66,9 @@ export function startVaultSync(): Promise<() => void> {
     const current = vaultOperation();
     useVault.setState({ offline: root_missing });
     if (root_missing) return;
-    // Hidden paths never cost a full reload of the tree: only their folders are listed again.
-    if (paths.length) {
+    // Hidden paths never cost a full reload of the tree: only their folders are listed again. Nor does
+    // the echo of the app's own save: its entry was updated when the save returned.
+    if (paths.some((p) => !isOwnWriteEcho(p))) {
       clearTimeout(treeTimer);
       treeTimer = setTimeout(() => {
         if (current()) void useVault.getState().refresh();

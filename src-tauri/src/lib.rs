@@ -58,6 +58,19 @@ impl AppState {
             .ok_or_else(|| Error::Invalid("no vault is open".into()))
     }
 
+    /// The open workspace, if it is still the activation `generation` the request was made for.
+    /// Relative paths and per-vault ids (proposals, versions, moves) mean nothing in another vault.
+    pub(crate) fn get_for(&self, generation: &str) -> CmdResult<Arc<Workspace>> {
+        let active = self.ws.read().expect("workspace lock poisoned");
+        let (ws, session) = active
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("no vault is open".into()))?;
+        if session.generation != generation {
+            return Err(Error::StaleSession);
+        }
+        Ok(ws.clone())
+    }
+
     fn install(&self, ws: Arc<Workspace>) -> VaultSession {
         let mut active = self.ws.write().expect("workspace lock poisoned");
         self.generation.fetch_add(1, Ordering::SeqCst);
@@ -216,6 +229,7 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     let progress_ws = ws.clone();
     let progress_session = session.clone();
     let health_ws = ws.clone();
+    let health_session = session.clone();
     let monitor = indexing::start(
         ws,
         move |changes| {
@@ -250,6 +264,7 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
                 let _ = app.emit(
                     "index-health",
                     IndexHealthEvent {
+                        session: health_session.clone(),
                         root: health_ws.vault.root().display().to_string(),
                         health,
                     },
@@ -269,6 +284,7 @@ fn is_active(app: &AppHandle, ws: &Arc<Workspace>) -> bool {
 
 #[derive(Serialize, Clone)]
 struct IndexHealthEvent {
+    session: VaultSession,
     root: String,
     health: mosaic_core::index_health::IndexHealth,
 }
@@ -356,14 +372,18 @@ fn get_agent_rules(state: State<AppState>) -> CmdResult<Vec<AgentRule>> {
 
 #[tauri::command(async)]
 #[specta::specta]
-fn set_agent_rules(state: State<AppState>, rules: Vec<AgentRule>) -> CmdResult<()> {
-    VaultState::open(state.get()?.vault.root())?.set_rules(rules)
+fn set_agent_rules(
+    state: State<AppState>,
+    rules: Vec<AgentRule>,
+    generation: String,
+) -> CmdResult<()> {
+    VaultState::open(state.get_for(&generation)?.vault.root())?.set_rules(rules)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-fn set_bookmarks(state: State<AppState>, paths: Vec<String>) -> CmdResult<()> {
-    VaultState::open(state.get()?.vault.root())?.update_bookmarks(|list| {
+fn set_bookmarks(state: State<AppState>, paths: Vec<String>, generation: String) -> CmdResult<()> {
+    VaultState::open(state.get_for(&generation)?.vault.root())?.update_bookmarks(|list| {
         *list = paths;
         true
     })
@@ -371,12 +391,18 @@ fn set_bookmarks(state: State<AppState>, paths: Vec<String>) -> CmdResult<()> {
 
 #[tauri::command(async)]
 #[specta::specta]
-fn copy_path(state: State<AppState>, from: String, to: String) -> CmdResult<Written> {
-    state.get()?.files.copy(&from, &to)
+fn copy_path(
+    state: State<AppState>,
+    from: String,
+    to: String,
+    generation: String,
+) -> CmdResult<Written> {
+    state.get_for(&generation)?.files.copy(&from, &to)
 }
 
 /// Adds a file dropped from Finder. The bytes come as the raw request body (no JSON round trip for
-/// large images); the vault path comes URI-encoded in the `x-path` header.
+/// large images); the vault path comes URI-encoded in the `x-path` header, the activation it was
+/// made for in `x-generation`.
 #[tauri::command(async)]
 fn import_file(state: State<AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<Written> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -388,7 +414,12 @@ fn import_file(state: State<AppState>, request: tauri::ipc::Request<'_>) -> CmdR
         .and_then(|v| v.to_str().ok())
         .and_then(percent_decode)
         .ok_or_else(|| Error::Invalid("import_file needs an x-path header".into()))?;
-    state.get()?.files.import(&path, bytes)
+    let generation = request
+        .headers()
+        .get("x-generation")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| Error::Invalid("import_file needs an x-generation header".into()))?;
+    state.get_for(generation)?.files.import(&path, bytes)
 }
 
 /// Undoes JavaScript's `encodeURIComponent`.
@@ -540,13 +571,12 @@ fn write_file(
     path: String,
     content: String,
     expected_hash: Option<String>,
-    root: Option<String>,
+    generation: String,
 ) -> CmdResult<Written> {
-    let ws = state.get()?;
-    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
-        return Err(Error::Invalid("The vault changed. Reopen the form.".into()));
-    }
-    ws.files.write(&path, &content, expected_hash.as_deref())
+    state
+        .get_for(&generation)?
+        .files
+        .write(&path, &content, expected_hash.as_deref())
 }
 
 /// Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture.
@@ -567,8 +597,8 @@ fn append_file(
 
 #[tauri::command(async)]
 #[specta::specta]
-fn make_dir(state: State<AppState>, path: String) -> CmdResult<()> {
-    state.get()?.files.mkdir(&path)
+fn make_dir(state: State<AppState>, path: String, generation: String) -> CmdResult<()> {
+    state.get_for(&generation)?.files.mkdir(&path)
 }
 
 #[tauri::command(async)]
@@ -578,8 +608,9 @@ fn rename_path(
     state: State<AppState>,
     from: String,
     to: String,
+    generation: String,
 ) -> CmdResult<Renamed> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     let renamed = ws.files.rename(&from, &to, true)?;
     tessera::follow_move(&app, &ws, &from, &renamed.path);
     Ok(renamed)
@@ -594,14 +625,14 @@ fn unfinished_renames(state: State<AppState>) -> CmdResult<Vec<UnfinishedRename>
 
 #[tauri::command(async)]
 #[specta::specta]
-fn fix_links(state: State<AppState>, id: i64) -> CmdResult<Renamed> {
-    state.get()?.files.fix_links(id)
+fn fix_links(state: State<AppState>, id: i64, generation: String) -> CmdResult<Renamed> {
+    state.get_for(&generation)?.files.fix_links(id)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-fn delete_path(state: State<AppState>, path: String) -> CmdResult<()> {
-    state.get()?.files.delete(&path).map(|_| ())
+fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<()> {
+    state.get_for(&generation)?.files.delete(&path).map(|_| ())
 }
 
 /// Opens the macOS print dialog for the window ("Save as PDF" is in it). The UI shows only the
@@ -654,9 +685,10 @@ fn restore_version(
     path: String,
     id: i64,
     expected_hash: Option<String>,
+    generation: String,
 ) -> CmdResult<Written> {
     state
-        .get()?
+        .get_for(&generation)?
         .files
         .restore(&path, id, expected_hash.as_deref())
 }
@@ -669,8 +701,8 @@ fn ai_activity(state: State<AppState>, limit: Option<usize>) -> CmdResult<Vec<Ve
 
 #[tauri::command(async)]
 #[specta::specta]
-fn undo_change(state: State<AppState>, id: i64) -> CmdResult<String> {
-    state.get()?.files.undo(id)
+fn undo_change(state: State<AppState>, id: i64, generation: String) -> CmdResult<String> {
+    state.get_for(&generation)?.files.undo(id)
 }
 
 #[tauri::command(async)]
@@ -731,17 +763,27 @@ fn accept_proposal(
     id: i64,
     force: Option<bool>,
     content: Option<String>,
+    generation: String,
 ) -> CmdResult<String> {
-    state
-        .get()?
-        .review()
-        .accept_selected(id, force.unwrap_or(false), content.as_deref())
+    state.get_for(&generation)?.review().accept_selected(
+        id,
+        force.unwrap_or(false),
+        content.as_deref(),
+    )
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-fn reject_proposal(state: State<AppState>, id: i64, reason: Option<String>) -> CmdResult<()> {
-    state.get()?.review().reject(id, reason.as_deref())
+fn reject_proposal(
+    state: State<AppState>,
+    id: i64,
+    reason: Option<String>,
+    generation: String,
+) -> CmdResult<()> {
+    state
+        .get_for(&generation)?
+        .review()
+        .reject(id, reason.as_deref())
 }
 
 #[tauri::command(async)]

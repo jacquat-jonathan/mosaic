@@ -2,7 +2,13 @@
 // development and tests) it falls back to an in-memory mock vault.
 
 import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject } from "./types";
-import { assetGeneration, vaultOperation, isCurrentSession, type VaultSession } from "../state/vaultSession";
+import {
+  assetGeneration,
+  vaultOperation,
+  isCurrentSession,
+  sessionGeneration,
+  type VaultSession,
+} from "../state/vaultSession";
 import { commands, type MenuItemSync } from "./bindings";
 import { mockCommands, mockInvoke } from "./mock";
 import type { VaultPreferences } from "../state/vaultPreferences";
@@ -29,11 +35,16 @@ export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 const cmd: typeof commands = inTauri ? commands : mockCommands;
 
 /** Adds a file from outside the vault (bytes sent raw, not as JSON). A taken name gets " 1", " 2"… */
-async function importFile(path: string, bytes: Uint8Array): Promise<Written> {
-  if (!inTauri) return mockInvoke("import_file", { path, bytes }) as Promise<Written>;
+async function importFile(path: string, bytes: Uint8Array, generation = sessionGeneration()): Promise<Written> {
+  if (!inTauri) return mockInvoke("import_file", { path, bytes, generation }) as Promise<Written>;
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<Written>("import_file", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+  return invoke<Written>("import_file", bytes, {
+    headers: { "x-path": encodeURIComponent(path), "x-generation": generation },
+  });
 }
+
+// Commands that change a vault take the activation they are meant for (`sessionGeneration`), read
+// when called unless the caller captured it earlier; the host refuses them in any other activation.
 
 // Keep native activations in request order; a slow open cannot replace a newer backend workspace.
 let opening: Promise<unknown> = Promise.resolve();
@@ -51,8 +62,8 @@ export const api = {
   recentVaults: () => cmd.recentVaults(),
   forgetVault: (path: string) => cmd.forgetVault(path),
   bookmarks: () => cmd.getBookmarks(),
-  setBookmarks: (paths: string[]) => cmd.setBookmarks(paths),
-  copy: (from: string, to: string) => cmd.copyPath(from, to),
+  setBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.setBookmarks(paths, generation),
+  copy: (from: string, to: string, generation = sessionGeneration()) => cmd.copyPath(from, to, generation),
   importFile,
   list: (dir = "", recursive = false, includeHidden = false) => cmd.listDir(dir, recursive, includeHidden),
   read: (path: string) => cmd.readFile(path),
@@ -68,16 +79,16 @@ export const api = {
   renderTemplate: (request: TemplateRequest) => cmd.renderTemplate(request),
   createNote: (request: TemplateRequest) => cmd.createNote(request),
   templateStarters: () => cmd.templateStarters(),
-  write: (path: string, content: string, expectedHash?: string | null, root?: string) =>
-    cmd.writeFile(path, content, expectedHash ?? null, root ?? null),
+  write: (path: string, content: string, expectedHash?: string | null, generation = sessionGeneration()) =>
+    cmd.writeFile(path, content, expectedHash ?? null, generation),
   /** Adds text at the end of a note (on a new line), creating the note if it's missing. */
   append: (path: string, content: string, root?: string) => cmd.appendFile(path, content, root ?? null),
-  mkdir: (path: string) => cmd.makeDir(path),
-  rename: (from: string, to: string) => cmd.renamePath(from, to),
+  mkdir: (path: string, generation = sessionGeneration()) => cmd.makeDir(path, generation),
+  rename: (from: string, to: string, generation = sessionGeneration()) => cmd.renamePath(from, to, generation),
   unfinishedRenames: () => cmd.unfinishedRenames(),
   /** Rewrites the links an unfinished move left pointing at the old name. */
-  fixLinks: (id: number) => cmd.fixLinks(id),
-  remove: (path: string) => cmd.deletePath(path),
+  fixLinks: (id: number, generation = sessionGeneration()) => cmd.fixLinks(id, generation),
+  remove: (path: string, generation = sessionGeneration()) => cmd.deletePath(path, generation),
   absolutePath: (path: string) => cmd.absolutePath(path),
   /** Drag-out to Finder (dragOut.ts): adds, restores and forgets the tree drag's files. */
   dragOutAttach: (paths: string[]) => cmd.dragOutAttach(paths),
@@ -217,8 +228,10 @@ export const api = {
   proposalContent: (id: number) => cmd.proposalContent(id),
   /** The file as it was when the agent proposed (to show what the person changed since). */
   proposalBase: (id: number) => cmd.proposalBase(id),
-  acceptProposal: (id: number, force = false, content: string | null = null) => cmd.acceptProposal(id, force, content),
-  rejectProposal: (id: number, reason: string | null) => cmd.rejectProposal(id, reason),
+  acceptProposal: (id: number, force = false, content: string | null = null, generation = sessionGeneration()) =>
+    cmd.acceptProposal(id, force, content, generation),
+  rejectProposal: (id: number, reason: string | null, generation = sessionGeneration()) =>
+    cmd.rejectProposal(id, reason, generation),
   backlinks: (path: string) => cmd.backlinks(path),
   /** Every note and the links between notes, for the graph view. */
   linkGraph: () => cmd.linkGraph(),
@@ -242,11 +255,12 @@ export const api = {
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   linkMention: (source: string, line: number, text: string, target: string) =>
     cmd.linkMention(source, line, text, target),
-  setAgentRules: (rules: AgentRule[]) => cmd.setAgentRules(rules),
+  setAgentRules: (rules: AgentRule[], generation = sessionGeneration()) => cmd.setAgentRules(rules, generation),
   versionContent: (id: number) => cmd.versionContent(id),
-  restoreVersion: (path: string, id: number, expectedHash: string | null) => cmd.restoreVersion(path, id, expectedHash),
+  restoreVersion: (path: string, id: number, expectedHash: string | null, generation = sessionGeneration()) =>
+    cmd.restoreVersion(path, id, expectedHash, generation),
   aiActivity: () => cmd.aiActivity(null),
-  undoChange: (id: number) => cmd.undoChange(id),
+  undoChange: (id: number, generation = sessionGeneration()) => cmd.undoChange(id, generation),
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),
@@ -305,7 +319,9 @@ export async function openExternal(url: string): Promise<void> {
 }
 
 export const onIndexHealth = (cb: (event: { root: string; health: import("./types").IndexHealth }) => void) =>
-  listenTo<{ root: string; health: import("./types").IndexHealth }>("index-health", cb);
+  listenTo<{ session?: VaultSession; root: string; health: import("./types").IndexHealth }>("index-health", (event) => {
+    if (isCurrentSession(event.session)) cb(event);
+  });
 
 /** Subscribes to background indexing progress. Returns an unsubscribe function. */
 export async function onIndexProgress(cb: (p: IndexProgress) => void): Promise<() => void> {

@@ -1,4 +1,4 @@
-import { bindVaultSession, vaultOperation } from "./vaultSession";
+import { bindVaultSession, sessionGeneration, vaultOperation } from "./vaultSession";
 import { create } from "zustand";
 import { usePlanning } from "./planning";
 import { useChat, listenToChat } from "./chat";
@@ -366,9 +366,10 @@ export const useVault = create<VaultState>((set, get) => {
 
     async rename(from, to) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       if (from === to) return from;
       try {
-        const { path: out, updated_links_in } = await api.rename(from, to);
+        const { path: out, updated_links_in } = await api.rename(from, to, generation);
         if (!current()) return null;
         // Reload open notes whose links were rewritten (unsaved ones get the conflict prompt).
         for (const p of updated_links_in) {
@@ -393,8 +394,9 @@ export const useVault = create<VaultState>((set, get) => {
 
     async fixLinks(id) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       try {
-        const { updated_links_in, failed_links_in } = await api.fixLinks(id);
+        const { updated_links_in, failed_links_in } = await api.fixLinks(id, generation);
         if (!current()) return false;
         for (const p of updated_links_in) {
           const b = useWorkspace.getState().buffers[p];
@@ -418,8 +420,9 @@ export const useVault = create<VaultState>((set, get) => {
 
     async remove(path) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       try {
-        await api.remove(path);
+        await api.remove(path, generation);
         if (!current()) return false;
         await get().refresh();
         if (!current()) return false;
@@ -465,10 +468,11 @@ export const useVault = create<VaultState>((set, get) => {
 
     async setBookmarks(paths) {
       const current = vaultOperation();
+      const generation = sessionGeneration();
       const prev = get().bookmarks;
       set({ bookmarks: paths });
       try {
-        await api.setBookmarks(paths);
+        await api.setBookmarks(paths, generation);
         if (!current()) return undefined;
       } catch (e) {
         if (!current()) return undefined;

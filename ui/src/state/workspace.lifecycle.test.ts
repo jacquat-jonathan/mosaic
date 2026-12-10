@@ -53,7 +53,7 @@ test("a late save acknowledgement cannot clean a new vault's draft", async () =>
       }),
   );
   const pending = ws().save("Same.md");
-  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "/old");
+  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "");
   selectRoot("/new");
   await ws().restoreLayout("/new");
   useWorkspace.setState({ buffers: { "Same.md": buffer } });
@@ -91,7 +91,7 @@ test("same-root reactivation invalidates an in-flight save before layout restora
       }),
   );
   const pending = ws().save("Same.md");
-  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "/old");
+  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "");
   selectRoot("/old");
   useWorkspace.setState({ buffers: { "Same.md": buffer } });
   resolve({ path: "Same.md", hash: "stale acknowledgement" } as Awaited<ReturnType<typeof api.write>>);

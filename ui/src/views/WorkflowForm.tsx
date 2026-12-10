@@ -281,7 +281,6 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             menu,
           ),
           source.hash,
-          initialRoot,
         );
         if (useVault.getState().vault?.root !== initialRoot) return;
         path = chosen.path;

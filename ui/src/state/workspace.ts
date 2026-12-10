@@ -8,6 +8,7 @@ import { isSpecialTab } from "../views/specialTabs";
 import { api } from "../ipc/api";
 import { errorMessage, isCoreError, type FileKind } from "../ipc/types";
 import { useVault } from "./vault";
+import { sessionGeneration } from "./vaultSession";
 import { vaultPrefs } from "./vaultPreferences";
 import { hasDraft, leaveDraft } from "./drafts";
 import { prefs } from "./settings";
@@ -460,14 +461,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     async save(path) {
       const current = operation(),
         key = operationKey(path),
-        root = useVault.getState().vault?.root;
+        generation = sessionGeneration();
       clearTimeout(saveTimers.get(path));
       const b = get().buffers[path];
       if (!b?.dirty || b.readOnly || b.content === null || b.conflict || b.deleted) return;
       const content = b.content;
       saving.add(key);
       try {
-        const w = await api.write(path, content, b.baseHash || null, root);
+        const w = await api.write(path, content, b.baseHash || null, generation);
         if (!current()) return;
         const now = get().buffers[path];
         retries.delete(path);

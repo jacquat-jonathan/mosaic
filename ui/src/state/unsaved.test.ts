@@ -77,7 +77,7 @@ test("quitting right after typing saves the last words before the app exits", as
   await vi.waitFor(() => expect(finish).toHaveBeenCalled());
   off();
   expect(hold).toHaveBeenCalled();
-  expect(write).toHaveBeenCalledWith("Idea.md", "the last words", "base", "/a");
+  expect(write).toHaveBeenCalledWith("Idea.md", "the last words", "base", "1");
   expect(finish).toHaveBeenCalledWith(true);
   expect(ws().buffers["Idea.md"].dirty).toBe(false);
 });
@@ -117,7 +117,7 @@ test("switching vaults with a pending autosave saves it to the vault it was type
   ws().edit("Ideas.md", "typed in vault A");
   await useVault.getState().openVault("/b");
   expect(write).toHaveBeenCalledTimes(1);
-  expect(write).toHaveBeenCalledWith("Ideas.md", "typed in vault A", "base", "/a");
+  expect(write).toHaveBeenCalledWith("Ideas.md", "typed in vault A", "base", "1");
   expect(useVault.getState().vault).toBe(vaultB);
   await new Promise((done) => setTimeout(done, AUTOSAVE_MS + 50));
   expect(write).toHaveBeenCalledTimes(1);
@@ -216,7 +216,7 @@ test("closing a tab with unsaved changes saves them at once", async () => {
   ws().edit("Draft.md", "keep this");
   ws().closeTab("p", "Draft.md");
   expect(ws().panes[0].tabs).toEqual(["Other.md"]);
-  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("Draft.md", "keep this", "base", "/a"));
+  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("Draft.md", "keep this", "base", "1"));
   expect(ask).not.toHaveBeenCalled();
 });
 
@@ -227,6 +227,6 @@ test("reconnecting saves the changes kept while the vault was away", async () =>
   const write = vi.spyOn(api, "write").mockResolvedValue({ path: "Away.md", hash: "new" } as Written);
   show(note("Away.md", { content: "offline words", dirty: true, error: "io error" }));
   await useVault.getState().openVault("/a", { preserveWorkspace: true });
-  expect(write).toHaveBeenCalledWith("Away.md", "offline words", "base", "/a");
+  expect(write).toHaveBeenCalledWith("Away.md", "offline words", "base", "3");
   expect(ws().buffers["Away.md"]).toMatchObject({ dirty: false, error: null });
 });

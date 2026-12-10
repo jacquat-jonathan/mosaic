@@ -42,7 +42,7 @@ test("reconnection preserves unsaved buffers and panes, then reconciles their di
   expect(useWorkspace.getState().panes).toBe(panes);
   expect(useWorkspace.getState().buffers["draft.md"].content).toBe("Unsaved words");
   // Kept through the outage, then saved once the vault is back.
-  expect(write).toHaveBeenCalledWith("draft.md", "Unsaved words", "base", "/vault");
+  expect(write).toHaveBeenCalledWith("draft.md", "Unsaved words", "base", "");
   expect(useWorkspace.getState().buffers["draft.md"].dirty).toBe(false);
   expect(restore).not.toHaveBeenCalled();
   expect(reconcile).toHaveBeenCalledWith("draft.md");

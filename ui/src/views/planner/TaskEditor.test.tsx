@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../ipc/api";
 import type { Agent, PlannerEpic, PlannerTask, PlannerWorkSession } from "../../ipc/types";
@@ -720,5 +721,121 @@ describe("unsaved edits", () => {
     await user.click(screen.getByRole("button", { name: "Close task editor" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(ask).not.toHaveBeenCalled();
+  });
+});
+
+/** Stands in for the Board: whatever the editor writes comes back as the task it shows, as after a reload. */
+function Board({ initial, changed }: { initial: PlannerTask; changed(task: PlannerTask | null): void }) {
+  const [shown, setShown] = useState(initial);
+  return (
+    <TaskEditor
+      key={shown.id}
+      task={shown}
+      epics={[epic()]}
+      tasks={[shown]}
+      onChanged={(value) => {
+        changed(value);
+        if (value) setShown(value);
+      }}
+      onClose={vi.fn()}
+      onReload={vi.fn()}
+    />
+  );
+}
+
+describe("the reminder", () => {
+  const later = "2099-01-05T08:00:00Z";
+  const pick = async (user: ReturnType<typeof userEvent.setup>, trigger: RegExp, option: RegExp) => {
+    await user.click(screen.getByRole("button", { name: trigger }));
+    const picker = screen.getByRole("dialog", { name: "Reminder for Ship release" });
+    await user.click(within(picker).getByRole("button", { name: option }));
+  };
+  test("is set from a quick choice on the task's revision and shown at once", async () => {
+    const user = userEvent.setup();
+    const remind = vi.spyOn(api, "setPlannerTaskReminder").mockResolvedValue(task({ revision: 4, remind_at: later }));
+    const changed = vi.fn();
+    render(
+      <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={changed} onClose={vi.fn()} onReload={vi.fn()} />,
+    );
+    await pick(user, /^Set a reminder for Ship release$/, /^Tomorrow morning/);
+    await waitFor(() => expect(remind).toHaveBeenCalledOnce());
+    const [id, revision, at] = remind.mock.calls[0];
+    expect([id, revision]).toEqual(["task-1", 3]);
+    expect(at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:00Z$/);
+    expect(new Date(at as string).getHours()).toBe(9);
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ revision: 4, remind_at: later }));
+    // Before the Board reloads the task, the editor already shows the new reminder.
+    expect(await screen.findByRole("button", { name: /^Reminder: .*Change it$/ })).toBeTruthy();
+  });
+
+  test("is removed", async () => {
+    const user = userEvent.setup();
+    const remind = vi.spyOn(api, "setPlannerTaskReminder").mockResolvedValue(task({ revision: 4 }));
+    render(
+      <TaskEditor
+        task={task({ remind_at: later })}
+        epics={[epic()]}
+        tasks={[]}
+        onChanged={vi.fn()}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+    await pick(user, /^Reminder: .*Change it$/, /^Remove reminder$/);
+    await waitFor(() => expect(remind).toHaveBeenCalledWith("task-1", 3, null));
+    expect(await screen.findByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
+  });
+
+  test("saves unsaved edits first and lands on the saved revision, while the Board reloads", async () => {
+    const user = userEvent.setup();
+    const update = vi
+      .spyOn(api, "updatePlannerTask")
+      .mockResolvedValue(task({ revision: 4, description: "Check every platform twice" }));
+    const remind = vi
+      .spyOn(api, "setPlannerTaskReminder")
+      .mockResolvedValue(task({ revision: 5, description: "Check every platform twice", remind_at: later }));
+    const changed = vi.fn();
+    render(<Board initial={task()} changed={changed} />);
+    await user.type(screen.getByLabelText("Description"), " twice");
+    await pick(user, /^Set a reminder for Ship release$/, /^In 1 hour/);
+    await waitFor(() => expect(remind).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ expected_revision: 3, description: "Check every platform twice" }),
+    );
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(remind.mock.invocationCallOrder[0]);
+    expect(remind.mock.calls[0][1]).toBe(4);
+    await waitFor(() => expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 5 })));
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", "Check every platform twice");
+    expect(screen.getByRole("button", { name: /^Reminder: .*Change it$/ })).toBeTruthy();
+  });
+
+  test.each([
+    ["a conflict", { code: "conflict", message: "revision changed" }, "revision changed", true],
+    ["a failure", new Error("Planner is busy"), "Planner is busy", false],
+  ])("shows %s after the saved edits were reloaded", async (_name, reason, text, conflict) => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "updatePlannerTask").mockResolvedValue(
+      task({ revision: 4, description: "Check every platform twice" }),
+    );
+    let fail: (reason: unknown) => void = () => {};
+    const remind = vi.spyOn(api, "setPlannerTaskReminder").mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const changed = vi.fn();
+    render(<Board initial={task()} changed={changed} />);
+    await user.type(screen.getByLabelText("Description"), " twice");
+    await pick(user, /^Set a reminder for Ship release$/, /^In 1 hour/);
+    await waitFor(() => expect(remind).toHaveBeenCalledOnce());
+    // The Board has shown the saved revision by the time the reminder fails.
+    await waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ revision: 4 })));
+    await act(async () => fail(reason));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(!!screen.queryByRole("button", { name: "Reload" })).toBe(conflict);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
   });
 });

@@ -245,7 +245,10 @@ describe("browser mock file and query behavior", () => {
     expect(await invoke<Record<string, unknown>>("vault_preferences")).toMatchObject({ daily_format: "DD-MM-YYYY" });
     await rejects("set_vault_preferences", { patch: {}, root: "/wrong" }, "invalid");
     await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/coverage" });
-    await rejects("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" }, "invalid");
+    // A second note for the date no longer blocks the day (core picks the daily folder's note).
+    expect(await invoke("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" })).toMatchObject({
+      days: [{ date: "2026-10-28" }],
+    });
     await invoke("delete_path", { path: "Coverage/28-10-2026.md" });
     await invoke("set_vault_preferences", {
       patch: { daily_format: "YYYYMMDD" },

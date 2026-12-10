@@ -227,8 +227,9 @@ the release**. It requires every Check job except **CI feedback** by name (`requ
 from `check.yml`, so a renamed job or changed shard count fails CI before a release); an
 unsuccessful additional job also blocks. That merge's tree must equal the release
 commit's tree, so the run tested exactly the released source. This binds validation to
-the intended merge, not a later unrelated main commit. API errors, missing/truncated results and stale
-origin/main fail closed. Fetch before retrying; do not move a tag to satisfy the check.
+the intended merge, not a later unrelated main commit. API errors, missing/truncated results and an
+origin/main that the remote main does not fast-forward (per GitHub's compare API) fail closed;
+a PR merged into main while the sign job runs does not. Fetch before retrying; do not move a tag to satisfy the check.
 
 After the tag exists remotely, the same read-only check is available locally from an
 exact checkout of that release commit:

@@ -49,7 +49,15 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   const remote = new Map(git('ls-remote', 'origin', ref, `${ref}^{}`, 'refs/heads/main').split('\n').map(line => line.split(/\s+/).reverse()));
   assert.equal(remote.get(ref), tagObject, 'Remote tag object changed or missing');
   assert.equal(remote.get(`${ref}^{}`), commit, 'Remote tag target changed');
-  assert.equal(remote.get('refs/heads/main'), main, 'origin/main is stale; fetch and retry');
+  const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
+  const remoteMain = remote.get('refs/heads/main');
+  assert.match(remoteMain ?? '', /^[0-9a-f]{40}$/, 'Remote main missing');
+  if (remoteMain !== main) {
+    // Main moved after this checkout fetched it. The earliest merge containing the release can't
+    // change while main only moves forward, so accept a remote main that is a fast-forward of ours.
+    const comparison = get(`repos/${repo}/compare/${main}...${remoteMain}`);
+    assert(comparison?.status === 'ahead' && comparison.behind_by === 0, 'origin/main is stale and not a fast-forward; fetch and retry');
+  }
   // The earliest first-parent main commit containing the release is the intended merge,
   // not whatever newer commit happens to be main today.
   const firstParent = git('rev-list', '--first-parent', '--reverse', main).split('\n');
@@ -67,7 +75,6 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   // release.yml doesn't rerun the tests: the main Check below stands in for them. That holds only
   // when the merge's tree is the release commit's tree, i.e. nothing else merged in between.
   assert.equal(git('rev-parse', `${merge}^{tree}`), git('rev-parse', `${commit}^{tree}`), 'Main merge tree differs from release commit; its Check did not test this source');
-  const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
   const runData = get(`repos/${repo}/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${merge}&per_page=100`);
   const runs = runData.workflow_runs;
   assert(Array.isArray(runs) && Number.isSafeInteger(runData.total_count) && runData.total_count >= 0 && runData.total_count <= 100 && runs.length === runData.total_count, 'Ambiguous or truncated Check run history');

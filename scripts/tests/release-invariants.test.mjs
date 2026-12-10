@@ -245,3 +245,19 @@ test('the trusted key list the release key tool checks is the one the app ships'
   assert.ok(trustedKeys(source).length >= 1);
   for (const key of trustedKeys(source)) assert.match(key, /^[0-9a-f]{64}$/);
 });
+test('a main that moved forward after the checkout fetched it still passes; a rewritten one fails', t => {
+  const f = released(t), { sha } = merge(f);
+  // Another PR merges into main on the remote; this checkout's origin/main stays at the merge.
+  f.git('checkout', 'main'); f.git('commit', '--allow-empty', '-m', 'Merged meanwhile'); f.git('push', 'origin', 'main');
+  const newer = f.git('rev-parse', 'HEAD'); f.git('update-ref', 'refs/remotes/origin/main', sha); f.git('checkout', 'release/0.2.0');
+  const compared = [];
+  const api = status => path => {
+    if (path.includes('/compare/')) { compared.push(path); return { status, behind_by: status === 'ahead' ? 0 : 1 }; }
+    return apiFor(sha)(path);
+  };
+  const result = preflight({ cwd: f.root, tag: 'v0.2.0', api: api('ahead') });
+  assert.equal(result.merge, sha); assert.equal(result.main, sha);
+  assert.deepEqual(compared, [`repos/jacquat-jonathan/mosaic/compare/${sha}...${newer}`]);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: api('diverged') }), /not a fast-forward/);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: api('behind') }), /not a fast-forward/);
+});

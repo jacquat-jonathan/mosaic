@@ -625,56 +625,59 @@ function TimedItem({
   };
   const handle =
     item.kind !== "overlay"
-      ? (["start", "end"] as const).map((edge) => (
-          <span
-            key={edge}
-            className={`planner-resize-handle resize-${edge}`}
-            role="button"
-            tabIndex={0}
-            draggable={false}
-            aria-label={`Resize ${item.event?.title ?? item.session?.task_title ?? "calendar item"} ${edge} in 15 minute steps`}
-            onPointerDown={(event: PointerEvent<HTMLSpanElement>) => {
-              if (event.button !== 0) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const day = event.currentTarget.closest(".planner-time-day")!;
-              resizeStart.current = {
-                y: event.clientY,
-                edge,
-                pixelsPerHour: day.getBoundingClientRect().height / HOURS.length || hourHeight,
-              };
-              setResize({ edge, delta: 0 });
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={(event: PointerEvent<HTMLSpanElement>) => {
-              if (resizeStart.current) setResize({ edge, delta: pointerDelta(event.clientY) });
-            }}
-            onPointerUp={(event: PointerEvent<HTMLSpanElement>) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (!resizeStart.current) return;
-              const delta = pointerDelta(event.clientY);
-              resizeStart.current = null;
-              setResize(null);
-              commitResize(delta, edge);
-            }}
-            onPointerCancel={() => {
-              resizeStart.current = null;
-              setResize(null);
-            }}
-            onLostPointerCapture={() => {
-              resizeStart.current = null;
-              setResize(null);
-            }}
-            onClick={(event: MouseEvent<HTMLSpanElement>) => event.stopPropagation()}
-            onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
-              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-              event.preventDefault();
-              event.stopPropagation();
-              commitResize(event.key === "ArrowUp" ? -CALENDAR_MINUTES_PER_STEP : CALENDAR_MINUTES_PER_STEP, edge);
-            }}
-          />
-        ))
+      ? (["start", "end"] as const)
+          // An edge cut at midnight is not the item's real start or end.
+          .filter((edge) => (edge === "start" ? !item.continued : !item.continues))
+          .map((edge) => (
+            <span
+              key={edge}
+              className={`planner-resize-handle resize-${edge}`}
+              role="button"
+              tabIndex={0}
+              draggable={false}
+              aria-label={`Resize ${item.event?.title ?? item.session?.task_title ?? "calendar item"} ${edge} in 15 minute steps`}
+              onPointerDown={(event: PointerEvent<HTMLSpanElement>) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const day = event.currentTarget.closest(".planner-time-day")!;
+                resizeStart.current = {
+                  y: event.clientY,
+                  edge,
+                  pixelsPerHour: day.getBoundingClientRect().height / HOURS.length || hourHeight,
+                };
+                setResize({ edge, delta: 0 });
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event: PointerEvent<HTMLSpanElement>) => {
+                if (resizeStart.current) setResize({ edge, delta: pointerDelta(event.clientY) });
+              }}
+              onPointerUp={(event: PointerEvent<HTMLSpanElement>) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!resizeStart.current) return;
+                const delta = pointerDelta(event.clientY);
+                resizeStart.current = null;
+                setResize(null);
+                commitResize(delta, edge);
+              }}
+              onPointerCancel={() => {
+                resizeStart.current = null;
+                setResize(null);
+              }}
+              onLostPointerCapture={() => {
+                resizeStart.current = null;
+                setResize(null);
+              }}
+              onClick={(event: MouseEvent<HTMLSpanElement>) => event.stopPropagation()}
+              onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                event.stopPropagation();
+                commitResize(event.key === "ArrowUp" ? -CALENDAR_MINUTES_PER_STEP : CALENDAR_MINUTES_PER_STEP, edge);
+              }}
+            />
+          ))
       : null;
   const grabOffsetHours = (drag: DragEvent<HTMLDivElement>) => {
     const rect = drag.currentTarget.getBoundingClientRect(),
@@ -690,11 +693,11 @@ function TimedItem({
         tabIndex={0}
         className={`planner-timed-item event${height >= (designSystem ? 40 : MIN_MULTILINE_TITLE_HEIGHT) ? " multiline-title" : ""}`}
         title={event.title}
-        draggable={!resize}
+        draggable={!resize && !item.continued}
         style={style}
         onPointerDownCapture={notePress}
         onDragStart={(drag) => {
-          if (resizeStart.current || pressedOnHandle.current) {
+          if (resizeStart.current || pressedOnHandle.current || item.continued) {
             drag.preventDefault();
             return;
           }
@@ -747,10 +750,10 @@ function TimedItem({
       className={`planner-timed-item session status-${session.task_status}`}
       role="button"
       tabIndex={0}
-      draggable={!resize}
+      draggable={!resize && !item.continued}
       onPointerDownCapture={notePress}
       onDragStart={(event) => {
-        if (resizeStart.current || pressedOnHandle.current) {
+        if (resizeStart.current || pressedOnHandle.current || item.continued) {
           event.preventDefault();
           return;
         }

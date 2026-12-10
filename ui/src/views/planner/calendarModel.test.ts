@@ -81,6 +81,10 @@ describe("planner calendar presentation", () => {
     expect(on("2026-10-13")).toEqual([[22, 24]]);
     expect(on("2026-10-14")).toEqual([[0, 1.5]]);
     expect(on("2026-10-15")).toEqual([]);
+    const flags = (day: string) =>
+      timedLayout(late, [] as CalendarWorkSession[], day, [], "UTC").map((item) => [item.continued, item.continues]);
+    expect(flags("2026-10-13")).toEqual([[false, true]]);
+    expect(flags("2026-10-14")).toEqual([[true, false]]);
   });
   it("draws a timed event over several days on each of them", () => {
     const conference = [event("conf", "2026-10-12T09:00:00Z", "2026-10-14T17:00:00Z")],

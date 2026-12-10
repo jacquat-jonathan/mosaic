@@ -9,7 +9,7 @@ import type {
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG, isoDay, touchesDay } from "./calendarModel";
 import { SubscribedMark } from "./SubscribedMark";
-import { viewerZone } from "./zonedTime";
+import { toZoned, viewerZone } from "./zonedTime";
 
 type MonthEntry =
   | { kind: "event"; key: string; label: string; color: string; event: EventOccurrence }
@@ -68,6 +68,10 @@ export function MonthView({
   }, [contextTarget]);
   // Timed items sit on every day they touch on the viewer's clock, as in Week view.
   const zone = viewerZone();
+  // A timed item shown on a later day of its run moves from its first day only: dropping that
+  // copy elsewhere would shift the item by the days between.
+  const startsHere = (item: { all_day: boolean; start_value: string }, day: string) =>
+    item.all_day || toZoned(item.start_value, zone).day === day;
   const weekdays = days.slice(0, 5).map((day) => day.toLocaleDateString(undefined, { weekday: "short" }));
   const openMenu = (event: MouseEvent, target: ContextItem) => {
     event.preventDefault();
@@ -195,7 +199,7 @@ export function MonthView({
               entry.kind === "event" ? (
                 <button
                   className="planner-month-item event-card"
-                  draggable
+                  draggable={startsHere(entry.event, day)}
                   style={{ borderColor: entry.color }}
                   key={entry.key}
                   onDragStart={(drag) => {
@@ -235,7 +239,7 @@ export function MonthView({
                   className="planner-month-item"
                   role="button"
                   tabIndex={0}
-                  draggable
+                  draggable={startsHere(entry.session.session, day)}
                   style={{ borderColor: entry.color }}
                   key={entry.key}
                   onDragStart={(drag) => {

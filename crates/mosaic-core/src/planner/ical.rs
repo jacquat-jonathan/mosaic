@@ -533,6 +533,9 @@ fn parse_event(
                     .with_timezone(&tz)
             };
             super::recurrence::validated_rfc_rule(rule, date)?;
+            // The planner refuses a rule with no occurrence from the start, so preview says so
+            // here and keeps the event once, rather than letting the import fail.
+            super::recurrence::ensure_occurs(start.0, &start.1, &start.2, rule)?;
         }
         Ok(rule)
     }) {
@@ -1928,6 +1931,43 @@ mod compatibility_tests {
         assert_eq!(
             found,
             vec![("2026-04-03T13:00:00.000Z".to_string(), "Moved".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_series_with_no_occurrence_from_its_start_imports_once_with_a_warning() {
+        // Wednesday start, Mondays only, ending that Friday: the rule itself never occurs.
+        let content = calendar(&format!(
+            "{}\n{}",
+            event(
+                "UID:split\nSUMMARY:Split\nDTSTART:20260311T090000Z\nDTEND:20260311T100000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260313T235959Z"
+            ),
+            event("UID:other\nSUMMARY:Other\nDTSTART:20260312T090000Z\nDTEND:20260312T100000Z"),
+        ));
+        let mut store = PlannerStore::in_memory().unwrap();
+        let preview = store.preview_ical_import("file", &content, "UTC").unwrap();
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("Split: recurrence could not be read")),
+            "{:?}",
+            preview.warnings
+        );
+        let keys = preview
+            .candidates
+            .iter()
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>();
+        let imported = store.import_ical(&preview, &keys, false).unwrap();
+        assert_eq!(imported.imported_event_ids.len(), 2);
+        assert_eq!(
+            store
+                .calendar_range("2026-03-11", "2026-03-12")
+                .unwrap()
+                .events
+                .len(),
+            2
         );
     }
 

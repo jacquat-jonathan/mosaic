@@ -64,6 +64,10 @@ export type TimedCalendarItem = {
   overlay?: CalendarOverlayOccurrence;
   column: number;
   columns: number;
+  /** This day shows a later part of an item that started on an earlier day. */
+  continued: boolean;
+  /** The item runs on past the end of this day. */
+  continues: boolean;
 };
 /**
  * The part of an item on `day`, as hours since that day's midnight on the viewer's clock: an item
@@ -80,8 +84,12 @@ const daySpan = (startValue: string, endValue: string, day: string, zone: string
   const touches = start < dayEnd && (end > dayStart || (end === start && start >= dayStart));
   if (!touches) return null;
   return {
-    start: start <= dayStart ? 0 : localHour(startValue, zone),
+    start: start < dayStart ? 0 : localHour(startValue, zone),
     end: end >= dayEnd ? 24 : localHour(new Date(end).toISOString(), zone),
+    // Parts of an item that started the day before or runs into the next day: moving or
+    // resizing them by their own hours would move the item's real start or end.
+    continued: start < dayStart,
+    continues: end > dayEnd,
   };
 };
 

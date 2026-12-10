@@ -209,7 +209,7 @@ be opened until you update the registration.
 
 ### Tools
 
-The server has 109 tools (this list is checked against the server by a test):
+The server's tools (a test checks this list against the server):
 
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder

@@ -1684,7 +1684,10 @@ fn without_any_vault_it_connects_and_picks_up_the_first_one_opened() {
     // Never opened a vault in the app (no settings.json): the handshake still succeeds.
     let mut c = Client::start_with(None, &settings, &home.path().join("cache"));
     let tools = c.request("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 109);
+    assert_eq!(
+        tools["result"]["tools"].as_array().unwrap().len(),
+        readme_tools().len()
+    );
     let resources = c.request("resources/list", json!({}));
     assert_eq!(resources["result"]["resources"], json!([]));
     let (err, msg) = c.call("list_files", json!({}));
@@ -2269,7 +2272,7 @@ fn the_connection_test_reports_a_working_server_with_and_without_a_vault() {
 
     let r = probe(bin, &["mcp".into()], &env, timeout);
     assert!(r.ok, "{r:?}");
-    assert_eq!(r.tools, 109);
+    assert_eq!(r.tools as usize, readme_tools().len());
     assert_eq!(r.server_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(r.no_vault.unwrap().contains("No Mosaic vault is open"));
 
@@ -2509,14 +2512,19 @@ fn tauri_commands_are_covered_by_mcp() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The tools README.md lists. `readme_lists_every_mcp_tool` keeps it equal to the server's, so
+/// tests that need the tool count read it here instead of repeating a number.
+fn readme_tools() -> std::collections::BTreeSet<String> {
+    let readme = repo_file("README.md");
+    code_spans(marked(&readme, "mcp-tools", "README.md"))
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
 #[test]
 fn readme_lists_every_mcp_tool() {
-    let readme = repo_file("README.md");
-    let listed: std::collections::BTreeSet<String> =
-        code_spans(marked(&readme, "mcp-tools", "README.md"))
-            .into_iter()
-            .map(String::from)
-            .collect();
+    let listed = readme_tools();
     let tools = tool_names();
     let missing: Vec<_> = tools.difference(&listed).collect();
     let stale: Vec<_> = listed.difference(&tools).collect();

@@ -7,9 +7,7 @@
 //! can be replaced in tests.
 
 use crate::api::{AppScope, Context};
-use crate::planner::{
-    OverlayOccurrence, ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,
-};
+use crate::planner::{OverlayOccurrence, ParsedFeed};
 use crate::settings::Settings;
 use crate::{Error, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -22,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use reqwest::Url;
@@ -281,6 +280,45 @@ pub struct CalendarSubscriptions<S, F> {
     settings_dir: Option<PathBuf>,
     secrets: S,
     fetcher: F,
+    parsed: ParsedFeeds,
+}
+
+/// Cached feeds already parsed, by cache file (unique per download) and fallback time zone, so
+/// moving through the calendar doesn't re-read and re-parse every feed.
+type ParsedFeeds = Mutex<HashMap<(String, String), Arc<ParsedFeed>>>;
+
+/// At most this many warnings are kept with a subscription, each shortened, so a feed with
+/// thousands of them doesn't fill the settings file and the calendar.
+const SHOWN_WARNINGS: usize = 3;
+const WARNING_CHARS: usize = 200;
+
+/// A short note about a feed's warnings: how many, and the first few.
+fn warning_summary(warnings: &[String]) -> Option<String> {
+    if warnings.is_empty() {
+        return None;
+    }
+    let shown = warnings
+        .iter()
+        .take(SHOWN_WARNINGS)
+        .map(|warning| {
+            if warning.chars().count() > WARNING_CHARS {
+                format!(
+                    "{}…",
+                    warning.chars().take(WARNING_CHARS).collect::<String>()
+                )
+            } else {
+                warning.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(match warnings.len() {
+        1 => format!("Calendar imported with a warning: {shown}"),
+        count if count <= SHOWN_WARNINGS => {
+            format!("Calendar imported with {count} warnings: {shown}")
+        }
+        count => format!("Calendar imported with {count} warnings, including: {shown}"),
+    })
 }
 
 impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
@@ -292,6 +330,7 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
             settings_dir: None,
             secrets,
             fetcher,
+            parsed: Mutex::default(),
         }
     }
 
@@ -595,7 +634,14 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
         let key = self.vault_key(vault_root)?;
         let store = self.load()?;
         let mut items = store.vault_ids.get(&key).cloned().unwrap_or_default();
-        let occurrences = cached_overlays(&mut items, &self.cache_directory()?, from, to, timezone);
+        let occurrences = cached_overlays(
+            &mut items,
+            &self.cache_directory()?,
+            &self.parsed,
+            from,
+            to,
+            timezone,
+        );
         Ok(OverlayRange {
             subscriptions: items
                 .iter()
@@ -666,36 +712,35 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
                 .unwrap_or(&subscription.id),
         )?;
         let parsed = normalized_url(&url)?;
-        let cached = fs::read_to_string(self.cache_path(subscription)?).ok();
+        // Warnings name the zone floating times are read in: this computer's, as in the calendar.
+        let zone = local_timezone();
+        // One parse of the cached copy answers validity, warnings and color.
+        let cached = fs::read_to_string(self.cache_path(subscription)?)
+            .ok()
+            .and_then(|content| ParsedFeed::parse(&content, &zone).ok());
         let mut validators = Validators {
             etag: subscription.etag.clone(),
             last_modified: subscription.last_modified.clone(),
             resource_hash: subscription.validator_resource_hash.clone(),
         };
-        if !cached
-            .as_deref()
-            .is_some_and(|content| validate_ical(content, "UTC").is_ok())
-        {
+        if cached.is_none() {
             validators.resource_hash = None;
         }
         let Some(feed) = self.fetcher.fetch(parsed, &validators).await? else {
             subscription.last_success =
                 Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-            let warnings = cached
-                .as_deref()
-                .map(|content| ical_warnings(content, "UTC"))
-                .transpose()?
-                .unwrap_or_default();
-            subscription.last_error = (!warnings.is_empty())
-                .then(|| format!("Calendar imported with warnings: {}", warnings.join(" ")));
+            subscription.last_error = cached
+                .as_ref()
+                .and_then(|cached| warning_summary(cached.warnings()));
             // Feeds cached before Mosaic read calendar colors get theirs on the next check.
             if subscription.source_color.is_none() {
-                subscription.source_color = cached.as_deref().and_then(ical_calendar_color);
+                subscription.source_color = cached
+                    .as_ref()
+                    .and_then(|cached| cached.color().map(str::to_string));
             }
             return Ok(());
         };
-        validate_ical(&feed.content, "UTC")?;
-        let warnings = ical_warnings(&feed.content, "UTC")?;
+        let downloaded = ParsedFeed::parse(&feed.content, &zone)?;
         let directory = self.cache_directory()?;
         let mut temporary = tempfile::Builder::new()
             .prefix("feed-")
@@ -711,10 +756,9 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
         subscription.etag = feed.etag;
         subscription.last_modified = feed.last_modified;
         subscription.validator_resource_hash = Some(feed.url_hash);
-        subscription.source_color = ical_calendar_color(&feed.content);
+        subscription.source_color = downloaded.color().map(str::to_string);
         subscription.last_success = Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-        subscription.last_error = (!warnings.is_empty())
-            .then(|| format!("Calendar imported with warnings: {}", warnings.join(" ")));
+        subscription.last_error = warning_summary(downloaded.warnings());
         Ok(())
     }
 }
@@ -1125,7 +1169,9 @@ async fn download_feed(
                 content,
                 etag,
                 last_modified,
-                url_hash: url_hash(&final_url),
+                // The URL this hop requested, which is where the next refresh sends its
+                // validators: the server may redirect it elsewhere each time.
+                url_hash: url_hash(&url),
             }));
         }
         url = html_feed_url(&content, &final_url)?;
@@ -1138,29 +1184,47 @@ async fn download_feed(
 fn cached_overlays(
     items: &mut [Subscription],
     directory: &Path,
+    parsed: &ParsedFeeds,
     from: &str,
     to: &str,
     timezone: &str,
 ) -> Vec<OverlayOccurrence> {
     let mut occurrences = Vec::new();
+    let mut cache = parsed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Only the current downloads stay parsed.
+    let current = items
+        .iter()
+        .map(|item| item.cache_file.clone())
+        .collect::<HashSet<_>>();
+    cache.retain(|(file, _), _| current.contains(file));
     for subscription in items.iter_mut().filter(|item| item.visible) {
         let path = directory.join(&subscription.cache_file);
         if !path.is_file() {
             continue;
         }
-        let result = fs::read_to_string(&path)
-            .map_err(|error| io_error(path.display().to_string(), error))
-            .and_then(|content| {
-                overlay_occurrences(
-                    &content,
-                    &subscription.id,
-                    &subscription.name,
-                    Some(subscription.color.clone()),
-                    from,
-                    to,
-                    timezone,
-                )
-            });
+        let key = (subscription.cache_file.clone(), timezone.to_string());
+        let feed = match cache.get(&key) {
+            Some(feed) => Ok(feed.clone()),
+            None => fs::read_to_string(&path)
+                .map_err(|error| io_error(path.display().to_string(), error))
+                .and_then(|content| ParsedFeed::parse(&content, timezone))
+                .map(|feed| {
+                    let feed = Arc::new(feed);
+                    cache.insert(key, feed.clone());
+                    feed
+                }),
+        };
+        let result = feed.and_then(|feed| {
+            feed.overlay(
+                &subscription.id,
+                &subscription.name,
+                Some(subscription.color.clone()),
+                from,
+                to,
+            )
+        });
         match result {
             Ok(events) => occurrences.extend(events),
             Err(error) => subscription.last_error = Some(error.to_string()),

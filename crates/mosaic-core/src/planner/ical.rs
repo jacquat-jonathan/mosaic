@@ -1643,11 +1643,82 @@ pub fn overlay_occurrences(
         ));
     }
     let parsed = parse(content, fallback_timezone)?;
-    let calendar_color = parsed.color.or(fallback_color);
-    let parsed_events = parsed.events;
+    Ok(overlay_from(
+        &parsed,
+        source_id,
+        source_name,
+        fallback_color,
+        from_date,
+        to_date,
+    ))
+}
+
+/// A feed parsed once, to be expanded for any number of ranges.
+pub struct ParsedFeed(ParsedCalendar);
+
+impl ParsedFeed {
+    /// Parses `content`, reading floating times in `fallback_timezone`.
+    pub fn parse(content: &str, fallback_timezone: &str) -> Result<Self> {
+        parse(content, fallback_timezone).map(Self)
+    }
+
+    /// How many events the feed has.
+    pub fn event_count(&self) -> usize {
+        self.0.events.len()
+    }
+
+    /// What was skipped or adjusted while reading the feed.
+    pub fn warnings(&self) -> &[String] {
+        &self.0.warnings
+    }
+
+    /// The color the feed gives the whole calendar, if any.
+    pub fn color(&self) -> Option<&str> {
+        self.0.color.as_deref()
+    }
+
+    /// Like [`overlay_occurrences`], without parsing the feed again.
+    pub fn overlay(
+        &self,
+        source_id: &str,
+        source_name: &str,
+        fallback_color: Option<String>,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<OverlayOccurrence>> {
+        let from_date = NaiveDate::parse_from_str(from, "%Y-%m-%d")
+            .map_err(|_| Error::Invalid("overlay from must be an ISO date".into()))?;
+        let to_date = NaiveDate::parse_from_str(to, "%Y-%m-%d")
+            .map_err(|_| Error::Invalid("overlay to must be an ISO date".into()))?;
+        if to_date < from_date || (to_date - from_date).num_days() > 370 {
+            return Err(Error::Invalid(
+                "calendar range must be ordered and at most 371 days".into(),
+            ));
+        }
+        Ok(overlay_from(
+            &self.0,
+            source_id,
+            source_name,
+            fallback_color,
+            from_date,
+            to_date,
+        ))
+    }
+}
+
+fn overlay_from(
+    parsed: &ParsedCalendar,
+    source_id: &str,
+    source_name: &str,
+    fallback_color: Option<String>,
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+) -> Vec<OverlayOccurrence> {
+    let calendar_color = parsed.color.clone().or(fallback_color);
+    let parsed_events = &parsed.events;
     let mut exclusions = HashMap::<String, HashSet<String>>::new();
     let mut explicit_exclusions = HashMap::<String, HashSet<String>>::new();
-    for event in &parsed_events {
+    for event in parsed_events {
         explicit_exclusions
             .entry(event.uid.clone())
             .or_default()
@@ -1659,7 +1730,11 @@ pub fn overlay_occurrences(
         }
     }
     let mut result = Vec::new();
-    for parsed in parsed_events.into_iter().filter(|event| !event.cancelled) {
+    for parsed in parsed_events
+        .iter()
+        .filter(|event| !event.cancelled)
+        .cloned()
+    {
         let at = now();
         let is_exception = parsed.recurrence_key.is_some();
         let is_rdate = parsed.recurrence_id.starts_with("RDATE:");
@@ -1739,7 +1814,7 @@ pub fn overlay_occurrences(
             .cmp(&b.start_value)
             .then_with(|| a.title.cmp(&b.title))
     });
-    Ok(result)
+    result
 }
 
 impl PlannerService {

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub use ical::{
-    IcalImportCandidate, IcalImportPreview, IcalImportResult, OverlayOccurrence,
+    IcalImportCandidate, IcalImportPreview, IcalImportResult, OverlayOccurrence, ParsedFeed,
     ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,
 };
 pub use service::{PlannerService, PlannerUnavailable};

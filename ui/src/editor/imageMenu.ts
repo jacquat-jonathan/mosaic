@@ -44,16 +44,13 @@ export function imageMenu(
   view: EditorView,
   ctx: EditorContext,
   path: string | null,
-  source?: ImageSource,
+  /** The image's Markdown source where it is now, or null if it changed. */
+  liveSource?: () => ImageSource | null,
   resetSize?: () => void,
 ) {
   const root = useVault.getState().vault?.root;
   const current = () => view.dom.isConnected && useVault.getState().vault?.root === root;
-  const validSource = () =>
-    current() &&
-    source &&
-    source.to <= view.state.doc.length &&
-    view.state.doc.sliceString(source.from, source.to) === source.text;
+
   const open = () => {
     if (path && current()) {
       if (ctx.openFile) ctx.openFile(path);
@@ -86,15 +83,17 @@ export function imageMenu(
         { label: "Copy image path", action: () => current() && void copyText(path) },
       );
     }
+    const source = liveSource?.();
     if (source) {
       items.push({ label: "Copy image reference", action: () => current() && void copyText(source.text) });
       if (items.length) items.push({ label: "", separator: true });
       items.push({
         label: "Edit image source",
-        disabled: !validSource() || view.state.readOnly,
+        disabled: view.state.readOnly,
         action: () => {
-          if (!validSource() || view.state.readOnly) return;
-          view.dispatch({ selection: { anchor: source.from, head: source.to }, scrollIntoView: true });
+          const now = liveSource?.();
+          if (!current() || !now || view.state.readOnly) return;
+          view.dispatch({ selection: { anchor: now.from, head: now.to }, scrollIntoView: true });
           view.focus();
         },
       });

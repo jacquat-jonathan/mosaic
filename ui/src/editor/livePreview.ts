@@ -3,15 +3,17 @@
 
 import {
   type EditorState,
+  Prec,
   StateEffect,
   StateField,
   type Extension,
   type Range,
   type Transaction,
 } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { deleteCharBackward, deleteCharForward } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { editorContext, type EditorContext } from "./context";
 import { onVisualThemeChange } from "../theme";
 import { parseWikiLink, linkLabel, TAG_RE, WIKI_RE } from "../links";
@@ -19,6 +21,7 @@ import { kindOf } from "../ipc/kinds";
 import { blockRenderers } from "./blocks";
 import { outlineNumber } from "./outline";
 import { MATH_INLINE_RE } from "../markdown";
+import { FRONTMATTER_RE, markdownLinkPath, splitFrontmatter } from "../markdownSource";
 import {
   BulletWidget,
   CalloutMarkerWidget,
@@ -44,10 +47,12 @@ import { rowPrefix } from "./tableEdit";
 import { CALLOUT_KINDS, parseCalloutHeader } from "../callouts";
 
 const hide = Decoration.replace({});
+/** Hides a task's `<!-- mosaic:state=… -->` marker, which the caret skips as a unit (see `hiddenMarkers`). */
+const hideMarker = Decoration.replace({});
 const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ class: cls, attributes: attrs });
 const line = (cls: string) => Decoration.line({ class: cls });
 
-export const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?=\r?\n|$)/;
+export { FRONTMATTER_RE };
 export const HIGHLIGHT_RE = /==(?!\s)([^=\n]*?[^=\s])==/g;
 
 export function selectionTouches(state: EditorState, from: number, to: number): boolean {
@@ -99,6 +104,24 @@ function isExternal(url: string) {
   return /^[a-z][a-z0-9+.-]*:/i.test(url);
 }
 
+/**
+ * Wraps one node's decoration work. If it throws, whatever it added is dropped so that span shows as
+ * source: CodeMirror switches off a plugin that throws (and a throwing state field breaks every edit),
+ * so one bad link or image would otherwise stop live preview for the whole note.
+ */
+function guarded<A, T>(out: Range<Decoration>[], fallback: T, work: (arg: A) => T): (arg: A) => T {
+  return (arg) => {
+    const mark = out.length;
+    try {
+      return work(arg);
+    } catch (error) {
+      out.length = mark;
+      console.warn("Live preview left a span as source:", error);
+      return fallback;
+    }
+  };
+}
+
 interface Blocks {
   decorations: DecorationSet;
   /** Replaced by block widgets: nothing else may decorate inside. */
@@ -106,6 +129,8 @@ interface Blocks {
   /** Frontmatter, code, math and tables: no wikilink/tag/math parsing inside. */
   code: Span[];
   bodyStart: number;
+  /** Rendered tables (with their widths line): the caret never rests inside their source. */
+  atomic: DecorationSet;
 }
 
 /**
@@ -122,9 +147,9 @@ function buildBlocks(state: EditorState): Blocks {
 
   let bodyStart = 0;
   const head = doc.sliceString(0, Math.min(doc.length, 64 * 1024));
-  const fm = FRONTMATTER_RE.exec(head);
+  const fm = splitFrontmatter(head);
   if (fm) {
-    const end = fm.index + fm[0].length;
+    const end = fm.fenceEnd;
     bodyStart = end;
     code.push({ from: 0, to: end });
     if (!selectionTouches(state, 0, end)) {
@@ -135,6 +160,15 @@ function buildBlocks(state: EditorState): Blocks {
     }
   }
 
+  // `$$` lines inside code (a fence showing how to write math) are code, not math delimiters.
+  const codeBlocks: Span[] = [];
+  syntaxTree(state).iterate({
+    enter: ({ name, from, to }) => {
+      if (name === "FencedCode" || name === "CodeBlock") codeBlocks.push({ from, to });
+      return ["Document", "BulletList", "OrderedList", "ListItem", "Blockquote"].includes(name);
+    },
+  });
+
   // Display math: $$ on its own line … $$ on its own line. iterLines is a cheap sequential scan.
   let pos = 0;
   let open: { from: number; bodyFrom: number } | null = null;
@@ -142,6 +176,7 @@ function buildBlocks(state: EditorState): Blocks {
     const lineFrom = pos;
     pos += text.length + 1;
     if (lineFrom < bodyStart || text.charCodeAt(0) !== 36 /* $ */ || !/^\$\$[ \t]*$/.test(text)) continue;
+    if (inside(codeBlocks, lineFrom, lineFrom + text.length)) continue;
     if (!open) {
       open = { from: lineFrom, bodyFrom: pos };
       continue;
@@ -162,7 +197,7 @@ function buildBlocks(state: EditorState): Blocks {
   }
 
   syntaxTree(state).iterate({
-    enter: (ref) => {
+    enter: guarded(out, false, (ref: SyntaxNodeRef) => {
       const { name, from, to } = ref;
       if (to <= bodyStart) return false;
       switch (name) {
@@ -186,10 +221,7 @@ function buildBlocks(state: EditorState): Blocks {
             if (!selectionTouches(state, start.from, end.to)) {
               out.push(
                 Decoration.replace({
-                  widget: new RenderedBlockWidget(lang, body, ctx, undefined, undefined, {
-                    from: bodyFrom,
-                    to: bodyTo,
-                  }),
+                  widget: new RenderedBlockWidget(lang, body, ctx, undefined, undefined, bodyFrom - start.from),
                   block: true,
                 }).range(start.from, end.to),
               );
@@ -197,10 +229,14 @@ function buildBlocks(state: EditorState): Blocks {
             } else {
               // Editing the block: its source shows, with a live preview underneath that keeps the
               // last good drawing while the source has an error.
-              const widget = new RenderedBlockWidget(lang, body, ctx, undefined, `${ctx.path}:${start.number}`, {
-                from: bodyFrom,
-                to: bodyTo,
-              });
+              const widget = new RenderedBlockWidget(
+                lang,
+                body,
+                ctx,
+                undefined,
+                `${ctx.path}:${start.number}`,
+                bodyFrom - end.to,
+              );
               out.push(Decoration.widget({ widget, block: true, side: 1 }).range(end.to));
             }
           }
@@ -246,9 +282,13 @@ function buildBlocks(state: EditorState): Blocks {
         default:
           return false;
       }
-    },
+    }),
   });
-  return { decorations: Decoration.set(out, true), blocked, code, bodyStart };
+  const decorations = Decoration.set(out, true);
+  const tables: Range<Decoration>[] = [];
+  for (const iter = decorations.iter(); iter.value; iter.next())
+    if (iter.value.spec.widget instanceof TableWidget) tables.push(iter.value.range(iter.from, iter.to));
+  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(tables) };
 }
 
 /**
@@ -270,8 +310,31 @@ function editableTable(state: EditorState, table: SyntaxNode): boolean {
   return prefixes.length === lines && prefixes.length >= 2 && prefixes.every((p, i) => i === 0 || p === prefixes[1]);
 }
 
+type Resolve = EditorContext["resolve"];
+
+/** `ctx.resolve` remembered for one decoration rebuild: a note often links the same target many times. */
+function memoResolve(ctx: EditorContext): Resolve {
+  const seen = new Map<string, string | null>();
+  return (target, markdown = false) => {
+    const key = `${markdown ? "m" : "w"}${target}`;
+    let hit = seen.get(key);
+    if (hit === undefined) {
+      hit = ctx.resolve(target, markdown);
+      seen.set(key, hit);
+    }
+    return hit;
+  };
+}
+
 /** Inline decorations for one visible range: syntax hiding, marks, links, tags, inline math. */
-function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rangeTo: number, out: Range<Decoration>[]) {
+function buildInline(
+  state: EditorState,
+  blocks: Blocks,
+  rangeFrom: number,
+  rangeTo: number,
+  out: Range<Decoration>[],
+  resolve: Resolve,
+) {
   const ctx = state.facet(editorContext);
   const doc = state.doc;
   const from0 = doc.lineAt(Math.max(rangeFrom, blocks.bodyStart)).from;
@@ -307,7 +370,7 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
   syntaxTree(state).iterate({
     from: from0,
     to: to0,
-    enter: (ref) => {
+    enter: guarded(out, false, (ref: SyntaxNodeRef) => {
       const { name, from, to } = ref;
       if (to <= bodyStart) return false;
       if (name === "Document") return undefined;
@@ -360,7 +423,7 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
           return false;
         case "Image":
           if (inside(wikiSpans, from, to)) return false;
-          decorateImage(state, ctx, node, out, code);
+          decorateImage(state, ctx, node, out, code, resolve);
           return false;
         case "URL":
         case "Autolink":
@@ -427,7 +490,7 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
         case "TaskMarker": {
           const checked = /x/i.test(doc.sliceString(from, to));
           if (!markerTouched(state, from, to)) {
-            out.push(Decoration.replace({ widget: new CheckboxWidget(checked, from) }).range(from, to));
+            out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(from, to));
           }
           const lineEnd = doc.lineAt(from).to;
           if (checked && to + 1 < lineEnd) out.push(mark("cm-task-done").range(to + 1, lineEnd));
@@ -467,7 +530,7 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
             /^<!--\s*mosaic:state=(new|blocked|in-progress|in-qa|done)\s*-->$/.test(doc.sliceString(from, to)) &&
             !markerTouched(state, from, to)
           )
-            out.push(hide.range(from, to));
+            out.push(hideMarker.range(from, to));
           code.push({ from, to });
           return false;
         case "HTMLBlock":
@@ -477,20 +540,20 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
           return false;
       }
       return undefined;
-    },
+    }),
   });
 
   // Obsidian syntax the CommonMark parser doesn't know: wikilinks, embeds, tags, math, highlights.
   const skip = (from: number, to: number) => from < bodyStart || inside(blocked, from, to) || inside(code, from, to);
-  for (const { m, from, to } of wikiMatches) {
-    if (skip(from, to)) continue;
+  const decorateWiki = guarded(out, undefined, ({ m, from, to }: (typeof wikiMatches)[number]) => {
+    if (skip(from, to)) return;
     const link = parseWikiLink(m[2]);
     const embed = m[1] === "!";
-    const resolved = ctx.resolve(link.target);
+    const resolved = resolve(link.target);
     code.push({ from, to });
     if (selectionTouches(state, from, to)) {
       out.push(mark("cm-wikilink-src").range(from, to));
-      continue;
+      return;
     }
     if (embed) {
       const kind = kindOf(resolved ?? link.target);
@@ -517,7 +580,8 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
         Decoration.replace({ widget: new LinkWidget(linkLabel(link), target, resolved !== null) }).range(from, to),
       );
     }
-  }
+  });
+  for (const w of wikiMatches) decorateWiki(w);
   for (const m of text.matchAll(TAG_RE)) {
     const from = from0 + m.index! + m[1].length;
     const to = from + 1 + m[2].length;
@@ -561,6 +625,7 @@ function decorateImage(
   node: SyntaxNode,
   out: Range<Decoration>[],
   code: Span[],
+  resolve: Resolve,
 ) {
   const doc = state.doc;
   code.push({ from: node.from, to: node.to });
@@ -568,14 +633,16 @@ function decorateImage(
   const marks = node.getChildren("LinkMark");
   const url = node.getChild("URL");
   const alt = marks.length >= 2 ? doc.sliceString(marks[0].to, marks[1].from) : "";
-  const src = url ? decodeURI(doc.sliceString(url.from, url.to).replace(/^<|>$/g, "")) : "";
+  const raw = url ? doc.sliceString(url.from, url.to).replace(/^<|>$/g, "") : "";
+  // A stray `%` (`50%.png`) must not throw here: that would switch off live preview for the whole note.
+  const src = isExternal(raw) ? raw : markdownLinkPath(raw);
   const widget = isExternal(src)
-    ? new ImageWidget(null, alt, null, ctx, src, {
+    ? new ImageWidget(null, alt, embedWidth(alt.includes("|") ? alt : null), ctx, src, {
         from: node.from,
         to: node.to,
         text: doc.sliceString(node.from, node.to),
       })
-    : new ImageWidget(ctx.resolve(src, true), alt || src, embedWidth(alt.includes("|") ? alt : null), ctx, null, {
+    : new ImageWidget(resolve(src, true), alt || src, embedWidth(alt.includes("|") ? alt : null), ctx, null, {
         from: node.from,
         to: node.to,
         text: doc.sliceString(node.from, node.to),
@@ -603,6 +670,8 @@ const blockField = StateField.define<Blocks>({
 const inlinePlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    /** Hidden state markers on screen. */
+    markers: DecorationSet = Decoration.none;
     constructor(view: EditorView) {
       this.decorations = this.build(view);
     }
@@ -612,7 +681,9 @@ const inlinePlugin = ViewPlugin.fromClass(
     build(view: EditorView): DecorationSet {
       const blocks = view.state.field(blockField);
       const out: Range<Decoration>[] = [];
-      for (const r of view.visibleRanges) buildInline(view.state, blocks, r.from, r.to, out);
+      const resolve = memoResolve(view.state.facet(editorContext));
+      for (const r of view.visibleRanges) buildInline(view.state, blocks, r.from, r.to, out, resolve);
+      this.markers = Decoration.set(out.filter((r) => r.value === hideMarker));
       return Decoration.set(out, true);
     }
   },
@@ -638,7 +709,7 @@ const linkClicks = EditorView.domEventHandlers({
     else if (el.dataset.href) {
       const href = el.dataset.href;
       if (isExternal(href)) ctx.openExternal(href);
-      else ctx.openLink(decodeURI(href).replace(/\.md$/i, ""), e.metaKey);
+      else ctx.openLink(markdownLinkPath(href), e.metaKey, true);
     }
     return true;
   },
@@ -668,11 +739,60 @@ const tableKeyboardFocus = ViewPlugin.define((view) => {
     },
   };
 });
+/**
+ * Source that never shows while the caret is next to it moves as a unit: rendered tables (entered
+ * through `focusTableAtSelection`) and hidden task state markers. Otherwise the caret could rest
+ * inside it and typing or deleting would change text nobody can see.
+ */
+const hiddenSource = EditorView.atomicRanges.of((view) => view.state.field(blockField).atomic);
+const hiddenMarkers = EditorView.atomicRanges.of((view) => view.plugin(inlinePlugin)?.markers ?? Decoration.none);
+
+/** The hidden state marker that ends (`side` -1) or starts (`side` 1) at the caret, if any. */
+function markerAtCaret(view: EditorView, side: -1 | 1): Span | null {
+  const range = view.state.selection.main;
+  if (!range.empty || view.state.selection.ranges.length > 1) return null;
+  let found: Span | null = null;
+  view.plugin(inlinePlugin)?.markers.between(range.head, range.head, (from, to) => {
+    if ((side < 0 ? to : from) === range.head) found = { from, to };
+  });
+  return found;
+}
+
+/**
+ * Backspace just after a hidden state marker deletes the visible character before it, and Delete just
+ * before one deletes the character after it, as the person sees the line. The marker stays intact.
+ */
+const markerKeys = Prec.high(
+  keymap.of([
+    {
+      key: "Backspace",
+      run: (view) => {
+        const marker = markerAtCaret(view, -1);
+        if (!marker || marker.from === 0) return false;
+        view.dispatch({ selection: { anchor: marker.from } });
+        return deleteCharBackward(view);
+      },
+    },
+    {
+      key: "Delete",
+      run: (view) => {
+        const marker = markerAtCaret(view, 1);
+        if (!marker || marker.to === view.state.doc.length) return false;
+        view.dispatch({ selection: { anchor: marker.to } });
+        return deleteCharForward(view);
+      },
+    },
+  ]),
+);
+
 export function livePreview(): Extension {
   return [
     tableSource,
     blockField,
     inlinePlugin,
+    hiddenSource,
+    hiddenMarkers,
+    markerKeys,
     linkClicks,
     themeRedraw,
     tableKeyboardFocus,

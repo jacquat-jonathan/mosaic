@@ -10,6 +10,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Text } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { renumberMovedSection } from "../views/outline";
+import { splitFrontmatter } from "../markdownSource";
 import { parseWidths } from "./tableWidths";
 
 export interface Block {
@@ -36,11 +37,10 @@ interface Unit {
 
 const LIST = new Set(["BulletList", "OrderedList"]);
 
-/** Where YAML front matter ends (the offset after its closing line), or 0 when there is none. */
+/** Where YAML front matter ends (the offset after its closing line), or 0 when there is none. Like
+ * live preview, only the first 64 KB are searched. */
 function frontMatterEnd(doc: Text): number {
-  if (doc.lines < 2 || !/^---\s*$/.test(doc.line(1).text)) return 0;
-  for (let n = 2; n <= doc.lines; n++) if (/^---\s*$/.test(doc.line(n).text)) return doc.line(n).to;
-  return 0;
+  return splitFrontmatter(doc.sliceString(0, Math.min(doc.length, 64 * 1024)))?.fenceEnd ?? 0;
 }
 
 /** The line range a node covers, without trailing blank lines. */
@@ -178,13 +178,10 @@ export function moveBlock(text: string, blocks: readonly Block[], source: Block,
   if (source.kind === "ListItem") {
     keepNumbers(pieces, moved);
   } else {
-    // A single newline next to the moved block would merge it into its neighbour.
-    const at = order.indexOf(index);
-    const wide = (k: number) => {
-      if (k >= 0 && k < seps.length && (seps[k].match(/\n/g)?.length ?? 0) < 2) seps[k] = "\n\n";
-    };
-    wide(at - 1);
-    wide(at);
+    // A single newline between two blocks that weren't neighbours before would merge them: next to
+    // the moved block, and where it was (`Intro:` and `Next.` around a moved fence become one paragraph).
+    for (let k = 0; k < seps.length; k++)
+      if (order[k + 1] !== order[k] + 1 && (seps[k].match(/\n/g)?.length ?? 0) < 2) seps[k] = "\n\n";
   }
   let region = moved[0];
   let focus = start;

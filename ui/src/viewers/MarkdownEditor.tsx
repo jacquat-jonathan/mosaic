@@ -11,7 +11,7 @@ import { useWorkspace, type Buffer } from "../state/workspace";
 import { useVault } from "../state/vault";
 import { api, fileUrl, openExternal } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
-import { resolveLink, linkTextFor } from "../links";
+import { joinRelative, linkTextFor, markdownLinkFor, resolveLink, wikiSafe } from "../links";
 import { droppedItems, embedsFor, importDropped, isFinderDrag, newFileOfKind, newNote } from "../actions";
 import { parentOf, baseName } from "../state/vault";
 import { useUi } from "../state/ui";
@@ -41,14 +41,17 @@ export function editorContextFor(path: string): EditorContext {
   return {
     path,
     resolve,
-    async openLink(target, newTab) {
+    async openLink(target, newTab, markdown = false) {
       newTab ||= prefs().openLinksNewTab;
-      const resolved = resolve(target.split("#")[0].split("^")[0]);
+      // A Markdown link names a path relative to this note, and `#` or `^` can be part of a file name.
+      const resolved = markdown ? resolve(target, true) : resolve(target.split("#")[0].split("^")[0]);
       if (resolved) {
         await useWorkspace.getState().open(resolved, { newTab });
         return;
       }
-      const name = target.split(/[#^|]/)[0].trim();
+      const name = markdown
+        ? (joinRelative(parentOf(path), target.trim()) ?? "").replace(/\.md$/i, "")
+        : target.split(/[#^|]/)[0].trim();
       if (!name) return;
       if (!/\.[a-z0-9]+$/i.test(name) || name.toLowerCase().endsWith(".md")) {
         await newNote(parentOf(name), baseName(name), newTab);
@@ -121,12 +124,19 @@ export function editorContextFor(path: string): EditorContext {
       const all = entries();
       const files = all
         .filter((e) => !e.is_dir && e.path !== path)
-        .map((e) => ({ label: linkTextFor(e.path, all, path), detail: e.path.includes("/") ? e.path : "" }));
-      const aliases = useVault.getState().aliases.map(([alias, p]) => ({
-        label: alias,
-        detail: `alias of ${p}`,
-        insert: `${linkTextFor(p, all, path)}|${alias}`,
-      }));
+        .map((e) => {
+          const label = linkTextFor(e.path, all, path);
+          const detail = e.path.includes("/") ? e.path : "";
+          // `[[C# tips]]` would mean note "C", heading "tips": such names get a Markdown link.
+          if (wikiSafe(label)) return { label, detail };
+          return { label, detail, markdown: markdownLinkFor(baseName(e.path).replace(/\.md$/i, ""), e.path, path) };
+        });
+      const aliases = useVault.getState().aliases.map(([alias, p]) => {
+        const text = linkTextFor(p, all, path);
+        return wikiSafe(text) && !/[[\]]/.test(alias)
+          ? { label: alias, detail: `alias of ${p}`, insert: `${text}|${alias}` }
+          : { label: alias, detail: `alias of ${p}`, markdown: markdownLinkFor(alias, p, path) };
+      });
       return [...files, ...aliases];
     },
   };

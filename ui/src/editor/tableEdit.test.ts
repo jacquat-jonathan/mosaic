@@ -171,3 +171,11 @@ describe("tables inside quotes and lists", () => {
     );
   });
 });
+
+test("editing a row keeps text typed after its last pipe instead of dropping it", () => {
+  const source = "| a | b |\n| - | - |\n| 1 | 2 |lost";
+  const t = parseTable(source);
+  expect(t.rows[0]).toEqual(["1", "2"]);
+  t.rows[0][0] = "1!";
+  expect(updateTable(source, t)).toBe("| a | b |\n| - | - |\n| 1! | 2 |lost");
+});

@@ -38,6 +38,8 @@ import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "./state/vaultPreferences";
 import { useWorkspace } from "./state/workspace";
+import { resolveLink } from "./links";
+import { decodeLinkUrl } from "./markdownSource";
 
 const fileEntry = (path: string, is_dir = false): Entry => ({
   path,
@@ -228,6 +230,25 @@ describe("file actions", () => {
     expect(embedsFor(["Images/photo.png", "Doc.pdf", "Only.md"], "From.md")).toBe(
       "![[photo.png]]\n![[Doc.pdf]]\n[[Only]]",
     );
+  });
+
+  it("writes links Mosaic's own reader resolves back, whatever the name holds", () => {
+    const names = ["Notes/C# tips.md", "Q&A, part 1.md", "Images/Figure #3.png", "R+D=@$;?.md", "a^b|c.md"];
+    useVault.setState({ entries: names.map((p) => fileEntry(p)) });
+    const entries = useVault.getState().entries;
+    const back = (link: string, from: string) => {
+      const wiki = /^!?\[\[(.*)\]\]$/.exec(link);
+      if (wiki) return resolveLink(wiki[1], entries, from);
+      const md = /^!?\[(?:\\.|[^\]\\])*\]\((.*)\)$/.exec(link);
+      return md ? resolveLink(decodeLinkUrl(md[1]), entries, from, [], true) : null;
+    };
+    for (const style of ["wiki", "markdown"] as const) {
+      useVaultPreferences.setState({ value: { ...DEFAULT_VAULT_PREFS, link_style: style } });
+      for (const path of names) expect(back(wikilinkFor(path, "Projects/From.md"), "Projects/From.md")).toBe(path);
+    }
+    useVaultPreferences.setState({ value: DEFAULT_VAULT_PREFS });
+    expect(wikilinkFor("Notes/C# tips.md", "From.md")).toBe("[C# tips](Notes/C%23%20tips.md)");
+    expect(embedsFor(["Images/Figure #3.png"], "From.md")).toBe("![Figure #3.png](Images/Figure%20%233.png)");
   });
 });
 

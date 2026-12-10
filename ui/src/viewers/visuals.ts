@@ -7,6 +7,7 @@ import { parentOf } from "../state/vault";
 import { HIGH_CONTRAST, paletteVariables } from "../colorThemes";
 import { isDark, isHighContrast } from "../theme";
 import { sanitizeSvg } from "../sanitizeSvg";
+import { decodeLinkUrl } from "../markdownSource";
 
 function resolveRelative(fromFile: string, rel: string): string {
   const parts = parentOf(fromFile).split("/").filter(Boolean);
@@ -26,7 +27,8 @@ async function inlineData(spec: unknown, fromFile: string): Promise<void> {
     const url = data.url;
     if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url))
       throw new Error(`Remote data isn't loaded (Mosaic works offline): ${url}`);
-    const path = resolveRelative(fromFile, decodeURI(url));
+    // A stray `%` (`50%.csv`) must not throw, and `%26` or `%2C` name `&` and `,` like in note links.
+    const path = resolveRelative(fromFile, decodeLinkUrl(url));
     const text = (await api.read(path)).content ?? "";
     const type = (data.format as { type?: string } | undefined)?.type ?? (/\.(csv|tsv)$/i.test(path) ? "csv" : "json");
     const values =

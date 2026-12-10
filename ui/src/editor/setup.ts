@@ -32,6 +32,7 @@ import {
   autocompletion,
   completionKeymap,
   acceptCompletion,
+  type Completion,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
@@ -192,7 +193,7 @@ function base(onChange: (text: string, view: EditorView) => void): Extension {
 }
 
 /** `[[` completion: vault notes and files. */
-function wikiCompletion(ctx: CompletionContext): CompletionResult | null {
+export function wikiCompletion(ctx: CompletionContext): CompletionResult | null {
   const m = ctx.matchBefore(/!?\[\[[^[\]|#\n]*/);
   if (!m) return null;
   const start = m.from + m.text.indexOf("[[") + 2;
@@ -203,7 +204,17 @@ function wikiCompletion(ctx: CompletionContext): CompletionResult | null {
     options: ectx.linkCandidates().map((c) => ({
       label: c.label,
       detail: c.detail,
-      apply: after === "]]" ? (c.insert ?? c.label) : `${c.insert ?? c.label}]]`,
+      apply: c.markdown
+        ? // The whole `[[…]]` becomes the Markdown link; a leading `!` keeps it an embed.
+          (view: EditorView, _completion: Completion, from: number, to: number) =>
+            view.dispatch({
+              changes: { from: from - 2, to: to + (after === "]]" ? 2 : 0), insert: c.markdown },
+              selection: { anchor: from - 2 + (c.markdown?.length ?? 0) },
+              userEvent: "input.complete",
+            })
+        : after === "]]"
+          ? (c.insert ?? c.label)
+          : `${c.insert ?? c.label}]]`,
     })),
     validFor: /^[^[\]|#\n]*$/,
   };

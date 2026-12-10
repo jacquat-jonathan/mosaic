@@ -140,7 +140,8 @@ export function updateTable(source: string, next: TableModel): string {
   /** Line `i` with only the cells that changed rewritten, or a fresh row when its cells can't be found. */
   const edit = (i: number, before: string[], cells: string[]) => {
     const spans = cellSpans(lines[i]);
-    if (spans.length !== cols) return parts[i].prefix + write(cells);
+    // Extra cells the table doesn't show (text after the last pipe) are kept as written.
+    if (spans.length < cols) return parts[i].prefix + write(cells);
     let line = lines[i];
     for (let c = cols - 1; c >= 0; c--) {
       if (before[c] === cells[c]) continue;

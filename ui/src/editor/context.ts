@@ -5,8 +5,12 @@ export interface EditorContext {
   path: string;
   /** Vault path for a link target, or null if unresolved. `markdown` for `[](url)` / `![](url)` links. */
   resolve(target: string, markdown?: boolean): string | null;
-  /** Opens a wikilink / markdown link target (creating the note if unresolved). */
-  openLink(target: string, newTab: boolean): void;
+  /**
+   * Opens a wikilink target (creating the note if unresolved). With `markdown`, `target` is a
+   * Markdown link's decoded path: it resolves relative to the note first and is taken whole, so `#`
+   * or `^` in a file name doesn't split it.
+   */
+  openLink(target: string, newTab: boolean, markdown?: boolean): void;
   /** Open an already resolved vault file in a new tab. */
   openFile?(path: string): void;
   openExternal(url: string): void;
@@ -23,8 +27,11 @@ export interface EditorContext {
    * or returns null when the clipboard holds no image (then it's an ordinary paste).
    */
   importPaste?(dt: DataTransfer): Promise<string> | null;
-  /** Candidates for [[ completion. */
-  linkCandidates(): { label: string; detail: string; insert?: string }[];
+  /**
+   * Candidates for [[ completion. `markdown` is a whole Markdown link written instead of `[[…]]`, for
+   * names a wikilink can't hold (`#`, `^`, `|`, brackets).
+   */
+  linkCandidates(): { label: string; detail: string; insert?: string; markdown?: string }[];
   /** Turns a ```mermaid block into an editable canvas next to the note (flowcharts, state diagrams). */
   openAsDiagram?(source: string): void;
 }

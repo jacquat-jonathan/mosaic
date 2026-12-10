@@ -420,7 +420,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         if (!current()) return;
         const now = get().buffers[path];
         if (now) updateBuffer(path, { baseHash: w.hash, dirty: now.content !== content, error: null });
-        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) mirrorAgentsSoon();
+        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
+          mirrorAgentsSoon();
+          // The person's own edit of a workflow: what they saved may run on its own. Only a save that
+          // changed the file, with the hash of what was written; the app refuses it if the file moved on.
+          if (w.hash !== b.baseHash) void api.tesseraApprove([{ path: w.path, hash: w.hash }]).catch(() => {});
+        }
         useVault.getState().touched();
       } catch (e) {
         if (!current()) return;

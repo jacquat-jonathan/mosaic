@@ -98,3 +98,29 @@ test("same-root reactivation invalidates an in-flight save before layout restora
   await pending;
   expect(ws().buffers["Same.md"]).toBe(buffer);
 });
+
+test("only the person's saves of a changed workflow definition allow it to run on its own", async () => {
+  const approve = vi.spyOn(api, "tesseraApprove").mockResolvedValue(null);
+  const write = vi.spyOn(api, "write");
+  const draft = { ...buffer, path: "Agents/W.md", content: "---\nschedule: daily 08:00\n---\nGo." };
+  // Changed and saved: approved with the hash of what was written.
+  write.mockResolvedValueOnce({ path: "Agents/W.md", hash: "written", review: null });
+  useWorkspace.setState({ buffers: { "Agents/W.md": draft } });
+  await ws().save("Agents/W.md");
+  expect(approve).toHaveBeenCalledWith([{ path: "Agents/W.md", hash: "written" }]);
+  approve.mockClear();
+  // Saved back unchanged (same hash as loaded): nothing approved.
+  write.mockResolvedValueOnce({ path: "Agents/W.md", hash: "current", review: null });
+  useWorkspace.setState({ buffers: { "Agents/W.md": draft } });
+  await ws().save("Agents/W.md");
+  expect(approve).not.toHaveBeenCalled();
+  // Reloaded from disk after another change (not dirty): not saved, not approved.
+  useWorkspace.setState({ buffers: { "Agents/W.md": { ...draft, dirty: false } } });
+  await ws().save("Agents/W.md");
+  expect(approve).not.toHaveBeenCalled();
+  // Outside the agents folder: not a workflow.
+  write.mockResolvedValueOnce({ path: "Notes/N.md", hash: "written", review: null });
+  useWorkspace.setState({ buffers: { "Notes/N.md": { ...draft, path: "Notes/N.md" } } });
+  await ws().save("Notes/N.md");
+  expect(approve).not.toHaveBeenCalled();
+});

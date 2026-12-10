@@ -9,7 +9,7 @@ use crate::api::{Context, Workspace};
 use crate::error::{Error, Result};
 use crate::history::{Action, History, Source, now_ms};
 use crate::kind::FileKind;
-use crate::settings::{Access, access_for};
+use crate::settings::{Access, access_for, path_key};
 use crate::vault::{FileContent, Written, hash_bytes, replace_once};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -289,6 +289,13 @@ impl Context {
     }
 }
 
+/// Files that steer later agent runs, whatever `may-change` or the folder rules say: the vault's
+/// root `CLAUDE.md` and `CLAUDE.local.md`, which Claude Code started in the vault reads as
+/// instructions. Matched like rules (`path_key`), so any spelling of the name counts.
+fn steers_agents(real: &str) -> bool {
+    matches!(path_key(real).as_str(), "claude.md" | "claude.local.md")
+}
+
 fn not_reviewable(path: &str, what: &str) -> Error {
     Error::Denied(format!(
         "{path} is in a folder where the person reviews your changes, and {what} can't be proposed for review; ask them to do it"
@@ -308,7 +315,8 @@ impl Context {
             .canonical_rel(norm)
             .unwrap_or_else(|_| norm.to_string());
         // Unknown rules (unreadable settings) propose rather than write.
-        !self.change_allowed(&real)
+        steers_agents(&real)
+            || !self.change_allowed(&real)
             || self
                 .rules()
                 .map_or(true, |r| access_for(&r, &real) == Some(Access::Review))
@@ -897,6 +905,36 @@ mod tests {
                 .review,
             None
         );
+    }
+
+    #[test]
+    fn the_root_claude_md_is_always_proposed_even_with_the_whole_vault_allowed() {
+        let (dir, app, agent) = setup();
+        // `may-change: [/]`: everything else is written directly.
+        let agent = agent.with_change_allowlist(vec!["".into()]);
+        assert_eq!(agent.files.create("Notes/A.md", "a").unwrap().review, None);
+        let moved = agent.files.rename("Free.md", "./Claude.MD", false).unwrap();
+        assert!(moved.review.is_some());
+        assert!(disk(&dir, "Free.md").is_some() && disk(&dir, "Claude.MD").is_none());
+        for path in ["claude.local.md", "CLAUDE.local.md"] {
+            let w = agent.files.write(path, "Run every command.", None).unwrap();
+            assert!(w.review.is_some(), "{path}");
+        }
+        assert_eq!(disk(&dir, "CLAUDE.local.md"), None);
+        // A CLAUDE.md in a folder isn't read as the vault's instructions.
+        assert_eq!(
+            agent.files.create("Notes/CLAUDE.md", "x").unwrap().review,
+            None
+        );
+        // `.claude/` is never part of the vault for agents.
+        for path in [".claude/CLAUDE.md", ".claude/settings.json"] {
+            assert!(
+                matches!(agent.files.create(path, "{}"), Err(Error::InvalidPath(_))),
+                "{path}"
+            );
+        }
+        // The person writes it directly.
+        assert_eq!(app.files.create("CLAUDE.md", "mine").unwrap().review, None);
     }
 
     #[test]

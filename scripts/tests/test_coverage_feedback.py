@@ -73,9 +73,9 @@ class CoverageFeedbackTests(unittest.TestCase):
 
     def test_policy_preserves_floors_and_override_cannot_lower_gate(self):
         policy = json.loads((ROOT / 'coverage-policy.json').read_text())
-        self.assertEqual(policy['ui_merged'], dict.fromkeys(['lines', 'statements', 'branches', 'functions'], 70))
-        self.assertEqual(policy['rust']['lines'], 70)
-        for override, success in [('69', False), ('nan', False), ('101', False), ('80', True)]:
+        self.assertEqual(policy['ui_merged'], {'lines': 83, 'statements': 81, 'branches': 74, 'functions': 78})
+        self.assertEqual(policy['rust']['lines'], 75)
+        for override, success in [('82', False), ('nan', False), ('101', False), ('90', True)]:
             result = subprocess.run(['python3', str(ROOT / 'scripts/coverage-policy.py'), 'ui_merged', 'lines', 'TEST_FLOOR'], env={**os.environ, 'TEST_FLOOR': override}, capture_output=True)
             self.assertEqual(result.returncode == 0, success)
 
@@ -97,7 +97,7 @@ class CoverageFeedbackTests(unittest.TestCase):
                                     env={**os.environ, 'PATH': str(root / 'bin') + ':' + os.environ['PATH'],
                                          'MOSAIC_UI_COVERAGE_MIN': '1', 'COVERAGE_BASE_SHA': ''}, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b'policy floor 70', result.stderr)
+            self.assertIn(b'policy floor 83', result.stderr)
             self.assertFalse((root / 'ui/gate-ran').exists())
 
     def test_maps_from_another_runner_are_keyed_by_this_checkout(self):

@@ -188,3 +188,33 @@ test('a repository settings file cannot loosen the user\'s change-story safety s
   assert.match(settings, /`folder` from the repository file: before the first write, ask once/);
   for (const text of [/`prComment: "never"` and `createMissing: false` win from any source/, /`folder` in the repository settings file, once the user agreed/]) assert.match(main, text);
 });
+
+test('the merged UI coverage gate refuses source files no test loaded', async t => {
+  const { unloaded, measuredSources } = await import('../coverage-unloaded.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const ui = mkdtempSync(join(tmpdir(), 'mosaic-unloaded-'));
+  t.after(() => rmSync(ui, { recursive: true, force: true }));
+  mkdirSync(join(ui, 'src/ipc'), { recursive: true });
+  const files = {
+    'src/loaded.ts': 'export const a = 1;\n',
+    'src/lazy.tsx': 'export function Lazy() { return <div />; }\n',
+    'src/types.ts': 'export interface T { a: number }\nexport type U = T;\n',
+    'src/shim.ts': 'export { a } from "./loaded";\nexport * from "./types";\n',
+    'src/loaded.test.ts': 'import { a } from "./loaded";\n',
+    'src/ipc/bindings.ts': 'export const generated = 1;\n',
+    'src/env.d.ts': 'declare const x: number;\n',
+  };
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(ui, path), text);
+  assert.deepEqual(measuredSources(ui), ['src/lazy.tsx', 'src/loaded.ts', 'src/shim.ts', 'src/types.ts']);
+  const covered = [join(ui, 'src/loaded.ts')];
+  assert.deepEqual(await unloaded(ui, covered), { missing: ['src/lazy.tsx'], stale: [] });
+  assert.deepEqual(await unloaded(ui, covered, { 'src/lazy.tsx': 'reason' }), { missing: [], stale: [] });
+  assert.deepEqual(await unloaded(ui, [...covered, join(ui, 'src/lazy.tsx')], { 'src/lazy.tsx': 'reason' }), { missing: [], stale: ['src/lazy.tsx'] });
+  // The real gate runs it, and every allowed exception says why.
+  assert.match(readFileSync(join(root, 'ui/scripts/coverage.sh'), 'utf8'), /node \.\.\/scripts\/coverage-unloaded\.mjs \. coverage\/coverage-final\.json/);
+  const policy = JSON.parse(readFileSync(join(root, 'coverage-policy.json'), 'utf8'));
+  for (const reason of Object.values(policy.ui_unloaded_allowed)) assert(reason.length > 10);
+  for (const metric of ['lines', 'statements', 'branches', 'functions']) assert(policy.ui_merged[metric] > 70, `ui_merged.${metric} still at the old floor`);
+  assert(policy.rust.lines > 70);
+});

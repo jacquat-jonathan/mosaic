@@ -1,7 +1,16 @@
 {
   "ui_unit": { "lines": 29, "statements": 29, "branches": 25, "functions": 24 },
-  "ui_merged": { "lines": 70, "statements": 70, "branches": 70, "functions": 70 },
-  "rust": { "lines": 70 },
+  "ui_merged": { "lines": 83, "statements": 81, "branches": 74, "functions": 78 },
+  "rust": { "lines": 75 },
+  "ui_unloaded_allowed": {
+    "src/design-system/IconCatalog.tsx": "Design-system gallery page (vite.design-system.config.ts), not part of the app",
+    "src/design-system/PlanningExamples.tsx": "Design-system gallery page, not part of the app",
+    "src/design-system/ProductExamples.tsx": "Design-system gallery page, not part of the app",
+    "src/design-system/gallery.tsx": "Design-system gallery page, not part of the app",
+    "src/design-system/index.ts": "Design-system gallery page, not part of the app",
+    "src/nativeSmoke.ts": "Loaded only by the native smoke build (VITE_NATIVE_SMOKE); Packaged desktop smoke runs it",
+    "src/viewers/ExcalidrawCanvas.tsx": "Known gap: no unit test or instrumented journey opens a drawing yet"
+  },
   "domains": {
     "Vault, persistence and synchronization": ["crates/mosaic-core/src/vault", "crates/mosaic-core/src/settings", "crates/mosaic-core/src/watch", "crates/mosaic-core/src/index", "ui/src/state/", "ui/src/sync.ts"],
     "Planner and calendar": ["crates/mosaic-core/src/planner/", "src-tauri/src/planner", "src-tauri/src/calendar", "ui/src/views/planner/", "ui/src/ipc/mockPlanner"],

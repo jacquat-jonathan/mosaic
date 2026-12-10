@@ -5,16 +5,22 @@ require an explicit review; reporting scripts do not create new percentage gates
 
 | Command | Measured scope | Required floor |
 | --- | --- | --- |
-| `pnpm coverage` | Rust workspace plus merged UI unit/browser execution | Rust 70% lines; UI 70% each lines/statements/branches/functions |
-| `MOSAIC_COVERAGE=1 bash scripts/check-rust.sh` | Rust workspace | 70% lines |
-| `pnpm --dir ui coverage` or `coverage report` | Combined canonical Istanbul unit and browser maps | 70% each metric; missing either input layer fails |
+| `pnpm coverage` | Rust workspace plus merged UI unit/browser execution | Rust 75% lines; UI 83% lines, 81% statements, 74% branches, 78% functions |
+| `MOSAIC_COVERAGE=1 bash scripts/check-rust.sh` | Rust workspace | 75% lines |
+| `pnpm --dir ui coverage` or `coverage report` | Combined canonical Istanbul unit and browser maps | The UI floors above; missing either input layer, or a source file no test loaded, fails |
 | `pnpm --dir ui coverage unit` | Collect unit/component maps, plus JUnit diagnostics | Tests must pass; collection alone is not the merged percentage gate |
 | `pnpm --dir ui coverage e2e ...` | Collect browser maps | Tests must pass; a shard without the coverage flow can have no maps |
 | `pnpm --dir ui exec vitest run --coverage` | Direct all-source unit-only Istanbul report | 29% lines/statements, 25% branches, 24% functions |
 | Ordinary `pnpm --dir ui test` / `e2e` / Rust tests | Correctness without coverage instrumentation | Tests must pass; no coverage percentage is asserted |
 
 The lower direct-Vitest floors are an existing unit-only baseline, not a substitute for the
-merged 70% gate. `MOSAIC_UI_COVERAGE_MIN` can raise all merged floors for a local experiment,
+merged gate. The floors in `coverage-policy.json` sit about 3 points under what was measured
+(UI 84.5% statements, 77.6% branches, 81.9% functions, 87.0% lines on this branch in December
+2026; Rust 78.7% lines on main), so a real drop fails without every unrelated change doing so.
+Istanbul only counts files a test loaded, so `scripts/coverage-unloaded.mjs` fails the merged
+report when a `src` file with runtime code is in no map; type-only files and pure re-exports are
+skipped, and the few known exceptions are listed with a reason under `ui_unloaded_allowed`.
+`MOSAIC_UI_COVERAGE_MIN` can raise all merged floors for a local experiment,
 but cannot lower any policy floor. Generated bindings and tests retain their existing exclusions;
 no production source or future native-smoke harness is newly excluded in this change.
 
@@ -60,7 +66,7 @@ Linux WebKit is further from the app's WKWebView and fails specs that pass on ma
 on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
 smoke** lints it with workspace Clippy and runs the whole Rust test suite on macOS on every pull
 request, and the release workflow still runs the full Rust check on macOS before each release (its only test job: UI and E2E results come from main's
-**Check**). The Rust 70% floor is measured on the Linux build.
+**Check**). The Rust 75% floor is measured on the Linux build.
 
 Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** job runs
 every spec without instrumentation: it slows every test, and on the scarce macOS runners it would

@@ -150,16 +150,14 @@ Only on request. If `prComment` is `"never"` in the settings, say so and stop. D
 template: [reference/pr-comment.md](reference/pr-comment.md). In short:
 
 1. Find the PR (`gh pr view --json number,url`); no PR: ask for its number or stop.
-2. Render each canvas to PNG with the `mosaic` CLI into a local folder **outside the vault**,
-   `${TMPDIR:-/tmp}/change-story/<story folder name>/` (`--dark` when `screenshots` is `"dark"`), and tell
-   the user that path. Never render into the vault: the CLI's file write skips Mosaic's folder rules and
-   history. The MCP `render` tool only shows you the image; without the CLI post text and Mermaid only.
-3. GitHub: publish the PNGs with [scripts/publish-images.sh](scripts/publish-images.sh) (an orphan branch
-   `change-story-assets`, files under `<pr>/`; it never touches the working tree), then create or update
-   ONE comment marked `<!-- change-story -->` and posted by your own GitHub login (never edit a
-   teammate's). If the push is refused, post without images and give the PNGs' local path.
-4. Other hosts: write the comment to `PR-comment.md` in that local folder (or into the story folder
-   through MCP `create_file`, it is text) and tell the user to paste it.
+2. The comment is text and Mermaid only, never images: the summary, decisions, risks, tests, the
+   story's Mermaid blocks, and each canvas redrawn as a small Mermaid flowchart when practical
+   (Architecture as `flowchart LR` coloured added/changed/removed, Steps in order with dead ends dashed),
+   each followed by the canvas's vault path.
+3. GitHub: create or update ONE comment marked `<!-- change-story -->` and posted by your own GitHub
+   login (never edit a teammate's).
+4. Other hosts, or no `gh`: write the comment to `PR-comment.md` in a local folder outside the vault (or
+   into the story folder through MCP `create_file`) and tell the user to paste it.
 5. In Story.md, set `pr` to the pull request URL if it was empty and `pr_comment` to the comment URL, and
    report the comment URL.
 

@@ -26,7 +26,6 @@ and carry on with the other sources.
 | `storiesFolder` | folder name | `Change stories` | Subfolder of the feature folder that holds the stories. |
 | `createMissing` | boolean | `false` | Create the feature folder without asking when none matches. |
 | `prComment` | `"ask"` or `"never"` | `"ask"` | `"ask"`: post to the pull request only when the user asks or passes `--pr`. `"never"`: refuse to post, even when asked (say so). There is no automatic posting. |
-| `screenshots` | `"light"` or `"dark"` | `"light"` | Theme of the canvas PNGs posted to a pull request. |
 
 Vault folders are vault-relative, with `/`, without a leading or trailing slash.
 
@@ -39,8 +38,7 @@ Vault folders are vault-relative, with `/`, without a leading or trailing slash.
   "featuresRoot": "Work/Shop app/Features",
   "storiesFolder": "Change stories",
   "createMissing": true,
-  "prComment": "ask",
-  "screenshots": "dark"
+  "prComment": "ask"
 }
 ```
 
@@ -49,7 +47,7 @@ Vault folders are vault-relative, with `/`, without a leading or trailing slash.
 ```json
 {
   "featuresRoot": "Features",
-  "screenshots": "light"
+  "prComment": "never"
 }
 ```
 

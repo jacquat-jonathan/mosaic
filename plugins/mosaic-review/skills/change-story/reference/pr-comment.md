@@ -1,63 +1,60 @@
 # Posting a story to a pull request
 
 Only when the user asked in this conversation or passed `--pr`, and never when the settings say
-`"prComment": "never"`. One comment per pull request, updated on every re-run.
+`"prComment": "never"`. One comment per pull request, updated on every re-run. The comment is **text and
+Mermaid only**: no images, nothing pushed to the repository.
 
 ## 1. The pull request
 
-`gh pr view --json number,url,headRefName` in the code repository. No PR for the branch: ask for its
-number, or stop and say the story is in the vault only. `gh` missing or not logged in: write the comment to
-`PR-comment.md` (step 5) instead. Keep the pull request's `url`: it goes in the story's `pr` field.
+`gh pr view --json number,url` in the code repository. No PR for the branch: ask for its number, or stop
+and say the story is in the vault only. `gh` missing or not logged in: see step 4. Keep the pull request's
+`url`: it goes in the story's `pr` field.
 
-## 2. Canvas pictures
+## 2. The canvases as Mermaid
 
-Find the `mosaic` CLI: `command -v mosaic`, else `/Applications/Mosaic.app/Contents/MacOS/mosaic` (macOS
-app), else the command that `claude mcp get mosaic` shows. It works on the vault open in Mosaic, the same
-one the MCP server uses; if that registration pins `--vault "<folder>"`, pass the same `--vault`.
+GitHub renders ` ```mermaid ` blocks, so redraw each canvas as a small flowchart when it is practical (up to
+~12 nodes; otherwise skip it and keep only the vault line). Each block is followed by the line
+`Full canvas in the Mosaic vault: <story folder>/<Name>.canvas` (hovering a card there lights its flows).
 
-Render into a local folder **outside the vault**, named after the story folder, and keep that path to tell
-the user:
+**Architecture → `flowchart LR`.** One node per card except the title and the legend; the label is the
+card's first line (its name). Storage cards are `[("…")]`. Edges keep their labels. Colour with classes:
 
-```sh
-out="${TMPDIR:-/tmp}/change-story/<story folder name, e.g. 2026-12-10 Saved board views>"
-mkdir -p "$out"
-"$MOSAIC" render "<story folder>/Architecture.canvas" -o "$out/<head>-architecture.png"   # add --dark for "screenshots": "dark"
-"$MOSAIC" render "<story folder>/Steps.canvas" -o "$out/<head>-steps.png"
+```mermaid
+flowchart LR
+  classDef added fill:#e3f4ea,stroke:#30a46c
+  classDef changed fill:#feeadd,stroke:#f76b15
+  classDef removed fill:#fbe5e6,stroke:#e5484d,stroke-dasharray:5 5
+  button["Board button · ⌘3"]:::changed -->|"showBoard()"| ui["ui.ts"]:::changed
+  ui -->|"sidebar: board"| sidebar["BoardSidebar"]:::added
+  sidebar -->|"apply view"| store["boardViews.ts"]:::added
+  store -->|filters| board["BoardView.tsx"]:::changed
+  board -->|"save view"| store
+  store <-->|"save / load"| storage[("localStorage")]:::added
+  planner[("Planner epics")] -->|"epic title cached"| store
+  gone["Filter state in BoardView"]:::removed
 ```
 
-Never point `-o` into the vault: the CLI writes that file directly, past Mosaic's read-only, reviewed and
-hidden folder rules and its file history. Only the MCP tools write into the vault.
+Unchanged context gets no class. Say the legend in one line under it: green added, orange changed, red
+dashed removed, no colour unchanged.
 
-Put the short head SHA in the file names so a re-run after new commits never shows a cached old picture.
-Look at each PNG before posting. No CLI: skip the pictures (the MCP `render` tool shows you an image but
-can't save it) and post the text and Mermaid only, saying the pictures are in the vault.
+**Steps → `flowchart TD`**, the steps in order (top to bottom stays readable at comment width), each dead
+end as a dashed node joined by dotted edges:
 
-The renderer draws a static picture: flows don't light up and Markdown in labels becomes plain text. The
-comment says so by linking readers to the canvases in Mosaic for the interactive view.
-
-## 3. Publishing the pictures (GitHub)
-
-GitHub has no API to attach images to a comment. The skill commits them to an orphan branch of the same
-repository and links them:
-
-```sh
-bash "<this skill's folder>/scripts/publish-images.sh" <pr-number> "$out"/*.png
+```mermaid
+flowchart TD
+  classDef decision fill:#f1e8fa,stroke:#8e4ec6
+  classDef deadend fill:#f0f1f3,stroke:#8a8f9c,stroke-dasharray:5 5
+  s1["1 · Plan"] --> s2["2 · Explore"] --> s3["3 · Decide D1: localStorage per vault"]:::decision
+  s3 --> s4["4 · Decide D2: filters in a shared store"]:::decision
+  s3 -.->|tried| dead["Dead end: filters sent by events"]:::deadend
+  dead -.->|"dropped: the sidebar can render without the Board"| s4
+  s4 --> s5["5 · Edit store"] --> s6["6 · Edit sidebar and button"] --> s7["7 · Edit BoardView"] --> s8["8 · Test"]
 ```
 
-It adds the files under `<pr-number>/` on the branch `change-story-assets` (created on first use, with no
-history shared with the code), pushes it, and prints one `name<TAB>url` line per image, with URLs like
-`https://github.com/<owner>/<repo>/blob/change-story-assets/<pr>/<file>?raw=true`. It uses git plumbing
-only: the user's working tree, index and current branch are untouched. Options: `--remote`, `--branch`.
+Put a dead end's reason on its `dropped` edge. Mermaid pitfalls: quote labels with punctuation (`["…"]`),
+no `<` or `>` in labels, no `end` as a node id.
 
-These URLs show for everyone who can read the repository (private repositories included, for signed-in
-members). Tell the user the branch exists the first time; they can delete it any time (the old comments
-then lose their pictures).
-
-**If the push is refused** (no push rights, protected-branch rules, offline): don't retry another way.
-Post the comment without the two image lines, and tell the user the PNGs are in the local folder `$out`
-(give the full path) so they can drag them into the comment themselves.
-
-## 4. The comment
+## 3. The comment
 
 Write the body to a temporary file. It must start with the marker line `<!-- change-story -->` (that is
 how a re-run finds it) and stay under 60 000 characters (GitHub's limit is 65 536; shorten the Mermaid or
@@ -73,9 +70,10 @@ the file list first).
 
 ### Architecture
 
-![Architecture](<architecture url>)
+<the Architecture flowchart, as in step 2>
 
-Green added, orange changed, red dashed removed, no colour unchanged. Flows: <flow names>.
+Green added, orange changed, red dashed removed, no colour unchanged.
+Full canvas in the Mosaic vault: `<story folder>/Architecture.canvas` (hover a card to light its flows: <flow names>).
 
 ### Decisions
 
@@ -84,7 +82,11 @@ Green added, orange changed, red dashed removed, no colour unchanged. Flows: <fl
 
 ### Steps
 
-![Steps](<steps url>)
+<the Steps flowchart, as in step 2>
+
+Full canvas in the Mosaic vault: `<story folder>/Steps.canvas`.
+
+### Flows
 
 <Mermaid blocks from the story's Flows section, as they are>
 
@@ -103,8 +105,7 @@ Green added, orange changed, red dashed removed, no colour unchanged. Flows: <fl
 </details>
 
 ---
-Full story in the Mosaic vault: `<story folder>/Story.md` (interactive canvases: hover a card to light its
-flows). Questions go in its Questions section as `- [ ] Q: …`.
+Full story in the Mosaic vault: `<story folder>/Story.md`. Questions go in its Questions section as `- [ ] Q: …`.
 _Updated <date> for <head>. Written by the AI agent that made the change; review the code as well._
 ````
 
@@ -127,10 +128,10 @@ Then, with `patch_file` on `Story.md`: set `pr` to the **pull request URL** (fro
 set `pr_comment` to the **comment URL** printed above (add the key after `pr` if it is missing). Give the
 user the comment URL.
 
-## 5. Other hosts (GitLab, Bitbucket, Gerrit…) or no `gh`
+## 4. Other hosts (GitLab, Bitbucket, Gerrit…) or no `gh`
 
-Don't call their APIs. Write the same body without the two image lines to `$out/PR-comment.md` in the
-local folder of step 2 (or, since it is text, into the story folder with the MCP `create_file`, `edit_file`
-on a re-run, if the user prefers it in the vault). Tell the user the full paths of the comment and the
-PNGs, to paste the comment into the review and drop the PNGs into the comment box (most hosts upload images
-that way and render Mermaid blocks). Set `pr` to the review's URL if you know it; leave `pr_comment` empty.
+Don't call their APIs. Write the same body to a local file outside the vault,
+`${TMPDIR:-/tmp}/change-story/<story folder name>/PR-comment.md`, or, if the user prefers it in the vault,
+into the story folder with the MCP `create_file` (`edit_file` on a re-run). Tell the user its full path and
+to paste it into the review (most hosts render Mermaid blocks). Set `pr` to the review's URL if you know it;
+leave `pr_comment` empty.

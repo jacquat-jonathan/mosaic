@@ -34,13 +34,13 @@ the skill: `/mosaic-review:change-story` when installed as a plugin, `/change-st
 
 - `/change-story` after a change: writes a new story.
 - `/change-story --folder "Projects/App/Features/Search"`: puts it in that feature folder.
-- `/change-story --pr`: also posts one comment to the pull request (summary, decisions, Mermaid and the
-  canvases as pictures). Re-running updates the same comment.
+- `/change-story --pr`: also posts one comment to the pull request: summary, decisions, risks, tests and
+  Mermaid diagrams (the canvases redrawn in Mermaid), text only. Re-running updates the same comment.
 - `/change-story answer`: answers the `- [ ] Q: …` questions you wrote in the story, and ticks them.
 - `/change-story update`: refreshes the story after more commits.
 
-Settings (features root, stories subfolder name, create folders without asking, PR posting, picture
-theme) live in `.mosaic/change-story.json` in a repository or `~/.config/mosaic/change-story.json`:
+Settings (features root, stories subfolder name, create folders without asking, PR posting) live in
+`.mosaic/change-story.json` in a repository or `~/.config/mosaic/change-story.json`:
 see [skills/change-story/reference/settings.md](skills/change-story/reference/settings.md).
 
 An example story is in [skills/change-story/examples](skills/change-story/examples).

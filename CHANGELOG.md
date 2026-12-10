@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **CSV files with mixed line breaks open as a table:** a CSV whose rows end in LF but with a Windows line break inside a quoted cell, or one using old Mac (CR) line breaks, no longer shows as a single row, and editing a cell no longer merges its rows.
 - **Long PDFs stay responsive:** pages you have scrolled far past now free their memory and are redrawn when you come back, so reading through a PDF of hundreds of pages no longer leaves pages blank or closes the view.
 - **Scanned PDFs show their pages:** black-and-white scans (CCITT fax and JBIG2) and PDFs with JPEG 2000 images no longer open as blank pages, and PDFs using Chinese, Japanese or Korean text or fonts they don't embed display correctly.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.

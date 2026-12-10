@@ -12,7 +12,7 @@ const MAX_ROWS_SHOWN = 2000;
 export interface CsvDoc {
   rows: string[][];
   delimiter: string;
-  newline: "\n" | "\r\n";
+  newline: "\n" | "\r\n" | "\r";
   bom: boolean;
   trailingNewline: boolean;
 }
@@ -50,14 +50,15 @@ export function detectDelimiter(text: string): string {
 export function parseCsv(text: string, path: string): CsvDoc {
   const bom = text.startsWith("﻿");
   const body = bom ? text.slice(1) : text;
-  const newline = body.includes("\r\n") ? "\r\n" : "\n";
+  // Papa detects the line break itself, ignoring breaks inside quoted cells, so a file whose rows end
+  // in LF (or CR) still splits into rows when one cell holds a CRLF.
   const res = Papa.parse<string[]>(body, {
     delimiter: path.toLowerCase().endsWith(".tsv") ? "\t" : detectDelimiter(body),
-    newline,
     skipEmptyLines: false,
   });
   const rows = res.data;
-  const trailingNewline = body.endsWith("\n");
+  const newline = (res.meta.linebreak || "\n") as CsvDoc["newline"];
+  const trailingNewline = /[\r\n]$/.test(body);
   if (trailingNewline && rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === "")
     rows.pop();
   return { rows, delimiter: res.meta.delimiter || ",", newline, bom, trailingNewline };

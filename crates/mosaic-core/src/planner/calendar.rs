@@ -827,6 +827,10 @@ impl PlannerStore {
                 "calendar range must be ordered and at most 371 days".into(),
             ));
         }
+        // Compare and answer with the dates as parsed: "2026-3-1" is a date chrono accepts but
+        // compares wrongly as text against due dates.
+        let (from, to) = (from_date.to_string(), to_date.to_string());
+        let (from, to) = (from.as_str(), to.as_str());
 
         let events = self.list_events(false, false)?;
         let mut event_occurrences = Vec::new();

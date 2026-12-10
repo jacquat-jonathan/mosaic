@@ -3002,3 +3002,79 @@ fn a_cancelled_occurrence_can_be_restored_and_broken_events_are_reported() {
     assert_eq!(range.skipped.len(), 1);
     assert_eq!(range.skipped[0].event_id, busy.id);
 }
+
+#[test]
+fn reimporting_an_export_finds_every_event_already_here() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:orig-1@example.test\r\nDTSTART:20261013T090000Z\r\nDTEND:20261013T100000Z\r\nSUMMARY:Imported\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    let preview = store
+        .preview_ical_import("ics-file", content, "UTC")
+        .unwrap();
+    let keys = preview
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&preview, &keys, false).unwrap();
+    store
+        .create_event(zurich_event(
+            "2026-10-14T07:00:00Z",
+            "2026-10-14T08:00:00Z",
+            None,
+        ))
+        .unwrap();
+    let exported = store.export_ical().unwrap();
+    assert!(exported.contains("UID:orig-1@example.test"), "{exported}");
+    let again = store
+        .preview_ical_import("ics-file", &exported, "UTC")
+        .unwrap();
+    assert_eq!(again.candidates.len(), 2);
+    assert_eq!(again.duplicates, 2);
+    let keys = again
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&again, &keys, false).unwrap();
+    assert_eq!(store.list_events(false, false).unwrap().len(), 2);
+}
+
+#[test]
+fn an_all_day_event_ending_on_its_start_day_is_read_as_one_day() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:holiday\r\nDTSTART;VALUE=DATE:20260310\r\nDTEND;VALUE=DATE:20260310\r\nSUMMARY:Holiday\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let store = in_memory();
+    let preview = store
+        .preview_ical_import("ics-file", content, "UTC")
+        .unwrap();
+    assert_eq!(preview.candidates.len(), 1);
+    assert_eq!(preview.candidates[0].start_value, "2026-03-10");
+    assert_eq!(preview.candidates[0].end_value, "2026-03-11");
+    assert!(
+        preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("read as one day"))
+    );
+}
+
+#[test]
+fn calendar_ranges_with_unpadded_dates_still_show_due_dates() {
+    let mut store = in_memory();
+    store
+        .create_task(CreateTask {
+            epic_id: None,
+            parent_id: None,
+            title: "Report".into(),
+            description: String::new(),
+            status: TaskStatus::New,
+            due_date: Some("2026-03-15".into()),
+            estimate_minutes: None,
+        })
+        .unwrap();
+    let range = store.calendar_range("2026-3-1", "2026-3-31").unwrap();
+    assert_eq!(range.due_markers.len(), 1);
+    assert_eq!(
+        (range.from.as_str(), range.to.as_str()),
+        ("2026-03-01", "2026-03-31")
+    );
+}

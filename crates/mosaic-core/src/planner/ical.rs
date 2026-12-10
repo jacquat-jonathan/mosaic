@@ -508,7 +508,23 @@ fn parse_event(
             });
         end_after(&start, duration)?
     };
-    if end < start.1 || (start.0 && end == start.1) {
+    // Some producers write an all-day event's DTEND equal to (or before) its DTSTART: read it as
+    // the one day it names rather than dropping the event.
+    let end = if start.0 && end <= start.1 {
+        warnings.push(format!(
+            "{title}: all-day end is not after its start; read as one day."
+        ));
+        end_after(
+            &start,
+            IcalDuration {
+                days: 1,
+                seconds: 0,
+            },
+        )?
+    } else {
+        end
+    };
+    if end < start.1 {
         return Err(Error::Invalid(format!(
             "{title}: event end must be after its start"
         )));
@@ -1093,6 +1109,38 @@ fn series_occurrence_key(series: &PlannerEvent, value: &str) -> String {
         .map_or_else(|| value.to_string(), |(key, _, _)| key)
 }
 
+/// Whether this event is already in the planner: imported before from the same source, or an
+/// event Mosaic exported itself (`mosaic-<id>@local`) that is still here.
+fn already_imported(
+    conn: &rusqlite::Connection,
+    source_kind: &str,
+    uid: &str,
+    recurrence_id: &str,
+) -> Result<bool> {
+    let imported: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM event_imports WHERE source_kind = ?1
+             AND source_uid = ?2 AND recurrence_id = ?3)",
+            params![source_kind, uid, recurrence_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let Some(id) = uid
+        .strip_prefix("mosaic-")
+        .and_then(|rest| rest.strip_suffix("@local"))
+    else {
+        return Ok(imported);
+    };
+    Ok(imported
+        || conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE id = ?1 AND trashed_at IS NULL)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?)
+}
+
 fn candidate_key(uid: &str, recurrence_id: &str) -> String {
     format!("{uid}\u{0}{recurrence_id}")
 }
@@ -1115,15 +1163,8 @@ impl PlannerStore {
         }
         let mut candidates = Vec::with_capacity(parsed.events.len());
         for parsed in parsed.events.into_iter().filter(|event| !event.cancelled) {
-            let duplicate: bool = self
-                .conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM event_imports WHERE source_kind = ?1
-                     AND source_uid = ?2 AND recurrence_id = ?3)",
-                    params![source_kind, parsed.uid, parsed.recurrence_id],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?;
+            let duplicate =
+                already_imported(&self.conn, source_kind, &parsed.uid, &parsed.recurrence_id)?;
             candidates.push(IcalImportCandidate {
                 key: candidate_key(&parsed.uid, &parsed.recurrence_id),
                 source_uid: parsed.uid.clone(),
@@ -1189,18 +1230,12 @@ impl PlannerStore {
             .collect::<Vec<_>>();
         ordered.sort_by_key(|candidate| candidate.recurrence_key.is_some());
         for candidate in ordered {
-            let duplicate: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM event_imports WHERE source_kind = ?1
-                     AND source_uid = ?2 AND recurrence_id = ?3)",
-                    params![
-                        preview.source_kind,
-                        candidate.source_uid,
-                        candidate.recurrence_id
-                    ],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?;
+            let duplicate = already_imported(
+                &tx,
+                &preview.source_kind,
+                &candidate.source_uid,
+                &candidate.recurrence_id,
+            )?;
             if duplicate && !allow_duplicates {
                 skipped_duplicates.push(candidate.key.clone());
                 continue;
@@ -1399,7 +1434,19 @@ impl PlannerStore {
                 .filter(|(_, action, _)| action == "cancelled")
                 .map(|(key, _, _)| occurrence_property(&event, key, "EXDATE"))
                 .collect::<Result<Vec<_>>>()?;
-            let uid = format!("mosaic-{}@local", event.id);
+            // An imported series keeps the UID it came with, so the calendar it came from (or a
+            // re-import here) recognises it; Mosaic's own events get a Mosaic UID.
+            let uid = self
+                .conn
+                .query_row(
+                    "SELECT source_uid FROM event_imports WHERE imported_event_id = ?1
+                     AND recurrence_id = '' ORDER BY imported_at LIMIT 1",
+                    [&event.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(sql_error)?
+                .unwrap_or_else(|| format!("mosaic-{}@local", event.id));
             write_event(&mut output, &event, &uid, None, &exclusions)?;
             for (key, action, replacement) in exceptions {
                 if action == "cancelled" {

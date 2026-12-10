@@ -76,6 +76,7 @@ fn err(e: Error) -> String {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TesseraStatusArgs {
     /// Most recent runs to include (default 20), newest first, without their transcripts.
     limit: Option<usize>,
@@ -90,12 +91,14 @@ struct WorkflowArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PathArg {
     /// Vault-relative path, e.g. `Projects/Plan.md`.
     path: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ListArgs {
     /// Folder to list, vault-relative. Empty for the vault root.
     #[serde(default)]
@@ -106,6 +109,7 @@ struct ListArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SearchArgs {
     /// Words to find (all must match, prefix match). Supports "exact phrase", tag:name, path:folder.
     query: String,
@@ -114,24 +118,28 @@ struct SearchArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ProposalsArgs {
     /// Maximum proposals (default 30): pending ones first, then recent decisions.
     limit: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IdArg {
     /// A proposal id from list_proposals.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct QueryArgs {
     /// The query, e.g. `tag:project status=active due<today+7 sort:due limit:20`. See the tool description.
     query: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct DaysArgs {
     /// First day, `2026-10-01`. Default: today.
     from: Option<String>,
@@ -140,12 +148,14 @@ struct DaysArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CarryOverArgs {
     /// The day to carry tasks into, `2026-10-04`. Default: today.
     day: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateArgs {
     /// Vault-relative path of the new file, including its extension (`.md`, `.canvas`, …).
     path: String,
@@ -155,6 +165,7 @@ struct CreateArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetPreferencesArgs {
     /// Only the preferences to change, e.g. `{"link_style": "markdown"}`. `folder_colors` changes
     /// only the folders it names: `{"Projects": "blue", "Old": null}` (null removes a color).
@@ -163,6 +174,7 @@ struct SetPreferencesArgs {
     expected_revision: String,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TemplateRuleArg {
     /// Vault-relative folder the rule applies to (and its subfolders); "" for the whole vault.
     folder: String,
@@ -171,6 +183,7 @@ struct TemplateRuleArg {
     template: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetTemplateConfigArgs {
     /// Vault-relative folder holding the templates (not the vault root).
     folder: String,
@@ -185,10 +198,12 @@ struct Starter {
     content: &'static str,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TemplatesArgs {
     path: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct NoteArgs {
     /// Destination note path, including .md. Defaults resolve using its parent folder.
     path: String,
@@ -215,6 +230,7 @@ impl From<NoteArgs> for mosaic_core::templates::TemplateRequest {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct EditArgs {
     path: String,
     /// The complete new content of the file.
@@ -224,6 +240,7 @@ struct EditArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PatchArgs {
     path: String,
     /// Exact text to replace; must occur exactly once in the file.
@@ -235,6 +252,7 @@ struct PatchArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AppendArgs {
     path: String,
     /// Text to add at the end (a newline is inserted first if needed). Creates the file if missing.
@@ -242,6 +260,7 @@ struct AppendArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RenameArgs {
     /// Current vault-relative path of the file or folder.
     from: String,
@@ -252,6 +271,7 @@ struct RenameArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct HistoryArgs {
     path: String,
     /// Maximum versions (default 20), newest first.
@@ -259,6 +279,7 @@ struct HistoryArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RestoreArgs {
     path: String,
     /// Version id from `file_history`.
@@ -268,6 +289,7 @@ struct RestoreArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MoveArgs {
     /// Vault-relative paths of the files and folders to move.
     paths: Vec<String>,
@@ -276,6 +298,7 @@ struct MoveArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ImportArgs {
     /// Vault-relative path for the new file, e.g. `Attachments/chart.png`.
     path: String,
@@ -322,6 +345,7 @@ impl From<FutureSessionPolicyArg> for FutureSessionPolicy {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerListArgs {
     /// Include archived items (default false).
     #[serde(default)]
@@ -332,12 +356,14 @@ struct PlannerListArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTaskIdArgs {
     /// Planner task UUID, obtained from list_planner_tasks.
     id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreatePlannerTaskArgs {
     /// Epic UUID from list_planner_epics, or null for Unassigned.
     #[serde(default)]
@@ -359,6 +385,7 @@ struct CreatePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerTaskArgs {
     /// Planner task UUID.
     id: String,
@@ -380,6 +407,7 @@ struct UpdatePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MovePlannerTaskArgs {
     /// Planner task UUID.
     id: String,
@@ -399,6 +427,7 @@ struct MovePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CompletePlannerTaskArgs {
     id: String,
     /// Revision returned by the latest read; stale revisions are refused.
@@ -412,6 +441,7 @@ struct CompletePlannerTaskArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTaskRevisionArgs {
     id: String,
     /// Revision returned by the latest read; stale revisions are refused.
@@ -419,6 +449,7 @@ struct PlannerTaskRevisionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetPlannerTaskReminderArgs {
     /// Planner task UUID.
     id: String,
@@ -430,6 +461,7 @@ struct SetPlannerTaskReminderArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ListPlannerTodosArgs {
     /// Also list ticked-off to-dos (default false: only what is left to do).
     #[serde(default)]
@@ -437,6 +469,7 @@ struct ListPlannerTodosArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AddPlannerTodoArgs {
     /// The to-do's text, e.g. "Call the bank". Leave it out when adding a Board task.
     #[serde(default)]
@@ -452,6 +485,7 @@ struct AddPlannerTodoArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTodoRevisionArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -460,6 +494,7 @@ struct PlannerTodoRevisionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerTodoArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -471,6 +506,7 @@ struct UpdatePlannerTodoArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetPlannerTodoReminderArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -482,6 +518,7 @@ struct SetPlannerTodoReminderArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MovePlannerTodoArgs {
     /// To-do UUID from list_planner_todos.
     id: String,
@@ -571,6 +608,7 @@ impl ActivityKindArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerActivityArgs {
     /// Only this kind of item. Omit for the whole planner's feed.
     #[serde(default)]
@@ -591,6 +629,7 @@ struct PlannerActivityArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreatePlannerEpicArgs {
     title: String,
     #[serde(default)]
@@ -601,6 +640,7 @@ struct CreatePlannerEpicArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerEpicArgs {
     /// Epic UUID from list_planner_epics.
     id: String,
@@ -620,6 +660,7 @@ struct UpdatePlannerEpicArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerEpicRevisionArgs {
     /// Epic UUID from list_planner_epics.
     id: String,
@@ -644,6 +685,7 @@ impl ExportFormatArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ExportPlannerArgs {
     /// json: the full backup (epics, tasks, work sessions, events and all activity); csv: one row
     /// per epic, task, work session and event.
@@ -719,6 +761,7 @@ fn export_page_end(content: &str, offset: usize, max: usize) -> usize {
 const ICAL_SOURCE: &str = "ics-file";
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerEventIdArgs {
     /// Event UUID, from list_planner_events or get_planner_calendar (an occurrence's series_id).
     id: String,
@@ -728,6 +771,7 @@ struct PlannerEventIdArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CalendarArgs {
     /// First day, YYYY-MM-DD (default today).
     #[serde(default)]
@@ -742,6 +786,7 @@ struct CalendarArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreatePlannerEventArgs {
     title: String,
     #[serde(default)]
@@ -779,6 +824,7 @@ struct CreatePlannerEventArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdatePlannerEventArgs {
     /// Event UUID (a series or one-off event, not a replaced occurrence).
     id: String,
@@ -819,6 +865,7 @@ struct UpdatePlannerEventArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CancelOccurrenceArgs {
     /// The recurring event's UUID (series_id in get_planner_calendar).
     series_id: String,
@@ -830,6 +877,7 @@ struct CancelOccurrenceArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ReplaceOccurrenceArgs {
     /// The recurring event's UUID (series_id in get_planner_calendar).
     series_id: String,
@@ -864,6 +912,7 @@ struct ReplaceOccurrenceArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct WorkSessionListArgs {
     /// Only this Board task's sessions (UUID from list_planner_tasks).
     #[serde(default)]
@@ -874,6 +923,7 @@ struct WorkSessionListArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateWorkSessionArgs {
     /// Board task UUID from list_planner_tasks.
     task_id: String,
@@ -889,6 +939,7 @@ struct CreateWorkSessionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdateWorkSessionArgs {
     /// Work session UUID.
     id: String,
@@ -906,6 +957,7 @@ struct UpdateWorkSessionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IcalPreviewArgs {
     /// The iCalendar (.ics) text.
     content: String,
@@ -915,6 +967,7 @@ struct IcalPreviewArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IcalImportArgs {
     /// The same iCalendar (.ics) text you previewed.
     content: String,
@@ -1052,6 +1105,7 @@ fn decode_import(data: &str) -> Result<Vec<u8>, Error> {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RenderArgs {
     /// Vault-relative path of a .canvas (or .svg) file.
     path: String,
@@ -1060,6 +1114,7 @@ struct RenderArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CopyArgs {
     /// Vault-relative path of the file to copy.
     from: String,
@@ -1068,6 +1123,7 @@ struct CopyArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetTaskArgs {
     /// Vault-relative path of the note, from the `query` row.
     path: String,
@@ -1103,6 +1159,7 @@ impl TaskWorkflowArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SetTaskWorkflowArgs {
     /// Vault-relative path of the note, from the `query` row.
     path: String,
@@ -1118,6 +1175,7 @@ struct SetTaskWorkflowArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MentionsArgs {
     /// Vault-relative path of the note whose title and aliases to look for.
     path: String,
@@ -1126,6 +1184,7 @@ struct MentionsArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct LinkMentionArgs {
     /// The note that mentions it (`source` from list_unlinked_mentions).
     source: String,
@@ -1138,24 +1197,28 @@ struct LinkMentionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ChangeIdArg {
     /// Change id: `id` from list_ai_activity or file_history.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct VersionIdArg {
     /// Version id from file_history or list_ai_activity.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MoveIdArg {
     /// Unfinished move id from list_unfinished_renames.
     id: i64,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ActivityArgs {
     /// Maximum changes (default 50), newest first.
     limit: Option<usize>,

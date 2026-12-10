@@ -107,6 +107,7 @@ pub(super) fn app_feeds() -> Option<Arc<dyn Feeds>> {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AddSubscriptionArgs {
     /// Name shown in the calendar, e.g. `Team`.
     name: String,
@@ -122,6 +123,7 @@ struct AddSubscriptionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdateSubscriptionArgs {
     /// The subscription's `id` from `list_calendar_subscriptions`.
     id: String,
@@ -144,12 +146,14 @@ struct UpdateSubscriptionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SubscriptionIdArg {
     /// The subscription's `id` from `list_calendar_subscriptions`.
     id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RefreshArgs {
     /// Download every feed now, hidden ones included. By default only the visible feeds whose
     /// refresh interval has passed are downloaded, as the app does on its own.
@@ -158,6 +162,7 @@ struct RefreshArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct OverlayArgs {
     /// First day, `YYYY-MM-DD`.
     from: String,

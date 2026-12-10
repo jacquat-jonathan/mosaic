@@ -3822,3 +3822,47 @@ fn large_imports_are_answered_and_base64_is_lenient() {
     assert!(!err, "{out}");
     assert_eq!(std::fs::read(dir.path().join("b.png")).unwrap(), b"pn");
 }
+
+/// A misspelled argument (here the conflict check's hash) is refused, not silently ignored.
+#[test]
+fn unknown_arguments_are_refused() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, created) = c.call("create_file", json!({ "path": "T.md", "content": "one\n" }));
+    assert!(!err, "{created}");
+    for (tool, args) in [
+        (
+            "edit_file",
+            json!({ "path": "T.md", "content": "two\n", "expectedHash": "stale" }),
+        ),
+        (
+            "patch_file",
+            json!({ "path": "T.md", "find": "one", "replace": "two", "hash": "stale" }),
+        ),
+    ] {
+        let res = c.request("tools/call", json!({ "name": tool, "arguments": args }));
+        let refused = res["error"]["message"]
+            .as_str()
+            .or_else(|| res["result"]["content"][0]["text"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            res["error"].is_object() || res["result"]["isError"] == true,
+            "{tool}: {res}"
+        );
+        assert!(refused.contains("unknown field"), "{tool}: {res}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("T.md")).unwrap(),
+        "one\n"
+    );
+    // The schemas say so too.
+    let tools = c.request("tools/list", json!({}));
+    let edit = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "edit_file")
+        .unwrap();
+    assert_eq!(edit["inputSchema"]["additionalProperties"], false);
+}

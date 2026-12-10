@@ -223,7 +223,12 @@ Rust check on macOS again; main's `Check` already ran the Rust tests on macOS in
 **Packaged desktop smoke**, but not fmt or coverage there. It does not repeat
 the UI checks or E2E shards: preflight already requires the main `Check` run that tested
 this exact tree. Alongside it, its `build` job builds the universal app and CLI, verifies
-the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. It also
+the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. Before handing them
+to signing it runs the release-built app once (`scripts/release-launch-check.mjs`): both slices
+of the app and the CLI must declare macOS 12.0, the CLI's Intel slice must run under Rosetta,
+and the app must open a window natively and as Intel, with settings and cache in a temporary
+folder. The ui source maps, which the app no longer ships, are kept as the **ui-sourcemaps**
+artifact. It also
 retains a separate **build-inputs** workflow artifact and summary containing the
 source SHA, actual tool versions, lockfile hashes and artifact digests. This is
 diagnostic metadata, not signed provenance; the five public assets are unchanged.

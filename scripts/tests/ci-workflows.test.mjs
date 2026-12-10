@@ -135,3 +135,16 @@ test('a performance report that keeps failing raises an alert from a Linux job',
   assert.deepEqual(job.needs, 'measure');
   assert.match(job.if, /always\(\)/);
 });
+
+test('the release build launches its own universal app before upload, and checks both slices', async () => {
+  const { checkMinimum, minimumVersions } = await import('../release-launch-check.mjs');
+  const slice = (arch, minos) => `/b/mosaic (architecture ${arch}):\nLoad command 10\n      cmd LC_BUILD_VERSION\n  cmdsize 32\n platform MACOS\n    minos ${minos}\n      sdk 15.2\n`;
+  assert.deepEqual([...minimumVersions(slice('x86_64', '12.0') + slice('arm64', '12.0'))], [['x86_64', '12.0'], ['arm64', '12.0']]);
+  checkMinimum('mosaic', slice('x86_64', '12.0') + slice('arm64', '12.0'));
+  assert.throws(() => checkMinimum('mosaic', slice('arm64', '12.0')), /x86_64: minos missing/);
+  assert.throws(() => checkMinimum('mosaic', slice('arm64', '12.0') + slice('x86_64', '13.0')), /x86_64: minos 13.0/);
+  const steps = workflow('release.yml').jobs.build.steps, index = run => steps.findIndex(step => step.run?.includes(run));
+  const launch = index('release-launch-check.mjs');
+  assert(launch > index('package-release.mjs') && index('package-release.mjs') > index('install.sh --universal'));
+  assert(launch < steps.findIndex(step => step.with?.name === 'release-assets'), 'launch before the assets are handed to signing');
+});

@@ -9,7 +9,7 @@ use crate::kind::FileKind;
 use crate::links::{FileSet, encode_url_text, markdown_url_for, wiki_safe, wiki_text_for};
 use crate::parse::{self, Heading, LinkKind};
 use crate::planner::PlannerService;
-use crate::settings::{Access, AgentRule, Settings, access_for, rule_covers};
+use crate::settings::{Access, AgentRule, Settings, access_for, path_key, rule_covers};
 use crate::vault::{Entry, FileContent, Vault, Written, normalize};
 use regex::Regex;
 use serde::Serialize;
@@ -429,6 +429,9 @@ impl Workspace {
             change_allowlist: Mutex::new(None),
             own_proposals: Mutex::default(),
         });
+        if let Some(history) = ctx.history.get() {
+            ctx.close_refused_renames(&history.lock().unwrap_or_else(|p| p.into_inner()));
+        }
         let files = FileService { ctx: ctx.clone() };
         let links = LinkService {
             ctx: ctx.clone(),
@@ -596,15 +599,30 @@ impl Context {
                     Some(root) => History::open_for(root),
                     None => History::in_memory(),
                 };
-                Mutex::new(opened.unwrap_or_else(|e| {
+                let history = opened.unwrap_or_else(|e| {
                     let _ = self.history_problem.set(format!(
                         "Undo history and AI proposals can't be saved for this vault, so changes from this session can't be undone after Mosaic quits: {e}"
                     ));
                     History::in_memory().expect("in-memory history")
-                }))
+                });
+                self.close_refused_renames(&history);
+                Mutex::new(history)
             })
             .lock()
             .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Older versions left a refused move open, offering to "fix" links to a note that never
+    /// moved. A move not recorded as done whose old name is still there didn't happen: closed.
+    fn close_refused_renames(&self, history: &History) {
+        for op in history.unfinished_renames().unwrap_or_default() {
+            if !op.moved
+                && path_key(&op.from) != path_key(&op.to)
+                && self.vault.stat(&op.from).is_ok()
+            {
+                let _ = history.finish_rename(op.id);
+            }
+        }
     }
 
     pub(crate) fn source(&self) -> Source {
@@ -2241,6 +2259,12 @@ impl FileService {
             (None, BTreeSet::new(), vec![], vec![])
         };
 
+        // A taken name is refused before anything is journaled or changed (a case-only rename
+        // of the same file is fine; the vault checks that).
+        if from.to_lowercase() != to_n.to_lowercase() && self.vault.stat(to_n).is_ok() {
+            return Err(Error::AlreadyExists(to_n.to_string()));
+        }
+
         // Folder rules for agents follow the move. Their copies on the new name are saved before
         // anything moves, so the folder is never left unprotected: if they can't be, nothing moves.
         let root = self.vault.root();
@@ -2265,6 +2289,10 @@ impl FileService {
         let out = match self.vault.rename(from, to_n) {
             Ok(out) => out,
             Err(e) => {
+                // Nothing moved, so there are no links to fix.
+                if let Some(id) = journal {
+                    let _ = self.hist().cancel_rename(id);
+                }
                 if !added_rules.is_empty() {
                     let _ = crate::vault_state::update_rules_for(root, |list| {
                         crate::vault_state::undo_moved_rules(list, &added_rules)
@@ -2278,9 +2306,7 @@ impl FileService {
         let _ = crate::vault_state::update_rules_for(root, |list| {
             crate::vault_state::forget_moved_rules(list, from, &out)
         });
-        if let Some(id) = journal
-            && out != to_n
-        {
+        if let Some(id) = journal {
             let _ = self.hist().moved_to(id, &out);
         }
         let version_id = self.hist().renamed(from, &out, source, actor).ok();
@@ -2523,6 +2549,13 @@ impl FileService {
                 review: None,
             })
         };
+        // A move that didn't happen (it was refused, or Mosaic stopped before it) has nothing to
+        // fix, and neither has one whose old name is a file again: its links point there now.
+        // Older histories didn't record the move, so an old name still there means it didn't.
+        let from_exists = self.vault.stat(from).is_ok();
+        if from_exists && (!op.moved || path_key(from) != path_key(to)) {
+            return done(Rewritten::default(), from);
+        }
         let Ok(dest) = self.vault.stat(to) else {
             // Stopped before the move itself: nothing points at a new name.
             return done(Rewritten::default(), from);
@@ -3538,6 +3571,53 @@ mod tests {
             assert_eq!(text(&w, &p), "See [[B]].");
         }
         assert!(w.files.unfinished_renames().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refused_rename_leaves_no_move_to_fix() {
+        let (d, db, w) = linked_vault();
+        std::fs::write(d.path().join("B.md"), "# B").unwrap();
+        w.sync(|_, _| {}).unwrap();
+        assert!(matches!(
+            w.files.rename("A.md", "B.md", true),
+            Err(Error::AlreadyExists(_))
+        ));
+        assert!(w.files.unfinished_renames().unwrap().is_empty());
+        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
+
+        // Refused by the disk after it was journaled (the check above can't see this one).
+        std::fs::create_dir_all(d.path().join("Box")).unwrap();
+        std::fs::write(d.path().join("Box/C.md"), "x").unwrap();
+        w.sync(|_, _| {}).unwrap();
+        assert!(w.files.rename("A.md", "Box/C.md/A.md", true).is_err());
+        assert!(w.files.unfinished_renames().unwrap().is_empty());
+        assert!(d.path().join("A.md").exists());
+
+        // A row an older version left open is closed without touching any note: on open, and
+        // by fix_links if one is opened meanwhile.
+        let sources = ["Notes/One.md".to_string()];
+        History::open_at(&db)
+            .unwrap()
+            .begin_rename("A.md", "B.md", &sources)
+            .unwrap();
+        drop(w);
+        let w = Workspace::with_history_file(
+            Vault::open(d.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &db,
+        );
+        w.sync(|_, _| {}).unwrap();
+        assert!(w.files.unfinished_renames().unwrap().is_empty());
+        let id = w.hist().begin_rename("A.md", "B.md", &sources).unwrap();
+        let fixed = w.files.fix_links(id).unwrap();
+        assert!(fixed.updated_links_in.is_empty());
+        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
+        assert!(w.files.unfinished_renames().unwrap().is_empty());
+        // Even a move that did happen isn't "fixed" once its old name is a note again.
+        let id = w.hist().begin_rename("A.md", "B.md", &sources).unwrap();
+        w.hist().moved_to(id, "B.md").unwrap();
+        assert!(w.files.fix_links(id).unwrap().updated_links_in.is_empty());
+        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
     }
 
     /// `linked_vault`'s files, opened by an agent with these folder rules.

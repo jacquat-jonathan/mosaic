@@ -9,9 +9,11 @@ permissions:
   actions: read
 env:
   COVERAGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+# A newer push supersedes a branch's run, but every main run completes: the release preflight
+# needs the run of the release's own merge, and a shared group would cancel a pending main run.
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   rust:
     name: Rust

@@ -27,3 +27,10 @@ test('a macOS job lints and runs the whole Rust test suite before merge', () => 
   assert.match(runs, /cargo clippy --locked --workspace --all-targets -- -D warnings/);
   assert.match(runs, /cargo test --locked --workspace/);
 });
+
+test('main Check runs are never cancelled by a later push', () => {
+  // Each main run gets its own group (run_id survives re-runs), so neither an in-progress nor a
+  // pending main run is cancelled; other refs still cancel superseded runs.
+  assert.equal(check.concurrency.group, "check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}");
+  assert.equal(check.concurrency['cancel-in-progress'], "${{ github.ref != 'refs/heads/main' }}");
+});

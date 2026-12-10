@@ -1,7 +1,5 @@
 import { RunsTable, type RunSummary } from "../design-system/patterns";
 import type { AgentRun, Proposal } from "../ipc/types";
-import type { ChatItem } from "../state/chat";
-import { appendTranscriptEvent } from "../state/transcript";
 import { useUi } from "../state/ui";
 import { dayLabel } from "../time";
 import { CancelRun } from "./CancelRun";
@@ -23,9 +21,8 @@ export function RunsLedger({
     .sort((a, b) => b.started - a.started || b.id - a.id)
     .map((run) => {
       const reviews = pendingForRun(run, pending).length;
-      const warnings = (run.transcript?.events ?? [])
-        .reduce<ChatItem[]>(appendTranscriptEvent, [])
-        .filter((item) => item.kind === "tool" && item.error).length;
+      // Counted by the backend: the status carries no transcripts.
+      const warnings = run.warnings ?? 0;
       const started = new Date(run.started * 1000);
       const day = dayLabel(started.getTime());
       const date =

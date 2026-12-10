@@ -621,17 +621,35 @@ impl Control {
     }
 }
 
-/// Live transcripts the app holds replace the stored ones of runs still in progress.
-pub fn with_transcripts(
+/// The runs as the app's status lists them: each with the number of its failed tool calls
+/// (`warnings`, from the live transcript of a run in progress), but without its transcript, which
+/// is fetched for one run at a time (`transcript_of`). A status is asked for on every change, so
+/// it stays small however long the logs are.
+pub fn without_transcripts(
     mut cfg: TesseraSettings,
-    live: impl Fn(u64) -> Option<RunTranscript>,
+    live: impl Fn(u64) -> Option<usize>,
 ) -> TesseraSettings {
     for run in &mut cfg.runs {
-        if let Some(t) = live(run.id) {
-            run.transcript = t;
-        }
+        let transcript = std::mem::take(&mut run.transcript);
+        run.warnings = Some(live(run.id).unwrap_or_else(|| transcript.failed_tools()) as u32);
     }
     cfg
+}
+
+/// A run's transcript: the live one of a run in progress, else the stored one.
+pub fn transcript_of(
+    cfg: &TesseraSettings,
+    id: u64,
+    live: Option<RunTranscript>,
+) -> Result<RunTranscript> {
+    if let Some(live) = live {
+        return Ok(live);
+    }
+    cfg.runs
+        .iter()
+        .find(|run| run.id == id)
+        .map(|run| run.transcript.clone())
+        .ok_or_else(|| Error::Invalid("This run is unavailable.".into()))
 }
 
 #[cfg(test)]
@@ -1103,6 +1121,37 @@ mod tests {
         trim_runs(&mut runs);
         assert_eq!(runs.len(), 101);
         assert_eq!(runs[100].id, 500);
+    }
+
+    #[test]
+    fn the_status_counts_failed_tool_calls_and_leaves_transcripts_out() {
+        let mut done = run_as(1, "done");
+        done.transcript.push(ChatEvent::ToolDone {
+            id: "a".into(),
+            error: Some("Denied".into()),
+            review: None,
+        });
+        done.transcript.push(ChatEvent::Text {
+            text: "x".repeat(1000),
+        });
+        let cfg = TesseraSettings {
+            runs: vec![run_as(2, "running"), done],
+            ..TesseraSettings::default()
+        };
+        let live = RunTranscript {
+            events: vec![ChatEvent::Text {
+                text: "live".into(),
+            }],
+            truncated: false,
+        };
+        assert_eq!(transcript_of(&cfg, 2, Some(live.clone())).unwrap(), live);
+        assert_eq!(transcript_of(&cfg, 1, None).unwrap().events.len(), 2);
+        assert!(transcript_of(&cfg, 3, None).is_err());
+
+        let shown = without_transcripts(cfg, |id| (id == 2).then_some(4));
+        assert!(shown.runs.iter().all(|r| r.transcript.events.is_empty()));
+        assert_eq!(shown.runs[0].warnings, Some(4));
+        assert_eq!(shown.runs[1].warnings, Some(1));
     }
 
     #[test]

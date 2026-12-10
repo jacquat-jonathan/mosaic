@@ -206,7 +206,9 @@ pub fn tessera_status(
     let root = ws.vault.root();
     let cfg = {
         let transcripts = lock(&tessera.transcripts);
-        core::with_transcripts(config(root)?, |id| transcripts.get(&id).cloned())
+        core::without_transcripts(config(root)?, |id| {
+            transcripts.get(&id).map(RunTranscript::failed_tools)
+        })
     };
     // Read the live state first and let go of it: `core::status` reads every workflow, and no lock
     // may be held while it does (a panic there would poison them for the watcher and scheduler).
@@ -228,6 +230,27 @@ pub fn tessera_status(
         |name| running.contains(&running_key(root, name)),
         |name| queued.get(name).copied().unwrap_or(0),
     )
+}
+
+/// One run's transcript: live while it runs. The status leaves transcripts out; the run log asks
+/// for its own when it opens and on each `tessera-transcript` event naming its run.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_transcript(
+    state: State<AppState>,
+    tessera: State<TesseraState>,
+    id: u64,
+) -> CmdResult<RunTranscript> {
+    let ws = state.get()?;
+    let live = lock(&tessera.transcripts).get(&id).cloned();
+    core::transcript_of(&config(ws.vault.root())?, id, live)
+}
+
+/// Says which run's transcript changed: no payload beyond the id, so the list of runs isn't
+/// fetched again for every new line of output.
+#[derive(Clone, serde::Serialize)]
+struct TranscriptChanged {
+    run: u64,
 }
 
 #[tauri::command(async)]
@@ -1248,6 +1271,7 @@ fn run_record(id: u64, agent: &str, title: &str, cause: &RunCause, started: i64)
         subject,
         reply,
         pid: None,
+        warnings: None,
     }
 }
 
@@ -1547,7 +1571,7 @@ fn launch(
 
 fn publish_transcript(app: &AppHandle, id: u64, transcript: &RunTranscript) {
     lock(&app.state::<TesseraState>().transcripts).insert(id, transcript.clone());
-    let _ = app.emit("tessera-changed", ());
+    let _ = app.emit("tessera-transcript", TranscriptChanged { run: id });
 }
 
 fn collect_child(

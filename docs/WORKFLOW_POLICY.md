@@ -131,6 +131,17 @@ the workflow's `ask` question is passed on as the person's own words.
 Run `cargo test -p mosaic-core workflow` for deterministic policy fixtures: no AppHandle, Claude,
 network, or real waits; creation detection is tested there on the batch shapes the watcher delivers.
 Desktop tests retain adapter-specific rename behavior and generated
-IPC freshness. Command names, serialized status fields, and `tessera-changed` events are unchanged.
+IPC freshness.
+
+`tessera-changed` means the list of runs or workflows changed (a run started or ended, a pause, a
+skip); it isn't sent for run output. A run's output sends `tessera-transcript` with its run id, at
+most four times a second. `tessera_status` lists runs without their transcripts, each with its count
+of failed tool calls (`warnings`); the run log fetches its own run's transcript with
+`tessera_transcript` when it opens, when the run's state changes and on each `tessera-transcript`
+for that run, one request at a time. The UI coalesces status refreshes (one in progress, one more
+after it) and asks for `chat_check` only when it starts and when Mosaic comes to the front;
+`chat_check` keeps `claude --version` while the same file is installed. `find_claude` keeps a found
+path for the app run and a miss for 30 s, asks zsh as a login shell and then as an interactive one
+(for installs set up in `.zshrc`), gives up after 5 s, and takes only an absolute path to a file.
 Calendar Keychain/network adapters and workflow stream transport remain desktop-owned; further
 extraction should follow a concrete test need instead of moving platform effects into core.

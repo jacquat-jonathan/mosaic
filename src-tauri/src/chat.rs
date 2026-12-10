@@ -65,16 +65,25 @@ pub(crate) fn path_env() -> String {
     )
 }
 
+/// How long a failed lookup is trusted: one lookup reads the person's shell profiles.
+const MISS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Finds the `claude` command: the usual install places, then the login shell's PATH.
 pub(crate) fn find_claude() -> Option<PathBuf> {
-    // The login-shell lookup reads the person's whole profile (often 0.3–2 s), so a found path is
-    // kept for the app run; it's looked up again if it disappears, and while none is found.
-    static FOUND: Mutex<Option<PathBuf>> = Mutex::new(None);
+    // The shell lookup reads the person's whole profile (often 0.3–2 s), so a found path is kept
+    // for the app run (looked up again if it disappears), and a miss for `MISS_TTL`: a vault whose
+    // new notes start workflows doesn't run the shell for each one.
+    static FOUND: Mutex<Option<(Option<PathBuf>, std::time::Instant)>> = Mutex::new(None);
     let mut found = FOUND.lock().unwrap_or_else(|p| p.into_inner());
-    if found.as_ref().is_none_or(|p| !p.is_file()) {
-        *found = detect_claude();
+    let fresh = match &*found {
+        Some((Some(path), _)) => path.is_file(),
+        Some((None, at)) => at.elapsed() < MISS_TTL,
+        None => false,
+    };
+    if !fresh {
+        *found = Some((detect_claude(), std::time::Instant::now()));
     }
-    found.clone()
+    found.as_ref().and_then(|(path, _)| path.clone())
 }
 
 fn detect_claude() -> Option<PathBuf> {
@@ -89,12 +98,46 @@ fn detect_claude() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let out = Command::new("/bin/zsh")
-        .args(["-lc", "command -v claude"])
-        .output()
+    // A login shell first; then an interactive one too, for installs (nvm, …) set up in `.zshrc`.
+    ["-lc", "-lic"]
+        .into_iter()
+        .find_map(|flags| shell_answer(&shell_lookup(flags)?))
+}
+
+/// What `command -v claude` prints in zsh with `flags`, or nothing after a few seconds.
+fn shell_lookup(flags: &str) -> Option<String> {
+    let mut child = Command::new("/bin/zsh")
+        .args([flags, "command -v claude"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
         .ok()?;
-    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!p.is_empty() && out.status.success()).then(|| PathBuf::from(p))
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    Some(out)
+}
+
+/// The path in a shell's answer: its last line, if that is an absolute path to a file. An alias or
+/// a function (`claude: aliased to …`), or a profile's own output, is no path.
+fn shell_answer(out: &str) -> Option<PathBuf> {
+    let line = out.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let path = PathBuf::from(line);
+    (path.is_absolute() && path.is_file()).then_some(path)
 }
 
 /// The `mosaic` command for Claude Code's MCP config: the one bundled with the app, else the
@@ -110,20 +153,35 @@ pub(crate) fn mosaic_cli() -> Option<PathBuf> {
 #[specta::specta]
 pub fn chat_check() -> ClaudeInfo {
     let path = find_claude();
-    let version = path.as_ref().and_then(|p| {
-        let out = Command::new(p)
-            .arg("--version")
-            .env("PATH", path_env())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    });
+    let version = path.as_ref().and_then(|p| claude_version(p));
     ClaudeInfo {
         path: path.map(|p| p.display().to_string()),
         version,
     }
+}
+
+/// `claude --version`, kept while the same file is there: the UI checks often, and each check would
+/// otherwise start a process. An update of Claude Code changes the file, so it is asked again.
+fn claude_version(path: &std::path::Path) -> Option<String> {
+    type Seen = (PathBuf, Option<std::time::SystemTime>, Option<String>);
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((p, m, version)) = &*seen
+        && p == path
+        && *m == modified
+    {
+        return version.clone();
+    }
+    let version = Command::new(path)
+        .arg("--version")
+        .env("PATH", path_env())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
+    *seen = Some((path.to_path_buf(), modified, version.clone()));
+    version
 }
 
 /// Sends a message: starts Claude Code (resuming `session` if given) and returns the run's id;
@@ -272,4 +330,47 @@ pub fn chat_stop(chats: State<ChatState>, run: u64) -> CmdResult<()> {
             .status();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_absolute_path_to_a_file_is_taken_from_the_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        std::fs::write(&claude, "").unwrap();
+        let path = claude.display().to_string();
+        // A profile that prints something first.
+        assert_eq!(
+            shell_answer(&format!("Welcome!\n{path}\n")),
+            Some(claude.clone())
+        );
+        assert_eq!(shell_answer("claude: aliased to npx claude"), None);
+        assert_eq!(shell_answer("claude () {\n  npx claude\n}"), None);
+        assert_eq!(shell_answer("bin/claude"), None);
+        assert_eq!(
+            shell_answer(&dir.path().join("missing").display().to_string()),
+            None
+        );
+        assert_eq!(shell_answer(""), None);
+    }
+
+    #[test]
+    fn the_version_is_asked_once_per_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        let count = dir.path().join("count");
+        std::fs::write(
+            &claude,
+            format!("#!/bin/sh\necho x >> '{}'\necho 2.1.0\n", count.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        assert_eq!(claude_version(&claude).as_deref(), Some("2.1.0"));
+        assert_eq!(claude_version(&claude).as_deref(), Some("2.1.0"));
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+    }
 }

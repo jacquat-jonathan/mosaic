@@ -123,6 +123,7 @@ export const api = {
   /** Cancels a run that is still waiting; refused once it has started. */
   tesseraCancelWaiting: (id: number) => cmd.tesseraCancelWaiting(id),
   tesseraStop: (id: number) => cmd.tesseraStop(id),
+  tesseraTranscript: (id: number) => cmd.tesseraTranscript(id),
   tesseraDismissNotice: () => cmd.tesseraDismissNotice(),
   tesseraTestEvent: (name: string, path: string) => cmd.tesseraTestEvent(name, path),
   tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
@@ -388,6 +389,9 @@ export async function onChatEvent(cb: (run: number, event: ChatEvent) => void): 
 }
 
 export const onTesseraChanged = (cb: () => void) => listenTo<void>("tessera-changed", cb);
+/** A run's transcript grew; fetch it with `api.tesseraTranscript` if it is shown. */
+export const onTesseraTranscript = (cb: (run: number) => void) =>
+  listenTo<{ run: number }>("tessera-transcript", (payload) => cb(payload.run));
 /** The vault's history database changed: an agent proposed or withdrew a change, or one was decided. */
 export const onHistoryChanged = (cb: () => void) =>
   listenTo<VaultSession | undefined>("history-changed", (session) => {

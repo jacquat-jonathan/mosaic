@@ -115,6 +115,11 @@ pub struct AgentRun {
     #[serde(default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub pid: Option<u32>,
+    /// Failed tool calls, in the app's status, which leaves out the transcript. Never set in the
+    /// stored records.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub warnings: Option<u32>,
 }
 
 /// What a run was started on, as its record keeps it: never the selected text.

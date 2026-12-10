@@ -2408,8 +2408,13 @@ export const mockCommands: typeof commands = {
         queued: tesseraRuns.filter((r) => r.agent === a.name && r.status === "queued").length,
         error: null,
       })),
-      // A copy, as over IPC: a run that changes later mustn't change in a status already read.
-      runs: structuredClone(tesseraRuns),
+      // A copy, as over IPC: a run that changes later mustn't change in a status already read. Like
+      // `tessera_status`, without transcripts but with each run's failed tool calls.
+      runs: structuredClone(tesseraRuns).map((run) => ({
+        ...run,
+        warnings: (run.transcript?.events ?? []).filter((e) => e.kind === "tool_done" && e.error).length,
+        transcript: { events: [], truncated: false },
+      })),
     };
   },
   tesseraRun: async (name, reply) => {
@@ -2576,6 +2581,11 @@ export const mockCommands: typeof commands = {
     return null;
   },
   // Like `tessera_stop`: a run in progress ends as stopped.
+  tesseraTranscript: async (id) => {
+    const run = tesseraRuns.find((r) => r.id === id);
+    if (!run) throw err("invalid", "This run is unavailable.");
+    return structuredClone(run.transcript ?? { events: [], truncated: false });
+  },
   tesseraDismissNotice: async () => {
     tesseraNotice = null;
     emit("tessera-changed", {});
@@ -3355,6 +3365,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
   tessera_set_max_run_minutes: ["tesseraSetMaxRunMinutes", ["minutes"]],
   tessera_stop: ["tesseraStop", ["id"]],
+  tessera_transcript: ["tesseraTranscript", ["id"]],
   tessera_dismiss_notice: ["tesseraDismissNotice", []],
   tessera_pending_approvals: ["tesseraPendingApprovals", []],
   tessera_approve: ["tesseraApprove", ["items", "generation"]],

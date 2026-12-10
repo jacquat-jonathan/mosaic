@@ -195,6 +195,14 @@ pub struct RunTranscript {
 }
 
 impl RunTranscript {
+    /// Tool calls that reported a failure.
+    pub fn failed_tools(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|e| matches!(e, ChatEvent::ToolDone { error: Some(_), .. }))
+            .count()
+    }
+
     pub fn push(&mut self, mut event: ChatEvent) {
         // Session metadata isn't part of the visible transcript.
         if matches!(event, ChatEvent::Started { .. }) {

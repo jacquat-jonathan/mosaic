@@ -99,6 +99,11 @@ export const commands = {
 	tesseraSetMaxRunMinutes: (minutes: number) => __TAURI_INVOKE<null>("tessera_set_max_run_minutes", { minutes }),
 	/**  Clears the notice about the workflow state (a file that was set aside) once the person saw it. */
 	tesseraDismissNotice: () => __TAURI_INVOKE<null>("tessera_dismiss_notice"),
+	/**
+	 *  One run's transcript: live while it runs. The status leaves transcripts out; the run log asks
+	 *  for its own when it opens and on each `tessera-transcript` event naming its run.
+	 */
+	tesseraTranscript: (id: number) => __TAURI_INVOKE<RunTranscript>("tessera_transcript", { id }),
 	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
 	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
 	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
@@ -373,6 +378,11 @@ export type AgentRun = {
 	 *  was interrupted.
 	 */
 	pid?: number | null,
+	/**
+	 *  Failed tool calls, in the app's status, which leaves out the transcript. Never set in the
+	 *  stored records.
+	 */
+	warnings?: number | null,
 };
 
 export type AiSetupStatus = {

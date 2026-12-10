@@ -213,7 +213,17 @@ beforeEach(() => {
   vi.spyOn(api, "mirrorAgents").mockResolvedValue({ written: [], removed: [], skipped: [] });
   vi.spyOn(api, "tesseraApprove").mockResolvedValue(null);
   vi.spyOn(api, "tesseraPendingApprovals").mockResolvedValue([]);
+  // The status carries no transcripts in the app; these tests keep a run's transcript with it.
+  vi.spyOn(api, "tesseraTranscript").mockImplementation(
+    async (id) =>
+      useAttention.getState().status?.runs.find((r) => r.id === id)?.transcript ?? { events: [], truncated: false },
+  );
 });
+/** The backend saying a run's transcript grew. */
+const transcriptGrew = (run: number) =>
+  act(async () => {
+    window.dispatchEvent(new CustomEvent("mock-tessera-transcript", { detail: { run } }));
+  });
 
 afterEach(() => {
   cleanup();
@@ -734,7 +744,7 @@ describe("workflow list actions", () => {
       status: { ...status, runs: [run(77, "ready", "running", { transcript: { events, truncated: false } })] },
     });
     const { rerender } = render(<RunDetail id="77" />);
-    expect(screen.getByText("the note").tagName).toBe("STRONG");
+    expect((await screen.findByText("the note")).tagName).toBe("STRONG");
     fireEvent.click(screen.getByText("Read Other"));
     fireEvent.click(screen.getByRole("button", { name: "Open Other.md" }));
     expect(useWorkspace.getState().open).toHaveBeenCalledWith("Other.md", { newTab: true });
@@ -759,7 +769,7 @@ describe("workflow list actions", () => {
         },
       }),
     );
-    expect(screen.getByText("Permission denied")).toBeTruthy();
+    expect(await screen.findByText("Permission denied")).toBeTruthy();
     fireEvent.click(screen.getByText("Proposed Other"));
     expect(screen.getByText("Workflow stopped")).toBeTruthy();
     expect(screen.getByText(/log was shortened/)).toBeTruthy();
@@ -770,38 +780,57 @@ describe("workflow list actions", () => {
     expect(screen.getByText("Finished", { selector: "p" })).toBeTruthy();
   });
 
-  it("follows new run output only while the reader remains near the bottom", () => {
+  it("asks for a run's transcript only when that run's output grew", async () => {
     const current = run(77, "ready", "running", {
       transcript: { events: [{ kind: "text", text: "First" }], truncated: false },
     });
     useAttention.setState({ status: { ...status, runs: [current] } });
     render(<RunDetail id="77" />);
+    await screen.findByText("First");
+    const fetch = vi.mocked(api.tesseraTranscript);
+    const before = fetch.mock.calls.length;
+    await transcriptGrew(5);
+    expect(fetch.mock.calls.length).toBe(before);
+    await transcriptGrew(77);
+    expect(fetch.mock.calls.length).toBe(before + 1);
+    expect(fetch).toHaveBeenLastCalledWith(77);
+  });
+
+  it("follows new run output only while the reader remains near the bottom", async () => {
+    const current = run(77, "ready", "running", {
+      transcript: { events: [{ kind: "text", text: "First" }], truncated: false },
+    });
+    useAttention.setState({ status: { ...status, runs: [current] } });
+    render(<RunDetail id="77" />);
+    await screen.findByText("First");
     const log = screen.getByRole("region", { name: "Run log" });
     let height = 300;
     Object.defineProperties(log, { scrollHeight: { get: () => height }, clientHeight: { value: 100 } });
     log.scrollTop = 200;
     fireEvent.scroll(log);
-    const append = (text: string) =>
-      act(() =>
-        useAttention.setState({
-          status: {
-            ...status,
-            runs: [{ ...current, transcript: { events: [{ kind: "text", text }], truncated: false } }],
-          },
-        }),
-      );
+    // Only the transcript grows: the run's status is the same, and only the event says so.
+    const append = async (text: string) => {
+      useAttention.setState({
+        status: {
+          ...status,
+          runs: [{ ...current, transcript: { events: [{ kind: "text", text }], truncated: false } }],
+        },
+      });
+      await transcriptGrew(77);
+      await screen.findByText(text);
+    };
     height = 500;
-    append("Second");
+    await append("Second");
     expect(log.scrollTop).toBe(500);
     log.scrollTop = 0;
     fireEvent.scroll(log);
     height = 700;
-    append("Third");
+    await append("Third");
     expect(log.scrollTop).toBe(0);
     log.scrollTop = 600;
     fireEvent.scroll(log);
     height = 900;
-    append("Fourth");
+    await append("Fourth");
     expect(log.scrollTop).toBe(900);
   });
 
@@ -869,6 +898,7 @@ describe("workflow list actions", () => {
         runs: states.map((state, index) =>
           run(index + 1, index === 6 ? "broken" : "ready", state, {
             started: 100,
+            warnings: index === 6 ? 1 : 0,
             transcript:
               index === 6
                 ? {

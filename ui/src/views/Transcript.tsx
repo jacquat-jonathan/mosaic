@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
 import { Button, Notice } from "../design-system/components";
 import { ToolActivity, TranscriptMessage } from "../design-system/patterns";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
@@ -12,7 +12,33 @@ import "./transcript.css";
 
 const noteName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "");
 
-export function TranscriptItem({ item }: { item: ChatItem }) {
+/** Whether two items show the same: their fields, and one level into a selection. */
+function sameItem(a: ChatItem, b: ChatItem) {
+  if (a === b) return true;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  return keys.every((key) => {
+    const [x, y] = [left[key], right[key]];
+    if (x === y) return true;
+    if (!x || !y || typeof x !== "object" || typeof y !== "object") return false;
+    return JSON.stringify(x) === JSON.stringify(y);
+  });
+}
+
+/**
+ * One transcript line. Memoised by content: a log is reduced again on every new event, and
+ * rendering an answer runs Markdown and DOMPurify, so only lines that changed render again.
+ */
+export const TranscriptItem = memo(
+  function TranscriptItem({ item }: { item: ChatItem }) {
+    return <TranscriptLine item={item} />;
+  },
+  (previous, next) => sameItem(previous.item, next.item),
+);
+
+function TranscriptLine({ item }: { item: ChatItem }) {
   switch (item.kind) {
     case "user":
       return (

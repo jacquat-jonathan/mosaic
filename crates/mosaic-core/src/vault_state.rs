@@ -960,6 +960,7 @@ mod tests {
             subject: None,
             reply: None,
             pid: None,
+            warnings: None,
         });
         state.update_tessera(|state| *state = t.clone()).unwrap();
         assert_eq!(state.tessera().unwrap().last_checked, 99);

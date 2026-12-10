@@ -2193,7 +2193,7 @@ impl FileService {
         self.check_write(from)?;
         self.check_write(to)?;
         let from = self.vault.spelled(from)?;
-        let to_n = self.vault.spelled(to)?;
+        let to_n = self.vault.spelled_destination(to)?;
         if self.in_review(&from) || self.in_review(&to_n) {
             return self.propose_rename(&from, &to_n, update_links);
         }

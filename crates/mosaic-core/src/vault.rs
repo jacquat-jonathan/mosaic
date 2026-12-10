@@ -273,6 +273,17 @@ impl Vault {
         Ok(out.join("/"))
     }
 
+    /// `spelled` for the destination of a rename: its folder as the vault lists it, its last
+    /// segment as typed. On macOS `Plan.md` already opens `plan.md`, so respelling the whole path
+    /// would turn the case-only rename `plan.md` → `Plan.md` into a rename onto itself.
+    pub fn spelled_destination(&self, rel: &str) -> Result<String> {
+        let norm = normalize(rel)?;
+        Ok(match norm.rsplit_once('/') {
+            Some((dir, name)) => format!("{}/{name}", self.spelled(dir)?),
+            None => norm,
+        })
+    }
+
     /// Vault-relative form of an absolute path inside the root, if it is part of the vault.
     pub fn relative(&self, abs: &Path) -> Option<String> {
         self.relative_with(abs, false)
@@ -869,7 +880,6 @@ const LAUNCHABLE_EXTENSIONS: &[&str] = &[
     "dylib",
 ];
 
-/// True when both paths exist and refer to the same underlying file.
 /// How `dir` lists the entry `name` opens, or `None` when nothing is there. On a case-sensitive
 /// volume that is `name` itself; on macOS `plan.md` may open `Plan.md`, and an NFC name its NFD
 /// spelling. The resolved name is checked first, so a folder is read only when they differ.
@@ -915,6 +925,7 @@ fn same_entry(meta: &fs::Metadata, path: &Path) -> bool {
     }
 }
 
+/// True when both paths exist and refer to the same underlying file.
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -990,10 +1001,20 @@ pub(crate) mod tests {
         assert_eq!(v.spelled("Notes/Link.md").unwrap(), "Notes/Link.md");
         assert_eq!(v.spelled("Notes/new/x.md").unwrap(), "Notes/new/x.md");
         assert_eq!(v.spelled("").unwrap(), "");
+        assert_eq!(
+            v.spelled_destination("Notes/plan.md").unwrap(),
+            "Notes/plan.md"
+        );
+        assert_eq!(v.spelled_destination("Plan.md").unwrap(), "Plan.md");
         assert!(v.spelled("../x").is_err());
         if ignores_case(dir.path()) {
             assert_eq!(v.spelled("notes/plan.md").unwrap(), "Notes/Plan.md");
             assert_eq!(v.spelled("notes/new.md").unwrap(), "Notes/new.md");
+            // A rename keeps the new name as typed, only its folder takes the listed spelling.
+            assert_eq!(
+                v.spelled_destination("notes/plan.md").unwrap(),
+                "Notes/plan.md"
+            );
         } else {
             assert_eq!(v.spelled("notes/plan.md").unwrap(), "notes/plan.md");
         }

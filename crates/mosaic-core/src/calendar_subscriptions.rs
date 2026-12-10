@@ -581,6 +581,17 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
         to: &str,
         timezone: &str,
     ) -> Result<OverlayRange> {
+        // A bad range is the caller's error, not each feed's.
+        let date = |value: &str| {
+            chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .map_err(|_| Error::Invalid(format!("{value:?} isn't an ISO date")))
+        };
+        let (start, end) = (date(from)?, date(to)?);
+        if end < start || (end - start).num_days() > 370 {
+            return Err(Error::Invalid(
+                "calendar range must be ordered and at most 371 days".into(),
+            ));
+        }
         let key = self.vault_key(vault_root)?;
         let store = self.load()?;
         let mut items = store.vault_ids.get(&key).cloned().unwrap_or_default();

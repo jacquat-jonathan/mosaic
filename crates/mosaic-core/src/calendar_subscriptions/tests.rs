@@ -1126,6 +1126,22 @@ mod service_tests {
     }
 
     #[test]
+    fn an_overlay_range_over_a_year_is_refused_without_marking_feeds() {
+        let fixture = Fixture::new();
+        fixture.add();
+        let error = fixture
+            .service
+            .overlay_range(&fixture.root(), "1900-01-01", "2100-01-01", "UTC")
+            .unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error:?}");
+        let range = fixture
+            .service
+            .overlay_range(&fixture.root(), "2026-11-03", "2026-11-03", "UTC")
+            .unwrap();
+        assert_eq!(range.subscriptions[0].last_error, None);
+    }
+
+    #[test]
     fn an_unchanged_feed_cached_before_colors_were_read_gets_its_color() {
         let fixture = Fixture::new();
         let colored = FEED.replace("VERSION:2.0\r\n", "VERSION:2.0\r\nCOLOR:teal\r\n");

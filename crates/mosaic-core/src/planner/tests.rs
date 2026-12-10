@@ -2752,3 +2752,60 @@ fn a_todo_can_be_added_with_its_reminder_in_one_write() {
     ));
     assert_eq!(store.list_todos().unwrap().len(), 1);
 }
+
+#[test]
+fn an_event_whose_repeat_rule_ends_before_it_starts_is_refused() {
+    let mut store = in_memory();
+    let input = |rule: &str| CreateEvent {
+        title: "Review".into(),
+        description: String::new(),
+        location: String::new(),
+        meeting_url: None,
+        participants: vec![],
+        epic_id: None,
+        color: None,
+        all_day: false,
+        start_value: "2026-03-02T09:00:00Z".into(),
+        end_value: "2026-03-02T10:00:00Z".into(),
+        timezone: "UTC".into(),
+        recurrence_rule: Some(rule.into()),
+    };
+    for rule in [
+        "FREQ=DAILY;UNTIL=20260101",
+        "FREQ=MONTHLY;BYDAY=1MO;UNTIL=20200101T000000Z",
+    ] {
+        assert!(store.create_event(input(rule)).is_err(), "{rule}");
+    }
+    let event = store.create_event(input("FREQ=DAILY")).unwrap();
+    let ended = input("FREQ=DAILY;UNTIL=20260101");
+    assert!(
+        store
+            .update_event(
+                &event.id,
+                UpdateEvent {
+                    expected_revision: event.revision,
+                    title: ended.title,
+                    description: ended.description,
+                    location: ended.location,
+                    meeting_url: ended.meeting_url,
+                    participants: ended.participants,
+                    epic_id: ended.epic_id,
+                    color: ended.color,
+                    all_day: ended.all_day,
+                    start_value: ended.start_value,
+                    end_value: ended.end_value,
+                    timezone: ended.timezone,
+                    recurrence_rule: ended.recurrence_rule,
+                },
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .calendar_range("2026-03-02", "2026-03-02")
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+}

@@ -441,8 +441,8 @@ Subscriptions are read-only ICS feeds (a team calendar, holidays) the person sub
 calendar shows their events over the planner's own. They are not planner events: you can't edit
 their events, only the subscription. `list_calendar_subscriptions` lists them (id, name, color,
 visible, refresh_minutes, last_success, last_error, has_cache). `get_calendar_overlay` returns the
-events of the visible ones from `from` to `to` (inclusive, `YYYY-MM-DD`, in `timezone`, default this
-computer's) from the cached downloads; it never downloads, so call `refresh_calendar_subscriptions`
+events of the visible ones from `from` to `to` (inclusive, `YYYY-MM-DD`, at most 371 days, in
+`timezone`, default this computer's) from the cached downloads; it never downloads, so call `refresh_calendar_subscriptions`
 first if `last_success` is old (`force: true` downloads every feed now). A failed download is that
 subscription's `last_error`; tell the person rather than retrying in a loop.
 

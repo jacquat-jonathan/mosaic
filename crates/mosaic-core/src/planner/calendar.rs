@@ -168,6 +168,9 @@ pub(super) fn insert_event(
         &input.timezone,
     )?;
     let recurrence_rule = super::recurrence::normalize_rule(input.recurrence_rule)?;
+    if let Some(rule) = &recurrence_rule {
+        super::recurrence::ensure_occurs(input.all_day, &start, &timezone, rule)?;
+    }
     if series_id.is_some() && recurrence_rule.is_some() {
         return Err(Error::Invalid(
             "a replacement occurrence cannot itself recur".into(),
@@ -435,6 +438,9 @@ impl PlannerStore {
             &input.timezone,
         )?;
         let recurrence_rule = super::recurrence::normalize_rule(input.recurrence_rule)?;
+        if let Some(rule) = &recurrence_rule {
+            super::recurrence::ensure_occurs(input.all_day, &start, &timezone, rule)?;
+        }
         let participants = input
             .participants
             .into_iter()

@@ -1610,6 +1610,11 @@ pub fn overlay_occurrences(
         .map_err(|_| Error::Invalid("overlay from must be an ISO date".into()))?;
     let to_date = NaiveDate::parse_from_str(to, "%Y-%m-%d")
         .map_err(|_| Error::Invalid("overlay to must be an ISO date".into()))?;
+    if to_date < from_date || (to_date - from_date).num_days() > 370 {
+        return Err(Error::Invalid(
+            "calendar range must be ordered and at most 371 days".into(),
+        ));
+    }
     let parsed = parse(content, fallback_timezone)?;
     let calendar_color = parsed.color.or(fallback_color);
     let parsed_events = parsed.events;
@@ -1931,8 +1936,8 @@ mod compatibility_tests {
             ),
             (
                 "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=1;COUNT=2",
-                "2026-01-01",
-                "2027-03-01",
+                "2026-01-31",
+                "2027-02-05",
                 vec!["2026-02-01", "2027-02-01"],
             ),
             (

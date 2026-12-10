@@ -365,12 +365,16 @@ describe("planner calendar container", () => {
     await waitFor(() => expect(api.replacePlannerEventOccurrence).toHaveBeenCalled());
     act(() => invoke(childProps.week, "onEventResize", timed, 0));
     await act(async () => invoke(childProps.week, "onEventResize", timed, -30, "start"));
-    expect(api.updatePlannerEvent).toHaveBeenLastCalledWith(
-      timed.series_id,
-      expect.objectContaining({
-        start_value: new Date(Date.parse(timed.start_value) - 30 * 60000).toISOString(),
-        end_value: timed.end_value,
-      }),
+    // The reload still shows revision 1: the resize builds on the one written before it.
+    await waitFor(() =>
+      expect(api.updatePlannerEvent).toHaveBeenLastCalledWith(
+        timed.series_id,
+        expect.objectContaining({
+          expected_revision: 2,
+          start_value: new Date(Date.parse(timed.start_value) - 30 * 60000).toISOString(),
+          end_value: new Date(Date.parse(timed.end_value) + 30 * 60000).toISOString(),
+        }),
+      ),
     );
 
     await act(async () => invoke(childProps.week, "onEventMove", timed, "2026-10-30", 14));
@@ -386,12 +390,16 @@ describe("planner calendar container", () => {
     act(() => invoke(childProps.sessionEditor, "onDone"));
     act(() => invoke(childProps.week, "onSessionResize", timedSession, -1000));
     act(() => invoke(childProps.week, "onSessionResize", timedSession, -30, "start"));
-    expect(api.updatePlannerWorkSession).toHaveBeenLastCalledWith(
-      timedSession.id,
-      expect.objectContaining({
-        start_value: new Date(Date.parse(timedSession.start_value) - 30 * 60000).toISOString(),
-        end_value: timedSession.end_value,
-      }),
+    // The first resize kept 15 minutes, and the second one builds on it.
+    await waitFor(() =>
+      expect(api.updatePlannerWorkSession).toHaveBeenLastCalledWith(
+        timedSession.id,
+        expect.objectContaining({
+          expected_revision: 2,
+          start_value: new Date(Date.parse(timedSession.start_value) - 30 * 60000).toISOString(),
+          end_value: new Date(Date.parse(timedSession.start_value) + 15 * 60000).toISOString(),
+        }),
+      ),
     );
 
     act(() => invoke(childProps.week, "onSessionResize", allDaySession, 30));

@@ -39,7 +39,11 @@ write shows up in the app within a second.
   the web; off by default), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
   appears in that kind's menu and nowhere else; unknown values are ignored) and `ask` (a question put to the person only when they start it by hand,
   never in scheduled or event runs; their reply reaches the run); the body is its instructions. `on` can be one event or a
-  list and may coexist with `schedule`; automatic workflows run only while Mosaic is open. When the
+  list and may coexist with `schedule`; automatic workflows run only while Mosaic is open, and only
+  once the person has allowed that definition, exactly as it is, on this Mac (a changed definition
+  waits for them again; their own edits in Mosaic count as allowed). Your changes to anything in
+  the agents folder, and to the vault's root `CLAUDE.md`, are always proposed for the person's
+  review, whatever `may-change` says. When the
   person points you at one, or names an agent, **act
   as that agent**: follow its instructions for this task. `list_agents` lists them; each is also an MCP
   prompt (in Claude Code: `/mosaic:<name>`), and Mosaic mirrors them into the vault's
@@ -305,6 +309,9 @@ re-reads every file (slow in a large vault); it changes no notes.
 ## Workflows (Tessera)
 
 Tessera runs the person's workflows (agents with a `schedule` or `on` events) inside the Mosaic app.
+A workflow runs on its own (schedule, event or `run_agent` request) only after the person allowed its
+definition in the app on this Mac; until then, and after any change made outside their own edits in
+Mosaic, those runs are skipped, while the person can still start it by hand.
 `get_tessera_status` shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
 requests and the waiting runs a person started on a note, selected text or a Board task. The person's

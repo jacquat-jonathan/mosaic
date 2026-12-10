@@ -10,9 +10,12 @@ import { rememberTableFocus, restoreTableFocus } from "./TableWidget";
  * step; the user's own edits stay undoable and are mapped past it.
  */
 export function applyReload(view: EditorView, doc: string) {
+  // The editor holds line breaks as "\n" (CodeMirror splits on "\r\n", "\r" and "\n"). Compare and
+  // diff in that form, or each "\r" of a CRLF file would be inserted as a line of its own.
+  const next = doc.replace(/\r\n?/g, "\n");
   const current = view.state.doc.toString();
-  if (current === doc) return;
-  const changes = view.state.changes(textChanges(current, doc));
+  if (current === next) return;
+  const changes = view.state.changes(textChanges(current, next));
   const focus = rememberTableFocus(view);
   view.dispatch({
     changes,
@@ -22,12 +25,14 @@ export function applyReload(view: EditorView, doc: string) {
 }
 
 /**
- * Hosts one CodeMirror view. `doc` is only applied when `version` changes (a reload from disk), so
+ * Hosts one CodeMirror view. `doc` is only applied when `version` changes (a reload from disk) or
+ * when another editor of the same buffer (`editedBy`, e.g. the same note in a split) changed it, so
  * typing never round-trips through React.
  */
 export function CodeMirror({
   doc,
   version,
+  editedBy,
   extensions,
   className,
   autoFocus,
@@ -35,6 +40,7 @@ export function CodeMirror({
 }: {
   doc: string;
   version: number;
+  editedBy?: unknown;
   extensions: Extension;
   className?: string;
   autoFocus?: boolean;
@@ -60,6 +66,12 @@ export function CodeMirror({
     const v = view.current;
     if (v) applyReload(v, doc);
   }, [version]);
+
+  useEffect(() => {
+    const v = view.current;
+    // Another editor of this buffer changed it: show the edit here (marked remote, so not reported back).
+    if (v && editedBy !== undefined && editedBy !== v) applyReload(v, doc);
+  }, [doc, editedBy]);
 
   return <div ref={host} className={className} />;
 }

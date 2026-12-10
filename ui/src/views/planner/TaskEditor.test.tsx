@@ -69,8 +69,16 @@ afterEach(() => {
 
 test("edits optional fields, saves them, and moves an active task", async () => {
   const user = userEvent.setup();
-  const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(task({ revision: 4, title: "Release Mosaic" }));
-  const move = vi.spyOn(api, "movePlannerTask").mockResolvedValue(task({ revision: 4, status: "blocked" }));
+  const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(
+    task({
+      revision: 4,
+      title: "Release Mosaic",
+      description: "Verify signing",
+      due_date: "2026-11-02",
+      estimate_minutes: 45,
+    }),
+  );
+  const move = vi.spyOn(api, "movePlannerTask").mockResolvedValue(task({ revision: 5, status: "blocked" }));
   const changed = vi.fn();
   render(
     <TaskEditor
@@ -147,7 +155,10 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
   vi.spyOn(useUi.getState(), "askText").mockResolvedValue("  Verify updater  ");
   vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
   const create = vi.spyOn(api, "createPlannerTask").mockResolvedValue(task({ id: "new-child", parent_id: child.id }));
-  const move = vi.spyOn(api, "movePlannerTask").mockResolvedValue(task({ parent_id: null, revision: 4 }));
+  let revision = 3;
+  const move = vi
+    .spyOn(api, "movePlannerTask")
+    .mockImplementation(async (_id, input) => task({ ...input, revision: ++revision }));
   const archive = vi.spyOn(api, "archivePlannerTask").mockResolvedValue(task({ archived_at: "2026-10-27" }));
   const changed = vi.fn();
   render(
@@ -164,8 +175,12 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
   await user.click(screen.getByRole("button", { name: "Move task earlier" }));
   await user.click(screen.getByRole("button", { name: "Move task later" }));
   await waitFor(() => expect(move).toHaveBeenCalledTimes(3));
-  expect(move.mock.calls[1][1].position).toBe(512);
-  expect(move.mock.calls[2][1].position).toBe(3584);
+  // Each move starts from the revision the one before it wrote.
+  expect(move.mock.calls.map(([, input]) => [input.expected_revision, input.position])).toEqual([
+    [3, 3072],
+    [4, 1536],
+    [5, 3072],
+  ]);
   await user.click(screen.getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledWith("task-1", 3));
   expect(changed).toHaveBeenCalledWith(null);
@@ -365,6 +380,97 @@ test("subtask reorder conflicts keep the parent selected and offer reload", asyn
   expect(changed).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Reload" }));
   expect(reload).toHaveBeenCalled();
+});
+
+describe("unsaved edits and a new revision", () => {
+  const props = { epics: [epic()], tasks: [], onChanged: vi.fn(), onClose: vi.fn(), onReload: vi.fn() };
+  const typeDescription = (user: ReturnType<typeof userEvent.setup>) =>
+    user.type(screen.getByLabelText("Description"), " and write the long release notes");
+  const typed = "Check every platform and write the long release notes";
+
+  test("a revision written elsewhere that leaves the fields alone keeps the edits and saves them on it", async () => {
+    const user = userEvent.setup();
+    const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(task({ revision: 5, description: typed }));
+    const view = render(<TaskEditor task={task()} {...props} />);
+    await typeDescription(user);
+    view.rerender(<TaskEditor task={task({ revision: 4, status: "in-qa" })} {...props} />);
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+    expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        "task-1",
+        expect.objectContaining({ expected_revision: 4, description: typed }),
+      ),
+    );
+  });
+
+  test("a revision that changed the edited fields keeps the edits, shows the conflict and asks before reloading", async () => {
+    const user = userEvent.setup();
+    const update = vi
+      .spyOn(api, "updatePlannerTask")
+      .mockRejectedValue({ code: "conflict", message: "revision changed", current_hash: null });
+    const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const onReload = vi.fn();
+    const view = render(<TaskEditor task={task()} {...props} onReload={onReload} />);
+    await typeDescription(user);
+    const theirs = task({ revision: 4, description: "Changed by an agent" });
+    view.rerender(<TaskEditor task={theirs} {...props} onReload={onReload} />);
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+    expect(screen.getByText("This task changed elsewhere.")).toBeTruthy();
+    // Saving goes through the conflict: it expects the revision the edits were made on.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 3 })),
+    );
+    expect(await screen.findByText("revision changed")).toBeTruthy();
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    expect(onReload).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", "Changed by an agent");
+    expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
+  });
+
+  test.each([
+    [
+      "Status",
+      (user: ReturnType<typeof userEvent.setup>) => user.selectOptions(screen.getByLabelText("Status"), "in-qa"),
+    ],
+    ["Epic", (user: ReturnType<typeof userEvent.setup>) => user.selectOptions(screen.getByLabelText("Epic"), "")],
+    [
+      "Promote",
+      (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Promote" })),
+    ],
+    [
+      "Move later",
+      (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Move task later" })),
+    ],
+  ])("%s saves the unsaved edits first and moves the saved revision", async (_name, act) => {
+    const user = userEvent.setup();
+    const child = task({ parent_id: "parent" });
+    const saved = { ...child, revision: 4, description: typed };
+    const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(saved);
+    const move = vi.spyOn(api, "movePlannerTask").mockResolvedValue({ ...saved, revision: 5 });
+    const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
+    const view = render(<TaskEditor task={child} {...props} />);
+    await typeDescription(user);
+    await act(user);
+    await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 })));
+    expect(update).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ expected_revision: 3, description: typed }),
+    );
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(move.mock.invocationCallOrder[0]);
+    expect(ask.mock.calls.every(([request]) => request.title !== "Discard task changes?")).toBe(true);
+    // The Board reloads the moved revision: the saved text stays.
+    view.rerender(<TaskEditor task={{ ...saved, revision: 5 }} {...props} />);
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+  });
 });
 
 describe("Run workflow", () => {
@@ -838,4 +944,20 @@ describe("the reminder", () => {
     expect(changed).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
   });
+});
+
+test("Reload after a conflict with the same text as the other change saves on the new revision", async () => {
+  const user = userEvent.setup();
+  const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(task({ revision: 5, description: "Theirs" }));
+  const props = { epics: [epic()], tasks: [], onChanged: vi.fn(), onClose: vi.fn(), onReload: vi.fn() };
+  const view = render(<TaskEditor task={task()} {...props} />);
+  await user.clear(screen.getByLabelText("Description"));
+  await user.type(screen.getByLabelText("Description"), "Theirs");
+  view.rerender(<TaskEditor task={task({ revision: 4, description: "Theirs" })} {...props} />);
+  expect(screen.getByText("This task changed elsewhere.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(props.onReload).toHaveBeenCalledOnce());
+  expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 })));
 });

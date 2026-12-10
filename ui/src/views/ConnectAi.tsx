@@ -10,6 +10,7 @@ import {
   type DesktopStatus,
   type ProbeResult,
 } from "../ipc/types";
+import { pathKey } from "../state/runOn";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { aiSetup, problemText, removeCommand } from "../aiSetup";
@@ -578,7 +579,26 @@ function AgentRules({ root }: { root: string }) {
       pickerOpener.current = null;
     }
   }, [picker, rules.restoreFocus]);
-  const folders = entries.filter((entry) => entry.is_dir && !rules.value?.some((rule) => rule.path === entry.path));
+  const hiddenEntries = useVault((state) => state.hiddenEntries);
+  // Compared as the backend matches rules, so `private` can't be added beside `Private`.
+  const ruled = new Set(rules.value?.map((rule) => pathKey(rule.path)));
+  const folders = entries.filter((entry) => entry.is_dir && !ruled.has(pathKey(entry.path)));
+  const existing = new Set([...entries, ...hiddenEntries].map((entry) => pathKey(entry.path)));
+  // A rule whose folder was renamed or moved outside Mosaic protects nothing any more.
+  const missing = (path: string) => entries.length > 0 && path !== "" && !existing.has(pathKey(path));
+  const pick = (opener: HTMLElement, placeholder: string, onPick: (path: string) => void) => {
+    pickerOpener.current = opener;
+    useUi.getState().openPicker({
+      placeholder,
+      items: folders.map((folder) => ({
+        id: folder.path,
+        label: folder.path.split("/").pop()!,
+        detail: folder.path.includes("/") ? folder.path : undefined,
+      })),
+      hint: "↵ choose · esc cancel",
+      onPick: (item) => onPick(item.id),
+    });
+  };
   return (
     <section aria-label="Agent folder rules">
       <p className="mds-hint connection-note">
@@ -591,7 +611,17 @@ function AgentRules({ root }: { root: string }) {
       {rules.loading && <Notice>Loading folder rules…</Notice>}
       {rules.value?.length === 0 && <p className="mds-hint connection-note">No folder rules yet.</p>}
       {rules.value?.map((rule, index) => (
-        <SettingRow key={rule.path} label={rule.path} controlId={`${id}-${index}`}>
+        <SettingRow
+          key={rule.path}
+          label={rule.path}
+          controlId={`${id}-${index}`}
+          hint={
+            missing(rule.path)
+              ? "Not found in the vault: it may have been renamed or moved outside Mosaic. Choose its folder again or remove the rule."
+              : undefined
+          }
+        >
+          {missing(rule.path) && <Badge>Missing</Badge>}
           <select
             id={`${id}-${index}`}
             className="mds-input"
@@ -612,6 +642,24 @@ function AgentRules({ root }: { root: string }) {
             <option value="read-only">Read-only</option>
             <option value="hidden">Hidden</option>
           </select>
+          {missing(rule.path) && (
+            <Button
+              variant="secondary"
+              disabled={rules.disabled || !folders.length}
+              onClick={(event) =>
+                pick(
+                  event.currentTarget,
+                  `Which folder is ${rule.path} now?`,
+                  (path) =>
+                    void rules.save(
+                      rules.value!.map((current, position) => (position === index ? { ...current, path } : current)),
+                    ),
+                )
+              }
+            >
+              Choose folder…
+            </Button>
+          )}
           <IconButton
             label={`Remove the rule for ${rule.path}`}
             disabled={rules.disabled}
@@ -631,19 +679,13 @@ function AgentRules({ root }: { root: string }) {
         variant="secondary"
         disabled={rules.disabled || !folders.length}
         aria-describedby={rules.error ? rules.errorId : undefined}
-        onClick={(event) => {
-          pickerOpener.current = event.currentTarget;
-          useUi.getState().openPicker({
-            placeholder: "Which folder should agents treat differently?",
-            items: folders.map((folder) => ({
-              id: folder.path,
-              label: folder.path.split("/").pop()!,
-              detail: folder.path.includes("/") ? folder.path : undefined,
-            })),
-            hint: "↵ choose · esc cancel",
-            onPick: (item) => void rules.save([...(rules.value ?? []), { path: item.id, access: "review" }]),
-          });
-        }}
+        onClick={(event) =>
+          pick(
+            event.currentTarget,
+            "Which folder should agents treat differently?",
+            (path) => void rules.save([...(rules.value ?? []), { path, access: "review" }]),
+          )
+        }
       >
         Add a folder…
       </Button>

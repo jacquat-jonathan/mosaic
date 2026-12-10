@@ -28,7 +28,6 @@ pub(crate) enum Native {
     Hide,
     HideOthers,
     ShowAll,
-    Quit,
     Undo,
     Redo,
     Cut,
@@ -55,6 +54,8 @@ use Entry::{App, Command, Separator};
 
 const CLOSE_WINDOW: &str = "close-window";
 const OPEN_GITHUB: &str = "open-github";
+/// Ours, not AppKit's `terminate:`, which exits without giving the window a turn to save.
+const QUIT: &str = "quit";
 
 /// The whole menu bar, as data. macOS titles the first menu with the app's name whatever it's called here.
 pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
@@ -72,7 +73,7 @@ pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
             Entry::Native(Native::HideOthers),
             Entry::Native(Native::ShowAll),
             Separator,
-            Entry::Native(Native::Quit),
+            App(QUIT, "Quit Mosaic", Some("Cmd+KeyQ")),
         ],
     ),
     (
@@ -176,6 +177,7 @@ pub(crate) fn command_ids() -> Vec<&'static str> {
 enum Action<'a> {
     RunCommand(&'a str),
     CloseWindow,
+    Quit,
     OpenUrl(&'static str),
     Ignore,
 }
@@ -183,6 +185,7 @@ enum Action<'a> {
 fn action(id: &str) -> Action<'_> {
     match id {
         CLOSE_WINDOW => Action::CloseWindow,
+        QUIT => Action::Quit,
         OPEN_GITHUB => Action::OpenUrl(GITHUB_URL),
         _ if command_ids().contains(&id) => Action::RunCommand(id),
         // Native items never get here; anything else isn't ours.
@@ -200,6 +203,11 @@ pub(crate) fn on_event(app: &AppHandle, id: &str) {
         Action::CloseWindow => {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.close();
+            }
+        }
+        Action::Quit => {
+            if crate::quit::allow(app, crate::quit::Kind::Quit) {
+                app.exit(0);
             }
         }
         Action::OpenUrl(url) => {
@@ -320,7 +328,6 @@ fn native_item(
         Native::Hide => P::hide(app, Some(&format!("Hide {name}")))?,
         Native::HideOthers => P::hide_others(app, None)?,
         Native::ShowAll => P::show_all(app, None)?,
-        Native::Quit => P::quit(app, Some(&format!("Quit {name}")))?,
         Native::Undo => P::undo(app, None)?,
         Native::Redo => P::redo(app, None)?,
         Native::Cut => P::cut(app, None)?,
@@ -398,6 +405,7 @@ mod tests {
         assert_eq!(action("new-note"), Action::RunCommand("new-note"));
         assert_eq!(action("feedback"), Action::RunCommand("feedback"));
         assert_eq!(action(CLOSE_WINDOW), Action::CloseWindow);
+        assert_eq!(action(QUIT), Action::Quit);
         assert_eq!(action(OPEN_GITHUB), Action::OpenUrl(GITHUB_URL));
         assert_eq!(action("not-a-menu-item"), Action::Ignore);
         assert!(!command_ids().contains(&CLOSE_WINDOW));
@@ -438,6 +446,7 @@ mod tests {
             "Cmd+Enter",
             "Cmd+Backspace",
             "Cmd+Shift+KeyW",
+            "Cmd+KeyQ",
             "Shift+Cmd+Space",
         ] {
             assert!(

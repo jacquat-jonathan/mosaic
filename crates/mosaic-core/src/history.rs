@@ -89,6 +89,9 @@ pub struct UnfinishedRename {
     /// Notes (by their path before the move) whose links pointed at the moved files.
     #[serde(skip)]
     pub sources: Vec<String>,
+    /// The move itself happened (older histories didn't record it and say false).
+    #[serde(skip)]
+    pub moved: bool,
 }
 
 /// One version of a file (its content is fetched separately with [`History::content`]).
@@ -244,6 +247,18 @@ impl History {
                 conn.execute_batch(&format!("ALTER TABLE proposals ADD COLUMN {col} {ty}"))
                     .map_err(sql_err)?;
             }
+        }
+        // Added after 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
+        let has_moved: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('renames') WHERE name = 'moved'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if !has_moved {
+            conn.execute_batch("ALTER TABLE renames ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
+                .map_err(sql_err)?;
         }
         let h = History { conn };
         h.prune()?;
@@ -421,13 +436,21 @@ impl History {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// Where the move ended up (the vault may spell the destination differently).
+    /// The move happened, and where it ended up (the vault may spell the destination differently).
     pub fn moved_to(&self, id: i64, to: &str) -> Result<()> {
         self.conn
             .execute(
-                "UPDATE renames SET to_path = ?2 WHERE id = ?1",
+                "UPDATE renames SET to_path = ?2, moved = 1 WHERE id = ?1",
                 params![id, to],
             )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    /// The move was refused: forgets it, so nothing offers to fix its links.
+    pub fn cancel_rename(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM renames WHERE id = ?1", params![id])
             .map_err(sql_err)?;
         Ok(())
     }
@@ -448,7 +471,7 @@ impl History {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT id, from_path, to_path, started, sources FROM renames WHERE finished IS NULL ORDER BY id",
+                "SELECT id, from_path, to_path, started, sources, moved FROM renames WHERE finished IS NULL ORDER BY id",
             )
             .map_err(sql_err)?;
         stmt.query_map([], |r| {
@@ -458,6 +481,7 @@ impl History {
                 to: r.get(2)?,
                 started: r.get(3)?,
                 sources: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                moved: r.get(5)?,
             })
         })
         .map_err(sql_err)?

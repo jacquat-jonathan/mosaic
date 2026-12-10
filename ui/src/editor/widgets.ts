@@ -27,6 +27,24 @@ function revealOnClick(dom: HTMLElement, view: EditorView, pos: () => number) {
   });
 }
 
+/**
+ * Where `text` sits now: `offset` from the widget's current position, if the document there still holds
+ * it. Widgets work out positions when they're used, not when they're drawn: an edit above shifts them,
+ * and keeping them in the widget's identity would redraw it (an image reload, a query) on every keystroke.
+ */
+export function liveSource(view: EditorView, dom: HTMLElement, offset: number, text: string) {
+  let at: number;
+  try {
+    at = view.posAtDOM(dom);
+  } catch {
+    return null;
+  }
+  const from = at + offset;
+  const to = from + text.length;
+  if (from < 0 || to > view.state.doc.length || view.state.doc.sliceString(from, to) !== text) return null;
+  return { from, to, text };
+}
+
 /** The last drawing that rendered without error, per block being edited (`path:line`). */
 const lastGood = new Map<string, string>();
 
@@ -39,8 +57,11 @@ export class RenderedBlockWidget extends WidgetType {
     readonly dark = isDark(),
     /** Set while the block's source is being edited: this is the live preview under it. */
     readonly previewKey?: string,
-    /** Body range of a rendered fenced block; lets interactive renderers update their source. */
-    readonly sourceRange?: { from: number; to: number },
+    /**
+     * Where a rendered fenced block's body (`source`) starts, relative to the widget's position; lets
+     * interactive renderers update their source.
+     */
+    readonly sourceOffset?: number,
   ) {
     super();
   }
@@ -53,8 +74,7 @@ export class RenderedBlockWidget extends WidgetType {
       o.dark === this.dark &&
       o.highContrast === this.highContrast &&
       o.previewKey === this.previewKey &&
-      o.sourceRange?.from === this.sourceRange?.from &&
-      o.sourceRange?.to === this.sourceRange?.to
+      o.sourceOffset === this.sourceOffset
     );
   }
   toDOM(view: EditorView) {
@@ -87,10 +107,14 @@ export class RenderedBlockWidget extends WidgetType {
       else this.addOpenAsDiagram(el);
     };
     try {
-      const replaceSource = this.sourceRange
-        ? (source: string) =>
-            view.dispatch({ changes: { from: this.sourceRange!.from, to: this.sourceRange!.to, insert: source } })
-        : undefined;
+      const offset = this.sourceOffset;
+      const replaceSource =
+        offset === undefined
+          ? undefined
+          : (source: string) => {
+              const range = liveSource(view, el, offset, this.source);
+              if (range) view.dispatch({ changes: { from: range.from, to: range.to, insert: source } });
+            };
       const out = r?.(this.source, el, { ...this.ctx, replaceSource });
       if (out instanceof Promise) out.then(succeeded, failed);
       else succeeded();
@@ -188,8 +212,6 @@ export class ImageWidget extends WidgetType {
       o.alt === this.alt &&
       o.width === this.width &&
       o.remote === this.remote &&
-      o.source?.from === this.source?.from &&
-      o.source?.to === this.source?.to &&
       o.source?.text === this.source?.text
     );
   }
@@ -210,8 +232,8 @@ export class ImageWidget extends WidgetType {
       void this.ctx.fileUrl(this.path).then((u) => (img.src = u));
       wrap.appendChild(img);
       if (this.source && !view.state.readOnly) {
-        const source = this.source;
-        wrap.dataset.imageFrom = String(source.from);
+        const text = this.source.text;
+        wrap.dataset.imageFrom = String(this.source.from);
         const handle = document.createElement("button");
         handle.type = "button";
         handle.className = "image-resize";
@@ -226,7 +248,8 @@ export class ImageWidget extends WidgetType {
           wrap.classList.remove("resizing");
         };
         const commit = (width: number | null) => {
-          if (view.state.readOnly || view.state.doc.sliceString(source.from, source.to) !== source.text) return;
+          const source = liveSource(view, wrap, 0, text);
+          if (view.state.readOnly || !source) return;
           const insert = imageWithWidth(source.text, width);
           if (insert !== source.text) {
             view.dispatch({ changes: { from: source.from, to: source.to, insert }, userEvent: "input.resize" });
@@ -291,7 +314,15 @@ export class ImageWidget extends WidgetType {
         wrap.appendChild(handle);
       }
     }
-    imageMenu(wrap, view, this.ctx, this.path, this.source, resetSize);
+    const text = this.source?.text;
+    imageMenu(
+      wrap,
+      view,
+      this.ctx,
+      this.path,
+      text === undefined ? undefined : () => liveSource(view, wrap, 0, text),
+      resetSize,
+    );
     return wrap;
   }
   ignoreEvent() {
@@ -419,14 +450,11 @@ export class BulletWidget extends WidgetType {
 }
 
 export class CheckboxWidget extends WidgetType {
-  constructor(
-    readonly checked: boolean,
-    readonly pos: number,
-  ) {
+  constructor(readonly checked: boolean) {
     super();
   }
   eq(o: CheckboxWidget) {
-    return o.checked === this.checked && o.pos === this.pos;
+    return o.checked === this.checked;
   }
   toDOM(view: EditorView) {
     const box = document.createElement("input");
@@ -436,7 +464,10 @@ export class CheckboxWidget extends WidgetType {
     box.addEventListener("mousedown", (e) => e.preventDefault());
     box.addEventListener("click", (e) => {
       e.preventDefault();
-      view.dispatch({ changes: { from: this.pos + 1, to: this.pos + 2, insert: this.checked ? " " : "x" } });
+      // The task marker's position now, not when the box was drawn: edits above move it.
+      const from = view.posAtDOM(box);
+      if (/^\[[ xX]\]$/.test(view.state.sliceDoc(from, from + 3)))
+        view.dispatch({ changes: { from: from + 1, to: from + 2, insert: this.checked ? " " : "x" } });
     });
     return box;
   }

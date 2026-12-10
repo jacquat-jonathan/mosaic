@@ -79,6 +79,8 @@ class BlockHandles {
   private readonly handle: HTMLButtonElement;
   private readonly dropLine: HTMLElement;
   private current: Block | null = null;
+  /** `current` was only mapped through edits: find the block again before acting on it. */
+  private stale = false;
   private hideTimer: number | null = null;
   private dragging: Block | null = null;
   private dropGap: number | null = null;
@@ -133,10 +135,12 @@ class BlockHandles {
         this.dropLine.hidden = true;
         if (!this.dragging) this.finishDrag();
       }
+      // Typing with the pointer over the note is the normal case: only map the buttons' block here,
+      // and find it again (a walk over every block) when the buttons are used or the pointer moves.
       if (this.current) {
-        const from = update.changes.mapPos(this.current.from, 1);
-        this.current = this.sameBlock(from, this.current.kind);
-        if (!this.current && !this.dragging) this.hide();
+        const { from, to } = this.current;
+        this.current = { ...this.current, from: update.changes.mapPos(from, 1), to: update.changes.mapPos(to, -1) };
+        this.stale = true;
       }
     }
     if (update.state.readOnly) this.hide();
@@ -174,6 +178,7 @@ class BlockHandles {
 
   private show(block: Block) {
     this.cancelHide();
+    this.stale = false;
     if (this.current?.from !== block.from || this.current.to !== block.to) {
       this.current = block;
       this.handle.setAttribute("aria-label", block.heading ? "Move section" : "Move block");
@@ -212,6 +217,16 @@ class BlockHandles {
     this.current = null;
   };
 
+  /** The buttons' block as it is now, or null (and the buttons hidden) if an edit removed it. */
+  private block(): Block | null {
+    if (this.current && this.stale) {
+      this.stale = false;
+      this.current = this.sameBlock(this.current.from, this.current.kind);
+      if (!this.current) this.hide();
+    }
+    return this.current;
+  }
+
   private cancelHide = () => {
     if (this.hideTimer !== null) window.clearTimeout(this.hideTimer);
     this.hideTimer = null;
@@ -244,7 +259,7 @@ class BlockHandles {
 
   private onAdd = (event: MouseEvent) => {
     event.preventDefault();
-    const block = this.current;
+    const block = this.block();
     if (!block || this.view.state.readOnly) return;
     this.hide();
     addBelow(this.view, block);
@@ -289,14 +304,14 @@ class BlockHandles {
 
   private onSelect = (event: MouseEvent) => {
     event.preventDefault();
-    const block = this.current;
+    const block = this.block();
     if (!block) return;
     this.view.dispatch({ selection: { anchor: block.from, head: block.to }, scrollIntoView: true });
     this.view.focus();
   };
 
   private onHandleKey = (event: KeyboardEvent) => {
-    const block = this.current;
+    const block = this.block();
     if (!block) return;
     if (event.key === "Escape") {
       event.preventDefault();
@@ -315,7 +330,7 @@ class BlockHandles {
   };
 
   private onDragStart = (event: DragEvent) => {
-    const block = this.current;
+    const block = this.block();
     if (!block || !event.dataTransfer || this.view.state.readOnly) return event.preventDefault();
     this.dragging = block;
     event.dataTransfer.effectAllowed = "move";

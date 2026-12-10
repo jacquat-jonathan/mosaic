@@ -213,10 +213,7 @@ function buildBlocks(state: EditorState): Blocks {
             if (!selectionTouches(state, start.from, end.to)) {
               out.push(
                 Decoration.replace({
-                  widget: new RenderedBlockWidget(lang, body, ctx, undefined, undefined, {
-                    from: bodyFrom,
-                    to: bodyTo,
-                  }),
+                  widget: new RenderedBlockWidget(lang, body, ctx, undefined, undefined, bodyFrom - start.from),
                   block: true,
                 }).range(start.from, end.to),
               );
@@ -224,10 +221,14 @@ function buildBlocks(state: EditorState): Blocks {
             } else {
               // Editing the block: its source shows, with a live preview underneath that keeps the
               // last good drawing while the source has an error.
-              const widget = new RenderedBlockWidget(lang, body, ctx, undefined, `${ctx.path}:${start.number}`, {
-                from: bodyFrom,
-                to: bodyTo,
-              });
+              const widget = new RenderedBlockWidget(
+                lang,
+                body,
+                ctx,
+                undefined,
+                `${ctx.path}:${start.number}`,
+                bodyFrom - end.to,
+              );
               out.push(Decoration.widget({ widget, block: true, side: 1 }).range(end.to));
             }
           }
@@ -481,7 +482,7 @@ function buildInline(
         case "TaskMarker": {
           const checked = /x/i.test(doc.sliceString(from, to));
           if (!markerTouched(state, from, to)) {
-            out.push(Decoration.replace({ widget: new CheckboxWidget(checked, from) }).range(from, to));
+            out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(from, to));
           }
           const lineEnd = doc.lineAt(from).to;
           if (checked && to + 1 < lineEnd) out.push(mark("cm-task-done").range(to + 1, lineEnd));

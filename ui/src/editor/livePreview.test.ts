@@ -5,6 +5,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
+import { blockRenderers } from "./blocks";
 import { livePreview, refreshPreview, selectionTouches } from "./livePreview";
 
 function state(anchor: number, head = anchor) {
@@ -491,6 +492,37 @@ test("clicking a rendered Markdown link opens its decoded path as a Markdown lin
     link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true);
   } finally {
+    view.destroy();
+  }
+});
+
+test("typing above an image, a rendered block or a task keeps their drawing instead of redrawing it", () => {
+  let renders = 0;
+  blockRenderers.set("count-renders", (source, el) => {
+    renders++;
+    el.textContent = source;
+  });
+  const doc = "Para\n\n![[pic.png]] and ![x](pic.png)\n\n```count-renders\nbody\n```\n\n- [ ] task\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const images = [...view.dom.querySelectorAll(".cm-embed-image")];
+    const block = view.dom.querySelector(".cm-lang-count-renders");
+    const box = view.dom.querySelector(".cm-task");
+    expect(images).toHaveLength(2);
+    expect(block).not.toBeNull();
+    const before = renders;
+    for (const ch of "typed") view.dispatch({ changes: { from: 4, insert: ch }, selection: { anchor: 5 } });
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("End") } });
+    expect([...view.dom.querySelectorAll(".cm-embed-image")]).toEqual(images);
+    expect(view.dom.querySelector(".cm-lang-count-renders")).toBe(block);
+    expect(view.dom.querySelector(".cm-task")).toBe(box);
+    expect(renders).toBe(before);
+    // The kept checkbox still toggles the task where it is now.
+    (box as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toContain("- [x] task");
+  } finally {
+    blockRenderers.delete("count-renders");
     view.destroy();
   }
 });

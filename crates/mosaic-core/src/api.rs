@@ -3215,6 +3215,13 @@ mod tests {
     }
 
     #[test]
+    fn importing_under_a_file_fails_instead_of_numbering_forever() {
+        let (_d, w) = ws();
+        let err = w.files.import("Ideas.md/pic.png", b"png").unwrap_err();
+        assert_eq!(err.code(), "invalid_path", "{err}");
+    }
+
+    #[test]
     fn renaming_a_note_updates_links_everywhere() {
         let (_d, w) = ws();
         let r = w

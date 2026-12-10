@@ -531,7 +531,7 @@ impl Vault {
         let dir = target
             .parent()
             .ok_or_else(|| Error::InvalidPath(norm.to_string()))?;
-        fs::create_dir_all(dir).map_err(|e| Error::io(norm, e))?;
+        fs::create_dir_all(dir).map_err(|e| folder_error(norm, e))?;
         let mut builder = tempfile::Builder::new();
         builder.prefix(".mosaic-").suffix(".tmp");
         #[cfg(unix)]
@@ -540,12 +540,12 @@ impl Vault {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(fs::Permissions::from_mode(0o666));
         }
-        let mut tmp = builder.tempfile_in(dir).map_err(|e| Error::io(norm, e))?;
-        tmp.write_all(bytes).map_err(|e| Error::io(norm, e))?;
+        let mut tmp = builder.tempfile_in(dir).map_err(|e| raw_io(norm, e))?;
+        tmp.write_all(bytes).map_err(|e| raw_io(norm, e))?;
         if let Ok(meta) = fs::metadata(&target) {
             keep_metadata(&target, &meta, tmp.as_file());
         }
-        tmp.as_file().sync_all().map_err(|e| Error::io(norm, e))?;
+        tmp.as_file().sync_all().map_err(|e| raw_io(norm, e))?;
         let res = if no_clobber {
             tmp.persist_noclobber(&target).map(|_| ())
         } else {
@@ -734,7 +734,7 @@ impl Vault {
         if abs.is_file() {
             return Err(Error::AlreadyExists(norm));
         }
-        fs::create_dir_all(&abs).map_err(|e| Error::io(norm, e))
+        fs::create_dir_all(&abs).map_err(|e| folder_error(&norm, e))
     }
 
     /// Moves or renames a file or folder. The target must not exist.
@@ -771,14 +771,14 @@ impl Vault {
             self.check_bytes(&to_n, &self.read_bytes(&from_n)?)?;
         }
         if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|e| Error::io(&to_n, e))?;
+            fs::create_dir_all(parent).map_err(|e| folder_error(&to_n, e))?;
         }
         if case_only {
-            fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
+            fs::rename(&src, &dst).map_err(|e| raw_io(&from_n, e))?;
         } else {
             rename_noclobber(&src, &dst).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AlreadyExists => Error::AlreadyExists(to_n.clone()),
-                _ => Error::io(&from_n, e),
+                _ => raw_io(&from_n, e),
             })?;
         }
         Ok(to_n)
@@ -862,6 +862,26 @@ impl Vault {
             return refuse("it is an executable");
         }
         Ok(abs)
+    }
+}
+
+/// An I/O failure that isn't about `norm` itself (a temp file, a sync): reported as such, never as
+/// `norm` being missing or taken.
+fn raw_io(norm: &str, source: std::io::Error) -> Error {
+    Error::Io {
+        path: norm.to_string(),
+        source,
+    }
+}
+
+/// Creating the folders on the way to `norm` failed. "Already exists" there means one of them is a
+/// file, which is said plainly instead of claiming `norm` exists.
+fn folder_error(norm: &str, e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotADirectory => {
+            Error::InvalidPath(format!("{norm} (a folder on its path is a file)"))
+        }
+        _ => raw_io(norm, e),
     }
 }
 
@@ -1732,5 +1752,24 @@ mod tests {
         v.rename("draft.md", "draft.txt").unwrap();
         v.set_validate(false);
         v.rename("draft.txt", "draft.canvas").unwrap();
+    }
+
+    #[test]
+    fn a_file_in_place_of_a_folder_is_named_as_the_problem() {
+        let (_d, v) = vault();
+        v.create("note.md", "x").unwrap();
+        v.create("a.md", "a").unwrap();
+        for e in [
+            v.create("note.md/child.md", "y").unwrap_err(),
+            v.write("note.md/child.md", "y", None).unwrap_err(),
+            v.create_bytes("note.md/pic.png", b"y").unwrap_err(),
+            v.mkdir("note.md/sub").unwrap_err(),
+            v.rename("a.md", "note.md/a.md").unwrap_err(),
+        ] {
+            assert!(
+                matches!(&e, Error::InvalidPath(m) if m.contains("is a file")),
+                "{e}"
+            );
+        }
     }
 }

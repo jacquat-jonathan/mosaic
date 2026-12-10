@@ -493,6 +493,7 @@ impl Workspace {
     /// in memory and `history_warning` says why.
     pub fn open(root: impl AsRef<std::path::Path>) -> Result<Self> {
         let vault = Vault::open(root)?;
+        adopt_moved_settings(vault.root());
         let index = Index::open_for(&vault).or_else(|_| Index::in_memory())?;
         let root = vault.root().to_path_buf();
         Ok(Self::assemble(
@@ -1050,6 +1051,26 @@ impl FileService {
         self.reindex(&w.path);
         Ok(w)
     }
+}
+
+/// Preferences and template defaults are kept in settings.json by vault folder: when the vault was
+/// moved or renamed (its id remembers where it was), they are copied to the new folder once. A
+/// failure leaves them as they were; the person can set them again in Settings.
+fn adopt_moved_settings(root: &std::path::Path) {
+    // No id, or a copy of a vault that is still at its old folder: a new vault, nothing to adopt.
+    let Ok(Some(identity)) = crate::vault_id::peek(root) else {
+        return;
+    };
+    let mut previous = crate::vault_id::migration_roots(root).unwrap_or_default();
+    // Not identified at this folder yet: the folder it was last opened at isn't in the list.
+    if let Some(from) = identity.moved_from {
+        previous.retain(|p| p != &from);
+        previous.push(from);
+    }
+    if previous.is_empty() {
+        return;
+    }
+    let _ = Settings::try_update(|s| Ok(((), s.adopt_moved_vault(root, &previous))));
 }
 
 impl Context {

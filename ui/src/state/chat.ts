@@ -5,6 +5,7 @@ import { prefs } from "./settings";
 import { api, onChatEvent } from "../ipc/api";
 import { appendTranscriptEvent } from "./transcript";
 import { errorMessage, type ChatEvent } from "../ipc/types";
+import { vaultStorageKey } from "./vaultStorage";
 
 export type ChatItem =
   | {
@@ -84,7 +85,7 @@ export const useChat = create<ChatState>((set, get) => ({
     const chats: Record<string, Conversation> = {};
     let storageError: string | null = null;
     try {
-      const saved = JSON.parse(localStorage.getItem(`mosaic:chats:${root}`) ?? "{}");
+      const saved = JSON.parse(localStorage.getItem(vaultStorageKey("chats", root)) ?? "{}");
       for (const [id, value] of Object.entries(saved)) {
         const c = value as Conversation;
         if (!c || c.id !== id || !Array.isArray(c.items) || typeof c.title !== "string") continue;
@@ -211,7 +212,7 @@ export const useChat = create<ChatState>((set, get) => ({
 useChat.subscribe((s, prev) => {
   if (!s.root || s.chats === prev.chats || s.root !== prev.root) return;
   try {
-    localStorage.setItem(`mosaic:chats:${s.root}`, JSON.stringify(s.chats));
+    localStorage.setItem(vaultStorageKey("chats", s.root), JSON.stringify(s.chats));
     if (s.storageError) useChat.setState({ storageError: null });
   } catch {
     if (!s.storageError) useChat.setState({ storageError: "Chats could not be saved. App storage may be full." });

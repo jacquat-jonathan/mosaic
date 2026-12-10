@@ -15,6 +15,7 @@ import { flushPendingEdits } from "./pendingEdits";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
 import { HIDDEN_FILES_OFF, isHiddenPath } from "../hidden";
+import { vaultStorageKey } from "./vaultStorage";
 
 export interface Buffer {
   path: string;
@@ -762,7 +763,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       layoutRoot = root;
       let saved: Pick<WorkspaceState, "panes" | "direction" | "focused"> | null = null;
       try {
-        saved = migrateLayout(JSON.parse(localStorage.getItem(`mosaic:layout:${root}`) ?? "null"));
+        saved = migrateLayout(JSON.parse(localStorage.getItem(vaultStorageKey("layout", root)) ?? "null"));
       } catch {
         saved = null;
       }
@@ -823,7 +824,7 @@ useWorkspace.subscribe((s, prev) => {
   if (!layoutRoot || (s.panes === prev.panes && s.direction === prev.direction && s.focused === prev.focused)) return;
   try {
     localStorage.setItem(
-      `mosaic:layout:${layoutRoot}`,
+      vaultStorageKey("layout", layoutRoot),
       JSON.stringify({ version: 2, panes: s.panes, direction: s.direction, focused: s.focused }),
     );
   } catch {

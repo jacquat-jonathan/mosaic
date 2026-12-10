@@ -2,6 +2,7 @@ import { vaultOperation } from "./vaultSession";
 import { create } from "zustand";
 import { useUi } from "./ui";
 import { dayStamp } from "../daily";
+import { vaultStorageKey } from "./vaultStorage";
 export interface PlanningView {
   id: string;
   title: string;
@@ -21,7 +22,7 @@ export const usePlanning = create<Planning>((set, get) => ({
   restore(root) {
     let views: PlanningView[] = [];
     try {
-      const v = JSON.parse(localStorage.getItem(`mosaic:planning:${root}`) ?? "[]");
+      const v = JSON.parse(localStorage.getItem(vaultStorageKey("planning", root)) ?? "[]");
       if (Array.isArray(v))
         views = v.filter((x) => typeof x.id === "string" && typeof x.title === "string" && typeof x.query === "string");
     } catch {
@@ -41,7 +42,7 @@ export const usePlanning = create<Planning>((set, get) => ({
     const id = crypto.randomUUID();
     const views = [...get().views, { id, title: title.trim(), query: query.trim() }];
     try {
-      localStorage.setItem(`mosaic:planning:${root}`, JSON.stringify(views));
+      localStorage.setItem(vaultStorageKey("planning", String(root)), JSON.stringify(views));
       set({ views });
       useUi.getState().openView("planning", id);
     } catch {

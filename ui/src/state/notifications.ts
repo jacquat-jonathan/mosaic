@@ -18,6 +18,7 @@ import {
 import { appInBackground, notifyNative } from "../notifications/native";
 import { useAttention } from "./attention";
 import { useReview } from "./review";
+import { vaultStorageKey } from "./vaultStorage";
 
 registerBuiltInSources();
 
@@ -26,7 +27,7 @@ interface Seen {
   read: string[];
   dismissed: string[];
 }
-const key = (root: string) => `mosaic:notifications:${root}`;
+const key = (root: string) => vaultStorageKey("notifications", root);
 const MAX_IDS = 500;
 
 export function loadSeen(root: string): Seen {
@@ -175,7 +176,7 @@ export const useNotifications = create<NotificationState>((set, get) => {
   };
 });
 
-const nativeKey = (root: string) => `mosaic:native-notified:${root}`;
+const nativeKey = (root: string) => vaultStorageKey("native-notified", root);
 function loadHandled(root: string): Set<string> {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(nativeKey(root)) ?? "[]");

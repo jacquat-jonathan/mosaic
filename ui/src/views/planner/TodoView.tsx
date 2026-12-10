@@ -1,30 +1,75 @@
-import { ArrowDown, ArrowUp, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import {
+  ChevronRight,
+  GripVertical,
+  KanbanSquare,
+  ListTodo,
+  Pencil,
+  Plus,
+  SquareArrowOutUpRight,
+  Trash2,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { Button, Dialog, IconButton, Notice, TextField } from "../../design-system/components";
 import { api, onPlannerChanged } from "../../ipc/api";
 import { errorMessage, type PlannerEpic, type PlannerTask, type PlannerTodo } from "../../ipc/types";
+import { openBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
+import { dayStamp } from "../../daily";
 import { PLANNER_STATUSES } from "./plannerModel";
+import { ReminderChip, ReminderPicker } from "./ReminderPicker";
 import "./todoView.css";
 
+const DRAG_TYPE = "application/x-mosaic-todo";
 const statusTitle = (task: PlannerTask) =>
   PLANNER_STATUSES.find((item) => item.id === task.status)?.title ?? task.status;
 
+interface Shown {
+  title: string;
+  task: PlannerTask | null;
+  epic: PlannerEpic | null;
+  /** The Board task's state: its status, or Archived / Deleted. */
+  state: string | null;
+  missing: boolean;
+}
+
 /** What a to-do shows: its own text, or its Board task's live title, epic and state. */
-function describe(todo: PlannerTodo, tasks: Map<string, PlannerTask>, epics: Map<string, PlannerEpic>) {
-  if (!todo.task_id) return { title: todo.title, detail: null, task: null };
+function describe(todo: PlannerTodo, tasks: Map<string, PlannerTask>, epics: Map<string, PlannerEpic>): Shown {
+  if (!todo.task_id) return { title: todo.title, task: null, epic: null, state: null, missing: false };
   const task = tasks.get(todo.task_id);
-  if (!task) return { title: "Task no longer available", detail: null, task: null };
-  const epic = task.epic_id ? epics.get(task.epic_id) : undefined;
+  if (!task) return { title: "Task no longer available", task: null, epic: null, state: null, missing: true };
+  const epic = (task.epic_id && epics.get(task.epic_id)) || null;
   const state = task.trashed_at
     ? "Deleted"
     : task.archived_at || epic?.archived_at || epic?.trashed_at
       ? "Archived"
       : statusTitle(task);
-  return { title: task.title, detail: `${epic?.title ?? "Unassigned"} · ${state}`, task };
+  return { title: task.title, task, epic, state, missing: false };
 }
+
+/** "Due today", "Due tomorrow", "Overdue · 9 Dec" or "Due 12 Dec". */
+function dueLabel(date: string, now: Date) {
+  const today = dayStamp(now),
+    tomorrow = dayStamp(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  const day = new Date(`${date}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
+  if (date < today) return { text: `Overdue · ${day}`, tone: "late" };
+  if (date === today) return { text: "Due today", tone: "soon" };
+  if (date === tomorrow) return { text: "Due tomorrow", tone: "soon" };
+  return { text: `Due ${day}`, tone: undefined };
+}
+
+const doneOpenKey = (root: string) => `mosaic:todo-done-open:${root}`;
 
 /**
  * The to-do list: what to do next, in your own order. Free to-dos sit next to Board tasks; ticking
@@ -40,8 +85,14 @@ export function TodoView() {
     [error, setError] = useState<string | null>(null),
     [draft, setDraft] = useState(""),
     [busy, setBusy] = useState(false),
-    [picking, setPicking] = useState(false);
+    [picking, setPicking] = useState(false),
+    [dragged, setDragged] = useState<string | null>(null),
+    [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null),
+    [doneOpen, setDoneOpen] = useState(() => localStorage.getItem(doneOpenKey(root)) !== "false"),
+    [now, setNow] = useState(() => new Date());
   const pickReturn = useRef<HTMLButtonElement>(null),
+    addInput = useRef<HTMLInputElement>(null),
+    listRef = useRef<HTMLUListElement>(null),
     loadVersion = useRef(0);
   const isCurrent = useCallback(() => vault === useVault.getState().vault, [vault]);
   const load = useCallback(async () => {
@@ -57,6 +108,7 @@ export function TodoView() {
       setTodos(nextTodos);
       setTasks(nextTasks);
       setEpics(nextEpics);
+      setNow(new Date());
       setError(null);
     } catch (reason) {
       if (isCurrent() && version === loadVersion.current) setError(errorMessage(reason));
@@ -81,11 +133,17 @@ export function TodoView() {
       off?.();
     };
   }, [root, load]);
+  // Reminder chips turn "due" with the clock.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]),
     epicById = useMemo(() => new Map(epics.map((epic) => [epic.id, epic])), [epics]);
   const open = todos.filter((todo) => !todo.completed_at),
     done = todos.filter((todo) => todo.completed_at);
+  const reminders = open.filter((todo) => todo.remind_at).length;
 
   /** Runs one change and reloads; a failure is shown and the list reloaded to its real state. */
   const change = async (action: () => Promise<unknown>) => {
@@ -110,99 +168,221 @@ export function TodoView() {
     void change(async () => {
       await api.createPlannerTodo({ title, task_id: null });
       setDraft("");
-    });
+    }).then(() => addInput.current?.focus());
   };
   const rename = async (todo: PlannerTodo) => {
     const title = await useUi.getState().askText({ title: "Rename to-do", value: todo.title });
     if (!title?.trim() || title.trim() === todo.title) return;
     await change(() => api.updatePlannerTodo(todo.id, { expected_revision: todo.revision, title: title.trim() }));
   };
+  /** Puts an open to-do before `before` (an id, or null for the end of the open ones). */
+  const place = (todo: PlannerTodo, before: string | null) =>
+    // Past the last open item means before the first done one, so open items stay ahead of done ones.
+    change(() => api.movePlannerTodo(todo.id, todo.revision, before ?? done[0]?.id ?? null));
   const move = (todo: PlannerTodo, offset: -1 | 1) => {
-    const index = open.findIndex((item) => item.id === todo.id),
-      // Moving down means going before the item after next; past the last open item, before the
-      // first done one, so open items stay ahead of done ones.
-      before = offset === -1 ? open[index - 1]?.id : (open[index + 2]?.id ?? done[0]?.id ?? null);
-    if (before === undefined) return;
-    void change(() => api.movePlannerTodo(todo.id, todo.revision, before));
+    const index = open.findIndex((item) => item.id === todo.id);
+    if (index < 0 || (offset === -1 && index === 0) || (offset === 1 && index === open.length - 1)) return;
+    // Moving down means going before the item after next.
+    const before = offset === -1 ? open[index - 1].id : (open[index + 2]?.id ?? null);
+    void place(todo, before).then(() =>
+      listRef.current?.querySelector<HTMLElement>(`[data-todo-id="${CSS.escape(todo.id)}"] .todo-handle`)?.focus(),
+    );
   };
   const listedTasks = new Set(todos.map((todo) => todo.task_id));
+  const setReminder = (todo: PlannerTodo, value: string | null) =>
+    change(() => api.setPlannerTodoReminder(todo.id, todo.revision, value));
 
-  const row = (todo: PlannerTodo, index: number, list: PlannerTodo[]) => {
+  const dragOver = (event: DragEvent<HTMLLIElement>, todo: PlannerTodo) => {
+    if (!dragged || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const after = event.clientY >= rect.top + rect.height / 2;
+    if (drop?.id !== todo.id || drop.after !== after) setDrop({ id: todo.id, after });
+  };
+  const dropOn = (event: DragEvent<HTMLLIElement>, todo: PlannerTodo) => {
+    event.preventDefault();
+    const source = open.find((item) => item.id === dragged);
+    const target = drop;
+    setDragged(null);
+    setDrop(null);
+    if (!source || !target || source.id === todo.id) return;
+    const index = open.findIndex((item) => item.id === todo.id);
+    const before = target.after ? (open[index + 1]?.id ?? null) : todo.id;
+    if (before === source.id) return;
+    void place(source, before);
+  };
+
+  const row = (todo: PlannerTodo) => {
     const shown = describe(todo, taskById, epicById),
-      complete = !!todo.completed_at;
+      complete = !!todo.completed_at,
+      due = shown.task?.due_date && !complete ? dueLabel(shown.task.due_date, now) : null;
+    const rowKeys = (event: KeyboardEvent<HTMLElement>) => {
+      if (complete || !(event.altKey || event.currentTarget.classList.contains("todo-handle"))) return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      event.stopPropagation();
+      move(todo, event.key === "ArrowUp" ? -1 : 1);
+    };
     return (
-      <li key={todo.id} className="todo-row" data-done={complete || undefined}>
+      <li
+        key={todo.id}
+        className="todo-row"
+        data-todo-id={todo.id}
+        data-done={complete || undefined}
+        data-dragging={dragged === todo.id || undefined}
+        data-drop={drop?.id === todo.id ? (drop.after ? "after" : "before") : undefined}
+        onKeyDown={rowKeys}
+        onDragOver={complete ? undefined : (event) => dragOver(event, todo)}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null) && drop?.id === todo.id) setDrop(null);
+        }}
+        onDrop={complete ? undefined : (event) => dropOn(event, todo)}
+      >
+        {complete ? (
+          <span className="todo-handle-space" aria-hidden="true" />
+        ) : (
+          <button
+            type="button"
+            className="todo-handle"
+            aria-label={`Reorder ${shown.title}`}
+            aria-description="Drag, or press the Up and Down arrow keys, to move it in the list."
+            title="Drag to reorder (or Alt+↑ / Alt+↓)"
+            draggable
+            onKeyDown={rowKeys}
+            onDragStart={(event) => {
+              event.dataTransfer.setData(DRAG_TYPE, todo.id);
+              event.dataTransfer.effectAllowed = "move";
+              const rowElement = event.currentTarget.closest("li");
+              if (rowElement) event.dataTransfer.setDragImage(rowElement, 24, 20);
+              setDragged(todo.id);
+            }}
+            onDragEnd={() => {
+              setDragged(null);
+              setDrop(null);
+            }}
+          >
+            <GripVertical size={16} aria-hidden="true" />
+          </button>
+        )}
         <input
           type="checkbox"
+          className="todo-check"
           checked={complete}
-          disabled={busy}
           aria-label={`Mark ${shown.title} ${complete ? "not done" : "done"}`}
           onChange={() =>
             void change(() => api.updatePlannerTodo(todo.id, { expected_revision: todo.revision, done: !complete }))
           }
         />
-        <div className="todo-text">
-          <span className="todo-title">{shown.title}</span>
-          {shown.detail && <span className="todo-detail">Board task · {shown.detail}</span>}
+        <div className="todo-main">
+          <span
+            className="todo-title"
+            data-missing={shown.missing || undefined}
+            onDoubleClick={!todo.task_id && !complete ? () => void rename(todo) : undefined}
+          >
+            {shown.title}
+          </span>
+          {(shown.task || todo.remind_at) && (
+            <span className="todo-meta">
+              {shown.task && (
+                <>
+                  <span className="todo-chip todo-chip--epic" title="Board task">
+                    <KanbanSquare size={12} aria-hidden="true" />
+                    <span
+                      className="todo-epic-dot"
+                      style={{ background: shown.epic?.color ?? "var(--mds-text-faint)" }}
+                      aria-hidden="true"
+                    />
+                    {shown.epic?.title ?? "Unassigned"}
+                  </span>
+                  <span
+                    className="todo-chip todo-chip--status"
+                    data-status={shown.task.status}
+                    data-state={shown.state}
+                  >
+                    {shown.state}
+                  </span>
+                  {due && (
+                    <span className="todo-chip todo-chip--due" data-tone={due.tone}>
+                      {due.text}
+                    </span>
+                  )}
+                </>
+              )}
+              {!complete && <ReminderChip remindAt={todo.remind_at} now={now} />}
+            </span>
+          )}
         </div>
         <div className="todo-actions">
+          {!complete && (
+            <ReminderPicker
+              remindAt={todo.remind_at}
+              title={shown.title}
+              disabled={busy}
+              onChange={(value) => setReminder(todo, value)}
+            />
+          )}
           {shown.task && (
-            <Button onClick={() => useUi.getState().openView("board")} title="Open the Board">
-              Show on Board
-            </Button>
+            <IconButton label={`Open ${shown.title} on the Board`} onClick={() => openBoardTask(shown.task!.id)}>
+              <SquareArrowOutUpRight size={15} aria-hidden="true" />
+            </IconButton>
           )}
           {!todo.task_id && (
-            <Button disabled={busy} onClick={() => void rename(todo)}>
-              Rename
-            </Button>
-          )}
-          {!complete && (
-            <>
-              <IconButton
-                label={`Move ${shown.title} up`}
-                disabled={busy || index === 0}
-                onClick={() => move(todo, -1)}
-              >
-                <ArrowUp size={15} aria-hidden="true" />
-              </IconButton>
-              <IconButton
-                label={`Move ${shown.title} down`}
-                disabled={busy || index === list.length - 1}
-                onClick={() => move(todo, 1)}
-              >
-                <ArrowDown size={15} aria-hidden="true" />
-              </IconButton>
-            </>
+            <IconButton label={`Rename ${shown.title}`} disabled={busy} onClick={() => void rename(todo)}>
+              <Pencil size={15} aria-hidden="true" />
+            </IconButton>
           )}
           <IconButton
             label={`Remove ${shown.title} from the to-do list`}
+            className="todo-remove"
             disabled={busy}
             onClick={() => void change(() => api.deletePlannerTodo(todo.id, todo.revision))}
           >
-            <X size={15} aria-hidden="true" />
+            <Trash2 size={15} aria-hidden="true" />
           </IconButton>
         </div>
       </li>
     );
   };
 
+  const toggleDone = () => {
+    const next = !doneOpen;
+    setDoneOpen(next);
+    try {
+      localStorage.setItem(doneOpenKey(root), String(next));
+    } catch {
+      /* Only for this session. */
+    }
+  };
+  const counts = [
+    `${open.length} to do`,
+    ...(done.length ? [`${done.length} done`] : []),
+    ...(reminders ? [`${reminders} reminder${reminders === 1 ? "" : "s"}`] : []),
+  ].join(" · ");
+
   return (
     <div className="workspace-page todo-page">
-      <DesignSystemScope as="main" className="todo-view" aria-label="To-do list" aria-busy={loading}>
+      <DesignSystemScope as="main" className="todo-view" aria-label="To-do list" aria-busy={loading || busy}>
         <header className="todo-header">
-          <h1>To-do list</h1>
-          <Button ref={pickReturn} variant="secondary" disabled={busy} onClick={() => setPicking(true)}>
-            Add from Board…
-          </Button>
+          <div>
+            <h1>To-do list</h1>
+            {!loading && <p className="todo-counts">{todos.length ? counts : "Your next steps, in your order"}</p>}
+          </div>
         </header>
         <form className="todo-add" onSubmit={add}>
-          <TextField
-            label="New to-do"
-            placeholder="Something to do…"
+          <Plus size={18} aria-hidden="true" className="todo-add-icon" />
+          <input
+            ref={addInput}
+            className="todo-add-input"
+            aria-label="New to-do"
+            placeholder="Add a to-do and press Enter"
             value={draft}
             disabled={busy}
             onChange={(event) => setDraft(event.target.value)}
           />
+          <Button ref={pickReturn} disabled={busy} onClick={() => setPicking(true)} title="Add tasks from the Board">
+            <KanbanSquare size={15} aria-hidden="true" /> Add from Board…
+          </Button>
           <Button type="submit" variant="primary" disabled={busy || !draft.trim()}>
             Add
           </Button>
@@ -220,24 +400,54 @@ export function TodoView() {
             Loading to-do list…
           </p>
         ) : !todos.length ? (
-          <p className="todo-empty">
-            Nothing to do yet. Type a to-do above, or add tasks from the Board with Add from Board… or a column's
-            Select… button.
-          </p>
+          <div className="todo-empty">
+            <span className="todo-empty-icon" aria-hidden="true">
+              <ListTodo size={26} />
+            </span>
+            <h2>Nothing to do yet</h2>
+            <p>
+              Type a to-do above and press Enter, or bring in tasks from the Board with Add from Board… or a column's
+              Select… button.
+            </p>
+          </div>
         ) : (
           <>
-            <ul className="todo-list" aria-label="To do">
-              {open.map(row)}
-            </ul>
+            <section className="todo-section" aria-labelledby="todo-open-heading">
+              <h2 id="todo-open-heading" className="todo-section-title">
+                To do <span className="todo-count">{open.length}</span>
+              </h2>
+              {open.length ? (
+                <ul className="todo-list" aria-label="To do" ref={listRef}>
+                  {open.map(row)}
+                </ul>
+              ) : (
+                <p className="todo-all-done">Everything is done. Nice work.</p>
+              )}
+            </section>
             {done.length > 0 && (
-              <section className="todo-done" aria-label="Done">
+              <section className="todo-section todo-done" aria-label="Done">
                 <header>
-                  <h2>Done ({done.length})</h2>
+                  <h2 className="todo-section-title">
+                    <button
+                      type="button"
+                      className="todo-done-toggle"
+                      aria-expanded={doneOpen}
+                      aria-controls="todo-done-list"
+                      onClick={toggleDone}
+                    >
+                      <ChevronRight size={16} aria-hidden="true" data-open={doneOpen || undefined} />
+                      Done <span className="todo-count">{done.length}</span>
+                    </button>
+                  </h2>
                   <Button disabled={busy} onClick={() => void change(() => api.clearCompletedPlannerTodos())}>
                     Clear completed
                   </Button>
                 </header>
-                <ul className="todo-list">{done.map(row)}</ul>
+                {doneOpen && (
+                  <ul className="todo-list" id="todo-done-list">
+                    {done.map(row)}
+                  </ul>
+                )}
               </section>
             )}
           </>

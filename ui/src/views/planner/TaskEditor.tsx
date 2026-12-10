@@ -19,6 +19,7 @@ import { showMenuWhenReady, useUi } from "../../state/ui";
 import { PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
+import { ReminderPicker } from "./ReminderPicker";
 
 /** The editor's unsaved edits, while it has some. */
 export interface TaskDraft {
@@ -342,6 +343,14 @@ export function TaskEditor({
       }),
     );
   };
+  /** Sets or removes the reminder. Unsaved edits are saved first, so the new revision keeps them. */
+  const remind = async (value: string | null) => {
+    let base: PlannerTask | null = latest;
+    if (edited) base = await save();
+    if (!base || !current()) return;
+    const from = base;
+    await run(() => api.setPlannerTaskReminder(from.id, from.revision, value));
+  };
   const moveEpic = async (epicId: string | null) => {
     let parent = task.parent_id;
     if (parent && epicId !== task.epic_id) {
@@ -635,6 +644,18 @@ export function TaskEditor({
           disabled={disabled || readOnly}
           onChange={(event) => setEstimate(event.target.value)}
         />
+      </div>
+      <div className="mds-field task-editor-reminder">
+        <span className="mds-label">Reminder</span>
+        <ReminderPicker
+          variant="field"
+          align="start"
+          remindAt={latest.remind_at}
+          title={task.title}
+          disabled={disabled || readOnly}
+          onChange={(value) => void decide(() => remind(value))}
+        />
+        {latest.remind_at && task.status === "done" && <span className="mds-hint">Done tasks don't remind you.</span>}
       </div>
       {(hierarchy.get(task.id)?.length ?? 0) > 0 && (
         <section className="task-editor-subtasks" aria-label="Subtasks">

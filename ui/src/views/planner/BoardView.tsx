@@ -37,6 +37,7 @@ import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TaskEditor, type TaskDraft } from "./TaskEditor";
+import { ReminderChip } from "./ReminderPicker";
 import { viewPath } from "../specialTabs";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
@@ -1159,8 +1160,9 @@ function TaskCard({
         }
       }}
       metadata={
-        task.due_date || task.estimate_minutes !== null || progress.total > 0 || historical ? (
+        task.due_date || task.estimate_minutes !== null || progress.total > 0 || historical || task.remind_at ? (
           <div className="board-task-metadata">
+            {task.remind_at && task.status !== "done" && !historical && <ReminderChip remindAt={task.remind_at} />}
             {task.due_date && <span>Due {task.due_date}</span>}
             {task.estimate_minutes !== null && <span>{task.estimate_minutes} min</span>}
             {progress.total > 0 && (

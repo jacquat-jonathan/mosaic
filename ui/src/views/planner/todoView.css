@@ -1,77 +1,384 @@
 .mosaic-ds.todo-view {
   display: grid;
   align-content: start;
-  gap: var(--mds-space-6);
-  width: min(100%, 760px);
+  gap: var(--mds-space-7);
+  width: min(100%, 820px);
   margin: 0 auto;
-  padding: var(--mds-space-8);
+  padding: var(--mds-space-9) var(--mds-space-8) var(--mds-space-10);
 }
-.mosaic-ds .todo-header,
+.mosaic-ds .todo-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--mds-space-4);
+}
+.mosaic-ds .todo-header h1 {
+  margin: 0;
+  font-size: var(--mds-text-heading);
+  line-height: var(--mds-leading);
+}
+.mosaic-ds .todo-counts {
+  margin: var(--mds-space-2) 0 0;
+  font-size: var(--mds-text-hint);
+  color: var(--mds-text-muted);
+}
+
+/* Quick add: one roomy bar, Enter adds. */
+.mosaic-ds .todo-add {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  padding: var(--mds-space-3) var(--mds-space-3) var(--mds-space-3) var(--mds-space-6);
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  background: var(--mds-surface);
+  box-shadow: var(--mds-shadow-control);
+}
+.mosaic-ds .todo-add:focus-within {
+  border-color: var(--mds-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mds-accent) 20%, transparent);
+}
+.mosaic-ds .todo-add-icon {
+  flex: none;
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .todo-add-input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--mds-space-3) 0;
+  border: 0;
+  background: transparent;
+  color: var(--mds-text);
+  font: inherit;
+  font-size: calc(var(--mds-text-body) + 1px);
+}
+.mosaic-ds .todo-add-input:focus {
+  outline: none;
+}
+.mosaic-ds .todo-add-input::placeholder {
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .todo-add .mds-button {
+  flex: none;
+}
+
+/* Sections */
+.mosaic-ds .todo-section {
+  display: grid;
+  gap: var(--mds-space-4);
+}
+.mosaic-ds .todo-section-title,
+.mosaic-ds .todo-done > header h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  margin: 0;
+  font-size: var(--mds-text-hint);
+  font-weight: var(--mds-weight-strong);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .todo-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 var(--mds-space-3);
+  border-radius: 999px;
+  background: var(--mds-surface-subtle);
+  font-size: var(--mds-text-small);
+  font-weight: var(--mds-weight-regular);
+  line-height: 1;
+}
 .mosaic-ds .todo-done > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--mds-space-4);
 }
-.mosaic-ds .todo-header h1,
-.mosaic-ds .todo-done h2 {
-  margin: 0;
+.mosaic-ds .todo-done-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  margin-left: calc(-1 * var(--mds-space-2));
+  padding: var(--mds-space-1) var(--mds-space-2);
+  border: 0;
+  border-radius: var(--mds-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.mosaic-ds .todo-done h2 {
-  font-size: var(--mds-text-body);
+.mosaic-ds .todo-done-toggle:hover {
+  background: var(--mds-surface-hover);
+}
+.mosaic-ds .todo-done-toggle:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds .todo-done-toggle svg {
+  transition: transform var(--mds-duration);
+}
+.mosaic-ds .todo-done-toggle svg[data-open] {
+  transform: rotate(90deg);
+}
+.mosaic-ds .todo-done > header .mds-button {
+  font-size: var(--mds-text-hint);
   color: var(--mds-text-muted);
 }
-.mosaic-ds .todo-add {
-  display: flex;
-  align-items: end;
-  gap: var(--mds-space-4);
+.mosaic-ds .todo-all-done {
+  margin: 0;
+  padding: var(--mds-space-6);
+  border: 1px dashed var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  color: var(--mds-text-muted);
+  text-align: center;
 }
-.mosaic-ds .todo-add > :first-child {
-  flex: 1;
-}
+
+/* Rows: one card, with dividers. */
 .mosaic-ds .todo-list {
   display: grid;
-  gap: var(--mds-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  background: var(--mds-surface);
 }
 .mosaic-ds .todo-row {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px 20px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--mds-space-4);
-  padding: var(--mds-space-3) var(--mds-space-4);
-  border: 1px solid var(--mds-border);
-  border-radius: var(--mds-radius-control);
+  min-height: 52px;
+  padding: var(--mds-space-4) var(--mds-space-4) var(--mds-space-4) var(--mds-space-3);
 }
-.mosaic-ds .todo-text {
+.mosaic-ds .todo-row + .todo-row {
+  border-top: 1px solid var(--mds-border);
+}
+.mosaic-ds .todo-row:first-child {
+  border-radius: var(--mds-radius-group) var(--mds-radius-group) 0 0;
+}
+.mosaic-ds .todo-row:last-child {
+  border-radius: 0 0 var(--mds-radius-group) var(--mds-radius-group);
+}
+.mosaic-ds .todo-row:only-child {
+  border-radius: var(--mds-radius-group);
+}
+.mosaic-ds .todo-row:hover {
+  background: color-mix(in srgb, var(--mds-surface-hover) 60%, transparent);
+}
+.mosaic-ds .todo-row[data-dragging] {
+  opacity: var(--mds-disabled-opacity);
+}
+.mosaic-ds .todo-row[data-drop="before"] {
+  box-shadow: inset 0 2px 0 var(--mds-accent);
+}
+.mosaic-ds .todo-row[data-drop="after"] {
+  box-shadow: inset 0 -2px 0 var(--mds-accent);
+}
+.mosaic-ds .todo-handle,
+.mosaic-ds .todo-handle-space {
   display: grid;
-  flex: 1;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+}
+.mosaic-ds .todo-handle {
+  padding: 0;
+  border: 0;
+  border-radius: var(--mds-radius-item);
+  background: transparent;
+  color: var(--mds-text-faint, var(--mds-text-muted));
+  cursor: grab;
+  opacity: 0;
+  transition: opacity var(--mds-duration);
+}
+.mosaic-ds .todo-handle:active {
+  cursor: grabbing;
+}
+.mosaic-ds .todo-handle:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: 0;
+}
+
+/* A round checkbox in the app's accent. */
+.mosaic-ds .todo-check {
+  appearance: none;
+  -webkit-appearance: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--mds-text-muted);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background var(--mds-duration),
+    border-color var(--mds-duration);
+}
+.mosaic-ds .todo-check:hover {
+  border-color: var(--mds-accent);
+  background: color-mix(in srgb, var(--mds-accent) 12%, transparent);
+}
+.mosaic-ds .todo-check:checked {
+  border-color: var(--mds-accent);
+  background:
+    var(--mds-accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
+}
+.mosaic-ds .todo-check:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds .todo-main {
+  display: grid;
+  gap: var(--mds-space-2);
   min-width: 0;
 }
 .mosaic-ds .todo-title {
   overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.mosaic-ds .todo-title[data-missing] {
+  font-style: italic;
+  color: var(--mds-text-muted);
 }
 .mosaic-ds .todo-row[data-done] .todo-title {
   color: var(--mds-text-muted);
   text-decoration: line-through;
 }
-.mosaic-ds .todo-detail {
+.mosaic-ds .todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mds-space-2) var(--mds-space-3);
+}
+.mosaic-ds .todo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  padding: 1px var(--mds-space-3);
+  border: 1px solid var(--mds-border);
+  border-radius: 999px;
+  color: var(--mds-text-muted);
   font-size: var(--mds-text-small);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.mosaic-ds .todo-epic-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+.mosaic-ds .todo-chip--status {
+  border-color: transparent;
+  background: var(--mds-surface-subtle);
+}
+.mosaic-ds .todo-chip--status[data-status="in-progress"] {
+  background: color-mix(in srgb, var(--mds-accent) 14%, transparent);
+  color: var(--mds-accent);
+}
+.mosaic-ds .todo-chip--status[data-status="blocked"] {
+  background: color-mix(in srgb, var(--mds-danger) 14%, transparent);
+  color: var(--mds-danger);
+}
+.mosaic-ds .todo-chip--status[data-status="in-qa"] {
+  background: var(--mds-warning-surface);
+  color: var(--mds-text);
+}
+.mosaic-ds .todo-chip--status[data-status="done"] {
+  background: color-mix(in srgb, var(--mds-success) 14%, transparent);
+  color: var(--mds-success);
+}
+.mosaic-ds .todo-chip--status[data-state="Archived"],
+.mosaic-ds .todo-chip--status[data-state="Deleted"] {
+  background: var(--mds-surface-subtle);
   color: var(--mds-text-muted);
 }
+.mosaic-ds .todo-chip--due[data-tone="soon"] {
+  color: var(--mds-text);
+}
+.mosaic-ds .todo-chip--due[data-tone="late"] {
+  border-color: color-mix(in srgb, var(--mds-danger) 45%, transparent);
+  color: var(--mds-danger);
+}
+
+/* Actions show on hover or focus, and always without a pointer that hovers. */
 .mosaic-ds .todo-actions {
   display: flex;
   align-items: center;
-  gap: var(--mds-space-2);
+  gap: var(--mds-space-1);
+  opacity: 0;
+  transition: opacity var(--mds-duration);
 }
-.mosaic-ds .todo-done {
-  display: grid;
-  gap: var(--mds-space-4);
-}
-.mosaic-ds .todo-empty {
+.mosaic-ds .todo-actions .mds-icon-button {
   color: var(--mds-text-muted);
 }
+.mosaic-ds .todo-actions .mds-icon-button:hover:not(:disabled) {
+  color: var(--mds-text);
+}
+.mosaic-ds .todo-actions .todo-remove:hover:not(:disabled) {
+  color: var(--mds-danger);
+}
+.mosaic-ds .todo-row:hover .todo-actions,
+.mosaic-ds .todo-row:focus-within .todo-actions,
+.mosaic-ds .todo-row:hover .todo-handle,
+.mosaic-ds .todo-row:focus-within .todo-handle {
+  opacity: 1;
+}
+@media (hover: none) {
+  .mosaic-ds .todo-actions,
+  .mosaic-ds .todo-handle {
+    opacity: 1;
+  }
+}
+
+/* Empty list */
+.mosaic-ds .todo-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--mds-space-3);
+  padding: var(--mds-space-10) var(--mds-space-8);
+  border: 1px dashed var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  text-align: center;
+}
+.mosaic-ds .todo-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: var(--mds-space-2);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mds-accent) 12%, transparent);
+  color: var(--mds-accent);
+}
+.mosaic-ds .todo-empty h2 {
+  margin: 0;
+  font-size: var(--mds-text-title);
+}
+.mosaic-ds .todo-empty p {
+  max-width: 420px;
+  margin: 0;
+  color: var(--mds-text-muted);
+}
+
+@media (forced-colors: active) {
+  .mosaic-ds .todo-check {
+    appearance: auto;
+    -webkit-appearance: auto;
+  }
+  .mosaic-ds .todo-actions,
+  .mosaic-ds .todo-handle {
+    opacity: 1;
+  }
+}
+
 .todo-picker-scope .todo-picker-list {
   display: grid;
   gap: var(--mds-space-3);

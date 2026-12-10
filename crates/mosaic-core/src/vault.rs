@@ -68,6 +68,14 @@ pub struct Written {
     pub review: Option<i64>,
 }
 
+/// How many times `append` rebuilds on a file another program changed under it.
+const APPEND_TRIES: usize = 3;
+/// How long a write waits for another Mosaic process's write to the same vault.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The vault's write lock while held (`None` where locking isn't available); released on drop.
+struct WriteLock(#[allow(dead_code)] Option<fs::File>);
+
 /// `text` with exactly one occurrence of `find` replaced (the rule `patch` enforces).
 pub(crate) fn replace_once(norm: &str, text: &str, find: &str, replace: &str) -> Result<String> {
     if find.is_empty() {
@@ -557,6 +565,18 @@ impl Vault {
     /// overwrite a file that changed since it was read.
     pub fn write(&self, rel: &str, content: &str, expected_hash: Option<&str>) -> Result<Written> {
         let norm = normalize(rel)?;
+        let _lock = self.write_lock(&norm)?;
+        self.write_unlocked(&norm, content, expected_hash)
+    }
+
+    /// `write` for a caller holding the write lock.
+    fn write_unlocked(
+        &self,
+        norm: &str,
+        content: &str,
+        expected_hash: Option<&str>,
+    ) -> Result<Written> {
+        let norm = norm.to_string();
         if norm.is_empty() {
             return Err(Error::InvalidPath("empty path".into()));
         }
@@ -585,20 +605,34 @@ impl Vault {
         })
     }
 
-    /// Appends text, starting on a new line if the file doesn't end with one. Creates the file if missing.
+    /// Appends text, starting on a new line if the file doesn't end with one. Creates the file if
+    /// missing. Builds on exactly what it read: a change by another program in between is noticed
+    /// and the append retried on the new text.
     pub fn append(&self, rel: &str, content: &str) -> Result<Written> {
         let norm = normalize(rel)?;
-        let current = match self.read(&norm) {
-            Ok(f) => f.content.unwrap_or_default(),
-            Err(Error::NotFound(_)) => String::new(),
-            Err(e) => return Err(e),
-        };
-        let mut next = current;
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
+        let _lock = self.write_lock(&norm)?;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let (mut next, hash) = match self.read(&norm) {
+                Ok(f) => (f.content.unwrap_or_default(), Some(f.hash)),
+                Err(Error::NotFound(_)) => (String::new(), None),
+                Err(e) => return Err(e),
+            };
+            if !next.is_empty() && !next.ends_with('\n') {
+                next.push('\n');
+            }
+            next.push_str(content);
+            let res = match &hash {
+                Some(h) => self.write_unlocked(&norm, &next, Some(h)),
+                None => self.create(&norm, &next),
+            };
+            match res {
+                Err(Error::Conflict { .. } | Error::AlreadyExists(_) | Error::NotFound(_))
+                    if tries < APPEND_TRIES => {}
+                r => return r,
+            }
         }
-        next.push_str(content);
-        self.write(&norm, &next, None)
     }
 
     /// Replaces exactly one occurrence of `find`.
@@ -610,6 +644,7 @@ impl Vault {
         expected_hash: Option<&str>,
     ) -> Result<Written> {
         let norm = normalize(rel)?;
+        let _lock = self.write_lock(&norm)?;
         let file = self.read(&norm)?;
         let text = file.content.ok_or_else(|| Error::NotText(norm.clone()))?;
         if let Some(expected) = expected_hash
@@ -621,7 +656,44 @@ impl Vault {
             });
         }
         let next = replace_once(&norm, &text, find, replace)?;
-        self.write(&norm, &next, Some(&file.hash))
+        self.write_unlocked(&norm, &next, Some(&file.hash))
+    }
+
+    /// Serializes writes to this vault between the app, the CLI and MCP servers (an advisory lock
+    /// next to the settings, keyed by the vault's folder), so a hash check and the replace after it
+    /// can't interleave with another Mosaic process. Other programs don't take it: their changes
+    /// are only caught by the hash checks. Where locks aren't available, writes go ahead unlocked.
+    fn write_lock(&self, norm: &str) -> Result<WriteLock> {
+        let Some(dir) = crate::settings::app_support_dir().map(|d| d.join("locks")) else {
+            return Ok(WriteLock(None));
+        };
+        if fs::create_dir_all(&dir).is_err() {
+            return Ok(WriteLock(None));
+        }
+        let key = hash_bytes(self.root.to_string_lossy().as_bytes());
+        let mut opts = fs::OpenOptions::new();
+        opts.create(true).truncate(false).read(true).write(true);
+        let Ok(file) = opts.open(dir.join(format!("{}.lock", &key[..16]))) else {
+            return Ok(WriteLock(None));
+        };
+        let deadline = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(WriteLock(Some(file))),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(Error::Io {
+                        path: norm.to_string(),
+                        source: std::io::Error::other(
+                            "another Mosaic process is still writing to this vault; try again",
+                        ),
+                    });
+                }
+                Err(fs::TryLockError::Error(_)) => return Ok(WriteLock(None)),
+            }
+        }
     }
 
     pub fn mkdir(&self, rel: &str) -> Result<()> {
@@ -660,7 +732,14 @@ impl Vault {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| Error::io(&to_n, e))?;
         }
-        fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
+        if case_only {
+            fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
+        } else {
+            rename_noclobber(&src, &dst).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Error::AlreadyExists(to_n.clone()),
+                _ => Error::io(&from_n, e),
+            })?;
+        }
         Ok(to_n)
     }
 
@@ -848,6 +927,45 @@ mod xattr {
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn copy_xattrs(_from: &Path, _to: &fs::File) {}
+
+/// Renames `from` to `to` unless something is already at `to` (checked by the filesystem in the same
+/// step, so a file created there in between is never replaced). Volumes without an exclusive
+/// rename fall back to a check, then a plain rename.
+fn rename_noclobber(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+        let (f, t) = (c(from)?, c(to)?);
+        // SAFETY: both paths are NUL-terminated C strings that outlive the call.
+        #[cfg(target_os = "macos")]
+        let rc = unsafe { libc::renamex_np(f.as_ptr(), t.as_ptr(), libc::RENAME_EXCL) };
+        // SAFETY: as above; AT_FDCWD makes the paths resolve like rename(2).
+        #[cfg(target_os = "linux")]
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                f.as_ptr(),
+                libc::AT_FDCWD,
+                t.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {}
+            _ => return Err(err),
+        }
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
 
 /// Where macOS leaves the stub for an evicted iCloud Drive file: `dir/.<name>.icloud`.
 fn icloud_placeholder(abs: &Path) -> Option<PathBuf> {
@@ -1448,5 +1566,75 @@ mod tests {
             fs::read_to_string(d.path().join("real/target.md")).unwrap(),
             "two\nthree"
         );
+    }
+
+    #[test]
+    fn appends_from_two_processes_at_once_are_all_kept() {
+        let (d, v) = vault();
+        v.write("Daily.md", "# Today\n", None).unwrap();
+        // Two vaults on one folder stand for the app and an agent's MCP server.
+        let other = Vault::open(d.path()).unwrap();
+        std::thread::scope(|s| {
+            for (who, vault) in [("app", &v), ("agent", &other)] {
+                s.spawn(move || {
+                    for i in 0..40 {
+                        vault.append("Daily.md", &format!("- {who} {i}\n")).unwrap();
+                    }
+                });
+            }
+        });
+        let text = fs::read_to_string(d.path().join("Daily.md")).unwrap();
+        for who in ["app", "agent"] {
+            for i in 0..40 {
+                assert!(text.contains(&format!("- {who} {i}\n")), "{who} {i} lost");
+            }
+        }
+    }
+
+    #[test]
+    fn a_compare_and_swap_write_under_contention_never_loses_an_edit() {
+        let (d, v) = vault();
+        v.write("n.md", "0", None).unwrap();
+        let other = Vault::open(d.path()).unwrap();
+        // Each side reads, then writes back one more with the hash it read; a lost update would
+        // leave the count short.
+        let bump = |vault: &Vault| {
+            let mut done = 0;
+            while done < 40 {
+                let f = vault.read("n.md").unwrap();
+                let n: u32 = f.content.unwrap().parse().unwrap();
+                match vault.write("n.md", &(n + 1).to_string(), Some(&f.hash)) {
+                    Ok(_) => done += 1,
+                    Err(Error::Conflict { .. }) => {}
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| bump(&v));
+            s.spawn(|| bump(&other));
+        });
+        assert_eq!(fs::read_to_string(d.path().join("n.md")).unwrap(), "80");
+    }
+
+    #[test]
+    fn rename_never_replaces_what_is_at_the_destination() {
+        let (d, v) = vault();
+        fs::write(d.path().join("a.md"), "a").unwrap();
+        fs::write(d.path().join("b.md"), "b").unwrap();
+        let err = rename_noclobber(&d.path().join("a.md"), &d.path().join("b.md")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        // A plain rename(2) replaces an empty folder; this one doesn't.
+        fs::create_dir(d.path().join("src")).unwrap();
+        fs::create_dir(d.path().join("dst")).unwrap();
+        let err = rename_noclobber(&d.path().join("src"), &d.path().join("dst")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(d.path().join("src").is_dir());
+        assert_eq!(fs::read_to_string(d.path().join("b.md")).unwrap(), "b");
+        assert_eq!(v.rename("a.md", "c.md").unwrap(), "c.md");
+        assert!(matches!(
+            v.rename("c.md", "b.md"),
+            Err(Error::AlreadyExists(_))
+        ));
     }
 }

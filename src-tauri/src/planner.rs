@@ -19,25 +19,63 @@ pub(crate) struct PlannerChanged {
     affected_ids: Vec<String>,
 }
 
+/// The last planner revision announced, and for which workspace: the `.mosaic` watcher also sees
+/// the app's own writes (their journal files), which a command has already announced.
+static LAST_ANNOUNCED: std::sync::Mutex<Option<(usize, i64)>> = std::sync::Mutex::new(None);
+
+/// Records `revision` as announced for `workspace`; false when it already was.
+fn announce(workspace: &Arc<Workspace>, revision: i64) -> bool {
+    let key = (Arc::as_ptr(workspace) as usize, revision);
+    let mut last = LAST_ANNOUNCED.lock().unwrap_or_else(|p| p.into_inner());
+    if *last == Some(key) {
+        return false;
+    }
+    *last = Some(key);
+    true
+}
+
+/// Emits `planner-changed` after a write. Best effort: the write has committed, so failing to
+/// read the new revision must not turn it into an error the caller would retry.
 pub(crate) fn changed(
     app: &AppHandle,
     workspace: &Arc<Workspace>,
     affected_ids: Vec<String>,
 ) -> CmdResult<()> {
+    emit_changed(app, workspace, affected_ids, false);
+    Ok(())
+}
+
+/// For the `.mosaic` watcher: emits only when the planner's revision moved since the last
+/// announcement, so the app's own writes aren't reloaded twice.
+pub(crate) fn changed_on_disk(app: &AppHandle, workspace: &Arc<Workspace>) {
+    emit_changed(app, workspace, Vec::new(), true);
+}
+
+fn emit_changed(
+    app: &AppHandle,
+    workspace: &Arc<Workspace>,
+    affected_ids: Vec<String>,
+    only_new: bool,
+) {
     let Some(session) = app.state::<AppState>().session_for(workspace) else {
-        return Ok(());
+        return;
     };
+    let Ok(summary) = workspace.planner.summary() else {
+        return;
+    };
+    if !announce(workspace, summary.revision) && only_new {
+        return;
+    }
     app.emit(
         "planner-changed",
         PlannerChanged {
             session,
             root: workspace.vault.root().display().to_string(),
-            revision: workspace.planner.summary()?.revision,
+            revision: summary.revision,
             affected_ids,
         },
     )
     .ok();
-    Ok(())
 }
 
 #[tauri::command(async)]
@@ -678,6 +716,30 @@ fn restore_backup(workspace: &Workspace, path: &str) -> CmdResult<String> {
         }
     }
     PlannerStore::restore_last_backup(root).map(|restored| restored.display().to_string())
+}
+
+#[cfg(test)]
+mod announce_tests {
+    use super::*;
+
+    #[test]
+    fn the_watcher_skips_a_revision_a_command_already_announced() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            Arc::new(Workspace::new(
+                mosaic_core::Vault::open(dir.path()).unwrap(),
+                mosaic_core::index::Index::in_memory().unwrap(),
+            ))
+        };
+        let (first, second) = (open(), open());
+        // A command announces revision 3; the watcher then sees the same write on disk.
+        assert!(announce(&first, 3));
+        assert!(!announce(&first, 3));
+        // An agent's write moves the revision on: announced.
+        assert!(announce(&first, 4));
+        // The same number in another workspace is another planner.
+        assert!(announce(&second, 4));
+    }
 }
 
 #[cfg(test)]

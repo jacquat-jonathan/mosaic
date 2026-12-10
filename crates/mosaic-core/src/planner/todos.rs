@@ -5,7 +5,7 @@ use super::service::PlannerService;
 use super::tasks::hidden_from_planning;
 use super::{
     CreateTodo, PlannerStore, Todo, UpdateTodo, bump_store_revision, expect_revision,
-    normalize_remind_at, now, required_title, sql_error,
+    normalize_remind_at, now, record_activity, required_title, sql_error,
 };
 use crate::error::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -14,6 +14,23 @@ const COLUMNS: &str =
     "id, title, task_id, position, revision, created_at, updated_at, completed_at, remind_at";
 const ORDER: &str = "ORDER BY position, created_at, id";
 const GAP: i64 = 1024;
+
+/// How a to-do appears in planner activity: its own text, or the task it points at.
+fn todo_label(tx: &Connection, todo: &Todo) -> String {
+    match todo.task_id.as_deref() {
+        Some(task_id) => tx
+            .query_row("SELECT title FROM tasks WHERE id = ?1", [task_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .map(|title| format!("to-do for task {title:?}"))
+            .unwrap_or_else(|_| "to-do for a task".into()),
+        None => format!("to-do {:?}", todo.title),
+    }
+}
+
+fn snapshot(todo: &Todo) -> Option<serde_json::Value> {
+    serde_json::to_value(todo).ok()
+}
 
 fn row_to_todo(row: &Row<'_>) -> rusqlite::Result<Todo> {
     Ok(Todo {
@@ -124,6 +141,15 @@ impl PlannerStore {
         )
         .map_err(sql_error)?;
         let todo = todo_in(&tx, &id)?;
+        record_activity(
+            &tx,
+            ("todo", &id),
+            &at,
+            "created",
+            &format!("Added {}", todo_label(&tx, &todo)),
+            None,
+            snapshot(&todo),
+        )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
         Ok(todo)
@@ -156,6 +182,22 @@ impl PlannerStore {
         )
         .map_err(sql_error)?;
         let after = todo_in(&tx, id)?;
+        let what = if before.completed_at.is_none() && after.completed_at.is_some() {
+            "Ticked"
+        } else if before.completed_at.is_some() && after.completed_at.is_none() {
+            "Unticked"
+        } else {
+            "Renamed"
+        };
+        record_activity(
+            &tx,
+            ("todo", id),
+            &at,
+            "updated",
+            &format!("{what} {}", todo_label(&tx, &after)),
+            snapshot(&before),
+            snapshot(&after),
+        )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
         Ok(after)
@@ -171,6 +213,7 @@ impl PlannerStore {
         let remind_at = remind_at.map(normalize_remind_at).transpose()?;
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "todos", id, expected_revision)?;
+        let before = todo_in(&tx, id)?;
         let at = now();
         tx.execute(
             "UPDATE todos SET remind_at = ?2, revision = revision + 1, updated_at = ?3
@@ -179,6 +222,23 @@ impl PlannerStore {
         )
         .map_err(sql_error)?;
         let after = todo_in(&tx, id)?;
+        record_activity(
+            &tx,
+            ("todo", id),
+            &at,
+            "updated",
+            &format!(
+                "{} the reminder of {}",
+                if after.remind_at.is_some() {
+                    "Set"
+                } else {
+                    "Cleared"
+                },
+                todo_label(&tx, &after)
+            ),
+            snapshot(&before),
+            snapshot(&after),
+        )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
         Ok(after)
@@ -203,6 +263,7 @@ impl PlannerStore {
             .position(|todo| todo.id == id)
             .ok_or_else(|| Error::NotFound(format!("planner todo/{id}")))?;
         let moved = list.remove(from);
+        let moved_before = moved.clone();
         let to = match before_id {
             Some(before) => list
                 .iter()
@@ -223,6 +284,16 @@ impl PlannerStore {
                 .map_err(sql_error)?;
             }
         }
+        let after = todo_in(&tx, id)?;
+        record_activity(
+            &tx,
+            ("todo", id),
+            &at,
+            "moved",
+            &format!("Reordered {}", todo_label(&tx, &after)),
+            snapshot(&moved_before),
+            snapshot(&after),
+        )?;
         bump_store_revision(&tx, &at)?;
         let list = all_todos(&tx)?;
         tx.commit().map_err(sql_error)?;
@@ -233,20 +304,47 @@ impl PlannerStore {
     pub fn delete_todo(&mut self, id: &str, expected_revision: i64) -> Result<()> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "todos", id, expected_revision)?;
+        let before = todo_in(&tx, id)?;
+        let at = now();
+        // The removed row is kept in its activity entry, so its text can be found again.
+        record_activity(
+            &tx,
+            ("todo", id),
+            &at,
+            "deleted",
+            &format!("Removed {}", todo_label(&tx, &before)),
+            snapshot(&before),
+            None,
+        )?;
         tx.execute("DELETE FROM todos WHERE id = ?1", [id])
             .map_err(sql_error)?;
-        bump_store_revision(&tx, &now())?;
+        bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)
     }
 
     /// Removes every ticked to-do and returns how many went.
     pub fn clear_completed_todos(&mut self) -> Result<usize> {
         let tx = super::write_transaction(&mut self.conn)?;
+        let at = now();
+        for todo in all_todos(&tx)?
+            .into_iter()
+            .filter(|todo| todo.completed_at.is_some())
+        {
+            record_activity(
+                &tx,
+                ("todo", &todo.id),
+                &at,
+                "deleted",
+                &format!("Cleared completed {}", todo_label(&tx, &todo)),
+                snapshot(&todo),
+                None,
+            )?;
+        }
         let removed = tx
             .execute("DELETE FROM todos WHERE completed_at IS NOT NULL", [])
             .map_err(sql_error)?;
         if removed > 0 {
-            bump_store_revision(&tx, &now())?;
+            bump_store_revision(&tx, &at)?;
         }
         tx.commit().map_err(sql_error)?;
         Ok(removed)

@@ -546,6 +546,7 @@ enum ActivityKindArg {
     Task,
     Event,
     WorkSession,
+    Todo,
 }
 
 impl ActivityKindArg {
@@ -555,6 +556,7 @@ impl ActivityKindArg {
             Self::Task => "task",
             Self::Event => "event",
             Self::WorkSession => "work_session",
+            Self::Todo => "todo",
         }
     }
 }
@@ -1903,7 +1905,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner's activity feed, newest first: what changed on the Board and in the calendar, when (occurred_at, UTC), by whom (source: app, cli, agent or external; actor: the agent name), what (action and a self-contained summary), which fields (changes: field, from, to), why when it was a consequence (reason), plus a one-line `text`. Filter by entity_kind (epic, task, event, work_session) and entity_id for one item. Pages of `limit` entries; pass next_before_id as before_id for older ones (null: no more). Full before/after records only with include_snapshots. For one task's whole history oldest first, use planner_task_history."
+        description = "The planner's activity feed, newest first: what changed on the Board and in the calendar, when (occurred_at, UTC), by whom (source: app, cli, agent or external; actor: the agent name), what (action and a self-contained summary), which fields (changes: field, from, to), why when it was a consequence (reason), plus a one-line `text`. Filter by entity_kind (epic, task, event, work_session, todo) and entity_id for one item. Pages of `limit` entries; pass next_before_id as before_id for older ones (null: no more). Full before/after records only with include_snapshots. For one task's whole history oldest first, use planner_task_history."
     )]
     async fn list_planner_activity(
         &self,

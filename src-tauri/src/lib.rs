@@ -211,7 +211,7 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     *state.planner_watcher.lock().expect("watcher lock poisoned") =
         if out.planner_unavailable.is_none() {
             mosaic_core::watch::watch_planner(ws.vault.root(), move || {
-                let _ = planner::changed(&planner_events, &planner_ws, Vec::new());
+                planner::changed_on_disk(&planner_events, &planner_ws);
             })
             .ok()
         } else {

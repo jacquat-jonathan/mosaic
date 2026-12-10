@@ -51,6 +51,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Scheduling a task uses its estimate:** dragging a task from the tray onto the calendar, or scheduling it from the tray, creates a session as long as the task's estimate (in 15-minute steps) instead of always one hour, and the drop preview shows that length.
 - **Planner CSV exports are safe to open in a spreadsheet:** a task or event title that starts like a formula (`=`, `+`, `-`, `@`) is exported with a leading apostrophe, so Excel and Numbers show it as text instead of running it.
 - **The planner recovers on its own from a passing error:** if the planner can't open because another Mosaic process holds it for a moment or a synced folder isn't ready, it tries again on the next action instead of staying unavailable until you reopen the vault. The app and a connected AI app opening an older planner at the same time no longer leave one of them unable to use it.
+- **To-do changes show in the planner's history:** adding, renaming, ticking, reordering, reminders and removing to-dos (including **Clear completed**) are now recorded in planner activity with who did it, so a to-do an AI app removed or rewrote can be found and its text read back. Connected AI apps can filter the activity feed to to-dos.
+- **Fewer Board and calendar reloads:** the planner no longer reloads a second time for its own changes when it notices them on disk.
 
 ## 1.0.0 — 2026-12-09
 

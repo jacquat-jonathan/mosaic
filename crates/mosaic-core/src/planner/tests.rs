@@ -1160,6 +1160,67 @@ fn a_paged_export_is_read_in_one_transaction() {
 }
 
 #[test]
+fn to_do_changes_are_in_planner_activity_and_removed_ones_can_be_read_back() {
+    let mut store = in_memory();
+    let first = free_todo(&mut store, "Call the bank");
+    let second = free_todo(&mut store, "Buy milk");
+    let first = store
+        .update_todo(
+            &first.id,
+            UpdateTodo {
+                expected_revision: first.revision,
+                title: Some("Call the bank at 5".into()),
+                done: None,
+            },
+        )
+        .unwrap();
+    let first = store
+        .update_todo(
+            &first.id,
+            UpdateTodo {
+                expected_revision: first.revision,
+                title: None,
+                done: Some(true),
+            },
+        )
+        .unwrap();
+    store
+        .move_todo(&second.id, second.revision, Some(&first.id))
+        .unwrap();
+    store.clear_completed_todos().unwrap();
+    let second = store.list_todos().unwrap().remove(0);
+    store.delete_todo(&second.id, second.revision).unwrap();
+
+    let summaries = |id: &str| {
+        store
+            .activity("todo", id)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.summary)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        summaries(&first.id),
+        [
+            "Added to-do \"Call the bank\"",
+            "Renamed to-do \"Call the bank at 5\"",
+            "Ticked to-do \"Call the bank at 5\"",
+            "Cleared completed to-do \"Call the bank at 5\"",
+        ]
+    );
+    assert_eq!(
+        summaries(&second.id),
+        [
+            "Added to-do \"Buy milk\"",
+            "Reordered to-do \"Buy milk\"",
+            "Removed to-do \"Buy milk\"",
+        ]
+    );
+    let removed = store.activity("todo", &second.id).unwrap().pop().unwrap();
+    assert_eq!(removed.before.unwrap()["title"], "Buy milk");
+}
+
+#[test]
 fn csv_export_shows_formula_like_titles_as_text() {
     let mut store = in_memory();
     task(
@@ -3002,7 +3063,7 @@ fn planner_writes_take_the_write_lock_when_they_begin() {
 
     // Every planner write goes through `write_transaction`, never a deferred transaction.
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/planner");
-    for file in ["tasks.rs", "epics.rs", "calendar.rs", "ical.rs"] {
+    for file in ["tasks.rs", "epics.rs", "calendar.rs", "ical.rs", "todos.rs"] {
         let text = fs::read_to_string(source.join(file)).unwrap();
         assert!(
             !text.contains(".transaction()"),

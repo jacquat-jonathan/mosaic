@@ -485,6 +485,25 @@ impl Vault {
         }
     }
 
+    /// `check_content` for raw bytes arriving at `norm` (a copy, an import, a rename that changes
+    /// the kind): only structured kinds are checked, and those must be UTF-8 text.
+    fn check_bytes(&self, norm: &str, bytes: &[u8]) -> Result<()> {
+        if !self.validate.load(Ordering::Relaxed) || !Self::is_structured(norm) {
+            return Ok(());
+        }
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| Error::Invalid(format!("{norm} wasn't written: it isn't UTF-8 text")))?;
+        self.check_content(norm, text)
+    }
+
+    /// Kinds `validate::check` looks into (a `.vl.json` is checked more strictly than other JSON).
+    fn is_structured(norm: &str) -> bool {
+        matches!(
+            FileKind::of(Path::new(norm)),
+            FileKind::Canvas | FileKind::Excalidraw | FileKind::Json
+        )
+    }
+
     fn require_text_kind(norm: &str) -> Result<()> {
         if FileKind::of(Path::new(norm)).is_text() {
             Ok(())
@@ -565,6 +584,7 @@ impl Vault {
         if abs.exists() {
             return Err(Error::AlreadyExists(norm));
         }
+        self.check_bytes(&norm, bytes)?;
         self.atomic_write(&norm, &abs, bytes, true)?;
         Ok(Written {
             hash: hash_bytes(bytes),
@@ -741,6 +761,15 @@ impl Vault {
         if dst.exists() && !case_only {
             return Err(Error::AlreadyExists(to_n));
         }
+        // A file renamed into a structured kind (`draft.md` to `draft.canvas`) is checked like a
+        // write. Renames within one kind keep content that was already checked or the person's own.
+        let lower = |p: &str| p.to_lowercase().ends_with(".vl.json");
+        if src.is_file()
+            && (FileKind::of(Path::new(&from_n)) != FileKind::of(Path::new(&to_n))
+                || lower(&from_n) != lower(&to_n))
+        {
+            self.check_bytes(&to_n, &self.read_bytes(&from_n)?)?;
+        }
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| Error::io(&to_n, e))?;
         }
@@ -767,6 +796,7 @@ impl Vault {
         if dst.exists() {
             return Err(Error::AlreadyExists(to_n));
         }
+        self.check_bytes(&to_n, &bytes)?;
         self.atomic_write(&to_n, &dst, &bytes, true)?;
         Ok(Written {
             hash: hash_bytes(&bytes),
@@ -1672,5 +1702,35 @@ mod tests {
             v.rename("c.md", "b.md"),
             Err(Error::AlreadyExists(_))
         ));
+    }
+
+    #[test]
+    fn checked_vaults_refuse_broken_structured_files_by_rename_copy_and_import() {
+        let (d, v) = vault();
+        v.set_validate(true);
+        v.create("draft.md", "not json").unwrap();
+        v.create("ok.json", "[]").unwrap();
+        for e in [
+            v.rename("draft.md", "draft.canvas").unwrap_err(),
+            v.copy("draft.md", "copy.canvas").unwrap_err(),
+            v.create_bytes("pic.excalidraw", b"{").unwrap_err(),
+            v.rename("ok.json", "chart.vl.json").unwrap_err(),
+        ] {
+            assert!(matches!(e, Error::Invalid(_)), "{e}");
+        }
+        for p in [
+            "draft.canvas",
+            "copy.canvas",
+            "pic.excalidraw",
+            "chart.vl.json",
+        ] {
+            assert!(!d.path().join(p).exists(), "{p}");
+        }
+        // Valid content, other kinds, and an unchecked vault go through.
+        v.create_bytes("data.json", b"[1]").unwrap();
+        v.copy("ok.json", "ok2.json").unwrap();
+        v.rename("draft.md", "draft.txt").unwrap();
+        v.set_validate(false);
+        v.rename("draft.txt", "draft.canvas").unwrap();
     }
 }

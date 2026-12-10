@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **AI apps can't slip a broken canvas in by renaming or copying:** the check that stops the CLI and AI apps from writing a canvas, drawing, chart or JSON file Mosaic can't open now also applies when they rename a file into one of those types, copy one or import one.
 - **Renaming a folder keeps other folders' history apart:** on a case-sensitive disk, renaming `daily` no longer takes the version history of the notes in a separate `Daily` folder with it.
 - **AI apps and the CLI no longer make changes that can't be undone:** when a vault's undo history can't be opened, changes from AI apps and the `mosaic` command are refused with the reason, instead of going through with no undo, no activity entry and proposals you would never see; they try the history again on their own. A damaged history is set aside as `history.db.corrupt-…` (Mosaic says where) and a new one started, instead of warning at every launch until you delete the file by hand.
 - **Large videos and other media no longer slow Mosaic down:** copying a big video into your vault, deleting a folder of media or importing a large file no longer makes Mosaic read the whole file into memory just to keep history, which only covers text files.

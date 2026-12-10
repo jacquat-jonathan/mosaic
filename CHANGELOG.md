@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Safer updates:** a newer release that can't be verified no longer blocks updating to the newest one that can, and **Restart to finish** refuses a downloaded update that changed on disk after it was verified.
 - **Smaller downloads and updates:** the app no longer carries the frontend's debugging source maps, which made up about a fifth of every download and update.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.
 - **Canvas saves change only what you changed:** moving a card no longer re-indents the whole file, rounds every position or adds sides to every connection, so a canvas made in Obsidian or by an agent keeps its layout and a diff shows just that card. Connections an agent placed at any point along a card stay exactly there instead of snapping to the nearest dot, and choosing **Card (no shape)**, **No icon** or a **Solid** border now removes the setting from the file too.

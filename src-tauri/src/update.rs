@@ -26,6 +26,8 @@ pub struct UpdateState {
     built: Mutex<Option<PathBuf>>,
     staging: Mutex<Option<tempfile::TempDir>>,
     download_manifest: Mutex<Option<binary::Manifest>>,
+    /// `binary::tree_digest` of the verified download, checked again on the copy installed.
+    download_digest: Mutex<Option<String>>,
 }
 
 fn invalid(msg: impl Into<String>) -> Error {
@@ -136,6 +138,7 @@ pub fn start_update(app: AppHandle, state: State<UpdateState>) -> CmdResult<()> 
     *state.built.lock().expect("update lock") = None;
     *state.staging.lock().expect("update lock") = None;
     *state.download_manifest.lock().expect("update lock") = None;
+    *state.download_digest.lock().expect("update lock") = None;
     state.cancelled.store(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         let result = tauri::async_runtime::block_on(binary::download(&app));
@@ -222,6 +225,12 @@ pub fn finish_update(app: AppHandle, state: State<UpdateState>) -> CmdResult<()>
         .as_ref()
     {
         binary::validate_bundle(&staged, Some(&manifest.version)).map_err(invalid)?;
+        let verified = state.download_digest.lock().expect("update lock").clone();
+        if verified.is_none() || binary::tree_digest(&staged).ok() != verified {
+            return Err(invalid(
+                "The downloaded update changed after it was verified. Nothing was installed; download it again.",
+            ));
+        }
     }
     let backup = stage.path().join("Previous.app");
     let helper = stage.path().join("mosaic-update-helper");

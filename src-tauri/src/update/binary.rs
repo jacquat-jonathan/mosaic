@@ -106,14 +106,13 @@ fn asset_url(release: &GithubRelease, name: &str) -> Result<String, String> {
 async fn latest() -> Result<Option<(Manifest, String)>, String> {
     Ok(signed_releases(None).await?.into_iter().next())
 }
-/// Complete signed releases, newest first. The newest is always returned (and must verify, and fit
+/// Complete signed releases, newest first. The newest that verifies is always returned (and must fit
 /// this macOS); with `floor`, older ones are added while they are newer than `floor`, so an app that
-/// skipped versions can show every change. An older release that is incomplete or fails
-/// verification is left out rather than blocking the update; unsigned notes are never shown.
+/// skipped versions can show every change. A release that is incomplete or fails verification is
+/// left out rather than blocking the update; unsigned notes are never shown.
 async fn signed_releases(
     floor: Option<(u64, u64, u64)>,
 ) -> Result<Vec<(Manifest, String)>, String> {
-    let mut found: Vec<(Manifest, String)> = Vec::new();
     let client = crate::http::client(Duration::from_secs(30))?;
     let https = |url: String| {
         let client = client.clone();
@@ -126,6 +125,31 @@ async fn signed_releases(
         .await?,
     )
     .map_err(|e| e.to_string())?;
+    let macos = || {
+        let output = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    select_signed(releases, floor, PUBLIC_KEY, https, macos).await
+}
+/// The selection behind `signed_releases`, with the network, trusted keys and macOS version
+/// passed in. A newer release that doesn't verify (say, a tag published unsigned) is skipped for
+/// the newest one that does; its error is returned only when no release verifies.
+async fn select_signed<F, Fut>(
+    releases: Vec<GithubRelease>,
+    floor: Option<(u64, u64, u64)>,
+    keys: &str,
+    https: F,
+    macos: impl Fn() -> Result<String, String>,
+) -> Result<Vec<(Manifest, String)>, String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<u8>, String>>,
+{
+    let mut found: Vec<(Manifest, String)> = Vec::new();
+    let mut skipped: Option<String> = None;
     let mut releases: Vec<_> = releases
         .into_iter()
         .filter(|r| {
@@ -159,7 +183,7 @@ async fn signed_releases(
         let fetched = async {
             let bytes = https(asset_url(&release, "manifest.json")?).await?;
             let signature = https(asset_url(&release, "manifest.sig")?).await?;
-            let manifest = verified_manifest(&bytes, &signature, PUBLIC_KEY)?;
+            let manifest = verified_manifest(&bytes, &signature, keys)?;
             if manifest.version != version {
                 return Err("Release tag doesn't match its signed manifest".to_string());
             }
@@ -168,18 +192,16 @@ async fn signed_releases(
         .await;
         let manifest = match fetched {
             Ok(manifest) => manifest,
-            Err(e) if newest => return Err(e),
-            Err(_) => continue,
+            Err(e) => {
+                skipped.get_or_insert(e);
+                continue;
+            }
         };
         if !newest {
             found.push((manifest, asset_url(&release, &archive)?));
             continue;
         }
-        let current = Command::new("/usr/bin/sw_vers")
-            .arg("-productVersion")
-            .output()
-            .map_err(|e| e.to_string())?;
-        let current = String::from_utf8_lossy(&current.stdout);
+        let current = macos()?;
         let mac_version = |v: &str| -> Option<(u32, u32)> {
             let mut parts = v.trim().split('.');
             Some((
@@ -198,7 +220,10 @@ async fn signed_releases(
         }
         found.push((manifest, asset_url(&release, &archive)?));
     }
-    Ok(found)
+    match skipped {
+        Some(error) if found.is_empty() => Err(error),
+        _ => Ok(found),
+    }
 }
 /// The releases newer than `current`, newest first, for the "what's new" list.
 fn releases_since(manifests: Vec<Manifest>, current: Option<(u64, u64, u64)>) -> Vec<Release> {
@@ -244,6 +269,49 @@ fn checksum(path: &Path) -> Result<String, String> {
         }
         hash.update(&buf[..n]);
     }
+    Ok(hash.finalize().iter().map(|v| format!("{v:02x}")).collect())
+}
+/// A digest of every path, file type, executable bit, symlink target and file content under
+/// `root`. The bundle copied into Applications at restart must match the one verified after the
+/// download: the app is only ad-hoc signed, so `codesign --verify` can't tell them apart.
+pub(super) fn tree_digest(root: &Path) -> Result<String, String> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    fn field(hash: &mut Sha256, bytes: &[u8]) {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    fn walk(root: &Path, rel: &Path, hash: &mut Sha256) -> Result<(), String> {
+        let path = root.join(rel);
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        field(hash, rel.as_os_str().as_bytes());
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+            field(hash, b"link");
+            field(hash, target.as_os_str().as_bytes());
+        } else if meta.is_dir() {
+            let mut names = std::fs::read_dir(&path)
+                .map_err(|e| e.to_string())?
+                .map(|entry| entry.map(|e| e.file_name()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            names.sort();
+            field(hash, b"dir");
+            hash.update((names.len() as u64).to_le_bytes());
+            for name in names {
+                walk(root, &rel.join(name), hash)?;
+            }
+        } else if meta.is_file() {
+            let executable = meta.permissions().mode() & 0o111 != 0;
+            field(hash, if executable { b"exec" } else { b"file" });
+            field(hash, checksum(&path)?.as_bytes());
+        } else {
+            return Err("Unexpected file type in the update bundle".into());
+        }
+        Ok(())
+    }
+    let mut hash = Sha256::new();
+    walk(root, Path::new(""), &mut hash)?;
     Ok(hash.finalize().iter().map(|v| format!("{v:02x}")).collect())
 }
 fn command_ok(command: &mut Command) -> Result<(), String> {
@@ -397,9 +465,11 @@ pub(super) async fn download(app: &AppHandle) -> Result<PathBuf, String> {
     )?;
     let bundle = stage.path().join("Mosaic.app");
     validate_bundle(&bundle, Some(&manifest.version))?;
+    let digest = tree_digest(&bundle)?;
     if state.cancelled.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
+    *state.download_digest.lock().expect("update lock") = Some(digest);
     *state.download_manifest.lock().expect("update lock") = Some(manifest);
     *state.staging.lock().expect("update lock") = Some(stage);
     Ok(bundle)
@@ -496,6 +566,130 @@ mod tests {
         assert_eq!(releases[1].notes, ["b"]);
         assert_eq!(releases[1].date, "date-0.28.0");
         assert!(releases_since(vec![manifest("0.26.0", &[])], parse_version("0.26.0")).is_empty());
+    }
+
+    fn signed_release(
+        signer: &SigningKey,
+        version: &str,
+        files: &mut std::collections::HashMap<String, Vec<u8>>,
+    ) -> GithubRelease {
+        let tag = format!("v{version}");
+        let names = [
+            format!("Mosaic-{version}-universal.tar.gz"),
+            format!("Mosaic-{version}-universal.dmg"),
+            "manifest.json".to_string(),
+            "manifest.sig".to_string(),
+            "SHA256SUMS".to_string(),
+        ];
+        let url = |name: &str| format!("https://github.com/{REPO}/releases/download/{tag}/{name}");
+        let manifest = format!(
+            r#"{{"version":"{version}","bundle_id":"{}","minimum_macos":"12.0","architectures":["arm64","x86_64"],"archive":"Mosaic-{version}-universal.tar.gz","sha256":"{}","size":100,"date":"2026-12-01","notes":[]}}"#,
+            mosaic_core::settings::APP_ID,
+            "0".repeat(64)
+        );
+        let signature = base64::engine::general_purpose::STANDARD
+            .encode(signer.sign(manifest.as_bytes()).to_bytes());
+        files.insert(url("manifest.json"), manifest.into_bytes());
+        files.insert(url("manifest.sig"), signature.into_bytes());
+        GithubRelease {
+            tag_name: tag.clone(),
+            draft: false,
+            prerelease: false,
+            assets: names
+                .iter()
+                .map(|name| Asset {
+                    name: name.clone(),
+                    browser_download_url: url(name),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_newer_release_that_does_not_verify_falls_back_to_the_newest_that_does() {
+        let (trusted, stranger) = (
+            SigningKey::from_bytes(&[7; 32]),
+            SigningKey::from_bytes(&[3; 32]),
+        );
+        let keys: String = trusted
+            .verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|v| format!("{v:02x}"))
+            .collect();
+        let mut files = std::collections::HashMap::new();
+        let releases = vec![
+            signed_release(&trusted, "1.0.0", &mut files),
+            signed_release(&stranger, "1.1.0", &mut files),
+        ];
+        let only_bad = vec![signed_release(&stranger, "1.1.0", &mut files)];
+        let select = |releases: Vec<GithubRelease>| {
+            let files = files.clone();
+            tauri::async_runtime::block_on(select_signed(
+                releases,
+                None,
+                &keys,
+                move |url: String| {
+                    let found = files.get(&url).cloned().ok_or(format!("404 {url}"));
+                    async move { found }
+                },
+                || Ok("15.1".to_string()),
+            ))
+        };
+        let found = select(releases).unwrap();
+        let versions: Vec<_> = found.iter().map(|(m, _)| m.version.as_str()).collect();
+        assert_eq!(versions, ["1.0.0"]);
+        assert!(
+            found[0]
+                .1
+                .ends_with("/v1.0.0/Mosaic-1.0.0-universal.tar.gz")
+        );
+        // With nothing that verifies, the newest release's error is reported.
+        assert!(
+            select(only_bad)
+                .unwrap_err()
+                .contains("signature verification failed")
+        );
+    }
+
+    #[test]
+    fn the_installed_copy_must_match_the_verified_download() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Mosaic.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), "plist").unwrap();
+        let exe = app.join("Contents/MacOS/mosaic-app");
+        std::fs::write(&exe, "binary").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("MacOS/mosaic-app", app.join("Contents/link")).unwrap();
+        let verified = tree_digest(&app).unwrap();
+        // A faithful copy (what ditto makes at restart) matches.
+        let copy = dir.path().join("Copy.app");
+        assert!(
+            Command::new("cp")
+                .arg("-a")
+                .arg(&app)
+                .arg(&copy)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(tree_digest(&copy).unwrap(), verified);
+        // Any change made while the download waited in the temporary folder does not.
+        std::fs::write(&exe, "replaced").unwrap();
+        assert_ne!(tree_digest(&app).unwrap(), verified);
+        std::fs::write(&exe, "binary").unwrap();
+        assert_eq!(tree_digest(&app).unwrap(), verified);
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_ne!(tree_digest(&app).unwrap(), verified);
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(app.join("Contents/MacOS/extra"), "").unwrap();
+        assert_ne!(tree_digest(&app).unwrap(), verified);
+        std::fs::remove_file(app.join("Contents/MacOS/extra")).unwrap();
+        std::fs::remove_file(app.join("Contents/link")).unwrap();
+        std::os::unix::fs::symlink("/tmp/elsewhere", app.join("Contents/link")).unwrap();
+        assert_ne!(tree_digest(&app).unwrap(), verified);
     }
 
     #[test]

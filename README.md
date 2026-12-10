@@ -311,8 +311,12 @@ You can also open **Settings › About & updates** (⌘,).
 1. **Check for updates** reads public GitHub Releases metadata over HTTPS. Only complete, stable
    universal releases with a valid signed manifest are offered; drafts and prereleases are ignored.
 2. **Download update** stages the package with progress and Cancel. An embedded Ed25519 public key
-   verifies the release manifest, then Mosaic checks the signed checksum, bundle ID, version,
-   universal app/CLI architectures and code signature. This free release signature is separate from Apple signing.
+   verifies the release manifest, and the download must match its signed size and checksum: that
+   signature is what proves the update is genuine. Mosaic then checks the bundle ID, version,
+   universal app/CLI architectures and code signature for consistency; the app is ad-hoc signed,
+   not with an Apple Developer ID, so these checks alone prove nothing about who built it. At
+   restart, the copy being installed must match the verified download file for file. If the newest
+   release can't be verified, the newest one that can is offered instead.
 3. **Restart to finish** saves your notes, replaces only the installed app, and reopens it. Failed
    swaps roll back; the previous app is retained under a unique hidden `.mosaic-install-*` directory
    beside the installed bundle for recovery. Your vault, settings, history and CLI/MCP path are preserved.

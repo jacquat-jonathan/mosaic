@@ -281,17 +281,14 @@ impl History {
     /// A file or folder moved from `from` to `to`: its pending proposals (and the rename
     /// destinations of pending proposals) follow it. Called by `History::renamed`.
     pub(crate) fn proposals_renamed(&self, from: &str, to: &str) -> Result<()> {
-        let under = format!(
-            "{}/%",
-            from.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
+        // Matched byte for byte (`LIKE` would ignore case, and move `Daily/` with `daily/` on a
+        // case-sensitive volume).
+        let under = format!("{from}/");
         // The rename proposal being accepted (this very move) keeps its own names.
         for col in ["path", "to_path"] {
             self.conn
                 .execute(
-                    &format!("UPDATE proposals SET {col} = ?2 || substr({col}, length(?1) + 1) WHERE status = 'pending' AND ({col} = ?1 OR {col} LIKE ?3 ESCAPE '\\') AND NOT (action = 'renamed' AND path = ?1 AND to_path = ?2)"),
+                    &format!("UPDATE proposals SET {col} = ?2 || substr({col}, length(?1) + 1) WHERE status = 'pending' AND ({col} = ?1 OR substr({col}, 1, length(?3)) = ?3) AND NOT (action = 'renamed' AND path = ?1 AND to_path = ?2)"),
                     params![from, to, under],
                 )
                 .map_err(sql_err)?;
@@ -1783,6 +1780,37 @@ mod tests {
             Err(Error::Conflict { .. })
         ));
         assert_eq!(disk(&dir, "Reviewed/New.md").unwrap(), "person\n");
+    }
+
+    #[test]
+    fn a_renamed_folder_moves_only_its_own_proposals_whatever_the_case() {
+        let h = History::in_memory().unwrap();
+        let propose = |path: &str| {
+            h.propose(
+                path,
+                Action::Edited,
+                None,
+                Some(b"x"),
+                false,
+                None,
+                true,
+                &Source::Agent,
+                None,
+                "owner-token-0123456789",
+            )
+            .unwrap()
+        };
+        let lower = propose("daily/a.md");
+        let upper = propose("Daily/b.md");
+        let like = propose("dailyX/c.md");
+        let wild = propose("d%ily/d.md");
+        h.proposals_renamed("daily", "notes").unwrap();
+        h.proposals_renamed("d_ily", "other").unwrap();
+        let path = |id| h.proposal(id).unwrap().unwrap().path;
+        assert_eq!(path(lower), "notes/a.md");
+        assert_eq!(path(upper), "Daily/b.md");
+        assert_eq!(path(like), "dailyX/c.md");
+        assert_eq!(path(wild), "d%ily/d.md");
     }
 
     #[test]

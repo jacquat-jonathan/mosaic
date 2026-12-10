@@ -156,8 +156,10 @@ uses the older entry. Connections lists these registrations. To remove one, run 
 ### Claude Desktop
 
 In **AI › Connections**, quit Claude Desktop, choose **Add Mosaic to Claude Desktop**, then open
-Claude Desktop again. Mosaic keeps your other servers, and the previous file is saved as
-`claude_desktop_config.json.bak`.
+Claude Desktop again. Mosaic changes only its own entry, keeping your other servers and settings
+as written (a linked file stays a link). The previous file is saved as
+`claude_desktop_config.json.bak`, and the file from before Mosaic first changed it as
+`claude_desktop_config.json.before-mosaic.bak`.
 
 To set it up by hand, open Claude Desktop's settings › Developer › **Edit Config**, or edit
 `~/Library/Application Support/Claude/claude_desktop_config.json`. Add `mosaic` inside

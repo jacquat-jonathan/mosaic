@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Adding Mosaic to Claude Desktop changes only Mosaic's entry:** your other settings keep their order and layout, a config file that is a link (to a dotfiles folder, say) stays a link, and the file from before Mosaic first changed it is kept as `claude_desktop_config.json.before-mosaic.bak`.
 - **Big vaults stay readable for AI apps:** listing every file of a large vault now comes in pages of 2,000 that the AI app can continue, notes offered as attachments continue past the first 5,000, and every tool result is about a third smaller.
 - **AI apps connect at once to large vaults:** `mosaic mcp` answers an AI app's connection before reading the vault, so a large vault with a fresh search index no longer makes the app report that it failed to connect. While Mosaic is open and keeping the index current, starting an AI app no longer re-reads the whole vault.
 - **Long AI changes are easier to review:** the review dialog shows three lines around each change and folds the rest behind **Show N unchanged lines**, shows the first 400 lines of a very long new file with the rest one click away, and has **Previous change** and **Next change** buttons (or press P and N).

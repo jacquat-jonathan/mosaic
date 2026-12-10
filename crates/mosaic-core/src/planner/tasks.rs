@@ -116,6 +116,20 @@ fn next_position(
     .map_err(sql_error)
 }
 
+/// Positions stay well inside what SQLite and JavaScript hold exactly, so `MAX(position) + 1024`
+/// can't overflow.
+pub(super) const MAX_POSITION: i64 = 1 << 52;
+
+pub(super) fn validate_position(position: i64) -> Result<i64> {
+    if position.unsigned_abs() > MAX_POSITION.unsigned_abs() {
+        Err(Error::Invalid(format!(
+            "position must be between -{MAX_POSITION} and {MAX_POSITION}"
+        )))
+    } else {
+        Ok(position)
+    }
+}
+
 fn descendant_ids(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>> {
     let mut stmt = tx
         .prepare(
@@ -246,7 +260,9 @@ impl PlannerStore {
                         position, revision, created_at, updated_at, completed_at, archived_at, trashed_at,
                         remind_at
                  FROM tasks
-                 WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree))
+                 -- Trash keeps `archived_at`, so the archived filter covers only what isn't trashed.
+                 WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree)
+                        OR id IN (SELECT id FROM trashed_tree))
                    AND (?2 OR id NOT IN (SELECT id FROM trashed_tree))
                  ORDER BY COALESCE(epic_id, ''), COALESCE(parent_id, ''), status, position, id"
             ))
@@ -402,6 +418,7 @@ impl PlannerStore {
     }
 
     pub fn move_task(&mut self, id: &str, input: MoveTask) -> Result<PlannerTask> {
+        validate_position(input.position)?;
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
         let current = task_in(&tx, id)?;
@@ -439,8 +456,11 @@ impl PlannerStore {
             ensure_planning_destination(&tx, input.epic_id.as_deref(), input.parent_id.as_deref())?;
         }
 
+        // Subtasks follow their parent's epic; a move within the same epic leaves them untouched.
         let mut ids = vec![id.to_string()];
-        ids.extend(descendant_ids(&tx, id)?);
+        if input.epic_id != current.epic_id {
+            ids.extend(descendant_ids(&tx, id)?);
+        }
         let before: HashMap<String, PlannerTask> = ids
             .iter()
             .map(|task_id| Ok((task_id.clone(), task_in(&tx, task_id)?)))
@@ -519,6 +539,10 @@ impl PlannerStore {
     ) -> Result<PlannerTask> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
+        // Completing again would log a second completion and cancel sessions kept the first time.
+        if task_in(&tx, id)?.status == TaskStatus::Done {
+            return Err(Error::Invalid("task is already done".into()));
+        }
         if !allow_incomplete_subtasks {
             let incomplete: i64 = tx
                 .query_row(
@@ -606,6 +630,11 @@ impl PlannerStore {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         let before = task_in(&tx, id)?;
+        if before.status != TaskStatus::Done {
+            return Err(Error::Invalid(
+                "only a done task can be reopened; move it to change its status".into(),
+            ));
+        }
         let at = now();
         tx.execute(
             "UPDATE tasks SET status = 'new', completed_at = NULL, revision = revision + 1,

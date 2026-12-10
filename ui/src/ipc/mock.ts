@@ -1286,14 +1286,18 @@ export const mockCommands: typeof commands = {
   plannerEpics: async (includeArchived, includeTrashed) => {
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerEpics
-      .filter((epic) => (a.includeArchived || !epic.archived_at) && (a.includeTrashed || !epic.trashed_at))
+      .filter(
+        (epic) => (a.includeArchived || !epic.archived_at || epic.trashed_at) && (a.includeTrashed || !epic.trashed_at),
+      )
       .sort((x, y) => x.position - y.position)
       .map((epic) => ({ ...epic }));
   },
   plannerTasks: async (includeArchived, includeTrashed) => {
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerTasks
-      .filter((task) => (a.includeArchived || !task.archived_at) && (a.includeTrashed || !task.trashed_at))
+      .filter(
+        (task) => (a.includeArchived || !task.archived_at || task.trashed_at) && (a.includeTrashed || !task.trashed_at),
+      )
       .sort((x, y) => x.position - y.position)
       .map((task) => ({ ...task }));
   },
@@ -1328,6 +1332,8 @@ export const mockCommands: typeof commands = {
       const epic = plannerEpics.find((item) => item.id === a.id);
       if (!epic) throw err("not_found", "Planner epic not found");
       const input = a.input as UpdatePlannerEpic;
+      if (typeof input.position === "number" && Math.abs(input.position) > 2 ** 52)
+        throw err("invalid", "Position is out of range");
       plannerConflict(epic, input.expected_revision);
       if (typeof input.title === "string") {
         if (!input.title.trim()) throw err("invalid", "Epic title cannot be empty");
@@ -1515,6 +1521,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       const input = a.input as MovePlannerTask;
+      if (Math.abs(input.position) > 2 ** 52) throw err("invalid", "Position is out of range");
       plannerConflict(task, input.expected_revision);
       if ((task.status === "done") !== (input.status === "done"))
         throw err("invalid", "Use the complete or reopen operation when crossing the Done boundary");
@@ -1538,6 +1545,8 @@ export const mockCommands: typeof commands = {
       if (input.parent_id && !parent) throw err("not_found", "Planner parent task not found");
       if (parent && parent.epic_id !== input.epic_id) throw err("invalid", "A subtask must use its parent's epic");
       const at = plannerNow();
+      // Subtasks only change, and get a new revision, when they follow their parent to another epic.
+      if (input.epic_id === task.epic_id) descendants.clear();
       Object.assign(task, {
         epic_id: input.epic_id,
         parent_id: input.parent_id,
@@ -1564,6 +1573,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
+      if (task.status === "done") throw err("invalid", "Task is already done");
       if (!a.allowIncompleteSubtasks && openSubtaskCount(plannerTasks, task.id) > 0)
         throw err("invalid", "Task has incomplete subtasks; confirm before completing it");
       const at = plannerNow();
@@ -1592,6 +1602,7 @@ export const mockCommands: typeof commands = {
       plannerConflict(task, Number(a.expectedRevision));
       const at = plannerNow();
       if (cmd === "planner_reopen_task") {
+        if (task.status !== "done") throw err("invalid", "Only a done task can be reopened");
         task.status = "new";
         task.completed_at = null;
       } else if (cmd === "planner_archive_task") task.archived_at ??= at;
@@ -1998,7 +2009,9 @@ export const mockCommands: typeof commands = {
     return plannerEvents
       .filter(
         (event) =>
-          !event.series_id && (a.includeArchived || !event.archived_at) && (a.includeTrashed || !event.trashed_at),
+          !event.series_id &&
+          (a.includeArchived || !event.archived_at || event.trashed_at) &&
+          (a.includeTrashed || !event.trashed_at),
       )
       .map((event) => structuredClone(event));
   },

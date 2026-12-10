@@ -208,6 +208,175 @@ fn completing_counts_open_grandchildren_but_not_those_under_an_archived_subtask(
 }
 
 #[test]
+fn trash_is_listed_without_asking_for_archived_items() {
+    let mut store = in_memory();
+    let active = epic(&mut store, "Active");
+    let archived = epic(&mut store, "Archived");
+    let archived = store.archive_epic(&archived.id, archived.revision).unwrap();
+    let trashed = epic(&mut store, "Trashed");
+    let trashed = store.archive_epic(&trashed.id, trashed.revision).unwrap();
+    store.trash_epic(&trashed.id, trashed.revision).unwrap();
+    let ids = |epics: Vec<Epic>| epics.into_iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(store.list_epics(false, true).unwrap()),
+        vec![active.id.clone(), trashed.id.clone()]
+    );
+    assert_eq!(
+        ids(store.list_epics(true, false).unwrap()),
+        vec![active.id.clone(), archived.id.clone()]
+    );
+
+    let kept = task(&mut store, None, None, "Kept");
+    let binned = task(&mut store, None, None, "Binned");
+    let binned = store.archive_task(&binned.id, binned.revision).unwrap();
+    store.trash_task(&binned.id, binned.revision).unwrap();
+    let listed: Vec<String> = store
+        .list_tasks(false, true)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(listed, vec!["Kept", "Binned"]);
+    assert_eq!(store.list_tasks(false, false).unwrap()[0].id, kept.id);
+
+    let event = store
+        .create_event(CreateEvent {
+            title: "Binned event".into(),
+            description: String::new(),
+            location: String::new(),
+            meeting_url: None,
+            participants: Vec::new(),
+            epic_id: None,
+            color: None,
+            all_day: true,
+            start_value: "2026-03-27".into(),
+            end_value: "2026-03-28".into(),
+            timezone: "Europe/Zurich".into(),
+            recurrence_rule: None,
+        })
+        .unwrap();
+    let event = store.archive_event(&event.id, event.revision).unwrap();
+    store.trash_event(&event.id, event.revision).unwrap();
+    assert_eq!(store.list_events(false, true).unwrap()[0].id, event.id);
+    assert!(store.list_events(true, false).unwrap().is_empty());
+}
+
+#[test]
+fn complete_and_reopen_check_the_current_status() {
+    let mut store = in_memory();
+    let item = task(&mut store, None, None, "Review");
+    let refused = store.reopen_task(&item.id, item.revision).unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    let session = store.create_work_session(session_on(&item.id)).unwrap();
+    // The person keeps the future session when completing.
+    let done = store
+        .complete_task(&item.id, item.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    let history = store.activity("task", &item.id).unwrap().len();
+    let again = store
+        .complete_task(&item.id, done.revision, false, FutureSessionPolicy::Cancel)
+        .unwrap_err();
+    assert!(matches!(again, Error::Invalid(_)), "{again}");
+    assert_eq!(store.activity("task", &item.id).unwrap().len(), history);
+    assert_eq!(fresh_task(&store, &item.id).revision, done.revision);
+    let sessions = store.list_work_sessions(Some(&item.id), true).unwrap();
+    assert_eq!(sessions[0].id, session.id);
+    assert_eq!(sessions[0].state, "planned");
+}
+
+#[test]
+fn moving_a_parent_within_its_epic_leaves_subtasks_alone() {
+    let mut store = in_memory();
+    let first = epic(&mut store, "First");
+    let second = epic(&mut store, "Second");
+    let parent = task(&mut store, Some(first.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(first.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    let moved = store
+        .move_task(
+            &parent.id,
+            MoveTask {
+                expected_revision: parent.revision,
+                epic_id: Some(first.id.clone()),
+                parent_id: None,
+                status: TaskStatus::InProgress,
+                position: 4096,
+            },
+        )
+        .unwrap();
+    assert_eq!(fresh_task(&store, &child.id).revision, child.revision);
+    assert_eq!(store.activity("task", &child.id).unwrap().len(), 1);
+
+    store
+        .move_task(
+            &parent.id,
+            MoveTask {
+                expected_revision: moved.revision,
+                epic_id: Some(second.id.clone()),
+                parent_id: None,
+                status: TaskStatus::InProgress,
+                position: 4096,
+            },
+        )
+        .unwrap();
+    let child = fresh_task(&store, &child.id);
+    assert_eq!(child.epic_id.as_deref(), Some(second.id.as_str()));
+    assert_eq!(store.activity("task", &child.id).unwrap().len(), 2);
+}
+
+#[test]
+fn extreme_positions_are_refused_so_later_creates_keep_working() {
+    let mut store = in_memory();
+    let item = task(&mut store, None, None, "Last");
+    let refused = store
+        .move_task(
+            &item.id,
+            MoveTask {
+                expected_revision: item.revision,
+                epic_id: None,
+                parent_id: None,
+                status: TaskStatus::New,
+                position: 9_223_372_036_854_775_000,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    store
+        .move_task(
+            &item.id,
+            MoveTask {
+                expected_revision: item.revision,
+                epic_id: None,
+                parent_id: None,
+                status: TaskStatus::New,
+                position: tasks::MAX_POSITION,
+            },
+        )
+        .unwrap();
+    task(&mut store, None, None, "Still possible");
+
+    let lane = epic(&mut store, "Lane");
+    let refused = store
+        .update_epic(
+            &lane.id,
+            UpdateEpic {
+                expected_revision: lane.revision,
+                title: None,
+                description: None,
+                color: None,
+                position: Some(i64::MIN),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    epic(&mut store, "Another lane");
+}
+
+#[test]
 fn calendar_expands_recurrence_sessions_due_dates_and_exceptions() {
     let mut store = in_memory();
     let epic = epic(&mut store, "Calendar");

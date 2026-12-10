@@ -398,7 +398,8 @@ impl PlannerStore {
             .conn
             .prepare(&format!(
                 "SELECT {EVENT_COLUMNS} FROM events
-                 WHERE series_id IS NULL AND (?1 OR archived_at IS NULL)
+                 WHERE series_id IS NULL
+                   AND (?1 OR archived_at IS NULL OR trashed_at IS NOT NULL)
                    AND (?2 OR trashed_at IS NULL) ORDER BY start_value, id"
             ))
             .map_err(sql_error)?;

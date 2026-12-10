@@ -51,7 +51,8 @@ impl PlannerStore {
                 "SELECT id, title, description, color, position, revision, created_at, updated_at,
                         archived_at, trashed_at
                  FROM epics
-                 WHERE (?1 OR archived_at IS NULL) AND (?2 OR trashed_at IS NULL)
+                 WHERE (?1 OR archived_at IS NULL OR trashed_at IS NOT NULL)
+                   AND (?2 OR trashed_at IS NULL)
                  ORDER BY position, id",
             )
             .map_err(sql_error)?;
@@ -96,6 +97,9 @@ impl PlannerStore {
     }
 
     pub fn update_epic(&mut self, id: &str, input: UpdateEpic) -> Result<Epic> {
+        if let Some(position) = input.position {
+            super::tasks::validate_position(position)?;
+        }
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "epics", id, input.expected_revision)?;
         let before = epic_in(&tx, id)?;

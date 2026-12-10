@@ -642,8 +642,10 @@ mod restore_tests {
         drop(healthy);
 
         std::fs::write(&database, "damaged database").unwrap();
-        std::fs::write(dir.path().join(".mosaic/planner.sqlite3-journal"), "stale").unwrap();
         let damaged = Workspace::open(dir.path()).unwrap();
+        assert!(damaged.planner.unavailable().is_some());
+        // A journal left by whatever damaged the database.
+        std::fs::write(dir.path().join(".mosaic/planner.sqlite3-journal"), "stale").unwrap();
         let other = tempfile::tempdir().unwrap();
         assert!(restore_backup(&damaged, &other.path().display().to_string()).is_err());
         let preserved = restore_backup(&damaged, &root).unwrap();

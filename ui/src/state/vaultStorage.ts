@@ -14,11 +14,9 @@ const ids = new Map<string, string>();
  */
 export function vaultStorageKey(name: string, root: string): string {
   const legacy = `mosaic:${name}:${root}`;
-  const session = activeSession();
-  if (session?.vault_id && session.root === root) ids.set(root, session.vault_id);
-  const id = ids.get(root);
-  if (!id) return legacy;
-  const key = `mosaic:${name}:vault:${id}`;
+  const scope = vaultScope(root);
+  if (scope === root) return legacy;
+  const key = `mosaic:${name}:${scope}`;
   try {
     if (localStorage.getItem(key) === null) {
       const before = localStorage.getItem(legacy);
@@ -28,4 +26,15 @@ export function vaultStorageKey(name: string, root: string): string {
     // Storage unavailable: nothing to copy.
   }
   return key;
+}
+
+/**
+ * What `vaultStorageKey` puts after `mosaic:<name>:` for the vault at `root`: `vault:<id>`, else the
+ * folder. Copies nothing, for stores that keep several keys per vault and move their own data.
+ */
+export function vaultScope(root: string): string {
+  const session = activeSession();
+  if (session?.vault_id && session.root === root) ids.set(root, session.vault_id);
+  const id = ids.get(root);
+  return id ? `vault:${id}` : root;
 }

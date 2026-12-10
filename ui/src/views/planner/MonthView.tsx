@@ -83,7 +83,10 @@ export function MonthView({
     if (span === undefined) {
       const start = Date.parse(item.start_value),
         end = Math.max(start, Date.parse(item.end_value));
-      span = [toZoned(start, zone).day, toZoned(end > start ? end - 1 : start, zone).day];
+      // An unreadable time falls on no day, as with `touchesDay`.
+      span = Number.isNaN(start)
+        ? ["", ""]
+        : [toZoned(start, zone).day, toZoned(end > start ? end - 1 : start, zone).day];
       daySpans.set(item, span);
     }
     return span[0] <= day && day <= span[1];

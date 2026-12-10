@@ -164,3 +164,20 @@ test("chats saved before the vault's id was known move to the id's keys; a move 
   expect(localStorage.getItem(`mosaic:chat-drafts:${folder}`)).toBeNull();
   useVault.setState({ vault: null });
 });
+
+test("a 1.0 chat list of a vault with an id is split once, and no copy of it stays", () => {
+  const folder = "/Upgraded";
+  localStorage.setItem(`mosaic:chats:${folder}`, JSON.stringify({ a: chat("a", "First"), b: chat("b", "Second") }));
+  useVault.setState({
+    vault: { root: folder, name: "v", session: { root: folder, generation: "1", vault_id: "id-u" } } as never,
+  });
+  useChat.getState().restore(folder);
+  expect(Object.keys(useChat.getState().chats)).toEqual(["a", "b"]);
+  useChat.getState().update("a", { title: "Renamed" });
+  flushChats();
+  expect(JSON.parse(localStorage.getItem("mosaic:chats:vault:id-u:index")!)).toEqual(["a", "b"]);
+  expect(JSON.parse(localStorage.getItem("mosaic:chat:vault:id-u:a")!).title).toBe("Renamed");
+  expect(localStorage.getItem(`mosaic:chats:${folder}`)).toBeNull();
+  expect(localStorage.getItem("mosaic:chats:vault:id-u")).toBeNull();
+  useVault.setState({ vault: null });
+});

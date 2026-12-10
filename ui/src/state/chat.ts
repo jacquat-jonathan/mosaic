@@ -5,7 +5,7 @@ import { prefs } from "./settings";
 import { api, onChatEvent } from "../ipc/api";
 import { appendTranscriptEvent } from "./transcript";
 import { errorMessage, type ChatEvent } from "../ipc/types";
-import { vaultStorageKey } from "./vaultStorage";
+import { vaultScope } from "./vaultStorage";
 
 export type ChatItem =
   | {
@@ -231,14 +231,18 @@ export const useChat = create<ChatState>((set, get) => ({
 // (`mosaic:chats:<vault>:index`), and drafts apart (`mosaic:chat-drafts:<vault>`), a moment after the
 // last change: typing or a streaming answer rewrites only the chat that changed, and not on every
 // keystroke or event. Mosaic 1.0 and earlier kept every chat of a vault in `mosaic:chats:<root>`.
-// `<vault>` is the vault's id key from `vaultStorageKey` (`vault:<id>`), else its folder, so chats
-// follow a vault that moves; the old single key is copied to the id's key on first use, then split.
+// `<vault>` is the vault's id scope from `vaultScope` (`vault:<id>`), else its folder, so chats
+// follow a vault that moves. The old single key may sit under the id or the folder: it is split
+// from the id's if there is one, else the folder's, and then both go.
 const SAVE_DELAY_MS = 500;
-const vaultOf = (root: string) => vaultStorageKey("chats", root).slice("mosaic:chats:".length);
+const vaultOf = vaultScope;
 const indexKey = (root: string) => `mosaic:chats:${vaultOf(root)}:index`;
 const chatKey = (root: string, id: string) => `mosaic:chat:${vaultOf(root)}:${id}`;
 const draftsKey = (root: string) => `mosaic:chat-drafts:${vaultOf(root)}`;
-const legacyKey = (root: string) => vaultStorageKey("chats", root);
+const legacyKeys = (root: string) => [...new Set([`mosaic:chats:${vaultOf(root)}`, `mosaic:chats:${root}`])];
+const removeLegacy = (root: string) => {
+  for (const key of legacyKeys(root)) if (localStorage.getItem(key) !== null) localStorage.removeItem(key);
+};
 /** What is in storage now, per chat id (without its draft), and the drafts. */
 const written = new Map<string, string>();
 let writtenDrafts = "{}";
@@ -259,8 +263,10 @@ function loadChats(root: string): Record<string, unknown> {
     index = localStorage.getItem(indexKey(root));
   }
   if (index === null) {
-    const legacy = localStorage.getItem(legacyKey(root));
-    if (legacy === null) return {};
+    const legacy = legacyKeys(root)
+      .map((key) => localStorage.getItem(key))
+      .find((value) => value !== null);
+    if (legacy === undefined) return {};
     const saved = JSON.parse(legacy) as Record<string, Conversation>;
     // Written in full, the index last, before the old key goes. If storage fills up on the way, what
     // was written goes again and the old key stays, to be read (and moved) next time.
@@ -280,7 +286,7 @@ function loadChats(root: string): Record<string, unknown> {
       localStorage.removeItem(draftsKey(root));
       return saved;
     }
-    localStorage.removeItem(legacyKey(root));
+    removeLegacy(root);
     return saved;
   }
   return readChats(index, (id) => chatKey(root, id), draftsKey(root));
@@ -369,7 +375,7 @@ export function flushChats() {
     if (added || localStorage.getItem(indexKey(root)) === null) {
       localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(chats)));
       // Every chat has its own key now: chats saved the old way, whose move didn't fit, can go.
-      if (localStorage.getItem(legacyKey(root)) !== null) localStorage.removeItem(legacyKey(root));
+      removeLegacy(root);
     }
     const drafts = draftsOf(chats);
     if (drafts !== writtenDrafts) {

@@ -313,29 +313,33 @@ impl Workspace {
         let indent_of = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
         let mut moved_lines = Vec::new();
         let mut heading: Option<usize> = None;
+        let mut skipped: HashSet<usize> = HashSet::new();
         for t in tasks.iter().filter(|t| moving.contains(&t.line)) {
+            // Already there: not added again. Its subtasks still come unless they're there too,
+            // nested only under the tasks that are written.
             if present.contains(&t.text) {
+                skipped.insert(t.line);
                 continue;
             }
             // The section it was under (`## Work`), once per run of tasks from that section.
             let section = parsed
                 .headings
                 .iter()
-                .filter(|h| h.level >= 2 && h.line < t.line)
-                .next_back()
+                .rfind(|h| h.level >= 2 && h.line < t.line)
                 .map(|h| h.line);
-            if section.is_some() && section != heading {
+            if let Some(line) = section
+                && section != heading
+            {
                 if !moved_lines.is_empty() {
                     moved_lines.push(String::new());
                 }
-                let line = section.unwrap();
                 moved_lines.push(lines[line - 1].trim_end().to_string());
             }
             heading = section;
             let mut depth = 0;
             let mut up = t.parent;
             while let Some(p) = up {
-                if moving.contains(&p) {
+                if moving.contains(&p) && !skipped.contains(&p) {
                     depth += 1;
                 }
                 up = parent_of.get(&p).copied().flatten();
@@ -581,6 +585,25 @@ mod tests {
         assert_eq!((r.moved, r.created), (3, false));
         assert_eq!(disk(&d, "Daily/2026-10-06.md"), new);
         assert!(disk(&d, "Daily/2026-10-05.md").contains("- [>] Laundry"));
+    }
+
+    #[test]
+    fn carry_over_adds_only_the_tasks_the_day_lacks() {
+        let (d, w) = ws(&[
+            (
+                "Daily/2026-10-05.md",
+                "- [ ] Report\n    - [ ] Draft\n    - [ ] Charts\n- [ ] Call\n",
+            ),
+            ("Daily/2026-10-06.md", "# Tue\n- [ ] Report\n- [ ] Charts\n"),
+        ]);
+        // Report and Charts are there already; Draft and Call arrive, Draft not indented under
+        // nothing (an indented line after a blank one would read as code).
+        let r = w.carry_over("2026-10-06", None, None).unwrap();
+        assert_eq!(r.moved, 4);
+        assert_eq!(
+            disk(&d, "Daily/2026-10-06.md"),
+            "# Tue\n- [ ] Report\n- [ ] Charts\n\n- [ ] Draft\n- [ ] Call\n"
+        );
     }
 
     #[test]

@@ -610,7 +610,8 @@ impl Index {
         if !damaged(&self.conn) {
             return Ok(false);
         }
-        self.conn = Connection::open_in_memory().map_err(sql_err)?;
+        // The damaged connection stays usable as it is until the new file is open; it keeps the
+        // removed file's data until it's dropped.
         remove_db(&db)?;
         *self = Self::open_at(&db)?;
         Ok(true)
@@ -873,15 +874,29 @@ impl Index {
         }
         // The plan listed these as gone, but a file can come back between the listing and this
         // batch (a checkout, a delete-then-create save) and be indexed by the watcher meanwhile.
+        // Only a path its folder lists again under that exact name counts as back: on a
+        // case-insensitive disk `ideas.md` still stats after a rename to `Ideas.md`, and an
+        // excluded file still stats but isn't listed.
+        let mut listings: HashMap<String, HashMap<String, Entry>> = HashMap::new();
         for path in removed {
-            match vault.stat(path) {
-                Ok(now) if !now.is_dir => {
-                    Self::index_entry(&tx, vault, &now, true)?;
+            let parent = path.rsplit_once('/').map_or("", |(p, _)| p).to_string();
+            if !listings.contains_key(&parent) {
+                let listed = match vault.list(&parent, false) {
+                    Ok(entries) => entries
+                        .into_iter()
+                        .filter(|e| !e.is_dir)
+                        .map(|e| (e.path.clone(), e))
+                        .collect(),
+                    Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => HashMap::new(),
+                    Err(error) => return Err(error),
+                };
+                listings.insert(parent.clone(), listed);
+            }
+            match listings[&parent].get(path) {
+                Some(now) => {
+                    Self::index_entry(&tx, vault, now, true)?;
                 }
-                Ok(_) | Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
-                    Self::delete_rows(&tx, path)?
-                }
-                Err(error) => return Err(error),
+                None => Self::delete_rows(&tx, path)?,
             }
         }
         tx.commit().map_err(sql_err)?;
@@ -1159,7 +1174,13 @@ impl Index {
             return Ok(String::new());
         };
         let end = at + term.len();
-        let before: String = body[..at]
+        // Lower-casing can move offsets (`K` is 3 bytes, `k` 1): never slice off a character.
+        let (Some(head), Some(hit), Some(rest)) =
+            (body.get(..at), body.get(at..end), body.get(end..))
+        else {
+            return Ok(String::new());
+        };
+        let before: String = head
             .chars()
             .rev()
             .take(20)
@@ -1167,7 +1188,7 @@ impl Index {
             .into_iter()
             .rev()
             .collect();
-        let after: String = body[end..].chars().take(30).collect();
+        let after: String = rest.chars().take(30).collect();
         let lead = if before.len() < at { "…" } else { "" };
         let tail = if end + after.len() < body.len() {
             "…"
@@ -1175,8 +1196,7 @@ impl Index {
             ""
         };
         Ok(format!(
-            "{lead}{before}{SNIPPET_OPEN}{}{SNIPPET_CLOSE}{after}{tail}",
-            &body[at..end]
+            "{lead}{before}{SNIPPET_OPEN}{hit}{SNIPPET_CLOSE}{after}{tail}"
         ))
     }
 
@@ -1835,6 +1855,11 @@ pub(crate) mod tests {
         // Planned as removed, then recreated before the batch ran: it stays in the index.
         idx.apply_sync(&v, &[], &["Ideas.md".to_string()]).unwrap();
         assert!(idx.file_set().unwrap().contains("Ideas.md"));
+        // On disk but not listed under that name (excluded here; a case-only rename on macOS
+        // behaves the same): not indexed again.
+        idx.apply_sync(&v, &[], &[".obsidian/app.json".to_string()])
+            .unwrap();
+        assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
         // Still gone: forgotten.
         idx.apply_sync(&v, &[], &["Nowhere.md".to_string()])
             .unwrap();
@@ -1965,6 +1990,8 @@ pub(crate) mod tests {
             .unwrap();
         idx.update_path(&v, "Zh.md").unwrap();
         idx.update_path(&v, "Ja.md").unwrap();
+        v.write("Shift.md", "\u{212A} ab漢字 İİ\n", None).unwrap();
+        idx.update_path(&v, "Shift.md").unwrap();
         let paths = |q: &str| -> Vec<String> {
             idx.search(q, 10)
                 .unwrap()
@@ -1982,6 +2009,8 @@ pub(crate) mod tests {
         assert_eq!(paths("中文 report"), Vec::<String>::new());
         assert_eq!(paths("中文 path:Zh.md"), ["Zh.md"]);
         assert!(paths("韓国").is_empty());
+        // Lower-casing that shifts byte offsets (K, İ) never panics the snippet.
+        assert_eq!(paths("Ab漢字"), ["Shift.md"]);
         let hit = &idx.search("中文", 1).unwrap()[0];
         assert!(
             hit.snippet.contains("\u{E000}中文\u{E001}"),

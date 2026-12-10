@@ -1017,20 +1017,20 @@ impl FileService {
 
     pub fn read(&self, path: &str) -> Result<FileContent> {
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm)
             && let Some(f) = self.read_in_review(&norm)?
         {
             return Ok(f);
         }
-        self.vault.read(path)
+        self.vault.read(&norm)
     }
 
     /// A file's bytes as `read` sees it (any kind of file, an image too): a hidden path reads as
     /// "not found", and in a review folder your pending proposal is what you get.
     pub fn read_bytes(&self, path: &str) -> Result<Vec<u8>> {
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm)
             && let Some(f) = self.read_in_review(&norm)?
         {
@@ -1049,11 +1049,11 @@ impl FileService {
 
     pub fn create(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_create(&norm, content);
         }
-        let w = self.vault.create(path, content)?;
+        let w = self.vault.create(&norm, content)?;
         self.record(&w.path, Action::Created);
         self.reindex(&w.path);
         Ok(w)
@@ -1523,12 +1523,12 @@ impl Workspace {
 impl FileService {
     pub fn write(&self, path: &str, content: &str, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_write(&norm, content, expected_hash);
         }
-        let existed = self.keep_before(path);
-        let w = self.vault.write(path, content, expected_hash)?;
+        let existed = self.keep_before(&norm);
+        let w = self.vault.write(&norm, content, expected_hash)?;
         self.record(
             &w.path,
             if existed {
@@ -1543,12 +1543,12 @@ impl FileService {
 
     pub fn append(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_append(&norm, content);
         }
-        let existed = self.keep_before(path);
-        let w = self.vault.append(path, content)?;
+        let existed = self.keep_before(&norm);
+        let w = self.vault.append(&norm, content)?;
         self.record(
             &w.path,
             if existed {
@@ -1575,7 +1575,7 @@ impl FileService {
     pub fn set_task(&self, path: &str, line: usize, text: &str, done: bool) -> Result<Written> {
         // A hidden note reads as missing, before a conflict could reveal its hash.
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let (content, hash) = self
             .text_to_edit(&norm)?
             .ok_or_else(|| Error::NotFound(norm.clone()))?;
@@ -1609,7 +1609,7 @@ impl FileService {
             )));
         }
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let (content, hash) = self
             .text_to_edit(&norm)?
             .ok_or_else(|| Error::NotFound(norm.clone()))?;
@@ -1649,12 +1649,12 @@ impl FileService {
         expected_hash: Option<&str>,
     ) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_patch(&norm, find, replace, expected_hash);
         }
-        self.keep_before(path);
-        let w = self.vault.patch(path, find, replace, expected_hash)?;
+        self.keep_before(&norm);
+        let w = self.vault.patch(&norm, find, replace, expected_hash)?;
         self.record(&w.path, Action::Edited);
         self.reindex(&w.path);
         Ok(w)
@@ -1663,14 +1663,14 @@ impl FileService {
     pub fn copy(&self, from: &str, to: &str) -> Result<Written> {
         self.check_read(from)?;
         self.check_write(to)?;
-        let to_n = normalize(to)?;
+        let to_n = self.vault.spelled(to)?;
         if self.in_review(&to_n) {
             return match self.read(from)?.content {
                 Some(text) => self.propose_create(&to_n, &text),
                 None => self.propose_binary_create(&to_n, &self.vault.read_bytes(from)?),
             };
         }
-        let w = self.vault.copy(from, to)?;
+        let w = self.vault.copy(from, &to_n)?;
         self.record(&w.path, Action::Created);
         self.reindex(&w.path);
         Ok(w)
@@ -1680,6 +1680,8 @@ impl FileService {
     /// extension (like Finder), so nothing is ever overwritten.
     pub fn import(&self, path: &str, bytes: &[u8]) -> Result<Written> {
         self.check_write(path)?;
+        let path = self.vault.spelled(path)?;
+        let path = path.as_str();
         let name_start = path.rfind('/').map_or(0, |i| i + 1);
         let (stem, ext) = match path[name_start..].rfind('.') {
             Some(i) if i > 0 => path.split_at(name_start + i),
@@ -1691,7 +1693,7 @@ impl FileService {
             } else {
                 format!("{stem} {n}{ext}")
             };
-            if self.in_review(&normalize(&candidate)?) {
+            if self.in_review(&candidate) {
                 match self.propose_binary_create(&candidate, bytes) {
                     Err(Error::AlreadyExists(_)) => continue,
                     r => return r,
@@ -1712,14 +1714,14 @@ impl FileService {
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         self.check_write(path)?;
-        self.vault.mkdir(path)
+        self.vault.mkdir(&self.vault.spelled(path)?)
     }
 
     /// Moves a file or folder to the Trash. Under review, proposes the deletion instead and
     /// returns the proposal's id.
     pub fn delete(&self, path: &str) -> Result<Option<i64>> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_delete(&norm);
         }
@@ -1758,10 +1760,10 @@ impl FileService {
     /// Moves several files and folders into `folder` (created if missing), keeping their names;
     /// links follow each move. Every destination is checked first, so nothing moves if one is taken.
     pub fn move_into(&self, paths: &[String], folder: &str) -> Result<Vec<Renamed>> {
-        let folder = normalize(folder)?;
+        let folder = self.vault.spelled(folder)?;
         let mut moves: Vec<(String, String)> = Vec::new();
         for p in paths {
-            let from = normalize(p)?;
+            let from = self.vault.spelled(p)?;
             self.check_write(&from)?;
             self.vault.stat(&from)?;
             if folder == from || folder.starts_with(&format!("{from}/")) {
@@ -1778,9 +1780,8 @@ impl FileService {
             }
             self.check_write(&to)?;
             // Two files with one name (in any case: macOS disks ignore it) can't both go there.
-            let lower = to.to_lowercase();
-            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| t.to_lowercase() == lower)
-            {
+            let lower = path_key(&to);
+            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| path_key(t) == lower) {
                 return Err(Error::AlreadyExists(to));
             }
             self.check_rename(&from, &to)?;
@@ -1798,7 +1799,7 @@ impl FileService {
     /// Versions of a file, newest first (see `crate::history`).
     pub fn history(&self, path: &str, limit: usize) -> Result<Vec<Version>> {
         self.check_read(path)?;
-        self.hist().list(&normalize(path)?, limit)
+        self.hist().list(&self.vault.spelled(path)?, limit)
     }
 
     /// The content of one version.
@@ -1826,7 +1827,7 @@ impl FileService {
     /// this file's (the same "not found" whether another file's or missing, so nothing leaks).
     pub fn restore(&self, path: &str, id: i64, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let real = self
             .vault
             .canonical_rel(&norm)
@@ -1962,7 +1963,7 @@ impl LinkService {
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         self.check_read(path)?;
         let rules = self.rules()?;
-        let mut list = self.reading().backlinks(&normalize(path)?)?;
+        let mut list = self.reading().backlinks(&self.vault.spelled(path)?)?;
         list.retain(|b| Context::visible(&rules, &b.source));
         Ok(list)
     }
@@ -2029,7 +2030,7 @@ impl Workspace {
 impl LinkService {
     /// Notes that mention `path`'s title or aliases without linking to it (at most `limit` notes).
     pub fn unlinked_mentions(&self, path: &str, limit: usize) -> Result<Vec<Mention>> {
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         self.check_read(&norm)?;
         let name = crate::links::file_name(&norm);
         let mut names = vec![name.strip_suffix(".md").unwrap_or(name).to_string()];
@@ -2170,8 +2171,8 @@ impl FileService {
     pub fn rename(&self, from: &str, to: &str, update_links: bool) -> Result<Renamed> {
         self.check_write(from)?;
         self.check_write(to)?;
-        let from = normalize(from)?;
-        let to_n = normalize(to)?;
+        let from = self.vault.spelled(from)?;
+        let to_n = self.vault.spelled(to)?;
         if self.in_review(&from) || self.in_review(&to_n) {
             return self.propose_rename(&from, &to_n, update_links);
         }
@@ -2285,7 +2286,7 @@ impl FileService {
 
         // A taken name is refused before anything is journaled or changed (a case-only rename
         // of the same file is fine; the vault checks that).
-        if from.to_lowercase() != to_n.to_lowercase() && self.vault.stat(to_n).is_ok() {
+        if path_key(from) != path_key(to_n) && self.vault.stat(to_n).is_ok() {
             return Err(Error::AlreadyExists(to_n.to_string()));
         }
 
@@ -2459,7 +2460,7 @@ impl FileService {
         } else {
             // A hidden path reads as "not found", like a missing one.
             self.check_read(path)?;
-            self.vault.stat(path)?.path
+            self.vault.stat(&self.vault.spelled(path)?)?.path
         };
         if path.is_empty() {
             return Err(Error::InvalidPath("cannot bookmark the vault root".into()));
@@ -3174,6 +3175,53 @@ mod tests {
         w.refresh("plan.md").unwrap();
         w.refresh("daily").unwrap();
         assert_eq!(hits(&w, "zebra"), expected);
+    }
+
+    #[test]
+    fn another_spelling_of_a_path_acts_on_the_file_as_listed() {
+        let (d, w) = empty_ws();
+        if !crate::vault::tests::ignores_case(d.path()) {
+            return;
+        }
+        w.files.write("Notes/Plan.md", "zebra\n", None).unwrap();
+        w.files.write("Other.md", "See [[Plan]].\n", None).unwrap();
+        // A write by another spelling is indexed and kept in history under the listed one.
+        w.files.write("notes/plan.md", "zebra 2\n", None).unwrap();
+        assert_eq!(hits(&w, "zebra"), ["Notes/Plan.md"]);
+        assert_eq!(w.files.history("Notes/Plan.md", 10).unwrap().len(), 2);
+        let r = w
+            .files
+            .rename("notes/plan.md", "notes/Roadmap.md", true)
+            .unwrap();
+        assert_eq!(r.path, "Notes/Roadmap.md");
+        assert_eq!(r.updated_links_in, ["Other.md"]);
+        assert_eq!(text(&w, "Other.md"), "See [[Roadmap]].\n");
+        assert_eq!(hits(&w, "zebra"), ["Notes/Roadmap.md"]);
+    }
+
+    #[test]
+    fn a_name_with_spaces_at_its_ends_is_its_own_file() {
+        let (d, w) = empty_ws();
+        std::fs::create_dir(d.path().join(" Inbox")).unwrap();
+        std::fs::write(d.path().join(" Inbox/x.md"), "spaced").unwrap();
+        w.files.write("Inbox/x.md", "plain", None).unwrap();
+        assert_eq!(text(&w, " Inbox/x.md"), "spaced");
+        w.files.write(" Inbox/x.md", "edited", None).unwrap();
+        assert_eq!(disk(&d, " Inbox/x.md"), "edited");
+        assert_eq!(disk(&d, "Inbox/x.md"), "plain");
+        // New names can't start or end with a space.
+        for bad in [" new.md", "Inbox/new.md ", "new /x.md"] {
+            assert!(matches!(
+                w.files.create(bad, "x"),
+                Err(Error::InvalidPath(_))
+            ));
+        }
+        assert!(matches!(
+            w.files.rename("Inbox/x.md", "Inbox/y.md ", false),
+            Err(Error::InvalidPath(_))
+        ));
+        w.files.rename(" Inbox/x.md", " Inbox/z.md", false).unwrap();
+        assert_eq!(disk(&d, " Inbox/z.md"), "edited");
     }
 
     #[test]

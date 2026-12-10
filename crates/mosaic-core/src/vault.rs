@@ -113,7 +113,8 @@ pub fn is_hidden_path(rel: &str) -> bool {
 }
 
 fn normalize_with(rel: &str, allow_hidden: bool) -> Result<String> {
-    let rel = rel.trim();
+    // Not trimmed: ` Inbox` is a real folder name (a common way to sort a folder first), and
+    // trimming it would address `Inbox` instead. New names are checked by `check_new_names`.
     let rel = if cfg!(windows) {
         rel.replace('\\', "/")
     } else {
@@ -329,6 +330,24 @@ impl Vault {
         }))
     }
 
+    /// Refuses a path whose new segments (those not on disk yet) start or end with whitespace:
+    /// typed names easily carry a stray space, and such a name is hard to tell from its twin.
+    /// Existing names are left alone, so a folder named ` Inbox` keeps working.
+    fn check_new_names(&self, norm: &str) -> Result<()> {
+        let mut abs = self.root.clone();
+        let mut new = false;
+        for part in norm.split('/').filter(|s| !s.is_empty()) {
+            abs.push(part);
+            new = new || fs::symlink_metadata(&abs).is_err();
+            if new && part.trim() != part {
+                return Err(Error::InvalidPath(format!(
+                    "{norm:?} (a name can't start or end with a space)"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Lists a folder: folders first, then files, each sorted case-insensitively.
     pub fn list(&self, dir: &str, recursive: bool) -> Result<Vec<Entry>> {
         let norm = normalize(dir)?;
@@ -526,6 +545,7 @@ impl Vault {
         if norm.is_empty() {
             return Err(Error::InvalidPath("empty path".into()));
         }
+        self.check_new_names(&norm)?;
         Self::require_text_kind(&norm)?;
         let abs = self.resolve(&norm)?;
         if abs.exists() {
@@ -550,6 +570,7 @@ impl Vault {
         if abs.exists() {
             return Err(Error::AlreadyExists(norm));
         }
+        self.check_new_names(&norm)?;
         self.atomic_write(&norm, &abs, bytes, true)?;
         Ok(Written {
             hash: hash_bytes(bytes),
@@ -565,6 +586,7 @@ impl Vault {
         if norm.is_empty() {
             return Err(Error::InvalidPath("empty path".into()));
         }
+        self.check_new_names(&norm)?;
         Self::require_text_kind(&norm)?;
         let abs = self.resolve(&norm)?;
         if abs.is_dir() {
@@ -635,6 +657,7 @@ impl Vault {
         if abs.is_file() {
             return Err(Error::AlreadyExists(norm));
         }
+        self.check_new_names(&norm)?;
         fs::create_dir_all(&abs).map_err(|e| Error::io(norm, e))
     }
 
@@ -655,12 +678,16 @@ impl Vault {
         if !src.exists() {
             return Err(Error::NotFound(from_n));
         }
-        // A case-only rename is fine on a case-insensitive volume, where both
-        // names are the same file. On a case-sensitive volume they are different
-        // files, and the target must not be overwritten.
-        let case_only = from_n.to_lowercase() == to_n.to_lowercase() && same_file(&src, &dst);
+        // A rename that only changes case or Unicode normalization (NFD `Café` to NFC) is fine
+        // on macOS, where both names are the same file. On a case-sensitive volume they are
+        // different files, and the target must not be overwritten.
+        let case_only = crate::settings::path_key(&from_n) == crate::settings::path_key(&to_n)
+            && same_file(&src, &dst);
         if dst.exists() && !case_only {
             return Err(Error::AlreadyExists(to_n));
+        }
+        if !case_only {
+            self.check_new_names(&to_n)?;
         }
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| Error::io(&to_n, e))?;
@@ -681,6 +708,7 @@ impl Vault {
         if dst.exists() {
             return Err(Error::AlreadyExists(to_n));
         }
+        self.check_new_names(&to_n)?;
         self.atomic_write(&to_n, &dst, &bytes, true)?;
         Ok(Written {
             hash: hash_bytes(&bytes),

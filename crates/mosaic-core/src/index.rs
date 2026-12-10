@@ -19,7 +19,8 @@ const MAX_INDEXED_BYTES: u64 = 2 * 1024 * 1024;
 /// 2: Excalidraw text only, canvas backlink context, chart data files as embeds.
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
 /// 4: checkbox tasks (`tasks`), for task queries.
-const SCHEMA_VERSION: i64 = 4;
+/// 5: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
+const SCHEMA_VERSION: i64 = 5;
 
 pub struct Index {
     conn: Connection,
@@ -854,6 +855,12 @@ impl Index {
     }
 
     fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<()> {
+        // Rows are keyed by the spelling the vault lists, never by a caller's variant of it.
+        debug_assert_eq!(
+            vault.spelled(&e.path).ok().as_deref(),
+            Some(e.path.as_str()),
+            "index row not spelled as on disk"
+        );
         Self::delete_rows(tx, &e.path)?;
         let kind = e.kind.unwrap_or(FileKind::Other);
         let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
@@ -1065,7 +1072,7 @@ impl Index {
             serde_json::from_str::<Vec<String>>(&aliases.unwrap_or_default())
                 .unwrap_or_default()
                 .iter()
-                .map(|a| a.to_lowercase()),
+                .map(|a| crate::settings::path_key(a)),
         );
         let mut out = Vec::new();
         let mut stmt = self
@@ -1533,6 +1540,24 @@ pub(crate) mod tests {
         assert!(tags.iter().any(|t| t.tag == "hub" && t.count == 1));
         assert!(tags.iter().any(|t| t.tag == "journal"));
         assert!(!tags.iter().any(|t| t.tag == "notatag"));
+    }
+
+    #[test]
+    fn an_nfc_link_reaches_a_note_named_in_nfd() {
+        let d = tempfile::tempdir().unwrap();
+        // Finder stores `Café.md` decomposed; a typed link is precomposed.
+        fs::write(d.path().join("Cafe\u{301}.md"), "menu").unwrap();
+        fs::write(d.path().join("Other.md"), "See [[Caf\u{e9}]].").unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let mut idx = Index::in_memory().unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        let sources: Vec<String> = idx
+            .backlinks("Cafe\u{301}.md")
+            .unwrap()
+            .into_iter()
+            .map(|b| b.source)
+            .collect();
+        assert_eq!(sources, ["Other.md"]);
     }
 
     #[test]

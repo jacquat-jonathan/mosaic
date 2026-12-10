@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Links find notes named in Finder:** a link typed as `[[Café]]` now finds a `Café.md` created or renamed in Finder or another Mac app, which stores accented names differently; backlinks, the graph and link updates on rename include it too. Search is rebuilt once after updating.
+- **Folders whose names start with a space open correctly:** a folder such as ` Inbox` (a way to sort it first) opened, saved or renamed the plain `Inbox` instead. New names that start or end with a space are now refused.
 - **Fixing a name's capitals no longer duplicates it:** renaming `plan.md` to `Plan.md`, or a folder such as `daily` to `Daily`, left the old spelling in search, queries, tasks and backlinks until Mosaic restarted, and a renamed daily notes folder broke the calendar and **Today**. Each note is now listed once right away.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.
 - **Canvas saves change only what you changed:** moving a card no longer re-indents the whole file, rounds every position or adds sides to every connection, so a canvas made in Obsidian or by an agent keeps its layout and a diff shows just that card. Connections an agent placed at any point along a card stay exactly there instead of snapping to the nearest dot, and choosing **Card (no shape)**, **No icon** or a **Solid** border now removes the setting from the file too.

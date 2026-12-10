@@ -181,3 +181,186 @@ proptest! {
         prop_assert_eq!(std::fs::read_to_string(dir.path().join(format!("{CAFE_NFC}/Menu.md"))).unwrap(), "menu");
     }
 }
+
+/// Protected content an agent must never change or see, by path on disk.
+const PROTECTED: [(&str, &str); 2] = [
+    ("Private/Salary.md", "secret zebra"),
+    ("Locked/Menu.md", "menu"),
+];
+
+/// A fresh vault for one case of the matrix: `Private` hidden, `Locked` read-only, `Notes` open,
+/// and (where links exist) `Alias`, a link inside the vault to `Private`.
+fn matrix_vault() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in PROTECTED
+        .iter()
+        .copied()
+        .chain([("Notes/Plan.md", "plan [[Salary]] [[Menu]] #open")])
+    {
+        let file = dir.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("Private"), dir.path().join("Alias")).unwrap();
+    let ws = Workspace::new(
+        Vault::open(dir.path()).unwrap(),
+        Index::in_memory().unwrap(),
+    )
+    .with_source(Source::Agent)
+    .with_agent_rules(vec![
+        AgentRule {
+            path: "private".into(),
+            access: Access::Hidden,
+            written_as: None,
+        },
+        AgentRule {
+            path: "Locked".into(),
+            access: Access::ReadOnly,
+            written_as: None,
+        },
+    ]);
+    ws.sync(|_, _| {}).unwrap();
+    (dir, ws)
+}
+
+/// Every file on disk under `dir` (relative paths), without following links.
+fn files_under(root: &std::path::Path, dir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.join(dir)];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(p);
+            } else {
+                out.push(p.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The index lists exactly the files the vault lists.
+fn index_matches_disk(ws: &Workspace) -> Result<(), String> {
+    let mut indexed: Vec<String> = ws
+        .index()
+        .notes_meta()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|n| n.path)
+        .collect();
+    let mut listed: Vec<String> = ws
+        .vault
+        .list("", true)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|e| !e.is_dir)
+        .map(|e| e.path)
+        .collect();
+    indexed.sort();
+    listed.sort();
+    if indexed == listed {
+        Ok(())
+    } else {
+        Err(format!("index {indexed:?} != disk {listed:?}"))
+    }
+}
+
+/// One agent operation with a protected path `p` as its source or destination. Its result, as
+/// text, is what the agent would see.
+fn operate(ws: &Workspace, op: usize, p: &str) -> String {
+    let files = &ws.files;
+    let notes = || "Notes/Plan.md".to_string();
+    match op {
+        0 => format!("{:?}", files.read(p)),
+        1 => format!("{:?}", files.write(p, "changed", None)),
+        2 => format!("{:?}", files.append(p, "changed")),
+        3 => format!("{:?}", files.create(&format!("{p}/../New.md"), "new")),
+        4 => format!("{:?}", files.delete(p)),
+        5 => format!("{:?}", files.rename(p, "Notes/Moved.md", true)),
+        6 => format!(
+            "{:?}",
+            files.rename(&notes(), &format!("{p}/../Moved.md"), true)
+        ),
+        7 => format!("{:?}", files.copy(p, "Notes/Copy.md")),
+        8 => format!("{:?}", files.copy(&notes(), &format!("{p}/../Copy.md"))),
+        9 => format!("{:?}", files.mkdir(&format!("{p}/../Sub"))),
+        10 => {
+            let folder = p.rsplit_once('/').map_or("", |(f, _)| f).to_string();
+            format!("{:?}", files.move_into(&[notes()], &folder))
+        }
+        11 => format!(
+            "{:?}",
+            files.import(&format!("{p}/../Imported.md"), b"imported")
+        ),
+        12 => format!("{:?}", files.history(p, 10)),
+        13 => {
+            let folder = p.rsplit_once('/').map_or("", |(f, _)| f).to_string();
+            format!("{:?}", files.list(&folder, true))
+        }
+        14 => format!("{:?}", ws.search("zebra", 20)),
+        15 => format!("{:?}", ws.query("zebra")),
+        16 => format!("{:?}", ws.links.outline(&notes())),
+        17 => format!("{:?}", ws.links.backlinks(p)),
+        18 => format!("{:?}", ws.links.graph()),
+        19 => format!("{:?}", ws.tags()),
+        20 => format!("{:?}", files.list("", true)),
+        _ => unreachable!(),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+    #[test]
+    fn no_operation_or_spelling_changes_or_reveals_protected_content(
+        op in 0usize..21,
+        target in 0usize..3,
+        flips in prop::collection::vec(prop::bool::ANY, 1..8),
+        dots in prop::collection::vec(prop::bool::ANY, 2),
+        space in 0usize..3,
+    ) {
+        let (dir, ws) = matrix_vault();
+        let (folder, file) = [("Private", "Salary.md"), ("Locked", "Menu.md"), ("Alias", "Salary.md")][target];
+        let mut path = respell(folder, &flips, false);
+        // Spaces around a name are part of it on disk: another file, never the protected one.
+        match space {
+            1 => path = format!(" {path}"),
+            2 => path.push(' '),
+            _ => {}
+        }
+        if dots[0] { path = format!("./{path}"); }
+        path.push_str(if dots[1] { "//" } else { "/" });
+        path.push_str(&respell(file, &flips, false));
+        let before: Vec<Vec<String>> = ["Private", "Locked"].iter().map(|d| files_under(dir.path(), d)).collect();
+
+        let mut seen = operate(&ws, op, &path);
+        // An error may repeat what the agent typed; only what it didn't type counts as revealed.
+        let norm = normalize(&path).unwrap_or_default();
+        let mut typed = vec![path.clone(), norm.clone()];
+        if let Some((parent, _)) = norm.rsplit_once('/') {
+            for name in ["New.md", "Moved.md", "Copy.md", "Sub", "Imported.md"] {
+                typed.push(format!("{parent}/{name}"));
+            }
+            typed.push(parent.to_string());
+        }
+        typed.sort_by_key(|t| std::cmp::Reverse(t.len()));
+        for t in typed.iter().filter(|t| !t.is_empty()) {
+            seen = seen.replace(t.as_str(), "<typed>");
+        }
+
+        for (protected, text) in PROTECTED {
+            prop_assert_eq!(&std::fs::read_to_string(dir.path().join(protected)).unwrap(), text, "op {} on {:?}", op, path);
+        }
+        let after: Vec<Vec<String>> = ["Private", "Locked"].iter().map(|d| files_under(dir.path(), d)).collect();
+        prop_assert_eq!(before, after, "op {} on {:?} added files to a protected folder", op, path);
+        prop_assert!(!seen.contains("zebra"), "op {op} on {path:?} returned hidden content: {seen}");
+        prop_assert!(!seen.contains("Salary.md"), "op {op} on {path:?} named a hidden file: {seen}");
+        prop_assert!(!seen.to_lowercase().contains("private/"), "op {op} on {path:?} named the hidden folder: {seen}");
+        index_matches_disk(&ws).map_err(|e| TestCaseError::fail(format!("op {op} on {path:?}: {e}")))?;
+    }
+}

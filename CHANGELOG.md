@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Typing stays smooth with large files waiting for review:** while an AI proposal for a large file waits in Review, Mosaic no longer reads and checksums that whole file again on every autosave; it does so only when the file changed.
 - **Undo history no longer grows without end:** the text of AI proposals you decided more than 60 days ago and finished link fixes are cleared, a proposal can be at most 64 MB, new histories give freed space back to the disk, and the clean-up runs once a day instead of every time the CLI starts.
 - **AI proposals stay consistent when several apps work at once:** two AI apps proposing a change to the same note at the same moment now make one proposal to review instead of two, an AI app can no longer withdraw or change a proposal you already accepted or rejected, and two Mosaic processes opening an older history right after an update no longer leave one of them without undo history.
 - **Templates say when settings can't be read:** if Mosaic's settings file is damaged, creating a note from a template, the template list and an agent's template tools now report it, instead of quietly creating blank notes in folders that have a default template.

@@ -686,12 +686,46 @@ impl ReviewService<'_> {
         let rules = self.ws.rules()?;
         let mut list = self.ws.hist().proposals(include_decided, limit)?;
         list.retain(|p| access_for(&rules, &p.path) != Some(Access::Hidden));
+        // The list is asked for on every history change (each autosave), so a file is hashed again
+        // only when its modification time or size changed.
+        let mut cache = self
+            .ws
+            .proposal_hashes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut kept = std::collections::HashMap::new();
         for p in &mut list {
             if p.status == "pending" {
-                p.stale = self.ws.vault.hash_of(&p.path).ok().flatten() != p.base_hash;
+                let current = self.current_hash(&p.path, &mut cache, &mut kept);
+                p.stale = current != p.base_hash;
             }
         }
+        *cache = kept;
         Ok(list)
+    }
+
+    /// `vault.hash_of(path)`, from `cache` while the file's modification time and size are those
+    /// it was hashed at. What it used goes into `kept`.
+    fn current_hash(
+        &self,
+        path: &str,
+        cache: &mut std::collections::HashMap<String, crate::api::FileStamp>,
+        kept: &mut std::collections::HashMap<String, crate::api::FileStamp>,
+    ) -> Option<String> {
+        let meta = self
+            .ws
+            .vault
+            .resolve(path)
+            .and_then(|abs| std::fs::metadata(abs).map_err(|e| Error::io(path, e)))
+            .ok()
+            .filter(|m| m.is_file())?;
+        let stamp = (meta.modified().ok()?, meta.len());
+        let hash = match cache.remove(path) {
+            Some((t, n, h)) if (t, n) == stamp => h,
+            _ => self.ws.vault.hash_of(path).ok().flatten()?,
+        };
+        kept.insert(path.to_string(), (stamp.0, stamp.1, hash.clone()));
+        Some(hash)
     }
 
     /// The file as it was when the proposal was made (`None`: it didn't exist, or that version
@@ -1727,5 +1761,36 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn the_proposal_list_rehashes_a_file_only_when_it_changed() {
+        let (dir, app, agent) = setup();
+        agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- one\n- two\n", None)
+            .unwrap();
+        let stale = || app.review().list(false, 10).unwrap()[0].stale;
+        assert!(!stale());
+        let file = dir.path().join("Reviewed/Plan.md");
+        let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+        // Same size and time: taken from the cache, not read again (so this change goes unseen).
+        std::fs::write(&file, "# Plan\n- 1ne\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert!(!stale());
+        // A real change moves the time: hashed again, and seen.
+        let later = stamp + std::time::Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(stale());
     }
 }

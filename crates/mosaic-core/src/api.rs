@@ -97,7 +97,13 @@ pub struct Context {
     /// Proposals made or updated through this workspace (this MCP session or CLI command). An agent
     /// under an allowlist may withdraw only these.
     own_proposals: Mutex<std::collections::HashSet<i64>>,
+    /// Content hashes of files with pending proposals, by path, with the modification time and
+    /// size they were taken at: the proposal list checks staleness without re-reading each file.
+    pub(crate) proposal_hashes: Mutex<std::collections::HashMap<String, FileStamp>>,
 }
+
+/// A file's modification time and size, and its content hash at that point.
+pub(crate) type FileStamp = (std::time::SystemTime, u64, String);
 
 /// App data an agent writes directly, outside the vault's files, so it can't be proposed for
 /// review. Under `--may-change`, a write to one is refused unless the allowlist names its scope
@@ -465,6 +471,7 @@ impl Workspace {
             frozen_rules: Mutex::default(),
             change_allowlist: Mutex::new(None),
             own_proposals: Mutex::default(),
+            proposal_hashes: Mutex::default(),
         });
         if let Some(history) = &ctx
             .history

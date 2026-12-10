@@ -85,7 +85,9 @@ export default defineConfig({
   plugins: [coverageInstrumentation(), react(), excalidrawFonts()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
-  build: { target: "safari15", outDir: "dist", sourcemap: true, chunkSizeWarningLimit: 5000 },
+  // Hidden maps: the bundle check reads them, then `pnpm build` moves them out of dist (and so out
+  // of the app) into dist-maps.
+  build: { target: "safari15", outDir: "dist", sourcemap: "hidden", chunkSizeWarningLimit: 5000 },
   // e2e/ holds Playwright flows (pnpm e2e), not Vitest tests.
   test: {
     include: ["src/**/*.test.{ts,tsx}"],

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { collectInputs } from './build-inputs.mjs';
-import { decodeMappings, findLookbehind, packageOf } from './check-ui-bundle.mjs';
+import { decodeMappings, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) { const dir = mkdtempSync(join(tmpdir(), 'mosaic-inputs-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -100,4 +100,26 @@ test('UI bundle check decodes source maps and package names', () => {
   assert.equal(packageOf('../node_modules/.pnpm/a@1/node_modules/@scope/pkg/x.js'), '@scope/pkg');
   assert.equal(packageOf('../node_modules/marked/lib/marked.js'), 'marked');
   assert.equal(packageOf('../../src/markdown.ts'), undefined);
+});
+
+test('the UI build keeps source maps out of the bundle the app embeds', t => {
+  const dir = fixture(t), dist = join(dir, 'dist'), maps = join(dir, 'dist-maps');
+  chunk(dist, 'index-a.js', [[1, 'var s=(()=>{try{return!!RegExp(`(?<=1)(?<!1)`)}catch{return!1}})();']], sources);
+  writeFileSync(join(dist, 'index.css.map'), '{}');
+  mkdirSync(maps); writeFileSync(join(maps, 'stale.js.map'), '{}');
+  const cli = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist, '--move-maps', maps], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /Moved 2 source maps/);
+  assert.deepEqual(readdirSync(join(dist, 'assets')), ['index-a.js']);
+  assert.ok(!existsSync(join(dist, 'index.css.map')) && !existsSync(join(maps, 'stale.js.map')));
+  assert.ok(existsSync(join(maps, 'assets/index-a.js.map')) && existsSync(join(maps, 'index.css.map')));
+  // A failing check keeps the maps where the error report points, and maps never move into the bundle.
+  chunk(dist, 'index-b.js', [[0, 'var r=/(?<=a)b/;']], ['../../src/markdown.ts']);
+  assert.equal(spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist, '--move-maps', maps]).status, 1);
+  assert.ok(existsSync(join(dist, 'assets/index-b.js.map')));
+  assert.throws(() => moveMaps(dist, join(dist, 'maps')), /outside the bundle/);
+  assert.throws(() => moveMaps(dist, dist), /outside the bundle/);
+  // The real build wires it up: hidden maps (no sourceMappingURL) that the build script moves out.
+  assert.match(readFileSync(join(root, 'ui/vite.config.ts'), 'utf8'), /sourcemap: "hidden"/);
+  assert.match(JSON.parse(readFileSync(join(root, 'ui/package.json'), 'utf8')).scripts.build, /check-ui-bundle\.mjs dist --move-maps dist-maps$/);
 });

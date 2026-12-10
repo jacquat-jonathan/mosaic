@@ -20,7 +20,8 @@ import {
   type RefObject,
 } from "react";
 import { Button, Dialog, IconButton, Notice, TextField } from "../../design-system/components";
-import { api, onPlannerChanged } from "../../ipc/api";
+import { api } from "../../ipc/api";
+import { onPlannerReload } from "../../state/plannerChanges";
 import { errorMessage, type PlannerEpic, type PlannerTask, type PlannerTodo } from "../../ipc/types";
 import { openBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
@@ -120,19 +121,10 @@ export function TodoView() {
   useEffect(() => {
     void load();
   }, [load]);
+  // Changes made elsewhere: one reload per burst, shared with the other planner views.
   useEffect(() => {
-    let off: (() => void) | undefined;
-    let live = true;
-    void onPlannerChanged((change) => {
-      if (change.root === root) void load();
-    }).then((unsubscribe) => {
-      if (live) off = unsubscribe;
-      else unsubscribe();
-    });
-    return () => {
-      live = false;
-      off?.();
-    };
+    const subscription = onPlannerReload(root, () => void load());
+    return () => subscription.stop();
   }, [root, load]);
   // Reminder chips turn "due" with the clock.
   useEffect(() => {
@@ -177,9 +169,16 @@ export function TodoView() {
     await change(() => api.updatePlannerTodo(todo.id, { expected_revision: todo.revision, title: title.trim() }));
   };
   /** Puts an open to-do before `before` (an id, or null for the end of the open ones). */
-  const place = (todo: PlannerTodo, before: string | null) =>
-    // Past the last open item means before the first done one, so open items stay ahead of done ones.
-    change(() => api.movePlannerTodo(todo.id, todo.revision, before ?? done[0]?.id ?? null));
+  const place = (todo: PlannerTodo, before: string | null) => {
+    if (before === null) {
+      // Past the last open item means right after it in the stored order: a ticked item keeps its
+      // place, so it can sit anywhere, including before the last open one.
+      const others = todos.filter((item) => item.id !== todo.id),
+        last = open.filter((item) => item.id !== todo.id).at(-1);
+      before = last ? (others[others.indexOf(last) + 1]?.id ?? null) : null;
+    }
+    return change(() => api.movePlannerTodo(todo.id, todo.revision, before));
+  };
   const move = (todo: PlannerTodo, offset: -1 | 1) => {
     const index = open.findIndex((item) => item.id === todo.id);
     if (index < 0 || (offset === -1 && index === 0) || (offset === 1 && index === open.length - 1)) return;

@@ -1,6 +1,7 @@
 import { vaultOperation } from "./vaultSession";
 import { create } from "zustand";
-import { api, onPlannerChanged } from "../ipc/api";
+import { api } from "../ipc/api";
+import { onPlannerReload } from "./plannerChanges";
 import type { PlannerTask, PlannerTodo } from "../ipc/types";
 import { dayStamp } from "../daily";
 import { deriveNotifications, type Notification, type Upcoming } from "../notifications/registry";
@@ -240,8 +241,9 @@ export function startNotifications(root: string) {
     refreshTasks();
     refreshUpcoming();
   };
-  let live = true;
-  void onPlannerChanged(refreshPlanner).then((off) => (live ? offs.push(off) : off()));
+  // One reload per burst of planner changes, shared with the Board, calendar and to-do list.
+  const plannerReloads = onPlannerReload(root, refreshPlanner);
+  offs.push(() => plannerReloads.stop());
   window.addEventListener("focus", refreshPlanner);
   // Deadlines approach with the clock, not with an event.
   const timer = setInterval(refreshTasks, 15 * 60_000);
@@ -252,7 +254,6 @@ export function startNotifications(root: string) {
     else recompute();
   }, 60_000);
   return () => {
-    live = false;
     clearInterval(timer);
     clearInterval(minute);
     window.removeEventListener("focus", refreshPlanner);

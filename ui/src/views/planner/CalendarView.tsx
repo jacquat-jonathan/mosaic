@@ -5,7 +5,8 @@ import { Button, Notice, SegmentedControl } from "../../design-system/components
 import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDesign.css";
-import { api, inTauri, onPlannerChanged } from "../../ipc/api";
+import { api, inTauri } from "../../ipc/api";
+import { onPlannerReload } from "../../state/plannerChanges";
 import {
   errorMessage,
   type CalendarOverlayOccurrence,
@@ -41,6 +42,8 @@ import {
   type ResizeEdge,
   type CalendarMode,
   visibleDays,
+  CALENDAR_END_HOUR,
+  sessionHours,
 } from "./calendarModel";
 
 const MODE_KEY = "mosaic:planner-calendar-mode";
@@ -242,19 +245,10 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   useEffect(() => {
     void load();
   }, [load]);
+  // Changes made elsewhere: one reload per burst, shared with the other planner views.
   useEffect(() => {
-    let off: (() => void) | undefined;
-    let active = true;
-    void onPlannerChanged((change) => {
-      if (change.root === root) void load();
-    }).then((value) => {
-      if (active) off = value;
-      else value();
-    });
-    return () => {
-      active = false;
-      off?.();
-    };
+    const subscription = onPlannerReload(root, () => void load());
+    return () => subscription.stop();
   }, [root, load]);
   const refreshSubscriptions = useCallback(
     async (force = false) => {
@@ -319,12 +313,48 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       initialAllDay: allDay,
     });
   };
-  const sessionAction = async (action: () => Promise<unknown>) => {
+  /** Shows a written work session right away, with its new revision; the reload reconciles it. */
+  const applyWorkSession = (written: PlannerWorkSession) =>
+    setData(
+      (shown) =>
+        shown && {
+          ...shown,
+          work_sessions: shown.work_sessions.map((item) =>
+            item.session.id === written.id ? { ...item, session: written } : item,
+          ),
+        },
+    );
+  /** Shows a written event right away: the series' new revision, and where a single event or the
+   *  replaced occurrence now sits. */
+  const applyEvent = (written: PlannerEvent, occurrence: EventOccurrence) => {
+    const seriesId = written.series_id ?? written.id;
+    setEvents((list) => list.map((item) => (item.id === written.id ? written : item)));
+    setData(
+      (shown) =>
+        shown && {
+          ...shown,
+          events: shown.events.map((item) =>
+            item.series_id === seriesId && item.occurrence_key === occurrence.occurrence_key
+              ? {
+                  ...item,
+                  all_day: written.all_day,
+                  start_value: written.start_value,
+                  end_value: written.end_value,
+                  timezone: written.timezone,
+                }
+              : item,
+          ),
+        },
+    );
+  };
+  const sessionAction = async <T,>(action: () => Promise<T>, apply?: (written: T) => void) => {
     if (!current()) return;
     setActionError(null);
     try {
-      await action();
-      if (current()) await load();
+      const written = await action();
+      if (!current()) return;
+      apply?.(written);
+      await load();
     } catch (reason) {
       if (current()) setActionError(errorMessage(reason));
     }
@@ -394,7 +424,14 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         task_id: task.id,
         all_day: hour === null,
         start_value: hour === null ? day : localInstant(day, hour),
-        end_value: hour === null ? plusIsoDays(day, 1) : localInstant(day, hour + 1),
+        // As long as the task's estimate, ending by the last hour the calendar shows.
+        end_value:
+          hour === null
+            ? plusIsoDays(day, 1)
+            : localInstant(
+                day,
+                Math.max(hour + 0.25, Math.min(hour + sessionHours(task.estimate_minutes), CALENDAR_END_HOUR)),
+              ),
         timezone,
       }),
     );
@@ -415,14 +452,16 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           )
         : 1;
       if (session.all_day && session.start_value === day) return;
-      void sessionAction(() =>
-        api.updatePlannerWorkSession(session.id, {
-          expected_revision: session.revision,
-          all_day: true,
-          start_value: day,
-          end_value: plusIsoDays(day, duration),
-          timezone: session.timezone,
-        }),
+      void sessionAction(
+        () =>
+          api.updatePlannerWorkSession(session.id, {
+            expected_revision: session.revision,
+            all_day: true,
+            start_value: day,
+            end_value: plusIsoDays(day, duration),
+            timezone: session.timezone,
+          }),
+        applyWorkSession,
       );
       return;
     }
@@ -438,14 +477,16 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       Date.parse(end) === Date.parse(session.end_value)
     )
       return;
-    void sessionAction(() =>
-      api.updatePlannerWorkSession(session.id, {
-        expected_revision: session.revision,
-        all_day: false,
-        start_value: start,
-        end_value: end,
-        timezone: session.timezone,
-      }),
+    void sessionAction(
+      () =>
+        api.updatePlannerWorkSession(session.id, {
+          expected_revision: session.revision,
+          all_day: false,
+          start_value: start,
+          end_value: end,
+          timezone: session.timezone,
+        }),
+      applyWorkSession,
     );
   };
   const moveSessionToDay = (session: PlannerWorkSession, day: string) =>
@@ -459,6 +500,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         ...range,
         timezone: session.timezone,
       });
+      if (current()) applyWorkSession(written);
       return written.revision;
     });
   };
@@ -541,10 +583,11 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       recurrence_rule: occurrence.recurring ? null : series.recurrence_rule,
     };
     try {
-      if (occurrence.recurring)
-        await api.replacePlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key, input);
-      else await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision });
+      const written = occurrence.recurring
+        ? await api.replacePlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key, input)
+        : await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision });
       if (!current()) return;
+      applyEvent(written, occurrence);
       setEditor(null);
       await load();
     } catch (reason) {

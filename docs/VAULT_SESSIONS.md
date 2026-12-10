@@ -37,18 +37,17 @@ Commands that change a vault (or read state the UI keeps per vault) take the act
 `set_agent_rules`, `set_vault_preferences`, `set_template_config`, `create_note`,
 `link_mention`, `set_task`, `set_task_workflow`, `carry_over`, `mirror_agents`, `fix_links`,
 `restore_version`, `undo_change`, `accept_proposal`, `reject_proposal`, `index_health`,
-`rebuild_index` and every workflow command: `tessera_status`, `tessera_transcript`,
-`tessera_pending_approvals`, `tessera_approve`, `tessera_run`, `tessera_run_on` (the activation
-the item was chosen in), `tessera_test_event`, `tessera_cancel_waiting`, `tessera_stop`,
-`tessera_pause_all`, `tessera_pause_agent`, `tessera_set_max_chain_depth`,
-`tessera_set_max_run_minutes` and `tessera_dismiss_notice`. A run log captures its activation
-when it opens. None of them takes a root string any more: a root check can't tell A → B → A
-apart.
+`rebuild_index`, every `planner_*` command (reads included) and every workflow command:
+`tessera_status`, `tessera_transcript`, `tessera_pending_approvals`, `tessera_approve`,
+`tessera_run`, `tessera_run_on` (the activation the item was chosen in), `tessera_test_event`,
+`tessera_cancel_waiting`, `tessera_stop`, `tessera_pause_all`, `tessera_pause_agent`,
+`tessera_set_max_chain_depth`, `tessera_set_max_run_minutes` and `tessera_dismiss_notice`. A
+run log captures its activation when it opens. None of them takes a root string any more: a
+root check can't tell A → B → A apart.
 `ui/src/ipc/api.ts` fills it from `sessionGeneration()` unless the caller captured it
-when the person acted (forms capture it when they open, vault preferences when they load).
-Still unguarded: the planner commands (`src-tauri/src/planner.rs`). They change the planner
-database of whichever vault is open; converting them is the same mechanical change and is
-planned together with the owners of that module.
+when the person acted: forms capture it when they open, vault preferences when they load, and
+the planner's task, epic, event and work-session editors and its import and archive dialogs when
+they open.
 
 The browser mock emits the same session fields as the native host. Legacy test
 fixtures without a token are accepted only while their active fixture has no token.

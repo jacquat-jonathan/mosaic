@@ -69,8 +69,27 @@ test("events and work sessions starting soon become reminders", () => {
       { id: "e3:k", kind: "event", title: "Started", start: now - 60_000 },
     ],
   });
-  expect(derived.map((n) => n.id)).toEqual(["starting-soon:event:e1:k", "starting-soon:session:s1"].reverse());
+  expect(derived.map((n) => n.id)).toEqual(
+    [
+      `starting-soon:event:e1:k:${now + 5 * 60_000}`,
+      `starting-soon:session:s1:${now + STARTING_SOON_MINUTES * 60_000}`,
+    ].reverse(),
+  );
   expect(derived.every((n) => n.target.view === "calendar")).toBe(true);
+});
+
+test("a session moved to a later time is announced again", () => {
+  registerBuiltInSources();
+  const soon = (start: number) =>
+    deriveNotifications({
+      now: new Date(start - 5 * 60_000),
+      proposals: [],
+      runs: [],
+      tasks: [],
+      upcoming: [{ id: "s1", kind: "session", title: "Write report", start }],
+    })[0].id;
+  // Dismissed or handled at 09:55 for 10:00; the same session moved to 14:00 is a new reminder.
+  expect(soon(now)).not.toBe(soon(now + 4 * 3_600_000));
 });
 
 test("a run on a note shows a banner only once it ends, without the note or the person's answer", () => {

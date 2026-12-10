@@ -1,4 +1,5 @@
 import { vaultOperation } from "./vaultSession";
+import { useEffect } from "react";
 import { create } from "zustand";
 import { useUi } from "./ui";
 import { dayStamp } from "../daily";
@@ -13,6 +14,8 @@ interface Planning {
   views: PlanningView[];
   selectedDay: string;
   restore(root: string): void;
+  /** Moves the day on to today once the date has changed. */
+  followToday(): void;
   create(): Promise<void>;
 }
 export const usePlanning = create<Planning>((set, get) => ({
@@ -29,6 +32,10 @@ export const usePlanning = create<Planning>((set, get) => ({
       /* Empty on invalid storage. */
     }
     set({ root, views, selectedDay: dayStamp() });
+  },
+  followToday() {
+    const today = dayStamp();
+    if (get().selectedDay !== today) set({ selectedDay: today });
   },
   async create() {
     const current = vaultOperation();
@@ -50,3 +57,20 @@ export const usePlanning = create<Planning>((set, get) => ({
     }
   },
 }));
+
+/** Keeps `selectedDay` on today while the app stays open overnight: checked every minute and when
+ *  the window comes back. */
+export function useFollowToday() {
+  useEffect(() => {
+    const follow = () => usePlanning.getState().followToday();
+    const visible = () => document.visibilityState === "visible" && follow();
+    const timer = window.setInterval(follow, 60_000);
+    window.addEventListener("focus", follow);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", follow);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
+}

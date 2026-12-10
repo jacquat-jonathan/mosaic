@@ -16,10 +16,11 @@ import {
 } from "../../ipc/types";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
-import { PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
+import { openSubtaskCount, PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 import { ReminderPicker } from "./ReminderPicker";
+import { sessionGeneration } from "../../state/vaultSession";
 
 /** The editor's unsaved edits, while it has some. */
 export interface TaskDraft {
@@ -66,6 +67,8 @@ export function TaskEditor({
   /** Called with the draft once the fields are edited, and with `null` once they no longer are. */
   onDraft?(draft: TaskDraft | null): void;
 }) {
+  /** The vault activation this editor opened in: its changes are refused once another one is active. */
+  const [generation] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root);
   const identity = `${root}/${task.id}/${task.revision}`;
   const activeIdentity = useRef(identity),
@@ -103,16 +106,16 @@ export function TaskEditor({
   useEffect(() => {
     let live = true;
     setListed(null);
-    api.plannerTodos().then(
+    api.plannerTodos(generation).then(
       (todos) => live && setListed(todos.some((todo) => todo.task_id === task.id)),
       () => live && setListed(false),
     );
     return () => {
       live = false;
     };
-  }, [task.id]);
+  }, [task.id, generation]);
   const addToTodo = async () => {
-    await api.createPlannerTodo({ title: "", task_id: task.id });
+    await api.createPlannerTodo({ title: "", task_id: task.id }, generation);
     if (current()) setListed(true);
   };
   /** The revision this editor wrote last: the Board reloading it doesn't clear a later write's error. */
@@ -199,15 +202,19 @@ export function TaskEditor({
   };
   const save = async () => {
     const value = await run(() =>
-      api.updatePlannerTask(task.id, {
-        expected_revision: base.current.revision,
-        title,
-        description,
-        due_date: due || null,
-        clear_due_date: !due,
-        estimate_minutes: estimate ? Number(estimate) : null,
-        clear_estimate: !estimate,
-      }),
+      api.updatePlannerTask(
+        task.id,
+        {
+          expected_revision: base.current.revision,
+          title,
+          description,
+          due_date: due || null,
+          clear_due_date: !due,
+          estimate_minutes: estimate ? Number(estimate) : null,
+          clear_estimate: !estimate,
+        },
+        generation,
+      ),
     );
     // The Board reloads the task later: until then the saved task is the one the fields compare with.
     if (value && live.current) {
@@ -301,7 +308,7 @@ export function TaskEditor({
     void showMenuWhenReady(bounds.left, bounds.bottom + 4, build, trigger);
   };
   const futurePolicy = async () => {
-    const future = (await api.plannerWorkSessions(task.id, false)).filter(
+    const future = (await api.plannerWorkSessions(task.id, false, generation)).filter(
       (session) =>
         (!session.all_day && session.start_value > new Date().toISOString()) ||
         (session.all_day && session.start_value > isoDay(new Date())),
@@ -330,7 +337,7 @@ export function TaskEditor({
   const status = async (next: PlannerTaskStatus) => {
     if (next === task.status) return;
     if (next === "done") {
-      const open = tasks.some((item) => item.parent_id === task.id && item.status !== "done" && !item.archived_at);
+      const open = openSubtaskCount(tasks, task.id) > 0;
       if (
         open &&
         !(await useUi.getState().ask({
@@ -343,31 +350,39 @@ export function TaskEditor({
       if (!current()) return;
       const policy = await futurePolicy();
       if (!policy || !current()) return;
-      return writeFrom((from) => api.completePlannerTask(from.id, from.revision, open, policy));
+      return writeFrom((from) => api.completePlannerTask(from.id, from.revision, open, policy, generation));
     }
     if (task.status === "done") {
       return writeFrom(async (from, still) => {
-        const reopened = await api.reopenPlannerTask(from.id, from.revision);
+        const reopened = await api.reopenPlannerTask(from.id, from.revision, generation);
         if (!still()) return reopened;
         return next === "new"
           ? reopened
-          : api.movePlannerTask(reopened.id, {
-              expected_revision: reopened.revision,
-              epic_id: reopened.epic_id,
-              parent_id: reopened.parent_id,
-              status: next,
-              position: reopened.position,
-            });
+          : api.movePlannerTask(
+              reopened.id,
+              {
+                expected_revision: reopened.revision,
+                epic_id: reopened.epic_id,
+                parent_id: reopened.parent_id,
+                status: next,
+                position: reopened.position,
+              },
+              generation,
+            );
       });
     }
     return writeFrom((from) =>
-      api.movePlannerTask(from.id, {
-        expected_revision: from.revision,
-        epic_id: from.epic_id,
-        parent_id: from.parent_id,
-        status: next,
-        position: from.position,
-      }),
+      api.movePlannerTask(
+        from.id,
+        {
+          expected_revision: from.revision,
+          epic_id: from.epic_id,
+          parent_id: from.parent_id,
+          status: next,
+          position: from.position,
+        },
+        generation,
+      ),
     );
   };
   /**
@@ -406,7 +421,7 @@ export function TaskEditor({
   };
   /** Sets or removes the reminder. */
   const remind = (remindAt: string | null) =>
-    writeFrom((from) => api.setPlannerTaskReminder(from.id, from.revision, remindAt));
+    writeFrom((from) => api.setPlannerTaskReminder(from.id, from.revision, remindAt, generation));
   const moveEpic = async (epicId: string | null) => {
     let parent = task.parent_id;
     if (parent && epicId !== task.epic_id) {
@@ -421,18 +436,22 @@ export function TaskEditor({
       parent = null;
     }
     await writeFrom((from) =>
-      api.movePlannerTask(from.id, {
-        expected_revision: from.revision,
-        epic_id: epicId,
-        parent_id: parent,
-        status: from.status,
-        position: from.position,
-      }),
+      api.movePlannerTask(
+        from.id,
+        {
+          expected_revision: from.revision,
+          epic_id: epicId,
+          parent_id: parent,
+          status: from.status,
+          position: from.position,
+        },
+        generation,
+      ),
     );
   };
   const archive = async () => {
     if (!(await useUi.getState().ask({ title: "Archive task?", body: task.title, confirmLabel: "Archive" }))) return;
-    await run(() => api.archivePlannerTask(task.id, task.revision), true);
+    await run(() => api.archivePlannerTask(task.id, task.revision, generation), true);
   };
   const trash = async () => {
     if (
@@ -443,7 +462,7 @@ export function TaskEditor({
       }))
     )
       return;
-    await run(() => api.trashPlannerTask(task.id, task.revision), true);
+    await run(() => api.trashPlannerTask(task.id, task.revision, generation), true);
   };
   const addSubtask = async () => {
     const title = await useUi
@@ -451,15 +470,18 @@ export function TaskEditor({
       .askText({ title: "New subtask", value: "", placeholder: `Part of ${task.title}` });
     if (!title?.trim()) return;
     await run(async () => {
-      await api.createPlannerTask({
-        epic_id: task.epic_id,
-        parent_id: task.id,
-        title: title.trim(),
-        description: "",
-        status: "new",
-        due_date: null,
-        estimate_minutes: null,
-      });
+      await api.createPlannerTask(
+        {
+          epic_id: task.epic_id,
+          parent_id: task.id,
+          title: title.trim(),
+          description: "",
+          status: "new",
+          due_date: null,
+          estimate_minutes: null,
+        },
+        generation,
+      );
       return task;
     });
   };
@@ -475,44 +497,70 @@ export function TaskEditor({
     )
       return;
     await writeFrom((from) =>
-      api.movePlannerTask(from.id, {
-        expected_revision: from.revision,
-        epic_id: from.epic_id,
-        parent_id: null,
-        status: from.status,
-        position: from.position + 1024,
-      }),
+      api.movePlannerTask(
+        from.id,
+        {
+          expected_revision: from.revision,
+          epic_id: from.epic_id,
+          parent_id: null,
+          status: from.status,
+          position: from.position + 1024,
+        },
+        generation,
+      ),
     );
   };
+  /** Moves the task past its neighbour in its column; the core renumbers the column when needed. */
   const reorder = (direction: -1 | 1) =>
-    writeFrom((from) =>
-      api.movePlannerTask(from.id, {
-        expected_revision: from.revision,
-        epic_id: from.epic_id,
-        parent_id: from.parent_id,
-        status: from.status,
-        position: from.position + direction * 1536,
-      }),
-    );
+    writeFrom((from) => {
+      const column = tasks
+          .filter(
+            (item) =>
+              item.id !== from.id &&
+              item.epic_id === from.epic_id &&
+              item.parent_id === from.parent_id &&
+              // A subtask moves within its parent's list, which holds every status.
+              (from.parent_id !== null || item.status === from.status),
+          )
+          .concat(from)
+          .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)),
+        index = column.findIndex((item) => item.id === from.id),
+        before = direction === -1 ? column[index - 1] : column[index + 2],
+        last = column[column.length - 1];
+      if (direction === -1 ? index <= 0 : index >= column.length - 1) return Promise.resolve(from);
+      return api.movePlannerTask(
+        from.id,
+        {
+          expected_revision: from.revision,
+          epic_id: from.epic_id,
+          parent_id: from.parent_id,
+          status: from.status,
+          position: last.position + 1024,
+          before_id: before?.id,
+        },
+        generation,
+      );
+    });
   const orderSubtask = (child: PlannerTask, beforeId: string | null) => {
     if (readOnly || disabled) return;
     const siblings = hierarchy.get(child.parent_id ?? "") ?? [];
     const next = reorderTasks(siblings, child.id, beforeId);
-    const changed = next.filter(
-      (item) => siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
-    );
-    if (!changed.length) return;
+    const moved = next.find((item) => item.id === child.id);
+    if (!moved || siblings.find((sibling) => sibling.id === child.id)?.position === moved.position) return;
+    // One move: the core renumbers the siblings itself when there is no gap left before the target.
     void run(async () => {
-      for (const item of changed) {
-        if (!current()) return task;
-        await api.movePlannerTask(item.id, {
-          expected_revision: item.revision,
-          epic_id: item.epic_id,
-          parent_id: item.parent_id,
-          status: item.status,
-          position: item.position,
-        });
-      }
+      await api.movePlannerTask(
+        child.id,
+        {
+          expected_revision: child.revision,
+          epic_id: child.epic_id,
+          parent_id: child.parent_id,
+          status: child.status,
+          position: moved.position,
+          before_id: beforeId ?? undefined,
+        },
+        generation,
+      );
       return task;
     });
   };
@@ -780,12 +828,18 @@ export function TaskEditor({
       <ActivityTimeline kind="task" id={task.id} revision={task.revision} designSystem />
       <footer>
         {task.trashed_at ? (
-          <Button disabled={disabled} onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision))}>
+          <Button
+            disabled={disabled}
+            onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision, generation))}
+          >
             Restore
           </Button>
         ) : task.archived_at ? (
           <>
-            <Button disabled={disabled} onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision))}>
+            <Button
+              disabled={disabled}
+              onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision, generation))}
+            >
               Restore
             </Button>
             <Button variant="danger" disabled={disabled} onClick={() => void decide(trash)}>

@@ -6,6 +6,7 @@ import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { ActivityTimeline } from "./ActivityTimeline";
 import "./epicEditor.css";
+import { sessionGeneration } from "../../state/vaultSession";
 
 export function EpicEditor({
   epic,
@@ -20,6 +21,8 @@ export function EpicEditor({
   onDone(): void;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
+  /** The vault activation this editor opened in: its changes are refused once another one is active. */
+  const [generation] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root);
   const live = useRef(true),
     lock = useRef(false),
@@ -42,8 +45,13 @@ export function EpicEditor({
     setBusy(true);
     setError(null);
     try {
-      if (epic) await api.updatePlannerEpic(epic.id, { expected_revision: epic.revision, title: title.trim(), color });
-      else await api.createPlannerEpic({ title: title.trim(), description: "", color });
+      if (epic)
+        await api.updatePlannerEpic(
+          epic.id,
+          { expected_revision: epic.revision, title: title.trim(), color },
+          generation,
+        );
+      else await api.createPlannerEpic({ title: title.trim(), description: "", color }, generation);
       if (current()) onDone();
     } catch (reason) {
       if (current()) setError(errorMessage(reason));

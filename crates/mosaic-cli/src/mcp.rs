@@ -434,6 +434,10 @@ struct MovePlannerTaskArgs {
     /// Board position. Omit to append after the other tasks in the destination group.
     #[serde(default)]
     position: Option<i64>,
+    /// Put the task just before this task of the destination group instead (position is then
+    /// ignored); Mosaic renumbers the group when needed.
+    #[serde(default)]
+    before_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -566,7 +570,28 @@ struct TodoTaskView {
     trashed: bool,
 }
 
-fn todo_views(todos: Vec<Todo>, tasks: &[PlannerTask]) -> Vec<TodoView> {
+/// The ids of the tasks active planning shows, and of those not in Trash: a task counts as
+/// archived or trashed when it, a parent task or its epic is.
+struct TaskVisibility {
+    active: std::collections::HashSet<String>,
+    not_trashed: std::collections::HashSet<String>,
+}
+
+impl TaskVisibility {
+    fn of(ws: &Workspace) -> std::result::Result<Self, String> {
+        let ids = |tasks: Vec<PlannerTask>| tasks.into_iter().map(|task| task.id).collect();
+        Ok(Self {
+            active: ids(ws.planner.tasks(false, false).map_err(err)?),
+            not_trashed: ids(ws.planner.tasks(true, false).map_err(err)?),
+        })
+    }
+}
+
+fn todo_views(
+    todos: Vec<Todo>,
+    tasks: &[PlannerTask],
+    visibility: &TaskVisibility,
+) -> Vec<TodoView> {
     todos
         .into_iter()
         .map(|todo| {
@@ -580,8 +605,8 @@ fn todo_views(todos: Vec<Todo>, tasks: &[PlannerTask]) -> Vec<TodoView> {
                     status: task.status,
                     epic_id: task.epic_id.clone(),
                     due_date: task.due_date.clone(),
-                    archived: task.archived_at.is_some(),
-                    trashed: task.trashed_at.is_some(),
+                    archived: !visibility.active.contains(&task.id),
+                    trashed: !visibility.not_trashed.contains(&task.id),
                 });
             TodoView {
                 id: todo.id,
@@ -604,6 +629,7 @@ enum ActivityKindArg {
     Task,
     Event,
     WorkSession,
+    Todo,
 }
 
 impl ActivityKindArg {
@@ -613,6 +639,7 @@ impl ActivityKindArg {
             Self::Task => "task",
             Self::Event => "event",
             Self::WorkSession => "work_session",
+            Self::Todo => "todo",
         }
     }
 }
@@ -667,6 +694,10 @@ struct UpdatePlannerEpicArgs {
     /// Board order: epics are listed by ascending position.
     #[serde(default)]
     position: Option<i64>,
+    /// Put the epic just before this epic instead (position is then ignored); Mosaic renumbers the
+    /// epics when needed.
+    #[serde(default)]
+    before_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1499,13 +1530,15 @@ impl MosaicMcp {
 
     /// To-dos as the person sees them, with their Board tasks' titles and statuses.
     fn todo_result(&self, todos: Vec<Todo>) -> ToolResult {
-        let tasks = self.ws().planner.tasks(true, true).map_err(err)?;
-        ok(todo_views(todos, &tasks))
+        let ws = self.ws();
+        let tasks = ws.planner.tasks(true, true).map_err(err)?;
+        ok(todo_views(todos, &tasks, &TaskVisibility::of(&ws)?))
     }
 
     fn one_todo(&self, todo: Todo) -> ToolResult {
-        let tasks = self.ws().planner.tasks(true, true).map_err(err)?;
-        ok(todo_views(vec![todo], &tasks).pop())
+        let ws = self.ws();
+        let tasks = ws.planner.tasks(true, true).map_err(err)?;
+        ok(todo_views(vec![todo], &tasks, &TaskVisibility::of(&ws)?).pop())
     }
 
     fn tick_todo(&self, a: PlannerTodoRevisionArgs, done: bool) -> ToolResult {
@@ -1893,7 +1926,7 @@ impl MosaicMcp {
                         task.id != a.id
                             && task.epic_id == a.epic_id
                             && task.parent_id == a.parent_id
-                            && task.status == status
+                            && (a.parent_id.is_some() || task.status == status)
                     })
                     .map(|task| task.position)
                     .max()
@@ -1911,6 +1944,7 @@ impl MosaicMcp {
                     parent_id: a.parent_id,
                     status,
                     position,
+                    before_id: a.before_id,
                 },
             )
             .map_err(err)
@@ -2164,7 +2198,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner's activity feed, newest first: what changed on the Board and in the calendar, when (occurred_at, UTC), by whom (source: app, cli, agent or external; actor: the agent name), what (action and a self-contained summary), which fields (changes: field, from, to), why when it was a consequence (reason), plus a one-line `text`. Filter by entity_kind (epic, task, event, work_session) and entity_id for one item. Pages of `limit` entries; pass next_before_id as before_id for older ones (null: no more). Full before/after records only with include_snapshots. For one task's whole history oldest first, use planner_task_history."
+        description = "The planner's activity feed, newest first: what changed on the Board and in the calendar, when (occurred_at, UTC), by whom (source: app, cli, agent or external; actor: the agent name), what (action and a self-contained summary), which fields (changes: field, from, to), why when it was a consequence (reason), plus a one-line `text`. Filter by entity_kind (epic, task, event, work_session, todo) and entity_id for one item. Pages of `limit` entries; pass next_before_id as before_id for older ones (null: no more). Full before/after records only with include_snapshots. For one task's whole history oldest first, use planner_task_history."
     )]
     async fn list_planner_activity(
         &self,
@@ -2229,6 +2263,7 @@ impl MosaicMcp {
                     description: a.description,
                     color: a.color,
                     position: a.position,
+                    before_id: a.before_id,
                 },
             )
             .map_err(err)
@@ -2278,7 +2313,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Export the whole planner as the app's backup export, returned as the tool result: format json (epics, tasks, work sessions, events and all activity, archived and trashed included) or csv (one row per epic, task, work session and event). Mosaic writes no file; save it with create_file if the person wants one in the vault. Large exports come in pages ending at a line break: `content` is this page, and next_cursor (null on the last page) fetches the next with the same format; the pages joined are one export. A cursor is refused with code conflict once the planner changed; start again without one."
+        description = "Export the whole planner as the app's backup export, returned as the tool result: format json (epics, tasks, work sessions, events with their cancelled or replaced occurrences, to-dos and all activity, archived and trashed included) or csv (one row per epic, task, work session, event, event exception and to-do). Mosaic writes no file; save it with create_file if the person wants one in the vault. Large exports come in pages ending at a line break: `content` is this page, and next_cursor (null on the last page) fetches the next with the same format; the pages joined are one export. A cursor is refused with code conflict once the planner changed; start again without one."
     )]
     async fn export_planner(&self, Parameters(a): Parameters<ExportPlannerArgs>) -> ToolResult {
         let format = a.format.as_str();

@@ -47,6 +47,27 @@ test("explicit recovery restores before reopening while preserving the workspace
   expect(restore.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0]);
 });
 
+test("the confirmation says when the backup was taken", async () => {
+  const backupAt = "2026-11-20T09:30:00Z";
+  useVault.setState({
+    vault: {
+      root: "/vault",
+      name: "Vault",
+      planner_unavailable: {
+        code: "planner_corrupt",
+        message: "Database damaged",
+        can_restore: true,
+        backup_at: backupAt,
+      },
+    },
+  });
+  const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(false);
+  render(<PlannerUnavailable />);
+  fireEvent.click(screen.getByRole("button", { name: "Restore planner backup" }));
+  await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+  expect(ask.mock.calls[0][0].body).toContain(new Date(backupAt).toLocaleString());
+});
+
 test("failed restore remains visible and never reopens or hides notes", async () => {
   vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
   vi.spyOn(api, "restorePlannerBackup").mockRejectedValue(new Error("Backup unavailable"));

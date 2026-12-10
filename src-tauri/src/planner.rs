@@ -19,31 +19,72 @@ pub(crate) struct PlannerChanged {
     affected_ids: Vec<String>,
 }
 
+/// The last planner revision announced, and for which workspace: the `.mosaic` watcher also sees
+/// the app's own writes (their journal files), which a command has already announced.
+static LAST_ANNOUNCED: std::sync::Mutex<Option<(usize, i64)>> = std::sync::Mutex::new(None);
+
+/// Records `revision` as announced for `workspace`; false when it already was.
+fn announce(workspace: &Arc<Workspace>, revision: i64) -> bool {
+    let key = (Arc::as_ptr(workspace) as usize, revision);
+    let mut last = LAST_ANNOUNCED.lock().unwrap_or_else(|p| p.into_inner());
+    if *last == Some(key) {
+        return false;
+    }
+    *last = Some(key);
+    true
+}
+
+/// Emits `planner-changed` after a write. Best effort: the write has committed, so failing to
+/// read the new revision must not turn it into an error the caller would retry.
 pub(crate) fn changed(
     app: &AppHandle,
     workspace: &Arc<Workspace>,
     affected_ids: Vec<String>,
 ) -> CmdResult<()> {
+    emit_changed(app, workspace, affected_ids, false);
+    Ok(())
+}
+
+/// For the `.mosaic` watcher: emits only when the planner's revision moved since the last
+/// announcement, so the app's own writes aren't reloaded twice.
+pub(crate) fn changed_on_disk(app: &AppHandle, workspace: &Arc<Workspace>) {
+    emit_changed(app, workspace, Vec::new(), true);
+}
+
+fn emit_changed(
+    app: &AppHandle,
+    workspace: &Arc<Workspace>,
+    affected_ids: Vec<String>,
+    only_new: bool,
+) {
     let Some(session) = app.state::<AppState>().session_for(workspace) else {
-        return Ok(());
+        return;
     };
+    let Ok(summary) = workspace.planner.summary() else {
+        return;
+    };
+    if !announce(workspace, summary.revision) && only_new {
+        return;
+    }
     app.emit(
         "planner-changed",
         PlannerChanged {
             session,
             root: workspace.vault.root().display().to_string(),
-            revision: workspace.planner.summary()?.revision,
+            revision: summary.revision,
             affected_ids,
         },
     )
     .ok();
-    Ok(())
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_summary(state: State<AppState>) -> CmdResult<PlannerSummary> {
-    state.get()?.planner.summary()
+pub(crate) fn planner_summary(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<PlannerSummary> {
+    state.get_for(&generation)?.planner.summary()
 }
 
 #[tauri::command(async)]
@@ -52,8 +93,12 @@ pub(crate) fn planner_activity(
     state: State<AppState>,
     entity_kind: String,
     entity_id: String,
+    generation: String,
 ) -> CmdResult<Vec<ActivityEntry>> {
-    state.get()?.planner.activity(&entity_kind, &entity_id)
+    state
+        .get_for(&generation)?
+        .planner
+        .activity(&entity_kind, &entity_id)
 }
 
 #[tauri::command(async)]
@@ -62,9 +107,10 @@ pub(crate) fn planner_epics(
     state: State<AppState>,
     include_archived: bool,
     include_trashed: bool,
+    generation: String,
 ) -> CmdResult<Vec<Epic>> {
     state
-        .get()?
+        .get_for(&generation)?
         .planner
         .epics(include_archived, include_trashed)
 }
@@ -75,9 +121,10 @@ pub(crate) fn planner_tasks(
     state: State<AppState>,
     include_archived: bool,
     include_trashed: bool,
+    generation: String,
 ) -> CmdResult<Vec<PlannerTask>> {
     state
-        .get()?
+        .get_for(&generation)?
         .planner
         .tasks(include_archived, include_trashed)
 }
@@ -88,8 +135,9 @@ pub(crate) fn planner_create_epic(
     app: AppHandle,
     state: State<AppState>,
     input: CreateEpic,
+    generation: String,
 ) -> CmdResult<Epic> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let epic = workspace.planner.create_epic(input)?;
     changed(&app, &workspace, vec![epic.id.clone()])?;
     Ok(epic)
@@ -102,10 +150,11 @@ pub(crate) fn planner_update_epic(
     state: State<AppState>,
     id: String,
     input: UpdateEpic,
+    generation: String,
 ) -> CmdResult<Epic> {
-    let workspace = state.get()?;
-    let epic = workspace.planner.update_epic(&id, input)?;
-    changed(&app, &workspace, vec![epic.id.clone()])?;
+    let workspace = state.get_for(&generation)?;
+    let (epic, affected) = workspace.planner.update_epic_changing(&id, input)?;
+    changed(&app, &workspace, affected)?;
     Ok(epic)
 }
 
@@ -118,8 +167,9 @@ macro_rules! epic_lifecycle {
             state: State<AppState>,
             id: String,
             expected_revision: i64,
+            generation: String,
         ) -> CmdResult<Epic> {
-            let workspace = state.get()?;
+            let workspace = state.get_for(&generation)?;
             let epic = workspace.planner.$method(&id, expected_revision)?;
             changed(&app, &workspace, vec![epic.id.clone()])?;
             Ok(epic)
@@ -137,8 +187,9 @@ pub(crate) fn planner_create_task(
     app: AppHandle,
     state: State<AppState>,
     input: CreateTask,
+    generation: String,
 ) -> CmdResult<PlannerTask> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let task = workspace.planner.create_task(input)?;
     changed(&app, &workspace, vec![task.id.clone()])?;
     Ok(task)
@@ -151,8 +202,9 @@ pub(crate) fn planner_update_task(
     state: State<AppState>,
     id: String,
     input: UpdateTask,
+    generation: String,
 ) -> CmdResult<PlannerTask> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let task = workspace.planner.update_task(&id, input)?;
     changed(&app, &workspace, vec![task.id.clone()])?;
     Ok(task)
@@ -165,10 +217,11 @@ pub(crate) fn planner_move_task(
     state: State<AppState>,
     id: String,
     input: MoveTask,
+    generation: String,
 ) -> CmdResult<PlannerTask> {
-    let workspace = state.get()?;
-    let task = workspace.planner.move_task(&id, input)?;
-    changed(&app, &workspace, vec![task.id.clone()])?;
+    let workspace = state.get_for(&generation)?;
+    let (task, affected) = workspace.planner.move_task_changing(&id, input)?;
+    changed(&app, &workspace, affected)?;
     Ok(task)
 }
 
@@ -181,8 +234,9 @@ pub(crate) fn planner_complete_task(
     expected_revision: i64,
     allow_incomplete_subtasks: bool,
     future_sessions: FutureSessionPolicy,
+    generation: String,
 ) -> CmdResult<PlannerTask> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let task = workspace.planner.complete_task(
         &id,
         expected_revision,
@@ -203,8 +257,9 @@ pub(crate) fn planner_set_task_reminder(
     id: String,
     expected_revision: i64,
     remind_at: Option<String>,
+    generation: String,
 ) -> CmdResult<PlannerTask> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let task = workspace
         .planner
         .set_task_reminder(&id, expected_revision, remind_at.as_deref())?;
@@ -221,8 +276,9 @@ macro_rules! task_lifecycle {
             state: State<AppState>,
             id: String,
             expected_revision: i64,
+            generation: String,
         ) -> CmdResult<PlannerTask> {
-            let workspace = state.get()?;
+            let workspace = state.get_for(&generation)?;
             let task = workspace.planner.$method(&id, expected_revision)?;
             changed(&app, &workspace, vec![task.id.clone()])?;
             Ok(task)
@@ -237,8 +293,8 @@ task_lifecycle!(planner_trash_task, trash_task);
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_todos(state: State<AppState>) -> CmdResult<Vec<Todo>> {
-    state.get()?.planner.todos()
+pub(crate) fn planner_todos(state: State<AppState>, generation: String) -> CmdResult<Vec<Todo>> {
+    state.get_for(&generation)?.planner.todos()
 }
 
 #[tauri::command(async)]
@@ -247,8 +303,9 @@ pub(crate) fn planner_create_todo(
     app: AppHandle,
     state: State<AppState>,
     input: CreateTodo,
+    generation: String,
 ) -> CmdResult<Todo> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let todo = workspace.planner.create_todo(input)?;
     changed(&app, &workspace, vec![todo.id.clone()])?;
     Ok(todo)
@@ -261,8 +318,9 @@ pub(crate) fn planner_update_todo(
     state: State<AppState>,
     id: String,
     input: UpdateTodo,
+    generation: String,
 ) -> CmdResult<Todo> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let todo = workspace.planner.update_todo(&id, input)?;
     changed(&app, &workspace, vec![todo.id.clone()])?;
     Ok(todo)
@@ -278,8 +336,9 @@ pub(crate) fn planner_set_todo_reminder(
     id: String,
     expected_revision: i64,
     remind_at: Option<String>,
+    generation: String,
 ) -> CmdResult<Todo> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let todo = workspace
         .planner
         .set_todo_reminder(&id, expected_revision, remind_at.as_deref())?;
@@ -296,8 +355,9 @@ pub(crate) fn planner_move_todo(
     id: String,
     expected_revision: i64,
     before_id: Option<String>,
+    generation: String,
 ) -> CmdResult<Vec<Todo>> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let todos = workspace
         .planner
         .move_todo(&id, expected_revision, before_id.as_deref())?;
@@ -312,8 +372,9 @@ pub(crate) fn planner_delete_todo(
     state: State<AppState>,
     id: String,
     expected_revision: i64,
+    generation: String,
 ) -> CmdResult<()> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     workspace.planner.delete_todo(&id, expected_revision)?;
     changed(&app, &workspace, vec![id])?;
     Ok(())
@@ -324,8 +385,9 @@ pub(crate) fn planner_delete_todo(
 pub(crate) fn planner_clear_completed_todos(
     app: AppHandle,
     state: State<AppState>,
+    generation: String,
 ) -> CmdResult<u32> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let removed = workspace.planner.clear_completed_todos()?;
     changed(&app, &workspace, vec![])?;
     Ok(removed as u32)
@@ -337,9 +399,10 @@ pub(crate) fn planner_work_sessions(
     state: State<AppState>,
     task_id: Option<String>,
     include_cancelled: bool,
+    generation: String,
 ) -> CmdResult<Vec<WorkSession>> {
     state
-        .get()?
+        .get_for(&generation)?
         .planner
         .work_sessions(task_id.as_deref(), include_cancelled)
 }
@@ -350,8 +413,9 @@ pub(crate) fn planner_create_work_session(
     app: AppHandle,
     state: State<AppState>,
     input: CreateWorkSession,
+    generation: String,
 ) -> CmdResult<WorkSession> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let session = workspace.planner.create_work_session(input)?;
     changed(
         &app,
@@ -368,8 +432,9 @@ pub(crate) fn planner_update_work_session(
     state: State<AppState>,
     id: String,
     input: UpdateWorkSession,
+    generation: String,
 ) -> CmdResult<WorkSession> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let session = workspace.planner.update_work_session(&id, input)?;
     changed(
         &app,
@@ -386,8 +451,9 @@ pub(crate) fn planner_cancel_work_session(
     state: State<AppState>,
     id: String,
     expected_revision: i64,
+    generation: String,
 ) -> CmdResult<WorkSession> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let session = workspace
         .planner
         .cancel_work_session(&id, expected_revision)?;
@@ -405,8 +471,12 @@ pub(crate) fn planner_calendar_range(
     state: State<AppState>,
     from: String,
     to: String,
+    generation: String,
 ) -> CmdResult<CalendarRange> {
-    state.get()?.planner.calendar_range(&from, &to)
+    state
+        .get_for(&generation)?
+        .planner
+        .calendar_range(&from, &to)
 }
 
 #[tauri::command(async)]
@@ -415,9 +485,10 @@ pub(crate) fn planner_events(
     state: State<AppState>,
     include_archived: bool,
     include_trashed: bool,
+    generation: String,
 ) -> CmdResult<Vec<PlannerEvent>> {
     state
-        .get()?
+        .get_for(&generation)?
         .planner
         .events(include_archived, include_trashed)
 }
@@ -428,8 +499,9 @@ pub(crate) fn planner_create_event(
     app: AppHandle,
     state: State<AppState>,
     input: CreateEvent,
+    generation: String,
 ) -> CmdResult<PlannerEvent> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let event = workspace.planner.create_event(input)?;
     changed(&app, &workspace, vec![event.id.clone()])?;
     Ok(event)
@@ -442,8 +514,9 @@ pub(crate) fn planner_update_event(
     state: State<AppState>,
     id: String,
     input: UpdateEvent,
+    generation: String,
 ) -> CmdResult<PlannerEvent> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let event = workspace.planner.update_event(&id, input)?;
     changed(&app, &workspace, vec![event.id.clone()])?;
     Ok(event)
@@ -458,8 +531,9 @@ macro_rules! event_lifecycle {
             state: State<AppState>,
             id: String,
             expected_revision: i64,
+            generation: String,
         ) -> CmdResult<PlannerEvent> {
-            let workspace = state.get()?;
+            let workspace = state.get_for(&generation)?;
             let event = workspace.planner.$method(&id, expected_revision)?;
             changed(&app, &workspace, vec![event.id.clone()])?;
             Ok(event)
@@ -479,8 +553,9 @@ pub(crate) fn planner_cancel_event_occurrence(
     series_id: String,
     expected_revision: i64,
     occurrence_key: String,
+    generation: String,
 ) -> CmdResult<PlannerEvent> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let event = workspace.planner.cancel_event_occurrence(
         &series_id,
         expected_revision,
@@ -499,8 +574,9 @@ pub(crate) fn planner_replace_event_occurrence(
     expected_revision: i64,
     occurrence_key: String,
     input: CreateEvent,
+    generation: String,
 ) -> CmdResult<PlannerEvent> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let event = workspace.planner.replace_event_occurrence(
         &series_id,
         expected_revision,
@@ -518,11 +594,13 @@ pub(crate) fn planner_ical_preview(
     source_kind: String,
     content: String,
     fallback_timezone: String,
+    generation: String,
 ) -> CmdResult<IcalImportPreview> {
-    state
-        .get()?
-        .planner
-        .preview_ical_import(&source_kind, &content, &fallback_timezone)
+    state.get_for(&generation)?.planner.preview_ical_import(
+        &source_kind,
+        &content,
+        &fallback_timezone,
+    )
 }
 
 #[tauri::command(async)]
@@ -533,8 +611,9 @@ pub(crate) fn planner_ical_import(
     preview: IcalImportPreview,
     selected_keys: Vec<String>,
     allow_duplicates: bool,
+    generation: String,
 ) -> CmdResult<IcalImportResult> {
-    let workspace = state.get()?;
+    let workspace = state.get_for(&generation)?;
     let result = workspace
         .planner
         .import_ical(&preview, &selected_keys, allow_duplicates)?;
@@ -544,14 +623,18 @@ pub(crate) fn planner_ical_import(
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_ical_export(state: State<AppState>) -> CmdResult<String> {
-    state.get()?.planner.export_ical()
+pub(crate) fn planner_ical_export(state: State<AppState>, generation: String) -> CmdResult<String> {
+    state.get_for(&generation)?.planner.export_ical()
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_ical_export_file(state: State<AppState>, path: String) -> CmdResult<String> {
-    let content = state.get()?.planner.export_ical()?;
+pub(crate) fn planner_ical_export_file(
+    state: State<AppState>,
+    path: String,
+    generation: String,
+) -> CmdResult<String> {
+    let content = state.get_for(&generation)?.planner.export_ical()?;
     let destination = std::path::PathBuf::from(&path);
     if destination.extension().and_then(|value| value.to_str()) != Some("ics") {
         return Err(Error::Invalid(
@@ -567,10 +650,14 @@ pub(crate) fn planner_ical_export_file(state: State<AppState>, path: String) -> 
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_export(state: State<AppState>, format: String) -> CmdResult<String> {
+pub(crate) fn planner_export(
+    state: State<AppState>,
+    format: String,
+    generation: String,
+) -> CmdResult<String> {
     match format.as_str() {
-        "json" => state.get()?.planner.export_json(),
-        "csv" => state.get()?.planner.export_csv(),
+        "json" => state.get_for(&generation)?.planner.export_json(),
+        "csv" => state.get_for(&generation)?.planner.export_csv(),
         _ => Err(Error::Invalid("planner export must be JSON or CSV".into())),
     }
 }
@@ -581,10 +668,11 @@ pub(crate) fn planner_export_file(
     state: State<AppState>,
     format: String,
     path: String,
+    generation: String,
 ) -> CmdResult<String> {
     let (extension, content) = match format.as_str() {
-        "json" => ("json", state.get()?.planner.export_json()?),
-        "csv" => ("csv", state.get()?.planner.export_csv()?),
+        "json" => ("json", state.get_for(&generation)?.planner.export_json()?),
+        "csv" => ("csv", state.get_for(&generation)?.planner.export_csv()?),
         _ => return Err(Error::Invalid("planner export must be JSON or CSV".into())),
     };
     let destination = std::path::PathBuf::from(&path);
@@ -602,9 +690,162 @@ pub(crate) fn planner_export_file(
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_restore_backup(path: String) -> CmdResult<String> {
-    PlannerStore::restore_last_backup(std::path::Path::new(&path))
-        .map(|restored| restored.display().to_string())
+pub(crate) fn planner_restore_backup(
+    state: State<AppState>,
+    path: String,
+    generation: String,
+) -> CmdResult<String> {
+    restore_backup(&*state.get_for(&generation)?, &path)
+}
+
+/// Replaces the planner of the open vault, and only when it failed to open as damaged: a working
+/// planner still has a live connection that would keep writing to the file moved aside.
+fn restore_backup(workspace: &Workspace, path: &str) -> CmdResult<String> {
+    let root = workspace.vault.root();
+    if std::path::Path::new(path) != root {
+        return Err(Error::Invalid(
+            "only the open vault's planner can be restored".into(),
+        ));
+    }
+    match workspace.planner.unavailable() {
+        Some(failure) if failure.code == "planner_corrupt" => {}
+        _ => {
+            return Err(Error::Invalid(
+                "the planner isn't damaged, so there is no backup to restore".into(),
+            ));
+        }
+    }
+    PlannerStore::restore_last_backup(root).map(|restored| restored.display().to_string())
+}
+
+#[cfg(test)]
+mod announce_tests {
+    use super::*;
+
+    #[test]
+    fn the_watcher_skips_a_revision_a_command_already_announced() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            Arc::new(Workspace::new(
+                mosaic_core::Vault::open(dir.path()).unwrap(),
+                mosaic_core::index::Index::in_memory().unwrap(),
+            ))
+        };
+        let (first, second) = (open(), open());
+        // A command announces revision 3; the watcher then sees the same write on disk.
+        assert!(announce(&first, 3));
+        assert!(!announce(&first, 3));
+        // An agent's write moves the revision on: announced.
+        assert!(announce(&first, 4));
+        // The same number in another workspace is another planner.
+        assert!(announce(&second, 4));
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
+    use tauri::webview::InvokeRequest;
+
+    #[test]
+    fn planner_commands_refuse_an_earlier_activation_after_switching_a_to_b_and_back() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let open = |dir: &tempfile::TempDir| {
+            Arc::new(Workspace::new(
+                mosaic_core::Vault::open(dir.path()).unwrap(),
+                mosaic_core::index::Index::in_memory().unwrap(),
+            ))
+        };
+        let state = AppState::default();
+        let first = state.install(open(&a)).generation;
+        state.install(open(&b));
+        let current = state.install(open(&a)).generation;
+        let app = mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![planner_tasks, planner_summary])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let call = |cmd: &str, args: Value| -> Result<Value, Value> {
+            get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: InvokeBody::Json(args),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+            )
+            .map(|body| body.deserialize::<Value>().unwrap())
+        };
+        // Writes take an AppHandle the mock runtime can't give; every command takes its workspace
+        // with the same `get_for(&generation)`.
+        let summary = |generation: &str| call("planner_summary", json!({"generation": generation}));
+        let list = |generation: &str| {
+            call(
+                "planner_tasks",
+                json!({"includeArchived": false, "includeTrashed": false, "generation": generation}),
+            )
+        };
+        for stale in [first.as_str(), ""] {
+            assert_eq!(summary(stale).unwrap_err()["code"], "stale_session");
+            assert_eq!(list(stale).unwrap_err()["code"], "stale_session");
+        }
+        assert_eq!(list(&current).unwrap(), json!([]));
+        assert_eq!(summary(&current).unwrap()["tasks"], 0);
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[test]
+    fn restore_needs_the_open_vault_and_a_damaged_planner() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(PlannerStore::open(dir.path()).unwrap());
+        let database = dir.path().join(".mosaic/planner.sqlite3");
+        let healthy = Workspace::open(dir.path()).unwrap();
+        let root = healthy.vault.root().display().to_string();
+        assert!(restore_backup(&healthy, &root).is_err());
+        assert!(database.is_file());
+        drop(healthy);
+
+        std::fs::write(&database, "damaged database").unwrap();
+        let damaged = Workspace::open(dir.path()).unwrap();
+        assert!(damaged.planner.unavailable().is_some());
+        // A journal left by whatever damaged the database.
+        std::fs::write(dir.path().join(".mosaic/planner.sqlite3-journal"), "stale").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        assert!(restore_backup(&damaged, &other.path().display().to_string()).is_err());
+        let preserved = restore_backup(&damaged, &root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&preserved).unwrap(),
+            "damaged database"
+        );
+        assert_eq!(
+            std::fs::read_to_string(format!("{preserved}-journal")).unwrap(),
+            "stale"
+        );
+        assert!(!dir.path().join(".mosaic/planner.sqlite3-journal").exists());
+        drop(damaged);
+        assert!(
+            Workspace::open(dir.path())
+                .unwrap()
+                .planner
+                .unavailable()
+                .is_none()
+        );
+    }
 }
 
 #[cfg(test)]

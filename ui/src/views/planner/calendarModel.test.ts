@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  localDate,
+  localHour,
+  sessionHours,
   CALENDAR_END_HOUR,
   CALENDAR_START_HOUR,
   EXPANDED_CALENDAR_MIN_WIDTH,
@@ -95,4 +98,23 @@ it("resizes either endpoint while preserving the other and a 15 minute minimum",
     start_value: start,
     end_value: "2026-11-02T09:15:00.000Z",
   });
+});
+
+it("a scheduled session lasts the task's estimate in 15-minute steps, or an hour without one", () => {
+  expect(sessionHours(null)).toBe(1);
+  expect(sessionHours(0)).toBe(1);
+  expect(sessionHours(180)).toBe(3);
+  expect(sessionHours(50)).toBe(0.75);
+  expect(sessionHours(5)).toBe(0.25);
+});
+
+it("keeps one date formatter per time zone", () => {
+  const made = vi.spyOn(Intl, "DateTimeFormat");
+  for (let index = 0; index < 50; index++) {
+    localDate(`2026-03-${String((index % 28) + 1).padStart(2, "0")}T10:00:00Z`, "Pacific/Auckland");
+    localHour("2026-03-10T10:00:00Z", "Pacific/Auckland");
+  }
+  expect(made.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(localDate("2026-03-10T20:00:00Z", "Pacific/Auckland")).toBe("2026-03-11");
+  made.mockRestore();
 });

@@ -15,60 +15,60 @@ export const commands = {
 	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next, generation }),
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
 	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
-	plannerSummary: () => __TAURI_INVOKE<PlannerSummary>("planner_summary"),
-	plannerActivity: (entityKind: string, entityId: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId }),
-	plannerEpics: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed }),
-	plannerTasks: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed }),
-	plannerCreateEpic: (input: CreateEpic) => __TAURI_INVOKE<Epic>("planner_create_epic", { input }),
-	plannerUpdateEpic: (id: string, input: UpdateEpic) => __TAURI_INVOKE<Epic>("planner_update_epic", { id, input }),
-	plannerArchiveEpic: (id: string, expectedRevision: number) => __TAURI_INVOKE<Epic>("planner_archive_epic", { id, expectedRevision }),
-	plannerRestoreEpic: (id: string, expectedRevision: number) => __TAURI_INVOKE<Epic>("planner_restore_epic", { id, expectedRevision }),
-	plannerTrashEpic: (id: string, expectedRevision: number) => __TAURI_INVOKE<Epic>("planner_trash_epic", { id, expectedRevision }),
-	plannerCreateTask: (input: CreateTask) => __TAURI_INVOKE<PlannerTask>("planner_create_task", { input }),
-	plannerUpdateTask: (id: string, input: UpdateTask) => __TAURI_INVOKE<PlannerTask>("planner_update_task", { id, input }),
-	plannerMoveTask: (id: string, input: MoveTask) => __TAURI_INVOKE<PlannerTask>("planner_move_task", { id, input }),
-	plannerCompleteTask: (id: string, expectedRevision: number, allowIncompleteSubtasks: boolean, futureSessions: FutureSessionPolicy) => __TAURI_INVOKE<PlannerTask>("planner_complete_task", { id, expectedRevision, allowIncompleteSubtasks, futureSessions }),
-	plannerReopenTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_reopen_task", { id, expectedRevision }),
-	plannerArchiveTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision }),
-	plannerRestoreTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision }),
-	plannerTrashTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision }),
+	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),
+	plannerActivity: (entityKind: string, entityId: string, generation: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId, generation }),
+	plannerEpics: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed, generation }),
+	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
+	plannerCreateEpic: (input: CreateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_create_epic", { input, generation }),
+	plannerUpdateEpic: (id: string, input: UpdateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_update_epic", { id, input, generation }),
+	plannerArchiveEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_archive_epic", { id, expectedRevision, generation }),
+	plannerRestoreEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_restore_epic", { id, expectedRevision, generation }),
+	plannerTrashEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_trash_epic", { id, expectedRevision, generation }),
+	plannerCreateTask: (input: CreateTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_create_task", { input, generation }),
+	plannerUpdateTask: (id: string, input: UpdateTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_update_task", { id, input, generation }),
+	plannerMoveTask: (id: string, input: MoveTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_move_task", { id, input, generation }),
+	plannerCompleteTask: (id: string, expectedRevision: number, allowIncompleteSubtasks: boolean, futureSessions: FutureSessionPolicy, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_complete_task", { id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation }),
+	plannerReopenTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_reopen_task", { id, expectedRevision, generation }),
+	plannerArchiveTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision, generation }),
+	plannerRestoreTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision, generation }),
+	plannerTrashTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision, generation }),
 	/**
 	 *  Sets the task's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
 	 *  when it's null.
 	 */
-	plannerSetTaskReminder: (id: string, expectedRevision: number, remindAt: string | null) => __TAURI_INVOKE<PlannerTask>("planner_set_task_reminder", { id, expectedRevision, remindAt }),
-	plannerTodos: () => __TAURI_INVOKE<Todo[]>("planner_todos"),
-	plannerCreateTodo: (input: CreateTodo) => __TAURI_INVOKE<Todo>("planner_create_todo", { input }),
-	plannerUpdateTodo: (id: string, input: UpdateTodo) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input }),
+	plannerSetTaskReminder: (id: string, expectedRevision: number, remindAt: string | null, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_set_task_reminder", { id, expectedRevision, remindAt, generation }),
+	plannerTodos: (generation: string) => __TAURI_INVOKE<Todo[]>("planner_todos", { generation }),
+	plannerCreateTodo: (input: CreateTodo, generation: string) => __TAURI_INVOKE<Todo>("planner_create_todo", { input, generation }),
+	plannerUpdateTodo: (id: string, input: UpdateTodo, generation: string) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input, generation }),
 	/**
 	 *  Sets the to-do's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
 	 *  when it's null.
 	 */
-	plannerSetTodoReminder: (id: string, expectedRevision: number, remindAt: string | null) => __TAURI_INVOKE<Todo>("planner_set_todo_reminder", { id, expectedRevision, remindAt }),
+	plannerSetTodoReminder: (id: string, expectedRevision: number, remindAt: string | null, generation: string) => __TAURI_INVOKE<Todo>("planner_set_todo_reminder", { id, expectedRevision, remindAt, generation }),
 	/**  Moves a to-do before `before_id`, or to the end of the list when it's null. */
-	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId }),
-	plannerDeleteTodo: (id: string, expectedRevision: number) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision }),
-	plannerClearCompletedTodos: () => __TAURI_INVOKE<number>("planner_clear_completed_todos"),
-	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled }),
-	plannerCreateWorkSession: (input: CreateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input }),
-	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input }),
-	plannerCancelWorkSession: (id: string, expectedRevision: number) => __TAURI_INVOKE<WorkSession>("planner_cancel_work_session", { id, expectedRevision }),
-	plannerCalendarRange: (from: string, to: string) => __TAURI_INVOKE<CalendarRange>("planner_calendar_range", { from, to }),
-	plannerEvents: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<PlannerEvent[]>("planner_events", { includeArchived, includeTrashed }),
-	plannerCreateEvent: (input: CreateEvent) => __TAURI_INVOKE<PlannerEvent>("planner_create_event", { input }),
-	plannerUpdateEvent: (id: string, input: UpdateEvent) => __TAURI_INVOKE<PlannerEvent>("planner_update_event", { id, input }),
-	plannerArchiveEvent: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerEvent>("planner_archive_event", { id, expectedRevision }),
-	plannerRestoreEvent: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerEvent>("planner_restore_event", { id, expectedRevision }),
-	plannerTrashEvent: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerEvent>("planner_trash_event", { id, expectedRevision }),
-	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey }),
-	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input }),
-	plannerIcalPreview: (sourceKind: string, content: string, fallbackTimezone: string) => __TAURI_INVOKE<IcalImportPreview>("planner_ical_preview", { sourceKind, content, fallbackTimezone }),
-	plannerIcalImport: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean) => __TAURI_INVOKE<IcalImportResult>("planner_ical_import", { preview, selectedKeys, allowDuplicates }),
-	plannerIcalExport: () => __TAURI_INVOKE<string>("planner_ical_export"),
-	plannerIcalExportFile: (path: string) => __TAURI_INVOKE<string>("planner_ical_export_file", { path }),
-	plannerExport: (format: string) => __TAURI_INVOKE<string>("planner_export", { format }),
-	plannerExportFile: (format: string, path: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path }),
-	plannerRestoreBackup: (path: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path }),
+	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null, generation: string) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId, generation }),
+	plannerDeleteTodo: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision, generation }),
+	plannerClearCompletedTodos: (generation: string) => __TAURI_INVOKE<number>("planner_clear_completed_todos", { generation }),
+	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean, generation: string) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled, generation }),
+	plannerCreateWorkSession: (input: CreateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input, generation }),
+	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input, generation }),
+	plannerCancelWorkSession: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<WorkSession>("planner_cancel_work_session", { id, expectedRevision, generation }),
+	plannerCalendarRange: (from: string, to: string, generation: string) => __TAURI_INVOKE<CalendarRange>("planner_calendar_range", { from, to, generation }),
+	plannerEvents: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerEvent[]>("planner_events", { includeArchived, includeTrashed, generation }),
+	plannerCreateEvent: (input: CreateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_create_event", { input, generation }),
+	plannerUpdateEvent: (id: string, input: UpdateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_update_event", { id, input, generation }),
+	plannerArchiveEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_archive_event", { id, expectedRevision, generation }),
+	plannerRestoreEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_restore_event", { id, expectedRevision, generation }),
+	plannerTrashEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_trash_event", { id, expectedRevision, generation }),
+	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey, generation }),
+	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input, generation }),
+	plannerIcalPreview: (sourceKind: string, content: string, fallbackTimezone: string, generation: string) => __TAURI_INVOKE<IcalImportPreview>("planner_ical_preview", { sourceKind, content, fallbackTimezone, generation }),
+	plannerIcalImport: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean, generation: string) => __TAURI_INVOKE<IcalImportResult>("planner_ical_import", { preview, selectedKeys, allowDuplicates, generation }),
+	plannerIcalExport: (generation: string) => __TAURI_INVOKE<string>("planner_ical_export", { generation }),
+	plannerIcalExportFile: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_ical_export_file", { path, generation }),
+	plannerExport: (format: string, generation: string) => __TAURI_INVOKE<string>("planner_export", { format, generation }),
+	plannerExportFile: (format: string, path: string, generation: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path, generation }),
+	plannerRestoreBackup: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path, generation }),
 	calendarSubscriptions: () => __TAURI_INVOKE<SubscriptionView[]>("calendar_subscriptions"),
 	addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) => __TAURI_INVOKE<SubscriptionView>("add_calendar_subscription", { name, url, color, refreshMinutes }),
 	updateCalendarSubscription: (id: string, name: string, color: string, visible: boolean, refreshMinutes: number, url: string | null) => __TAURI_INVOKE<SubscriptionView>("update_calendar_subscription", { id, name, color, visible, refreshMinutes, url }),
@@ -819,7 +819,14 @@ export type MoveTask = {
 	epic_id?: string | null,
 	parent_id?: string | null,
 	status: TaskStatus,
+	/**  Ignored when `before_id` is set. */
 	position: number,
+	/**
+	 *  Put the task just before this task of the destination column (for a subtask: of its
+	 *  parent's subtasks, whatever their status) instead of at `position`; they are renumbered in
+	 *  the same transaction when there's no gap left.
+	 */
+	before_id?: string | null,
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
@@ -944,6 +951,8 @@ export type PlannerUnavailable = {
 	code: string,
 	message: string,
 	can_restore: boolean,
+	/**  When the backup that "Restore planner backup" would use was written (RFC 3339, UTC). */
+	backup_at?: string | null,
 };
 
 /**  What a test connection found. */
@@ -1319,6 +1328,11 @@ export type UpdateEpic = {
 	description?: string | null,
 	color?: string | null,
 	position?: number | null,
+	/**
+	 *  Put the epic just before this one instead of at `position`; epics are renumbered in the same
+	 *  transaction when there's no gap left.
+	 */
+	before_id?: string | null,
 };
 
 export type UpdateEvent = {

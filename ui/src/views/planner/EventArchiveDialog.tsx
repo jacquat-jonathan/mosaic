@@ -5,6 +5,7 @@ import { errorMessage, type PlannerEvent } from "../../ipc/types";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDialogs.css";
+import { sessionGeneration } from "../../state/vaultSession";
 
 export function EventArchiveDialog({
   onChange,
@@ -15,6 +16,8 @@ export function EventArchiveDialog({
   onClose(): void;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
+  /** The vault activation this dialog opened in: its changes are refused once another one is active. */
+  const [vaultGeneration] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root),
     live = useRef(true),
     lock = useRef(false),
@@ -33,7 +36,7 @@ export function EventArchiveDialog({
     if (!current()) return;
     setLoading(true);
     try {
-      const next = await api.plannerEvents(true, true);
+      const next = await api.plannerEvents(true, true, vaultGeneration);
       if (valid()) {
         setEvents(next);
         setError(null);
@@ -43,7 +46,7 @@ export function EventArchiveDialog({
     } finally {
       if (valid()) setLoading(false);
     }
-  }, [current]);
+  }, [current, vaultGeneration]);
   useEffect(() => {
     live.current = true;
     void load();
@@ -131,14 +134,17 @@ export function EventArchiveDialog({
                     {item.all_day ? item.start_value : new Date(item.start_value).toLocaleString()}
                   </p>
                 </div>
-                <Button disabled={busy} onClick={() => void run(() => api.restorePlannerEvent(item.id, item.revision))}>
+                <Button
+                  disabled={busy}
+                  onClick={() => void run(() => api.restorePlannerEvent(item.id, item.revision, vaultGeneration))}
+                >
                   Restore
                 </Button>
                 {view === "archive" && (
                   <Button
                     variant="danger"
                     disabled={busy}
-                    onClick={() => void run(() => api.trashPlannerEvent(item.id, item.revision))}
+                    onClick={() => void run(() => api.trashPlannerEvent(item.id, item.revision, vaultGeneration))}
                   >
                     Delete
                   </Button>

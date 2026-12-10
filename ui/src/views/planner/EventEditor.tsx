@@ -14,6 +14,7 @@ import {
 } from "../../ipc/types";
 import { formatCalendarDate, fromLocalInput, parseCalendarDate, toLocalInput } from "./calendarModel";
 import { ActivityTimeline } from "./ActivityTimeline";
+import { sessionGeneration } from "../../state/vaultSession";
 
 type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
 function repeatFrom(rule: string | null): Repeat {
@@ -96,6 +97,8 @@ export function EventEditor({
   onClose(): void;
   onDone(): void;
 }) {
+  /** The vault activation this editor opened in: its changes are refused once another one is active. */
+  const [generation] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root),
     live = useRef(true),
     lock = useRef(false);
@@ -227,17 +230,17 @@ export function EventEditor({
   const save = () =>
     run(() =>
       !series
-        ? api.createPlannerEvent(input)
+        ? api.createPlannerEvent(input, generation)
         : recurring && scope === "occurrence"
-          ? api.replacePlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, input)
-          : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }),
+          ? api.replacePlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, input, generation)
+          : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation),
     );
   const remove = () =>
     series &&
     run(() =>
       recurring && scope === "occurrence"
-        ? api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key)
-        : api.archivePlannerEvent(series.id, series.revision),
+        ? api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, generation)
+        : api.archivePlannerEvent(series.id, series.revision, generation),
     );
   const toggleAllDay = (checked: boolean) => {
     setAllDay(checked);

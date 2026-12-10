@@ -127,6 +127,10 @@ pub struct UpdateEpic {
     pub color: Option<String>,
     #[serde(default)]
     pub position: Option<i64>,
+    /// Put the epic just before this one instead of at `position`; epics are renumbered in the same
+    /// transaction when there's no gap left.
+    #[serde(default)]
+    pub before_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -194,7 +198,13 @@ pub struct MoveTask {
     #[serde(default)]
     pub parent_id: Option<String>,
     pub status: TaskStatus,
+    /// Ignored when `before_id` is set.
     pub position: i64,
+    /// Put the task just before this task of the destination column (for a subtask: of its
+    /// parent's subtasks, whatever their status) instead of at `position`; they are renumbered in
+    /// the same transaction when there's no gap left.
+    #[serde(default)]
+    pub before_id: Option<String>,
 }
 
 /// One line of the to-do list: free text, or a Board task shown with its live title and status.
@@ -615,19 +625,29 @@ impl PlannerStore {
         let mut stmt = self
             .conn
             .prepare(&format!(
-                "{ACTIVITY_SELECT} WHERE (?1 IS NULL OR entity_kind = ?1)
-                    AND (?2 IS NULL OR entity_id = ?2) AND (?3 IS NULL OR id < ?3)
-                 ORDER BY id DESC LIMIT ?4"
+                "{ACTIVITY_SELECT} WHERE {} ORDER BY id DESC LIMIT ?4",
+                activity_filter(entity_kind.is_some(), entity_id.is_some())
             ))
             .map_err(sql_error)?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         stmt.query_map(
-            params![entity_kind, entity_id, before_id, limit],
+            params![entity_kind, entity_id, before_id.unwrap_or(i64::MAX), limit],
             activity_row,
         )
         .map_err(sql_error)?
         .collect::<std::result::Result<_, _>>()
         .map_err(sql_error)
+    }
+}
+
+/// One `WHERE` per filter shape (`?1` kind, `?2` id, `?3` the id to page below): with
+/// `?1 IS NULL OR …` SQLite can't use `activity_entity`, and one item's history scanned the whole
+/// table from the newest entry.
+fn activity_filter(kind: bool, id: bool) -> &'static str {
+    match (kind, id) {
+        (true, true) => "entity_kind = ?1 AND entity_id = ?2 AND id < ?3 AND ?1 = ?1 AND ?2 = ?2",
+        (true, false) => "entity_kind = ?1 AND id < ?3 AND ?2 IS NULL",
+        (false, _) => "id < ?3 AND ?1 IS NULL AND ?2 IS NULL",
     }
 }
 

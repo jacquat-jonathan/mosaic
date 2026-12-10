@@ -4022,3 +4022,27 @@ fn resources_list_continues_with_a_cursor() {
     assert_eq!(rest["result"]["resources"].as_array().unwrap().len(), 3);
     assert!(rest["result"]["nextCursor"].is_null());
 }
+
+#[test]
+fn a_todos_task_hidden_by_its_archived_epic_reads_as_archived() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (_, epic) = c.call("create_planner_epic", json!({ "title": "Old plan" }));
+    let (_, task) = c.call(
+        "create_planner_task",
+        json!({ "title": "Kept task", "epic_id": epic["id"] }),
+    );
+    let (err, todo) = c.call("add_planner_todo", json!({ "task_id": task["id"] }));
+    assert!(!err, "{todo}");
+    assert_eq!(todo["task"]["archived"], false);
+    let (err, archived) = c.call(
+        "archive_planner_epic",
+        json!({ "id": epic["id"], "expected_revision": epic["revision"] }),
+    );
+    assert!(!err, "{archived}");
+    // The task itself isn't archived, but the Board no longer shows it.
+    let (err, list) = c.call("list_planner_todos", json!({}));
+    assert!(!err, "{list}");
+    assert_eq!(list[0]["task"]["archived"], true, "{list}");
+    assert_eq!(list[0]["task"]["trashed"], false, "{list}");
+}

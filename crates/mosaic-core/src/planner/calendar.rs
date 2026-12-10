@@ -122,7 +122,7 @@ pub(super) fn row_to_event(row: &Row<'_>) -> rusqlite::Result<PlannerEvent> {
     })
 }
 
-const EVENT_COLUMNS: &str = "id, series_id, title, description, location, meeting_url,
+pub(super) const EVENT_COLUMNS: &str = "id, series_id, title, description, location, meeting_url,
     participants_json, epic_id, color, all_day, start_value, end_value, timezone,
     recurrence_rule, revision, created_at, updated_at, archived_at, trashed_at";
 
@@ -398,7 +398,8 @@ impl PlannerStore {
             .conn
             .prepare(&format!(
                 "SELECT {EVENT_COLUMNS} FROM events
-                 WHERE series_id IS NULL AND (?1 OR archived_at IS NULL)
+                 WHERE series_id IS NULL
+                   AND (?1 OR archived_at IS NULL OR trashed_at IS NOT NULL)
                    AND (?2 OR trashed_at IS NULL) ORDER BY start_value, id"
             ))
             .map_err(sql_error)?;

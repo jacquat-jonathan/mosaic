@@ -23,7 +23,11 @@ export function PlannerUnavailable() {
       if (restore) {
         const confirmed = await useUi.getState().ask({
           title: "Restore planner backup?",
-          body: "Restore the last valid planner backup? The damaged database will be preserved for recovery. Markdown files will not be changed.",
+          body: `${
+            failure.backup_at
+              ? `Restore the planner as it was on ${new Date(failure.backup_at).toLocaleString()}? Changes made after that are not in the backup.`
+              : "Restore the last valid planner backup?"
+          } The damaged database will be preserved for recovery. Markdown files will not be changed.`,
           confirmLabel: "Restore backup",
           danger: true,
         });

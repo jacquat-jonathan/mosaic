@@ -117,10 +117,10 @@ test("the mock reads every binding's command name and argument order from bindin
   }
   expect(table.get("planner_complete_task")).toEqual([
     "plannerCompleteTask",
-    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
+    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions", "generation"],
   ]);
   expect(table.get("carry_over")).toEqual(["carryOver", ["day", "path", "newNote", "generation"]]);
-  expect(table.get("planner_summary")).toEqual(["plannerSummary", []]);
+  expect(table.get("planner_summary")).toEqual(["plannerSummary", ["generation"]]);
 });
 
 test("bindings are read as written and as a minifier writes them", () => {

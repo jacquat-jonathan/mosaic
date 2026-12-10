@@ -80,7 +80,7 @@ test("iCalendar selection keeps duplicates explicit and failed imports retain se
   await userEvent.click(screen.getByRole("button", { name: "Import 1 events" }));
   await userEvent.click(screen.getByRole("button", { name: "Importing…" }));
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith(preview, ["new"], false);
+  expect(save).toHaveBeenCalledWith(preview, ["new"], false, "");
   reject(new Error("import failed"));
   expect(await screen.findByText("import failed")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /New planning/ })).toHaveProperty("checked", true);

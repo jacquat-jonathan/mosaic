@@ -7,6 +7,7 @@ import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { workSessionDraft, workSessionError, workSessionUpdate, type WorkSessionDraft } from "./workSessionModel";
 import "./plannerEditor.css";
+import { sessionGeneration } from "../../state/vaultSession";
 
 export function WorkSessionEditor({
   session,
@@ -21,6 +22,8 @@ export function WorkSessionEditor({
   onDone(): void;
   onReload(): void;
 }) {
+  /** The vault activation this editor opened in: its changes are refused once another one is active. */
+  const [generation] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root),
     live = useRef(true),
     lock = useRef(false);
@@ -147,14 +150,16 @@ export function WorkSessionEditor({
         <Button
           variant="danger"
           disabled={busy}
-          onClick={() => void run(() => api.cancelPlannerWorkSession(session.id, session.revision))}
+          onClick={() => void run(() => api.cancelPlannerWorkSession(session.id, session.revision, generation))}
         >
           Delete
         </Button>
         <Button
           variant="secondary"
           disabled={busy || !!validation}
-          onClick={() => void run(() => api.updatePlannerWorkSession(session.id, workSessionUpdate(session, draft)))}
+          onClick={() =>
+            void run(() => api.updatePlannerWorkSession(session.id, workSessionUpdate(session, draft), generation))
+          }
         >
           {busy ? "Saving…" : "Save"}
         </Button>

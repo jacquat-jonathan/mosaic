@@ -413,6 +413,12 @@ describe("planner calendar container", () => {
     act(() => invoke(childProps.week, "onTaskDrop", "missing", "2026-10-30", 13));
     act(() => invoke(childProps.tray, "onSchedule", task));
     await waitFor(() => expect(api.createPlannerWorkSession).toHaveBeenCalled());
+    // A task estimated at three hours gets a three-hour session.
+    act(() => invoke(childProps.tray, "onSchedule", { ...task, estimate_minutes: 180 }));
+    await waitFor(() => {
+      const input = vi.mocked(api.createPlannerWorkSession).mock.lastCall![0];
+      expect(Date.parse(input.end_value) - Date.parse(input.start_value)).toBe(3 * 3_600_000);
+    });
 
     act(() => invoke(childProps.week, "onOverlay", external));
     expect(screen.getByTestId("overlay-details")).toBeTruthy();
@@ -425,6 +431,24 @@ describe("planner calendar container", () => {
     await waitFor(() => expect(api.cancelPlannerEventOccurrence).toHaveBeenCalled());
     act(() => invoke(childProps.week, "onEventDelete", timed));
     await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
+  });
+
+  it("shows a moved session at its new time with its new revision before the reload comes back", async () => {
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(api.plannerCalendarRange).toHaveBeenCalled());
+    const moved = calendarRange.work_sessions[0].session,
+      written = { ...moved, start_value: "2026-10-30T09:00:00Z", end_value: "2026-10-30T10:00:00Z", revision: 9 };
+    vi.mocked(api.updatePlannerWorkSession).mockResolvedValue(written);
+    // The reload after the write never finishes here.
+    vi.mocked(api.plannerCalendarRange).mockReturnValue(new Promise(() => {}));
+    act(() => invoke(childProps.week, "onSessionMove", moved, "2026-10-30", 9));
+    await waitFor(() => {
+      const shown = (childProps.week as { data: PlannerCalendarRange }).data.work_sessions.find(
+        (item) => item.session.id === moved.id,
+      );
+      expect(shown?.session).toMatchObject({ start_value: written.start_value, revision: 9 });
+    });
   });
 
   it("imports, exports and reports calendar operation failures", async () => {

@@ -226,6 +226,27 @@ fn is_local(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// The addresses `host` resolves to (none when it doesn't resolve).
+#[cfg(not(test))]
+fn resolve(host: &str) -> Vec<std::net::IpAddr> {
+    use std::net::ToSocketAddrs;
+    (host, 443)
+        .to_socket_addrs()
+        .map(|a| a.map(|a| a.ip()).collect())
+        .unwrap_or_default()
+}
+
+/// Tests never use the network: names resolve through `tests::DNS`.
+#[cfg(test)]
+fn resolve(host: &str) -> Vec<std::net::IpAddr> {
+    tests::DNS
+        .lock()
+        .unwrap()
+        .get(host)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// An agent's feed URL may not point at this computer or the local network: the download would
 /// reach services there on the agent's behalf. A name that doesn't resolve is left to core, which
 /// reports the failed download.
@@ -258,16 +279,9 @@ async fn refuse_local_feed(url: &str) -> Result<()> {
     if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
         return refused();
     }
-    let lookup = host.clone();
-    let addrs = tokio::task::spawn_blocking(move || {
-        use std::net::ToSocketAddrs;
-        (lookup.as_str(), 443)
-            .to_socket_addrs()
-            .map(|a| a.map(|a| a.ip()).collect::<Vec<_>>())
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default();
+    let addrs = tokio::task::spawn_blocking(move || resolve(&host))
+        .await
+        .unwrap_or_default();
     if addrs.into_iter().any(is_local) {
         return refused();
     }

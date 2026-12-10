@@ -9,6 +9,22 @@ use mosaic_core::calendar_subscriptions::testing::{MemorySecrets, ScriptedFetche
 use mosaic_core::history::Source;
 use serde_json::Value;
 
+/// The names tests resolve (see `resolve`); anything else doesn't resolve.
+pub(super) static DNS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<std::net::IpAddr>>>,
+> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(std::collections::HashMap::from([
+        (
+            "calendar.example".to_string(),
+            vec!["93.184.216.34".parse().unwrap()],
+        ),
+        (
+            "intranet.example".to_string(),
+            vec!["192.168.1.20".parse().unwrap()],
+        ),
+    ]))
+});
+
 const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:standup\r\nDTSTART:20261103T090000Z\r\nDTEND:20261103T093000Z\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 const TOKEN: &str = "private-token-4d2f";
 const URL: &str = "webcal://calendar.example/team.ics?token=private-token-4d2f";
@@ -323,6 +339,8 @@ async fn feeds_on_this_computer_or_a_private_network_are_refused() {
         "https://[::127.0.0.1]/cal.ics",
         "https://[64:ff9b::a00:1]/cal.ics",
         "https://[2002:c0a8:101::1]/cal.ics",
+        // A public-looking name that resolves to a private address.
+        "https://intranet.example/cal.ics",
     ] {
         let (failed, out) = f.add(url).await;
         assert!(failed, "{url}: {out}");

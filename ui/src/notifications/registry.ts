@@ -1,4 +1,5 @@
-import type { AgentRun, PlannerTask, Proposal } from "../ipc/types";
+import type { AgentRun, PlannerTask, PlannerTodo, Proposal } from "../ipc/types";
+import type { ReminderSubject } from "./reminders";
 
 export type NotificationSeverity = "info" | "warning" | "error";
 
@@ -18,6 +19,8 @@ export interface Notification {
   /** Milliseconds since the epoch: when it happened (or, for deadlines, when it was derived). */
   at: number;
   target: NotificationTarget;
+  /** For a reminder: the to-do or Board task it is about, so it can be snoozed. */
+  reminder?: ReminderSubject;
 }
 
 /** A timed event or work session that starts soon, from the calendar. */
@@ -36,6 +39,8 @@ export interface NotificationSnapshot {
   proposals: Proposal[];
   runs: AgentRun[];
   tasks: PlannerTask[];
+  /** The to-do list, for reminders on to-dos. */
+  todos?: PlannerTodo[];
   /** Timed calendar items starting today or tomorrow. */
   upcoming?: Upcoming[];
 }

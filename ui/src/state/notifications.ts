@@ -1,11 +1,20 @@
 import { vaultOperation } from "./vaultSession";
 import { create } from "zustand";
 import { api, onPlannerChanged } from "../ipc/api";
-import type { PlannerTask } from "../ipc/types";
+import type { PlannerTask, PlannerTodo } from "../ipc/types";
 import { dayStamp } from "../daily";
 import { deriveNotifications, type Notification, type Upcoming } from "../notifications/registry";
 import { registerBuiltInSources } from "../notifications/sources";
 import { pickBanners } from "../notifications/deliver";
+import {
+  alreadyFired,
+  loadFiredReminders,
+  recordFired,
+  REMINDER_KIND,
+  saveFiredReminders,
+  storedReminder,
+  type ReminderSubject,
+} from "../notifications/reminders";
 import { appInBackground, notifyNative } from "../notifications/native";
 import { useAttention } from "./attention";
 import { useReview } from "./review";
@@ -34,6 +43,7 @@ export function loadSeen(root: string): Seen {
 interface NotificationState {
   root: string | null;
   tasks: PlannerTask[];
+  todos: PlannerTodo[];
   upcoming: Upcoming[];
   /** Everything currently derived, including dismissed and read items. */
   all: Notification[];
@@ -45,6 +55,8 @@ interface NotificationState {
   recompute(now?: Date): void;
   refreshTasks(): Promise<void>;
   refreshUpcoming(): Promise<void>;
+  /** Moves a reminder `minutes` from now, so it notifies again then. */
+  snooze(subject: ReminderSubject, minutes: number): Promise<void>;
   markRead(ids: string[]): void;
   dismiss(ids: string[]): void;
   markAllRead(): void;
@@ -68,6 +80,7 @@ export const useNotifications = create<NotificationState>((set, get) => {
   return {
     root: null,
     tasks: [],
+    todos: [],
     upcoming: [],
     all: [],
     read: new Set(),
@@ -83,6 +96,7 @@ export const useNotifications = create<NotificationState>((set, get) => {
         proposals: useReview.getState().pending,
         runs: useAttention.getState().status?.runs ?? [],
         tasks: get().tasks,
+        todos: get().todos,
         upcoming: get().upcoming,
       });
       const same = all.length === get().all.length && all.every((n, i) => n.id === get().all[i].id);
@@ -92,13 +106,26 @@ export const useNotifications = create<NotificationState>((set, get) => {
       const current = vaultOperation();
       const root = get().root;
       try {
-        const tasks = await api.plannerTasks();
+        const [tasks, todos] = await Promise.all([api.plannerTasks(), api.plannerTodos().catch(() => get().todos)]);
         if (get().root !== root || !current()) return;
-        set({ tasks });
+        set({ tasks, todos });
         get().recompute();
       } catch {
         /* No planner yet: task notifications stay empty. */
       }
+    },
+    async snooze(subject, minutes) {
+      const remindAt = storedReminder(new Date(Date.now() + minutes * 60_000));
+      if (subject.kind === "task") {
+        const task = (await api.plannerTasks()).find((item) => item.id === subject.id);
+        if (!task) throw new Error("This task is no longer on the Board.");
+        await api.setPlannerTaskReminder(task.id, task.revision, remindAt);
+      } else {
+        const todo = (await api.plannerTodos()).find((item) => item.id === subject.id);
+        if (!todo) throw new Error("This to-do is no longer in the list.");
+        await api.setPlannerTodoReminder(todo.id, todo.revision, remindAt);
+      }
+      await get().refreshTasks();
     },
     async refreshUpcoming() {
       const current = vaultOperation();
@@ -158,13 +185,26 @@ function loadHandled(root: string): Set<string> {
   }
 }
 
-/** Mirrors newly derived notifications to macOS Notification Center, once each. */
+/**
+ * Mirrors newly derived notifications to macOS Notification Center, once each. Reminders are also
+ * remembered per item and time, so one fires once however many other notifications come and go;
+ * a new time for the item fires again.
+ */
 function startNativeBanners(root: string): () => void {
   let handled = loadHandled(root);
+  const fired = loadFiredReminders(root);
   return useNotifications.subscribe((state, previous) => {
     if (state.all === previous.all || state.root !== root) return;
     const seen = new Set([...state.read, ...state.dismissed]);
-    const picked = pickBanners(state.all, handled, seen, { now: Date.now(), focused: !appInBackground() });
+    const announced = new Set(handled);
+    for (const n of state.all) if (n.reminder && alreadyFired(fired, n.reminder)) announced.add(n.id);
+    const picked = pickBanners(state.all, announced, seen, { now: Date.now(), focused: !appInBackground() });
+    const reminders = state.all.filter((n) => n.kind === REMINDER_KIND && n.reminder);
+    // A reminder read or dismissed in the app counts as announced too.
+    const settled = reminders
+      .filter((n) => picked.handled.includes(n.id) || seen.has(n.id))
+      .map((n) => n.reminder as ReminderSubject);
+    if (recordFired(fired, settled)) saveFiredReminders(root, fired);
     if (!picked.handled.length) return;
     handled = new Set([...handled, ...picked.handled]);
     try {
@@ -182,6 +222,7 @@ export function startNotifications(root: string) {
   useNotifications.setState({
     root,
     tasks: [],
+    todos: [],
     upcoming: [],
     all: [],
     read: new Set(seen.read),

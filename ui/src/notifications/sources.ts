@@ -1,5 +1,6 @@
 import { dayStamp } from "../daily";
 import { registerNotificationSource, type Notification, type NotificationSource } from "./registry";
+import { deriveReminders, REMINDER_KIND } from "./reminders";
 
 /** Finished runs older than this stop being news. */
 export const RECENT_RUN_SECONDS = 7 * 86_400;
@@ -116,8 +117,15 @@ const startingSoon: NotificationSource = {
       ),
 };
 
+/** Reminders the person set on to-dos and Board tasks, once their time has passed. */
+const reminder: NotificationSource = {
+  kind: REMINDER_KIND,
+  label: "Reminder",
+  derive: ({ tasks, todos = [], now }) => deriveReminders(tasks, todos, now),
+};
+
 /** Registers the built-in sources. Idempotent. */
 export function registerBuiltInSources() {
-  for (const source of [reviewNeeded, workflowFinished, workflowFailed, taskDueSoon, startingSoon])
+  for (const source of [reviewNeeded, workflowFinished, workflowFailed, taskDueSoon, startingSoon, reminder])
     registerNotificationSource(source);
 }

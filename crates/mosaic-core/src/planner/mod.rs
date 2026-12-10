@@ -625,19 +625,29 @@ impl PlannerStore {
         let mut stmt = self
             .conn
             .prepare(&format!(
-                "{ACTIVITY_SELECT} WHERE (?1 IS NULL OR entity_kind = ?1)
-                    AND (?2 IS NULL OR entity_id = ?2) AND (?3 IS NULL OR id < ?3)
-                 ORDER BY id DESC LIMIT ?4"
+                "{ACTIVITY_SELECT} WHERE {} ORDER BY id DESC LIMIT ?4",
+                activity_filter(entity_kind.is_some(), entity_id.is_some())
             ))
             .map_err(sql_error)?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         stmt.query_map(
-            params![entity_kind, entity_id, before_id, limit],
+            params![entity_kind, entity_id, before_id.unwrap_or(i64::MAX), limit],
             activity_row,
         )
         .map_err(sql_error)?
         .collect::<std::result::Result<_, _>>()
         .map_err(sql_error)
+    }
+}
+
+/// One `WHERE` per filter shape (`?1` kind, `?2` id, `?3` the id to page below): with
+/// `?1 IS NULL OR …` SQLite can't use `activity_entity`, and one item's history scanned the whole
+/// table from the newest entry.
+fn activity_filter(kind: bool, id: bool) -> &'static str {
+    match (kind, id) {
+        (true, true) => "entity_kind = ?1 AND entity_id = ?2 AND id < ?3 AND ?1 = ?1 AND ?2 = ?2",
+        (true, false) => "entity_kind = ?1 AND id < ?3 AND ?2 IS NULL",
+        (false, _) => "id < ?3 AND ?1 IS NULL AND ?2 IS NULL",
     }
 }
 

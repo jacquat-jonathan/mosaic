@@ -1221,6 +1221,36 @@ fn to_do_changes_are_in_planner_activity_and_removed_ones_can_be_read_back() {
 }
 
 #[test]
+fn one_items_activity_is_read_through_its_index() {
+    let mut store = in_memory();
+    let item = task(&mut store, None, None, "Indexed");
+    for kind_and_id in [(true, true), (true, false)] {
+        let plan: Vec<String> = store
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {ACTIVITY_SELECT} WHERE {} ORDER BY id DESC LIMIT ?4",
+                activity_filter(kind_and_id.0, kind_and_id.1)
+            ))
+            .unwrap()
+            .query_map(params!["task", item.id, i64::MAX, 10], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("activity_entity")),
+            "{plan:?}"
+        );
+    }
+    let page = store
+        .activity_page(Some("task"), Some(&item.id), None, 10)
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(store.activity_page(None, None, None, 10).unwrap().len(), 1);
+}
+
+#[test]
 fn csv_export_shows_formula_like_titles_as_text() {
     let mut store = in_memory();
     task(

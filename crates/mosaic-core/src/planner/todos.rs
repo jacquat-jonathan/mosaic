@@ -58,6 +58,17 @@ impl PlannerStore {
 
     /// Adds a to-do at the end of the list.
     pub fn create_todo(&mut self, input: CreateTodo) -> Result<Todo> {
+        self.create_todo_with_reminder(input, None)
+    }
+
+    /// Adds a to-do at the end of the list, with a reminder (any RFC 3339 instant, stored in UTC)
+    /// in the same write, so a bad time adds nothing.
+    pub fn create_todo_with_reminder(
+        &mut self,
+        input: CreateTodo,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        let remind_at = remind_at.map(normalize_remind_at).transpose()?;
         let tx = super::write_transaction(&mut self.conn)?;
         let title = match (input.task_id.as_deref(), input.title.trim().is_empty()) {
             (Some(_), true) => String::new(),
@@ -106,9 +117,10 @@ impl PlannerStore {
             )
             .map_err(sql_error)?;
         tx.execute(
-            "INSERT INTO todos(id, title, task_id, position, revision, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)",
-            params![id, title, input.task_id, position, at],
+            "INSERT INTO todos(id, title, task_id, position, revision, created_at, updated_at,
+                               remind_at)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5, ?6)",
+            params![id, title, input.task_id, position, at, remind_at],
         )
         .map_err(sql_error)?;
         let todo = todo_in(&tx, &id)?;
@@ -248,6 +260,15 @@ impl PlannerService {
 
     pub fn create_todo(&self, input: CreateTodo) -> Result<Todo> {
         self.write_store()?.create_todo(input)
+    }
+
+    pub fn create_todo_with_reminder(
+        &self,
+        input: CreateTodo,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        self.write_store()?
+            .create_todo_with_reminder(input, remind_at)
     }
 
     pub fn update_todo(&self, id: &str, input: UpdateTodo) -> Result<Todo> {

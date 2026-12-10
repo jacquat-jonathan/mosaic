@@ -276,6 +276,15 @@ fn every_tool_works_end_to_end() {
         "trash_planner_task",
         "set_planner_task_reminder",
         "clear_planner_task_reminder",
+        "list_planner_todos",
+        "add_planner_todo",
+        "update_planner_todo",
+        "complete_planner_todo",
+        "reopen_planner_todo",
+        "remove_planner_todo",
+        "move_planner_todo",
+        "set_planner_todo_reminder",
+        "clear_planner_todo_reminder",
     ] {
         assert!(
             names.contains(&expected),
@@ -509,6 +518,227 @@ fn agents_set_and_clear_a_planner_task_reminder() {
         json!({ "id": id, "expected_revision": 1, "remind_at": "2026-12-10T08:00:00Z" }),
     );
     assert!(err && refused["code"] == "denied", "{refused}");
+}
+
+#[test]
+fn agents_add_tick_and_remind_on_the_todo_list() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, empty) = c.call("list_planner_todos", json!({}));
+    assert!(!err, "{empty}");
+    assert_eq!(empty, json!([]));
+
+    // "Add 'call the bank' to my to-do list and remind me at 5."
+    let (err, bank) = c.call(
+        "add_planner_todo",
+        json!({ "title": "Call the bank", "remind_at": "2026-12-10T17:00:00+01:00" }),
+    );
+    assert!(!err, "{bank}");
+    assert_eq!(bank["text"], "Call the bank");
+    assert_eq!(bank["remind_at"], "2026-12-10T16:00:00Z");
+    assert_eq!(bank["done"], false);
+    assert_eq!(bank["task"], Value::Null);
+    let bank_id = bank["id"].as_str().unwrap().to_string();
+
+    // A Board task on the list shows the task's title and status.
+    let (_, task) = c.call(
+        "create_planner_task",
+        json!({ "title": "Ship beta", "status": "in-progress", "due_date": "2026-12-12" }),
+    );
+    let (err, ship) = c.call("add_planner_todo", json!({ "task_id": task["id"] }));
+    assert!(!err, "{ship}");
+    assert_eq!(ship["text"], "Ship beta");
+    assert_eq!(ship["task"]["status"], "in-progress");
+    assert_eq!(ship["task"]["due_date"], "2026-12-12");
+    let (err, twice) = c.call("add_planner_todo", json!({ "task_id": task["id"] }));
+    assert!(err && twice["code"] == "invalid", "{twice}");
+    let (err, both) = c.call(
+        "add_planner_todo",
+        json!({ "title": "Ship it", "task_id": task["id"] }),
+    );
+    assert!(err && both["code"] == "invalid", "{both}");
+    let (err, bad_time) = c.call(
+        "add_planner_todo",
+        json!({ "title": "Buy milk", "remind_at": "at five" }),
+    );
+    assert!(err && bad_time["code"] == "invalid", "{bad_time}");
+    let (err, milk) = c.call("add_planner_todo", json!({ "title": "Buy milk" }));
+    assert!(!err, "{milk}");
+
+    // "What's on my to-do list?"
+    let (_, list) = c.call("list_planner_todos", json!({}));
+    let texts: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|todo| todo["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["Call the bank", "Ship beta", "Buy milk"]);
+
+    // Renaming: free text only, with revision checks.
+    let (err, renamed) = c.call(
+        "update_planner_todo",
+        json!({ "id": bank_id, "expected_revision": bank["revision"], "title": "Call the bank about the card" }),
+    );
+    assert!(!err, "{renamed}");
+    assert_eq!(renamed["text"], "Call the bank about the card");
+    assert_eq!(renamed["remind_at"], "2026-12-10T16:00:00Z");
+    let (err, stale) = c.call(
+        "update_planner_todo",
+        json!({ "id": bank_id, "expected_revision": bank["revision"], "title": "Call" }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (err, task_title) = c.call(
+        "update_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ship["revision"], "title": "Ship" }),
+    );
+    assert!(err && task_title["code"] == "invalid", "{task_title}");
+
+    // Reminders: set in UTC, refused when stale or not a time, cleared.
+    let (err, reminded) = c.call(
+        "set_planner_todo_reminder",
+        json!({ "id": milk["id"], "expected_revision": milk["revision"], "remind_at": "2026-12-11T09:00:00+01:00" }),
+    );
+    assert!(!err, "{reminded}");
+    assert_eq!(reminded["remind_at"], "2026-12-11T08:00:00Z");
+    let (err, stale) = c.call(
+        "set_planner_todo_reminder",
+        json!({ "id": milk["id"], "expected_revision": milk["revision"], "remind_at": "2026-12-11T10:00:00Z" }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (err, invalid) = c.call(
+        "set_planner_todo_reminder",
+        json!({ "id": milk["id"], "expected_revision": reminded["revision"], "remind_at": "tomorrow" }),
+    );
+    assert!(err && invalid["code"] == "invalid", "{invalid}");
+    let (err, cleared) = c.call(
+        "clear_planner_todo_reminder",
+        json!({ "id": milk["id"], "expected_revision": reminded["revision"] }),
+    );
+    assert!(!err, "{cleared}");
+    assert_eq!(cleared["remind_at"], Value::Null);
+    let (err, stale) = c.call(
+        "clear_planner_todo_reminder",
+        json!({ "id": milk["id"], "expected_revision": reminded["revision"] }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+
+    // "Tick off Ship beta": the to-do is ticked, the task keeps its status.
+    let (err, ticked) = c.call(
+        "complete_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ship["revision"] }),
+    );
+    assert!(!err, "{ticked}");
+    assert_eq!(ticked["done"], true);
+    assert!(ticked["completed_at"].is_string());
+    let (_, board_task) = c.call("get_planner_task", json!({ "id": task["id"] }));
+    assert_eq!(board_task["status"], "in-progress");
+    let (err, stale) = c.call(
+        "complete_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ship["revision"] }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (_, open) = c.call("list_planner_todos", json!({}));
+    assert_eq!(open.as_array().unwrap().len(), 2);
+    let (_, all) = c.call("list_planner_todos", json!({ "include_done": true }));
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    let (err, reopened) = c.call(
+        "reopen_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ticked["revision"] }),
+    );
+    assert!(!err, "{reopened}");
+    assert_eq!(reopened["done"], false);
+    assert_eq!(reopened["completed_at"], Value::Null);
+    let (err, stale) = c.call(
+        "reopen_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ticked["revision"] }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+
+    // Moving: before another to-do, or to the end.
+    let (err, moved) = c.call(
+        "move_planner_todo",
+        json!({ "id": milk["id"], "expected_revision": cleared["revision"], "before_id": bank_id }),
+    );
+    assert!(!err, "{moved}");
+    let order: Vec<&str> = moved
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|todo| todo["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        ["Buy milk", "Call the bank about the card", "Ship beta"]
+    );
+    let (err, stale) = c.call(
+        "move_planner_todo",
+        json!({ "id": milk["id"], "expected_revision": cleared["revision"] }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let milk_now = moved[0]["revision"].clone();
+    let (err, last) = c.call(
+        "move_planner_todo",
+        json!({ "id": milk["id"], "expected_revision": milk_now }),
+    );
+    assert!(!err, "{last}");
+    assert_eq!(last[2]["text"], "Buy milk");
+
+    // Removing: the Board task stays on the Board.
+    let ship_now = last
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|todo| todo["id"] == ship["id"])
+        .unwrap()["revision"]
+        .clone();
+    let (err, stale) = c.call(
+        "remove_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ship["revision"] }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (err, removed) = c.call(
+        "remove_planner_todo",
+        json!({ "id": ship["id"], "expected_revision": ship_now }),
+    );
+    assert!(!err, "{removed}");
+    let (_, after) = c.call("list_planner_todos", json!({ "include_done": true }));
+    assert_eq!(after.as_array().unwrap().len(), 2);
+    let (err, still) = c.call("get_planner_task", json!({ "id": task["id"] }));
+    assert!(!err, "{still}");
+
+    // An agent restricted to folders without `planner:` reads the list but can't change it.
+    let home = tempfile::tempdir().unwrap();
+    let vault = home.path().join("V");
+    std::fs::create_dir_all(vault.join("Allowed")).unwrap();
+    let mut restricted = Client::start_restricted(
+        Some(&vault),
+        &home.path().join("settings"),
+        &home.path().join("cache"),
+        &["Allowed"],
+    );
+    let (err, read) = restricted.call("list_planner_todos", json!({}));
+    assert!(!err, "{read}");
+    let revision = json!({ "id": bank_id, "expected_revision": 1 });
+    for (tool, args) in [
+        ("add_planner_todo", json!({ "title": "Sneaky" })),
+        (
+            "update_planner_todo",
+            json!({ "id": bank_id, "expected_revision": 1, "title": "Sneaky" }),
+        ),
+        ("complete_planner_todo", revision.clone()),
+        ("reopen_planner_todo", revision.clone()),
+        ("remove_planner_todo", revision.clone()),
+        ("move_planner_todo", revision.clone()),
+        (
+            "set_planner_todo_reminder",
+            json!({ "id": bank_id, "expected_revision": 1, "remind_at": "2026-12-10T08:00:00Z" }),
+        ),
+        ("clear_planner_todo_reminder", revision.clone()),
+    ] {
+        let (err, refused) = restricted.call(tool, args);
+        assert!(err && refused["code"] == "denied", "{tool}: {refused}");
+    }
 }
 
 #[test]
@@ -1415,7 +1645,7 @@ fn without_any_vault_it_connects_and_picks_up_the_first_one_opened() {
     // Never opened a vault in the app (no settings.json): the handshake still succeeds.
     let mut c = Client::start_with(None, &settings, &home.path().join("cache"));
     let tools = c.request("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 100);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 109);
     let resources = c.request("resources/list", json!({}));
     assert_eq!(resources["result"]["resources"], json!([]));
     let (err, msg) = c.call("list_files", json!({}));
@@ -1994,7 +2224,7 @@ fn the_connection_test_reports_a_working_server_with_and_without_a_vault() {
 
     let r = probe(bin, &["mcp".into()], &env, timeout);
     assert!(r.ok, "{r:?}");
-    assert_eq!(r.tools, 100);
+    assert_eq!(r.tools, 109);
     assert_eq!(r.server_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(r.no_vault.unwrap().contains("No Mosaic vault is open"));
 

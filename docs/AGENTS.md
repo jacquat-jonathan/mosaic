@@ -356,6 +356,19 @@ instant with its offset, returned in UTC): once that time has passed, the app sh
 unless the task is done, archived or trashed by then. A new time notifies again;
 `clear_planner_task_reminder` removes it.
 
+The to-do list is the person's short list of what to do next (Plan › To-do list in the app), kept
+apart from the Board. `list_planner_todos` returns it in its order, open to-dos only unless
+`include_done`. Each to-do has an `id`, a `revision`, its `text`, `done`, `remind_at` (UTC) and, when
+it stands for a Board task, a `task` with that task's title, status, epic, due date and lifecycle.
+`add_planner_todo` adds either text (`title`) or a Board task (`task_id`) at the end, optionally with
+a reminder. `update_planner_todo` changes the text of a to-do that has its own text; a Board task's
+to-do shows the task's title. `complete_planner_todo` and `reopen_planner_todo` tick and untick it;
+ticking a Board task's to-do never changes the task. `move_planner_todo` puts it before another
+to-do or at the end, `remove_planner_todo` takes it off the list (its task stays on the Board), and
+`set_planner_todo_reminder` / `clear_planner_todo_reminder` work like the task reminder tools. Each
+write takes the to-do's `expected_revision` and needs `planner:` when you are restricted to folders.
+Clearing all ticked-off to-dos at once stays the person's own action.
+
 Epics group Board tasks. `create_planner_epic` takes a title, an optional description and a CSS color
 (the app's default when left out); `update_planner_epic` changes only the fields you pass, with the
 epic's `expected_revision`. `archive_planner_epic`, `restore_planner_epic` and `trash_planner_epic`

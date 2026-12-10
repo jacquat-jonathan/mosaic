@@ -3,8 +3,9 @@
 
 use base64::Engine;
 use mosaic_core::planner::{
-    CreateEpic, CreateEvent, CreateTask, CreateWorkSession, FutureSessionPolicy, MoveTask,
-    PlannerEvent, TaskStatus, UpdateEpic, UpdateEvent, UpdateTask, UpdateWorkSession,
+    CreateEpic, CreateEvent, CreateTask, CreateTodo, CreateWorkSession, FutureSessionPolicy,
+    MoveTask, PlannerEvent, PlannerTask, TaskStatus, Todo, UpdateEpic, UpdateEvent, UpdateTask,
+    UpdateTodo, UpdateWorkSession,
 };
 use mosaic_core::settings::Settings;
 use mosaic_core::{Error, Workspace};
@@ -411,6 +412,127 @@ struct SetPlannerTaskReminderArgs {
     /// When to remind the person: an RFC 3339 instant with its offset, e.g.
     /// 2026-12-10T09:00:00+01:00 or 2026-12-10T08:00:00Z. Stored in UTC.
     remind_at: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListPlannerTodosArgs {
+    /// Also list ticked-off to-dos (default false: only what is left to do).
+    #[serde(default)]
+    include_done: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AddPlannerTodoArgs {
+    /// The to-do's text, e.g. "Call the bank". Leave it out when adding a Board task.
+    #[serde(default)]
+    title: Option<String>,
+    /// A Board task UUID to put on the list instead of text; the to-do shows the task's live
+    /// title and status. A task can be on the list once.
+    #[serde(default)]
+    task_id: Option<String>,
+    /// Optional reminder: an RFC 3339 instant with the person's offset, e.g.
+    /// 2026-12-10T17:00:00+01:00. Stored in UTC.
+    #[serde(default)]
+    remind_at: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PlannerTodoRevisionArgs {
+    /// To-do UUID from list_planner_todos.
+    id: String,
+    /// Revision returned by the latest read; stale revisions are refused.
+    expected_revision: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct UpdatePlannerTodoArgs {
+    /// To-do UUID from list_planner_todos.
+    id: String,
+    /// Revision returned by the latest read; stale revisions are refused.
+    expected_revision: i64,
+    /// The new text. Only for a to-do with its own text; a Board task's to-do shows the task's
+    /// title, so rename the task with update_planner_task instead.
+    title: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetPlannerTodoReminderArgs {
+    /// To-do UUID from list_planner_todos.
+    id: String,
+    /// Revision returned by the latest read; stale revisions are refused.
+    expected_revision: i64,
+    /// When to remind the person: an RFC 3339 instant with its offset, e.g.
+    /// 2026-12-10T17:00:00+01:00 or 2026-12-10T16:00:00Z. Stored in UTC.
+    remind_at: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MovePlannerTodoArgs {
+    /// To-do UUID from list_planner_todos.
+    id: String,
+    /// Revision returned by the latest read; stale revisions are refused.
+    expected_revision: i64,
+    /// Put it just before this to-do; leave it out to move it to the end of the list.
+    #[serde(default)]
+    before_id: Option<String>,
+}
+
+/// A line of the to-do list as the person sees it.
+#[derive(Serialize)]
+struct TodoView {
+    id: String,
+    revision: i64,
+    /// The to-do's own text, or its Board task's title.
+    text: String,
+    done: bool,
+    completed_at: Option<String>,
+    /// When the person is reminded (UTC), or null.
+    remind_at: Option<String>,
+    /// The Board task this to-do stands for, or null for a to-do with its own text.
+    task: Option<TodoTaskView>,
+    position: i64,
+}
+
+#[derive(Serialize)]
+struct TodoTaskView {
+    id: String,
+    title: String,
+    status: TaskStatus,
+    epic_id: Option<String>,
+    due_date: Option<String>,
+    archived: bool,
+    trashed: bool,
+}
+
+fn todo_views(todos: Vec<Todo>, tasks: &[PlannerTask]) -> Vec<TodoView> {
+    todos
+        .into_iter()
+        .map(|todo| {
+            let task = todo
+                .task_id
+                .as_deref()
+                .and_then(|id| tasks.iter().find(|task| task.id == id))
+                .map(|task| TodoTaskView {
+                    id: task.id.clone(),
+                    title: task.title.clone(),
+                    status: task.status,
+                    epic_id: task.epic_id.clone(),
+                    due_date: task.due_date.clone(),
+                    archived: task.archived_at.is_some(),
+                    trashed: task.trashed_at.is_some(),
+                });
+            TodoView {
+                id: todo.id,
+                revision: todo.revision,
+                text: task.as_ref().map_or(todo.title, |task| task.title.clone()),
+                done: todo.completed_at.is_some(),
+                completed_at: todo.completed_at,
+                remind_at: todo.remind_at,
+                task,
+                position: todo.position,
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -1124,6 +1246,33 @@ impl MosaicMcp {
         )
     }
 
+    /// To-dos as the person sees them, with their Board tasks' titles and statuses.
+    fn todo_result(&self, todos: Vec<Todo>) -> ToolResult {
+        let tasks = self.ws().planner.tasks(true, true).map_err(err)?;
+        ok(todo_views(todos, &tasks))
+    }
+
+    fn one_todo(&self, todo: Todo) -> ToolResult {
+        let tasks = self.ws().planner.tasks(true, true).map_err(err)?;
+        ok(todo_views(vec![todo], &tasks).pop())
+    }
+
+    fn tick_todo(&self, a: PlannerTodoRevisionArgs, done: bool) -> ToolResult {
+        let todo = self
+            .ws()
+            .planner
+            .update_todo(
+                &a.id,
+                UpdateTodo {
+                    expected_revision: a.expected_revision,
+                    title: None,
+                    done: Some(done),
+                },
+            )
+            .map_err(err)?;
+        self.one_todo(todo)
+    }
+
     /// The current workspace, if any. In follow mode, switches first if the app opened another
     /// vault (or opens the app's vault when none was open yet). A pinned server only ever retries
     /// its own folder.
@@ -1596,6 +1745,140 @@ impl MosaicMcp {
             .set_task_reminder(&a.id, a.expected_revision, None)
             .map_err(err)
             .and_then(ok)
+    }
+
+    #[tool(
+        description = "List the person's to-do list in its order: a short list of what to do next, kept in the Mosaic app (Plan › To-do list), separate from Board tasks and Markdown checkboxes. Each to-do has id, revision, text, done, completed_at, remind_at (UTC, or null) and position; a to-do that stands for a Board task also has `task` (id, title, status, epic_id, due_date, archived, trashed) and shows the task's title as its text. Ticked-off to-dos are left out unless include_done."
+    )]
+    async fn list_planner_todos(
+        &self,
+        Parameters(a): Parameters<ListPlannerTodosArgs>,
+    ) -> ToolResult {
+        let todos = self.ws().planner.todos().map_err(err)?;
+        let todos = todos
+            .into_iter()
+            .filter(|todo| a.include_done || todo.completed_at.is_none())
+            .collect();
+        self.todo_result(todos)
+    }
+
+    #[tool(
+        description = "Add a to-do at the end of the person's to-do list: either its own text (title) or a Board task (task_id from list_planner_tasks; not archived or trashed, and not already on the list). With remind_at (an RFC 3339 instant with the person's offset), Mosaic reminds the person then: a notification and a Notifications entry, unless the to-do is ticked off by then. Returns the to-do with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn add_planner_todo(&self, Parameters(a): Parameters<AddPlannerTodoArgs>) -> ToolResult {
+        let todo = self
+            .ws()
+            .planner
+            .create_todo_with_reminder(
+                CreateTodo {
+                    title: a.title.unwrap_or_default(),
+                    task_id: a.task_id,
+                },
+                a.remind_at.as_deref(),
+            )
+            .map_err(err)?;
+        self.one_todo(todo)
+    }
+
+    #[tool(
+        description = "Change the text of a to-do that has its own text. A Board task's to-do shows the task's title: rename the task with update_planner_task instead. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn update_planner_todo(
+        &self,
+        Parameters(a): Parameters<UpdatePlannerTodoArgs>,
+    ) -> ToolResult {
+        let todo = self
+            .ws()
+            .planner
+            .update_todo(
+                &a.id,
+                UpdateTodo {
+                    expected_revision: a.expected_revision,
+                    title: Some(a.title),
+                    done: None,
+                },
+            )
+            .map_err(err)?;
+        self.one_todo(todo)
+    }
+
+    #[tool(
+        description = "Tick off a to-do. For a Board task's to-do this only ticks the to-do: the task keeps its status (complete it with complete_planner_task). A ticked-off to-do no longer reminds the person. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn complete_planner_todo(
+        &self,
+        Parameters(a): Parameters<PlannerTodoRevisionArgs>,
+    ) -> ToolResult {
+        self.tick_todo(a, true)
+    }
+
+    #[tool(
+        description = "Untick a ticked-off to-do, so it is to do again. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn reopen_planner_todo(
+        &self,
+        Parameters(a): Parameters<PlannerTodoRevisionArgs>,
+    ) -> ToolResult {
+        self.tick_todo(a, false)
+    }
+
+    #[tool(
+        description = "Remove a to-do from the to-do list for good. A Board task's to-do only leaves the list; the task stays on the Board. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn remove_planner_todo(
+        &self,
+        Parameters(a): Parameters<PlannerTodoRevisionArgs>,
+    ) -> ToolResult {
+        self.ws()
+            .planner
+            .delete_todo(&a.id, a.expected_revision)
+            .map_err(err)?;
+        ok(serde_json::json!({ "removed": a.id }))
+    }
+
+    #[tool(
+        description = "Move a to-do in the list: just before before_id, or to the end when before_id is left out. Returns the whole list in its new order, done to-dos included; other to-dos' revisions may change. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn move_planner_todo(
+        &self,
+        Parameters(a): Parameters<MovePlannerTodoArgs>,
+    ) -> ToolResult {
+        let todos = self
+            .ws()
+            .planner
+            .move_todo(&a.id, a.expected_revision, a.before_id.as_deref())
+            .map_err(err)?;
+        self.todo_result(todos)
+    }
+
+    #[tool(
+        description = "Set when Mosaic reminds the person about a to-do: a notification and a Notifications entry once remind_at has passed, unless the to-do is ticked off by then. Replaces any earlier reminder (a new time notifies again). remind_at is an RFC 3339 instant with the person's offset (5 pm on 10 December in Paris is 2026-12-10T17:00:00+01:00); it is stored and returned in UTC. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn set_planner_todo_reminder(
+        &self,
+        Parameters(a): Parameters<SetPlannerTodoReminderArgs>,
+    ) -> ToolResult {
+        let todo = self
+            .ws()
+            .planner
+            .set_todo_reminder(&a.id, a.expected_revision, Some(&a.remind_at))
+            .map_err(err)?;
+        self.one_todo(todo)
+    }
+
+    #[tool(
+        description = "Remove the reminder from a to-do (its remind_at becomes null). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn clear_planner_todo_reminder(
+        &self,
+        Parameters(a): Parameters<PlannerTodoRevisionArgs>,
+    ) -> ToolResult {
+        let todo = self
+            .ws()
+            .planner
+            .set_todo_reminder(&a.id, a.expected_revision, None)
+            .map_err(err)?;
+        self.one_todo(todo)
     }
 
     #[tool(

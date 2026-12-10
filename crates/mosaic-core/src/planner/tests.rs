@@ -2724,3 +2724,31 @@ fn todo_reminders_are_set_and_cleared_with_revision_checks() {
     assert_eq!(cleared.remind_at, None);
     assert_eq!(store.list_todos().unwrap()[0].remind_at, None);
 }
+
+#[test]
+fn a_todo_can_be_added_with_its_reminder_in_one_write() {
+    let mut store = in_memory();
+    let todo = store
+        .create_todo_with_reminder(
+            CreateTodo {
+                title: "Call the bank".into(),
+                task_id: None,
+            },
+            Some("2026-12-10T17:00:00+01:00"),
+        )
+        .unwrap();
+    assert_eq!(todo.remind_at.as_deref(), Some("2026-12-10T16:00:00Z"));
+    assert_eq!(todo.revision, 1);
+    // A time that isn't one adds nothing.
+    assert!(matches!(
+        store.create_todo_with_reminder(
+            CreateTodo {
+                title: "Buy milk".into(),
+                task_id: None,
+            },
+            Some("at five"),
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(store.list_todos().unwrap().len(), 1);
+}

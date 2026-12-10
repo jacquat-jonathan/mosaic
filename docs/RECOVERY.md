@@ -3,6 +3,8 @@
 `mosaic backup` creates an **unencrypted directory bundle**, verifies it, and restores into a
 **new location only**. It does not merge into or overwrite an existing vault. This is a manual,
 bounded recovery flow, not a scheduled backup/retention service. No release or Keychain key is needed.
+[STATE_OWNERSHIP.md](STATE_OWNERSHIP.md) maps every store Mosaic keeps, inside and outside the vault,
+and what a move, copy or synced folder does to each.
 
 ```sh
 mosaic --vault /path/to/vault backup create /backup/Mosaic-2026-11-09

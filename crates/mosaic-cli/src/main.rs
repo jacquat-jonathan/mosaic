@@ -544,15 +544,11 @@ fn run(cli: Cli) -> Result<()> {
         return serve_mcp(cli.vault, mode, cli.may_change);
     }
     let root = vault_path(cli.vault)?;
-    let source = if matches!(cli.cmd, Cmd::Mcp) {
-        Source::Agent
-    } else {
-        Source::Cli
-    };
+    // `mcp` returned above, so everything below runs as the command line.
     let mut ws = Workspace::open(&root)
         .with_context(|| format!("opening vault {}", root.display()))?
         .validating()
-        .with_source(source);
+        .with_source(Source::Cli);
     if !cli.may_change.is_empty() {
         ws = ws.with_change_allowlist(cli.may_change.clone());
     }

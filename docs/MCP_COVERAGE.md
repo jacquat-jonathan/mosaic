@@ -444,6 +444,15 @@ file):
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.
 <!-- mcp-only:end -->
 
+## Command line
+
+The `mosaic` subcommands are a third surface over the same core, with no guard test like the
+inventory above. As of 1.0 they have no planner or calendar commands, and nothing for `set_task`,
+`fix_links` or index health; agents reach those through MCP. Known differences between the
+surfaces: the app saves bookmarks as a whole list while the CLI and MCP add or remove one; the 20 MB
+import limit is enforced only by the MCP tool; "no vault open" is `invalid` in the app, `error` in
+the CLI and `no_vault` in MCP. Changing these touches the core, the CLI and the MCP server together.
+
 ## Open questions
 
 - **Themes.** Color themes and other app-wide appearance settings live only in the UI's

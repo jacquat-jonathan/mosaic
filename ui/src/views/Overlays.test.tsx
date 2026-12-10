@@ -42,7 +42,7 @@ test("toast pauses dismissal while focused and returns to its prior focus", () =
   vi.useFakeTimers();
   render(
     <>
-      <button>Source</button>
+      <button type="button">Source</button>
       <ErrorToast />
     </>,
   );

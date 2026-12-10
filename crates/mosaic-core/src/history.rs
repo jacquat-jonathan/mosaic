@@ -1,7 +1,7 @@
 //! File history: every change made through Mosaic (app, CLI, MCP agents) keeps a version of the file,
 //! so a bad edit — by a person or an agent — can be looked at and undone. Stored per vault in
-//! `history.db` next to the search index (a cache folder, never the vault), shared by the app and
-//! the CLI through SQLite's WAL mode.
+//! `history.db` under Application Support (`vaults/<vault id>/`, never the vault), shared by the app
+//! and the CLI through SQLite's WAL mode.
 
 use crate::error::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};

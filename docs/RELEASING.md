@@ -3,9 +3,7 @@
 This is the current procedure for preparing, publishing, and recovering releases.
 It describes [release.sh](../scripts/release.sh), the [release workflow](../.github/workflows/release.yml),
 and the [check workflow](../.github/workflows/check.yml). Update this document whenever
-those behaviors change. The older [PUBLISHING.md](PUBLISHING.md) records the 0.18.0
-bootstrap and key-rotation background; its old version numbers, key paths, and
-one-time handoff instructions are not the normal release procedure.
+those behaviors change. Key rotation is [below](#rotating-the-release-key).
 
 ## Rules that keep a release reproducible
 
@@ -467,6 +465,53 @@ workflow concurrency group serializes workflow runs, but cannot serialize a sepa
 human using GitHub directly. The API does not provide a transaction covering draft
 inspection, uploads and publication; do not publish/edit the same draft concurrently.
 Apply step 6 after publication. None of these scripts grants publication authorization.
+
+## Rotating the release key
+
+**Key history.** `39a9c21d…` signed 0.18.0 – 0.19.x; its private key was lost on 2026-10-16, so
+it was dropped without a standby to take over. `c4e17594…` signs from 0.20.0 on. Installs of 0.19
+and earlier trust only the lost key and need one manual download of 0.20.0 (the release notes say
+so). The original 0.18.0 setup guide (in this repository's history as `docs/PUBLISHING.md`) describes
+the lost key.
+
+The app trusts every key listed in `src-tauri/release-public-key.hex` (one hex public key per
+line, `#` comments). Keep **two**: the current key, which signs releases, and a standby key, which
+signs nothing yet and is stored offline. Then a lost or leaked key can be retired without leaving
+installed copies unable to update.
+
+**Set up the standby key once, before the next release:**
+
+```sh
+node scripts/create-release-key.mjs /Volumes/<offline-disk>/mosaic-standby.pem
+```
+
+Give the path where the key will stay: offline storage such as an encrypted disk, not this
+repository and not GitHub. The script refuses temporary folders (macOS purges them after a few
+idle days, which is how a key was lost before), refuses paths inside the repository, and never
+overwrites an existing file. It writes the private key readable only by you, prints its public
+key and uploads nothing. Add the public key as a second line of `release-public-key.hex`
+(`<hex>  # standby, created YYYY-MM-DD`) and release as usual. From that release on, installs
+accept either key. The `sign` job warns while only one key is listed. Run with no arguments, the
+script only prints its usage.
+
+**To rotate** (routinely, or at once if the current key may have leaked):
+
+1. Put the standby key in the `release` environment's `MOSAIC_RELEASE_PRIVATE_KEY` secret:
+   `node scripts/create-release-key.mjs --upload <standby-key-path>`. It uploads only a key whose
+   public key is already in `release-public-key.hex`, because the secret it replaces can't be read
+   back.
+2. In `release-public-key.hex`, remove the old key's line and mark the standby as current. Make a
+   new standby key as above and add it as the second line.
+3. Release. That release is signed with the former standby key, which every install that has the
+   two-key list already trusts; from it on, the old key is no longer accepted.
+4. Destroy the old private key everywhere it was kept.
+
+Installs older than the first two-key release trust only the original key. To reach them after a
+compromise, they need a manual download of the DMG (say so in the release notes). That is why the
+standby key should ship as soon as possible.
+
+If the **standby** key leaks, replace it: drop its line, add a new standby key, release, still
+signing with the current key.
 
 ## Protection audit and trust boundary
 

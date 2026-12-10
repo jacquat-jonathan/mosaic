@@ -60,9 +60,14 @@ vi.mock("./TaskEditor", () => ({
     return (
       <aside data-testid="task-editor">
         Editing {task.title}
-        <button onClick={onClose}>Close task editor</button>
-        <button onClick={() => onChanged(null)}>Changed task</button>
+        <button type="button" onClick={onClose}>
+          Close task editor
+        </button>
+        <button type="button" onClick={() => onChanged(null)}>
+          Changed task
+        </button>
         <button
+          type="button"
           onClick={() => {
             editorDraft.dirty = true;
             setEdited(true);
@@ -70,7 +75,9 @@ vi.mock("./TaskEditor", () => ({
         >
           Edit task
         </button>
-        <button onClick={() => onSelect?.("t4")}>Open subtask</button>
+        <button type="button" onClick={() => onSelect?.("t4")}>
+          Open subtask
+        </button>
       </aside>
     );
   },
@@ -79,7 +86,7 @@ vi.mock("./EpicEditor", () => ({
   EpicHistoryDialog: ({ epic, onClose }: { epic: PlannerEpic; onClose(): void }) => (
     <section role="dialog">
       <div data-testid="activity">History {epic.id}</div>
-      <button aria-label="Close epic history" onClick={onClose}>
+      <button type="button" aria-label="Close epic history" onClick={onClose}>
         Close
       </button>
     </section>
@@ -87,8 +94,12 @@ vi.mock("./EpicEditor", () => ({
   EpicEditor: ({ epic, onClose, onDone }: { epic: PlannerEpic | null; onClose(): void; onDone(): void }) => (
     <aside data-testid="epic-editor">
       {epic ? `Editing ${epic.title}` : "New epic editor"}
-      <button onClick={onClose}>Close epic editor</button>
-      <button onClick={onDone}>Save epic editor</button>
+      <button type="button" onClick={onClose}>
+        Close epic editor
+      </button>
+      <button type="button" onClick={onDone}>
+        Save epic editor
+      </button>
     </aside>
   ),
 }));

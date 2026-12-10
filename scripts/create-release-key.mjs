@@ -1,4 +1,4 @@
-// Release signing key tool (docs/PUBLISHING.md › Rotating the release key). Never prints the private
+// Release signing key tool (docs/RELEASING.md › Rotating the release key). Never prints the private
 // key or embeds it in the app. It changes nothing unless asked:
 //   node scripts/create-release-key.mjs <new-key-path>      write a new key there; uploads nothing
 //   node scripts/create-release-key.mjs --upload <key-path>  make that key the GitHub signing secret

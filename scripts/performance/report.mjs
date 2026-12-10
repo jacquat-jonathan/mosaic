@@ -22,6 +22,16 @@ export function distribution(values) {
     samples: values,
   };
 }
+/** Timed once per size of the `large` profile (crates/mosaic-core/tests/perf_large.rs). */
+export const largeMetrics = [
+  "list_recursive",
+  "aliases",
+  "unfinished_renames",
+  "backlinks_after_write",
+  "backlinks",
+  "link_graph",
+  "query",
+];
 export function validateCoreSamples(samples, repetitions) {
   if (!Number.isInteger(repetitions) || repetitions < 5 || repetitions > 30)
     throw new Error("Invalid core repetition count");
@@ -31,6 +41,9 @@ export function validateCoreSamples(samples, repetitions) {
     "core.search_5000": fixtureConfig.core.searchesPerRepetition,
     "core.burst_100_sync": 1,
     "core.concurrent_indexers_5000_40_edits": 1,
+    ...Object.fromEntries(
+      largeMetrics.flatMap((metric) => fixtureConfig.large.notes.map((notes) => [`core.${metric}_${notes}`, 1])),
+    ),
   };
   for (let repetition = 0; repetition < repetitions; repetition++) {
     for (const [name, count] of Object.entries(counts)) {
@@ -118,6 +131,7 @@ function currentWorkload() {
     fs.readFileSync(path.join(root, "crates/mosaic-core/src/index.rs"), "utf8"),
     Object.fromEntries([
       "scripts/bench.sh", "scripts/performance/report.mjs", "ui/perf/latency.spec.ts", "ui/playwright.perf.config.ts",
+      "crates/mosaic-core/tests/perf_large.rs",
     ].map((file) => [file, digest(fs.readFileSync(path.join(root, file)))])),
   );
 }
@@ -239,6 +253,7 @@ function main() {
         benchmarkFiles: Object.fromEntries(
           [
             "crates/mosaic-core/src/index.rs",
+            "crates/mosaic-core/tests/perf_large.rs",
             "ui/perf/latency.spec.ts",
             "ui/playwright.perf.config.ts",
             "scripts/performance/report.mjs",

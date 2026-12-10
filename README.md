@@ -209,7 +209,7 @@ be opened until you update the registration.
 
 ### Tools
 
-The server has 109 tools (this list is checked against the server by a test):
+The server's tools (a test checks this list against the server):
 
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder
@@ -395,6 +395,7 @@ Layout:
 | `ui` | React + TypeScript UI (CodeMirror 6, React Flow, Excalidraw, Mermaid, Vega-Lite, Graphviz, pdf.js) |
 | `docs/AGENTS.md` | Guide for AI agents, also served by the MCP server |
 | `docs/MCP_COVERAGE.md` | Which app features MCP covers, plans or excludes (checked by a test) |
+| `docs/STATE_OWNERSHIP.md` | Where each kind of state lives, its key, and what survives a move, copy, sync or backup |
 | `docs/PLAN.md` | Implementation plan and milestones |
 
 **Releasing.** Follow the [release runbook](docs/RELEASING.md) for normal releases and failed-release
@@ -407,7 +408,8 @@ For a portable recovery bundle, use `mosaic --vault /path/to/vault backup create
 `mosaic backup restore /backup/new-bundle /new/vault` validates and previews without writing;
 add `--apply` to restore. Private history/settings require `--include-private-state` on both commands.
 Bundles are unencrypted; calendars require reconnection. See the [recovery guide](docs/RECOVERY.md)
-for the persistence matrix, privacy choices and a restore drill.
+for the persistence matrix, privacy choices and a restore drill, and [state ownership](docs/STATE_OWNERSHIP.md)
+for where every store lives and what a move, copy or synced folder does to it.
 
 The search index lives in `~/Library/Caches/mosaic/` and is rebuilt automatically. Undo history and
 pending AI proposals live in `~/Library/Application Support/dev.jona.mosaic/vaults/<vault-id>/`, keyed

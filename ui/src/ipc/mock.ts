@@ -37,14 +37,15 @@ import type {
   GraphEdge,
   GraphNode,
 } from "./types";
+import { commands as bindingCommands } from "./bindings";
 import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
 import { kindOf } from "./kinds";
-import { linkTextFor, parseWikiLink, resolveLink } from "../links";
+import { linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
 import { parse as parseYaml } from "yaml";
 import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../views/taskBoardModel";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
-import { fillTemplate } from "../daily";
+import { dailyPath, fillTemplate } from "../daily";
 
 interface MockFile {
   content: string;
@@ -52,8 +53,101 @@ interface MockFile {
   unreadable?: boolean;
 }
 
-const files = new Map<string, MockFile>();
-const dirs = new Set<string>();
+/** Like APFS: a path is found whatever the case it's asked in, and keeps the case it was made with. */
+const fold = (p: string) => p.normalize("NFC").toLowerCase();
+
+/** Paths the app's own changes touched; the watcher reports them as one `vault-changed` (see `echo`). */
+const pendingEcho = new Set<string>();
+let echoTimer: ReturnType<typeof setTimeout> | null = null;
+/** Off while the mock fills or swaps its own state, which no watcher would see. */
+let echoing = true;
+/** Like the real watcher, which reports the app's own writes too: about 100 ms after a change to the
+ *  vault, one `vault-changed` names every path changed since. A vault switch drops what's pending. */
+function echo(path: string) {
+  if (!echoing) return;
+  pendingEcho.add(path);
+  if (echoTimer) return;
+  const root = mockRoot;
+  echoTimer = setTimeout(() => {
+    echoTimer = null;
+    const paths = [...pendingEcho];
+    pendingEcho.clear();
+    if (root === mockRoot && typeof window !== "undefined") emit("vault-changed", { paths, root_missing: false });
+  }, 100);
+}
+function cancelEcho() {
+  if (echoTimer) clearTimeout(echoTimer);
+  echoTimer = null;
+  pendingEcho.clear();
+}
+
+/** The vault's files by path, case-insensitive like APFS; every change is echoed like the watcher. */
+class PathMap<V> extends Map<string, V> {
+  private stored = new Map<string, string>();
+  /** The path as it is stored, in the case it was created with. */
+  storedKey(key: string) {
+    return this.stored.get(fold(key));
+  }
+  override get(key: string) {
+    const at = this.stored.get(fold(key));
+    return at === undefined ? undefined : super.get(at);
+  }
+  override has(key: string) {
+    return this.stored.has(fold(key));
+  }
+  override set(key: string, value: V) {
+    // `stored` is unset while Map's constructor runs; nothing is added then.
+    if (!this.stored) return super.set(key, value);
+    const at = this.stored.get(fold(key)) ?? key;
+    this.stored.set(fold(key), at);
+    echo(at);
+    return super.set(at, value);
+  }
+  override delete(key: string) {
+    const at = this.stored.get(fold(key));
+    if (at === undefined) return false;
+    this.stored.delete(fold(key));
+    echo(at);
+    return super.delete(at);
+  }
+  override clear() {
+    this.stored.clear();
+    super.clear();
+  }
+}
+/** The vault's folders, case-insensitive like `PathMap`. */
+class PathSet extends Set<string> {
+  private stored = new Map<string, string>();
+  storedKey(key: string) {
+    return this.stored.get(fold(key));
+  }
+  override has(key: string) {
+    return this.stored.has(fold(key));
+  }
+  override add(key: string) {
+    if (!this.stored) return super.add(key);
+    if (this.stored.has(fold(key))) return this;
+    this.stored.set(fold(key), key);
+    echo(key);
+    return super.add(key);
+  }
+  override delete(key: string) {
+    const at = this.stored.get(fold(key));
+    if (at === undefined) return false;
+    this.stored.delete(fold(key));
+    echo(at);
+    return super.delete(at);
+  }
+  override clear() {
+    this.stored.clear();
+    super.clear();
+  }
+}
+
+const files = new PathMap<MockFile>();
+const dirs = new PathSet();
+/** A path in the case the vault stores it, if it exists. */
+const storedPath = (p: string) => files.storedKey(p) ?? dirs.storedKey(p) ?? p;
 let opened = false;
 let mockRoot = "/mock/vault";
 let mockGeneration = 0;
@@ -131,6 +225,49 @@ function mockTaskHidden(id: string): boolean {
     task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
   }
   return false;
+}
+/** Whether the task sits in core's `archived_tree` or `trashed_tree` (`HIDDEN_TASK_TREES`): it, a
+ *  parent task or its epic has that flag. */
+function mockInTree(id: string, flag: "archived_at" | "trashed_at"): boolean {
+  for (let task = plannerTasks.find((item) => item.id === id); task; ) {
+    if (task[flag] || plannerEpics.find((epic) => epic.id === task!.epic_id)?.[flag]) return true;
+    task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
+  }
+  return false;
+}
+/** Like core's `normalize_range` (planner/calendar.rs): a known IANA zone; all-day dates as
+ *  YYYY-MM-DD with the end after the start; otherwise RFC 3339 instants stored in UTC to the
+ *  millisecond, the end after the start (or equal to it, for events). */
+function mockRange(allDay: boolean, start: string, end: string, timezone: string, allowZero: boolean) {
+  const zone = timezone.trim();
+  if (!zone) throw err("invalid", "work-session timezone cannot be empty");
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+  } catch {
+    throw err("invalid", `unknown IANA timezone "${zone}"`);
+  }
+  if (allDay) {
+    const date = (value: string, what: string) => {
+      const day = value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day)
+        throw err("invalid", `"${value}" isn't an ISO all-day ${what} date`);
+      return day;
+    };
+    const [from, to] = [date(start, "start"), date(end, "end")];
+    if (to <= from) throw err("invalid", "work-session end must be after its start");
+    return { start_value: from, end_value: to, timezone: zone };
+  }
+  const instant = (value: string) => {
+    if (
+      !/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.test(value) ||
+      Number.isNaN(Date.parse(value))
+    )
+      throw err("invalid", `"${value}" isn't an RFC 3339 instant`);
+    return Date.parse(value.replace(" ", "T"));
+  };
+  const [from, to] = [instant(start), instant(end)];
+  if (to < from || (!allowZero && to === from)) throw err("invalid", "work-session end must be after its start");
+  return { start_value: new Date(from).toISOString(), end_value: new Date(to).toISOString(), timezone: zone };
 }
 /** Like core's normalize_remind_at: an RFC 3339 instant with its offset, stored in UTC to the second. */
 function mockRemindAt(value: string | null): string | null {
@@ -463,6 +600,14 @@ function track(path: string, action: Version["action"], content: string | null, 
     ...extra,
   });
 }
+/** Like `History::keep_before`: before a file's first tracked change, or a change made outside
+ *  history, its current text is kept so the change can be undone. */
+function keepBefore(path: string) {
+  const current = files.get(path);
+  if (!current) return;
+  const last = versions.filter((v) => v.path === path).pop();
+  if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
+}
 
 let chatRuns = 0;
 const mockDay = (d: Date) =>
@@ -508,18 +653,85 @@ const mockWorkflow = (text: string, mark: string): WorkflowState => {
 const taskStatus = (mark: string) =>
   mark === "x" || mark === "X" ? "done" : mark === ">" ? "moved" : mark === "-" ? "cancelled" : "open";
 
-function mockDays(from: string, to: string, today: string) {
-  const dailyOf = (p: string) => {
-    const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
-    if (iso) return iso;
-    const format = vaultPreferences.get(mockRoot)?.daily_format;
-    const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
-    let date: string | null = null;
-    if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
-    if (format === "YYYYMMDD" && /^\d{8}$/.test(stem))
-      date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
-    return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+/** Like `VaultPreferences::daily_date`: the day a note's file name stands for, if any. */
+function dailyOf(p: string) {
+  const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
+  if (iso) return iso;
+  const format = vaultPreferences.get(mockRoot)?.daily_format;
+  const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
+  let date: string | null = null;
+  if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
+  if (format === "YYYYMMDD" && /^\d{8}$/.test(stem)) date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
+  return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+}
+
+/** Like core's `carry_over` (days.rs): open tasks of the latest earlier daily note move to the day's
+ *  note (created if missing), keeping their nesting under moved tasks, and are marked `[>]` there. */
+function mockCarryOver(day: string, path: string | null, newNote: string | null) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || mockDay(new Date(`${day}T12:00`)) !== day)
+    throw err("invalid", `${day} isn't a date like 2026-03-02`);
+  const notes = new Map<string, string>();
+  for (const p of files.keys()) {
+    const date = p.endsWith(".md") ? dailyOf(p) : null;
+    if (!date) continue;
+    if (notes.has(date)) throw err("invalid", `Two daily notes represent ${date}: ${notes.get(date)} and ${p}.`);
+    notes.set(date, p);
+  }
+  const prevDay = [...notes.keys()]
+    .filter((d) => d < day)
+    .sort()
+    .pop();
+  const from = prevDay ? notes.get(prevDay)! : null;
+  const existing = notes.get(day);
+  if (path && existing && path !== existing)
+    throw err("invalid", `The daily note for ${day} already exists at ${existing}`);
+  const prefs = { daily_folder: "Daily", daily_format: "YYYY-MM-DD", ...vaultPreferences.get(mockRoot) } as {
+    daily_folder: string;
+    daily_format: string;
   };
+  const to = path
+    ? norm(path)
+    : (existing ?? dailyPath(prefs.daily_folder, new Date(`${day}T12:00`), prefs.daily_format));
+  const nothing = { from, to, moved: 0, created: false };
+  if (!from || from === to) return nothing;
+  const oldText = files.get(from)!.content;
+  const tasks = mockTasks(from, oldText);
+  const moving = new Set(tasks.filter((t) => taskStatus(t.mark) === "open").map((t) => t.line));
+  if (!moving.size) return nothing;
+  const parentOf = new Map(tasks.map((t) => [t.line, t.parent]));
+  const oldLines = oldText.split("\n");
+  const unit = tasks.some((t) => oldLines[t.line - 1]?.startsWith("\t")) ? "\t" : "    ";
+  const block = tasks
+    .filter((t) => moving.has(t.line))
+    .map((t) => {
+      let depth = 0;
+      for (let up = t.parent; up !== null; up = parentOf.get(up) ?? null) if (moving.has(up)) depth++;
+      return `${unit.repeat(depth)}- [${t.mark}]${t.text ? ` ${t.text}` : ""}`;
+    })
+    .join("\n");
+  const target = files.get(to);
+  let text: string;
+  if (target) {
+    text = target.content;
+    if (text && !text.endsWith("\n")) text += "\n";
+    if (text && !text.endsWith("\n\n")) text += "\n";
+  } else {
+    text = newNote ?? `# ${day}\n\n`;
+    if (text && !text.endsWith("\n")) text += "\n";
+  }
+  text += `${block}\n`;
+  if (target) keepBefore(to);
+  write(to, text);
+  track(to, target ? "edited" : "created", text);
+  for (const t of tasks)
+    if (moving.has(t.line)) oldLines[t.line - 1] = oldLines[t.line - 1].replace(/^(\s*[-*+] \[)(.)\]/, "$1>]");
+  keepBefore(from);
+  write(from, oldLines.join("\n"));
+  track(from, "edited", oldLines.join("\n"));
+  return { from, to, moved: moving.size, created: !target };
+}
+
+function mockDays(from: string, to: string, today: string) {
   const days: Day[] = [];
   for (let d = new Date(`${from}T12:00`); mockDay(d) <= to; d.setDate(d.getDate() + 1)) {
     const date = mockDay(d);
@@ -885,7 +1097,85 @@ function seed() {
  * outside the vault, like the core does (crates/mosaic-core/src/vault.rs, `list_shown` / `read_shown`).
  */
 const hiddenFiles = new Map<string, string>();
+echoing = false;
 seed();
+echoing = true;
+
+/** The vault the mock starts with, holding the sample notes; any other root starts empty. */
+const DEFAULT_ROOT = "/mock/vault";
+/** Everything one vault owns, like the core keeps per vault: its files, history and proposals,
+ *  bookmarks and folder rules, planner database and workflow runs. App-wide state (updates, calendar
+ *  subscriptions, chat) is shared, as in the app. Templates and preferences are already kept by root. */
+function vaultState() {
+  return {
+    files: [...files],
+    dirs: [...dirs],
+    hiddenFiles: [...hiddenFiles],
+    versions: [...versions],
+    nextVersion,
+    proposals: [...proposals],
+    bookmarks: [...bookmarks],
+    agentRules: [...agentRules],
+    plannerRevision,
+    plannerWorkSessions: [...plannerWorkSessions],
+    plannerEvents: [...plannerEvents],
+    plannerEventExceptions: [...plannerEventExceptions],
+    plannerEpics: [...plannerEpics],
+    plannerTasks: [...plannerTasks],
+    plannerTodos: [...plannerTodos],
+    plannerActivities: [...plannerActivities],
+    importedIcal: [...importedIcal],
+    tesseraRuns: [...tesseraRuns],
+    waitingSubjects: [...waitingSubjects],
+    workflowApprovals: [...workflowApprovals],
+    tesseraPausedAgents: [...tesseraPausedAgents],
+    tesseraPaused,
+  };
+}
+type VaultState = ReturnType<typeof vaultState>;
+/** Like the app, a vault is named after its folder; the sample vault keeps its familiar name. */
+const vaultName = () => (mockRoot === DEFAULT_ROOT ? "Mock vault" : (mockRoot.split("/").pop() ?? mockRoot));
+const otherVaults = new Map<string, VaultState>();
+const refill = <T>(list: T[], items: T[]) => list.splice(0, list.length, ...items);
+const refillMap = <K, V>(map: Map<K, V>, items: [K, V][]) => {
+  map.clear();
+  for (const [k, v] of items) map.set(k, v);
+};
+/** Puts the current vault's state aside and brings in `root`'s (empty the first time). */
+function switchVault(root: string) {
+  if (root === mockRoot) return;
+  cancelEcho();
+  otherVaults.set(mockRoot, vaultState());
+  const next = otherVaults.get(root);
+  otherVaults.delete(root);
+  echoing = false;
+  refillMap(files, next?.files ?? []);
+  dirs.clear();
+  for (const d of next?.dirs ?? []) dirs.add(d);
+  refillMap(hiddenFiles, next?.hiddenFiles ?? []);
+  echoing = true;
+  refill(versions, next?.versions ?? []);
+  nextVersion = next?.nextVersion ?? 1;
+  refill(proposals, next?.proposals ?? []);
+  bookmarks = next?.bookmarks ?? [];
+  agentRules = next?.agentRules ?? [];
+  plannerRevision = next?.plannerRevision ?? 0;
+  refill(plannerWorkSessions, next?.plannerWorkSessions ?? []);
+  refill(plannerEvents, next?.plannerEvents ?? []);
+  refillMap(plannerEventExceptions, next?.plannerEventExceptions ?? []);
+  refill(plannerEpics, next?.plannerEpics ?? []);
+  refill(plannerTasks, next?.plannerTasks ?? []);
+  refill(plannerTodos, next?.plannerTodos ?? []);
+  refill(plannerActivities, next?.plannerActivities ?? []);
+  importedIcal.clear();
+  for (const i of next?.importedIcal ?? []) importedIcal.add(i);
+  refill(tesseraRuns, next?.tesseraRuns ?? []);
+  refillMap(waitingSubjects, next?.waitingSubjects ?? []);
+  refillMap(workflowApprovals, next?.workflowApprovals ?? []);
+  refill(tesseraPausedAgents, next?.tesseraPausedAgents ?? []);
+  tesseraPaused = next?.tesseraPaused ?? false;
+  mockRoot = root;
+}
 
 /** Adds a hidden file to the mock vault (tests). */
 export function mockHiddenFile(path: string, content: string) {
@@ -983,7 +1273,9 @@ export function resetMock() {
   workflowApprovals.clear();
   approveExistingWorkflows = true;
   opened = false;
-  mockRoot = "/mock/vault";
+  mockRoot = DEFAULT_ROOT;
+  otherVaults.clear();
+  cancelEcho();
   for (const timer of updateTimers) clearTimeout(timer);
   updateTimers = [];
   updateBuilt = false;
@@ -1182,6 +1474,7 @@ function fileEntries(): Entry[] {
 function eventFields(input: CreatePlannerEvent) {
   return {
     ...input,
+    ...mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true),
     meeting_url: input.meeting_url ?? null,
     epic_id: input.epic_id ?? null,
     color: input.color ?? null,
@@ -1212,8 +1505,8 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { path };
     opened = true;
     mockGeneration++;
-    mockRoot = String(a.path ?? "/mock/vault");
-    return { root: mockRoot, name: "Mock vault", session: mockSession() };
+    switchVault(String(a.path ?? DEFAULT_ROOT));
+    return { root: mockRoot, name: vaultName(), session: mockSession() };
   },
   queryNotes: async (query) => {
     const a: Record<string, unknown> = { query };
@@ -1230,10 +1523,7 @@ export const mockCommands: typeof commands = {
       if (!m || taskLabel(m[3].slice(1).trim()) !== a.text) throw err("conflict", String(a.path));
       lines[i] =
         `${m[1]}${a.done ? "x" : " "}${a.done ? m[3] : m[3].replace(/\s*<!--\s*mosaic:state=done\s*-->/g, "")}`;
-      f.content = lines.join("\n");
-      f.mtime = Date.now();
-      emit("vault-changed", { paths: [path], root_missing: false });
-      return { path, hash: hash(f.content) };
+      return write(storedPath(path), lines.join("\n"));
     }
   },
   setTaskWorkflow: async (path, line, text, expectedState, next) => {
@@ -1250,7 +1540,6 @@ export const mockCommands: typeof commands = {
       lines[i] = `${m[1]}${a.next === "done" ? "x" : " "}${m[3]}${annotatedTask(m[4], a.next as WorkflowState)}`;
       write(String(a.path), lines.join("\n"));
       track(String(a.path), "edited", lines.join("\n"));
-      emit("vault-changed", { paths: [path], root_missing: false });
       return { path, hash: hash(files.get(path)!.content) };
     }
   },
@@ -1258,9 +1547,7 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { from, to, today };
     return mockDays(a.from as string, a.to as string, a.today as string);
   },
-  carryOver: async (day, path, _newNote) => {
-    return { from: null, to: path ?? `${day}.md`, moved: 0, created: false };
-  },
+  carryOver: async (day, path, newNote) => mockCarryOver(day, path, newNote),
   plannerSummary: async () => {
     return {
       schema_version: 1,
@@ -1292,7 +1579,11 @@ export const mockCommands: typeof commands = {
   plannerTasks: async (includeArchived, includeTrashed) => {
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerTasks
-      .filter((task) => (a.includeArchived || !task.archived_at) && (a.includeTrashed || !task.trashed_at))
+      .filter(
+        (task) =>
+          (a.includeArchived || !mockInTree(task.id, "archived_at")) &&
+          (a.includeTrashed || !mockInTree(task.id, "trashed_at")),
+      )
       .sort((x, y) => x.position - y.position)
       .map((task) => ({ ...task }));
   },
@@ -1563,11 +1854,24 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
-      if (
-        !a.allowIncompleteSubtasks &&
-        plannerTasks.some((item) => item.parent_id === task.id && item.status !== "done" && !item.archived_at)
-      )
-        throw err("invalid", "Task has incomplete subtasks; confirm before completing it");
+      if (!a.allowIncompleteSubtasks) {
+        // Like core: every descendant counts, not only direct subtasks.
+        const below = new Set([task.id]);
+        for (let grew = true; grew; ) {
+          grew = false;
+          for (const item of plannerTasks)
+            if (item.parent_id && below.has(item.parent_id) && !below.has(item.id)) {
+              below.add(item.id);
+              grew = true;
+            }
+        }
+        below.delete(task.id);
+        const incomplete = plannerTasks.filter(
+          (item) => below.has(item.id) && item.status !== "done" && !item.archived_at && !item.trashed_at,
+        ).length;
+        if (incomplete)
+          throw err("invalid", `task has ${incomplete} incomplete subtasks; confirm before completing it`);
+      }
       const at = plannerNow();
       task.status = "done";
       task.completed_at ??= at;
@@ -1883,21 +2187,21 @@ export const mockCommands: typeof commands = {
     {
       const input = a.input as CreatePlannerWorkSession,
         task = plannerTasks.find((item) => item.id === input.task_id);
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, false);
       if (!task) throw err("not_found", "Planner task not found");
-      if (task.status === "done" || task.archived_at)
-        throw err("invalid", "Work sessions can only be added to active incomplete tasks");
-      if (Date.parse(input.end_value) <= Date.parse(input.start_value) && !input.all_day)
-        throw err("invalid", "Session end must be after start");
-      if (input.all_day && input.end_value <= input.start_value)
-        throw err("invalid", "Session end must be after start");
+      if (task.status === "done" || task.archived_at || task.trashed_at)
+        throw err("invalid", "work sessions can only be added to active incomplete tasks");
+      if (mockTaskHidden(task.id))
+        throw err(
+          "invalid",
+          "work sessions can't be added to a task whose parent task or epic is archived or trashed; restore it first",
+        );
       const at = plannerNow(),
         session: PlannerWorkSession = {
           id: nextPlannerId("session"),
           task_id: input.task_id,
           all_day: input.all_day,
-          start_value: input.start_value,
-          end_value: input.end_value,
-          timezone: input.timezone,
+          ...range,
           state: "planned",
           revision: 1,
           created_at: at,
@@ -1915,12 +2219,16 @@ export const mockCommands: typeof commands = {
       if (!session) throw err("not_found", "Planner work session not found");
       const input = a.input as UpdatePlannerWorkSession;
       plannerConflict(session, input.expected_revision);
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, false);
       if (session.state === "cancelled") throw err("invalid", "A cancelled work session cannot be moved or resized");
+      if (mockTaskHidden(session.task_id))
+        throw err(
+          "invalid",
+          "a work session can't be moved or resized while its task, a parent task or its epic is archived or trashed; restore it first",
+        );
       Object.assign(session, {
         all_day: input.all_day,
-        start_value: input.start_value,
-        end_value: input.end_value,
-        timezone: input.timezone,
+        ...range,
         revision: session.revision + 1,
         updated_at: plannerNow(),
       });
@@ -2036,7 +2344,8 @@ export const mockCommands: typeof commands = {
       const input = a.input as UpdatePlannerEvent;
       plannerConflict(event, input.expected_revision);
       if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
-      Object.assign(event, structuredClone(input), {
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
+      Object.assign(event, structuredClone(input), range, {
         title: input.title.trim(),
         revision: event.revision + 1,
         updated_at: plannerNow(),
@@ -2598,7 +2907,6 @@ export const mockCommands: typeof commands = {
     if (accepted === null) files.delete(p.path);
     else write(p.path, accepted);
     track(p.path, p.action, accepted, { source: "agent", actor: p.actor });
-    emit("vault-changed", { paths: [p.path], root_missing: false });
     Object.assign(p, { status: "accepted", reason: null, decided: Date.now() });
     return p.path;
   },
@@ -2644,7 +2952,7 @@ export const mockCommands: typeof commands = {
     }
   },
   currentVault: async () => {
-    return opened ? { root: mockRoot, name: "Mock vault", session: mockSession() } : null;
+    return opened ? { root: mockRoot, name: vaultName(), session: mockSession() } : null;
   },
   lastVault: async () => {
     return null;
@@ -2825,9 +3133,12 @@ export const mockCommands: typeof commands = {
     {
       const p = norm(a.path);
       const cur = files.get(p);
+      // Like the core: a hash says which version the edit is based on, so a missing file is gone.
+      if (a.expectedHash && !cur) throw err("not_found", `not found: ${p}`);
       if (a.expectedHash && cur && hash(cur.content) !== a.expectedHash) {
         throw { code: "conflict", message: `file changed: ${p}`, current_hash: hash(cur.content) };
       }
+      keepBefore(p);
       const out = write(p, String(a.content ?? ""));
       track(p, cur ? "edited" : "created", String(a.content ?? ""));
       return out;
@@ -2841,8 +3152,6 @@ export const mockCommands: typeof commands = {
     const next = `${cur && !cur.endsWith("\n") ? `${cur}\n` : cur}${content}`;
     const out = write(p, next);
     track(p, existed ? "edited" : "created", next);
-    // The real watcher reports the write to every window, the main one included.
-    emit("vault-changed", { paths: [p], root_missing: false });
     return out;
   },
   makeDir: async (path, generation) => {
@@ -2859,7 +3168,7 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
-      const from = norm(a.from);
+      const from = storedPath(norm(a.from));
       const to = norm(a.to);
       if (!exists(from)) throw err("not_found", `not found: ${from}`);
       if (exists(to) && from.toLowerCase() !== to.toLowerCase()) throw err("already_exists", `already exists: ${to}`);
@@ -2941,7 +3250,7 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     {
-      const p = norm(a.path);
+      const p = storedPath(norm(a.path));
       if (!exists(p)) throw err("not_found", `not found: ${p}`);
       const under = (x: string) => x === p || x.startsWith(`${p}/`);
       for (const k of [...files.keys()])
@@ -2998,11 +3307,18 @@ export const mockCommands: typeof commands = {
       const f = files.get(p)!;
       const lines = f.content.split("\n");
       const text = String(a.text);
-      const title = norm(a.target).split("/").pop()!.replace(/\.md$/, "");
-      lines[Number(a.line) - 1] = lines[Number(a.line) - 1].replace(
-        text,
-        text === title ? `[[${title}]]` : `[[${title}|${text}]]`,
-      );
+      const target = norm(a.target);
+      const title = target.split("/").pop()!.replace(/\.md$/, "");
+      // A wiki link only when the name can sit inside [[…]] and parse back, otherwise a Markdown
+      // link to the percent-encoded relative path. This mirrors the editor branch's core
+      // `link_mention`, which isn't in this core yet (here the core always writes [[…]]). Known
+      // gaps: only the file name is checked, and the core's shortest-unique-path text isn't used.
+      const link = !wikiSafe(title)
+        ? `[${text}](${markdownUrlFor(target, p)})`
+        : text === title
+          ? `[[${title}]]`
+          : `[[${title}|${text}]]`;
+      lines[Number(a.line) - 1] = lines[Number(a.line) - 1].replace(text, link);
       return write(p, lines.join("\n"));
     }
   },
@@ -3053,7 +3369,6 @@ export const mockCommands: typeof commands = {
         write(v.path, prev.content ?? "");
         track(v.path, "restored", prev.content);
       }
-      emit("vault-changed", { paths: [v.path], root_missing: false });
       return v.path;
     }
   },
@@ -3241,170 +3556,55 @@ export const mockCommands: typeof commands = {
   },
 };
 
-/** Parameter order of each command, to call `mockCommands` with an arguments object. */
-const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
-  open_vault: ["openVault", ["path"]],
-  index_health: ["indexHealth", ["root"]],
-  rebuild_index: ["rebuildIndex", ["root"]],
-  query_notes: ["queryNotes", ["query"]],
-  set_task: ["setTask", ["path", "line", "text", "done"]],
-  set_task_workflow: ["setTaskWorkflow", ["path", "line", "text", "expectedState", "next"]],
-  days: ["days", ["from", "to", "today"]],
-  carry_over: ["carryOver", ["day", "path", "newNote"]],
-  planner_summary: ["plannerSummary", []],
-  planner_activity: ["plannerActivity", ["entityKind", "entityId"]],
-  planner_epics: ["plannerEpics", ["includeArchived", "includeTrashed"]],
-  planner_tasks: ["plannerTasks", ["includeArchived", "includeTrashed"]],
-  planner_create_epic: ["plannerCreateEpic", ["input"]],
-  planner_update_epic: ["plannerUpdateEpic", ["id", "input"]],
-  planner_archive_epic: ["plannerArchiveEpic", ["id", "expectedRevision"]],
-  planner_restore_epic: ["plannerRestoreEpic", ["id", "expectedRevision"]],
-  planner_trash_epic: ["plannerTrashEpic", ["id", "expectedRevision"]],
-  planner_create_task: ["plannerCreateTask", ["input"]],
-  planner_update_task: ["plannerUpdateTask", ["id", "input"]],
-  planner_move_task: ["plannerMoveTask", ["id", "input"]],
-  planner_complete_task: [
-    "plannerCompleteTask",
-    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
-  ],
-  planner_reopen_task: ["plannerReopenTask", ["id", "expectedRevision"]],
-  planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision"]],
-  planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision"]],
-  planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision"]],
-  planner_set_task_reminder: ["plannerSetTaskReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_set_todo_reminder: ["plannerSetTodoReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_todos: ["plannerTodos", []],
-  planner_create_todo: ["plannerCreateTodo", ["input"]],
-  planner_update_todo: ["plannerUpdateTodo", ["id", "input"]],
-  planner_move_todo: ["plannerMoveTodo", ["id", "expectedRevision", "beforeId"]],
-  planner_delete_todo: ["plannerDeleteTodo", ["id", "expectedRevision"]],
-  planner_clear_completed_todos: ["plannerClearCompletedTodos", []],
-  planner_work_sessions: ["plannerWorkSessions", ["taskId", "includeCancelled"]],
-  planner_create_work_session: ["plannerCreateWorkSession", ["input"]],
-  planner_update_work_session: ["plannerUpdateWorkSession", ["id", "input"]],
-  planner_cancel_work_session: ["plannerCancelWorkSession", ["id", "expectedRevision"]],
-  planner_calendar_range: ["plannerCalendarRange", ["from", "to"]],
-  planner_events: ["plannerEvents", ["includeArchived", "includeTrashed"]],
-  planner_create_event: ["plannerCreateEvent", ["input"]],
-  planner_update_event: ["plannerUpdateEvent", ["id", "input"]],
-  planner_archive_event: ["plannerArchiveEvent", ["id", "expectedRevision"]],
-  planner_restore_event: ["plannerRestoreEvent", ["id", "expectedRevision"]],
-  planner_trash_event: ["plannerTrashEvent", ["id", "expectedRevision"]],
-  planner_cancel_event_occurrence: ["plannerCancelEventOccurrence", ["seriesId", "expectedRevision", "occurrenceKey"]],
-  planner_replace_event_occurrence: [
-    "plannerReplaceEventOccurrence",
-    ["seriesId", "expectedRevision", "occurrenceKey", "input"],
-  ],
-  planner_ical_preview: ["plannerIcalPreview", ["sourceKind", "content", "fallbackTimezone"]],
-  planner_ical_import: ["plannerIcalImport", ["preview", "selectedKeys", "allowDuplicates"]],
-  planner_ical_export: ["plannerIcalExport", []],
-  planner_ical_export_file: ["plannerIcalExportFile", ["path"]],
-  planner_export: ["plannerExport", ["format"]],
-  planner_export_file: ["plannerExportFile", ["format", "path"]],
-  planner_restore_backup: ["plannerRestoreBackup", ["path"]],
-  calendar_subscriptions: ["calendarSubscriptions", []],
-  add_calendar_subscription: ["addCalendarSubscription", ["name", "url", "color", "refreshMinutes"]],
-  update_calendar_subscription: [
-    "updateCalendarSubscription",
-    ["id", "name", "color", "visible", "refreshMinutes", "url"],
-  ],
-  remove_calendar_subscription: ["removeCalendarSubscription", ["id"]],
-  refresh_calendar_subscriptions: ["refreshCalendarSubscriptions", ["force"]],
-  calendar_overlay_range: ["calendarOverlayRange", ["from", "to", "timezone"]],
-  agents: ["agents", []],
-  mirror_agents: ["mirrorAgents", []],
-  chat_check: ["chatCheck", []],
-  chat_send: [
-    "chatSend",
-    ["message", "session", "context", "active", "agent", "selectionPath", "selectionText", "model"],
-  ],
-  chat_stop: ["chatStop", ["run"]],
-  tessera_status: ["tesseraStatus", []],
-  tessera_run: ["tesseraRun", ["name", "reply"]],
-  tessera_run_on: ["tesseraRunOn", ["name", "subject", "reply", "root"]],
-  tessera_cancel_waiting: ["tesseraCancelWaiting", ["id"]],
-  tessera_test_event: ["tesseraTestEvent", ["name", "path"]],
-  tessera_pause_all: ["tesseraPauseAll", ["paused"]],
-  tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
-  tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
-  tessera_pending_approvals: ["tesseraPendingApprovals", []],
-  tessera_approve: ["tesseraApprove", ["items", "generation"]],
-  proposals: ["proposals", ["includeDecided"]],
-  proposal_content: ["proposalContent", ["id"]],
-  proposal_base: ["proposalBase", ["id"]],
-  accept_proposal: ["acceptProposal", ["id", "force", "content", "seen", "generation"]],
-  reject_proposal: ["rejectProposal", ["id", "reason", "seen", "generation"]],
-  create_vault: ["createVault", ["parent", "name"]],
-  recent_vaults: ["recentVaults", []],
-  forget_vault: ["forgetVault", ["path"]],
-  get_bookmarks: ["getBookmarks", []],
-  set_bookmarks: ["setBookmarks", ["paths", "generation"]],
-  copy_path: ["copyPath", ["from", "to", "generation"]],
-  current_vault: ["currentVault", []],
-  last_vault: ["lastVault", []],
-  list_dir: ["listDir", ["dir", "recursive", "includeHidden"]],
-  read_file: ["readFile", ["path"]],
-  read_hidden_file: ["readHiddenFile", ["path"]],
-  create_file: ["createFile", ["path", "content", "root"]],
-  template_config: ["templateConfig", []],
-  vault_preferences: ["vaultPreferences", []],
-  set_vault_preferences: ["setVaultPreferences", ["patch", "root"]],
-  set_template_config: ["setTemplateConfig", ["config"]],
-  list_templates: ["listTemplates", ["path"]],
-  render_template: ["renderTemplate", ["request"]],
-  create_note: ["createNote", ["request"]],
-  template_starters: ["templateStarters", []],
-  write_file: ["writeFile", ["path", "content", "expectedHash", "generation"]],
-  append_file: ["appendFile", ["path", "content", "root"]],
-  make_dir: ["makeDir", ["path", "generation"]],
-  rename_path: ["renamePath", ["from", "to", "generation"]],
-  delete_path: ["deletePath", ["path", "generation"]],
-  file_history: ["fileHistory", ["path"]],
-  unlinked_mentions: ["unlinkedMentions", ["path"]],
-  print_window: ["printWindow", []],
-  sync_menu: ["syncMenu", ["items"]],
-  hold_quit: ["holdQuit", []],
-  finish_quit: ["finishQuit", ["proceed"]],
-  set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
-  show_capture: ["showCapture", []],
-  hide_capture: ["hideCapture", []],
-  link_mention: ["linkMention", ["source", "line", "text", "target"]],
-  get_agent_rules: ["getAgentRules", []],
-  set_agent_rules: ["setAgentRules", ["rules", "generation"]],
-  version_content: ["versionContent", ["id"]],
-  restore_version: ["restoreVersion", ["path", "id", "expectedHash", "generation"]],
-  ai_activity: ["aiActivity", ["limit"]],
-  undo_change: ["undoChange", ["id", "generation"]],
-  absolute_path: ["absolutePath", ["path"]],
-  open_in_default_app: ["openInDefaultApp", ["path"]],
-  drag_out_attach: ["dragOutAttach", ["paths"]],
-  drag_out_detach: ["dragOutDetach", []],
-  drag_out_end: ["dragOutEnd", []],
-  unfinished_renames: ["unfinishedRenames", []],
-  fix_links: ["fixLinks", ["id", "generation"]],
-  asset_path: ["assetPath", ["path", "generation"]],
-  html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
-  search: ["search", ["query", "limit"]],
-  backlinks: ["backlinks", ["path"]],
-  link_graph: ["linkGraph", []],
-  tags: ["tags", []],
-  aliases: ["aliases", []],
-  outline: ["outline", ["path"]],
-  cli_info: ["cliInfo", []],
-  install_cli: ["installCli", []],
-  ai_setup_status: ["aiSetupStatus", []],
-  write_claude_desktop_config: ["writeClaudeDesktopConfig", []],
-  test_mcp_connection: ["testMcpConnection", []],
-  update_status: ["updateStatus", []],
-  check_updates: ["checkUpdates", []],
-  start_update: ["startUpdate", []],
-  cancel_update: ["cancelUpdate", []],
-  finish_update: ["finishUpdate", []],
-};
+/** How a binding in ./bindings.ts calls its command: the Tauri name and, for each argument the
+ *  command takes, which parameter of the binding carries it. Read from the binding's own source,
+ *  so it can't drift from the generated file (minified sources keep the payload keys). */
+export function bindingCall(binding: (...args: never[]) => unknown): { cmd: string; params: string[] } {
+  const source = binding.toString().replace(/\s+/g, " ");
+  const arrow = source.indexOf("=>");
+  const head = source.slice(0, arrow).trim();
+  const names = (head.startsWith("(") ? head.slice(1, head.lastIndexOf(")")) : head)
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const body = source.slice(arrow + 2);
+  // The whole body is one call: `invoke("name", { … })`, `(0, m.invoke)("name", { … })` or minified.
+  const call =
+    /^\s*(?:\(\s*0\s*,\s*[\w$.]+\s*\)|[\w$.]+)\s*\(\s*(["'])([a-z][a-z0-9_]*)\1\s*(?:,\s*\{([^}]*)\})?\s*\)\s*;?\s*$/.exec(
+      body,
+    );
+  if (!call || names.some((n) => !/^[\w$]+$/.test(n)))
+    throw new Error(`mock: can't read the command a binding calls: ${source.slice(0, 120)}`);
+  const params = names.map(() => "");
+  for (const field of (call[3] ?? "").split(",")) {
+    const [rawKey, rawValue] = field.split(":").map((x) => x.trim());
+    if (!rawKey) continue;
+    const key = rawKey.replace(/^(["'])(.*)\1$/, "$2");
+    const at = names.indexOf(rawValue ?? key);
+    if (at < 0) throw new Error(`mock: ${call[2]} passes ${key} from no parameter`);
+    params[at] = key;
+  }
+  if (params.some((p) => !p)) throw new Error(`mock: ${call[2]} has a parameter it doesn't pass`);
+  return { cmd: call[2], params };
+}
+
+let commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
+/** Each command's binding name and argument order, by its Tauri name, from ./bindings.ts. */
+export function mockCommandTable(): Map<string, [keyof typeof commands, string[]]> {
+  if (!commandTable) {
+    const table = new Map<string, [keyof typeof commands, string[]]>();
+    for (const [name, binding] of Object.entries(bindingCommands)) {
+      const { cmd, params } = bindingCall(binding as (...args: never[]) => unknown);
+      table.set(cmd, [name as keyof typeof commands, params]);
+    }
+    commandTable = table;
+  }
+  return commandTable;
+}
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */
 export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promise<unknown> {
-  const typed = PARAMS[cmd];
+  const typed = mockCommandTable().get(cmd);
   if (typed) {
     const [name, params] = typed;
     return (mockCommands[name] as (...args: unknown[]) => Promise<unknown>)(...params.map((p) => a[p]));

@@ -1115,6 +1115,31 @@ describe("unsaved edits in the task editor", () => {
     );
     expect(asked()).toBe(6);
   });
+
+  it("asks before archiving a column that holds the edited task or its parent", async () => {
+    const archive = vi
+      .spyOn(api, "archivePlannerTask")
+      .mockImplementation(async (id) => ({ ...activeTasks.find((item) => item.id === id)!, archived_at: "x" }));
+    render(<BoardView />);
+    fireEvent.click(await card("Task t1"));
+    // The subtask's editor: archiving its parent takes it along.
+    fireEvent.click(screen.getByRole("button", { name: "Open subtask" }));
+    await waitFor(() => expect(editor()).toContain("Child open"));
+    edit();
+    answers.push(false);
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: New"));
+    fireEvent.click(await screen.findByRole("button", { name: "Archive 1 task" }));
+    await waitFor(() => expect(asked()).toBe(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(archive).not.toHaveBeenCalled();
+    expect(editor()).toContain("Child open");
+
+    answers.push(true);
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: New"));
+    fireEvent.click(await screen.findByRole("button", { name: "Archive 1 task" }));
+    await waitFor(() => expect(archive).toHaveBeenCalledWith("t1", 1));
+    expect(asked()).toBe(2);
+  });
 });
 
 it("disables planning controls when activation reports an unavailable planner", () => {

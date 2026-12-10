@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { collectInputs } from './build-inputs.mjs';
+import { decodeMappings, findLookbehind, packageOf } from './check-ui-bundle.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) { const dir = mkdtempSync(join(tmpdir(), 'mosaic-inputs-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -50,4 +51,53 @@ test('metadata records actual source/tools and artifacts; refuses symlinks', asy
   assert.notEqual((await collectInputs(dir, artifacts, run)).artifacts[0].sha256, oldHash);
   symlinkSync(join(dir, 'Cargo.lock'), join(artifacts, 'escape'));
   await assert.rejects(() => collectInputs(dir, artifacts, run), /symlink refused/);
+});
+
+// A bundle chunk whose lines each map to one source: [[source index, code], ...].
+function chunk(dir, name, lines, sources, { map = true } = {}) {
+  const vlq = n => { let v = n < 0 ? (-n << 1) | 1 : n << 1, out = ''; do { let d = v & 31; v >>>= 5; if (v) d |= 32; out += 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[d]; } while (v); return out; };
+  let previous = 0;
+  const mappings = lines.map(([source]) => { const segment = vlq(0) + vlq(source - previous) + vlq(0) + vlq(0); previous = source; return segment; }).join(';');
+  mkdirSync(join(dir, 'assets'), { recursive: true });
+  writeFileSync(join(dir, 'assets', name), lines.map(([, code]) => code).join('\n'));
+  if (map) writeFileSync(join(dir, 'assets', `${name}.map`), JSON.stringify({ version: 3, sources, mappings }));
+}
+const sources = ['../../src/markdown.ts', '../../../node_modules/.pnpm/marked@18.4.0/node_modules/marked/lib/marked.esm.js', '../../../node_modules/@excalidraw/excalidraw/dist/prod/index.js'];
+
+test('UI bundle check rejects lookbehind from Mosaic source, as for macOS 12 WebKit', t => {
+  const dist = fixture(t);
+  chunk(dist, 'index-a.js', [[0, 'var ok=1;'], [0, 'var E=RegExp(`(?<![\\\\$])\\$x`,`g`);']], sources);
+  const problems = findLookbehind(dist);
+  assert.equal(problems.length, 1);
+  assert.deepEqual({ ...problems[0], text: undefined }, { file: 'assets/index-a.js', line: 2, column: 15, from: 'Mosaic source ../../src/markdown.ts', text: undefined });
+  const cli = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /index-a\.js:2:15 \(Mosaic source/);
+});
+
+test('UI bundle check allows only listed third-party patterns, and nothing unattributed', t => {
+  const dist = fixture(t);
+  chunk(dist, 'index-a.js', [[1, 'var s=(()=>{try{return!!RegExp(`(?<=1)(?<!1)`)}catch{return!1}})();'], [2, 'b=()=>build(`(?<![${t}])`)']], sources);
+  assert.deepEqual(findLookbehind(dist), []);
+  const ok = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
+  // The same package with an unlisted pattern, a listed pattern from another package, and a chunk
+  // without a source map all fail.
+  chunk(dist, 'index-b.js', [[1, 'var r=/(?<=a)b/;'], [2, 'var q=RegExp(`(?<=1)(?<!1)`);']], sources);
+  chunk(dist, 'plain.js', [[0, 'var r=/(?<!a)b/;']], sources, { map: false });
+  assert.deepEqual(findLookbehind(dist).map(p => [p.file, p.from]), [
+    ['assets/index-b.js', 'package marked'],
+    ['assets/index-b.js', 'package @excalidraw/excalidraw'],
+    ['assets/index-b.js', 'package @excalidraw/excalidraw'],
+    ['assets/plain.js', 'unattributed (no source map entry)'],
+  ]);
+  assert.equal(spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs')]).status, 1);
+});
+
+test('UI bundle check decodes source maps and package names', () => {
+  assert.deepEqual(decodeMappings('AAAA,CAAC;;ECAA,G'), [[[0, 0], [1, 0]], [], [[2, 1], [5, -1]]]);
+  assert.throws(() => decodeMappings('A!'), /Malformed/);
+  assert.equal(packageOf('../node_modules/.pnpm/a@1/node_modules/@scope/pkg/x.js'), '@scope/pkg');
+  assert.equal(packageOf('../node_modules/marked/lib/marked.js'), 'marked');
+  assert.equal(packageOf('../../src/markdown.ts'), undefined);
 });

@@ -22,6 +22,8 @@ Use `pnpm install --frozen-lockfile`. Build/test/Clippy/coverage/benchmark Cargo
 
 `node --test scripts/build-inputs.test.mjs` exercises real stale-lock rejection in a disposable Cargo project, lockfile mutation detection, and artifact metadata integrity. It needs Node and Cargo but downloads no dependencies.
 
+`pnpm --dir ui build` ends with `node scripts/check-ui-bundle.mjs dist`, so every production frontend build (the packaged smoke and the release build) fails if the bundle uses regex lookbehind (`(?<=`, `(?<!`). Mosaic supports macOS 12.0, whose WebKit (like macOS 13.0–13.2) has none and throws on such a regex. Source maps attribute each occurrence: Mosaic's own code never passes, and third-party code passes only for the exact patterns listed, with a reason, in `ALLOWANCES` in that script. The same `node --test` file covers the check.
+
 ## Build records
 
 After packaging, the release build writes `target/build-inputs.json` and uploads the **build-inputs** workflow artifact for 90 days. The job summary includes the source SHA, dirty flag, actual compiler/Cargo/Node/pnpm versions and artifact SHA-256 digests. The full JSON additionally contains lockfile hashes, pins, host architecture and Rust compiler/host details. It collects no environment variables or credentials. A missing tool, unreadable input or unsupported/symlink artifact fails recording.

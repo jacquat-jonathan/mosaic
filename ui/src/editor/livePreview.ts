@@ -49,7 +49,7 @@ const line = (cls: string) => Decoration.line({ class: cls });
 export const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?=\r?\n|$)/;
 const WIKI_RE = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 const TAG_RE = /(^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
-const HIGHLIGHT_RE = /==(?!\s)([^=\n]+?)(?<!\s)==/g;
+export const HIGHLIGHT_RE = /==(?!\s)([^=\n]*?[^=\s])==/g;
 
 export function selectionTouches(state: EditorState, from: number, to: number): boolean {
   return state.selection.ranges.some((r) =>

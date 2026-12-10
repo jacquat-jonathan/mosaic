@@ -7,15 +7,34 @@ import { parseWikiLink, linkLabel } from "./links";
 import { renderMath } from "./editor/render";
 import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
 
-/** Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. */
-export const MATH_INLINE_RE = /(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?!\d)/g;
+/**
+ * Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. No regex
+ * lookbehind: WKWebView before macOS 13.3 rejects it, and this module loads at startup. The closing
+ * guard is the last content character's class; the opening one (not after `\` or `$`) is checked in exec,
+ * which retries one character later, as a lookbehind would. String methods and matchAll all go through it.
+ */
+class InlineMathPattern extends RegExp {
+  override exec(input: string): RegExpExecArray | null {
+    const advances = this.global || this.sticky;
+    const scan = new RegExp(this.source, this.sticky ? "y" : "g");
+    scan.lastIndex = advances ? this.lastIndex : 0;
+    let m = scan.exec(input);
+    while (m && /[\\$]/.test(input[m.index - 1] ?? "")) {
+      scan.lastIndex = m.index + 1;
+      m = this.sticky ? null : scan.exec(input);
+    }
+    if (advances) this.lastIndex = m ? scan.lastIndex : 0;
+    return m;
+  }
+}
+export const MATH_INLINE_RE: RegExp = new InlineMathPattern(String.raw`\$(?![\s$])([^$\n]*?[^$\s\\])\$(?!\d)`, "g");
 
 export const mathInline: TokenizerAndRendererExtension = {
   name: "mathInline",
   level: "inline",
   start: (src) => src.indexOf("$"),
   tokenizer(src) {
-    const m = /^\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?!\d)/.exec(src);
+    const m = /^\$(?![\s$])([^$\n]*?[^$\s\\])\$(?!\d)/.exec(src);
     return m ? { type: "mathInline", raw: m[0], text: m[1] } : undefined;
   },
   renderer: (t) => renderMath(t.text, false),
@@ -39,7 +58,7 @@ export const highlight: TokenizerAndRendererExtension = {
   level: "inline",
   start: (src) => src.indexOf("=="),
   tokenizer(src) {
-    const m = /^==(?!\s)([^=\n]+?)(?<!\s)==/.exec(src);
+    const m = /^==(?!\s)([^=\n]*?[^=\s])==/.exec(src);
     return m ? { type: "highlight", raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) } : undefined;
   },
   renderer(t) {

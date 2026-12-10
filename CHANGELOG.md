@@ -4,6 +4,10 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **A clearer to-do list:** Plan › **To-do list** has a new look. The header counts what's left, done and reminded, a large field at the top adds a to-do when you press Enter (or **Add from Board…** for a task), and finished items move to a **Done** section you can fold away or empty with **Clear completed**. Each row shows the linked task's status, epic and due date. Hover a row to set a reminder, open its task on the Board, rename or remove it, and drag the handle (or press ↑ and ↓ on it) to reorder.
+- **Reminders on to-dos and Board tasks:** click the bell on a to-do, or **Reminder** in a task's details, and pick In 1 hour, This evening, Tomorrow morning, Next Monday or any date and time. When the time comes, Mosaic shows a notification even while it's in front, and the reminder waits in Notifications, where clicking it opens the to-do list or the task and **Snooze** moves it 10 minutes or an hour later. Each reminder notifies once; changing its time sets it again. Done, archived and trashed items stay quiet, and a bell on the card or row shows when a reminder is set.
+- **AI apps can set reminders on Board tasks:** connected AI apps can set or clear a task's reminder (`set_planner_task_reminder`, `clear_planner_task_reminder`) and see it when they list tasks, if they may change the planner. Board exports include the reminder time.
+
 ## 1.0.0 — 2026-12-09
 
 - **Run workflows on notes, selected text and Board tasks:** choose **Run workflow** by right-clicking a note, a tab or a Board card, from a task's details, from the toolbar that appears when you select text, or from the command palette. A workflow shows up there once you tick Notes, Selected text or Board tasks under **Run on this** in its form, and it can ask a question first, such as “Which language?”. Runs happen in the background and a message tells you when they finish or fail. A run started while the workflow is busy waits in Runs, where you can cancel it. Notes in folders hidden from AI can't be used.

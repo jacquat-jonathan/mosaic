@@ -185,7 +185,9 @@ fn check_event_note(ws: &mosaic_core::Workspace, path: &str) -> CmdResult<()> {
                     .into(),
             )
         })?;
-    if chat::hidden_from_ai(ws, Some(&rules), path) {
+    // While a ruled folder is missing (see `rule_folder_vanished`), every note counts as hidden.
+    let rules = Some(rules).filter(|rules| !ws.rule_folder_vanished(rules));
+    if chat::hidden_from_ai(ws, rules.as_deref(), path) {
         return Err(Error::Invalid(
             "This is hidden from AI, so workflows can't use it.".into(),
         ));

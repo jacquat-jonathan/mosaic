@@ -465,10 +465,12 @@ fn agents_cant_point_the_persons_new_files_where_they_cant_write() {
         assert_eq!(e.code(), "denied", "{key} {path}: {e}");
     }
     let restricted = || agent().with_change_allowlist(vec!["Daily".into(), "settings:".into()]);
-    let e = restricted()
-        .change_vault_preferences(json!({"daily_folder":"Elsewhere"}), &revision())
-        .unwrap_err();
-    assert_eq!(e.code(), "denied");
+    for folder in ["Elsewhere", ""] {
+        let e = restricted()
+            .change_vault_preferences(json!({ "daily_folder": folder }), &revision())
+            .unwrap_err();
+        assert_eq!(e.code(), "denied", "{folder:?}");
+    }
     let stored = app.vault_preferences().unwrap();
     assert_eq!(
         stored.daily_folder,

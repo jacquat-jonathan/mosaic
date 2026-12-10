@@ -684,12 +684,7 @@ impl Context {
         // A ruled folder renamed or moved outside Mosaic leaves its content unprotected wherever it
         // went, so agents are kept out until the person points the rule at it again or removes
         // it. The message names nothing: the folder may be hidden.
-        let vanished = match crate::vault_state::VaultState::peek(self.vault.root()) {
-            Ok(Some(state)) => state.vanished_rule(&rules, |p| self.rule_target_exists(p)),
-            Ok(None) => Ok(false),
-            Err(e) => Err(e),
-        };
-        if vanished.unwrap_or(true) {
+        if self.rule_folder_vanished(&rules) {
             return Err(Error::Denied(
                 "A folder with a rule for AI is missing (renamed, moved or deleted outside Mosaic), so agent access is paused; ask the person to check Settings › AI".into(),
             ));
@@ -702,6 +697,18 @@ impl Context {
 }
 
 impl Context {
+    /// Whether a folder one of `rules` names existed and is gone now (renamed, moved or deleted
+    /// outside Mosaic): agents are kept out meanwhile. Anything that can't be checked counts.
+    pub fn rule_folder_vanished(&self, rules: &[AgentRule]) -> bool {
+        match crate::vault_state::VaultState::peek(self.vault.root()) {
+            Ok(Some(state)) => state
+                .vanished_rule(rules, |p| self.rule_target_exists(p))
+                .unwrap_or(true),
+            Ok(None) => false,
+            Err(_) => true,
+        }
+    }
+
     /// Whether the file or folder a rule names exists, matched as rules are (ignoring letter case
     /// and Unicode form), so a rule written `private` for `Private` counts on any disk.
     fn rule_target_exists(&self, path: &str) -> bool {
@@ -744,6 +751,8 @@ pub(crate) struct Visibility<'a> {
     /// Whether any rule hides anything; without one nothing is resolved.
     hides: bool,
     dirs: std::cell::RefCell<HashMap<String, Option<String>>>,
+    /// Paths already checked.
+    seen: std::cell::RefCell<HashMap<String, bool>>,
 }
 
 impl Visibility<'_> {
@@ -754,11 +763,16 @@ impl Visibility<'_> {
         if !self.hides {
             return true;
         }
+        if let Some(seen) = self.seen.borrow().get(path) {
+            return *seen;
+        }
         // Anything that can't be resolved stays out.
-        match self.real(path) {
+        let sees = match self.real(path) {
             Some(real) => real == path || Context::visible(&self.rules, &real),
             None => false,
-        }
+        };
+        self.seen.borrow_mut().insert(path.to_string(), sees);
+        sees
     }
 
     fn real(&self, path: &str) -> Option<String> {
@@ -798,6 +812,7 @@ impl Context {
             rules,
             vault: &self.vault,
             dirs: Default::default(),
+            seen: Default::default(),
         })
     }
 
@@ -1300,6 +1315,10 @@ impl Workspace {
                     }
                     self.check_agent_sees(folder)?;
                 }
+            } else if value.as_str() == Some("")
+                && crate::preferences::DESTINATION_PREFERENCES.contains(&key.as_str())
+            {
+                self.check_destination(key, "")?;
             } else if let Some(path) = value.as_str()
                 && crate::preferences::PATH_PREFERENCES.contains(&key.as_str())
                 && !path.is_empty()
@@ -1378,6 +1397,13 @@ impl Workspace {
                 "{key} can't be {path}: the person's new files would go where you can't change files directly"
             ))
         };
+        // The vault's top level: only for a caller that may change it.
+        if path.is_empty() {
+            let blocked = self.source() != Source::App
+                && (!self.change_allowed("")
+                    || crate::settings::access_for(&self.rules()?, "").is_some());
+            return if blocked { Err(refused()) } else { Ok(()) };
+        }
         // A path that isn't valid is left for the preferences' own validation to refuse.
         let Ok(norm) = normalize(path) else {
             return Ok(());
@@ -1924,26 +1950,40 @@ impl FileService {
     pub fn history(&self, path: &str, limit: usize) -> Result<Vec<Version>> {
         self.check_read(path)?;
         let norm = normalize(path)?;
-        if !self.versions_visible(&norm)? {
+        let Some(since) = self.visible_versions_since(&norm)? else {
             return Err(Error::NotFound(norm));
-        }
+        };
         let mut list = self.hist().list(&norm, limit)?;
+        list.retain(|v| v.id >= since);
         self.hide_origins(&mut list)?;
         Ok(list)
     }
 
-    /// Whether the caller may read the versions kept under `path`. A file gone from disk may have
-    /// been moved into a hidden folder outside Mosaic (Finder, sync), where its versions must not
-    /// follow it: they are served only when Mosaic recorded the deletion. Without hidden folders
-    /// there is nothing to protect.
-    fn versions_visible(&self, path: &str) -> Result<bool> {
-        if !self.visibility()?.hides || self.vault.stat(path).is_ok() {
-            return Ok(true);
+    /// The oldest version id under `path` the caller may read (`None`: none of them). A file gone
+    /// from disk may have been moved into a hidden folder outside Mosaic (Finder, sync), where its
+    /// versions must not follow it: they are served only when Mosaic recorded the deletion. A
+    /// note made (or moved) at that path again later starts a new history, so the earlier versions
+    /// stay out. Without hidden folders there is nothing to protect.
+    fn visible_versions_since(&self, path: &str) -> Result<Option<i64>> {
+        if !self.visibility()?.hides {
+            return Ok(Some(0));
         }
-        Ok(self
-            .hist()
-            .latest(path)?
-            .is_none_or(|v| v.action == "deleted"))
+        let mut versions = self.hist().list(path, usize::MAX >> 1)?;
+        versions.reverse();
+        if self.vault.stat(path).is_err() {
+            return Ok(versions
+                .last()
+                .is_none_or(|v| v.action == "deleted")
+                .then_some(0));
+        }
+        let mut since = 0;
+        for pair in versions.windows(2) {
+            let (before, v) = (&pair[0], &pair[1]);
+            if matches!(v.action.as_str(), "created" | "renamed") && before.action != "deleted" {
+                since = v.id;
+            }
+        }
+        Ok(Some(since))
     }
 
     /// Blanks where a move came from when that is hidden from the caller.
@@ -1962,7 +2002,10 @@ impl FileService {
         let version = self.hist().get(id)?;
         if let Some(v) = version {
             // A hidden file's version reads as missing, without naming the file.
-            let hidden = self.check_read(&v.path).is_err() || !self.versions_visible(&v.path)?;
+            let hidden = self.check_read(&v.path).is_err()
+                || self
+                    .visible_versions_since(&v.path)?
+                    .is_none_or(|since| v.id < since);
             if hidden {
                 return Err(Error::NotFound(format!("version {id}")));
             }
@@ -2167,14 +2210,15 @@ impl LinkService {
 impl Workspace {
     /// Tags with counts. With hidden folders, only notes agents can see are counted.
     pub fn tags(&self) -> Result<Vec<TagCount>> {
-        let hides = self.visibility()?.hides;
+        let visibility = self.visibility()?;
         let all = self.reading().tags()?;
-        if !hides {
+        if !visibility.hides {
             return Ok(all);
         }
         let mut out = Vec::new();
         for t in all {
-            let count = self.paths_with_tag(&t.tag)?.len();
+            let paths = self.reading().paths_with_tag(&t.tag)?;
+            let count = paths.iter().filter(|p| visibility.sees(p)).count();
             if count > 0 {
                 out.push(TagCount { tag: t.tag, count });
             }
@@ -2693,7 +2737,7 @@ impl FileService {
         let mut out = Rewritten::default();
         for old_src in sources {
             let new_src = map_path(old_src);
-            if self.check_read(&new_src).is_err() {
+            if self.source() != Source::App && self.check_read(&new_src).is_err() {
                 // Its name stays hidden too; the person can finish the move in the app.
                 out.failed.push(FailedLink {
                     path: HIDDEN_NOTE.to_string(),
@@ -3853,7 +3897,7 @@ mod tests {
         )
         .unwrap();
         let w = w.with_agent_rules(vec![rule("Private", Access::Hidden)]);
-        for id in ids {
+        for &id in &ids {
             assert!(
                 matches!(w.files.version_content(id), Err(Error::NotFound(m)) if m == format!("version {id}"))
             );
@@ -3862,6 +3906,19 @@ mod tests {
             w.files.history("Notes/Plan.md", 10),
             Err(Error::NotFound(_))
         ));
+        // A new note at the old name doesn't bring them back.
+        w.files.create("Notes/Plan.md", "new").unwrap();
+        let shown: Vec<i64> = w
+            .files
+            .history("Notes/Plan.md", 10)
+            .unwrap()
+            .iter()
+            .map(|v| v.id)
+            .collect();
+        for id in &ids {
+            assert!(!shown.contains(id));
+            assert!(w.files.version_content(*id).is_err());
+        }
         // A note Mosaic deleted keeps its versions, so it can still be brought back.
         let gone = w.files.history("Notes/Gone.md", 10).unwrap();
         assert!(w.files.version_content(gone.last().unwrap().id).is_ok());

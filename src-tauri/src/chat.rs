@@ -188,9 +188,11 @@ pub fn chat_send(
         Error::Invalid("The mosaic command wasn't found: install it in Settings › AI first.".into())
     })?;
     // `Workspace::rules` is empty for the app, so the stored rules are read here.
+    // While a ruled folder is missing (see `rule_folder_vanished`), every note counts as hidden.
     let rules = mosaic_core::vault_state::VaultState::open(ws.vault.root())
         .and_then(|state| state.rules())
-        .ok();
+        .ok()
+        .filter(|rules| !ws.rule_folder_vanished(rules));
     let (active, context, selection) = chat_context(
         &ws,
         rules.as_deref(),

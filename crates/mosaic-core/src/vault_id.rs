@@ -30,18 +30,47 @@ struct Stored {
     /// The id of the vault this one was copied from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copied_from: Option<String>,
-    /// Device and inode of the `.mosaic` folder when this was written.
+    /// This Mosaic installation, and the device and inode of the `.mosaic` folder, when this was
+    /// written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    folder: Option<(u64, u64)>,
+    folder: Option<(String, u64, u64)>,
 }
 
-/// Device and inode of the vault's `.mosaic` folder, where the platform has them.
-fn folder_of(root: &Path) -> Option<(u64, u64)> {
+/// An id for this installation, kept in Application Support: device and inode numbers mean
+/// something only on the Mac that recorded them (a synced vault reaches others with the file).
+fn install_id() -> Option<String> {
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let dir = crate::settings::app_support_dir()?;
+        let path = dir.join("install-id");
+        if let Ok(id) = std::fs::read_to_string(&path)
+            && !id.trim().is_empty()
+        {
+            return Some(id.trim().to_string());
+        }
+        std::fs::create_dir_all(&dir).ok()?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let tmp = dir.join(format!(".install-id.{id}.tmp"));
+        std::fs::write(&tmp, &id).ok()?;
+        // Whoever links first wins; everyone then reads the same id.
+        let _ = std::fs::hard_link(&tmp, &path);
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::read_to_string(&path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    })
+    .clone()
+}
+
+/// This installation and the device and inode of the vault's `.mosaic` folder, where the platform
+/// has them.
+fn folder_of(root: &Path) -> Option<(String, u64, u64)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(root.join(".mosaic")).ok()?;
-        Some((meta.dev(), meta.ino()))
+        Some((install_id()?, meta.dev(), meta.ino()))
     }
     #[cfg(not(unix))]
     {
@@ -52,18 +81,30 @@ fn folder_of(root: &Path) -> Option<(u64, u64)> {
 
 /// Whether the vault at `root` is a copy of the one `stored` describes, not that vault moved.
 fn is_copy(root: &Path, stored: &Stored) -> bool {
-    // The same volume: the folder moved with the vault, or it is a new folder (a copy).
-    if let (Some((dev, ino)), Some((now_dev, now_ino))) = (stored.folder, folder_of(root))
-        && dev == now_dev
-    {
-        return ino != now_ino;
+    copy_by_folder(&stored.folder, &folder_of(root)).unwrap_or_else(|| {
+        // Another volume or Mac, or nothing recorded: a copy only while the original is still there.
+        std::fs::canonicalize(&stored.root)
+            .ok()
+            .filter(|old| old != root)
+            .and_then(|old| read(&old).ok().flatten())
+            .is_some_and(|other| other.id == stored.id)
+    })
+}
+
+/// What the `.mosaic` folder says, when it can say anything: recorded by this installation on the
+/// same volume, it moved with the vault (same inode) or the vault is a copy (a new folder).
+fn copy_by_folder(
+    recorded: &Option<(String, u64, u64)>,
+    now: &Option<(String, u64, u64)>,
+) -> Option<bool> {
+    match (recorded, now) {
+        (Some((install, dev, ino)), Some((now_install, now_dev, now_ino)))
+            if install == now_install && dev == now_dev =>
+        {
+            Some(ino != now_ino)
+        }
+        _ => None,
     }
-    // Another volume, or nothing recorded: a copy only while the original is still there.
-    std::fs::canonicalize(&stored.root)
-        .ok()
-        .filter(|old| old != root)
-        .and_then(|old| read(&old).ok().flatten())
-        .is_some_and(|other| other.id == stored.id)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,9 +198,7 @@ fn identify_only(root: &Path, support: Option<&Path>) -> Result<VaultIdentity> {
     };
     if stored.root == root {
         // Recorded once for files from before it was kept, or after a restore in place.
-        if stored.folder.is_some_and(|f| Some(f) != folder_of(root))
-            || (stored.folder.is_none() && folder_of(root).is_some())
-        {
+        if folder_of(root).is_some_and(|now| stored.folder.as_ref() != Some(&now)) {
             write(
                 root,
                 &stored.id,
@@ -384,6 +423,45 @@ mod tests {
             .map(|t| t.join().unwrap())
             .collect();
         assert!(ids.iter().all(|id| id == &ids[0]), "{ids:?}");
+    }
+
+    #[test]
+    fn a_folder_recorded_on_another_mac_says_nothing_about_copies() {
+        let here = Some(("this-mac".to_string(), 7, 100));
+        // Recorded here on the same volume: the inode decides.
+        assert_eq!(
+            copy_by_folder(&Some(("this-mac".into(), 7, 100)), &here),
+            Some(false)
+        );
+        assert_eq!(
+            copy_by_folder(&Some(("this-mac".into(), 7, 99)), &here),
+            Some(true)
+        );
+        // Synced from another Mac (the same device number is common there), or another volume:
+        // left to the "is the original still there" check.
+        assert_eq!(
+            copy_by_folder(&Some(("other-mac".into(), 7, 99)), &here),
+            None
+        );
+        assert_eq!(
+            copy_by_folder(&Some(("this-mac".into(), 8, 99)), &here),
+            None
+        );
+        assert_eq!(copy_by_folder(&None, &here), None);
+
+        // A vault synced to a path of its own on another Mac keeps its id there.
+        let d = tempfile::tempdir().unwrap();
+        let a = folder(d.path(), "A");
+        let id = identify(&a).unwrap().id;
+        let mut stored: Stored =
+            serde_json::from_slice(&std::fs::read(a.join(FILE)).unwrap()).unwrap();
+        stored.root = d.path().join("Elsewhere/A");
+        if let Some(f) = &mut stored.folder {
+            f.0 = "other-mac".into();
+            f.2 += 1;
+        }
+        std::fs::write(a.join(FILE), serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert_eq!(identify(&a).unwrap().id, id);
     }
 
     #[test]

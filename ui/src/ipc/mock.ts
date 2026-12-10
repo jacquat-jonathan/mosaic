@@ -1090,6 +1090,8 @@ function vaultState() {
   };
 }
 type VaultState = ReturnType<typeof vaultState>;
+/** Like the app, a vault is named after its folder; the sample vault keeps its familiar name. */
+const vaultName = () => (mockRoot === DEFAULT_ROOT ? "Mock vault" : (mockRoot.split("/").pop() ?? mockRoot));
 const otherVaults = new Map<string, VaultState>();
 const refill = <T>(list: T[], items: T[]) => list.splice(0, list.length, ...items);
 const refillMap = <K, V>(map: Map<K, V>, items: [K, V][]) => {
@@ -1460,7 +1462,7 @@ export const mockCommands: typeof commands = {
     opened = true;
     mockGeneration++;
     switchVault(String(a.path ?? DEFAULT_ROOT));
-    return { root: mockRoot, name: "Mock vault", session: mockSession() };
+    return { root: mockRoot, name: vaultName(), session: mockSession() };
   },
   queryNotes: async (query) => {
     const a: Record<string, unknown> = { query };
@@ -2884,7 +2886,7 @@ export const mockCommands: typeof commands = {
     }
   },
   currentVault: async () => {
-    return opened ? { root: mockRoot, name: "Mock vault", session: mockSession() } : null;
+    return opened ? { root: mockRoot, name: vaultName(), session: mockSession() } : null;
   },
   lastVault: async () => {
     return null;

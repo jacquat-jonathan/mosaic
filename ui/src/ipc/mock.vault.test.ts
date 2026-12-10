@@ -68,7 +68,7 @@ test("each vault keeps its own files, history, bookmarks and planner", async () 
     },
   });
 
-  await invoke("open_vault", { path: "/mock/other" });
+  expect(await invoke("open_vault", { path: "/mock/other" })).toMatchObject({ name: "other" });
   await rejects("read_file", { path: "Only A.md" }, "not_found");
   expect(await invoke("list_dir", { dir: "", recursive: true })).toEqual([]);
   expect(await invoke("file_history", { path: "Only A.md" })).toEqual([]);

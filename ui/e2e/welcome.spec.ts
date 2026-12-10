@@ -13,7 +13,9 @@ test("welcome preserves create cancellation and opens the named vault", async ({
   await page.getByRole("dialog").getByRole("textbox").fill("Migration welcome vault");
   await page.getByRole("dialog").getByRole("button", { name: "OK", exact: true }).click();
   await expect(welcome).toHaveCount(0);
-  await expect(page.getByRole("treeitem", { name: /^Welcome/ })).toBeVisible();
+  // A new vault is an empty folder, as in the app; the sidebar names the vault that opened.
+  await expect(page.locator(".vault-name")).toContainText("Migration welcome vault");
+  await expect(page.getByRole("treeitem")).toHaveCount(0);
 });
 
 test("welcome follows saved themes and fits narrow and short windows", async ({ page }, testInfo) => {

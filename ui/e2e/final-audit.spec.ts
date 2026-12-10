@@ -25,6 +25,8 @@ async function conflict(page: Page) {
     m.external(["Ideas.md"]);
   });
   await expect(page.getByText("This file changed on disk while you were editing it.", { exact: true })).toBeVisible();
+  // The mock's watcher also echoes that write a moment later; let it arrive before the test goes on.
+  await page.clock.runFor(150);
   await page.clock.resume();
 }
 async function openIdeas(page: Page) {

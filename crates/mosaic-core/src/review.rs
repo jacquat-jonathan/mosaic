@@ -164,6 +164,12 @@ impl History {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        if content.is_some_and(|c| c.len() > crate::history::MAX_PROPOSAL_BYTES) {
+            return Err(Error::Invalid(format!(
+                "{path} is too large to propose for review (over {} MB)",
+                crate::history::MAX_PROPOSAL_BYTES / (1024 * 1024)
+            )));
+        }
         let now = now_ms();
         let hash = content.map(hash_bytes);
         // Looked up and written in one write transaction: two agent processes proposing for the
@@ -1701,5 +1707,25 @@ mod tests {
         let next = propose_in(&h, "n.md", "two");
         assert_ne!(next, id);
         assert_eq!(h.proposal_content(id).unwrap().as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn a_proposal_larger_than_the_cap_is_refused() {
+        let h = History::in_memory().unwrap();
+        let big = vec![b'x'; crate::history::MAX_PROPOSAL_BYTES + 1];
+        let err = h
+            .propose(
+                "big.bin",
+                Action::Created,
+                None,
+                Some(&big),
+                true,
+                None,
+                true,
+                &Source::Agent,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
     }
 }

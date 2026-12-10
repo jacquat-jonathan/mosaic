@@ -16,6 +16,10 @@ const KEEP_DAYS: i64 = 60;
 const COALESCE_MS: i64 = 10 * 60 * 1000;
 /// How long the history waits for a database another process holds.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How often `prune` runs.
+const PRUNE_EVERY_MS: i64 = 24 * 3600 * 1000;
+/// A proposal's content may be at most this large (a review folder isn't a place for huge files).
+pub const MAX_PROPOSAL_BYTES: usize = 64 * 1024 * 1024;
 /// Text files above this size get no history.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -295,6 +299,14 @@ impl History {
 
     fn init(conn: Connection, busy: std::time::Duration) -> Result<Self> {
         conn.busy_timeout(busy).map_err(sql_err)?;
+        // A new history gives freed pages back to the disk (`prune`); it can only be chosen before
+        // the first table. Older ones keep their size until compacted.
+        let empty: bool = conn
+            .query_row("SELECT COUNT(*) = 0 FROM sqlite_master", [], |r| r.get(0))
+            .map_err(sql_err)?;
+        if empty {
+            let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+        }
         crate::index::retry_busy(|| conn.pragma_update(None, "journal_mode", "WAL"))
             .map_err(sql_err)?;
         conn.execute_batch(
@@ -312,7 +324,8 @@ impl History {
              CREATE INDEX IF NOT EXISTS proposals_status ON proposals(status, path);
              CREATE TABLE IF NOT EXISTS renames (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
-                sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);",
+                sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+             CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);",
         )
         .map_err(sql_err)?;
         // Columns added since the first version: (table, column, type).
@@ -801,14 +814,52 @@ impl History {
     }
 
     /// Drops versions older than the retention period, keeping each file's newest one.
+    /// Also drops the content of proposals decided before the retention period (their outcome and
+    /// the versions they made stay), and moves whose links were all fixed by then. Runs at most
+    /// once a day, not on every open (each CLI command opens the history).
     fn prune(&self) -> Result<()> {
-        let cutoff = now_ms() - KEEP_DAYS * 24 * 3600 * 1000;
+        let now = now_ms();
+        let last: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT value FROM maintenance WHERE key = 'pruned'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        if last.is_some_and(|t| (0..PRUNE_EVERY_MS).contains(&(now - t))) {
+            return Ok(());
+        }
+        let cutoff = now - KEEP_DAYS * 24 * 3600 * 1000;
+        let tx = self.write_transaction()?;
         self.conn
             .execute(
                 "DELETE FROM versions WHERE time < ?1 AND id NOT IN (SELECT MAX(id) FROM versions GROUP BY path)",
                 [cutoff],
             )
             .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "UPDATE proposals SET content = NULL WHERE status != 'pending' AND decided < ?1 AND content IS NOT NULL",
+                [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "DELETE FROM renames WHERE finished IS NOT NULL AND finished < ?1",
+                [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "INSERT INTO maintenance (key, value) VALUES ('pruned', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+                [now],
+            )
+            .map_err(sql_err)?;
+        tx.commit().map_err(sql_err)?;
+        // Returns freed pages to the disk where the history allows it (see `init`).
+        let _ = self.conn.execute_batch("PRAGMA incremental_vacuum");
         Ok(())
     }
 }
@@ -901,6 +952,61 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn pruning_runs_daily_and_drops_old_decided_proposals_content_and_finished_moves() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let long_ago = now_ms() - (KEEP_DAYS + 1) * 24 * 3600 * 1000;
+        let h = History::open_at(&db).unwrap();
+        h.conn
+            .execute_batch(&format!(
+                "INSERT INTO proposals (path, action, content, source, created, updated, status, decided)
+                    VALUES ('old.md', 'edited', 'old text', 'agent', 1, 1, 'accepted', {long_ago}),
+                           ('new.md', 'edited', 'new text', 'agent', 1, 1, 'rejected', {now}),
+                           ('wait.md', 'edited', 'waiting', 'agent', 1, 1, 'pending', NULL);
+                 INSERT INTO renames (from_path, to_path, sources, started, finished)
+                    VALUES ('a', 'b', '[]', 1, {long_ago}), ('c', 'd', '[]', 1, NULL);",
+                now = now_ms()
+            ))
+            .unwrap();
+        let content = |h: &History, path: &str| -> Option<String> {
+            h.conn
+                .query_row(
+                    "SELECT content FROM proposals WHERE path = ?1",
+                    [path],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        drop(h);
+        // Opened again the same day: nothing is pruned yet.
+        let h = History::open_at(&db).unwrap();
+        assert!(content(&h, "old.md").is_some());
+        // A day later it is.
+        h.conn
+            .execute(
+                "UPDATE maintenance SET value = value - ?1",
+                [PRUNE_EVERY_MS + 1],
+            )
+            .unwrap();
+        drop(h);
+        let h = History::open_at(&db).unwrap();
+        assert_eq!(content(&h, "old.md"), None);
+        assert_eq!(content(&h, "new.md").as_deref(), Some("new text"));
+        assert_eq!(content(&h, "wait.md").as_deref(), Some("waiting"));
+        assert_eq!(h.unfinished_renames().unwrap().len(), 1);
+        let renames: i64 = h
+            .conn
+            .query_row("SELECT COUNT(*) FROM renames", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(renames, 1);
+        let mode: i64 = h
+            .conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, 2, "a new history frees pages incrementally");
     }
 
     #[test]

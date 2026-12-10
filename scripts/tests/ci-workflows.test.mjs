@@ -148,3 +148,12 @@ test('the release build launches its own universal app before upload, and checks
   assert(launch > index('package-release.mjs') && index('package-release.mjs') > index('install.sh --universal'));
   assert(launch < steps.findIndex(step => step.with?.name === 'release-assets'), 'launch before the assets are handed to signing');
 });
+
+test('a release is signed only after the dependency audit passes on its exact source', () => {
+  const release = workflow('release.yml');
+  const [id, audit] = Object.entries(release.jobs).find(([, job]) => job.steps?.some(step => step.run?.includes('scripts/audit-dependencies.sh')));
+  assert.equal(audit['runs-on'], 'ubuntu-24.04');
+  assert(release.jobs.sign.needs.includes(id), 'sign must need the audit');
+  assert.equal(audit.steps[0].with.ref, '${{ needs.preflight.outputs.source }}');
+  assert(!JSON.stringify(audit).includes('secrets.'), 'the audit gets no secrets');
+});

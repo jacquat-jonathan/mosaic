@@ -235,7 +235,8 @@ retains a separate **build-inputs** workflow artifact and summary containing the
 source SHA, actual tool versions, lockfile hashes and artifact digests. This is
 diagnostic metadata, not signed provenance; the five public assets are unchanged.
 
-The `rust` and `build` jobs have no release key and cannot publish; `sign` waits for both.
+The `rust` and `build` jobs have no release key and cannot publish. A Linux `Dependency audit`
+job reruns `scripts/audit-dependencies.sh` on the release source; `sign` waits for all three.
 The build restores a Rust dependency cache that only [release-cache.yml](../.github/workflows/release-cache.yml)
 writes, from `main` pushes that change Cargo inputs and a weekly refresh; tag runs never save it.
 A cache miss only makes the build slower. A read-only `preflight` job now runs first,

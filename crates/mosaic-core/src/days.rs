@@ -11,7 +11,9 @@
 //! (created if needed): each open task moves with its open subtasks, the old note keeps it as
 //! `- [>] task` (Obsidian's "moved"), and done subtasks stay behind under that trace. Tasks only ever
 //! move from that one note, so a task left open for days travels along day by day instead of being
-//! gathered from the whole history.
+//! gathered from the whole history. Tasks arrive under the `##` section they were in, with the
+//! notes written under them (copied), and tasks the day's note already holds open aren't added
+//! again, so carrying over twice is safe.
 
 use crate::api::{Context, Workspace};
 use crate::error::{Error, Result};
@@ -96,6 +98,18 @@ pub struct CarryOver {
     pub moved: usize,
     /// True when the day's note was created for them.
     pub created: bool,
+}
+
+/// Marks the moved tasks `[>]` in the old note's lines.
+fn mark_moved(lines: &mut [String], tasks: &[crate::parse::Task], moving: &HashSet<usize>) {
+    for t in tasks.iter().filter(|t| moving.contains(&t.line)) {
+        let raw = &lines[t.line - 1];
+        let body = raw.trim_end_matches(['\n', '\r']);
+        if let Some(marked) = crate::parse::with_task_mark(body, &t.text, '>') {
+            let ending = raw[body.len()..].to_string();
+            lines[t.line - 1] = format!("{marked}{ending}");
+        }
+    }
 }
 
 fn day_task(t: TaskMeta, daily: bool) -> DayTask {
@@ -266,7 +280,8 @@ impl Workspace {
         }
         let old = self.files.read(&from)?;
         let old_text = old.content.unwrap_or_default();
-        let tasks = crate::parse::parse(&old_text).tasks;
+        let parsed = crate::parse::parse(&old_text);
+        let tasks = parsed.tasks;
         // Open tasks move; each keeps its place under the open tasks it was nested in.
         let moving: HashSet<usize> = tasks
             .iter()
@@ -283,8 +298,40 @@ impl Workspace {
             .iter()
             .any(|t| lines.get(t.line - 1).is_some_and(|l| l.starts_with('\t')));
         let unit = if tabs { "\t" } else { "    " };
+        let task_lines: HashSet<usize> = tasks.iter().map(|t| t.line).collect();
+        // Open tasks the day's note already holds: a retry after a failed second write (the old
+        // note changed meanwhile) must not add them again.
+        let present: HashSet<String> = match self.files.read(&to) {
+            Ok(f) => crate::parse::parse(&f.content.unwrap_or_default())
+                .tasks
+                .into_iter()
+                .filter(|t| task_status(t.mark) == "open")
+                .map(|t| t.text)
+                .collect(),
+            Err(_) => HashSet::new(),
+        };
+        let indent_of = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
         let mut moved_lines = Vec::new();
+        let mut heading: Option<usize> = None;
         for t in tasks.iter().filter(|t| moving.contains(&t.line)) {
+            if present.contains(&t.text) {
+                continue;
+            }
+            // The section it was under (`## Work`), once per run of tasks from that section.
+            let section = parsed
+                .headings
+                .iter()
+                .filter(|h| h.level >= 2 && h.line < t.line)
+                .next_back()
+                .map(|h| h.line);
+            if section.is_some() && section != heading {
+                if !moved_lines.is_empty() {
+                    moved_lines.push(String::new());
+                }
+                let line = section.unwrap();
+                moved_lines.push(lines[line - 1].trim_end().to_string());
+            }
+            heading = section;
             let mut depth = 0;
             let mut up = t.parent;
             while let Some(p) = up {
@@ -299,6 +346,31 @@ impl Workspace {
                 format!(" {}", t.text)
             };
             moved_lines.push(format!("{}- [{}]{text}", unit.repeat(depth), t.mark));
+            // Notes written under the task travel with it (a copy: the old note keeps them).
+            let width = indent_of(lines[t.line - 1]);
+            for (i, l) in lines.iter().enumerate().skip(t.line) {
+                let l = l.trim_end_matches(['\n', '\r']);
+                if l.trim().is_empty() {
+                    continue;
+                }
+                if task_lines.contains(&(i + 1)) || indent_of(l) <= width {
+                    break;
+                }
+                moved_lines.push(format!("{}{}", unit.repeat(depth), &l[width..]));
+            }
+        }
+        if moved_lines.is_empty() {
+            // Already there: only the old note's marks are missing.
+            let mut old_lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            mark_moved(&mut old_lines, &tasks, &moving);
+            self.files
+                .write(&from, &old_lines.concat(), Some(&old.hash))?;
+            return Ok(CarryOver {
+                from: Some(from),
+                to,
+                moved: moving.len(),
+                created: false,
+            });
         }
 
         // The new day first: if anything fails after, the tasks exist twice rather than nowhere.
@@ -330,14 +402,7 @@ impl Workspace {
             Err(e) => return Err(e),
         };
         let mut old_lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-        for t in tasks.iter().filter(|t| moving.contains(&t.line)) {
-            let raw = &old_lines[t.line - 1];
-            let body = raw.trim_end_matches(['\n', '\r']);
-            if let Some(marked) = crate::parse::with_task_mark(body, &t.text, '>') {
-                let ending = raw[body.len()..].to_string();
-                old_lines[t.line - 1] = format!("{marked}{ending}");
-            }
-        }
+        mark_moved(&mut old_lines, &tasks, &moving);
         self.files
             .write(&from, &old_lines.concat(), Some(&old.hash))?;
         Ok(CarryOver {
@@ -499,6 +564,23 @@ mod tests {
             disk(&d2, "Days/2026-10-03.md"),
             "# {date} from template\n- [ ] Report\n"
         );
+    }
+
+    #[test]
+    fn carry_over_keeps_sections_and_notes_and_is_safe_to_retry() {
+        let old = "# Mon\n## Work\n- [ ] Report\n    Numbers from Ana\n    - [x] Outline\n- [ ] Email\n## Home\n- [ ] Laundry\n- [x] Dishes\n";
+        let (d, w) = ws(&[("Daily/2026-10-05.md", old)]);
+        let r = w.carry_over("2026-10-06", None, None).unwrap();
+        assert_eq!((r.moved, r.created), (3, true));
+        let new = "# 2026-10-06\n\n## Work\n- [ ] Report\n    Numbers from Ana\n- [ ] Email\n\n## Home\n- [ ] Laundry\n";
+        assert_eq!(disk(&d, "Daily/2026-10-06.md"), new);
+        // The second write failed (say the old note changed meanwhile): a retry adds nothing twice.
+        std::fs::write(d.path().join("Daily/2026-10-05.md"), old).unwrap();
+        w.sync(|_, _| {}).unwrap();
+        let r = w.carry_over("2026-10-06", None, None).unwrap();
+        assert_eq!((r.moved, r.created), (3, false));
+        assert_eq!(disk(&d, "Daily/2026-10-06.md"), new);
+        assert!(disk(&d, "Daily/2026-10-05.md").contains("- [>] Laundry"));
     }
 
     #[test]

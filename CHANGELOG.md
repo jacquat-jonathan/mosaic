@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Carried-over tasks keep their place:** tasks carried to a new day arrive under the same `## Work` or `## Home` heading and bring the notes written under them, and carrying over again after an interrupted carry-over no longer adds the tasks twice.
 - **Search finds Chinese, Japanese and Korean words anywhere in a sentence:** searching `中文` now finds a note containing `这是中文句子`, not only text that starts with the word. In search results, only your search terms are highlighted; `**bold**` already in a note no longer looks like a match.
 - **A damaged search index repairs itself:** if the index file is damaged (a full disk, a cleaner that removed part of it), Mosaic starts a new one when it opens, and **Rebuild search index** now replaces a damaged file instead of failing on it again. An older Mosaic or `mosaic` command no longer empties the index of a newer one sharing the same cache.
 - **Files restored during startup stay searchable:** a note deleted and recreated while Mosaic was scanning the vault at launch (a `git checkout` or `git stash pop`, for example) no longer drops out of search and backlinks until it changes again.

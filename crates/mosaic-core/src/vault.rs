@@ -435,13 +435,14 @@ impl Vault {
 
     fn content_of(norm: String, abs: &Path, kind: FileKind, bytes: Vec<u8>) -> Result<FileContent> {
         let meta = fs::metadata(abs).map_err(|e| Error::io(&norm, e))?;
+        let hash = hash_bytes(&bytes);
         let content = if kind.is_text() {
-            Some(String::from_utf8(bytes.clone()).map_err(|_| Error::NotText(norm.clone()))?)
+            Some(String::from_utf8(bytes).map_err(|_| Error::NotText(norm.clone()))?)
         } else {
             None
         };
         Ok(FileContent {
-            hash: hash_bytes(&bytes),
+            hash,
             size: meta.len(),
             mtime: mtime_ms(&meta),
             path: norm,

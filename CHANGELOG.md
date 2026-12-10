@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Large videos and other media no longer slow Mosaic down:** copying a big video into your vault, deleting a folder of media or importing a large file no longer makes Mosaic read the whole file into memory just to keep history, which only covers text files.
 - **Undo after replacing a note brings back the right text:** when you delete a note and move another one onto its name, undoing an earlier edit to the moved note now restores that note's own earlier text instead of the deleted note's, and the deleted note's old versions no longer count against the 50 versions the moved note keeps.
 - **Long writing sessions keep their history:** a note you edit for hours without a long pause now gets a version in its history at least every 10 minutes, instead of one version that kept moving forward, so you can go back to how it was half an hour ago. Your edits also no longer erase the text an AI proposal was based on, so the review can still show what you changed since.
 - **Simultaneous changes from Mosaic, the CLI and AI apps no longer overwrite each other:** an autosave, an AI edit and a quick-capture append landing on the same note at the same moment are now applied one after the other, so none is silently lost, and an append notices a change made in between by another program and adds to the new text. A move or rename never replaces a file that appeared at the destination at the last moment.

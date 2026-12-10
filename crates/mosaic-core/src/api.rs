@@ -747,8 +747,22 @@ impl Context {
 
     /// Current text and hash of a file, if it exists and is text.
     pub(crate) fn text_of(&self, path: &str) -> Option<(String, String)> {
+        // Decided by the name, before reading: a large video or archive is never loaded to be dropped.
+        if !crate::kind::FileKind::of(std::path::Path::new(path)).is_text() {
+            return None;
+        }
         let f = self.vault.read(path).ok()?;
         Some((f.content?, f.hash))
+    }
+
+    /// `text_of` for history bookkeeping: also `None`, without reading, for a text file too large
+    /// to have history (`history::MAX_BYTES`).
+    fn history_text_of(&self, path: &str) -> Option<(String, String)> {
+        let size = self.vault.stat(path).ok()?.size;
+        if size > crate::history::MAX_BYTES as u64 {
+            return None;
+        }
+        self.text_of(path)
     }
 
     /// Before a change: keeps the file's current content in the history if it isn't there yet.
@@ -757,7 +771,7 @@ impl Context {
         let Ok(norm) = normalize(path) else {
             return false;
         };
-        match self.text_of(&norm) {
+        match self.history_text_of(&norm) {
             Some((text, hash)) => {
                 let _ = self.hist().keep_before(&norm, &text, &hash, &self.source());
                 true
@@ -774,7 +788,7 @@ impl Context {
     /// Records a change using the identity that caused it. Review acceptance uses this to retain
     /// the proposing agent's attribution even though the app applies the change.
     fn record_as(&self, path: &str, action: Action, source: &Source, actor: Option<&str>) {
-        if let Some((text, hash)) = self.text_of(path) {
+        if let Some((text, hash)) = self.history_text_of(path) {
             let _ = self
                 .hist()
                 .record(path, Some(&text), &hash, source, actor, action, None);
@@ -958,7 +972,7 @@ impl Workspace {
     /// Re-indexes a path after a change made outside this API (file watcher). A change by another
     /// program is kept in the history, so it can be compared with or restored later.
     pub fn refresh(&self, path: &str) -> Result<()> {
-        if let Some((text, hash)) = self.text_of(path) {
+        if let Some((text, hash)) = self.history_text_of(path) {
             let _ = self
                 .hist()
                 .keep_before(path, &text, &hash, &Source::External);
@@ -1728,7 +1742,7 @@ impl FileService {
         };
         let kept: Vec<(String, String, String)> = files
             .into_iter()
-            .filter_map(|p| self.text_of(&p).map(|(t, h)| (p, t, h)))
+            .filter_map(|p| self.history_text_of(&p).map(|(t, h)| (p, t, h)))
             .collect();
         self.vault.delete(&norm)?;
         let actor = self.actor();
@@ -3249,6 +3263,39 @@ mod tests {
         w.files.rename("PlanV2.md", "Plan.md", true).unwrap();
         w.files.undo(edit).unwrap();
         assert_eq!(text(&w, "Plan.md"), "v2 original\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn history_bookkeeping_never_reads_media_or_oversized_text() {
+        let (d, w) = ws();
+        // Named pipes stand in for a huge video and a huge note: reading either would block, so
+        // the bookkeeping must decide from the name and size alone.
+        for name in ["clip.mp4", "Folder/movie.mov"] {
+            let p = d.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+            // SAFETY: a valid NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        }
+        let big = "x".repeat(crate::history::MAX_BYTES + 1);
+        std::fs::write(d.path().join("Big.md"), &big).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = std::sync::Arc::new(w);
+        let w2 = w.clone();
+        std::thread::spawn(move || {
+            w2.refresh("clip.mp4").unwrap();
+            w2.refresh("Big.md").unwrap();
+            assert!(w2.keep_before("clip.mp4"));
+            assert!(w2.history_text_of("Big.md").is_none());
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .expect("history bookkeeping read a media file");
+        assert!(w.files.history("clip.mp4", 5).unwrap().is_empty());
+        assert!(w.files.history("Big.md", 5).unwrap().is_empty());
+        // The note itself still reads in full for editing.
+        assert_eq!(w.text_of("Big.md").unwrap().0.len(), big.len());
     }
 
     #[test]

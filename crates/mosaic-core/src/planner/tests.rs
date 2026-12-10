@@ -483,6 +483,74 @@ fn a_new_subtask_goes_after_its_siblings_of_every_status() {
 }
 
 #[test]
+fn a_move_reports_every_row_it_changed() {
+    let mut store = in_memory();
+    let first = epic(&mut store, "First");
+    let second = epic(&mut store, "Second");
+    let parent = task(&mut store, Some(first.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(first.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    let (parent, changed) = store
+        .move_task_changing(&parent.id, move_to(&parent, Some(&second.id), None))
+        .unwrap();
+    assert_eq!(changed, [parent.id.clone(), child.id.clone()]);
+
+    let a = task(&mut store, Some(second.id.clone()), None, "A");
+    let b = task(&mut store, Some(second.id.clone()), None, "B");
+    // No gap before B: A and B are renumbered and reported with the moved task.
+    let b = store
+        .move_task(
+            &b.id,
+            MoveTask {
+                position: a.position + 1,
+                ..move_to(&b, Some(&second.id), None)
+            },
+        )
+        .unwrap();
+    let parent = fresh_task(&store, &parent.id);
+    let (_, changed) = store
+        .move_task_changing(&parent.id, before(&parent, &b.id))
+        .unwrap();
+    assert_eq!(changed[0], parent.id);
+    assert!(changed.contains(&b.id), "{changed:?}");
+    assert!(!changed.contains(&child.id), "{changed:?}");
+
+    let second = store
+        .update_epic(
+            &second.id,
+            UpdateEpic {
+                expected_revision: second.revision,
+                title: None,
+                description: None,
+                color: None,
+                position: Some(first.position + 1),
+                before_id: None,
+            },
+        )
+        .unwrap();
+    let third = epic(&mut store, "Third");
+    let (_, changed) = store
+        .update_epic_changing(
+            &third.id,
+            UpdateEpic {
+                expected_revision: third.revision,
+                title: None,
+                description: None,
+                color: None,
+                position: None,
+                before_id: Some(second.id.clone()),
+            },
+        )
+        .unwrap();
+    assert_eq!(changed[0], third.id);
+    assert!(changed.contains(&second.id), "{changed:?}");
+}
+
+#[test]
 fn moving_an_epic_before_another_renumbers_epics_in_one_step() {
     let mut store = in_memory();
     let first = epic(&mut store, "First");

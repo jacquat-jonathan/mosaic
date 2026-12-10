@@ -97,6 +97,17 @@ impl PlannerStore {
     }
 
     pub fn update_epic(&mut self, id: &str, input: UpdateEpic) -> Result<Epic> {
+        self.update_epic_changing(id, input).map(|(epic, _)| epic)
+    }
+
+    /// `update_epic`, also returning the id of every epic whose stored row changed: the epic and
+    /// the ones renumbered to make room.
+    pub fn update_epic_changing(
+        &mut self,
+        id: &str,
+        input: UpdateEpic,
+    ) -> Result<(Epic, Vec<String>)> {
+        let mut ids = vec![id.to_string()];
         if let Some(position) = input.position {
             super::tasks::validate_position(position)?;
         }
@@ -127,6 +138,7 @@ impl PlannerStore {
                 let (position, renumbered) = super::tasks::place_before(&siblings, before_id)?;
                 // Only the order changed for these, so they get a new revision but no history.
                 for (sibling, sibling_position) in renumbered {
+                    ids.push(sibling.clone());
                     tx.execute(
                         "UPDATE epics SET position = ?2, revision = revision + 1, updated_at = ?3
                          WHERE id = ?1",
@@ -164,7 +176,7 @@ impl PlannerStore {
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
-        Ok(after)
+        Ok((after, ids))
     }
 
     pub fn archive_epic(&mut self, id: &str, expected_revision: i64) -> Result<Epic> {
@@ -248,6 +260,10 @@ impl PlannerService {
 
     pub fn update_epic(&self, id: &str, input: UpdateEpic) -> Result<Epic> {
         self.write_store()?.update_epic(id, input)
+    }
+
+    pub fn update_epic_changing(&self, id: &str, input: UpdateEpic) -> Result<(Epic, Vec<String>)> {
+        self.write_store()?.update_epic_changing(id, input)
     }
 
     pub fn archive_epic(&self, id: &str, expected_revision: i64) -> Result<Epic> {

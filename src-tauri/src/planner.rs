@@ -104,8 +104,8 @@ pub(crate) fn planner_update_epic(
     input: UpdateEpic,
 ) -> CmdResult<Epic> {
     let workspace = state.get()?;
-    let epic = workspace.planner.update_epic(&id, input)?;
-    changed(&app, &workspace, vec![epic.id.clone()])?;
+    let (epic, affected) = workspace.planner.update_epic_changing(&id, input)?;
+    changed(&app, &workspace, affected)?;
     Ok(epic)
 }
 
@@ -167,8 +167,8 @@ pub(crate) fn planner_move_task(
     input: MoveTask,
 ) -> CmdResult<PlannerTask> {
     let workspace = state.get()?;
-    let task = workspace.planner.move_task(&id, input)?;
-    changed(&app, &workspace, vec![task.id.clone()])?;
+    let (task, affected) = workspace.planner.move_task_changing(&id, input)?;
+    changed(&app, &workspace, affected)?;
     Ok(task)
 }
 

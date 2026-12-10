@@ -457,7 +457,18 @@ impl PlannerStore {
     }
 
     pub fn move_task(&mut self, id: &str, input: MoveTask) -> Result<PlannerTask> {
+        self.move_task_changing(id, input).map(|(task, _)| task)
+    }
+
+    /// `move_task`, also returning the id of every task whose stored row changed: the task, the
+    /// subtasks that followed it to another epic and the siblings renumbered to make room.
+    pub fn move_task_changing(
+        &mut self,
+        id: &str,
+        input: MoveTask,
+    ) -> Result<(PlannerTask, Vec<String>)> {
         validate_position(input.position)?;
+        let mut renumbered_ids = Vec::new();
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
         let current = task_in(&tx, id)?;
@@ -520,6 +531,7 @@ impl PlannerStore {
                 let (position, renumbered) = place_before(&siblings, before_id)?;
                 // Only the order changed for these, so they get a new revision but no history.
                 for (sibling, sibling_position) in renumbered {
+                    renumbered_ids.push(sibling.clone());
                     tx.execute(
                         "UPDATE tasks SET position = ?2, revision = revision + 1, updated_at = ?3
                          WHERE id = ?1",
@@ -601,7 +613,8 @@ impl PlannerStore {
         bump_store_revision(&tx, &at)?;
         let result = task_in(&tx, id)?;
         tx.commit().map_err(sql_error)?;
-        Ok(result)
+        ids.extend(renumbered_ids);
+        Ok((result, ids))
     }
 
     pub fn complete_task(
@@ -821,6 +834,14 @@ impl PlannerService {
 
     pub fn move_task(&self, id: &str, input: MoveTask) -> Result<PlannerTask> {
         self.write_store()?.move_task(id, input)
+    }
+
+    pub fn move_task_changing(
+        &self,
+        id: &str,
+        input: MoveTask,
+    ) -> Result<(PlannerTask, Vec<String>)> {
+        self.write_store()?.move_task_changing(id, input)
     }
 
     pub fn complete_task(

@@ -153,8 +153,18 @@ function changeReporter(onChange: (text: string, view: EditorView) => void) {
   );
 }
 
+/**
+ * A read-only editor (a note too large to edit, a view-only file) refuses every change to its text,
+ * not only typing: checkboxes, query sorting, pastes and other widgets dispatch changes themselves.
+ * Only a reload from outside (marked remote, see `applyReload`) may replace it.
+ */
+export const readOnlyGuard = EditorState.changeFilter.of(
+  (tr) => !tr.startState.readOnly || !!tr.annotation(Transaction.remote),
+);
+
 function base(onChange: (text: string, view: EditorView) => void): Extension {
   return [
+    readOnlyGuard,
     history(),
     drawSelection(),
     dropCursor(),

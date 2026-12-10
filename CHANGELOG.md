@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Read-only notes stay unchanged:** in a note opened read-only because it is very large, clicking a task checkbox, sorting a query table or pasting an image no longer changes and saves the note.
 - **Typing in a long note survives changes from elsewhere:** when an AI app or a sync tool changes a long note while you type in it, Mosaic now shows the conflict bar instead of quietly replacing what you just typed. Moving or deleting several items at once lists the file tree once instead of once per item.
 - **Renaming or moving an open note keeps its tab:** renaming a note, or moving it or its folder, no longer closes its tab or says "This file was deleted on disk", and typing just before the move is saved at the new place. A note an AI app or the CLI moves stays open at its new path with your unsaved changes; saving a note that was deleted meanwhile shows the deleted bar instead of an error that retries forever; and pressing ⌘S while a note is still saving no longer reports that it changed on disk.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.

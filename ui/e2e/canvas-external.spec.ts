@@ -79,4 +79,16 @@ test("a change on disk keeps the view, the typing and the focus in an open canva
   await box.pressSequentially("!");
   await expect.poll(() => read(page)).toContain("Mine and more!");
   expect(await read(page)).toContain("Changed again");
+
+  // A card open for typing but not typed in yet takes a change on disk, so the next keystroke
+  // doesn't write the old text back over it.
+  await box.press("Escape");
+  await page.locator('[data-id="b"] .canvas-text').dblclick();
+  const other = page.locator('[data-id="b"] textarea');
+  await expect(other).toHaveValue("Changed again");
+  await agentWrites(page, "Third change");
+  await expect(other).toHaveValue("Third change");
+  await other.press("End");
+  await other.pressSequentially("!");
+  await expect.poll(() => read(page)).toContain("Third change!");
 });

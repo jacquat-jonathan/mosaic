@@ -81,6 +81,7 @@ import {
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { align } from "./align";
+import { useFollowText } from "./cardText";
 import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
@@ -1572,6 +1573,7 @@ function TextCard({
   useEffect(() => {
     if (editing) ref.current?.focus();
   }, [editing]);
+  useFollowText(ref, text);
   if (editing) {
     return (
       <textarea
@@ -1623,6 +1625,8 @@ function TimingCard({
   onText(id: string, t: string): void;
 }) {
   const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useFollowText(box, text);
   const svg = useMemo(
     () =>
       timingSvg(text, 0, 0, width, height, {
@@ -1636,6 +1640,7 @@ function TimingCard({
   if (editing) {
     return (
       <textarea
+        ref={box}
         autoFocus
         className="canvas-text-edit timing-edit nodrag nowheel"
         defaultValue={text}

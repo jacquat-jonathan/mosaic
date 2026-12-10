@@ -315,90 +315,70 @@ impl History {
                 sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);",
         )
         .map_err(sql_err)?;
-        // Added in 0.9.1: what an accepted proposal overwrote, and the change it made (for Undo).
-        for (col, ty) in [
-            ("overwrote", "INTEGER NOT NULL DEFAULT 0"),
-            ("version_id", "INTEGER"),
-            ("binary", "INTEGER NOT NULL DEFAULT 0"),
-            ("to_path", "TEXT"),
-            ("update_links", "INTEGER NOT NULL DEFAULT 1"),
-        ] {
-            let has: bool = conn
-                .query_row(
-                    "SELECT COUNT(*) > 0 FROM pragma_table_info('proposals') WHERE name = ?1",
-                    [col],
-                    |r| r.get(0),
+        // Columns added since the first version: (table, column, type).
+        const ADDED: &[(&str, &str, &str)] = &[
+            // 0.9.1: what an accepted proposal overwrote, and the change it made (for Undo).
+            ("proposals", "overwrote", "INTEGER NOT NULL DEFAULT 0"),
+            ("proposals", "version_id", "INTEGER"),
+            ("proposals", "binary", "INTEGER NOT NULL DEFAULT 0"),
+            ("proposals", "to_path", "TEXT"),
+            ("proposals", "update_links", "INTEGER NOT NULL DEFAULT 1"),
+            // After 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
+            ("renames", "moved", "INTEGER NOT NULL DEFAULT 0"),
+            // After 1.0.0: the workflow run behind a change.
+            ("versions", "run", "INTEGER"),
+            // After 1.0.0: when the autosaves merged into a version began (NULL until the first
+            // merge, when it is the version's own time), so the merge window doesn't slide.
+            ("versions", "started", "INTEGER"),
+            // After 1.0.0: which file a version belongs to, kept across moves and new for a file
+            // created (or recreated after a deletion) at a path. Older versions count as one file
+            // per path (the backfill below, run until no version lacks one).
+            ("versions", "lineage", "INTEGER"),
+        ];
+        let has = |table: &str, col: &str| -> Result<bool> {
+            conn.query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, col],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)
+        };
+        let untagged = || -> Result<bool> {
+            Ok(has("versions", "lineage")?
+                && conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM versions WHERE lineage IS NULL)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql_err)?)
+        };
+        let mut pending = untagged()?;
+        for (table, col, _) in ADDED {
+            pending |= !has(table, col)?;
+        }
+        if pending {
+            // Under the write lock, checked again: two processes upgrading at once don't both
+            // add a column (the second would fail), and the upgrade is all or nothing.
+            let tx = rusqlite::Transaction::new_unchecked(
+                &conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(sql_err)?;
+            for (table, col, ty) in ADDED {
+                if !has(table, col)? {
+                    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))
+                        .map_err(sql_err)?;
+                }
+            }
+            if untagged()? {
+                conn.execute(
+                    "UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path) WHERE lineage IS NULL",
+                    [],
                 )
                 .map_err(sql_err)?;
-            if !has {
-                conn.execute_batch(&format!("ALTER TABLE proposals ADD COLUMN {col} {ty}"))
-                    .map_err(sql_err)?;
             }
-        }
-        // Added after 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
-        let has_moved: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('renames') WHERE name = 'moved'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if !has_moved {
-            conn.execute_batch("ALTER TABLE renames ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
-                .map_err(sql_err)?;
-        }
-        // Added after 1.0.0: the workflow run behind a change.
-        let has_run: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'run'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if !has_run {
-            conn.execute_batch("ALTER TABLE versions ADD COLUMN run INTEGER")
-                .map_err(sql_err)?;
-        }
-        // Added after 1.0.0: when the autosaves merged into a version began (NULL until the first
-        // merge, when it is the version's own time), so the merge window doesn't slide.
-        let has_started: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'started'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if !has_started {
-            conn.execute_batch("ALTER TABLE versions ADD COLUMN started INTEGER")
-                .map_err(sql_err)?;
-        }
-        // Added after 1.0.0: which file a version belongs to, kept across moves and new for a file
-        // created (or recreated after a deletion) at a path. Older versions count as one file per path.
-        let has_lineage: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'lineage'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if !has_lineage {
-            conn.execute_batch("ALTER TABLE versions ADD COLUMN lineage INTEGER")
-                .map_err(sql_err)?;
-        }
-        // Run on every open, so an upgrade interrupted between the two steps is finished later.
-        let untagged: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM versions WHERE lineage IS NULL)",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if untagged {
-            conn.execute(
-                "UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path) WHERE lineage IS NULL",
-                [],
-            )
-            .map_err(sql_err)?;
+            tx.commit().map_err(sql_err)?;
         }
         let h = History {
             conn,
@@ -538,6 +518,13 @@ impl History {
         self.prune_path(path)
     }
 
+    /// Starts a write transaction (`BEGIN IMMEDIATE`: the write lock is taken first, so another
+    /// process's read-then-write can't interleave). Rolled back unless committed.
+    pub(crate) fn write_transaction(&self) -> Result<rusqlite::Transaction<'_>> {
+        rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_err)
+    }
+
     /// When the autosaves merged into version `id` began.
     fn started(&self, id: i64) -> Result<i64> {
         self.conn
@@ -624,6 +611,8 @@ impl History {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        // All or nothing: the versions follow the file and the move is recorded together.
+        let tx = self.write_transaction()?;
         // The moved file stays itself: rows already at `to` (a file deleted there earlier) keep
         // their own lineage, and the move is recorded in the moved file's.
         let moved: Option<i64> = self
@@ -652,6 +641,7 @@ impl History {
                 )
                 .map_err(sql_err)?;
         }
+        tx.commit().map_err(sql_err)?;
         Ok(id)
     }
 
@@ -883,6 +873,34 @@ mod tests {
         }
         let fresh = h();
         assert!(has(&fresh, "renames", "moved") && has(&fresh, "versions", "run"));
+    }
+
+    #[test]
+    fn two_processes_upgrading_an_old_history_at_once_both_open_it() {
+        for _ in 0..5 {
+            let d = tempfile::tempdir().unwrap();
+            let db = d.path().join("history.db");
+            Connection::open(&db)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE versions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                        source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                        size INTEGER NOT NULL, content TEXT, from_path TEXT);
+                     INSERT INTO versions (path, time, source, action, hash, size, content)
+                        VALUES ('a.md', 1, 'app', 'created', 'h', 1, 'a');",
+                )
+                .unwrap();
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| {
+                        barrier.wait();
+                        History::open_at(&db).unwrap();
+                    });
+                }
+            });
+        }
     }
 
     #[test]

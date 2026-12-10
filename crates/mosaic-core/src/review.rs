@@ -166,15 +166,19 @@ impl History {
     ) -> Result<i64> {
         let now = now_ms();
         let hash = content.map(hash_bytes);
+        // Looked up and written in one write transaction: two agent processes proposing for the
+        // same file can't both miss the pending proposal and leave two.
+        let tx = self.write_transaction()?;
         if let Some((p, _)) = self.pending_for(path)? {
             self.conn
                 .execute(
                     // `updated` always moves on, even within the same millisecond: it is what
                     // the person's Accept or Reject names as the version they saw.
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8 AND status = 'pending'",
                     params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
                 )
                 .map_err(sql_err)?;
+            tx.commit().map_err(sql_err)?;
             return Ok(p.id);
         }
         self.conn
@@ -183,17 +187,22 @@ impl History {
                 params![path, action_str(action), base_hash, content, hash, source.as_str(), actor, now, binary, to_path, update_links],
             )
             .map_err(sql_err)?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        tx.commit().map_err(sql_err)?;
+        Ok(id)
     }
 
-    fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<()> {
-        self.conn
+    /// Decides a pending proposal. False when it was no longer pending (the person accepted or
+    /// rejected it meanwhile, maybe from another process): that decision stands.
+    fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<bool> {
+        let changed = self
+            .conn
             .execute(
-                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4",
+                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4 AND status = 'pending'",
                 params![status, reason, now_ms(), id],
             )
             .map_err(sql_err)?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     /// Marks version `updated` of a pending proposal accepted. False when the agent changed it
@@ -453,6 +462,7 @@ impl Context {
         if disk.as_ref().is_some_and(|(_, h)| *h == hash) {
             if let Some((p, _)) = pending {
                 self.check_proposal_owner(norm, &p)?;
+                // Already decided meanwhile: that decision stands, and nothing is left to withdraw.
                 self.hist().decide(p.id, "withdrawn", None)?;
             }
             return Ok(Written {
@@ -911,7 +921,13 @@ impl ReviewService<'_> {
                 "Refused: proposal {id} wasn't made in this session, and a restricted agent can withdraw only its own proposals. Leave it for the person to accept or reject; mention it to them if it should go."
             )));
         }
-        self.ws.hist().decide(id, "withdrawn", None)
+        if self.ws.hist().decide(id, "withdrawn", None)? {
+            Ok(())
+        } else {
+            Err(Error::Invalid(format!(
+                "proposal {id} was decided meanwhile and can't be withdrawn"
+            )))
+        }
     }
 }
 
@@ -1627,5 +1643,63 @@ mod tests {
             agent.files.delete("Reviewed"),
             Err(Error::Denied(_))
         ));
+    }
+
+    fn propose_in(h: &History, path: &str, text: &str) -> i64 {
+        h.propose(
+            path,
+            Action::Edited,
+            None,
+            Some(text.as_bytes()),
+            false,
+            None,
+            true,
+            &Source::Agent,
+            Some("bot"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn two_processes_proposing_for_one_file_leave_one_pending_proposal() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for who in ["a", "b"] {
+                let (barrier, db) = (&barrier, &db);
+                s.spawn(move || {
+                    let h = History::open_at(db).unwrap();
+                    for i in 0..30 {
+                        barrier.wait();
+                        propose_in(&h, &format!("n{i}.md"), who);
+                    }
+                });
+            }
+        });
+        let a = History::open_at(&db).unwrap();
+        let most: i64 = a
+            .conn
+            .query_row(
+                "SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending' GROUP BY path)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(most, 1);
+    }
+
+    #[test]
+    fn a_decided_proposal_is_never_withdrawn_or_overwritten_afterwards() {
+        let h = History::in_memory().unwrap();
+        let id = propose_in(&h, "n.md", "one");
+        let updated = h.proposal(id).unwrap().unwrap().updated;
+        assert!(h.accepted(id, updated, false, None).unwrap());
+        assert!(!h.decide(id, "withdrawn", None).unwrap());
+        assert_eq!(h.proposal(id).unwrap().unwrap().status, "accepted");
+        // A later proposal for the file starts a new one; the accepted one keeps its content.
+        let next = propose_in(&h, "n.md", "two");
+        assert_ne!(next, id);
+        assert_eq!(h.proposal_content(id).unwrap().as_deref(), Some("one"));
     }
 }

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **AI proposals stay consistent when several apps work at once:** two AI apps proposing a change to the same note at the same moment now make one proposal to review instead of two, an AI app can no longer withdraw or change a proposal you already accepted or rejected, and two Mosaic processes opening an older history right after an update no longer leave one of them without undo history.
 - **Templates say when settings can't be read:** if Mosaic's settings file is damaged, creating a note from a template, the template list and an agent's template tools now report it, instead of quietly creating blank notes in folders that have a default template.
 - **Settings survive a power cut:** Mosaic's settings, each vault's folder rules, bookmarks and workflow state, and the vault's identity file are now flushed to disk before they replace the old version, and the previous version is kept as a `.bak`. If a sudden power loss still leaves one of them empty, Mosaic reads the backup instead of refusing AI access and settings changes until you repair the file by hand.
 - **Restored vaults keep their files' dates:** notes and attachments restored with `mosaic backup restore` keep their modification times, so "recently modified" ordering survives. Backup and restore read each file fewer times, and a backup that refuses a link or an unusual file name now says which file.

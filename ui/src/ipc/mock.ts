@@ -3097,7 +3097,7 @@ export const mockCommands: typeof commands = {
         const snippet =
           i < 0
             ? ""
-            : `…${f.content.slice(Math.max(0, i - 40), i)}**${f.content.slice(i, i + terms[0].length)}**${f.content.slice(i + terms[0].length, i + 60)}…`;
+            : `…${f.content.slice(Math.max(0, i - 40), i)}\uE000${f.content.slice(i, i + terms[0].length)}\uE001${f.content.slice(i + terms[0].length, i + 60)}…`;
         hits.push({
           path,
           title: path.split("/").pop()!.replace(/\.md$/, ""),

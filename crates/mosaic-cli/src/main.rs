@@ -617,12 +617,14 @@ fn run(cli: Cli) -> Result<()> {
                 ),
             })
         }
-        Cmd::Search { query, limit } => print(json, &ws.search(&query.join(" "), limit)?, |hits| {
-            hits.iter()
-                .map(|h| format!("{}\n    {}", h.path, h.snippet.replace('\n', " ")))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }),
+        Cmd::Search { query, limit } => {
+            print(json, &marked(ws.search(&query.join(" "), limit)?), |hits| {
+                hits.iter()
+                    .map(|h| format!("{}\n    {}", h.path, h.snippet.replace('\n', " ")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        }
         Cmd::Query { query } => print(json, &ws.query(&query.join(" "))?, |r| {
             let mut lines: Vec<String> = r
                 .rows
@@ -974,4 +976,12 @@ fn failed_links(r: &mosaic_core::api::Renamed) -> String {
         .iter()
         .map(|f| format!("\ncouldn't update links in {}: {}", f.path, f.error))
         .collect()
+}
+
+/// Search hits with their matches in `**`, as a terminal or a script reads them.
+fn marked(mut hits: Vec<mosaic_core::index::SearchHit>) -> Vec<mosaic_core::index::SearchHit> {
+    for h in &mut hits {
+        h.snippet = h.snippet_marked("**", "**");
+    }
+    hits
 }

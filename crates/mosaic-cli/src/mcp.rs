@@ -1449,10 +1449,14 @@ impl MosaicMcp {
     )]
     async fn search(&self, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
         self.fresh();
-        self.ws()
+        let mut hits = self
+            .ws()
             .search(&a.query, a.limit.unwrap_or(20))
-            .map_err(err)
-            .and_then(ok)
+            .map_err(err)?;
+        for h in &mut hits {
+            h.snippet = h.snippet_marked("**", "**");
+        }
+        ok(hits)
     }
 
     #[tool(

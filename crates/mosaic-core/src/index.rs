@@ -22,7 +22,8 @@ const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
 /// 4: checkbox tasks (`tasks`), for task queries.
 /// 5: escaped-pipe aliases in tables, anchor links, fences in list items, byte order marks.
-const SCHEMA_VERSION: i64 = 5;
+/// 6: substring search for CJK text (`fts_cjk`).
+const SCHEMA_VERSION: i64 = 6;
 
 pub struct Index {
     conn: Connection,
@@ -40,6 +41,13 @@ pub struct SyncStats {
     pub unchanged: usize,
     /// Text files too large to read: listed, but their content, links, tags and tasks aren't indexed.
     pub too_large: usize,
+}
+
+/// What `Index::ranked` found: the FTS query, the CJK substrings and the hits with their rowids.
+struct Ranked {
+    text_query: Option<String>,
+    cjk: Vec<String>,
+    hits: Vec<(i64, SearchHit)>,
 }
 
 /// Files indexed per transaction in a sync: a write waits for one batch at most, not the walk.
@@ -122,7 +130,8 @@ impl SyncPlan {
 pub struct SearchHit {
     pub path: String,
     pub title: String,
-    /// Matching excerpt; matched terms are wrapped in `**`.
+    /// Matching excerpt; matched terms are wrapped in U+E000 and U+E001 (private-use characters, so
+    /// a `**` already in the note isn't taken for a match). See `SearchHit::snippet_marked`.
     pub snippet: String,
     pub score: f64,
 }
@@ -243,6 +252,30 @@ pub(crate) fn retry_busy<T>(mut f: impl FnMut() -> rusqlite::Result<T>) -> rusql
             r => return r,
         }
     }
+}
+
+/// Opens a match in a search snippet.
+pub const SNIPPET_OPEN: char = '\u{E000}';
+/// Closes a match in a search snippet.
+pub const SNIPPET_CLOSE: char = '\u{E001}';
+
+impl SearchHit {
+    /// The snippet with its matches wrapped in `open` and `close` (`**` for a terminal or an agent).
+    pub fn snippet_marked(&self, open: &str, close: &str) -> String {
+        self.snippet
+            .replace(SNIPPET_OPEN, open)
+            .replace(SNIPPET_CLOSE, close)
+    }
+}
+
+/// Chinese, Japanese and Korean text, which isn't split into words by spaces: searched as
+/// substrings in `fts_cjk` rather than by word prefix.
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c,
+            '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF66}'..='\u{FF9F}' | '\u{20000}'..='\u{3134F}')
+    })
 }
 
 /// Whether SQLite finds the database file damaged (not a busy or locked one).
@@ -702,7 +735,7 @@ impl Index {
         let reset = version != SCHEMA_VERSION;
         if reset {
             tx.execute_batch(
-                "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks;",
+                "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_cjk; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks;",
             )
             .map_err(sql_err)?;
         }
@@ -720,6 +753,7 @@ impl Index {
              CREATE INDEX IF NOT EXISTS tags_path ON tags(path);
              CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path, title, body, tokenize = 'unicode61 remove_diacritics 2');
              CREATE TABLE IF NOT EXISTS fts_paths (rowid INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+             CREATE VIRTUAL TABLE IF NOT EXISTS fts_cjk USING fts5(body, tokenize = 'trigram');
              CREATE TABLE IF NOT EXISTS tasks (
                 path TEXT NOT NULL, line INTEGER NOT NULL, mark TEXT NOT NULL, text TEXT NOT NULL,
                 depth INTEGER NOT NULL, parent INTEGER, due TEXT);
@@ -904,6 +938,7 @@ impl Index {
             "DELETE FROM tags WHERE path = ?1",
             "DELETE FROM tasks WHERE path = ?1",
             "DELETE FROM fts WHERE rowid = (SELECT rowid FROM fts_paths WHERE path = ?1)",
+            "DELETE FROM fts_cjk WHERE rowid = (SELECT rowid FROM fts_paths WHERE path = ?1)",
             "DELETE FROM fts_paths WHERE path = ?1",
         ] {
             tx.execute(sql, [path]).map_err(sql_err)?;
@@ -1060,53 +1095,102 @@ impl Index {
             params![searchable_path, ex.title, ex.body],
         )
         .map_err(sql_err)?;
+        let rowid = tx.last_insert_rowid();
         // The FTS path column is tokenized for matching; map its rowid back to the real path.
         tx.execute(
             "INSERT INTO fts_paths (rowid, path) VALUES (?1, ?2)",
-            params![tx.last_insert_rowid(), e.path],
+            params![rowid, e.path],
         )
         .map_err(sql_err)?;
+        if has_cjk(&ex.title) || has_cjk(&ex.body) {
+            tx.execute(
+                "INSERT INTO fts_cjk (rowid, body) VALUES (?1, ?2)",
+                params![rowid, format!("{}\n{}", ex.title, ex.body)],
+            )
+            .map_err(sql_err)?;
+        }
         Ok(true)
     }
 
     /// Full-text search over path, title and content. Supports `tag:name` and `path:folder` filters.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let (text_query, ranked) = self.ranked(query, limit)?;
-        let mut hits = Vec::with_capacity(ranked.len());
+        let ranked = self.ranked(query, limit)?;
+        let mut hits = Vec::with_capacity(ranked.hits.len());
         // Snippets only for the hits returned: one per match before the cut would cost most of
         // a broad search.
         let mut stmt = self
             .conn
-            .prepare_cached(
-                "SELECT snippet(fts, 2, '**', '**', '…', 14) FROM fts WHERE fts MATCH ?1 AND rowid = ?2",
-            )
+            .prepare_cached(&format!(
+                "SELECT snippet(fts, 2, '{SNIPPET_OPEN}', '{SNIPPET_CLOSE}', '…', 14) FROM fts WHERE fts MATCH ?1 AND rowid = ?2"
+            ))
             .map_err(sql_err)?;
-        for (rowid, mut hit) in ranked {
-            if let Some(q) = &text_query {
+        for (rowid, mut hit) in ranked.hits {
+            if let Some(q) = &ranked.text_query {
                 hit.snippet = stmt
                     .query_row(params![q, rowid], |r| r.get(0))
                     .optional()
                     .map_err(sql_err)?
                     .unwrap_or_default();
+            } else if let Some(term) = ranked.cjk.first() {
+                hit.snippet = self.substring_snippet(rowid, term)?;
             }
             hits.push(hit);
         }
         Ok(hits)
     }
 
+    /// A snippet around the first place `term` occurs in a file's text, for substring matches.
+    fn substring_snippet(&self, rowid: i64, term: &str) -> Result<String> {
+        let body: Option<String> = self
+            .conn
+            .query_row("SELECT body FROM fts WHERE rowid = ?1", [rowid], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)?;
+        let body = body.unwrap_or_default();
+        let lower = body.to_lowercase();
+        let Some(at) = body.find(term).or_else(|| {
+            (lower.len() == body.len())
+                .then(|| lower.find(&term.to_lowercase()))
+                .flatten()
+        }) else {
+            return Ok(String::new());
+        };
+        let end = at + term.len();
+        let before: String = body[..at]
+            .chars()
+            .rev()
+            .take(20)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let after: String = body[end..].chars().take(30).collect();
+        let lead = if before.len() < at { "…" } else { "" };
+        let tail = if end + after.len() < body.len() {
+            "…"
+        } else {
+            ""
+        };
+        Ok(format!(
+            "{lead}{before}{SNIPPET_OPEN}{}{SNIPPET_CLOSE}{after}{tail}",
+            &body[at..end]
+        ))
+    }
+
     /// The paths `search` would return, best first, without a limit or snippets (for queries).
     pub fn search_paths(&self, query: &str) -> Result<Vec<String>> {
         Ok(self
             .ranked(query, usize::MAX)?
-            .1
+            .hits
             .into_iter()
             .map(|(_, h)| h.path)
             .collect())
     }
 
-    /// The FTS query and the hits of `search` with their FTS rowids, without snippets.
-    #[allow(clippy::type_complexity)]
-    fn ranked(&self, query: &str, limit: usize) -> Result<(Option<String>, Vec<(i64, SearchHit)>)> {
+    /// The hits of `search` with their FTS rowids, without snippets.
+    fn ranked(&self, query: &str, limit: usize) -> Result<Ranked> {
         let mut terms = Vec::new();
         let mut tag_filter: Option<String> = None;
         let mut path_filter: Option<String> = None;
@@ -1119,6 +1203,14 @@ impl Index {
                 terms.push(word);
             }
         }
+        // CJK words match anywhere in a run of text, not only at its start.
+        let (cjk, terms): (Vec<&str>, Vec<&str>) = terms.into_iter().partition(|w| has_cjk(w));
+        let cjk: Vec<String> = cjk.iter().map(|w| w.replace('"', "")).collect();
+        let cjk_rows = if cjk.is_empty() {
+            None
+        } else {
+            Some(self.cjk_rows(&cjk)?)
+        };
         let text_query = fts_query(&terms.join(" "));
         let tagged: Option<HashSet<String>> = match &tag_filter {
             Some(t) => Some(self.paths_with_tag(t)?.into_iter().collect()),
@@ -1133,7 +1225,8 @@ impl Index {
             });
             in_path && tagged.as_ref().is_none_or(|t| t.contains(path))
         };
-        let filtered = tagged.is_some() || path_filter.is_some();
+        let in_cjk = |rowid: i64| cjk_rows.as_ref().is_none_or(|r| r.contains(&rowid));
+        let filtered = tagged.is_some() || path_filter.is_some() || cjk_rows.is_some();
         let mut hits = Vec::new();
         if let Some(q) = &text_query {
             let mut stmt = self
@@ -1158,6 +1251,37 @@ impl Index {
                             title: r.get(1)?,
                             snippet: String::new(),
                             score: -r.get::<_, f64>(3)?,
+                        },
+                    ))
+                })
+                .map_err(sql_err)?;
+            for h in rows {
+                if hits.len() >= limit {
+                    break;
+                }
+                let h = h.map_err(sql_err)?;
+                if in_cjk(h.0) && keep(&h.1.path) {
+                    hits.push(h);
+                }
+            }
+        } else if let Some(rows) = &cjk_rows {
+            let ids: Vec<i64> = rows.iter().copied().collect();
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "SELECT p.rowid, p.path, f.title FROM fts_paths p JOIN files f ON f.path = p.path
+                     WHERE p.rowid IN (SELECT value FROM json_each(?1)) ORDER BY p.path",
+                )
+                .map_err(sql_err)?;
+            let rows = stmt
+                .query_map([serde_json::to_string(&ids).unwrap_or_default()], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        SearchHit {
+                            path: r.get(1)?,
+                            title: r.get(2)?,
+                            snippet: String::new(),
+                            score: 0.0,
                         },
                     ))
                 })
@@ -1196,7 +1320,38 @@ impl Index {
                 }
             }
         }
-        Ok((text_query, hits))
+        Ok(Ranked {
+            text_query,
+            cjk,
+            hits,
+        })
+    }
+
+    /// The FTS rowids of files containing every one of `terms` as a substring.
+    fn cjk_rows(&self, terms: &[String]) -> Result<HashSet<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT rowid FROM fts_cjk WHERE body LIKE ?1 ESCAPE '\\'")
+            .map_err(sql_err)?;
+        let mut out: Option<HashSet<i64>> = None;
+        for term in terms {
+            let pattern = format!(
+                "%{}%",
+                term.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            );
+            let rows: HashSet<i64> = stmt
+                .query_map([pattern], |r| r.get(0))
+                .map_err(sql_err)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(sql_err)?;
+            out = Some(match out {
+                Some(prev) => prev.intersection(&rows).copied().collect(),
+                None => rows,
+            });
+        }
+        Ok(out.unwrap_or_default())
     }
 
     /// Paths carrying `tag` or any nested tag under it (`area` matches `area/work`).
@@ -1720,7 +1875,7 @@ pub(crate) mod tests {
         let (_d, _v, idx) = synced();
         let hits = idx.search("graph view", 10).unwrap();
         assert_eq!(hits[0].path, "Ideas.md");
-        assert!(hits[0].snippet.contains("**"));
+        assert!(hits[0].snippet.contains(SNIPPET_OPEN) && hits[0].snippet.contains(SNIPPET_CLOSE));
         assert_eq!(
             idx.search("plan", 10).unwrap()[0].path,
             "Projects/Mosaic/Plan.md"
@@ -1749,6 +1904,66 @@ pub(crate) mod tests {
         );
         assert!(idx.search("hello path:Daily", 10).unwrap().is_empty());
         assert!(idx.search("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn cjk_text_is_found_by_substring() {
+        let (_d, v, mut idx) = synced();
+        v.write("Zh.md", "这是中文句子，关于报告。\n", None)
+            .unwrap();
+        v.write("Ja.md", "# 会議メモ\n東京で打ち合わせ report\n", None)
+            .unwrap();
+        idx.update_path(&v, "Zh.md").unwrap();
+        idx.update_path(&v, "Ja.md").unwrap();
+        let paths = |q: &str| -> Vec<String> {
+            idx.search(q, 10)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.path)
+                .collect()
+        };
+        // The middle of a run, short and long substrings, alone or with other words.
+        assert_eq!(paths("中文"), ["Zh.md"]);
+        assert_eq!(paths("中文句子"), ["Zh.md"]);
+        assert_eq!(paths("文"), ["Zh.md"]);
+        assert_eq!(paths("打ち合わせ"), ["Ja.md"]);
+        assert_eq!(paths("メモ"), ["Ja.md"]);
+        assert_eq!(paths("打ち合わせ report"), ["Ja.md"]);
+        assert_eq!(paths("中文 report"), Vec::<String>::new());
+        assert_eq!(paths("中文 path:Zh.md"), ["Zh.md"]);
+        assert!(paths("韓国").is_empty());
+        let hit = &idx.search("中文", 1).unwrap()[0];
+        assert!(
+            hit.snippet.contains("\u{E000}中文\u{E001}"),
+            "{}",
+            hit.snippet
+        );
+        assert_eq!(idx.search_paths("中文").unwrap(), ["Zh.md"]);
+        // Forgotten with its file.
+        std::fs::remove_file(v.root().join("Zh.md")).ok();
+        idx.update_path(&v, "Zh.md").unwrap();
+        assert!(idx.search("中文", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn snippet_markers_dont_collide_with_bold_text() {
+        let (_d, v, mut idx) = synced();
+        v.write(
+            "Bold.md",
+            "This is **important** and mentions zebras.\n",
+            None,
+        )
+        .unwrap();
+        idx.update_path(&v, "Bold.md").unwrap();
+        let hit = &idx.search("zebras", 1).unwrap()[0];
+        assert!(hit.snippet.contains("**important**"), "{}", hit.snippet);
+        assert_eq!(
+            hit.snippet_marked("[", "]"),
+            hit.snippet
+                .replace('\u{E000}', "[")
+                .replace('\u{E001}', "]")
+        );
+        assert!(hit.snippet_marked("[", "]").contains("[zebras]"));
     }
 
     #[test]

@@ -9,9 +9,10 @@ import { Button, IconButton, Notice, TextField } from "../design-system/componen
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./searchPanel.css";
 
-/** Renders `**match**` markers from the core as highlighted text. */
+/** Renders the core's match markers (U+E000 opens, U+E001 closes) as highlighted text; a `**`
+ * written in the note stays plain text. */
 export function Snippet({ text }: { text: string }) {
-  const parts = text.split("**");
+  const parts = text.split(/[\uE000\uE001]/);
   return <>{parts.map((p, i) => (i % 2 === 1 ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>))}</>;
 }
 

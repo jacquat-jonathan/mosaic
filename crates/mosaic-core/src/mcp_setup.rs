@@ -190,17 +190,17 @@ fn skip_value(b: &[u8], mut i: usize) -> usize {
     match b[i] {
         b'"' => {
             i += 1;
-            while b[i] != b'"' {
+            while i < b.len() && b[i] != b'"' {
                 if b[i] == b'\\' {
                     i += 1;
                 }
                 i += 1;
             }
-            i + 1
+            (i + 1).min(b.len())
         }
         b'{' | b'[' => {
             let mut depth = 0;
-            loop {
+            while i < b.len() {
                 match b[i] {
                     b'"' => {
                         i = skip_value(b, i);
@@ -217,6 +217,7 @@ fn skip_value(b: &[u8], mut i: usize) -> usize {
                 }
                 i += 1;
             }
+            b.len()
         }
         _ => {
             while i < b.len() && !matches!(b[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')
@@ -235,10 +236,11 @@ fn object_members(text: &str, open: usize) -> (Vec<Member>, usize) {
     let mut i = open + 1;
     loop {
         i = skip_ws(b, i);
-        match b[i] {
-            b'}' => return (members, i),
-            b',' => i += 1,
-            _ => {
+        match b.get(i) {
+            None => return (members, b.len()),
+            Some(b'}') => return (members, i),
+            Some(b',') => i += 1,
+            Some(_) => {
                 let start = i;
                 let key_end = skip_value(b, i);
                 let key = serde_json::from_str(&text[start..key_end]).unwrap_or_default();
@@ -320,6 +322,12 @@ fn splice_server(text: &str, value: Option<&Value>) -> Option<String> {
                 ),
             }
         };
+    // A key given twice: the reader keeps the last one, the splice would edit the first. Such a
+    // file is written out whole instead.
+    let once = |members: &[Member], key: &str| members.iter().filter(|m| m.key == key).count() <= 1;
+    if !once(&top, "mcpServers") {
+        return None;
+    }
     let Some(servers) = top.iter().find(|m| m.key == "mcpServers") else {
         let v = value?;
         return Some(insert(
@@ -331,8 +339,14 @@ fn splice_server(text: &str, value: Option<&Value>) -> Option<String> {
             &json!({ SERVER_NAME: v }),
         ));
     };
+    if text.as_bytes().get(servers.value.0) != Some(&b'{') {
+        return None;
+    }
     let outer = indent_at(text, servers.start).to_string();
     let (list, close) = object_members(text, servers.value.0);
+    if !once(&list, SERVER_NAME) {
+        return None;
+    }
     let found = list.iter().position(|m| m.key == SERVER_NAME);
     match (found, value) {
         (Some(at), Some(v)) => {
@@ -930,6 +944,34 @@ mod tests {
         std::fs::write(&path, "{oops").unwrap();
         assert!(remove_desktop_entry(&path, &entry()).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn a_key_given_twice_is_written_out_whole() {
+        for text in [
+            r#"{"mcpServers": "x", "mcpServers": {}}"#,
+            r#"{"mcpServers": {"mosaic": {"command": "/a"}, "mosaic": {"command": "/b"}}}"#,
+            r#"{"mcpServers": {"mosaic": {"command": "/a"}}, "mcpServers": {"z": {}}}"#,
+        ] {
+            let merged: Value =
+                serde_json::from_str(&merge_desktop_config(Some(text), &entry()).unwrap()).unwrap();
+            assert_eq!(
+                merged["mcpServers"]["mosaic"]["args"],
+                json!(["mcp"]),
+                "{text}"
+            );
+            assert!(splice_server(text, None).is_none(), "{text}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.json");
+        std::fs::write(
+            &path,
+            r#"{"mcpServers": {"mosaic": {}, "mosaic": {"command": "/b"}, "z": {}}}"#,
+        )
+        .unwrap();
+        remove_desktop_entry(&path, &entry()).unwrap();
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(left, json!({"mcpServers": {"z": {}}}));
     }
 
     #[cfg(unix)]

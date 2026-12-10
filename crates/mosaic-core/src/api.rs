@@ -1271,6 +1271,9 @@ impl Workspace {
                 && !path.is_empty()
             {
                 self.check_agent_sees(path)?;
+                if crate::preferences::DESTINATION_PREFERENCES.contains(&key.as_str()) {
+                    self.check_destination(key, path)?;
+                }
             }
         }
         let mut outcome = None;
@@ -1331,6 +1334,30 @@ impl Workspace {
 
     /// Refuses a setting that names a path hidden from the agent, as reading it would ("not
     /// found"). Invalid paths are left to the settings' own validation.
+    /// A folder the person's own new notes or attachments go to must be one the caller could change
+    /// directly: otherwise an agent could have the app write there for it, such as a workflow it
+    /// wrote into the agents folder, a read-only folder, or one under review or outside its
+    /// `--may-change` folders.
+    fn check_destination(&self, key: &str, path: &str) -> Result<()> {
+        let refused = || {
+            Error::Denied(format!(
+                "{key} can't be {path}: the person's new files would go where you can't change files directly"
+            ))
+        };
+        // A path that isn't valid is left for the preferences' own validation to refuse.
+        let Ok(norm) = normalize(path) else {
+            return Ok(());
+        };
+        self.check_write(&norm).map_err(|e| match e {
+            Error::NotFound(_) | Error::InvalidPath(_) => e,
+            _ => refused(),
+        })?;
+        if self.in_review(&norm) {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
     fn check_agent_sees(&self, path: &str) -> Result<()> {
         match self.check_read(path) {
             Err(Error::InvalidPath(_)) | Ok(()) => Ok(()),

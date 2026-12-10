@@ -74,6 +74,10 @@ pub(crate) const PATH_PREFERENCES: &[&str] = &[
     "startup_note",
 ];
 
+/// The path preferences naming a folder the app writes the person's new files into.
+pub(crate) const DESTINATION_PREFERENCES: &[&str] =
+    &["daily_folder", "new_note_folder", "attachment_folder"];
+
 /// The values `validate` accepts, as types for the app's TypeScript bindings.
 #[cfg(feature = "specta")]
 #[allow(dead_code)]

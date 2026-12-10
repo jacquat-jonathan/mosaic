@@ -20,7 +20,9 @@ one-time handoff instructions are not the normal release procedure.
 - A branch push and a tag push are separate steps. Pushing the release tag starts
   the build and can ultimately publish downloads. Keep it local until publication
   is authorized. Do not merge PRs or replace remote tags outside the user's scope.
-- Published release tags and downloadable assets are immutable. Ship a new patch
+- Published release tags and downloadable assets are immutable. GitHub enforces this only
+  with **immutable releases** turned on (repository Settings › General › Releases); the
+  draft-then-publish flow works with it, since every asset is uploaded before publishing. Ship a new patch
   version for changes. Reusing a failed, unpublished version is an explicit exception
   described below, never an automatic response to CI failure.
 - Release from a local Claude Code session on the Mac, never a cloud session: a cloud session
@@ -282,12 +284,12 @@ automatic source-code downloads are additional):
 | --- | --- |
 | `Mosaic-X.Y.Z-universal.dmg` | Manual installation |
 | `Mosaic-X.Y.Z-universal.tar.gz` | In-app updater archive |
-| `manifest.json` | Version, notes, archive hash/size, bundle and platform metadata |
+| `manifest.json` | Version, notes, archive and DMG name/hash/size, bundle and platform metadata |
 | `manifest.sig` | Signature of the exact manifest bytes |
-| `SHA256SUMS` | DMG and archive checksums |
+| `SHA256SUMS` | DMG and archive checksums (unsigned; the signed manifest covers both) |
 
-Verify downloaded DMG/archive checksums against `SHA256SUMS`, and manifest version,
-archive name/hash/size, and notes against the intended release. Perform the
+Verify downloaded DMG/archive checksums against `SHA256SUMS` and the signed manifest, and manifest version,
+archive and DMG name/hash/size, and notes against the intended release. Perform the
 [installation check](../README.md#install-on-a-mac) in a test vault: version, bundled CLI,
 note editing, and persistence after restart. From an older supported app, check
 About & updates and the download/restart flow with notes and settings preserved.

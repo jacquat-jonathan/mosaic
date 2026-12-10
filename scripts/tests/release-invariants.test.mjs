@@ -109,15 +109,29 @@ function assets(t) {
   writeFileSync(join(f.root, 'src-tauri/release-public-key.hex'), publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex'));
   const archive = 'Mosaic-0.1.0-universal.tar.gz', dmg = 'Mosaic-0.1.0-universal.dmg';
   writeFileSync(join(dir, archive), 'fixture archive'); writeFileSync(join(dir, dmg), 'fixture dmg');
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: '0.1.0', bundle_id: 'fixture.mosaic', archive, sha256: digest(Buffer.from('fixture archive')), size: 15, minimum_macos: '12.0', architectures: ['arm64', 'x86_64'], ...sourceNotes }));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: '0.1.0', bundle_id: 'fixture.mosaic', archive, sha256: digest(Buffer.from('fixture archive')), size: 15, dmg, dmg_sha256: digest(Buffer.from('fixture dmg')), dmg_size: 11, minimum_macos: '12.0', architectures: ['arm64', 'x86_64'], ...sourceNotes }));
   writeFileSync(join(dir, 'SHA256SUMS'), `${digest(Buffer.from('fixture dmg'))}  ${dmg}\n${digest(Buffer.from('fixture archive'))}  ${archive}\n`);
   writeFileSync(join(dir, 'release-notes.md'), releaseDocument(sourceNotes.notes));
   execFileSync(process.execPath, [join(f.root, 'scripts/sign-release.mjs'), dir], { env: { ...process.env, MOSAIC_RELEASE_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }), MOSAIC_RELEASE_KEY_FILE: '' }, stdio: 'pipe' });
-  return { ...f, dir };
+  return { ...f, dir, key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 }
 test('real signing validates fixture keys and rejects modified bytes', t => {
   const f = assets(t); assert.equal(signedAssets(f.root, f.dir, '0.1.0').size, 5);
-  writeFileSync(join(f.dir, 'Mosaic-0.1.0-universal.dmg'), 'tampered'); assert.throws(() => signedAssets(f.root, f.dir, '0.1.0'), /checksums/);
+  writeFileSync(join(f.dir, 'Mosaic-0.1.0-universal.dmg'), 'tampered'); assert.throws(() => signedAssets(f.root, f.dir, '0.1.0'), /DMG hash/);
+});
+test('the DMG is covered by the signature, not only by the unsigned SHA256SUMS', t => {
+  const f = assets(t), dmg = join(f.dir, 'Mosaic-0.1.0-universal.dmg');
+  const manifest = JSON.parse(readFileSync(join(f.dir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.dmg, 'Mosaic-0.1.0-universal.dmg'); assert.equal(manifest.dmg_sha256, digest(readFileSync(dmg)));
+  // Replacing the DMG and rewriting SHA256SUMS to match is still refused.
+  writeFileSync(dmg, 'swapped dmg');
+  writeFileSync(join(f.dir, 'SHA256SUMS'), `${digest(Buffer.from('swapped dmg'))}  Mosaic-0.1.0-universal.dmg\n${manifest.sha256}  Mosaic-0.1.0-universal.tar.gz\n`);
+  assert.throws(() => signedAssets(f.root, f.dir, '0.1.0'), /DMG hash/);
+  // And signing refuses a manifest that does not name the DMG.
+  delete manifest.dmg_sha256; writeFileSync(join(f.dir, 'manifest.json'), JSON.stringify(manifest)); rmSync(join(f.dir, 'manifest.sig'));
+  writeFileSync(dmg, 'fixture dmg');
+  const sign = spawnSync(process.execPath, [join(f.root, 'scripts/sign-release.mjs'), f.dir], { env: { ...process.env, MOSAIC_RELEASE_PRIVATE_KEY: f.key, MOSAIC_RELEASE_KEY_FILE: '' }, encoding: 'utf8' });
+  assert.notEqual(sign.status, 0); assert.match(sign.stderr, /the DMG doesn't match its manifest/);
 });
 test('draft inspection/resume is idempotent, never clobbers and refuses published assets', t => {
   const f = assets(t), expected = signedAssets(f.root, f.dir, '0.1.0'), uploads = [], remoteBytes = new Map();

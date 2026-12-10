@@ -40,11 +40,12 @@ const dmg = `Mosaic-${version}-universal.dmg`, archive = `Mosaic-${version}-univ
 run("/usr/bin/hdiutil",["create","-volname",`Mosaic ${version}`,"-srcfolder",stage,"-format","UDZO",join(out,dmg)]);
 execFileSync("/usr/bin/tar",["-czf",join(out,archive),"-C",dirname(bundle),"Mosaic.app"],{env:{...process.env,COPYFILE_DISABLE:"1"},stdio:["ignore","pipe","pipe"]});
 const sha = async path => { const hash=createHash("sha256"); for await(const chunk of createReadStream(path)) hash.update(chunk); return hash.digest("hex"); };
-const archiveHash = await sha(join(out,archive));
+const archiveHash = await sha(join(out,archive)), dmgHash = await sha(join(out,dmg));
 const { statSync } = await import("node:fs");
-const manifest = Buffer.from(JSON.stringify({version,bundle_id:config.identifier,minimum_macos:"12.0",architectures:["arm64","x86_64"],archive,sha256:archiveHash,size:statSync(join(out,archive)).size,date,notes})+"\n");
+// The DMG is the first-install path: its name, hash and size are signed with the manifest too.
+const manifest = Buffer.from(JSON.stringify({version,bundle_id:config.identifier,minimum_macos:"12.0",architectures:["arm64","x86_64"],archive,sha256:archiveHash,size:statSync(join(out,archive)).size,dmg,dmg_sha256:dmgHash,dmg_size:statSync(join(out,dmg)).size,date,notes})+"\n");
 writeFileSync(join(out,"manifest.json"),manifest);
-writeFileSync(join(out,"SHA256SUMS"),`${await sha(join(out,dmg))}  ${dmg}\n${archiveHash}  ${archive}\n`);
+writeFileSync(join(out,"SHA256SUMS"),`${dmgHash}  ${dmg}\n${archiveHash}  ${archive}\n`);
 writeFileSync(join(out,"release-notes.md"),releaseDocument(notes));
 console.log(`Packaged release assets: ${out}`);
 if (process.env.MOSAIC_RELEASE_PRIVATE_KEY || process.env.MOSAIC_RELEASE_KEY_FILE)

@@ -46,6 +46,9 @@ assert.equal(manifest.bundle_id, config.identifier, "manifest bundle id");
 assert.equal(manifest.archive, archive, "manifest archive name");
 assert.equal(manifest.sha256, sha(join(dir, archive)), "the archive doesn't match its manifest");
 assert.equal(manifest.size, statSync(join(dir, archive)).size, "the archive size doesn't match its manifest");
+assert.equal(manifest.dmg, dmg, "manifest DMG name");
+assert.equal(manifest.dmg_sha256, sha(join(dir, dmg)), "the DMG doesn't match its manifest");
+assert.equal(manifest.dmg_size, statSync(join(dir, dmg)).size, "the DMG size doesn't match its manifest");
 assert.equal(
   readFileSync(join(dir, "SHA256SUMS"), "utf8"),
   `${sha(join(dir, dmg))}  ${dmg}\n${manifest.sha256}  ${archive}\n`,

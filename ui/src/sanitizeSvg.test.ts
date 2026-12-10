@@ -49,3 +49,16 @@ test("Mermaid labels and formulas can't carry forms or inputs, and formulas keep
   expect(math).toContain('style="height:1em"');
   expect(math).not.toMatch(/<form|<input/i);
 });
+
+test("cleaning Mermaid output twice keeps labels with line breaks and non-breaking spaces", () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg"><g class="node" id="flowchart-A-0"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><span>One<br/>Two end</span></div></foreignObject></g></svg>';
+  const once = sanitizeMermaidSvg(svg);
+  const twice = sanitizeMermaidSvg(once);
+  expect(twice).toBe(once);
+  const host = document.createElement("div");
+  host.innerHTML = twice;
+  const label = host.querySelector("svg g#flowchart-A-0 foreignObject span")!;
+  expect(label.textContent).toBe("OneTwo\u00a0end");
+  expect(label.querySelectorAll("br")).toHaveLength(1);
+});

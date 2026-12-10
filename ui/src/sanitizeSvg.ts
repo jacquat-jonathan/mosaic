@@ -39,7 +39,13 @@ export function sanitizeMermaidSvg(svg: string): string {
   const root = parsed.documentElement;
   if (root.localName === "parsererror") return "";
   const labels = [...root.querySelectorAll("foreignObject")].map((foreignObject, index) => {
-    const html = DOMPurify.sanitize(foreignObject.innerHTML, { USE_PROFILES: { html: true }, ...NO_FORMS });
+    // `xmlns` is dropped here: the serializer writes the XHTML namespace itself, and a copied attribute
+    // would be a duplicate that makes the SVG unreadable.
+    const html = DOMPurify.sanitize(foreignObject.innerHTML, {
+      USE_PROFILES: { html: true },
+      ...NO_FORMS,
+      FORBID_ATTR: [...NO_FORMS.FORBID_ATTR, "xmlns"],
+    });
     foreignObject.replaceChildren();
     foreignObject.setAttribute("data-mosaic-mermaid-label", String(index));
     return html;
@@ -56,5 +62,8 @@ export function sanitizeMermaidSvg(svg: string): string {
     if (Number.isInteger(index) && labels[index] !== undefined) foreignObject.innerHTML = labels[index];
     foreignObject.removeAttribute("data-mosaic-mermaid-label");
   }
-  return container.innerHTML;
+  // Serialised as XML, so the result parses as SVG again (`<br/>`, no `&nbsp;`) and cleaning it twice
+  // (the HTML preview cleans whatever its renderer returns) changes nothing.
+  const xml = new XMLSerializer();
+  return [...container.childNodes].map((node) => xml.serializeToString(node)).join("");
 }

@@ -1031,6 +1031,28 @@ test("the slash menu inserts a panel, which renders with its colour and icon", a
   await expect(editor).not.toContainText("[!warning]");
 });
 
+test("the slash menu opens in the middle of a line and inserts today's date there", async ({ page }) => {
+  const editor = await blockNote(page, "Dated.md", "# Dated\n\nMeeting on\n");
+  await editor.getByText("Meeting on").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" /date");
+  const menu = page.locator(".cm-slash-menu");
+  await expect(menu.locator("li").first()).toContainText("Date");
+  await page.waitForTimeout(150);
+  await expect(menu.locator("li[aria-selected]")).toContainText("Date");
+  await expect(menu.locator("li[aria-selected] .cm-slash-hint")).toHaveText(/^\d{2}\.\d{2}\.\d{4}$/);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(" with Bob");
+  await expect
+    .poll(() => readMockFile(page, "Dated.md"))
+    .toMatch(/^# Dated\n\nMeeting on \d{2}\.\d{2}\.\d{4} with Bob\n$/);
+  // A space right after a slash in a sentence closes the menu, so Enter starts a new line as usual.
+  await page.keyboard.type(" and / or");
+  await expect(menu).toBeHidden();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => readMockFile(page, "Dated.md")).toMatch(/with Bob and \/ or\n\n?$/);
+});
+
 test("moving and typing in a list never shifts its lines; Home and Backspace work after hidden bullets", async ({
   page,
 }) => {

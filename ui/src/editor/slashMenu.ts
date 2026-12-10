@@ -1,8 +1,9 @@
 import type { Completion, CompletionContext, CompletionResult, CompletionSection } from "@codemirror/autocomplete";
+import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 
-interface Insertion {
+export interface Insertion {
   label: string;
   detail: string;
   group: string;
@@ -14,16 +15,21 @@ interface Insertion {
   icon: string;
   /** The Markdown you could type instead, shown at the right of the option. */
   hint?: string;
+  /** Inserted in place, even in the middle of a line (links, dates). Other insertions are blocks. */
+  inline?: boolean;
+  /** A block that starts a line and takes the text after the caret as its content (headings, lists). */
+  wraps?: boolean;
 }
 
 const panel = (type: string, label: string, detail: string, icon: string): Insertion => {
   const text = `> [!${type}]\n> `;
-  return { label, detail, group: "Panels", icon, text, cursor: text.length, hint: `> [!${type}]` };
+  return { label, detail, group: "Panels", icon, text, cursor: text.length, hint: `> [!${type}]`, wraps: true };
 };
 
 export const insertions: Insertion[] = [
   {
     label: "Heading 1",
+    wraps: true,
     detail: "Largest section heading",
     group: "Basic",
     icon: "H1",
@@ -33,6 +39,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Heading 2",
+    wraps: true,
     detail: "Second-level section heading",
     group: "Basic",
     icon: "H2",
@@ -42,6 +49,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Heading 3",
+    wraps: true,
     detail: "Third-level section heading",
     group: "Basic",
     icon: "H3",
@@ -51,6 +59,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Bullet list",
+    wraps: true,
     detail: "Start an unordered list",
     group: "Basic",
     icon: "•",
@@ -60,6 +69,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Numbered list",
+    wraps: true,
     detail: "Start an ordered list",
     group: "Basic",
     icon: "1.",
@@ -69,6 +79,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Checkbox",
+    wraps: true,
     detail: "Add a checklist item",
     group: "Basic",
     icon: "✓",
@@ -78,6 +89,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Quote",
+    wraps: true,
     detail: "Add a blockquote for emphasis",
     group: "Basic",
     icon: "❝",
@@ -109,6 +121,7 @@ export const insertions: Insertion[] = [
     cursor: 12,
     select: [12, 17],
     hint: "> [!custom]",
+    wraps: true,
   },
   {
     label: "Table",
@@ -155,6 +168,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Wikilink",
+    inline: true,
     detail: "Link to another Mosaic file",
     group: "Links & media",
     icon: "[[",
@@ -165,6 +179,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Web link",
+    inline: true,
     detail: "Link text to a web address",
     group: "Links & media",
     icon: "↗",
@@ -174,6 +189,7 @@ export const insertions: Insertion[] = [
   },
   {
     label: "Embed file",
+    inline: true,
     detail: "Show an image, PDF, note or canvas",
     group: "Links & media",
     icon: "+",
@@ -183,46 +199,150 @@ export const insertions: Insertion[] = [
   },
 ];
 
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Today's date the way Confluence writes it: `dd.mm.yyyy`. */
+export function formatDate(d: Date): string {
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+}
+
+/** A date and 24-hour time: `dd.mm.yyyy HH:MM`. */
+export function formatDateTime(d: Date): string {
+  return `${formatDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** The date options, built when the menu opens so they insert the current date and time. */
+export function dateInsertions(now = new Date()): Insertion[] {
+  const date = formatDate(now);
+  const dateTime = formatDateTime(now);
+  return [
+    {
+      label: "Date",
+      detail: "Insert today's date",
+      group: "Date & time",
+      icon: "▤",
+      text: date,
+      cursor: date.length,
+      hint: date,
+      inline: true,
+    },
+    {
+      label: "Date and time",
+      detail: "Insert the current date and time",
+      group: "Date & time",
+      icon: "◷",
+      text: dateTime,
+      cursor: dateTime.length,
+      hint: dateTime,
+      inline: true,
+    },
+  ];
+}
+
 /** Groups in menu order (plain-string sections would be sorted by name). */
 export const sections: Record<string, CompletionSection> = Object.fromEntries(
-  ["Basic", "Panels", "Blocks", "Links & media"].map((name, rank) => [name, { name, rank }]),
+  ["Basic", "Date & time", "Panels", "Blocks", "Links & media"].map((name, rank) => [name, { name, rank }]),
 );
 
-/** A slash at the start of an otherwise empty block opens the insertion menu. */
-export function slashCompletion(ctx: CompletionContext): CompletionResult | null {
-  if (ctx.state.readOnly || !ctx.state.selection.main.empty) return null;
-  const line = ctx.state.doc.lineAt(ctx.pos);
-  const before = ctx.state.sliceDoc(line.from, ctx.pos);
-  const match = /^\s*\/([\w -]*)$/.exec(before);
-  if (!match || ctx.state.sliceDoc(ctx.pos, line.to).trim()) return null;
-  const doc = ctx.state.doc.toString();
+/** Quote markers, then an optional list marker (with its checkbox), at the start of a line. */
+const containerMarker = /^(\s*(?:>[ \t]*)*)((?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/;
+
+export interface SlashCommand {
+  /** Position of the `/`. */
+  slash: number;
+  /** Text other than indentation or a quote or list marker comes before the slash. */
+  midLine: boolean;
+  /** What a new line needs to stay inside the quote or list item the slash is in, e.g. `> `. */
+  continuation: string;
+}
+
+/**
+ * The slash command the caret is typing, if any. A slash opens the menu at the start of a line
+ * or after a space anywhere on it, so `https://` and `a/b` don't. In the middle of a line the
+ * menu closes on a space right after the slash, so `this / that` stays text.
+ */
+export function slashAt(state: EditorState, pos: number): SlashCommand | null {
+  if (state.readOnly || !state.selection.main.empty) return null;
+  const line = state.doc.lineAt(pos);
+  const before = state.sliceDoc(line.from, pos);
+  const match = /(?:^|\s)\/([\w -]*)$/.exec(before);
+  if (!match) return null;
+  // Typing a slash right in front of a word isn't a command.
+  if (/^\S/.test(state.sliceDoc(pos, line.to))) return null;
+  const slash = pos - match[1].length - 1;
+  const lead = before.slice(0, slash - line.from);
+  const container = containerMarker.exec(lead)!;
+  const midLine = container[0].length < lead.length;
+  if (midLine && match[1].startsWith(" ")) return null;
+  const doc = state.doc.toString();
   if (doc.startsWith("---\n") || doc.startsWith("---\r\n")) {
     const end = /^---\s*$/gm;
     end.lastIndex = 4;
     const close = end.exec(doc);
-    if (close && ctx.pos <= close.index + close[0].length) return null;
+    if (close && pos <= close.index + close[0].length) return null;
     // A leading divider is also `---`; only unfinished YAML with properties blocks the menu.
-    if (!close && /^[\w-]+\s*:/m.test(doc.slice(4, ctx.pos))) return null;
+    if (!close && /^[\w-]+\s*:/m.test(doc.slice(4, pos))) return null;
   }
-  for (let node = syntaxTree(ctx.state).resolveInner(ctx.pos, -1); node; node = node.parent!) {
-    if (["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock"].includes(node.name)) return null;
+  for (let node = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent!) {
+    if (["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock", "InlineCode"].includes(node.name)) return null;
   }
-  const slash = line.from + before.indexOf("/");
+  const continuation = /\S/.test(container[0]) ? container[1] + " ".repeat((container[2] ?? "").length) : "";
+  return { slash, midLine, continuation };
+}
+
+/** The text and caret/selection a slash option produces at the command. */
+export function slashEdit(state: EditorState, command: SlashCommand, item: Insertion, to: number) {
+  const { slash, midLine, continuation } = command;
+  if (item.inline) {
+    const selection = item.select
+      ? { anchor: slash + item.select[0], head: slash + item.select[1] }
+      : { anchor: slash + item.cursor };
+    return { changes: { from: slash, to, insert: item.text }, selection };
+  }
+  const line = state.doc.lineAt(slash);
+  // Blank space after the command goes; text after it becomes the block's content or follows it.
+  const rest = state.sliceDoc(to, line.to);
+  const restText = rest.trimStart();
+  const end = to + rest.length - restText.length;
+  let body = item.text;
+  let followingNewline = false;
+  if (restText && !item.wraps) body = body.replace(/\n*$/, "\n\n");
+  else if (!restText && item.placeAfter) {
+    followingNewline = state.sliceDoc(end, end + 1) === "\n";
+    if (!followingNewline) body += "\n";
+  }
+  // In the middle of a line the block starts a paragraph of its own below the text before it.
+  const from = midLine ? line.from + state.sliceDoc(line.from, slash).trimEnd().length : slash;
+  const prefix = midLine ? `\n${continuation.trimEnd()}\n${continuation}` : "";
+  const insert = prefix + body.replace(/\n/g, `\n${continuation}`);
+  const at = (offset: number) =>
+    from + prefix.length + offset + continuation.length * (body.slice(0, offset).split("\n").length - 1);
+  const selection = item.placeAfter
+    ? { anchor: from + insert.length + (followingNewline ? 1 : 0) }
+    : item.select
+      ? { anchor: at(item.select[0]), head: at(item.select[1]) }
+      : { anchor: at(item.cursor) };
+  return { changes: { from, to: end, insert }, selection };
+}
+
+/** A slash at the start of a line, or after a space anywhere on it, opens the insertion menu. */
+export function slashCompletion(ctx: CompletionContext): CompletionResult | null {
+  const command = slashAt(ctx.state, ctx.pos);
+  if (!command) return null;
   return {
-    from: slash + 1,
-    validFor: /^[\w -]*$/,
-    options: insertions.map((item) => ({
+    from: command.slash + 1,
+    // Keep the menu open while the filter still is a command; mid-line a leading space closes it.
+    validFor: command.midLine ? /^(?:[\w-][\w -]*)?$/ : /^[\w -]*$/,
+    options: [...insertions, ...dateInsertions()].map((item) => ({
       label: item.label,
       detail: item.detail,
       section: sections[item.group] ?? item.group,
       type: `mosaic-slash:${item.icon}`,
       hint: item.hint,
-      apply(view: EditorView, _completion: Completion, _from: number, to: number) {
-        const followingNewline = item.placeAfter && view.state.sliceDoc(to, to + 1) === "\n";
-        const insert = item.placeAfter && !followingNewline ? `${item.text}\n` : item.text;
-        const anchor = item.placeAfter ? slash + insert.length + (followingNewline ? 1 : 0) : slash + item.cursor;
-        const selection = item.select ? { anchor: slash + item.select[0], head: slash + item.select[1] } : { anchor };
-        view.dispatch({ changes: { from: slash, to, insert }, selection, userEvent: "input.complete" });
+      apply(view: EditorView, _completion: Completion, from: number, to: number) {
+        // `from` follows edits made while the menu was open; the slash sits just before it.
+        const at = { ...command, slash: from - 1 };
+        view.dispatch({ ...slashEdit(view.state, at, item, to), userEvent: "input.complete" });
       },
     })),
   };

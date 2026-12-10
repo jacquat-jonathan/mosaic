@@ -250,10 +250,14 @@ pub fn flush() {
     }
 }
 
+/// One write at a time: the settle writer and a close or exit share the temporary file.
+static WRITING: Mutex<()> = Mutex::new(());
+
 fn write(geometry: &Geometry) {
     let Some(path) = path() else {
         return;
     };
+    let _writing = WRITING.lock().expect("window state write lock");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

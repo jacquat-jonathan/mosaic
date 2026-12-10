@@ -944,7 +944,10 @@ describe("browser mock integrations", () => {
       mockCommands.tesseraRunOn("extract", subject, reply, root);
     const run = async (id: number) => (await mockCommands.tesseraStatus()).runs.find((r) => r.id === id)!;
     const refused = (attempt: Promise<unknown>, message: string) =>
-      expect(attempt).rejects.toMatchObject({ code: "invalid", message });
+      expect(attempt).rejects.toMatchObject({
+        code: message === "The vault changed. Try again." ? "stale_session" : "invalid",
+        message,
+      });
 
     const first = await on(note("On/A.md"), "French");
     expect(first.waiting).toBe(false);

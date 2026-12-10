@@ -26,6 +26,25 @@ pub struct Changes {
     pub hidden_paths: Vec<String>,
     /// Set when the vault folder itself disappeared (unmounted disk, moved folder).
     pub root_missing: bool,
+    /// Moves made through Mosaic (the app, the CLI, MCP) among `paths`, as (from, to), so open tabs
+    /// follow them. A move made elsewhere (Finder) isn't recorded and shows as a removal.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renames: Vec<(String, String)>,
+}
+
+/// How far back the history is searched for the moves behind a batch of changes.
+const RENAME_WINDOW_MS: i64 = 60_000;
+
+/// The recorded moves whose old and new paths both changed in this batch.
+fn recent_renames(ws: &Workspace, paths: &BTreeSet<String>) -> Vec<(String, String)> {
+    let since = crate::history::now_ms() - RENAME_WINDOW_MS;
+    let Ok(moves) = ws.hist().renamed_since(since) else {
+        return Vec::new();
+    };
+    moves
+        .into_iter()
+        .filter(|(from, to)| from != to && paths.contains(from) && paths.contains(to))
+        .collect()
 }
 
 /// How often a vault watcher marks the index as kept current (see `Workspace::heartbeat`).
@@ -157,10 +176,12 @@ fn handle_events(
     for path in &paths {
         let _ = ws.refresh(path);
     }
+    let renames = recent_renames(ws, &paths);
     on_change(Changes {
         paths: paths.into_iter().collect(),
         hidden_paths: hidden_paths.into_iter().collect(),
         root_missing,
+        renames,
     });
 }
 
@@ -405,6 +426,39 @@ mod tests {
             seen[0].hidden_paths,
             vec![".claude/settings.json", "a/.github/ci.yml"]
         );
+    }
+
+    #[test]
+    fn moves_made_through_mosaic_are_reported_with_their_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        let root = ws.vault.root().to_path_buf();
+        for name in ["a.md", "c.md", "other.md"] {
+            std::fs::write(root.join(name), "text").unwrap();
+        }
+        ws.sync(|_, _| {}).unwrap();
+        ws.files.rename("a.md", "b.md", true).unwrap();
+        // Moved outside Mosaic: nothing records it, so it stays a removal and a creation.
+        std::fs::rename(root.join("c.md"), root.join("d.md")).unwrap();
+
+        let seen = Mutex::new(Vec::new());
+        let record = |c: Changes| seen.lock().unwrap().push(c);
+        let all = ["a.md", "b.md", "c.md", "d.md", "other.md"].map(|n| root.join(n));
+        handle_events(&ws, changed(&all), &|| false, &record);
+        // Only one side of the move in the batch: not reported as a move.
+        handle_events(&ws, changed(&all[1..]), &|| false, &record);
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(
+            seen[0].renames,
+            vec![("a.md".to_string(), "b.md".to_string())]
+        );
+        assert!(seen[1].renames.is_empty());
+        // Without moves the payload keeps its shape.
+        let json = serde_json::to_value(&seen[1]).unwrap();
+        assert!(json.get("renames").is_none());
     }
 
     #[test]

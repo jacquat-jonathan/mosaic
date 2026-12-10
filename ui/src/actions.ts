@@ -35,9 +35,8 @@ export async function newFileOfKind(dir: string, stem: string, ext: string, cont
 }
 
 export async function renamePath(from: string, to: string) {
-  const out = await useVault.getState().rename(from, to);
-  if (out) useWorkspace.getState().renamed(from, out);
-  return out;
+  // The vault store remaps open tabs as soon as the move returns (see `useVault.rename`).
+  return useVault.getState().rename(from, to);
 }
 
 /** Whether `path` can move into folder `dir` (not already there, not into itself). */

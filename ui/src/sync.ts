@@ -62,7 +62,7 @@ export function startVaultSync(): Promise<() => void> {
     if (next.root === prev.root && !!next.value.show_hidden_files !== !!prev.value.show_hidden_files)
       void useVault.getState().refresh();
   });
-  return onVaultChanged(({ paths, hidden_paths = [], root_missing }) => {
+  return onVaultChanged(({ paths, hidden_paths = [], root_missing, renames = [] }) => {
     const current = vaultOperation();
     useVault.setState({ offline: root_missing });
     if (root_missing) return;
@@ -79,6 +79,8 @@ export function startVaultSync(): Promise<() => void> {
     }
     if (paths.some((p) => p === vaultPrefs().agents_folder || p.startsWith(`${vaultPrefs().agents_folder}/`)))
       mirrorAgentsSoon();
+    // Moves made by an agent or the CLI: open tabs, unsaved edits and pending saves follow the file.
+    for (const [from, to] of renames) useWorkspace.getState().renamed(from, to);
     const ws = useWorkspace.getState();
     const changed = [...paths, ...hidden_paths];
     for (const open of Object.keys(ws.buffers)) {

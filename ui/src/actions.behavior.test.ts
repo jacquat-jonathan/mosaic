@@ -112,15 +112,14 @@ describe("file actions", () => {
   it("creates, opens and renames files and rejects invalid move destinations", async () => {
     const newFile = vi.fn().mockResolvedValueOnce("Dir/New.md").mockResolvedValueOnce(null);
     const open = vi.fn().mockResolvedValue(undefined);
-    const renamed = vi.fn();
     const rename = vi.fn().mockResolvedValueOnce("Dir/Renamed.md").mockResolvedValueOnce(null);
     useVault.setState({ newFile, rename });
-    useWorkspace.setState({ open, renamed });
+    useWorkspace.setState({ open });
     expect(await newFileOfKind("Dir", "New", "md", "body")).toBe("Dir/New.md");
     expect(open).toHaveBeenCalledWith("Dir/New.md", { newTab: true });
     expect(await newFileOfKind("Dir", "No", "md", "")).toBeNull();
     expect(await renamePath("Dir/Old.md", "Dir/Renamed.md")).toBe("Dir/Renamed.md");
-    expect(renamed).toHaveBeenCalledWith("Dir/Old.md", "Dir/Renamed.md");
+    expect(rename).toHaveBeenCalledWith("Dir/Old.md", "Dir/Renamed.md");
     expect(await renamePath("bad", "no")).toBeNull();
 
     expect(canMoveInto("A/file.md", "A")).toBe(false);

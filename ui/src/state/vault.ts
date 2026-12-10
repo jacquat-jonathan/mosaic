@@ -4,7 +4,7 @@ import { usePlanning } from "./planning";
 import { useChat, listenToChat } from "./chat";
 import { api } from "../ipc/api";
 import { errorMessage, type Entry, type UnfinishedRename, type VaultInfo } from "../ipc/types";
-import { useWorkspace } from "./workspace";
+import { holdRenameSource, savesSettled, useWorkspace } from "./workspace";
 import { loadVaultPreferences, vaultPrefs } from "./vaultPreferences";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
@@ -368,9 +368,17 @@ export const useVault = create<VaultState>((set, get) => {
       const current = vaultOperation();
       const generation = sessionGeneration();
       if (from === to) return from;
+      // The watcher reports `from` as gone while the move runs: open tabs there aren't deleted.
+      const release = holdRenameSource(from);
       try {
+        // A save already on its way to `from` lands before the move, not at the old path after it.
+        await savesSettled(from);
+        if (!current()) return null;
         const { path: out, updated_links_in } = await api.rename(from, to, generation);
         if (!current()) return null;
+        // Tabs, buffers and pending saves follow at once, not after the tree is listed again.
+        useWorkspace.getState().renamed(from, out);
+        release();
         // Reload open notes whose links were rewritten (unsaved ones get the conflict prompt).
         for (const p of updated_links_in) {
           const b = useWorkspace.getState().buffers[p];
@@ -389,6 +397,8 @@ export const useVault = create<VaultState>((set, get) => {
       } catch (e) {
         if (!current()) return null;
         return fail(e);
+      } finally {
+        release();
       }
     },
 

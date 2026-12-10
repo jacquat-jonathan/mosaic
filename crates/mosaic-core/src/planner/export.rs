@@ -89,7 +89,10 @@ impl PlannerStore {
     }
 
     pub fn export_json(&self) -> Result<String> {
-        self.export_json_at(&now())
+        let read = self.conn.unchecked_transaction().map_err(sql_error)?;
+        let json = self.export_json_at(&now())?;
+        read.finish().map_err(sql_error)?;
+        Ok(json)
     }
 
     /// The JSON export stamped with `exported_at`, so the same planner revision gives the same
@@ -233,10 +236,24 @@ impl PlannerStore {
     }
 }
 
+/// The `title` column: free text, which may come from an imported calendar or an agent.
+const CSV_TITLE: usize = 5;
+
 fn csv_row(values: &[&str]) -> String {
     values
         .iter()
-        .map(|value| format!("\"{}\"", value.replace('"', "\"\"")))
+        .enumerate()
+        .map(|(column, value)| {
+            // Spreadsheets evaluate a cell starting with one of these as a formula, quoted or
+            // not; a leading apostrophe makes them show it as text.
+            let value =
+                if column == CSV_TITLE && value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                    format!("'{value}")
+                } else {
+                    (*value).to_string()
+                };
+            format!("\"{}\"", value.replace('"', "\"\""))
+        })
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -247,7 +264,11 @@ impl PlannerService {
     }
 
     pub fn export_csv(&self) -> Result<String> {
-        self.store()?.export_csv()
+        let store = self.store()?;
+        let read = store.conn.unchecked_transaction().map_err(sql_error)?;
+        let csv = store.export_csv()?;
+        read.finish().map_err(sql_error)?;
+        Ok(csv)
     }
 
     /// The `json` or `csv` export with the planner revision it reflects, read under one lock.
@@ -260,6 +281,10 @@ impl PlannerService {
     ) -> Result<PlannerExportSnapshot> {
         let store = self.store()?;
         let exported_at = exported_at.map_or_else(now, str::to_string);
+        // One read transaction: another process (the app while an agent pages an export) can't
+        // change the planner between the reads, so the content matches its revision.
+        let read = store.conn.unchecked_transaction().map_err(sql_error)?;
+        let revision = store.summary()?.revision;
         let content = match format {
             "json" => store.export_json_at(&exported_at)?,
             "csv" => store.export_csv()?,
@@ -269,8 +294,9 @@ impl PlannerService {
                 ));
             }
         };
+        read.finish().map_err(sql_error)?;
         Ok(PlannerExportSnapshot {
-            revision: store.summary()?.revision,
+            revision,
             exported_at,
             content,
         })

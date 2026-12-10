@@ -156,8 +156,25 @@ fn migrate(conn: &mut Connection, existed: bool, backup_path: &Path) -> Result<(
     Ok(())
 }
 
+/// Starts migrating to schema `target` holding the write lock, or returns `None` when another
+/// process (the app and `mosaic mcp` can open an old planner at the same time) got there first:
+/// the version read before taking the lock may be out of date.
+fn begin_migration(
+    conn: &mut Connection,
+    target: i64,
+) -> Result<Option<rusqlite::Transaction<'_>>> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    let version: i64 = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(sql_error)?;
+    Ok((version < target).then_some(tx))
+}
+
 fn backup(source: &Connection, path: &Path) -> Result<()> {
-    let temporary = path.with_extension("sqlite3.tmp");
+    // Per process: two processes may back up the same planner at once.
+    let temporary = path.with_extension(format!("sqlite3.{}.tmp", std::process::id()));
     if temporary.exists() {
         fs::remove_file(&temporary).map_err(|e| Error::io(temporary.display().to_string(), e))?;
     }
@@ -174,7 +191,9 @@ fn backup(source: &Connection, path: &Path) -> Result<()> {
 }
 
 fn migrate_v1(conn: &mut Connection) -> Result<()> {
-    let tx = conn.transaction().map_err(sql_error)?;
+    let Some(tx) = begin_migration(conn, 1)? else {
+        return Ok(());
+    };
     tx.execute_batch(
         "CREATE TABLE planner_meta (
             id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -316,7 +335,9 @@ fn migrate_v1(conn: &mut Connection) -> Result<()> {
 /// Existing rows keep NULLs: reading derives their changes from the stored snapshots, and the
 /// unknown actor is reported as such rather than guessed.
 fn migrate_v3(conn: &mut Connection) -> Result<()> {
-    let tx = conn.transaction().map_err(sql_error)?;
+    let Some(tx) = begin_migration(conn, 3)? else {
+        return Ok(());
+    };
     tx.execute_batch(
         "ALTER TABLE activity ADD COLUMN source TEXT;
          ALTER TABLE activity ADD COLUMN actor TEXT;
@@ -339,7 +360,9 @@ fn migrate_v3(conn: &mut Connection) -> Result<()> {
 /// A later migration that rebuilds `tasks` (create, copy, drop) must turn foreign keys off
 /// first, or the cascade empties every task's to-do.
 fn migrate_v4(conn: &mut Connection) -> Result<()> {
-    let tx = conn.transaction().map_err(sql_error)?;
+    let Some(tx) = begin_migration(conn, 4)? else {
+        return Ok(());
+    };
     tx.execute_batch(
         "CREATE TABLE todos (
             id TEXT PRIMARY KEY,
@@ -369,7 +392,9 @@ fn migrate_v4(conn: &mut Connection) -> Result<()> {
 /// Reminders: Board tasks and to-dos gain an optional `remind_at` (a UTC RFC 3339 instant). Adding
 /// nullable columns keeps every existing row as it was, without a reminder.
 fn migrate_v5(conn: &mut Connection) -> Result<()> {
-    let tx = conn.transaction().map_err(sql_error)?;
+    let Some(tx) = begin_migration(conn, 5)? else {
+        return Ok(());
+    };
     tx.execute_batch(
         "ALTER TABLE tasks ADD COLUMN remind_at TEXT;
          ALTER TABLE todos ADD COLUMN remind_at TEXT;
@@ -388,7 +413,9 @@ fn migrate_v5(conn: &mut Connection) -> Result<()> {
 }
 
 fn migrate_v2(conn: &mut Connection) -> Result<()> {
-    let tx = conn.transaction().map_err(sql_error)?;
+    let Some(tx) = begin_migration(conn, 2)? else {
+        return Ok(());
+    };
     let at = now();
     tx.execute_batch(
         "ALTER TABLE legacy_imports RENAME TO legacy_imports_v1;
@@ -636,6 +663,30 @@ pub(super) fn restore_last_backup(vault_root: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_migration_another_process_already_applied_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(open(dir.path()).unwrap());
+        let db = dir.path().join(DIRECTORY).join(DATABASE);
+        let old = Connection::open(&db).unwrap();
+        old.execute_batch(
+            "DROP INDEX tasks_remind_at; ALTER TABLE tasks DROP COLUMN remind_at;
+             DROP INDEX todos_remind_at; ALTER TABLE todos DROP COLUMN remind_at;
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+        drop(old);
+        // Both read version 4; the app migrates first, then `mosaic mcp` gets the lock.
+        let mut late = Connection::open(&db).unwrap();
+        let (app, _) = open(dir.path()).unwrap();
+        migrate_v5(&mut late).unwrap();
+        assert_eq!(
+            app.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+    }
 
     #[test]
     fn an_existing_schema_is_backed_up_before_migration() {

@@ -49,6 +49,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Rescheduled sessions remind you again:** moving an event or a work session to a later time after its "Starting soon" reminder showed, or after you dismissed it, now reminds you again before the new time.
 - **The calendar side panel follows the date:** left open overnight, the panel next to the calendar moves on to the new day instead of showing yesterday's tasks and daily note until the vault is reopened.
 - **Scheduling a task uses its estimate:** dragging a task from the tray onto the calendar, or scheduling it from the tray, creates a session as long as the task's estimate (in 15-minute steps) instead of always one hour, and the drop preview shows that length.
+- **Planner CSV exports are safe to open in a spreadsheet:** a task or event title that starts like a formula (`=`, `+`, `-`, `@`) is exported with a leading apostrophe, so Excel and Numbers show it as text instead of running it.
+- **The planner recovers on its own from a passing error:** if the planner can't open because another Mosaic process holds it for a moment or a synced folder isn't ready, it tries again on the next action instead of staying unavailable until you reopen the vault. The app and a connected AI app opening an older planner at the same time no longer leave one of them unable to use it.
 
 ## 1.0.0 — 2026-12-09
 

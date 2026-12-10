@@ -1138,6 +1138,50 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
 }
 
 #[test]
+fn a_paged_export_is_read_in_one_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    ws.planner
+        .create_epic(CreateEpic {
+            title: "Kept".into(),
+            description: String::new(),
+            color: "blue".into(),
+        })
+        .unwrap();
+    let snapshot = ws.planner.export_snapshot("json", None).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&snapshot.content).unwrap();
+    assert_eq!(parsed["summary"]["revision"], snapshot.revision);
+    // The read ended with the export: another connection can write right away.
+    let other = PlannerStore::open(dir.path()).unwrap();
+    other
+        .conn
+        .execute("UPDATE planner_meta SET updated_at = updated_at", [])
+        .unwrap();
+}
+
+#[test]
+fn csv_export_shows_formula_like_titles_as_text() {
+    let mut store = in_memory();
+    task(
+        &mut store,
+        None,
+        None,
+        "=HYPERLINK(\"http://x/\"&B2,\"open\")",
+    );
+    task(&mut store, None, None, "-1 day");
+    task(&mut store, None, None, "Plain - title");
+    let csv = store.export_csv().unwrap();
+    assert!(
+        csv.contains("\"'=HYPERLINK(\"\"http://x/\"\"&B2,\"\"open\"\")\""),
+        "{csv}"
+    );
+    assert!(csv.contains("\"'-1 day\""), "{csv}");
+    assert!(csv.contains("\"Plain - title\""), "{csv}");
+    // The JSON export keeps the title exactly.
+    assert!(store.export_json().unwrap().contains("\"=HYPERLINK("));
+}
+
+#[test]
 fn archived_parents_and_epics_hide_their_active_descendants_from_active_planning() {
     let mut store = in_memory();
     let epic = epic(&mut store, "Archived plan");
@@ -1604,6 +1648,33 @@ fn a_closed_vault_copy_keeps_planner_content_and_history() {
     assert_eq!(copied.planner.epics(false, false).unwrap()[0].id, epic.id);
     let task = copied.planner.tasks(false, false).unwrap().pop().unwrap();
     assert_eq!(copied.planner.activity("task", &task.id).unwrap().len(), 1);
+}
+
+#[test]
+fn a_failure_that_passes_does_not_keep_the_planner_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where the `.mosaic` folder should be: opening fails, but not for good.
+    fs::write(dir.path().join(".mosaic"), b"in the way").unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    assert_eq!(
+        ws.planner.unavailable().unwrap().code,
+        "planner_unavailable"
+    );
+    assert!(ws.planner.summary().is_err());
+    fs::remove_file(dir.path().join(".mosaic")).unwrap();
+    assert!(ws.planner.unavailable().is_none());
+    assert_eq!(ws.planner.summary().unwrap().tasks, 0);
+
+    // A damaged database stays refused until the workspace is reopened, even once it's fixed.
+    let damaged = tempfile::tempdir().unwrap();
+    drop(PlannerStore::open(damaged.path()).unwrap());
+    let database = damaged.path().join(".mosaic/planner.sqlite3");
+    let good = fs::read(&database).unwrap();
+    fs::write(&database, b"not a sqlite database").unwrap();
+    let ws = Workspace::open(damaged.path()).unwrap();
+    assert_eq!(ws.planner.unavailable().unwrap().code, "planner_corrupt");
+    fs::write(&database, good).unwrap();
+    assert_eq!(ws.planner.unavailable().unwrap().code, "planner_corrupt");
 }
 
 #[test]

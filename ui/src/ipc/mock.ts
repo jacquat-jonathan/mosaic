@@ -1162,9 +1162,13 @@ function checkGeneration(generation: unknown) {
     throw err("stale_session", "The vault changed. Try again.");
 }
 
-/** Like `get_for` for the workflow commands: once a vault is open, only its own activation is served. */
+/**
+ * Like `get_for` for the workflow commands: once a vault is open, a generation from another activation,
+ * or an empty one, is refused. Fixtures that call the mock directly without one are served.
+ */
 function checkWorkflowGeneration(generation: unknown) {
-  if (opened && generation !== String(mockGeneration)) throw err("stale_session", "The vault changed. Try again.");
+  if (opened && typeof generation === "string" && generation !== String(mockGeneration))
+    throw err("stale_session", "The vault changed. Try again.");
 }
 
 /** Like the core: an unknown proposal is not found, a decided one can't be decided again. */

@@ -36,6 +36,9 @@ export interface Keys {
   meta?: boolean;
   shift?: boolean;
   alt?: boolean;
+  /** What the key types on the keyboard layout it was recorded with (a Swiss "ö" where a US
+   *  layout has ";"), so its label shows the key the person pressed. */
+  key?: string;
 }
 
 export interface Command {
@@ -66,11 +69,44 @@ const KEY_LABELS: Record<string, string> = {
   Space: "Space",
 };
 
+const keyLabel = (k: Keys) =>
+  k.key ?? KEY_LABELS[k.code] ?? (k.code.startsWith("Key") || k.code.startsWith("Digit") ? k.code.slice(-1) : k.code);
+
 /** "⌥⇧⌘P"-style label, in the order macOS menus use. */
 export function formatKeys(k: Keys): string {
-  const key =
-    KEY_LABELS[k.code] ?? (k.code.startsWith("Key") || k.code.startsWith("Digit") ? k.code.slice(-1) : k.code);
+  const key = keyLabel(k);
   return `${k.alt ? "⌥" : ""}${k.shift ? "⇧" : ""}${k.meta ? "⌘" : ""}${key}`;
+}
+
+/** Shortcuts macOS and every text field rely on: taking one would break copy, paste or quitting. */
+const RESERVED: { key: string; shift?: boolean; alt?: boolean; what: string }[] = [
+  { key: "C", what: "Copy" },
+  { key: "V", what: "Paste" },
+  { key: "V", shift: true, what: "Paste and Match Style" },
+  { key: "V", shift: true, alt: true, what: "Paste and Match Style" },
+  { key: "X", what: "Cut" },
+  { key: "A", what: "Select All" },
+  { key: "Z", what: "Undo" },
+  { key: "Z", shift: true, what: "Redo" },
+  { key: "Q", what: "Quit" },
+  { key: "H", what: "Hide Mosaic" },
+  { key: "H", alt: true, what: "Hide Others" },
+  { key: "M", what: "Minimize" },
+  { key: "`", what: "switching windows" },
+];
+
+/** What macOS uses `keys` for, when it is one of the shortcuts a command must not take. */
+export function reservedBy(keys: Keys): string | null {
+  if (!keys.meta) return null;
+  // By the character typed, and by the key's place: macOS still pastes with ⌘ and the V key on a
+  // layout where it types another letter (a Russian "М").
+  const typed = keyLabel(keys).toUpperCase();
+  const placed = keyLabel({ code: keys.code }).toUpperCase();
+  const latin = /^[A-Z`]$/.test(typed);
+  const hit = RESERVED.find(
+    (r) => (r.key === typed || (!latin && r.key === placed)) && !!r.shift === !!keys.shift && !!r.alt === !!keys.alt,
+  );
+  return hit?.what ?? null;
 }
 
 export function matches(

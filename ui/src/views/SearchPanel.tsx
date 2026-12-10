@@ -42,21 +42,31 @@ export function SearchPanel() {
     input.current?.focus();
     input.current?.select();
   }, [focusTick]);
+  /** The search the shown results answer: a change in the vault refreshes them in place. */
+  const shown = useRef<string | null>(null);
   useEffect(() => {
     let live = true;
-    setHits([]);
-    setTook(null);
-    setProblem(null);
-    setActionProblem(null);
-    setLoading(!!query.trim());
+    const search = JSON.stringify([query, root, attempt]);
+    // Only a new search empties the list; a note saved or changed elsewhere (`revision`) keeps the
+    // results, the scroll position and clicks working while they are fetched again.
+    const refetch = shown.current === search;
+    shown.current = search;
+    if (!refetch) {
+      setHits([]);
+      setTook(null);
+      setProblem(null);
+      setActionProblem(null);
+      setLoading(!!query.trim());
+    }
     if (!query.trim()) return;
     const timer = setTimeout(async () => {
       const start = performance.now();
       try {
         const result = await api.search(query, 100);
         if (live) {
-          setHits(result);
+          setHits((before) => (JSON.stringify(before) === JSON.stringify(result) ? before : result));
           setTook(performance.now() - start);
+          setProblem(null);
         }
       } catch (cause) {
         if (live) setProblem(errorMessage(cause));

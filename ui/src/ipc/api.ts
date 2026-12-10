@@ -365,6 +365,8 @@ export interface VaultChanges {
   /** Changed hidden paths, reported only while "Show hidden files and folders" is on. */
   hidden_paths?: string[];
   root_missing: boolean;
+  /** Moves made through Mosaic among `paths`, as [from, to] (absent when there are none). */
+  renames?: [string, string][];
 }
 
 /** Subscribes to changes made on disk outside the app. */

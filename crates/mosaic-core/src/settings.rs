@@ -313,6 +313,29 @@ impl Settings {
         }
     }
 
+    /// A vault whose folder was moved or renamed keeps its preferences and template defaults: they
+    /// are copied to `root` from the newest of its `previous` folders (oldest first) that has them.
+    /// Entries `root` already has win, and the old entries stay, so moving the folder back works.
+    /// Whether anything changed.
+    pub fn adopt_moved_vault(&mut self, root: &Path, previous: &[PathBuf]) -> bool {
+        let mut changed = false;
+        for map in [&mut self.vault_preferences, &mut self.templates] {
+            if map.contains_key(root) {
+                continue;
+            }
+            if let Some(value) = previous
+                .iter()
+                .rev()
+                .filter(|old| old.as_path() != root)
+                .find_map(|old| map.get(old).cloned())
+            {
+                map.insert(root.to_path_buf(), value);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn agent_rules(&self, root: &Path) -> Vec<AgentRule> {
         self.agent_rules.get(root).cloned().unwrap_or_default()
     }
@@ -408,6 +431,35 @@ pub(crate) fn read_or_backup(path: &Path) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_moved_vault_adopts_its_newest_previous_preferences_and_templates() {
+        let (oldest, old, new) = (
+            PathBuf::from("/a/Notes"),
+            PathBuf::from("/b/Notes"),
+            PathBuf::from("/c/Vault"),
+        );
+        let mut s = super::Settings::default();
+        s.vault_preferences.insert(
+            oldest.clone(),
+            serde_json::json!({ "agents_folder": "Oldest" }),
+        );
+        s.vault_preferences
+            .insert(old.clone(), serde_json::json!({ "agents_folder": "Bots" }));
+        s.templates
+            .insert(oldest.clone(), serde_json::json!({ "folder": "Tpl" }));
+        assert!(s.adopt_moved_vault(&new, &[oldest.clone(), old.clone()]));
+        assert_eq!(s.vault_preferences[&new]["agents_folder"], "Bots");
+        assert_eq!(s.templates[&new]["folder"], "Tpl");
+        // The old entries stay; what the new folder has is never replaced.
+        assert_eq!(s.vault_preferences[&old]["agents_folder"], "Bots");
+        s.vault_preferences
+            .insert(new.clone(), serde_json::json!({ "agents_folder": "Mine" }));
+        assert!(!s.adopt_moved_vault(&new, std::slice::from_ref(&old)));
+        assert_eq!(s.vault_preferences[&new]["agents_folder"], "Mine");
+        // A vault that never moved adopts nothing.
+        assert!(!s.adopt_moved_vault(Path::new("/d/Other"), &[]));
+    }
+
     #[test]
     fn fallible_mutation_preserves_unreadable_and_rejected_state() {
         let dir = tempfile::tempdir().unwrap();

@@ -662,6 +662,21 @@ impl History {
         Ok(id)
     }
 
+    /// Moves recorded since `since` (ms since the epoch), oldest first, as (from, to). `to` is where
+    /// the moved file's history is now, so a later move of the same file reports its latest name.
+    pub fn renamed_since(&self, since: i64) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT from_path, path FROM versions WHERE action = 'renamed' AND from_path IS NOT NULL AND time >= ?1 ORDER BY id",
+            )
+            .map_err(sql_err)?;
+        stmt.query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(sql_err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sql_err)
+    }
+
     /// Journals a move before it happens, with the notes whose links will need rewriting.
     pub fn begin_rename(&self, from: &str, to: &str, sources: &[String]) -> Result<i64> {
         self.conn

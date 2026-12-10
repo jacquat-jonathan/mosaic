@@ -41,6 +41,12 @@ struct EventState {
     queue: WorkflowQueue,
     /// New notes waiting to stay unchanged before their workflows start.
     pending: PendingCreations,
+    /// Set while `known` is being listed for this activation (`reset_events`): no event counts as a
+    /// creation until it is ready.
+    seeding: Option<u64>,
+    /// Paths reported while `known` was being listed: they may be missing from the listing, and are
+    /// taken as existing too.
+    seen_while_seeding: Vec<String>,
 }
 
 /// Lock order: `running`, then `events`, then the stored state's own file lock. No lock is held
@@ -416,17 +422,27 @@ pub fn tessera_test_event(
 
 /// Resets the event snapshot and queue when a vault becomes active. Existing files never count as
 /// creations, which also means there is intentionally no offline catch-up.
+/// The vault's files are listed on a thread of their own, so opening a large or slow vault doesn't wait
+/// for a walk of it; until the list is ready, no change counts as a creation (a note created meanwhile
+/// is taken as existing, like any note there before the vault opened).
 pub fn reset_events(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
-    let known = ws
-        .files
-        .list("", true)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| !e.is_dir)
-        .map(|e| e.path)
-        .collect();
-    app.state::<TesseraState>()
-        .enter_vault(ws.vault.root(), known);
+    let ticket = app
+        .state::<TesseraState>()
+        .enter_vault_seeding(ws.vault.root());
+    let app = app.clone();
+    let ws = ws.clone();
+    std::thread::spawn(move || {
+        let known = ws
+            .files
+            .list("", true)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.path)
+            .collect();
+        app.state::<TesseraState>()
+            .seeded(ws.vault.root(), ticket, known, &VaultFiles(&ws));
+    });
 }
 
 /// Makes waiting runs follow a note or folder that moved in this vault.
@@ -472,6 +488,11 @@ pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &
     let state = app.state::<TesseraState>();
     let mut events = lock(&state.events);
     if events.root != root {
+        return;
+    }
+    if events.seeding.is_some() {
+        // Still listing the vault's files: what changes now is taken as existing (see `reset_events`).
+        events.seen_while_seeding.extend(paths.iter().cloned());
         return;
     }
     let events = &mut *events;
@@ -828,6 +849,41 @@ impl TesseraState {
             return Err(Error::Invalid("This run is no longer waiting.".into()));
         }
         Ok(id)
+    }
+
+    /// `enter_vault` with the vault's files still to be listed: events are held until `seeded` is
+    /// called with the returned ticket.
+    fn enter_vault_seeding(&self, root: &Path) -> u64 {
+        self.enter_vault(root, HashSet::new());
+        let ticket = self.next.fetch_add(1, Ordering::SeqCst);
+        lock(&self.events).seeding = Some(ticket);
+        ticket
+    }
+
+    /// The vault's files as listed for activation `ticket`; ignored when another activation (of this
+    /// vault or another) came since. Whether it was taken.
+    fn seeded(
+        &self,
+        root: &Path,
+        ticket: u64,
+        mut known: HashSet<String>,
+        vault: &impl VaultView,
+    ) -> bool {
+        let mut events = lock(&self.events);
+        if events.root != root || events.seeding != Some(ticket) {
+            return false;
+        }
+        // Made while the vault was listed, possibly after their folder was: existing notes too.
+        for path in std::mem::take(&mut events.seen_while_seeding) {
+            if vault.is_dir(&path) {
+                known.extend(vault.files_under(&path));
+            } else if vault.exists(&path) {
+                known.insert(path);
+            }
+        }
+        events.known = known;
+        events.seeding = None;
+        true
     }
 
     /// Makes `root` the vault whose events and queue count, and records as skipped the runs that
@@ -1648,6 +1704,49 @@ mod tests {
         drop(running);
         assert!(v.take().is_none());
         assert_eq!(v.waiting(), 1);
+    }
+
+    #[test]
+    fn the_vault_listing_for_events_counts_only_for_its_own_activation() {
+        let v = Open::new();
+        let first = v.tessera.enter_vault_seeding(v.root());
+        assert!(lock(&v.tessera.events).seeding.is_some());
+        // Reopened before the first listing finished: only the latest listing counts.
+        let second = v.tessera.enter_vault_seeding(v.root());
+        let files = VaultFiles(&v.ws);
+        assert!(!v.tessera.seeded(
+            v.root(),
+            first,
+            HashSet::from(["Old.md".to_string()]),
+            &files
+        ));
+        // Reported while the listing ran (a note made after its folder was listed): taken as existing.
+        lock(&v.tessera.events).seen_while_seeding.extend([
+            "B.md".to_string(),
+            "Work".to_string(),
+            "Gone.md".to_string(),
+        ]);
+        assert!(v.tessera.seeded(
+            v.root(),
+            second,
+            HashSet::from(["A.md".to_string()]),
+            &files
+        ));
+        {
+            let events = lock(&v.tessera.events);
+            assert!(events.seeding.is_none());
+            assert!(events.seen_while_seeding.is_empty());
+            let known: HashSet<String> = ["A.md", "B.md", "Work/Plan.md"].map(String::from).into();
+            assert_eq!(events.known, known);
+        }
+        // Another vault opened meanwhile: a late listing is dropped.
+        let third = v.tessera.enter_vault_seeding(v.root());
+        v.tessera.enter_vault(Path::new("/other"), HashSet::new());
+        assert!(
+            !v.tessera
+                .seeded(v.root(), third, HashSet::new(), &VaultFiles(&v.ws))
+        );
+        assert!(lock(&v.tessera.events).seeding.is_none());
     }
 
     #[test]

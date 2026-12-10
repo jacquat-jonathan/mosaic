@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { api, inTauri, onTesseraChanged, onVaultChanged } from "../ipc/api";
 import { vaultPrefs } from "./vaultPreferences";
 import { type Agent, type TesseraStatus, errorMessage } from "../ipc/types";
+import { vaultStorageKey } from "./vaultStorage";
 
 interface Attention {
   disconnected: boolean;
@@ -18,7 +19,7 @@ let generation = 0;
 let initialized = false;
 let knownFailures = new Set<number>();
 let seenFailures = new Set<number>();
-const seenKey = (root: string) => `mosaic:seen-failed-runs:${root}`;
+const seenKey = (root: string) => vaultStorageKey("seen-failed-runs", root);
 function loadSeen(root: string): Set<number> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(seenKey(root)) ?? "[]");

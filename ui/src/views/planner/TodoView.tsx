@@ -30,6 +30,7 @@ import { dayStamp } from "../../daily";
 import { PLANNER_STATUSES } from "./plannerModel";
 import { ReminderChip, ReminderPicker } from "./ReminderPicker";
 import "./todoView.css";
+import { vaultStorageKey } from "../../state/vaultStorage";
 
 const DRAG_TYPE = "application/x-mosaic-todo";
 const statusTitle = (task: PlannerTask) =>
@@ -69,7 +70,7 @@ function dueLabel(date: string, now: Date) {
   return { text: `Due ${day}`, tone: undefined };
 }
 
-const doneOpenKey = (root: string) => `mosaic:todo-done-open:${root}`;
+const doneOpenKey = (root: string) => vaultStorageKey("todo-done-open", root);
 
 /**
  * The to-do list: what to do next, in your own order. Free to-dos sit next to Board tasks; ticking

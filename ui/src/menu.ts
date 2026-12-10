@@ -6,9 +6,10 @@ import { commands, keysFor, type Keys } from "./commands";
 import { api, onMenuCommand } from "./ipc/api";
 import { MENU_COMMANDS, type MenuItemSync } from "./ipc/bindings";
 import { useSettings } from "./state/settings";
+import { modalOpen } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useVaultPreferences } from "./state/vaultPreferences";
-import { useWorkspace } from "./state/workspace";
+import { type Buffer, useWorkspace } from "./state/workspace";
 
 /** What the menu can run on the Welcome screen, before a vault is open. */
 const WITHOUT_VAULT = new Set(["open-vault", "create-vault", "zoom-in", "zoom-out", "zoom-reset"]);
@@ -31,7 +32,9 @@ function runnable(id: string) {
 
 /** Runs a chosen menu item's command, if it can run now (the same checks as its keyboard shortcut). */
 export function runMenuCommand(id: string) {
-  runnable(id)?.run();
+  // A menu accelerator pressed under a dialog would act on the window behind it.
+  const command = runnable(id);
+  if (command && !(modalOpen() && !command.global)) command.run();
 }
 
 /** Each menu command's shortcut and whether it can run now. */
@@ -51,6 +54,19 @@ export function menuItems(): MenuItemSync[] {
  * there's no menu: the mock ignores the updates and `mock-menu-command` window events stand in for
  * choosing an item.
  */
+/** A buffer's state as menu commands see it, without its text (cached per buffers object). */
+const states = new WeakMap<object, string>();
+function bufferStates(s: { buffers: Record<string, Buffer> }): string {
+  let out = states.get(s.buffers);
+  if (out === undefined) {
+    out = JSON.stringify(
+      Object.values(s.buffers).map((b) => [b.path, b.kind, b.dirty, !!b.conflict, b.deleted, !!b.error, !!b.readOnly]),
+    );
+    states.set(s.buffers, out);
+  }
+  return out;
+}
+
 export function startMenu(send: (items: MenuItemSync[]) => Promise<unknown> = api.syncMenu): Promise<() => void> {
   let sent = "";
   const sync = () => {
@@ -66,7 +82,17 @@ export function startMenu(send: (items: MenuItemSync[]) => Promise<unknown> = ap
   const stops = [
     useSettings.subscribe(sync),
     useVault.subscribe(sync),
-    useWorkspace.subscribe(sync),
+    // Not on every keystroke: only what commands' availability can depend on (tabs, focus, a buffer's
+    // state), never a buffer's text.
+    useWorkspace.subscribe((next, prev) => {
+      if (
+        next.panes !== prev.panes ||
+        next.focused !== prev.focused ||
+        next.direction !== prev.direction ||
+        bufferStates(next) !== bufferStates(prev)
+      )
+        sync();
+    }),
     useVaultPreferences.subscribe(sync),
   ];
   return onMenuCommand(runMenuCommand).then((off) => () => {

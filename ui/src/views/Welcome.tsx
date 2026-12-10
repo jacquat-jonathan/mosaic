@@ -9,7 +9,10 @@ import "./welcome.css";
 
 export function Welcome({ loading = false }: { loading?: boolean }) {
   const [busy, setBusy] = useState<"open" | "create" | null>(null);
-  const [error, setError] = useState(() => useVault.getState().error);
+  // Kept here so an action's failure stays shown after the global error clears; the store's error
+  // (a vault that couldn't be reopened at launch) shows as it changes, not only as it was at mount.
+  const [error, setError] = useState<string | null>(null);
+  const storeError = useVault((s) => s.error);
   const lock = useRef(false);
   const mounted = useRef(true);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -70,7 +73,7 @@ export function Welcome({ loading = false }: { loading?: boolean }) {
       {(loading || busy) && (
         <Notice>{loading ? "Opening Mosaic…" : busy === "open" ? "Opening folder…" : "Creating vault…"}</Notice>
       )}
-      {error && <Notice tone="error">{error}</Notice>}
+      {(error ?? storeError) && <Notice tone="error">{error ?? storeError}</Notice>}
     </DesignSystemScope>
   );
 }

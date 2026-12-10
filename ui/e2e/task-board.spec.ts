@@ -495,7 +495,7 @@ test("saved views keep the Board's filters, and the Board's sidebar applies them
     .click();
   await expect(view).toBeVisible();
   await expect(saved).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mosaic:board-views:/mock/vault") ?? "[]"))).toEqual(
-    [expect.objectContaining({ name: "Release notes", search: "Write notes", status: "", epic: "" })],
-  );
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("mosaic:board-views:vault:mock-vault") ?? "[]")),
+  ).toEqual([expect.objectContaining({ name: "Release notes", search: "Write notes", status: "", epic: "" })]);
 });

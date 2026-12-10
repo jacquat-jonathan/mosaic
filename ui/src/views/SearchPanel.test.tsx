@@ -103,3 +103,26 @@ test("clearing a query during a bookmark save keeps acknowledged state without s
   expect(useVault.getState().bookmarks).toEqual(["search:save me"]);
   expect(document.activeElement).toBe(input);
 });
+
+test("a save elsewhere refreshes the results in place instead of emptying the list", async () => {
+  let release!: (hits: SearchHit[]) => void;
+  const search = vi
+    .spyOn(api, "search")
+    .mockResolvedValueOnce([hit("Found")])
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          release = done;
+        }),
+    );
+  render(<SearchPanel />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search notes" }), { target: { value: "match" } });
+  await screen.findByTitle("Notes/Found.md");
+  act(() => useVault.getState().touched());
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  // While the results are fetched again they stay, and nothing says "Searching…".
+  expect(screen.getByTitle("Notes/Found.md")).toBeTruthy();
+  expect(screen.queryByText(/Searching/)).toBeNull();
+  await act(async () => release([hit("Found"), hit("New")]));
+  await screen.findByTitle("Notes/New.md");
+});

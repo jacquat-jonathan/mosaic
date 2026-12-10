@@ -3,6 +3,7 @@
 
 import type { PlannerTask, PlannerTodo } from "../ipc/types";
 import type { Notification } from "./registry";
+import { vaultStorageKey } from "../state/vaultStorage";
 
 export const REMINDER_KIND = "reminder";
 
@@ -127,7 +128,7 @@ export function deriveReminders(tasks: PlannerTask[], todos: PlannerTodo[], now:
 }
 
 /** Which item's reminder time was announced, per vault: `task:<id>` or `todo:<id>` → `remind_at`. */
-const firedKey = (root: string) => `mosaic:reminders-fired:${root}`;
+const firedKey = (root: string) => vaultStorageKey("reminders-fired", root);
 const MAX_FIRED = 500;
 export const subjectKey = (subject: Pick<ReminderSubject, "kind" | "id">) => `${subject.kind}:${subject.id}`;
 

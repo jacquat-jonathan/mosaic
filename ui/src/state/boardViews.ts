@@ -6,6 +6,7 @@ import { create } from "zustand";
 import type { PlannerTaskStatus } from "../ipc/types";
 import { useUi } from "./ui";
 import { PLANNER_STATUSES } from "../views/planner/plannerModel";
+import { vaultStorageKey } from "./vaultStorage";
 
 export interface BoardFilters {
   search: string;
@@ -24,7 +25,7 @@ export interface BoardView extends BoardFilters {
 
 export const NO_FILTERS: BoardFilters = { search: "", status: "", epic: "" };
 const STATUSES: string[] = PLANNER_STATUSES.map((item) => item.id);
-const storageKey = (root: string) => `mosaic:board-views:${root}`;
+const storageKey = (root: string) => vaultStorageKey("board-views", root);
 
 export const hasFilters = (f: BoardFilters) => !!(f.search.trim() || f.status || f.epic);
 export const sameFilters = (a: BoardFilters, b: BoardFilters) =>

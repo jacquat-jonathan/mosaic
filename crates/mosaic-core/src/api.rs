@@ -1521,7 +1521,8 @@ impl Workspace {
     }
 
     pub fn template_config(&self) -> Result<crate::templates::TemplateConfig> {
-        let settings = Settings::load();
+        // Read strictly: unreadable settings must not quietly become "no template defaults".
+        let settings = Settings::try_load().map_err(|e| Error::io("settings.json", e))?;
         let config: crate::templates::TemplateConfig = match settings
             .templates
             .get(self.vault.root())

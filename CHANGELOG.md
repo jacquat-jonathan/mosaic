@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Templates say when settings can't be read:** if Mosaic's settings file is damaged, creating a note from a template, the template list and an agent's template tools now report it, instead of quietly creating blank notes in folders that have a default template.
 - **Settings survive a power cut:** Mosaic's settings, each vault's folder rules, bookmarks and workflow state, and the vault's identity file are now flushed to disk before they replace the old version, and the previous version is kept as a `.bak`. If a sudden power loss still leaves one of them empty, Mosaic reads the backup instead of refusing AI access and settings changes until you repair the file by hand.
 - **Restored vaults keep their files' dates:** notes and attachments restored with `mosaic backup restore` keep their modification times, so "recently modified" ordering survives. Backup and restore read each file fewer times, and a backup that refuses a link or an unusual file name now says which file.
 - **You can back up your notes even when Mosaic's settings are damaged:** `mosaic backup create` without `--include-private-state` no longer stops because settings.json can't be read; the bundle notes that calendar subscriptions couldn't be counted.

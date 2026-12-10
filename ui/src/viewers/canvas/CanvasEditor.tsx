@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -109,6 +110,8 @@ type CardData = {
   onText(id: string, text: string): void;
   /** Handles at stored connection points that aren't among the card's usual ones (see `portsOf`). */
   extraHandles?: string[];
+  /** Added in this session: an empty text card opens for typing. */
+  fresh?: boolean;
 };
 type FlowNode = Node<CardData>;
 
@@ -232,6 +235,44 @@ export function toFlow(
   };
 }
 
+/**
+ * The flow for a canvas changed on disk, built into the open editor instead of starting over: cards
+ * and connections keep their selection, unchanged cards keep their objects (so nothing re-renders),
+ * and cards keep the size React Flow measured while their size in the file is the same.
+ */
+export function reconcileFlow(
+  prev: { nodes: FlowNode[]; edges: Edge[] },
+  next: { nodes: FlowNode[]; edges: Edge[] },
+): { nodes: FlowNode[]; edges: Edge[] } {
+  const oldNodes = new Map(prev.nodes.map((n) => [n.id, n]));
+  const oldEdges = new Map(prev.edges.map((e) => [e.id, e]));
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const nodes = next.nodes.map((n) => {
+    const o = oldNodes.get(n.id);
+    if (!o) return n;
+    if (
+      same(o.data.node, n.data.node) &&
+      same(o.data.extraHandles, n.data.extraHandles) &&
+      o.data.canvasPath === n.data.canvasPath &&
+      o.position.x === n.position.x &&
+      o.position.y === n.position.y
+    )
+      return o;
+    const sized = o.data.node.width === n.data.node.width && o.data.node.height === n.data.node.height;
+    return {
+      ...n,
+      selected: o.selected,
+      measured: sized ? o.measured : { width: n.data.node.width, height: n.data.node.height },
+    };
+  });
+  const edges = next.edges.map((e) => {
+    const o = oldEdges.get(e.id);
+    if (!o) return e;
+    return same({ ...o, selected: undefined }, { ...e, selected: undefined }) ? o : { ...e, selected: o.selected };
+  });
+  return { nodes, edges };
+}
+
 /** A stored coordinate or size is kept unless it really changed, so untouched cards save byte for byte. */
 const keep = (stored: unknown, now: number) =>
   typeof stored === "number" && Math.abs(now - stored) < 0.5 ? stored : Math.round(now);
@@ -326,13 +367,7 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
         <CodeEditor buffer={buffer} />
       ) : (
         <ReactFlowProvider>
-          <CanvasFlow
-            key={buffer.version}
-            path={buffer.path}
-            doc={parsed.doc!}
-            format={parsed.format}
-            toolsHost={toolsHost}
-          />
+          <CanvasFlow path={buffer.path} doc={parsed.doc!} format={parsed.format} toolsHost={toolsHost} />
         </ReactFlowProvider>
       )}
     </div>
@@ -357,13 +392,26 @@ function CanvasFlow({
     setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, node: { ...n.data.node, text } } } : n)));
     queueMicrotask(() => commitRef.current());
   }, []);
-  const start = useMemo(() => toFlow(initial, path, onText), [initial, path, onText]);
-  const [nodes, setNodes] = useState<FlowNode[]>(start.nodes);
-  const [edges, setEdges] = useState<Edge[]>(start.edges);
+  const [nodes, setNodes] = useState<FlowNode[]>(() => toFlow(initial, path, onText).nodes);
+  const [edges, setEdges] = useState<Edge[]>(() => toFlow(initial, path, onText).edges);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   nodesRef.current = nodes;
   edgesRef.current = edges;
+  // The file changed on disk (another app, an agent, Reload): take it into the open canvas, keeping
+  // the view, the selection and any card being edited, instead of starting the editor over.
+  const loaded = useRef(initial);
+  useLayoutEffect(() => {
+    if (loaded.current === initial) return;
+    loaded.current = initial;
+    docRef.current = initial;
+    const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
+    nodesRef.current = next.nodes;
+    edgesRef.current = next.edges;
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setHoverMode(hoverModeOf(initial));
+  }, [initial, path, onText]);
   const dark = useDark();
 
   // Presenting: full window, stepping through groups and frames; connections keep flowing.
@@ -617,7 +665,7 @@ function CanvasFlow({
         height,
         zIndex: node.type === "group" || (isShape(node.shape) && BACKGROUND.has(node.shape)) ? -1 : 0,
         selected: true,
-        data: { node, canvasPath: path, onText },
+        data: { node, canvasPath: path, onText, fresh: true },
       };
       // Updated by hand too: when called outside a React event (e.g. after an async import), the
       // commit below would otherwise run before the re-render and save the old nodes.
@@ -1239,7 +1287,13 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
       <Handles node={n} extra={data.extraHandles} />
       {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {n.type === "text" && (
-        <TextCard id={n.id} text={n.text ?? ""} onText={data.onText} canvasPath={data.canvasPath} />
+        <TextCard
+          id={n.id}
+          text={n.text ?? ""}
+          onText={data.onText}
+          canvasPath={data.canvasPath}
+          startEditing={data.fresh}
+        />
       )}
       {n.type === "file" && <FileCard file={n.file ?? ""} subpath={n.subpath} />}
       {n.type === "link" && <LinkCard url={n.url ?? ""} />}
@@ -1317,6 +1371,7 @@ function ShapeCard({
               canvasPath={data.canvasPath}
               compartments={shape === "class"}
               lineBreaks
+              startEditing={data.fresh}
             />
           </div>
         )
@@ -1382,6 +1437,7 @@ function TextCard({
   canvasPath,
   compartments = false,
   lineBreaks = false,
+  startEditing = false,
 }: {
   id: string;
   text: string;
@@ -1391,18 +1447,23 @@ function TextCard({
   compartments?: boolean;
   /** Shape labels keep every line break, like a label rather than a paragraph. */
   lineBreaks?: boolean;
+  /** A card just added: open it for typing when it has no text yet. */
+  startEditing?: boolean;
 }) {
-  const [editing, setEditing] = useState(text === "");
+  // Only a card added in this session opens for typing: an empty card loaded from the file (or
+  // reloaded after a change on disk) must not take the keyboard from wherever the user is typing.
+  const [editing, setEditing] = useState(startEditing && text === "");
   const ref = useRef<HTMLTextAreaElement>(null);
   const entries = useVault((s) => s.entries);
   const html = useMemo(() => {
+    if (editing) return "";
     const render = (t: string) => renderMarkdown(t, (target) => resolveLink(target, entries, canvasPath), lineBreaks);
     if (!compartments) return render(text);
     return text
       .split(/^[ \t]*-{3,}[ \t]*$/m)
       .map((part) => `<div class="compartment">${render(part.trim())}</div>`)
       .join("");
-  }, [text, entries, canvasPath, compartments, lineBreaks]);
+  }, [editing, text, entries, canvasPath, compartments, lineBreaks]);
   const onClick = useLinkClicks(canvasPath);
   const body = useRenderedBlocks(html, canvasPath);
   useEffect(() => {
@@ -1415,10 +1476,10 @@ function TextCard({
         className="canvas-text-edit nodrag nowheel"
         defaultValue={text}
         placeholder="Write Markdown…"
-        onBlur={(e) => {
-          setEditing(false);
-          if (e.target.value !== text) onText(id, e.target.value);
-        }}
+        // Every keystroke goes to the file's buffer, so it autosaves and a change on disk meanwhile
+        // asks what to keep instead of replacing what was typed.
+        onInput={(e) => onText(id, e.currentTarget.value)}
+        onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
@@ -1476,10 +1537,8 @@ function TimingCard({
         className="canvas-text-edit timing-edit nodrag nowheel"
         defaultValue={text}
         placeholder={"Title\nDoor: Closed@0 Open@5 Closed@12\ntime: 0..20 s"}
-        onBlur={(e) => {
-          setEditing(false);
-          if (e.target.value !== text) onText(id, e.target.value);
-        }}
+        onInput={(e) => onText(id, e.currentTarget.value)}
+        onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();

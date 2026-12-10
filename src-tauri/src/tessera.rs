@@ -589,7 +589,12 @@ pub fn follow_move(app: &AppHandle, ws: &mosaic_core::Workspace, from: &str, to:
         return;
     };
     let tessera = app.state::<TesseraState>();
-    if tessera.follow_move(ws.vault.root(), &from, &to) {
+    let waiting = tessera.follow_move(ws.vault.root(), &from, &to);
+    // A paused workflow whose file was renamed stays paused under its new name.
+    let paused = store(ws.vault.root())
+        .and_then(|state| core::follow_agent_move(ws, &state, &from, &to))
+        .unwrap_or(false);
+    if waiting || paused {
         let _ = app.emit("tessera-changed", ());
     }
 }
@@ -611,11 +616,15 @@ fn moves_in(ws: &mosaic_core::Workspace, paths: &[String]) -> Vec<(String, Strin
 /// a creation (see `detect_creations`); only Markdown notes can match M26 event triggers.
 pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &[String]) {
     let root = ws.vault.root();
-    // Looking up moves reads the history for every path, so only when a run could follow one.
+    // Looking up moves reads the history for every path, so only when a run or a pause could
+    // follow one.
     let waiting = lock(&app.state::<TesseraState>().events)
         .queue
         .person_waiting();
-    if waiting {
+    let paused = lock(&app.state::<TesseraState>().control)
+        .as_ref()
+        .is_some_and(|(_, control, _)| !control.paused_agents.is_empty());
+    if waiting || paused {
         for (from, to) in moves_in(ws, paths) {
             follow_move(app, ws, &from, &to);
         }

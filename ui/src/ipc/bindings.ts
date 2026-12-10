@@ -333,6 +333,11 @@ export type Agent = {
 	ask: string | null,
 	/**  The body: what the agent does. */
 	instructions: string,
+	/**
+	 *  What is wrong with its frontmatter, if anything: settings that couldn't be read. Reported as
+	 *  a trigger error, so it doesn't run on its own with part of its definition missing.
+	 */
+	definition_error?: string | null,
 };
 
 export type AgentRule = RawRule;

@@ -48,6 +48,17 @@ Running records carry the app's process id. Opening a vault ends as `interrupted
 that is gone or older than the time limit allows), and `trim_runs` never drops a `running` record,
 so a run in progress always finds its record.
 
+A definition's frontmatter fields are read as values: a number where text belongs is taken as
+text, a list or mapping there is a mistake, and YAML that can't be read is one too. A mistake is
+kept on the agent (`definition_error`) and reported by `trigger_error`, so the workflow shows an
+error and doesn't run (not even by hand) rather than run with its schedule, events or permissions
+silently gone. `created in` folders compare by `path_key`, like folder rules. A pause is stored
+under the workflow's name; when Mosaic moves an agent file and its name follows the file name,
+`follow_agent_move` moves the pause too. The workflow form refuses a title whose name another
+agent has (or that has no letter or digit), writes only the keys that changed, without folding
+lines, and with the file's own line endings, and offers to reload the source when it changed
+underneath.
+
 Unattended runs (schedule, events with `test: false`, requests) start only for a definition the
 person approved on this Mac (`mosaic_core::workflow_approval`): its path and content hash are kept in
 `vaults/<id>/workflow-approvals.json`, outside the vault. `spawn` checks it for every start, queued or

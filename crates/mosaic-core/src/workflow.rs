@@ -1011,6 +1011,7 @@ mod tests {
             run_on_unknown: vec![],
             ask: None,
             instructions: String::new(),
+            definition_error: None,
         }
     }
 

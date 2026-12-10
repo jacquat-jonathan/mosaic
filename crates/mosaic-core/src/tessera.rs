@@ -110,7 +110,7 @@ impl From<RequestChain> for Chain {
 
 /// What makes a workflow's triggers unusable, if anything.
 pub fn trigger_error(agent: &Agent) -> Option<String> {
-    let mut errors = Vec::new();
+    let mut errors: Vec<String> = agent.definition_error.iter().cloned().collect();
     if let Some(schedule) = &agent.schedule
         && let Err(e) = crate::schedule::parse(schedule)
     {
@@ -460,6 +460,44 @@ pub fn scheduler_active(cfg: &TesseraSettings, now: i64) -> bool {
 pub fn pause_all(ws: &Workspace, state: &VaultState, paused: bool) -> Result<()> {
     ws.check_app_write(AppScope::Agents)?;
     state.update_tessera_control(|cfg| cfg.paused = paused)
+}
+
+/// Keeps a paused workflow paused when its file or folder moves from `from` to `to` (normalized
+/// paths): its pause is stored under its name, which comes from the file name unless the definition
+/// gives `name:`. Returns whether a pause moved.
+pub fn follow_agent_move(ws: &Workspace, state: &VaultState, from: &str, to: &str) -> Result<bool> {
+    let folder = ws.vault_preferences()?.agents_folder;
+    let renamed: Vec<(String, String)> = ws
+        .agents()?
+        .into_iter()
+        .filter_map(|agent| {
+            let suffix = agent.path.strip_prefix(to)?;
+            if !(suffix.is_empty() || suffix.starts_with('/')) {
+                return None;
+            }
+            let before = format!("{from}{suffix}");
+            let (title, skill_folder) = crate::agents::agent_file(&folder, &before)?;
+            let text = ws.files.read(&agent.path).ok()?.content?;
+            let old = crate::agents::parse_agent(&before, &title, skill_folder, &text).name;
+            (old != agent.name).then_some((old, agent.name))
+        })
+        .collect();
+    if renamed.is_empty() {
+        return Ok(false);
+    }
+    state.update_tessera_control(|cfg| {
+        let mut moved = false;
+        for (old, new) in &renamed {
+            if let Some(i) = cfg.paused_agents.iter().position(|n| n == old) {
+                cfg.paused_agents.remove(i);
+                if !cfg.paused_agents.contains(new) {
+                    cfg.paused_agents.push(new.clone());
+                }
+                moved = true;
+            }
+        }
+        moved
+    })
 }
 
 /// Clears the workflow state's notice once the person has seen it.
@@ -1152,6 +1190,43 @@ mod tests {
         assert!(shown.runs.iter().all(|r| r.transcript.events.is_empty()));
         assert_eq!(shown.runs[0].warnings, Some(4));
         assert_eq!(shown.runs[1].warnings, Some(1));
+    }
+
+    #[test]
+    fn a_paused_workflow_stays_paused_when_its_file_is_renamed() {
+        let f = fixture();
+        let folder = f.ws.vault_preferences().unwrap().agents_folder;
+        pause_agent(&f.ws, &f.state, "digest", true).unwrap();
+        let (from, to) = (
+            format!("{folder}/digest.md"),
+            format!("{folder}/Daily digest.md"),
+        );
+        f.ws.files.rename(&from, &to, true).unwrap();
+        assert!(follow_agent_move(&f.ws, &f.state, &from, &to).unwrap());
+        assert_eq!(f.state.tessera().unwrap().paused_agents, ["daily-digest"]);
+        // A later workflow named like the old one isn't paused by the old entry.
+        f.ws.files
+            .create(&format!("{folder}/digest.md"), "Summarize.")
+            .unwrap();
+        let status = stored_status(&f.ws, &f.state).unwrap();
+        let paused = |name: &str| {
+            status
+                .agents
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap()
+                .paused
+        };
+        assert!(paused("daily-digest") && !paused("digest"));
+
+        // A name set in the definition doesn't change with the file: nothing to follow.
+        let named = format!("{folder}/named.md");
+        f.ws.files
+            .create(&named, "---\nname: Fixed\n---\nGo.")
+            .unwrap();
+        let moved = format!("{folder}/renamed.md");
+        f.ws.files.rename(&named, &moved, true).unwrap();
+        assert!(!follow_agent_move(&f.ws, &f.state, &named, &moved).unwrap());
     }
 
     #[test]

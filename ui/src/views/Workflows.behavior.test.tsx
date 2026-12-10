@@ -1050,6 +1050,79 @@ describe("workflow form", () => {
     expect(api.tesseraApprove).toHaveBeenCalledWith([{ path: custom.path, hash: "new" }]);
   });
 
+  it("refuses a title whose name another workflow has, or that has no letter or digit", async () => {
+    const user = userEvent.setup();
+    const create = vi.spyOn(api, "create");
+    useAttention.setState({
+      agents: [agent("weekly-review", { title: "weekly-review", path: "Agents/weekly-review/SKILL.md" })],
+    });
+    render(<WorkflowForm />);
+    await user.type(screen.getByLabelText("Instructions"), "Sum up");
+    for (const [title, message] of [
+      ["Weekly-Review", "“weekly-review” already has the name weekly-review."],
+      ["🎉🎉", "Use at least one letter or number in the title."],
+    ]) {
+      await user.clear(screen.getByLabelText("Name"));
+      await user.type(screen.getByLabelText("Name"), title);
+      fireEvent.submit(document.querySelector("form")!);
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toContain(message));
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("stays open and says why when the saved workflow isn't listed", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "create").mockResolvedValue({ path: "Agents/Digest.md", hash: "hash", review: null });
+    vi.spyOn(api, "mirrorAgents").mockResolvedValue({ written: [], removed: [], skipped: [] });
+    useAttention.setState({ agents: [], refresh: vi.fn().mockResolvedValue(undefined) });
+    const done = vi.fn();
+    render(<WorkflowForm onDone={done} />);
+    await user.type(screen.getByLabelText("Name"), "Digest");
+    await user.type(screen.getByLabelText("Instructions"), "Sum up");
+    fireEvent.submit(document.querySelector("form")!);
+    expect((await screen.findByRole("alert")).textContent).toContain("doesn't list it as a workflow");
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("reloads a source that changed underneath and saves the form's changes onto it", async () => {
+    const custom = agent("custom", { schedule: "daily 08:00" });
+    useAttention.setState({ agents: [custom], refresh: vi.fn().mockResolvedValue(undefined) });
+    const file = (hash: string, content: string) => ({
+      path: custom.path,
+      kind: "markdown" as const,
+      size: 10,
+      mtime: 1,
+      hash,
+      content,
+      review: null,
+    });
+    const read = vi
+      .spyOn(api, "read")
+      .mockResolvedValueOnce(file("old", "---\nname: custom\nschedule: daily 08:00\n---\nBody"))
+      .mockResolvedValueOnce(
+        file("newer", "---\nname: custom\nschedule: daily 08:00\nnote: added elsewhere\n---\nBody"),
+      );
+    const write = vi
+      .spyOn(api, "write")
+      .mockRejectedValueOnce({ code: "conflict", message: "Agents/custom.md changed", current_hash: "newer" })
+      .mockResolvedValue({ path: custom.path, hash: "saved", review: null });
+    const done = vi.fn();
+    render(<WorkflowForm agent={custom} onDone={done} />);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "sonnet" } });
+    fireEvent.submit(document.querySelector("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Reload source and keep my changes" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByLabelText("Model")).toHaveProperty("value", "sonnet");
+    fireEvent.submit(document.querySelector("form")!);
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    const [, content, hash] = write.mock.calls[1];
+    expect(hash).toBe("newer");
+    expect(content).toContain("note: added elsewhere");
+    expect(content).toContain("model: sonnet");
+  });
+
   it("keeps a hand-written settings scope when the Board switch is turned on", async () => {
     const custom = agent("custom", { may_change: ["Projects", "settings:"] });
     useAttention.setState({ agents: [custom], refresh: vi.fn().mockResolvedValue(undefined) });

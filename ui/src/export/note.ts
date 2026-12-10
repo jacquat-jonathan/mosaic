@@ -8,6 +8,8 @@ import { kindOf } from "../ipc/kinds";
 import { resolveLink, parseWikiLink } from "../links";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
 import { decodeLinkUrl, splitFrontmatter } from "../markdownSource";
+import { parse as parseYaml } from "yaml";
+import { propertyText } from "./confluence";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { renderBlocksAll } from "../editor/blocks";
 import { useVault, parentOf } from "../state/vault";
@@ -81,13 +83,90 @@ async function asDataUrl(path: string): Promise<string | null> {
   }
 }
 
+/** The note's properties as a definition list, read as YAML (block lists included), like the Properties panel. */
 function propertiesHtml(yaml: string): string {
-  const rows = yaml
-    .split("\n")
-    .map((l) => /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(l))
-    .filter((m): m is RegExpExecArray => !!m && m[2] !== "");
+  let data: unknown;
+  try {
+    data = parseYaml(yaml);
+  } catch {
+    return "";
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return "";
+  const rows = Object.entries(data as Record<string, unknown>)
+    .map(([key, value]) => [key, propertyText(value)] as const)
+    .filter(([, value]) => value !== "");
   if (!rows.length) return "";
-  return `<dl class="properties">${rows.map((m) => `<dt>${escapeHtml(m[1])}</dt><dd>${escapeHtml(m[2].replace(/^\[|\]$/g, ""))}</dd>`).join("")}</dl>`;
+  return `<dl class="properties">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>`;
+}
+
+/** A width suffix (`300` or `300x200`) as in `![[pic.png|300]]`, or null. */
+const widthOf = (alias: string | undefined) => {
+  const m = alias ? /^(\d+)(?:x\d+)?$/.exec(alias.split("|").at(-1)!.trim()) : null;
+  return m ? m[1] : null;
+};
+
+/**
+ * The part of a note an embed shows: from the heading to the next heading of the same or a higher
+ * level, or the paragraph or list item ending in `^block`. Null if it isn't there.
+ */
+export function embeddedPart(text: string, heading: string | null, block: string | null): string | null {
+  const lines = (splitFrontmatter(text)?.body ?? text).split(/\r?\n/);
+  let fence: string | null = null;
+  const code = lines.map((line) => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (f && (fence === null || (f[0] === fence[0] && f.length >= fence.length))) {
+      fence = fence === null ? f : null;
+      return true;
+    }
+    return fence !== null;
+  });
+  if (heading) {
+    const want = heading.trim().toLowerCase();
+    const at = lines.findIndex((l, i) => !code[i] && /^#{1,6}\s/.test(l) && headingText(l) === want);
+    if (at < 0) return null;
+    const level = /^#+/.exec(lines[at])![0].length;
+    let end = at + 1;
+    while (
+      end < lines.length &&
+      !(!code[end] && /^#{1,6}\s/.test(lines[end]) && /^#+/.exec(lines[end])![0].length <= level)
+    )
+      end++;
+    return lines.slice(at, end).join("\n");
+  }
+  if (block) {
+    const marker = new RegExp(`\\s\\^${block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
+    const at = lines.findIndex((l, i) => !code[i] && marker.test(l));
+    if (at < 0) return null;
+    let start = at;
+    if (!/^\s*([-*+]|\d+[.)])\s/.test(lines[at]))
+      while (start > 0 && lines[start - 1].trim() && !/^\s*([-*+]|\d+[.)]|#{1,6})\s/.test(lines[start - 1])) start--;
+    return lines
+      .slice(start, at + 1)
+      .join("\n")
+      .replace(marker, "");
+  }
+  return text;
+}
+
+const headingText = (line: string) =>
+  line
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/\s+#+\s*$/, "")
+    .trim()
+    .toLowerCase();
+
+/** Exported pages can't sort, filter or tick: controls drawn by query blocks become plain text. */
+function freezeControls(root: HTMLElement) {
+  for (const block of root.querySelectorAll<HTMLElement>(".md-diagram")) {
+    for (const box of block.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
+      box.replaceWith(box.checked ? "☑" : "☐");
+    for (const button of block.querySelectorAll("button")) {
+      const span = document.createElement("span");
+      span.textContent = button.textContent;
+      button.replaceWith(span);
+    }
+    for (const control of block.querySelectorAll("input, select, textarea")) control.remove();
+  }
 }
 
 /** The note's body as standalone HTML (no <html> wrapper). `depth` stops embedded notes recursing. */
@@ -102,6 +181,7 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
   document.body.appendChild(host);
   try {
     await renderBlocksAll(host, path);
+    freezeControls(host);
     for (const span of [...host.querySelectorAll<HTMLElement>(".md-wikilink")]) {
       const target = span.dataset.target ?? "";
       const resolved = resolveLink(target, entries, path);
@@ -116,8 +196,9 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
       const kind = kindOf(resolved);
       if (kind === "image") {
         const data = await asDataUrl(resolved);
+        const width = widthOf(span.dataset.alias);
         span.outerHTML = data
-          ? `<img src="${data}" alt="${escapeHtml(parseWikiLink(target).target)}">`
+          ? `<img src="${data}" alt="${escapeHtml(parseWikiLink(target).target)}"${width ? ` width="${width}"` : ""}>`
           : `<span class="missing">${escapeHtml(target)}</span>`;
       } else if (kind === "canvas") {
         const [{ parseCanvas }, { canvasToSvg }] = await Promise.all([
@@ -126,8 +207,12 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
         ]);
         span.outerHTML = `<div class="embed-canvas">${sanitizeSvg(canvasToSvg(parseCanvas((await api.read(resolved)).content ?? ""), false))}</div>`;
       } else if (kind === "markdown" && depth < 1) {
-        const inner = await noteBody(resolved, (await api.read(resolved)).content ?? "", depth + 1);
-        span.outerHTML = `<div class="embed-note">${inner}</div>`;
+        const { heading = null, block = null } = span.dataset;
+        const part = embeddedPart((await api.read(resolved)).content ?? "", heading, block);
+        span.outerHTML =
+          part === null
+            ? `<span class="missing">${escapeHtml(`${target}#${heading ?? `^${block}`}`)} (missing)</span>`
+            : `<div class="embed-note">${await noteBody(resolved, part, depth + 1)}</div>`;
       } else {
         span.outerHTML = `<span class="link">${escapeHtml(target)}</span>`;
       }
@@ -139,6 +224,13 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
       const resolved = resolveLink(decodeLinkUrl(src), entries, path, [], true);
       const data = resolved && (await asDataUrl(resolved));
       if (data) img.src = data;
+    }
+    // `![alt|300](pic.png)` sets the width, as in the editor.
+    for (const img of [...host.querySelectorAll<HTMLImageElement>("img[alt*='|']")]) {
+      const width = widthOf(img.alt);
+      if (!width) continue;
+      img.alt = img.alt.slice(0, img.alt.lastIndexOf("|")).trim();
+      img.setAttribute("width", width);
     }
     return (fm && depth === 0 ? propertiesHtml(fm.yaml) : "") + host.innerHTML;
   } finally {

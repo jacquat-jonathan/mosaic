@@ -124,7 +124,18 @@ const wikiLink: TokenizerAndRendererExtension = {
     const l = parseWikiLink(t.inner);
     const resolved = resolveLinks ? resolveLinks(l.target) !== null : true;
     const cls = `md-wikilink${resolved ? "" : " unresolved"}${t.embed ? " embed" : ""}`;
-    return `<span class="${cls}" data-target="${escapeAttr(l.target)}">${escapeAttr(linkLabel(l))}</span>`;
+    // An embed's section and size (`![[Note#Part]]`, `![[pic.png|300]]`), for exports.
+    const part = t.embed
+      ? [
+          ["heading", l.heading],
+          ["block", l.block],
+          ["alias", l.alias],
+        ]
+          .filter(([, v]) => v)
+          .map(([k, v]) => ` data-${k}="${escapeAttr(v!)}"`)
+          .join("")
+      : "";
+    return `<span class="${cls}" data-target="${escapeAttr(l.target)}"${part}>${escapeAttr(linkLabel(l))}</span>`;
   },
 };
 

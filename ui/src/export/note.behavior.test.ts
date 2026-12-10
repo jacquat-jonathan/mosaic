@@ -191,3 +191,46 @@ test("a failed export or print says so instead of failing silently", async () =>
   expect(useVault.getState().setError).toHaveBeenCalledWith("Couldn't print the note: gone");
   expect(document.querySelector(".print-root")).toBeNull();
 });
+
+test("export keeps block-list properties, image widths, embedded sections and frozen query controls", async () => {
+  const { renderBlocksAll } = await import("../editor/blocks");
+  vi.mocked(renderBlocksAll).mockImplementationOnce(async (root) => {
+    const block = document.createElement("div");
+    block.className = "md-diagram md-lang-query";
+    block.innerHTML =
+      '<table><tr><th><button>Name ▲</button></th></tr><tr><td><input type="checkbox" checked> done</td></tr></table><select><option>x</option></select>';
+    root.append(block);
+  });
+  vi.mocked(api.read).mockImplementation(async (path) => ({
+    path,
+    kind: "markdown",
+    size: 1,
+    mtime: 1,
+    hash: "hash",
+    review: null,
+    content: "# Top\nIntro\n## Part\nIn part\n### Sub\nStill part\n## Other\nNot part\n\nFirst line\nBlock line ^blk\n\nAfter\n",
+  }));
+  useWorkspace.setState({
+    buffers: {
+      "Notes/Main.md": buffer(
+        "Notes/Main.md",
+        "---\ntags:\n  - one\n  - two\nstatus: draft\nempty:\n---\n![[Images/pic.png|300]]\n![small|120](../Images/local-inline.png)\n![[Embedded#Part]]\n![[Embedded^blk]]\n![[Embedded#Nowhere]]\n",
+      ),
+    },
+  });
+  const html = await noteToHtml("Notes/Main.md");
+  expect(html).toContain("<dt>tags</dt><dd>one, two</dd>");
+  expect(html).toContain("<dt>status</dt><dd>draft</dd>");
+  expect(html).not.toContain("<dt>empty</dt>");
+  expect(html).toMatch(/<img src="data:[^"]+" alt="Images\/pic.png" width="300">/);
+  expect(html).toMatch(/<img[^>]*alt="small"[^>]*width="120"|<img[^>]*width="120"[^>]*alt="small"/);
+  expect(html).toContain("In part");
+  expect(html).toContain("Still part");
+  expect(html).not.toContain("Not part");
+  expect(html).toContain("Block line");
+  expect(html).not.toContain("^blk");
+  expect(html).toContain("Embedded#Nowhere (missing)");
+  expect(html).toContain("<span>Name ▲</span>");
+  expect(html).toContain("☑ done");
+  expect(html).not.toMatch(/<button|<input|<select/);
+});

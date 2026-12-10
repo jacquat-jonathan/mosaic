@@ -542,7 +542,7 @@ class Writer {
 /** A paragraph's inline tokens without the task checkbox marked may leave in a loose item. */
 const unboxed = (t: Token) => ((t as Tokens.Paragraph).tokens ?? []).filter((x) => x.type !== "checkbox");
 
-function propertyText(value: unknown): string {
+export function propertyText(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (Array.isArray(value)) return value.map(propertyText).filter(Boolean).join(", ");
   if (value instanceof Date) return value.toISOString().slice(0, 10);

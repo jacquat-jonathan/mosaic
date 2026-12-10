@@ -3228,12 +3228,31 @@ mod tests {
             .unwrap();
         w.files.rename("plan.md", "Plan.md", true).unwrap();
         w.files.rename("daily", "Daily", true).unwrap();
+        let mut listed: Vec<String> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        listed.sort();
+        assert_eq!(
+            listed,
+            ["Daily", "Plan.md"],
+            "the case-only renames should change the names on disk"
+        );
         let expected = ["Daily/2026-10-01.md", "Plan.md"];
-        assert_eq!(hits(&w, "zebra"), expected);
+        assert_eq!(
+            hits(&w, "zebra"),
+            expected,
+            "after a case-only rename each note should be indexed once, under its new spelling"
+        );
         // A watcher event for the old spelling doesn't bring it back either.
         w.refresh("plan.md").unwrap();
         w.refresh("daily").unwrap();
-        assert_eq!(hits(&w, "zebra"), expected);
+        assert_eq!(
+            hits(&w, "zebra"),
+            expected,
+            "a refresh of the old spelling should not index it again"
+        );
     }
 
     #[test]
@@ -3246,16 +3265,35 @@ mod tests {
         w.files.write("Other.md", "See [[Plan]].\n", None).unwrap();
         // A write by another spelling is indexed and kept in history under the listed one.
         w.files.write("notes/plan.md", "zebra 2\n", None).unwrap();
-        assert_eq!(hits(&w, "zebra"), ["Notes/Plan.md"]);
-        assert_eq!(w.files.history("Notes/Plan.md", 10).unwrap().len(), 2);
+        assert_eq!(
+            hits(&w, "zebra"),
+            ["Notes/Plan.md"],
+            "a write by another spelling should be indexed under the listed one"
+        );
+        assert_eq!(
+            w.files.history("Notes/Plan.md", 10).unwrap().len(),
+            2,
+            "a write by another spelling should be kept in the listed path's history"
+        );
         let r = w
             .files
             .rename("notes/plan.md", "notes/Roadmap.md", true)
             .unwrap();
-        assert_eq!(r.path, "Notes/Roadmap.md");
-        assert_eq!(r.updated_links_in, ["Other.md"]);
+        assert_eq!(
+            r.path, "Notes/Roadmap.md",
+            "the destination folder as listed"
+        );
+        assert_eq!(
+            r.updated_links_in,
+            ["Other.md"],
+            "links to a note renamed by another spelling should be rewritten"
+        );
         assert_eq!(text(&w, "Other.md"), "See [[Roadmap]].\n");
-        assert_eq!(hits(&w, "zebra"), ["Notes/Roadmap.md"]);
+        assert_eq!(
+            hits(&w, "zebra"),
+            ["Notes/Roadmap.md"],
+            "no row should stay under the old or the typed spelling"
+        );
     }
 
     #[test]

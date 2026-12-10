@@ -1008,8 +1008,16 @@ pub(crate) mod tests {
         assert_eq!(v.spelled_destination("Plan.md").unwrap(), "Plan.md");
         assert!(v.spelled("../x").is_err());
         if ignores_case(dir.path()) {
-            assert_eq!(v.spelled("notes/plan.md").unwrap(), "Notes/Plan.md");
-            assert_eq!(v.spelled("notes/new.md").unwrap(), "Notes/new.md");
+            assert_eq!(
+                v.spelled("notes/plan.md").unwrap(),
+                "Notes/Plan.md",
+                "another spelling of an existing path should give the listed one"
+            );
+            assert_eq!(
+                v.spelled("notes/new.md").unwrap(),
+                "Notes/new.md",
+                "a new name keeps its spelling, its folder takes the listed one"
+            );
             // A rename keeps the new name as typed, only its folder takes the listed spelling.
             assert_eq!(
                 v.spelled_destination("notes/plan.md").unwrap(),

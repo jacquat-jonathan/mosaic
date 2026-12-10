@@ -82,3 +82,25 @@ test("typing doesn't recompute the native menu; opening a split does", async () 
     stop();
   }
 });
+
+test("a note saved again after it was deleted shows up in the tree again", async () => {
+  vi.useFakeTimers();
+  useVault.setState({ entries: [entry("Other.md")] }); // the tree no longer lists it
+  vi.spyOn(api, "read").mockResolvedValue({ path: "Note.md", kind: "markdown", content: "a", hash: "h0" } as never);
+  vi.spyOn(api, "write").mockResolvedValue({ path: "Note.md", hash: "h1" } as never);
+  const refresh = vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+  await ws().open("Note.md");
+  ws().edit("Note.md", "saved again");
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_MS + 10);
+  expect(isOwnWriteEcho("Note.md")).toBe(false);
+  const stop = await startVaultSync();
+  try {
+    window.dispatchEvent(
+      new CustomEvent("mock-vault-changed", { detail: { paths: ["Note.md"], root_missing: false } }),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+  }
+});

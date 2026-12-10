@@ -287,8 +287,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       if (w.review == null) {
         // Written, not proposed: the tree's entry is patched here, and the watcher's echo of this
         // write doesn't list the whole vault again (see sync.ts).
-        ownWrites.set(w.path, Date.now());
-        useVault.getState().wrote(w.path, new TextEncoder().encode(content).length);
+        // A path the tree doesn't list (a note saved again after it was deleted) is left to the
+        // watcher's report, which lists the tree again.
+        if (useVault.getState().wrote(w.path, new TextEncoder().encode(content).length))
+          ownWrites.set(w.path, Date.now());
       }
       if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
         mirrorAgentsSoon();

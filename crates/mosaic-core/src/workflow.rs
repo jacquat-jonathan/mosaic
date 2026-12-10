@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAX_QUEUE: usize = 100;
-/// `created in` runs of one workflow waiting at once. Every note copied in is its own chain, so
-/// without this a burst of new notes (an unzip, a sync) would queue 100 paid runs.
+/// `created in` runs of one workflow from other chains waiting at once. Every note copied in is its
+/// own chain, so without this a burst of new notes (an unzip, a sync) would queue 100 paid runs.
 pub const MAX_WAITING_EVENTS: usize = 10;
 const MAX_CHAIN_RUNS: usize = 20;
 const CHAIN_TTL: Duration = Duration::from_secs(30 * 60);
@@ -714,6 +714,7 @@ impl WorkflowQueue {
             _ => return Some("Manual and scheduled runs don't enter the queue.".into()),
         };
         let queue_full = self.jobs.len() >= MAX_QUEUE;
+        // Runs of the same chain are limited by `MAX_CHAIN_RUNS`; a burst is many chains.
         let burst = matches!(job.cause, RunCause::Event { .. })
             && self
                 .jobs
@@ -721,7 +722,7 @@ impl WorkflowQueue {
                 .filter(|j| {
                     j.root == job.root
                         && j.agent == job.agent
-                        && matches!(j.cause, RunCause::Event { .. })
+                        && matches!(&j.cause, RunCause::Event { chain: c, .. } if c.id != chain.id)
                 })
                 .count()
                 >= MAX_WAITING_EVENTS;

@@ -41,13 +41,11 @@ test("the To-do list and the graph view open from their own buttons", () => {
 });
 
 test("the bar follows the saved order and hides hidden items; right-click moves and hides them", () => {
-  useSettings
-    .getState()
-    .set("rail", {
-      sidebar: ["ai", "notes", "find"],
-      views: ["graph", "board", "todo", "calendar", "notifications"],
-      hidden: ["find", "feedback"],
-    });
+  useSettings.getState().set("rail", {
+    sidebar: ["ai", "notes", "find"],
+    views: ["graph", "board", "todo", "calendar", "notifications"],
+    hidden: ["find", "feedback"],
+  });
   render(<DestinationNavigation />);
   expect(screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual(["AI", "Files"]);
   const views = [...document.querySelectorAll(".destination-view")].map((node) => node.getAttribute("data-rail-item"));

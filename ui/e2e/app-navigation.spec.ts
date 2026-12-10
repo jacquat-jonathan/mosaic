@@ -314,16 +314,21 @@ test("sidebar resizing respects scale, persists width and fits narrow windows", 
   await page.screenshot({ path: testInfo.outputPath("sidebar-narrow.png") });
 });
 
-test("the left bar can be rearranged by dragging, from its menu and in Settings, and is remembered", async ({ page }) => {
+test("the left bar can be rearranged by dragging, from its menu and in Settings, and is remembered", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Open folder…", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Destinations", exact: true });
-  const order = () => nav.locator("[data-rail-item]").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-rail-item")));
+  const order = () =>
+    nav.locator("[data-rail-item]").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-rail-item")));
   await expect.poll(order).toEqual(["notes", "find", "ai", "board", "todo", "calendar", "graph", "notifications"]);
   // Drag the graph view above the Board.
-  await nav.getByRole("button", { name: "Graph view", exact: true }).dragTo(nav.getByRole("button", { name: "Board", exact: true }), {
-    targetPosition: { x: 10, y: 2 },
-  });
+  await nav
+    .getByRole("button", { name: "Graph view", exact: true })
+    .dragTo(nav.getByRole("button", { name: "Board", exact: true }), {
+      targetPosition: { x: 10, y: 2 },
+    });
   await expect.poll(order).toEqual(["notes", "find", "ai", "graph", "board", "todo", "calendar", "notifications"]);
   // Right-click hides an item.
   await nav.getByRole("button", { name: "Calendar", exact: true }).click({ button: "right" });
@@ -333,7 +338,10 @@ test("the left bar can be rearranged by dragging, from its menu and in Settings,
   await nav.getByRole("button", { name: "Board", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Customize left bar…" }).click();
   const leftBar = page.getByRole("region", { name: "Left bar", exact: true });
-  await expect(leftBar.getByRole("switch", { name: "Show Calendar", exact: true })).toHaveAttribute("aria-checked", "false");
+  await expect(leftBar.getByRole("switch", { name: "Show Calendar", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
   await leftBar.getByRole("switch", { name: "Show Calendar", exact: true }).click();
   await leftBar.getByRole("button", { name: "Move To-do list up", exact: true }).click();
   await expect.poll(order).toEqual(["notes", "find", "ai", "graph", "todo", "board", "calendar", "notifications"]);
@@ -342,7 +350,10 @@ test("the left bar can be rearranged by dragging, from its menu and in Settings,
   await page.getByRole("button", { name: "Open folder…", exact: true }).click();
   await expect.poll(order).toEqual(["notes", "find", "ai", "graph", "todo", "board", "calendar", "notifications"]);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("button", { name: "Workspace", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections", exact: true })
+    .getByRole("button", { name: "Workspace", exact: true })
+    .click();
   await page.getByRole("button", { name: "Reset left bar", exact: true }).click();
   await expect.poll(order).toEqual(["notes", "find", "ai", "board", "todo", "calendar", "graph", "notifications"]);
 });

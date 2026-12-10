@@ -110,9 +110,7 @@ function loadPrefs(): Prefs {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as Partial<Prefs> | null;
     if (!saved) return d;
     return {
-      destination: ["notes", "find", "ai"].includes(saved.destination ?? "")
-        ? saved.destination!
-        : d.destination,
+      destination: ["notes", "find", "ai"].includes(saved.destination ?? "") ? saved.destination! : d.destination,
       aiSection: saved.aiSection === "automations" ? "automations" : "chats",
       sidebarWidth: typeof saved.sidebarWidth === "number" ? clampPanel(saved.sidebarWidth) : d.sidebarWidth,
       rightWidth: typeof saved.rightWidth === "number" ? clampPanel(saved.rightWidth) : d.rightWidth,

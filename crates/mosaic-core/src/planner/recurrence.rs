@@ -339,7 +339,7 @@ fn matches_pattern(rule: &Rule, base: NaiveDate, date: NaiveDate) -> bool {
     }
 }
 
-fn local_datetime(tz: Tz, value: NaiveDateTime) -> Result<DateTime<Tz>> {
+pub(super) fn local_datetime(tz: Tz, value: NaiveDateTime) -> Result<DateTime<Tz>> {
     // Ambiguous (fall-back) times resolve to the first occurrence. A time inside a spring-forward
     // gap is shifted forward by the gap length (02:30 -> 03:30), by applying the UTC offset that
     // was in force the day before (assumes no other offset change in between).
@@ -498,17 +498,20 @@ fn expand_rfc(
     from: NaiveDate,
     to: NaiveDate,
 ) -> Result<Vec<(String, String, String)>> {
-    let tz: rrule::Tz = event
+    let zone = event
         .timezone
         .parse::<Tz>()
-        .map_err(|_| Error::Invalid("invalid recurrence timezone".into()))?
-        .into();
+        .map_err(|_| Error::Invalid("invalid recurrence timezone".into()))?;
+    let tz: rrule::Tz = zone.into();
+    // Local midnights go through the gap-tolerant conversion: in zones whose clocks jump at
+    // 00:00 (Havana, Cairo, Santiago, ...) midnight does not exist on the transition day.
+    let midnight = |date: NaiveDate| -> Result<DateTime<rrule::Tz>> {
+        Ok(local_datetime(zone, date.and_hms_opt(0, 0, 0).unwrap())?.with_timezone(&tz))
+    };
     let start = if event.all_day {
         let date = NaiveDate::parse_from_str(&event.start_value, "%Y-%m-%d")
             .map_err(|_| Error::Invalid("invalid recurring start".into()))?;
-        tz.from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
-            .earliest()
-            .ok_or_else(|| Error::Invalid("invalid recurring start".into()))?
+        midnight(date)?
     } else {
         DateTime::parse_from_rfc3339(&event.start_value)
             .map_err(|_| Error::Invalid("invalid recurring start".into()))?
@@ -543,17 +546,12 @@ fn expand_rfc(
             u64::try_from(duration.num_days().max(0)).unwrap_or(0) + 2,
         ))
         .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?;
-    let after = tz
-        .from_local_datetime(&after_date.and_hms_opt(0, 0, 0).unwrap())
-        .earliest()
-        .ok_or_else(|| Error::Invalid("invalid calendar range".into()))?;
+    let after = midnight(after_date)?;
     let before_date = to
         .succ_opt()
         .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?;
-    let before = tz
-        .from_local_datetime(&before_date.and_hms_opt(0, 0, 0).unwrap())
-        .latest()
-        .ok_or_else(|| Error::Invalid("invalid calendar range".into()))?;
+    // Occurrences are filtered by local date below, so a boundary shifted by a gap is harmless.
+    let before = midnight(before_date)?;
     // The library bounds both expansion work and output, including hostile/impossible rules.
     let generated = rrule::RRuleSet::new(start)
         .rrule(rule)
@@ -979,6 +977,33 @@ mod tests {
             }
             assert!(expand(&event, d(10), d(10)).unwrap().is_empty(), "{rule}");
         }
+    }
+
+    #[test]
+    fn rfc_ranges_bordering_a_midnight_dst_gap_still_expand() {
+        // Havana skips 00:00–01:00 on 2026-03-08, Cairo on 2026-04-24. A timed UNTIL takes the
+        // RFC path, whose range boundaries are local midnights.
+        let mut havana = daily_at("2026-03-01T15:00:00.000Z", "2026-03-01T16:00:00.000Z");
+        havana.timezone = "America/Havana".into();
+        havana.recurrence_rule = Some("FREQ=DAILY;UNTIL=20261231T235959Z".into());
+        let d = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        for day in [7, 8, 9, 10] {
+            assert_eq!(
+                expand(&havana, d(3, day), d(3, day)).unwrap().len(),
+                1,
+                "03-{day}"
+            );
+        }
+        let mut cairo = havana.clone();
+        cairo.timezone = "Africa/Cairo".into();
+        cairo.all_day = true;
+        cairo.start_value = "2026-04-24".into();
+        cairo.end_value = "2026-04-25".into();
+        cairo.recurrence_rule = Some("FREQ=WEEKLY;BYDAY=FR;UNTIL=20261231T235959Z".into());
+        assert_eq!(
+            expand(&cairo, d(4, 23), d(4, 26)).unwrap()[0].0,
+            "2026-04-24".to_string()
+        );
     }
 
     #[test]

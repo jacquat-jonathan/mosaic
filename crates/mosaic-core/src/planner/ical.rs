@@ -375,7 +375,8 @@ fn read_ical_date(
     let mut parameters = field.1.clone();
     for (key, value) in &mut parameters {
         if key.eq_ignore_ascii_case("TZID") {
-            if let Some(alias) = aliases.get(*value) {
+            let unquoted = value.trim_matches('"');
+            if let Some(alias) = aliases.get(*value).or_else(|| aliases.get(unquoted)) {
                 *value = alias;
             }
             if canonical_timezone(value).is_err() && !field.2.ends_with('Z') {
@@ -469,7 +470,13 @@ fn parse_event(
             None
         })
         .ok_or_else(|| Error::Invalid(format!("VEVENT {uid:?} is missing DTSTART")))?;
-    let start = read_ical_date(start, fallback, aliases, warnings, &title)?;
+    let utc_anchored = start.2.trim().ends_with('Z');
+    let mut start = read_ical_date(start, fallback, aliases, warnings, &title)?;
+    // A series anchored in UTC repeats at the same UTC time: re-anchoring it to the fallback
+    // zone's wall clock would move it an hour at each DST change and break its UTC EXDATEs.
+    if utc_anchored && !start.0 && get("RRULE").is_some() {
+        start.2 = "UTC".into();
+    }
     let mut excluded = Vec::new();
     for field in fields
         .iter()
@@ -509,16 +516,17 @@ fn parse_event(
     let rule = get("RRULE").map(|field| field.2.trim().to_string());
     let recurrence_rule = match super::recurrence::normalize_rule(rule).and_then(|rule| {
         if let Some(rule) = &rule {
-            let tz: rrule::Tz = start.2.parse::<Tz>().unwrap().into();
+            let zone = start.2.parse::<Tz>().unwrap();
+            let tz: rrule::Tz = zone.into();
             let date = if start.0 {
-                tz.from_local_datetime(
-                    &NaiveDate::parse_from_str(&start.1, "%Y-%m-%d")
+                super::recurrence::local_datetime(
+                    zone,
+                    NaiveDate::parse_from_str(&start.1, "%Y-%m-%d")
                         .unwrap()
                         .and_hms_opt(0, 0, 0)
                         .unwrap(),
-                )
-                .earliest()
-                .ok_or_else(|| Error::Invalid("invalid recurring start".into()))?
+                )?
+                .with_timezone(&tz)
             } else {
                 DateTime::parse_from_rfc3339(&start.1)
                     .unwrap()
@@ -672,6 +680,167 @@ fn parse_event(
     Ok(result)
 }
 
+/// `±HHMM[SS]` from TZOFFSETFROM / TZOFFSETTO, in seconds east of UTC.
+fn utc_offset(value: &str) -> Option<i32> {
+    let value = value.trim();
+    let (sign, digits) = match value.as_bytes().first()? {
+        b'+' => (1, &value[1..]),
+        b'-' => (-1, &value[1..]),
+        _ => return None,
+    };
+    if !(digits.len() == 4 || digits.len() == 6) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let part =
+        |range: std::ops::Range<usize>| digits.get(range).and_then(|v| v.parse::<i32>().ok());
+    let seconds = part(0..2)? * 3600 + part(2..4)? * 60 + part(4..6).unwrap_or(0);
+    Some(sign * seconds)
+}
+
+/// The IANA zone that keeps the same UTC offsets as a `VTIMEZONE` definition this year, for
+/// custom zones such as Outlook's "Customized Time Zone" or `tzone://Microsoft/Utc`. A fixed
+/// offset of whole hours maps to `UTC` or an `Etc/GMT±N` zone. `None` when nothing matches.
+fn vtimezone_zone(block: &[String]) -> Option<String> {
+    use chrono::{Datelike as _, Offset as _};
+    struct Observance {
+        start: NaiveDateTime,
+        from: i32,
+        to: i32,
+        rule: Option<String>,
+        dates: Vec<NaiveDateTime>,
+    }
+    let mut observances = Vec::new();
+    let mut current: Option<Vec<IcalProperty<'_>>> = None;
+    for line in block {
+        let Some(field) = property(line) else {
+            continue;
+        };
+        let (name, value) = (field.0, field.2);
+        if name.eq_ignore_ascii_case("BEGIN")
+            && (value.eq_ignore_ascii_case("STANDARD") || value.eq_ignore_ascii_case("DAYLIGHT"))
+        {
+            current = Some(Vec::new());
+        } else if name.eq_ignore_ascii_case("END") && current.is_some() {
+            let fields = current.take()?;
+            let get = |key: &str| {
+                fields
+                    .iter()
+                    .find(|f| f.0.eq_ignore_ascii_case(key))
+                    .map(|f| f.2.trim())
+            };
+            let local = |value: &str| {
+                NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()
+            };
+            observances.push(Observance {
+                start: local(get("DTSTART")?)?,
+                from: utc_offset(get("TZOFFSETFROM")?)?,
+                to: utc_offset(get("TZOFFSETTO")?)?,
+                rule: get("RRULE").map(str::to_string),
+                dates: fields
+                    .iter()
+                    .filter(|f| f.0.eq_ignore_ascii_case("RDATE"))
+                    .flat_map(|f| f.2.split(','))
+                    .filter_map(local)
+                    .collect(),
+            });
+        } else if let Some(fields) = &mut current {
+            fields.push(field);
+        }
+    }
+    let first = observances.first()?;
+    let year = Utc::now().year();
+    let window = |y: i32| {
+        NaiveDate::from_ymd_opt(y, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+    };
+    // Every onset (UTC instant, offset after it) from last year to next year.
+    let mut onsets = Vec::new();
+    for observance in &observances {
+        let mut local_onsets = observance.dates.clone();
+        local_onsets.push(observance.start);
+        if let Some(rule) = &observance.rule {
+            // Onsets are computed on the local clock, written as UTC so the library adds no zone.
+            let set = format!(
+                "DTSTART:{}Z\nRRULE:{rule}",
+                observance.start.format("%Y%m%dT%H%M%S")
+            )
+            .parse::<rrule::RRuleSet>()
+            .ok()?;
+            let utc = |at: NaiveDateTime| at.and_utc().with_timezone(&rrule::Tz::UTC);
+            let generated = set
+                .after(utc(window(year - 1)))
+                .before(utc(window(year + 2)))
+                .all(64);
+            local_onsets.extend(generated.dates.iter().map(|date| date.naive_utc()));
+        }
+        onsets.extend(local_onsets.into_iter().map(|local| {
+            (
+                local - Duration::seconds(i64::from(observance.from)),
+                observance.to,
+            )
+        }));
+    }
+    onsets.sort();
+    let offset_at = |at: NaiveDateTime| {
+        onsets
+            .iter()
+            .rev()
+            .find(|(onset, _)| *onset <= at)
+            .map_or(first.from, |(_, to)| *to)
+    };
+    let mut samples = vec![
+        NaiveDate::from_ymd_opt(year, 1, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap(),
+        NaiveDate::from_ymd_opt(year, 7, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap(),
+    ];
+    for (onset, _) in onsets.iter().filter(|(onset, _)| onset.year() == year) {
+        samples.push(*onset - Duration::seconds(1));
+        samples.push(*onset);
+    }
+    let expected = samples.iter().map(|at| offset_at(*at)).collect::<Vec<_>>();
+    if expected.iter().all(|offset| *offset == expected[0]) {
+        let offset = expected[0];
+        if offset == 0 {
+            return Some("UTC".into());
+        }
+        if offset % 3600 == 0 {
+            // Etc zones count the other way: UTC+1 is Etc/GMT-1.
+            let name = format!("Etc/GMT{:+}", -offset / 3600);
+            return name.parse::<Tz>().is_ok().then_some(name);
+        }
+    }
+    let matches = |zone: &Tz| {
+        samples.iter().zip(&expected).all(|(at, offset)| {
+            zone.offset_from_utc_datetime(at).fix().local_minus_utc() == *offset
+        })
+    };
+    // Prefer the regions most feeds come from, then the first name alphabetically.
+    let regions = [
+        "Europe/",
+        "America/",
+        "Asia/",
+        "Australia/",
+        "Pacific/",
+        "Africa/",
+        "Atlantic/",
+        "Indian/",
+    ];
+    regions.iter().find_map(|region| {
+        chrono_tz::TZ_VARIANTS
+            .iter()
+            .filter(|zone| zone.name().starts_with(region))
+            .find(|zone| matches(zone))
+            .map(|zone| zone.name().to_string())
+    })
+}
+
 fn parse(content: &str, fallback_timezone: &str) -> Result<ParsedCalendar> {
     if content.len() > 10 * 1024 * 1024 {
         return Err(Error::Invalid(
@@ -693,20 +862,31 @@ fn parse(content: &str, fallback_timezone: &str) -> Result<ParsedCalendar> {
             "input is not a complete iCalendar document".into(),
         ));
     }
-    let mut aliases = HashMap::new();
-    let mut zone_id = None;
+    let mut aliases = HashMap::<String, String>::new();
+    let mut zone_id: Option<String> = None;
     let mut inside_zone = false;
+    let mut zone_lines = Vec::new();
     for line in &lines {
         if line.eq_ignore_ascii_case("BEGIN:VTIMEZONE") {
             inside_zone = true;
             zone_id = None;
+            zone_lines.clear();
         }
         if line.eq_ignore_ascii_case("END:VTIMEZONE") {
             inside_zone = false;
+            // A custom zone with no IANA name: match its offsets and rules to one.
+            if let Some(id) = &zone_id
+                && !aliases.contains_key(id)
+                && canonical_timezone(id).is_err()
+                && let Some(zone) = vtimezone_zone(&zone_lines)
+            {
+                aliases.insert(id.clone(), zone);
+            }
         }
         if !inside_zone {
             continue;
         }
+        zone_lines.push(line.clone());
         if let Some((name, _, value)) = property(line) {
             if name.eq_ignore_ascii_case("TZID") {
                 zone_id = Some(value.to_string());
@@ -1047,7 +1227,9 @@ impl PlannerStore {
                                 && series.trashed_at.is_none()
                                 && series.archived_at.is_none() =>
                         {
-                            super::recurrence::expand(&series, date, date)?
+                            // A series that cannot be expanded keeps the override standalone.
+                            super::recurrence::expand(&series, date, date)
+                                .unwrap_or_default()
                                 .into_iter()
                                 .find(|(occurrence, start, _)| *occurrence == key || *start == key)
                         }
@@ -1475,7 +1657,11 @@ pub fn overlay_occurrences(
             archived_at: None,
             trashed_at: None,
         };
-        for (key, start, end) in super::recurrence::expand(&event, from_date, to_date)? {
+        // One event that cannot be expanded must not hide the rest of the feed.
+        let Ok(expanded) = super::recurrence::expand(&event, from_date, to_date) else {
+            continue;
+        };
+        for (key, start, end) in expanded {
             if is_rdate
                 && explicit_exclusions
                     .get(&parsed.uid)
@@ -1562,6 +1748,85 @@ mod compatibility_tests {
 
     fn overlays(content: &str, from: &str, to: &str) -> Vec<OverlayOccurrence> {
         overlay_occurrences(content, "test", "Test", None, from, to, "UTC").unwrap()
+    }
+
+    #[test]
+    fn utc_anchored_series_keep_their_utc_time_and_exclusions_across_dst() {
+        let content = calendar(&event(
+            "UID:utc\nSUMMARY:Sync\nDTSTART:20260105T140000Z\nDTEND:20260105T143000Z\nRRULE:FREQ=WEEKLY\nEXDATE:20260406T140000Z",
+        ));
+        let found = overlay_occurrences(
+            &content,
+            "s",
+            "S",
+            None,
+            "2026-03-23",
+            "2026-04-13",
+            "Europe/Zurich",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|item| item.start_value)
+        .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            vec![
+                "2026-03-23T14:00:00.000Z",
+                "2026-03-30T14:00:00.000Z",
+                "2026-04-13T14:00:00.000Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn one_event_that_cannot_be_expanded_does_not_hide_the_feed() {
+        let content = calendar(&format!(
+            "{}\n{}",
+            event("UID:ok\nSUMMARY:Fine\nDTSTART:20260310T090000Z\nDTEND:20260310T100000Z"),
+            // Far more than the expansion limit in one day.
+            event(
+                "UID:bad\nSUMMARY:Busy\nDTSTART:20260310T000000Z\nDTEND:20260310T000001Z\nRRULE:FREQ=SECONDLY"
+            ),
+        ));
+        let found = overlays(&content, "2026-03-10", "2026-03-10");
+        assert!(found.iter().any(|item| item.uid == "ok"));
+    }
+
+    #[test]
+    fn custom_vtimezone_definitions_map_to_a_zone_with_the_same_rules() {
+        let zone =
+            |id: &str, body: &str| format!("BEGIN:VTIMEZONE\nTZID:{id}\n{body}\nEND:VTIMEZONE");
+        let central_europe = zone(
+            "Customized Time Zone",
+            "BEGIN:STANDARD\nDTSTART:16010101T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\nEND:DAYLIGHT",
+        );
+        let utc = zone(
+            "tzone://Microsoft/Utc",
+            "BEGIN:STANDARD\nDTSTART:16010101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0000\nEND:STANDARD",
+        );
+        let content = calendar(&format!(
+            "{central_europe}\n{utc}\n{}\n{}",
+            event(
+                "UID:a\nSUMMARY:Winter\nDTSTART;TZID=Customized Time Zone:20260310T090000\nDTEND;TZID=Customized Time Zone:20260310T100000"
+            ),
+            event(
+                "UID:b\nSUMMARY:Summer\nDTSTART;TZID=\"tzone://Microsoft/Utc\":20260710T090000\nDTEND;TZID=\"tzone://Microsoft/Utc\":20260710T100000"
+            ),
+        ));
+        let found = overlay_occurrences(
+            &content,
+            "s",
+            "S",
+            None,
+            "2026-03-01",
+            "2026-07-31",
+            "America/New_York",
+        )
+        .unwrap();
+        assert_eq!(found[0].start_value, "2026-03-10T08:00:00.000Z");
+        assert_eq!(found[1].start_value, "2026-07-10T09:00:00.000Z");
+        assert_eq!(found[1].timezone, "UTC");
+        assert!(ical_warnings(&content, "UTC").unwrap().is_empty());
     }
 
     #[test]

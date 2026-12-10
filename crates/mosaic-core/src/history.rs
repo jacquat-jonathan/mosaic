@@ -14,6 +14,8 @@ const KEEP_PER_FILE: i64 = 50;
 const KEEP_DAYS: i64 = 60;
 /// The app's autosaves to one file within this window become a single version.
 const COALESCE_MS: i64 = 10 * 60 * 1000;
+/// How long the history waits for a database another process holds.
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Text files above this size get no history.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -147,15 +149,14 @@ fn legacy_db_path(cache: &Path, vault_root: &Path) -> PathBuf {
 }
 
 /// Copies an old history into `db`, once: the old file is kept, marked as migrated.
-fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
+fn migrate(legacy: &Path, db: &Path, id: &str, busy: std::time::Duration) -> Result<bool> {
     let marker = legacy.with_extension("db.migrated");
     if !legacy.is_file() || marker.exists() {
         return Ok(false);
     }
     let src = Connection::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(sql_err)?;
-    src.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(sql_err)?;
+    src.busy_timeout(busy).map_err(sql_err)?;
     // A first read waits at most the busy timeout; the copy below retries a busy file forever.
     src.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
         r.get::<_, i64>(0)
@@ -185,12 +186,12 @@ fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
 }
 
 /// Whether the database file is damaged (not merely busy or unreadable): only then is it set aside.
-fn is_damaged(db: &Path) -> bool {
+fn is_damaged(db: &Path, busy: std::time::Duration) -> bool {
     let Ok(conn) = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
     else {
         return false;
     };
-    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    let _ = conn.busy_timeout(busy);
     match conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)) {
         Ok(result) => result != "ok",
         Err(rusqlite::Error::SqliteFailure(e, _)) => matches!(
@@ -227,6 +228,16 @@ impl History {
 
     /// `open_for` with explicit folders: `support` for the history, `cache` for the old one.
     pub fn open_in(vault_root: &Path, support: &Path, cache: Option<&Path>) -> Result<Self> {
+        Self::open_in_waiting(vault_root, support, cache, BUSY_TIMEOUT)
+    }
+
+    /// `open_in`, waiting at most `busy` for a database another process holds.
+    fn open_in_waiting(
+        vault_root: &Path,
+        support: &Path,
+        cache: Option<&Path>,
+        busy: std::time::Duration,
+    ) -> Result<Self> {
         let vault = crate::vault_id::identify(vault_root)?;
         let dir = support.join("vaults").join(&vault.id);
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
@@ -237,12 +248,12 @@ impl History {
             // Under the vault's current path, or the one it had before it was moved.
             for root in std::iter::once(vault_root).chain(vault.moved_from.as_deref()) {
                 let legacy = legacy_db_path(cache, root);
-                match migrate(&legacy, &db, &vault.id) {
+                match migrate(&legacy, &db, &vault.id, busy) {
                     Ok(true) => break,
                     Ok(false) => {}
                     // A damaged old file is marked, so it isn't retried on every open (it stays
                     // where it is). Any other failure may pass: the open fails and is tried again.
-                    Err(e) if is_damaged(&legacy) => {
+                    Err(e) if is_damaged(&legacy, busy) => {
                         let _ = std::fs::write(
                             legacy.with_extension("db.migrated"),
                             format!("not moved to vault {}: {e}\n", vault.id),
@@ -252,10 +263,10 @@ impl History {
                 }
             }
         }
-        match Self::open_at(&db) {
-            Err(e) if is_damaged(&db) => {
+        match Self::open_at_waiting(&db, busy) {
+            Err(e) if is_damaged(&db, busy) => {
                 let aside = set_aside(&db).map_err(|_| e)?;
-                let mut h = Self::open_at(&db)?;
+                let mut h = Self::open_at_waiting(&db, busy)?;
                 h.set_aside = Some(aside);
                 Ok(h)
             }
@@ -270,17 +281,20 @@ impl History {
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory().map_err(sql_err)?)
+        Self::init(Connection::open_in_memory().map_err(sql_err)?, BUSY_TIMEOUT)
     }
 
     /// A history in a given database file (tests where two workspaces share one history).
     pub fn open_at(db: &Path) -> Result<Self> {
-        Self::init(Connection::open(db).map_err(sql_err)?)
+        Self::open_at_waiting(db, BUSY_TIMEOUT)
     }
 
-    fn init(conn: Connection) -> Result<Self> {
-        conn.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(sql_err)?;
+    fn open_at_waiting(db: &Path, busy: std::time::Duration) -> Result<Self> {
+        Self::init(Connection::open(db).map_err(sql_err)?, busy)
+    }
+
+    fn init(conn: Connection, busy: std::time::Duration) -> Result<Self> {
+        conn.busy_timeout(busy).map_err(sql_err)?;
         crate::index::retry_busy(|| conn.pragma_update(None, "journal_mode", "WAL"))
             .map_err(sql_err)?;
         conn.execute_batch(
@@ -969,7 +983,8 @@ mod tests {
             .pragma_update(None, "journal_mode", "DELETE")
             .unwrap();
         old.conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        assert!(History::open_in(&root, &support, Some(&cache)).is_err());
+        let short = std::time::Duration::from_millis(20);
+        assert!(History::open_in_waiting(&root, &support, Some(&cache), short).is_err());
         assert!(!legacy.with_extension("db.migrated").exists());
         old.conn.execute_batch("COMMIT").unwrap();
         drop(old);

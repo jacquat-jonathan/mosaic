@@ -19,6 +19,8 @@ pub struct Vault {
     root: PathBuf,
     /// Refuse malformed canvases, drawings, charts and JSON (see `validate`). Off for the app.
     validate: AtomicBool,
+    /// How long a write waits for another Mosaic process's write to this vault (`write_lock`).
+    lock_wait: std::time::Duration,
 }
 
 impl Clone for Vault {
@@ -26,6 +28,7 @@ impl Clone for Vault {
         Self {
             root: self.root.clone(),
             validate: AtomicBool::new(self.validate.load(Ordering::Relaxed)),
+            lock_wait: self.lock_wait,
         }
     }
 }
@@ -197,6 +200,7 @@ impl Vault {
         Ok(Vault {
             root,
             validate: AtomicBool::new(false),
+            lock_wait: LOCK_WAIT,
         })
     }
 
@@ -461,6 +465,13 @@ impl Vault {
         }
     }
 
+    /// Sets how long writes wait for another process's write (tests use short, explicit limits).
+    #[cfg(test)]
+    pub(crate) fn with_lock_wait(mut self, wait: std::time::Duration) -> Self {
+        self.lock_wait = wait;
+        self
+    }
+
     /// Turns on checking of structured files on write (for the CLI and MCP server).
     pub fn set_validate(&self, on: bool) {
         self.validate.store(on, Ordering::Relaxed);
@@ -677,7 +688,7 @@ impl Vault {
         let Ok(file) = opts.open(dir.join(format!("{}.lock", &key[..16]))) else {
             return Ok(WriteLock(None));
         };
-        let deadline = std::time::Instant::now() + LOCK_WAIT;
+        let deadline = std::time::Instant::now() + self.lock_wait;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(WriteLock(Some(file))),
@@ -1573,8 +1584,12 @@ mod tests {
     fn appends_from_two_processes_at_once_are_all_kept() {
         let (d, v) = vault();
         v.write("Daily.md", "# Today\n", None).unwrap();
-        // Two vaults on one folder stand for the app and an agent's MCP server.
-        let other = Vault::open(d.path()).unwrap();
+        // Two vaults on one folder stand for the app and an agent's MCP server. The limit is
+        // generous so a slow machine can't fail this; the timeout itself is tested on its own.
+        let v = v.with_lock_wait(std::time::Duration::from_secs(600));
+        let other = Vault::open(d.path())
+            .unwrap()
+            .with_lock_wait(std::time::Duration::from_secs(600));
         std::thread::scope(|s| {
             for (who, vault) in [("app", &v), ("agent", &other)] {
                 s.spawn(move || {
@@ -1596,7 +1611,10 @@ mod tests {
     fn a_compare_and_swap_write_under_contention_never_loses_an_edit() {
         let (d, v) = vault();
         v.write("n.md", "0", None).unwrap();
-        let other = Vault::open(d.path()).unwrap();
+        let v = v.with_lock_wait(std::time::Duration::from_secs(600));
+        let other = Vault::open(d.path())
+            .unwrap()
+            .with_lock_wait(std::time::Duration::from_secs(600));
         // Each side reads, then writes back one more with the hash it read; a lost update would
         // leave the count short.
         let bump = |vault: &Vault| {
@@ -1616,6 +1634,23 @@ mod tests {
             s.spawn(|| bump(&other));
         });
         assert_eq!(fs::read_to_string(d.path().join("n.md")).unwrap(), "80");
+    }
+
+    #[test]
+    fn a_write_gives_up_with_a_clear_error_while_another_process_holds_the_lock() {
+        let (d, v) = vault();
+        v.write("n.md", "0", None).unwrap();
+        let held = v.write_lock("n.md").unwrap();
+        assert!(held.0.is_some(), "locking is available here");
+        let other = Vault::open(d.path())
+            .unwrap()
+            .with_lock_wait(std::time::Duration::from_millis(20));
+        let err = other.write("n.md", "1", None).unwrap_err();
+        assert!(err.to_string().contains("still writing"), "{err}");
+        assert!(other.append("n.md", "1").is_err());
+        drop(held);
+        other.write("n.md", "1", None).unwrap();
+        assert_eq!(fs::read_to_string(d.path().join("n.md")).unwrap(), "1");
     }
 
     #[test]

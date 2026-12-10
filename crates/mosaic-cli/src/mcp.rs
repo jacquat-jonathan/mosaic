@@ -1025,6 +1025,32 @@ mod tests {
 /// Largest file an agent can add in one `import_file` call.
 const MAX_IMPORT_BYTES: usize = 20 * 1024 * 1024;
 
+/// The longest JSON-RPC message the server reads: a 20 MB `import_file` in base64 (4/3 of it) with
+/// room for the rest of the call. Longer lines are dropped by the transport without a reply.
+const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+
+/// `import_file`'s data: base64 with or without padding, line breaks and spaces ignored, at most
+/// `MAX_IMPORT_BYTES` once decoded.
+fn decode_import(data: &str) -> Result<Vec<u8>, Error> {
+    use base64::Engine;
+    use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+    let engine = GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    let compact: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let bytes = engine
+        .decode(compact)
+        .map_err(|e| Error::Invalid(format!("data isn't valid base64: {e}")))?;
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(Error::Invalid(format!(
+            "the file is {:.1} MB; the limit is 20 MB",
+            bytes.len() as f64 / 1_048_576.0
+        )));
+    }
+    Ok(bytes)
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct RenderArgs {
     /// Vault-relative path of a .canvas (or .svg) file.
@@ -2676,21 +2702,12 @@ impl MosaicMcp {
         description = "Add a binary file (image, PDF…) from base64 data. Never overwrites: a taken name gets \" 1\", \" 2\"… Returns the path used. Embed images in notes with ![[name.png]]."
     )]
     async fn import_file(&self, Parameters(a): Parameters<ImportArgs>) -> ToolResult {
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(a.data.trim())
-            .map_err(|e| err(Error::Invalid(format!("data isn't valid base64: {e}"))))?;
-        if bytes.len() > MAX_IMPORT_BYTES {
-            return Err(err(Error::Invalid(format!(
-                "the file is {} MB; the limit is 20 MB",
-                bytes.len() / 1_048_576
-            ))));
-        }
+        let bytes = decode_import(&a.data).map_err(err)?;
         self.ws()
             .files
             .import(&a.path, &bytes)
             .map_err(err)
-            .and_then(ok)
+            .and_then(written)
     }
 
     #[tool(
@@ -3211,7 +3228,13 @@ pub async fn serve(
     may_change: Option<Vec<String>>,
 ) -> anyhow::Result<()> {
     let service = MosaicMcp::new(ws, mode, pinned, may_change)
-        .serve(rmcp::transport::stdio())
+        .serve(
+            rmcp::transport::async_rw::AsyncRwTransport::new_server(
+                tokio::io::stdin(),
+                tokio::io::stdout(),
+            )
+            .with_max_line_length(MAX_MESSAGE_BYTES),
+        )
         .await?;
     service.waiting().await?;
     Ok(())

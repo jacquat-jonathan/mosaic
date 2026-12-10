@@ -2204,6 +2204,10 @@ fn changes_in_a_reviewed_folder_become_proposals() {
     );
     assert!(!err, "{image}");
     assert!(image["review"].is_i64());
+    assert!(
+        image["note"].as_str().unwrap().contains("Proposed"),
+        "{image}"
+    );
     assert!(!root.join("Drafts/pic.png").exists());
 }
 
@@ -3794,4 +3798,27 @@ fn a_restricted_agents_moves_propose_link_changes_outside_may_change() {
         "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md)."
     );
     assert_eq!(read(&root, "Daily/Sub/D.md"), "Up: [A](../A2.md)");
+}
+
+/// A file near the 20 MB import limit fits in one message, so the call always gets an answer;
+/// base64 with line breaks or without padding is accepted.
+#[test]
+fn large_imports_are_answered_and_base64_is_lenient() {
+    use base64::Engine;
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    // Over the limit (its base64 is about 28 MB): refused with the real size, not dropped.
+    let big = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 21 * 1024 * 1024]);
+    let (err, out) = c.call("import_file", json!({ "path": "big.bin", "data": big }));
+    assert!(err, "{out}");
+    assert!(
+        out["message"].as_str().unwrap().contains("21.0 MB"),
+        "{out}"
+    );
+    // Wrapped lines and no padding ("png" and "pn").
+    let (err, out) = c.call("import_file", json!({ "path": "a.png", "data": "cG\n5n" }));
+    assert!(!err, "{out}");
+    let (err, out) = c.call("import_file", json!({ "path": "b.png", "data": "cG4" }));
+    assert!(!err, "{out}");
+    assert_eq!(std::fs::read(dir.path().join("b.png")).unwrap(), b"pn");
 }

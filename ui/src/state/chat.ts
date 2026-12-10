@@ -78,13 +78,15 @@ export const useChat = create<ChatState>((set, get) => ({
   chats: {},
   storageError: null,
   restore(root) {
+    // What the vault being left still had to save is saved now, under its own keys.
+    flushChats();
     for (const c of Object.values(get().chats)) if (c.run !== null && c.run > 0) void api.chatStop(c.run);
     early.clear();
     pending.clear();
     const chats: Record<string, Conversation> = {};
     let storageError: string | null = null;
     try {
-      const saved = JSON.parse(localStorage.getItem(`mosaic:chats:${root}`) ?? "{}");
+      const saved = loadChats(root);
       for (const [id, value] of Object.entries(saved)) {
         const c = value as Conversation;
         if (!c || c.id !== id || !Array.isArray(c.items) || typeof c.title !== "string") continue;
@@ -108,6 +110,9 @@ export const useChat = create<ChatState>((set, get) => ({
     } catch {
       storageError = "Saved chats could not be loaded from app storage.";
     }
+    written.clear();
+    for (const c of Object.values(chats)) written.set(c.id, savedForm(c));
+    writtenDrafts = draftsOf(chats);
     set({ root, chats, storageError });
   },
   create(context = []) {
@@ -208,15 +213,97 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 }));
+// Chats are saved one key per chat (`mosaic:chat:<root>:<id>`) with a list of ids
+// (`mosaic:chats:<root>:index`), and drafts apart (`mosaic:chat-drafts:<root>`), a moment after the
+// last change: typing or a streaming answer rewrites only the chat that changed, and not on every
+// keystroke or event. Mosaic 1.0 and earlier kept every chat of a vault in `mosaic:chats:<root>`.
+const SAVE_DELAY_MS = 500;
+const indexKey = (root: string) => `mosaic:chats:${root}:index`;
+const chatKey = (root: string, id: string) => `mosaic:chat:${root}:${id}`;
+const draftsKey = (root: string) => `mosaic:chat-drafts:${root}`;
+const legacyKey = (root: string) => `mosaic:chats:${root}`;
+/** What is in storage now, per chat id (without its draft), and the drafts. */
+const written = new Map<string, string>();
+let writtenDrafts = "{}";
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+const savedForm = ({ draft: _draft, ...chat }: Conversation) => JSON.stringify(chat);
+const draftsOf = (chats: Record<string, Conversation>) =>
+  JSON.stringify(Object.fromEntries(Object.values(chats).flatMap((c) => (c.draft ? [[c.id, c.draft]] : []))));
+
+/** The vault's saved chats, by id, with their drafts. Moves chats saved the old way to their own keys. */
+function loadChats(root: string): Record<string, unknown> {
+  const index = localStorage.getItem(indexKey(root));
+  if (index === null) {
+    const legacy = localStorage.getItem(legacyKey(root));
+    if (legacy === null) return {};
+    const saved = JSON.parse(legacy) as Record<string, Conversation>;
+    // Written in full before the old key goes, so a failure leaves the old one to read next time.
+    const drafts: Record<string, string> = {};
+    for (const [id, chat] of Object.entries(saved)) {
+      if (!chat || typeof chat !== "object") continue;
+      localStorage.setItem(chatKey(root, id), savedForm(chat));
+      if (chat.draft) drafts[id] = chat.draft;
+    }
+    localStorage.setItem(draftsKey(root), JSON.stringify(drafts));
+    localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(saved)));
+    localStorage.removeItem(legacyKey(root));
+    return saved;
+  }
+  const ids: unknown = JSON.parse(index);
+  const drafts: Record<string, string> = JSON.parse(localStorage.getItem(draftsKey(root)) ?? "{}");
+  const chats: Record<string, unknown> = {};
+  for (const id of Array.isArray(ids) ? ids : []) {
+    if (typeof id !== "string") continue;
+    const raw = localStorage.getItem(chatKey(root, id));
+    if (raw === null) continue;
+    const chat = JSON.parse(raw) as Conversation;
+    chats[id] = { ...chat, draft: typeof drafts[id] === "string" ? drafts[id] : "" };
+  }
+  return chats;
+}
+
+/** Saves now what changed since the last save. */
+export function flushChats() {
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
+  const { root, chats, storageError } = useChat.getState();
+  if (!root) return;
+  try {
+    const gone = [...written.keys()].filter((id) => !chats[id]);
+    for (const id of gone) {
+      localStorage.removeItem(chatKey(root, id));
+      written.delete(id);
+    }
+    let added = gone.length > 0;
+    for (const chat of Object.values(chats)) {
+      const form = savedForm(chat);
+      if (written.get(chat.id) === form) continue;
+      added ||= !written.has(chat.id);
+      localStorage.setItem(chatKey(root, chat.id), form);
+      written.set(chat.id, form);
+    }
+    if (added || localStorage.getItem(indexKey(root)) === null)
+      localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(chats)));
+    const drafts = draftsOf(chats);
+    if (drafts !== writtenDrafts) {
+      localStorage.setItem(draftsKey(root), drafts);
+      writtenDrafts = drafts;
+    }
+    if (storageError) useChat.setState({ storageError: null });
+  } catch {
+    // What failed is written again with the next change.
+    written.clear();
+    writtenDrafts = "";
+    if (!storageError) useChat.setState({ storageError: "Chats could not be saved. App storage may be full." });
+  }
+}
+
 useChat.subscribe((s, prev) => {
   if (!s.root || s.chats === prev.chats || s.root !== prev.root) return;
-  try {
-    localStorage.setItem(`mosaic:chats:${s.root}`, JSON.stringify(s.chats));
-    if (s.storageError) useChat.setState({ storageError: null });
-  } catch {
-    if (!s.storageError) useChat.setState({ storageError: "Chats could not be saved. App storage may be full." });
-  }
+  if (saveTimer === null) saveTimer = setTimeout(flushChats, SAVE_DELAY_MS);
 });
+if (typeof window !== "undefined") window.addEventListener("pagehide", flushChats);
 let listening = false;
 export function listenToChat() {
   if (listening) return;

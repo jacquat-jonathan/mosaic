@@ -34,6 +34,7 @@ type CmdResult<T> = Result<T, Error>;
 const VAULT_CHANGED: &str = "The vault changed. Try again.";
 const VAULT_LEFT: &str = "Mosaic was closed or switched vault before this could start.";
 const QUIT_DURING: &str = "Mosaic quit during this run, so it was stopped.";
+const PAUSED_EVENT: &str = "Workflows were paused when this note arrived, so it was left alone.";
 const LEFT_DURING: &str = "Mosaic switched to another vault during this run, so it was stopped.";
 
 #[derive(Default)]
@@ -293,6 +294,16 @@ pub fn tessera_stop(app: AppHandle, state: State<AppState>, id: u64) -> CmdResul
     Ok(())
 }
 
+/// Clears the notice about the workflow state (a file that was set aside) once the person saw it.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_dismiss_notice(app: AppHandle, state: State<AppState>) -> CmdResult<()> {
+    let ws = state.get()?;
+    core::dismiss_notice(&store(ws.vault.root())?)?;
+    let _ = app.emit("tessera-changed", ());
+    Ok(())
+}
+
 /// The workflow time limit, in minutes.
 #[tauri::command(async)]
 #[specta::specta]
@@ -496,8 +507,21 @@ pub fn reset_events(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
         .filter(|e| !e.is_dir)
         .map(|e| e.path)
         .collect();
-    app.state::<TesseraState>()
+    let dropped = app
+        .state::<TesseraState>()
         .enter_vault(ws.vault.root(), known);
+    // Automatic runs that were waiting can't start any more: say so, once per workflow.
+    let mut by_root: HashMap<PathBuf, Vec<Skip>> = HashMap::new();
+    for job in dropped {
+        by_root.entry(job.root).or_default().push(Skip {
+            agent: job.agent,
+            cause: job.cause,
+            reason: VAULT_LEFT.into(),
+        });
+    }
+    for (root, skips) in by_root {
+        record_skips(app, &root, skips);
+    }
 }
 
 /// Makes waiting runs follow a note or folder that moved in this vault.
@@ -563,6 +587,7 @@ fn flush_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
         }
         events.pending.take_due(Instant::now())
     };
+    let mut skips = Vec::new();
     for path in due {
         if !ws.vault.exists(&path) || ws.files.read(&path).is_err() {
             continue;
@@ -572,8 +597,12 @@ fn flush_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
         let author = Author::of(&ws.files.history(&path, 10).unwrap_or_default());
         let cfg = config(root).unwrap_or_default();
         let chain = creation_chain(&cfg, author, || new_id(app, "event"));
-        dispatch_created(app, ws, &path, chain);
+        dispatch_created(app, ws, &path, chain, &mut skips);
     }
+    // One write and one record per workflow and reason, however many notes arrived.
+    record_skips(app, root, skips);
+    let _ = app.emit("tessera-changed", ());
+    drain_queue(app, ws);
 }
 
 /// The vault and its history as creation detection sees them.
@@ -670,9 +699,15 @@ fn poll_external(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
     let root = ws.vault.root();
     let tessera = app.state::<TesseraState>();
     let external = tessera.observe_external(root);
-    for (agent, cause, reason) in external.skipped {
-        record_skipped(app, root, &agent, &cause, reason);
-    }
+    let skips = external
+        .skipped
+        .into_iter()
+        .map(|(agent, cause, reason)| Skip {
+            agent,
+            cause,
+            reason,
+        });
+    record_skips(app, root, skips.collect());
     if external.changed {
         let _ = app.emit("tessera-changed", ());
         // A resume, or a request taken while nothing is paused, can start what was waiting.
@@ -971,7 +1006,8 @@ impl TesseraState {
     /// were waiting in the vault being left, or in this one when Mosaic last closed it. Runs going
     /// on in another vault are stopped, and records this vault's runs left `running` end as
     /// interrupted.
-    fn enter_vault(&self, root: &Path, known: HashSet<String>) {
+    /// Returns the automatic runs that were waiting, which won't start now.
+    fn enter_vault(&self, root: &Path, known: HashSet<String>) -> Vec<QueuedRun> {
         self.stop_where(
             |proc| proc.root != root,
             &RunStop::Interrupted(LEFT_DURING.into()),
@@ -987,15 +1023,20 @@ impl TesseraState {
         });
         // Before the switch, when nothing can be queued for a vault that isn't open yet.
         skip_waiting(root, |_| true);
-        let (left, dropped) = {
+        let (left, dropped, automatic) = {
             let mut events = lock(&self.events);
             let dropped = events.queue.drop_waiting();
+            let automatic = events.queue.drop_automatic();
             let entered = EventState {
                 root: root.to_path_buf(),
                 known,
                 ..EventState::default()
             };
-            (std::mem::replace(&mut *events, entered).root, dropped)
+            (
+                std::mem::replace(&mut *events, entered).root,
+                dropped,
+                automatic,
+            )
         };
         if left == root {
             // The same vault again: new runs may be waiting already, so only the dropped ones.
@@ -1004,6 +1045,7 @@ impl TesseraState {
             // Nothing more can be queued there. This includes a run taken but not yet started.
             skip_waiting(&left, |_| true);
         }
+        automatic
     }
 
     /// Makes waiting runs and their records follow a move (normalized paths). Returns whether any
@@ -1033,19 +1075,31 @@ fn tick(app: &AppHandle, startup: bool) {
     };
     let root = ws.vault.root().to_path_buf();
     let now = Local::now();
-    let Ok(cfg) = update(&root, |cfg| {
+    let Ok(state) = store(&root) else {
+        return;
+    };
+    // The heartbeat rewrites the small control file only, never the run history.
+    let Ok(cfg) = state.update_tessera_control(|cfg| {
         let previous = cfg.clone();
         cfg.last_checked = cfg.last_checked.max(now.timestamp());
         previous
     }) else {
         return;
     };
-    let Ok(state) = store(&root) else {
-        return;
-    };
     let agents = approval::approved_only(&ws, &state, ws.agents().unwrap_or_default());
     for (name, cause) in scheduled_runs(&agents, &cfg, now, startup) {
-        let _ = start_agent(app, &ws, &name, cause);
+        // An occurrence that can't start (still running, Claude Code missing) leaves a record.
+        if let Err(error) = start_agent(app, &ws, &name, cause.clone()) {
+            record_skips(
+                app,
+                &root,
+                vec![Skip {
+                    agent: name,
+                    cause,
+                    reason: error.to_string(),
+                }],
+            );
+        }
     }
 }
 
@@ -1058,74 +1112,58 @@ fn new_id(app: &AppHandle, prefix: &str) -> String {
     )
 }
 
-fn dispatch_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, path: &str, chain: Chain) {
-    let Ok(cfg) = config(ws.vault.root()) else {
-        return;
-    };
-    if cfg.paused {
-        return;
-    }
-    let Ok(state) = store(ws.vault.root()) else {
-        return;
-    };
-    let mut matching = Vec::new();
-    for agent in approval::approved_only(ws, &state, ws.agents().unwrap_or_default()) {
-        if cfg.paused_agents.contains(&agent.name) {
-            continue;
-        }
-        if let Some(trigger) = agent
-            .on
-            .iter()
-            .find(|raw| EventTrigger::parse(raw).is_ok_and(|event| event.matches_created(path)))
-        {
-            matching.push((agent.name, trigger.clone()));
-        }
-    }
-    for (agent, trigger) in matching {
-        enqueue_event(app, ws, agent, trigger, path.to_string(), chain.clone());
-    }
-    drain_queue(app, ws);
-}
-
-fn enqueue_event(
+/// Queues the `created in` runs of a new note. Runs that won't happen (paused, refused by the
+/// queue) go into `skips`, for the caller to record together.
+fn dispatch_created(
     app: &AppHandle,
     ws: &Arc<mosaic_core::Workspace>,
-    agent: String,
-    trigger: String,
-    path: String,
+    path: &str,
     chain: Chain,
+    skips: &mut Vec<Skip>,
 ) {
     let Ok(cfg) = config(ws.vault.root()) else {
         return;
     };
-    let reason = {
-        let state = app.state::<TesseraState>();
-        let mut events = lock(&state.events);
-        events.queue.enqueue(
-            QueuedRun {
-                root: ws.vault.root().to_path_buf(),
-                agent: agent.clone(),
-                cause: RunCause::Event {
-                    trigger: trigger.clone(),
-                    path: path.clone(),
-                    chain: chain.clone(),
-                    test: false,
-                },
-            },
-            cfg.max_chain_depth,
-            Instant::now(),
-        )
+    let Ok(state) = store(ws.vault.root()) else {
+        return;
     };
-    if let Some(reason) = reason {
+    for agent in approval::approved_only(ws, &state, ws.agents().unwrap_or_default()) {
+        let Some(trigger) = agent
+            .on
+            .iter()
+            .find(|raw| EventTrigger::parse(raw).is_ok_and(|event| event.matches_created(path)))
+        else {
+            continue;
+        };
         let cause = RunCause::Event {
-            trigger,
-            path,
-            chain,
+            trigger: trigger.clone(),
+            path: path.to_string(),
+            chain: chain.clone(),
             test: false,
         };
-        record_skipped(app, ws.vault.root(), &agent, &cause, reason);
-    } else {
-        let _ = app.emit("tessera-changed", ());
+        // Events while paused are dropped, not kept for the resume: a pause means "don't react".
+        let reason = if cfg.paused || cfg.paused_agents.contains(&agent.name) {
+            Some(PAUSED_EVENT.to_string())
+        } else {
+            let state = app.state::<TesseraState>();
+            let mut events = lock(&state.events);
+            events.queue.enqueue(
+                QueuedRun {
+                    root: ws.vault.root().to_path_buf(),
+                    agent: agent.name.clone(),
+                    cause: cause.clone(),
+                },
+                cfg.max_chain_depth,
+                Instant::now(),
+            )
+        };
+        if let Some(reason) = reason {
+            skips.push(Skip {
+                agent: agent.name,
+                cause,
+                reason,
+            });
+        }
     }
 }
 
@@ -1213,34 +1251,107 @@ fn run_record(id: u64, agent: &str, title: &str, cause: &RunCause, started: i64)
     }
 }
 
+/// A run that won't happen, and why.
+struct Skip {
+    agent: String,
+    cause: RunCause,
+    reason: String,
+}
+
 fn record_skipped(app: &AppHandle, root: &Path, agent: &str, cause: &RunCause, reason: String) {
-    let title = app
-        .state::<AppState>()
-        .get()
-        .ok()
-        .and_then(|ws| ws.agent(agent).ok())
-        .map(|a| a.title)
-        .unwrap_or_else(|| agent.to_string());
+    record_skips(
+        app,
+        root,
+        vec![Skip {
+            agent: agent.into(),
+            cause: cause.clone(),
+            reason,
+        }],
+    );
+}
+
+/// Records runs that won't happen: one record per workflow and reason, naming how many and the
+/// first notes, in one write and one event. A burst of new notes costs a few records, not hundreds.
+fn record_skips(app: &AppHandle, root: &Path, skips: Vec<Skip>) {
+    if skips.is_empty() {
+        return;
+    }
+    let ws = app.state::<AppState>().get().ok();
+    let title = |agent: &str| {
+        ws.as_ref()
+            .and_then(|ws| ws.agent(agent).ok())
+            .map(|a| a.title)
+            .unwrap_or_else(|| agent.to_string())
+    };
     let now = Local::now().timestamp();
-    let id = app.state::<TesseraState>().run_id();
+    let records: Vec<AgentRun> = group_skips(skips)
+        .into_iter()
+        .map(|(skip, count, paths)| {
+            let id = app.state::<TesseraState>().run_id();
+            skipped_record(id, &title(&skip.agent), &skip, count, &paths, now)
+        })
+        .collect();
     let _ = update(root, |cfg| {
-        cfg.runs.insert(
-            0,
-            AgentRun {
-                finished: Some(now),
-                trigger: Some(match cause {
-                    RunCause::Event { trigger, .. } => trigger.clone(),
-                    other => other.label(),
-                }),
-                attempts: 0,
-                status: "skipped".into(),
-                error: Some(reason),
-                ..run_record(id, agent, &title, cause, now)
-            },
-        );
+        for record in records {
+            cfg.runs.insert(0, record);
+        }
         core::trim_runs(&mut cfg.runs);
     });
     let _ = app.emit("tessera-changed", ());
+}
+
+/// Skips grouped by workflow and reason, in order: the first of each, how many, and their notes.
+fn group_skips(skips: Vec<Skip>) -> Vec<(Skip, usize, Vec<String>)> {
+    let mut groups: Vec<(Skip, usize, Vec<String>)> = Vec::new();
+    for skip in skips {
+        let path = skip.cause.path().map(str::to_string);
+        match groups
+            .iter_mut()
+            .find(|(first, ..)| first.agent == skip.agent && first.reason == skip.reason)
+        {
+            Some((_, count, paths)) => {
+                *count += 1;
+                paths.extend(path);
+            }
+            None => groups.push((skip, 1, path.into_iter().collect())),
+        }
+    }
+    groups
+}
+
+/// The record of one group of skipped runs.
+fn skipped_record(
+    id: u64,
+    title: &str,
+    skip: &Skip,
+    count: usize,
+    paths: &[String],
+    now: i64,
+) -> AgentRun {
+    let mut error = skip.reason.clone();
+    if count > 1 {
+        let shown: Vec<&str> = paths.iter().take(3).map(String::as_str).collect();
+        let more = paths.len().saturating_sub(shown.len());
+        error.push_str(&format!(" ({count} runs"));
+        if !shown.is_empty() {
+            error.push_str(&format!(": {}", shown.join(", ")));
+            if more > 0 {
+                error.push_str(&format!(" and {more} more"));
+            }
+        }
+        error.push(')');
+    }
+    AgentRun {
+        finished: Some(now),
+        trigger: Some(match &skip.cause {
+            RunCause::Event { trigger, .. } => trigger.clone(),
+            other => other.label(),
+        }),
+        attempts: 0,
+        status: "skipped".into(),
+        error: Some(error),
+        ..run_record(id, &skip.agent, title, &skip.cause, now)
+    }
 }
 
 /// Starts a run that doesn't wait: Run now, a schedule or a test event. Refused while the workflow
@@ -2185,6 +2296,71 @@ mod tests {
             "{args:?}"
         );
         assert_eq!(args.last().map(String::as_str), Some("mcp"));
+    }
+
+    fn created(path: &str, chain: &str) -> RunCause {
+        RunCause::Event {
+            trigger: "created in In/".into(),
+            path: path.into(),
+            chain: Chain {
+                id: chain.into(),
+                depth: 0,
+            },
+            test: false,
+        }
+    }
+
+    #[test]
+    fn a_burst_of_refused_events_makes_one_record_per_workflow_and_reason() {
+        let skip = |agent: &str, path: &str, reason: &str| Skip {
+            agent: agent.into(),
+            cause: created(path, path),
+            reason: reason.into(),
+        };
+        let mut skips: Vec<Skip> = (0..400)
+            .map(|i| skip("digest", &format!("In/{i}.md"), "Queue full."))
+            .collect();
+        skips.push(skip("other", "In/0.md", "Queue full."));
+        skips.push(skip("digest", "In/x.md", PAUSED_EVENT));
+        let groups = group_skips(skips);
+        assert_eq!(groups.len(), 3);
+        let (first, count, paths) = &groups[0];
+        assert_eq!(
+            (first.agent.as_str(), *count, paths.len()),
+            ("digest", 400, 400)
+        );
+        let record = skipped_record(1, "Digest", first, *count, paths, 9);
+        assert_eq!(record.status, "skipped");
+        assert_eq!(record.trigger.as_deref(), Some("created in In/"));
+        assert_eq!(record.trigger_path.as_deref(), Some("In/0.md"));
+        assert_eq!(
+            record.error.as_deref(),
+            Some("Queue full. (400 runs: In/0.md, In/1.md, In/2.md and 397 more)")
+        );
+        let (one, count, paths) = &groups[2];
+        let record = skipped_record(2, "Digest", one, *count, paths, 9);
+        assert_eq!(record.error.as_deref(), Some(PAUSED_EVENT));
+    }
+
+    #[test]
+    fn automatic_runs_waiting_when_the_vault_is_reopened_are_returned_to_be_recorded() {
+        let v = Open::new();
+        v.tessera
+            .queue_requested(v.root(), request("digest", 1))
+            .unwrap();
+        lock(&v.tessera.events).queue.enqueue(
+            QueuedRun {
+                root: v.root().to_path_buf(),
+                agent: "digest".into(),
+                cause: created("In/A.md", "c1"),
+            },
+            3,
+            Instant::now(),
+        );
+        let dropped = v.tessera.enter_vault(v.root(), HashSet::new());
+        assert_eq!(dropped.len(), 2);
+        assert_eq!(v.waiting(), 0);
+        assert!(v.tessera.enter_vault(v.root(), HashSet::new()).is_empty());
     }
 
     #[test]

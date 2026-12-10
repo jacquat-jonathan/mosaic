@@ -67,6 +67,7 @@ let agentRules: { path: string; access: string }[] = [];
 let tesseraPaused = false;
 let tesseraMaxDepth = 3;
 let tesseraMaxMinutes = 30;
+let tesseraNotice: string | null = null;
 const tesseraPausedAgents: string[] = [];
 const tesseraRuns: AgentRun[] = [];
 /** Approved workflow definitions (path → content hash), as `workflow-approvals.json` keeps them. */
@@ -982,6 +983,7 @@ export function resetMock() {
   tesseraPaused = false;
   tesseraMaxDepth = 3;
   tesseraMaxMinutes = 30;
+  tesseraNotice = null;
   workflowApprovals.clear();
   approveExistingWorkflows = true;
   opened = false;
@@ -2394,6 +2396,7 @@ export const mockCommands: typeof commands = {
       paused: tesseraPaused,
       max_chain_depth: tesseraMaxDepth,
       max_run_minutes: tesseraMaxMinutes,
+      notice: tesseraNotice,
       agents: mockAgents().map((a) => ({
         name: a.name,
         title: a.title,
@@ -2573,6 +2576,11 @@ export const mockCommands: typeof commands = {
     return null;
   },
   // Like `tessera_stop`: a run in progress ends as stopped.
+  tesseraDismissNotice: async () => {
+    tesseraNotice = null;
+    emit("tessera-changed", {});
+    return null;
+  },
   tesseraStop: async (id) => {
     const run = tesseraRuns.find((r) => r.id === id && r.status === "running");
     if (!run) throw err("invalid", "This run isn't in progress any more.");
@@ -3347,6 +3355,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
   tessera_set_max_run_minutes: ["tesseraSetMaxRunMinutes", ["minutes"]],
   tessera_stop: ["tesseraStop", ["id"]],
+  tessera_dismiss_notice: ["tesseraDismissNotice", []],
   tessera_pending_approvals: ["tesseraPendingApprovals", []],
   tessera_approve: ["tesseraApprove", ["items", "generation"]],
   proposals: ["proposals", ["includeDecided"]],

@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAX_QUEUE: usize = 100;
+/// `created in` runs of one workflow waiting at once. Every note copied in is its own chain, so
+/// without this a burst of new notes (an unzip, a sync) would queue 100 paid runs.
+pub const MAX_WAITING_EVENTS: usize = 10;
 const MAX_CHAIN_RUNS: usize = 20;
 const CHAIN_TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -711,6 +714,17 @@ impl WorkflowQueue {
             _ => return Some("Manual and scheduled runs don't enter the queue.".into()),
         };
         let queue_full = self.jobs.len() >= MAX_QUEUE;
+        let burst = matches!(job.cause, RunCause::Event { .. })
+            && self
+                .jobs
+                .iter()
+                .filter(|j| {
+                    j.root == job.root
+                        && j.agent == job.agent
+                        && matches!(j.cause, RunCause::Event { .. })
+                })
+                .count()
+                >= MAX_WAITING_EVENTS;
         let guard = self.chain_state(chain, now);
         if chain.depth > max_depth {
             Some(format!(
@@ -720,6 +734,10 @@ impl WorkflowQueue {
         } else if guard.runs >= MAX_CHAIN_RUNS {
             Some(format!(
                 "Suppressed after {MAX_CHAIN_RUNS} runs in the same workflow chain."
+            ))
+        } else if burst {
+            Some(format!(
+                "Skipped: {MAX_WAITING_EVENTS} runs of this workflow were already waiting for new notes."
             ))
         } else if !guard.seen.insert(key) {
             Some("Suppressed a repeated workflow/event/path in the same chain.".into())
@@ -796,6 +814,15 @@ impl WorkflowQueue {
             }
         }
         moved
+    }
+
+    /// Removes every automatic run still waiting, in every vault, and returns them.
+    pub fn drop_automatic(&mut self) -> Vec<QueuedRun> {
+        let (people, automatic) = std::mem::take(&mut self.jobs)
+            .into_iter()
+            .partition(|job| matches!(job.cause, RunCause::On { .. }));
+        self.jobs = people;
+        automatic.into()
     }
 
     /// Removes every waiting run a person started, in every vault, and returns which they were.
@@ -1809,17 +1836,49 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_of_new_notes_queues_a_few_runs_per_workflow() {
+        let mut q = WorkflowQueue::default();
+        let now = Instant::now();
+        // 500 notes copied in at once: each starts a chain of its own.
+        let refused: Vec<String> = (0..500)
+            .filter_map(|i| {
+                q.enqueue(
+                    event("a", &format!("In/{i}.md"), &format!("c{i}"), 0),
+                    3,
+                    now,
+                )
+            })
+            .collect();
+        assert_eq!(q.count(Path::new("/vault"), "a"), MAX_WAITING_EVENTS);
+        assert_eq!(refused.len(), 500 - MAX_WAITING_EVENTS);
+        assert!(
+            refused[0].contains("already waiting for new notes"),
+            "{}",
+            refused[0]
+        );
+        // Another workflow still gets its share, and a person's run isn't limited by it.
+        assert!(q.enqueue(event("b", "In/0.md", "x", 0), 3, now).is_none());
+        assert_eq!(q.drop_automatic().len(), MAX_WAITING_EVENTS + 1);
+        assert_eq!(q.count(Path::new("/vault"), "a"), 0);
+    }
+
+    #[test]
     fn queue_limit_and_rejected_event_dedup_are_preserved() {
         let now = Instant::now();
         let mut q = WorkflowQueue::default();
+        // Many workflows, each under its own limit for new notes.
         for n in 0..100 {
             assert!(
-                q.enqueue(event("a", "Inbox/a", &format!("c{n}"), 0), 3, now)
-                    .is_none()
+                q.enqueue(
+                    event(&format!("a{n}"), "Inbox/a", &format!("c{n}"), 0),
+                    3,
+                    now
+                )
+                .is_none()
             );
         }
         assert!(
-            q.enqueue(event("a", "Inbox/b", "full", 0), 3, now)
+            q.enqueue(event("a0", "Inbox/b", "full", 0), 3, now)
                 .unwrap()
                 .contains("queue is full")
         );
@@ -1828,11 +1887,14 @@ mod tests {
         })
         .unwrap();
         assert!(
-            q.enqueue(event("a", "Inbox/b", "full", 0), 3, now)
+            q.enqueue(event("a0", "Inbox/b", "full", 0), 3, now)
                 .unwrap()
                 .contains("repeated")
         );
-        assert_eq!(q.count(Path::new("/vault"), "a"), 99);
+        let waiting: usize = (0..100)
+            .map(|n| q.count(Path::new("/vault"), &format!("a{n}")))
+            .sum();
+        assert_eq!(waiting, 99);
     }
 
     #[derive(Default)]

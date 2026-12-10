@@ -611,6 +611,20 @@ describe("Run now on a workflow with a question", () => {
 });
 
 describe("workflow list actions", () => {
+  it("shows a notice about the workflow state until it is dismissed", async () => {
+    const notice = "Mosaic couldn't read the workflow run history and set it aside as tessera-runs.json.broken-1.";
+    const dismiss = vi.spyOn(api, "tesseraDismissNotice").mockResolvedValue(null);
+    useAttention.setState({
+      status: { ...status, notice },
+      refresh: vi.fn(async () => useAttention.setState({ status: { ...status, notice: null } })),
+    });
+    render(<Workflows />);
+    expect(screen.getByText(notice, { exact: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByText(notice, { exact: false })).toBeNull());
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
   it("warns about unknown run-on values without disabling Run now", () => {
     useAttention.setState({
       agents: [agent("ready", { run_on_unknown: ["folder", "page"] })],

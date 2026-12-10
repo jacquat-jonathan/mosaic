@@ -352,6 +352,7 @@ names in Notes are proposals for the slice, not commitments.
 | `tessera_run_on` | excluded (the person's choice of item: an agent can work on the item directly, and `run_agent` starts workflows) | |
 | `tessera_cancel_waiting` | excluded (a person's waiting runs are theirs to cancel) | |
 | `tessera_stop` | excluded (a person stops runs; an agent can't end another run) | |
+| `tessera_dismiss_notice` | excluded (the notice is for the person; `get_tessera_status` shows it) | |
 | `tessera_test_event` | excluded (starts a run outside the queue, pauses and chain limit; agents create the matching note or use `run_agent`) | see M7b |
 | `tessera_pause_all` | `pause_agents`, `resume_agents` | core: `tessera::pause_all` |
 | `tessera_pause_agent` | `pause_agent`, `resume_agent` | core: `tessera::pause_agent` |

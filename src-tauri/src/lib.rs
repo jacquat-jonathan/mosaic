@@ -1104,6 +1104,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tessera::tessera_cancel_waiting,
             tessera::tessera_stop,
             tessera::tessera_set_max_run_minutes,
+            tessera::tessera_dismiss_notice,
             tessera::tessera_test_event,
             tessera::tessera_pause_all,
             tessera::tessera_pause_agent,

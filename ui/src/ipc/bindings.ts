@@ -97,6 +97,8 @@ export const commands = {
 	tesseraStop: (id: number) => __TAURI_INVOKE<null>("tessera_stop", { id }),
 	/**  The workflow time limit, in minutes. */
 	tesseraSetMaxRunMinutes: (minutes: number) => __TAURI_INVOKE<null>("tessera_set_max_run_minutes", { minutes }),
+	/**  Clears the notice about the workflow state (a file that was set aside) once the person saw it. */
+	tesseraDismissNotice: () => __TAURI_INVOKE<null>("tessera_dismiss_notice"),
 	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
 	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
 	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
@@ -1226,6 +1228,8 @@ export type TesseraStatus = {
 	paused: boolean,
 	max_chain_depth: number,
 	max_run_minutes?: number,
+	/**  Something to tell the person about the workflow state, such as a file that couldn't be read. */
+	notice?: string | null,
 	agents: WorkflowAgent[],
 	runs: AgentRun[],
 };

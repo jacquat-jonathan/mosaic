@@ -52,6 +52,9 @@ pub struct TesseraStatus {
     pub max_chain_depth: u8,
     #[cfg_attr(feature = "specta", specta(optional))]
     pub max_run_minutes: u32,
+    /// Something to tell the person about the workflow state, such as a file that couldn't be read.
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub notice: Option<String>,
     pub agents: Vec<WorkflowAgent>,
     pub runs: Vec<AgentRun>,
 }
@@ -148,6 +151,7 @@ pub fn status(
         paused: cfg.paused,
         max_chain_depth: cfg.max_chain_depth,
         max_run_minutes: cfg.max_run_minutes,
+        notice: cfg.notice,
         agents,
         runs: cfg.runs,
     })
@@ -455,13 +459,18 @@ pub fn scheduler_active(cfg: &TesseraSettings, now: i64) -> bool {
 /// Pause or resume every workflow. Refused under an allowlist without `agents:`.
 pub fn pause_all(ws: &Workspace, state: &VaultState, paused: bool) -> Result<()> {
     ws.check_app_write(AppScope::Agents)?;
-    state.update_tessera(|cfg| cfg.paused = paused)
+    state.update_tessera_control(|cfg| cfg.paused = paused)
+}
+
+/// Clears the workflow state's notice once the person has seen it.
+pub fn dismiss_notice(state: &VaultState) -> Result<()> {
+    state.update_tessera_control(|cfg| cfg.notice = None)
 }
 
 /// Pause or resume one workflow, by name. Refused under an allowlist without `agents:`.
 pub fn pause_agent(ws: &Workspace, state: &VaultState, name: &str, paused: bool) -> Result<()> {
     ws.check_app_write(AppScope::Agents)?;
-    state.update_tessera(|cfg| {
+    state.update_tessera_control(|cfg| {
         cfg.paused_agents.retain(|n| n != name);
         if paused {
             cfg.paused_agents.push(name.to_string());

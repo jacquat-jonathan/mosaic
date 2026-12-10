@@ -123,6 +123,7 @@ export const api = {
   /** Cancels a run that is still waiting; refused once it has started. */
   tesseraCancelWaiting: (id: number) => cmd.tesseraCancelWaiting(id),
   tesseraStop: (id: number) => cmd.tesseraStop(id),
+  tesseraDismissNotice: () => cmd.tesseraDismissNotice(),
   tesseraTestEvent: (name: string, path: string) => cmd.tesseraTestEvent(name, path),
   tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
   tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),

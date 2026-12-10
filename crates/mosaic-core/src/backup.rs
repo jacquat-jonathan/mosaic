@@ -19,6 +19,7 @@ const PRIVATE_FILES: &[&str] = &[
     "rules.json",
     "bookmarks.json",
     "tessera-state.json",
+    "tessera-runs.json",
 ];
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -615,6 +616,19 @@ fn restore_staged(
             }
             write(&workflow, &json(&value)?)?;
         }
+        // Newer versions keep the runs in a file of their own.
+        let runs_file = state.path().join(crate::vault_state::TESSERA_RUNS_FILE);
+        if runs_file.exists() {
+            let mut runs: Vec<crate::settings::AgentRun> =
+                serde_json::from_slice(&read(&runs_file)?).map_err(|e| invalid(e.to_string()))?;
+            for run in &mut runs {
+                if run.finished.is_none() {
+                    run.status = "interrupted".into();
+                    run.finished = Some(chrono::Utc::now().timestamp());
+                }
+            }
+            write(&runs_file, &json(&runs)?)?;
+        }
     }
     write(
         &stage.path().join(crate::vault_id::FILE),
@@ -733,6 +747,14 @@ mod tests {
         state
             .update_tessera(|t| {
                 t.paused = false;
+                t.runs.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": 1, "agent": "a", "title": "A", "started": 1, "finished": null,
+                        "late": false, "status": "running", "answer": "", "error": null,
+                        "proposals": 0
+                    }))
+                    .unwrap(),
+                );
             })
             .unwrap();
         Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal"}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
@@ -786,6 +808,8 @@ mod tests {
         let state = VaultState::open_in(&dest, &support).unwrap();
         assert_eq!(state.bookmarks().unwrap(), vec!["Note.md"]);
         assert!(state.tessera().unwrap().paused);
+        // The run history is restored too, its unfinished run marked interrupted.
+        assert_eq!(state.tessera().unwrap().runs[0].status, "interrupted");
         let settings = Settings::try_load_in(&support).unwrap();
         assert_eq!(settings.vault_preferences[&dest]["daily_folder"], "Journal");
         let before: Settings = serde_json::from_slice(&original_settings).unwrap();

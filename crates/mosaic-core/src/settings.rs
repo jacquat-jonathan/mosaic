@@ -39,6 +39,9 @@ pub struct TesseraSettings {
     pub last_checked: i64,
     /// A workflow run still going after this many minutes is stopped.
     pub max_run_minutes: u32,
+    /// Something the person should know about this state, such as a file that couldn't be read
+    /// and was set aside. Shown until they dismiss it.
+    pub notice: Option<String>,
     pub runs: Vec<AgentRun>,
 }
 
@@ -53,6 +56,7 @@ impl Default for TesseraSettings {
             max_chain_depth: 3,
             last_checked: 0,
             max_run_minutes: DEFAULT_RUN_MINUTES,
+            notice: None,
             runs: Vec::new(),
         }
     }

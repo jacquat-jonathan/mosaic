@@ -13,6 +13,14 @@ host. Wall/monotonic time is passed to schedule/queue/completion decisions expli
 service container or framework is required.
 
 `VaultState::update_tessera` remains the persistence boundary introduced by atomic-state work.
+The state lives in two files under the vault's state folder: `tessera-state.json` (pauses, limits,
+the heartbeat `last_checked` and a `notice`) and `tessera-runs.json` (the run history, compact).
+`update_tessera` writes only the file whose part changed, the runs first, each synced before it is
+renamed into place; `update_tessera_control` (the 30 s heartbeat, pauses) never reads or writes the
+runs. Runs written by an older version in `tessera-state.json` are read from there until the runs
+file exists. A file that can't be parsed is renamed `<name>.broken-<unix time>` and replaced by the
+defaults (broken pauses come back as "all paused"), and `notice` says so in Workflows and in
+`get_tessera_status` until the person dismisses it.
 The adapter applies `CompletedRun` only to the matching run inside that transaction. It never
 replaces a previously read ledger. A failed process can retry at most twice, with one- and
 two-second delays, only for transient errors, and never once the run may have changed something: a
@@ -61,6 +69,12 @@ For automatic runs (events and requests), paused or busy jobs stay queued, the o
 runs, chain depth and a 20-run ceiling suppress loops, and repeated agent/event/path entries are
 suppressed for 30 minutes after chain activity.
 The 100-job cap also consumes the rejected event's deduplication key, matching existing behavior.
+At most `MAX_WAITING_EVENTS` (10) `created in` runs of one workflow wait at once, so a burst of new
+notes (an unzip, a sync) queues a few runs, not 100. Runs that won't happen leave a `skipped` record:
+refused by the queue, a new note while workflows are paused (such events are dropped, not kept for
+the resume), a scheduled occurrence that couldn't start, or automatic runs still waiting when the
+vault is opened again or left. Each batch writes one record per workflow and reason, naming how
+many and the first notes, in one state write.
 A note created by a workflow run continues that run's chain one step deeper, whichever tool made it
 (`create_file`, `append_to_file`, `edit_file`…): the run's `mosaic mcp` stamps its run id
 (`MOSAIC_TESSERA_RUN`) on every history version it records, and `workflow::creation_chain` reads

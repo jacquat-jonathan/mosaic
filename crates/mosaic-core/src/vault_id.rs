@@ -198,7 +198,12 @@ fn identify_only(root: &Path, support: Option<&Path>) -> Result<VaultIdentity> {
     };
     if stored.root == root {
         // Recorded once for files from before it was kept, or after a restore in place.
-        if folder_of(root).is_some_and(|now| stored.folder.as_ref() != Some(&now)) {
+        // Never over another Mac's record: two Macs syncing the vault would rewrite it on every open.
+        let ours = stored
+            .folder
+            .as_ref()
+            .is_none_or(|(install, ..)| Some(install) == install_id().as_ref());
+        if ours && folder_of(root).is_some_and(|now| stored.folder.as_ref() != Some(&now)) {
             write(
                 root,
                 &stored.id,

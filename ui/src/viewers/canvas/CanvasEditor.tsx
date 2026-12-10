@@ -38,7 +38,7 @@ import { useUi, type MenuItem } from "../../state/ui";
 import { api, fileUrl, openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
-import { renderMarkdown } from "../../markdown";
+import { handleRenderedLinkClick, renderMarkdown } from "../../markdown";
 import { renderBlocksIn } from "../../editor/blocks";
 import { CodeEditor } from "../CodeEditor";
 import { DocumentToolbar } from "../Toolbar";
@@ -1291,17 +1291,11 @@ const NODE_TYPES = { card: Card, "group-card": GroupCard };
 
 function useLinkClicks(canvasPath: string) {
   return (e: ReactMouseEvent) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-target], a[href]");
-    if (!el) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (el.dataset.target !== undefined) {
-      const resolved = resolveLink(el.dataset.target, useVault.getState().entries, canvasPath);
-      if (resolved) void useWorkspace.getState().open(resolved, { newTab: e.metaKey });
-    } else {
-      const href = el.getAttribute("href") ?? "";
-      if (/^(https?|mailto):/.test(href)) void openExternal(href);
-    }
+    const handled = handleRenderedLinkClick(e, {
+      resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, canvasPath, [], markdown),
+      openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+    });
+    if (handled) e.stopPropagation();
   };
 }
 
@@ -1464,6 +1458,7 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
   }, [file, kind, exists, revision]);
   const name = file.split("/").pop()!.replace(/\.md$/, "");
   const body = useRenderedBlocks(preview?.html ?? "", file);
+  const onClick = useLinkClicks(file);
   return (
     <div className="canvas-file">
       <button
@@ -1474,7 +1469,7 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
         {name}
         {subpath ? ` ${subpath}` : ""}
       </button>
-      <div className="canvas-file-body nowheel">
+      <div className="canvas-file-body nowheel" onClick={onClick}>
         {!exists && <span className="canvas-placeholder">File not found: {file}</span>}
         {preview?.img && <img src={preview.img} alt={file} />}
         {preview?.html && (

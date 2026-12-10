@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { CaptureWindow } from "./views/CaptureWindow";
 import { ErrorBoundary } from "./views/ErrorBoundary";
+import { installNavigationGuard } from "./navigationGuard";
 import "./styles.css";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
@@ -12,6 +13,8 @@ for (const type of ["dragover", "drop"]) {
     if (dt?.types.includes("Files")) e.preventDefault();
   });
 }
+
+installNavigationGuard();
 
 /** The quick capture window (src-tauri/src/capture.rs marks it; `?window=capture` in the browser). */
 const isCapture =

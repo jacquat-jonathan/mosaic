@@ -13,6 +13,7 @@ mod indexing;
 mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
+mod navigation;
 mod planner;
 mod tessera;
 mod update;
@@ -1143,6 +1144,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(navigation::plugin())
         .plugin(capture::plugin())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())

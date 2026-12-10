@@ -8,7 +8,9 @@ async function conflict(page: Page) {
   await editor.locator(".cm-line").last().click();
   await page.keyboard.press("End");
   await page.clock.install();
-  await page.clock.pauseAt(Date.now());
+  // Pause at a time read from the page's own (fake) clock, a little ahead: the test process's
+  // Date.now() can already be behind it, and pausing in the past throws.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
   await page.keyboard.type(" my unsaved words");
   await page.clock.runFor(50);
   await page.evaluate(async () => {

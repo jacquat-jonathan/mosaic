@@ -11,7 +11,7 @@ use std::time::Duration;
 const REPO: &str = "jacquat-jonathan/mosaic";
 /// The release keys this build trusts: one hex Ed25519 public key per line, `#` starts a comment.
 /// Normally the current key and the next one, so a key can be retired without stranding installs
-/// (see docs/PUBLISHING.md).
+/// (see docs/RELEASING.md).
 const PUBLIC_KEY: &str = include_str!("../../release-public-key.hex");
 const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024;
 /// Release metadata (the GitHub API answer, the manifest and its signature) is small.

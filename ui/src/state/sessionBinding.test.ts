@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { deletePath, duplicatePath, moveAllInto } from "../actions";
+import { api } from "../ipc/api";
+import { mockCommands } from "../ipc/mock";
+import type { VaultInfo } from "../ipc/types";
+import { useUi } from "./ui";
+import { useVault } from "./vault";
+
+const vaultA: VaultInfo = { root: "/a", name: "A", session: { root: "/a", generation: "1", vault_id: "a" } };
+const vaultB: VaultInfo = { root: "/b", name: "B", session: { root: "/b", generation: "2", vault_id: "b" } };
+type Renamed = Awaited<ReturnType<typeof api.rename>>;
+
+beforeEach(() => {
+  useVault.setState({ vault: vaultA, entries: [] });
+  vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+});
+afterEach(() => vi.restoreAllMocks());
+
+test("commands carry the activation they were made in", async () => {
+  const remove = vi.spyOn(mockCommands, "deletePath").mockResolvedValue(null);
+  const accept = vi.spyOn(mockCommands, "acceptProposal").mockResolvedValue("Note.md");
+  const undo = vi.spyOn(mockCommands, "undoChange").mockResolvedValue("Note.md");
+  await api.remove("Note.md");
+  await api.acceptProposal(12);
+  await api.undoChange(7);
+  expect(remove).toHaveBeenCalledWith("Note.md", "1");
+  expect(accept).toHaveBeenCalledWith(12, false, null, null, "1");
+  expect(undo).toHaveBeenCalledWith(7, "1");
+});
+
+test("the mock host refuses a change meant for another activation, like the app", async () => {
+  const opened = await mockCommands.openVault("/mock/vault");
+  const current = opened.session!.generation;
+  const stale = String(Number(current) - 1);
+  await mockCommands.createFile("Kept.md", "kept", null);
+  await expect(mockCommands.deletePath("Kept.md", stale)).rejects.toMatchObject({ code: "stale_session" });
+  await expect(mockCommands.writeFile("Kept.md", "lost", null, stale)).rejects.toMatchObject({
+    code: "stale_session",
+  });
+  await expect(mockCommands.setBookmarks(["Kept.md"], stale)).rejects.toMatchObject({ code: "stale_session" });
+  await expect(mockCommands.tesseraApprove([{ path: "Kept.md", hash: "h" }], stale)).rejects.toMatchObject({
+    code: "stale_session",
+  });
+  expect((await mockCommands.readFile("Kept.md")).content).toBe("kept");
+  await mockCommands.deletePath("Kept.md", current);
+});
+
+test("moving several items stops when another vault is opened meanwhile", async () => {
+  const rename = vi.spyOn(api, "rename").mockImplementation(async (_from, to) => {
+    // The first move finishes after the person switched vaults.
+    useVault.setState({ vault: vaultB });
+    return { path: to, updated_links_in: [] } as unknown as Renamed;
+  });
+  await moveAllInto(["One.md", "Two.md", "Three.md"], "Folder");
+  expect(rename).toHaveBeenCalledTimes(1);
+  expect(rename).toHaveBeenCalledWith("One.md", "Folder/One.md", "1");
+});
+
+test("a deletion confirmed after switching vaults deletes nothing", async () => {
+  const remove = vi.spyOn(api, "remove");
+  vi.spyOn(useUi.getState(), "ask").mockImplementation(async () => {
+    useVault.setState({ vault: vaultB });
+    return true;
+  });
+  useVault.setState({ vault: vaultA });
+  const { useWorkspace } = await import("./workspace");
+  useWorkspace.setState({ buffers: { "Doomed.md": { dirty: true, path: "Doomed.md" } as never } });
+  await deletePath("Doomed.md", false);
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test("a duplicate finished after a switch doesn't select anything in the new vault", async () => {
+  useVault.setState({ entries: [{ path: "Note.md", name: "Note.md", is_dir: false } as never] });
+  vi.spyOn(api, "copy").mockImplementation(async (_from, to) => {
+    useVault.setState({ vault: vaultB });
+    return { path: to, hash: "h" } as Awaited<ReturnType<typeof api.copy>>;
+  });
+  const select = vi.spyOn(useVault.getState(), "setSelection");
+  await duplicatePath("Note.md");
+  expect(api.copy).toHaveBeenCalledWith("Note.md", "Note 1.md");
+  expect(select).not.toHaveBeenCalled();
+});
+
+test("files dropped on one vault are imported there or not at all", async () => {
+  const { importDropped } = await import("../actions");
+  const imported = vi.spyOn(api, "importFile").mockImplementation(async (path) => {
+    useVault.setState({ vault: vaultB });
+    return { path, hash: "h" } as Awaited<ReturnType<typeof api.importFile>>;
+  });
+  const file = (name: string) => new File(["x"], name);
+  await importDropped([file("one.txt"), file("two.txt")], "");
+  expect(imported.mock.calls.map((call) => call[2])).toEqual(["1", "1"]);
+});
+
+test("a deletion, move, bookmark or link fix keeps the vault it was started in", async () => {
+  const remove = vi.spyOn(api, "remove").mockImplementation(async () => {
+    useVault.setState({ vault: vaultB });
+    return null;
+  });
+  expect(await useVault.getState().remove("Note.md")).toBe(false);
+  expect(remove).toHaveBeenCalledWith("Note.md", "1");
+  useVault.setState({ vault: vaultA });
+  const rename = vi.spyOn(api, "rename").mockResolvedValue({ path: "B.md", updated_links_in: [] } as never);
+  const fix = vi.spyOn(api, "fixLinks").mockResolvedValue({ path: "B.md", updated_links_in: [] } as never);
+  const bookmarks = vi.spyOn(api, "setBookmarks").mockResolvedValue(null);
+  await useVault.getState().rename("A.md", "B.md");
+  await useVault.getState().fixLinks(4);
+  await useVault.getState().setBookmarks(["B.md"]);
+  expect(rename).toHaveBeenCalledWith("A.md", "B.md", "1");
+  expect(fix).toHaveBeenCalledWith(4, "1");
+  expect(bookmarks).toHaveBeenCalledWith(["B.md"], "1");
+});

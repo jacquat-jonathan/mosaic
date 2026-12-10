@@ -35,3 +35,11 @@ export function assetGeneration(): string {
   if (!generation) throw new Error("No active asset session");
   return generation;
 }
+
+/**
+ * The activation a mutating command is meant for; the host refuses it (`stale_session`) once another
+ * vault, or another activation of the same one, is open. Empty only for test fixtures without a session.
+ */
+export function sessionGeneration(): string {
+  return activeVault()?.session?.generation ?? "";
+}

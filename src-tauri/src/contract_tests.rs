@@ -33,6 +33,10 @@ impl Host {
                 read_file,
                 write_file,
                 import_file,
+                make_dir,
+                delete_path,
+                accept_proposal,
+                undo_change,
                 render_template,
                 create_note,
                 query_notes
@@ -54,6 +58,7 @@ impl Host {
         if let Some(path) = header {
             headers.insert("x-path", path.parse().unwrap());
         }
+        headers.insert("x-generation", "1".parse().unwrap());
         get_ipc_response(
             &self.window,
             InvokeRequest {
@@ -80,13 +85,13 @@ fn dispatch_honors_camel_case_hash_and_serializes_conflict() {
     let written = host
         .json(
             "write_file",
-            json!({"path":"Note.md", "content":"after", "expectedHash":read["hash"], "root":null}),
+            json!({"path":"Note.md", "content":"after", "expectedHash":read["hash"], "generation":"1"}),
         )
         .unwrap();
     let rejected = host
         .json(
             "write_file",
-            json!({"path":"Note.md", "content":"lost", "expectedHash":read["hash"], "root":null}),
+            json!({"path":"Note.md", "content":"lost", "expectedHash":read["hash"], "generation":"1"}),
         )
         .unwrap_err();
     assert_eq!(rejected["code"], "conflict");
@@ -101,6 +106,81 @@ fn dispatch_honors_camel_case_hash_and_serializes_conflict() {
             .is_err()
     );
     assert!(host.json("unknown_contract_command", json!({})).is_err());
+}
+
+#[test]
+fn requests_made_for_another_activation_change_nothing() {
+    let host = Host::new();
+    let state = host._app.state::<AppState>();
+    let generation = state.session_for(&state.get().unwrap()).unwrap().generation;
+    assert_eq!(generation, "1");
+    let stale = |cmd: &str, args: Value| {
+        assert_eq!(
+            host.json(cmd, args).unwrap_err()["code"],
+            "stale_session",
+            "{cmd}"
+        );
+    };
+    stale(
+        "write_file",
+        json!({"path":"Note.md", "content":"from another vault", "expectedHash":null, "generation":"0"}),
+    );
+    stale("make_dir", json!({"path":"Folder", "generation":"2"}));
+    stale("delete_path", json!({"path":"Note.md", "generation":""}));
+    stale("accept_proposal", json!({"id":1, "generation":"0"}));
+    stale("undo_change", json!({"id":1, "generation":"0"}));
+    let mut headers = tauri::http::HeaderMap::new();
+    headers.insert("x-path", "Imported.png".parse().unwrap());
+    headers.insert("x-generation", "0".parse().unwrap());
+    let import = get_ipc_response(
+        &host.window,
+        InvokeRequest {
+            cmd: "import_file".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: InvokeBody::Raw(vec![1]),
+            headers,
+            invoke_key: INVOKE_KEY.into(),
+        },
+    )
+    .map(|body| body.deserialize::<Value>().unwrap())
+    .unwrap_err();
+    assert_eq!(import["code"], "stale_session");
+    assert_eq!(
+        std::fs::read_to_string(host._vault.path().join("Note.md")).unwrap(),
+        "before"
+    );
+    assert!(!host._vault.path().join("Imported.png").exists());
+    assert!(!host._vault.path().join("Folder").exists());
+    // The current activation's requests still work.
+    host.json("make_dir", json!({"path":"Folder", "generation":"1"}))
+        .unwrap();
+    assert!(host._vault.path().join("Folder").is_dir());
+}
+
+#[test]
+fn a_request_for_an_earlier_activation_of_the_same_root_is_stale() {
+    let vault = tempfile::tempdir().unwrap();
+    let open = || {
+        Arc::new(Workspace::new(
+            Vault::open(vault.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        ))
+    };
+    let state = AppState::default();
+    let first = state.install(open());
+    assert!(state.get_for(&first.generation).is_ok());
+    let second = state.install(open());
+    assert!(matches!(
+        state.get_for(&first.generation),
+        Err(Error::StaleSession)
+    ));
+    assert!(state.get_for(&second.generation).is_ok());
+    assert!(matches!(
+        AppState::default().get_for("1"),
+        Err(Error::Invalid(_))
+    ));
 }
 
 #[test]

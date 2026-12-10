@@ -100,7 +100,7 @@ export const commands = {
 	/**  Workflow definitions that can't run on their own on this Mac until the person allows them. */
 	tesseraPendingApprovals: () => __TAURI_INVOKE<PendingWorkflow[]>("tessera_pending_approvals"),
 	/**  Allows workflow definitions, as shown or as just saved, to run on their own on this Mac. */
-	tesseraApprove: (items: WorkflowApproval[]) => __TAURI_INVOKE<null>("tessera_approve", { items }),
+	tesseraApprove: (items: WorkflowApproval[], generation: string) => __TAURI_INVOKE<null>("tessera_approve", { items, generation }),
 	proposals: (includeDecided: boolean | null) => __TAURI_INVOKE<Proposal[]>("proposals", { includeDecided }),
 	proposalContent: (id: number) => __TAURI_INVOKE<string | null>("proposal_content", { id }),
 	proposalBase: (id: number) => __TAURI_INVOKE<string | null>("proposal_base", { id }),
@@ -108,16 +108,16 @@ export const commands = {
 	 *  `seen` is the proposal's `updated` the person reviewed; a proposal changed since is refused
 	 *  with `conflict`.
 	 */
-	acceptProposal: (id: number, force: boolean | null, content: string | null, seen: number | null) => __TAURI_INVOKE<string>("accept_proposal", { id, force, content, seen }),
+	acceptProposal: (id: number, force: boolean | null, content: string | null, seen: number | null, generation: string) => __TAURI_INVOKE<string>("accept_proposal", { id, force, content, seen, generation }),
 	/**  `seen`, as for `accept_proposal`: the proposal's `updated` the person reviewed. */
-	rejectProposal: (id: number, reason: string | null, seen: number | null) => __TAURI_INVOKE<null>("reject_proposal", { id, reason, seen }),
+	rejectProposal: (id: number, reason: string | null, seen: number | null, generation: string) => __TAURI_INVOKE<null>("reject_proposal", { id, reason, seen, generation }),
 	/**  Creates `<parent>/<name>` as a new, empty vault folder. The UI then opens it with `open_vault`. */
 	createVault: (parent: string, name: string) => __TAURI_INVOKE<VaultInfo_Serialize>("create_vault", { parent, name }),
 	recentVaults: () => __TAURI_INVOKE<RecentVault[]>("recent_vaults"),
 	forgetVault: (path: string) => __TAURI_INVOKE<null>("forget_vault", { path }),
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
-	setBookmarks: (paths: string[]) => __TAURI_INVOKE<null>("set_bookmarks", { paths }),
-	copyPath: (from: string, to: string) => __TAURI_INVOKE<Written_Serialize>("copy_path", { from, to }),
+	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
+	copyPath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("copy_path", { from, to, generation }),
 	currentVault: () => __TAURI_INVOKE<{
 	session?: VaultSession | null,
 	root: string,
@@ -143,12 +143,12 @@ export const commands = {
 	renderTemplate: (request: TemplateRequest) => __TAURI_INVOKE<TemplatePreview>("render_template", { request }),
 	createNote: (request: TemplateRequest) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request }),
 	templateStarters: () => __TAURI_INVOKE<([string, string])[]>("template_starters"),
-	writeFile: (path: string, content: string, expectedHash: string | null, root: string | null) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, content, expectedHash, root }),
+	writeFile: (path: string, content: string, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, content, expectedHash, generation }),
 	/**  Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture. */
 	appendFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, root }),
-	makeDir: (path: string) => __TAURI_INVOKE<null>("make_dir", { path }),
-	renamePath: (from: string, to: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to }),
-	deletePath: (path: string) => __TAURI_INVOKE<null>("delete_path", { path }),
+	makeDir: (path: string, generation: string) => __TAURI_INVOKE<null>("make_dir", { path, generation }),
+	renamePath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to, generation }),
+	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
 	fileHistory: (path: string) => __TAURI_INVOKE<Version[]>("file_history", { path }),
 	unlinkedMentions: (path: string) => __TAURI_INVOKE<Mention[]>("unlinked_mentions", { path }),
 	/**
@@ -158,11 +158,11 @@ export const commands = {
 	printWindow: () => __TAURI_INVOKE<null>("print_window"),
 	linkMention: (source: string, line: number, text: string, target: string) => __TAURI_INVOKE<Written_Serialize>("link_mention", { source, line, text, target }),
 	getAgentRules: () => __TAURI_INVOKE<AgentRule[]>("get_agent_rules"),
-	setAgentRules: (rules: AgentRule[]) => __TAURI_INVOKE<null>("set_agent_rules", { rules }),
+	setAgentRules: (rules: AgentRule[], generation: string) => __TAURI_INVOKE<null>("set_agent_rules", { rules, generation }),
 	versionContent: (id: number) => __TAURI_INVOKE<string>("version_content", { id }),
-	restoreVersion: (path: string, id: number, expectedHash: string | null) => __TAURI_INVOKE<Written_Serialize>("restore_version", { path, id, expectedHash }),
+	restoreVersion: (path: string, id: number, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("restore_version", { path, id, expectedHash, generation }),
 	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version[]>("ai_activity", { limit }),
-	undoChange: (id: number) => __TAURI_INVOKE<string>("undo_change", { id }),
+	undoChange: (id: number, generation: string) => __TAURI_INVOKE<string>("undo_change", { id, generation }),
 	absolutePath: (path: string) => __TAURI_INVOKE<string>("absolute_path", { path }),
 	assetPath: (path: string, generation: string) => __TAURI_INVOKE<string>("asset_path", { path, generation }),
 	/**
@@ -184,7 +184,7 @@ export const commands = {
 	dragOutEnd: () => __TAURI_INVOKE<void>("drag_out_end"),
 	/**  Moves whose link rewrites didn't all finish; the app offers **Fix links** for each. */
 	unfinishedRenames: () => __TAURI_INVOKE<UnfinishedRename[]>("unfinished_renames"),
-	fixLinks: (id: number) => __TAURI_INVOKE<Renamed_Serialize>("fix_links", { id }),
+	fixLinks: (id: number, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("fix_links", { id, generation }),
 	/**
 	 *  Publishes a sanitized preview on the asset origin. Unlike `srcdoc`, this gives WebKit a real,
 	 *  app-distinct origin on which scripts and sibling vault resources can run inside the sandbox.
@@ -225,6 +225,10 @@ export const commands = {
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
+	/**  The main window heard a quit or close request and is saving its notes. */
+	holdQuit: () => __TAURI_INVOKE<void>("hold_quit"),
+	/**  The main window's answer to a quit or close request: go ahead, or stay open. */
+	finishQuit: (proceed: boolean) => __TAURI_INVOKE<void>("finish_quit", { proceed }),
 	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
 	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
 	/**  Opens the quick capture window (the menu item and the command palette). */

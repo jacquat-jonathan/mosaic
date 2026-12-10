@@ -423,6 +423,8 @@ names in Notes are proposals for the slice, not commitments.
 | `cancel_update` | excluded (app updates) | |
 | `finish_update` | excluded (app updates) | |
 | `sync_menu` | excluded (window: native menu bar state) | |
+| `hold_quit` | excluded (window: quit and close confirmation) | |
+| `finish_quit` | excluded (window: quit and close confirmation) | |
 | `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |

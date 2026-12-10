@@ -243,8 +243,9 @@ pub fn tessera_approve(
     app: AppHandle,
     state: State<AppState>,
     items: Vec<WorkflowApproval>,
+    generation: String,
 ) -> CmdResult<()> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     approval::approve(&ws, &store(ws.vault.root())?, &items)?;
     let _ = app.emit("tessera-changed", ());
     Ok(())

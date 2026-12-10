@@ -281,7 +281,6 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             menu,
           ),
           source.hash,
-          initialRoot,
         );
         if (useVault.getState().vault?.root !== initialRoot) return;
         // Saved by the person in this form: it may run on its own as it is now.

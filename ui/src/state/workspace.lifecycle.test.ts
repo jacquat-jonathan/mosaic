@@ -53,7 +53,7 @@ test("a late save acknowledgement cannot clean a new vault's draft", async () =>
       }),
   );
   const pending = ws().save("Same.md");
-  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "/old");
+  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "");
   selectRoot("/new");
   await ws().restoreLayout("/new");
   useWorkspace.setState({ buffers: { "Same.md": buffer } });
@@ -91,7 +91,7 @@ test("same-root reactivation invalidates an in-flight save before layout restora
       }),
   );
   const pending = ws().save("Same.md");
-  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "/old");
+  expect(write).toHaveBeenCalledWith("Same.md", "old draft", "current", "");
   selectRoot("/old");
   useWorkspace.setState({ buffers: { "Same.md": buffer } });
   resolve({ path: "Same.md", hash: "stale acknowledgement" } as Awaited<ReturnType<typeof api.write>>);
@@ -107,7 +107,7 @@ test("only the person's saves of a changed workflow definition allow it to run o
   write.mockResolvedValueOnce({ path: "Agents/W.md", hash: "written", review: null });
   useWorkspace.setState({ buffers: { "Agents/W.md": draft } });
   await ws().save("Agents/W.md");
-  expect(approve).toHaveBeenCalledWith([{ path: "Agents/W.md", hash: "written" }]);
+  expect(approve).toHaveBeenCalledWith([{ path: "Agents/W.md", hash: "written" }], "");
   approve.mockClear();
   // Saved back unchanged (same hash as loaded): nothing approved.
   write.mockResolvedValueOnce({ path: "Agents/W.md", hash: "current", review: null });

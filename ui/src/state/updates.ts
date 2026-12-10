@@ -91,13 +91,7 @@ export async function restartToUpdate(): Promise<string | null> {
   if (useUpdateFlow.getState().phase !== "built") return null;
   try {
     if (!(await leaveAllDrafts())) return null;
-    const workspace = useWorkspace.getState();
-    await Promise.all(
-      Object.values(workspace.buffers)
-        .filter((buffer) => buffer.dirty && !buffer.conflict && !buffer.deleted)
-        .map((buffer) => workspace.save(buffer.path)),
-    );
-    if (Object.values(useWorkspace.getState().buffers).some((buffer) => buffer.dirty))
+    if ((await useWorkspace.getState().flushAll()).length)
       return "Some notes couldn't be saved. Resolve them first, then restart.";
     await api.finishUpdate();
     return null;

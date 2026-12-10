@@ -231,7 +231,7 @@ test.each<RunSubject>([note, { kind: "selection", path, text: "new" }])(
   async (subject) => {
     open();
     await startRunOn(extract, subject);
-    expect(api.write).toHaveBeenCalledExactlyOnceWith(path, "new", "h1", "/a");
+    expect(api.write).toHaveBeenCalledExactlyOnceWith(path, "new", "h1", "");
     expect(vi.mocked(api.write).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(api.tesseraRunOn).mock.invocationCallOrder[0],
     );

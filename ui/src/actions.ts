@@ -7,6 +7,7 @@ import { useWorkspace } from "./state/workspace";
 import { kindOf } from "./ipc/kinds";
 import { api, pickFolder } from "./ipc/api";
 import { errorMessage } from "./ipc/types";
+import { sessionGeneration, vaultOperation } from "./state/vaultSession";
 import { displayName } from "./views/FileTree";
 import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
@@ -51,7 +52,12 @@ export async function moveInto(path: string, dir: string) {
 
 /** Moves several files and folders into `dir`, one by one (links follow each move). */
 export async function moveAllInto(paths: string[], dir: string) {
-  for (const p of topLevel(paths)) await moveInto(p, dir);
+  const current = vaultOperation();
+  for (const p of topLevel(paths)) {
+    // These are the old vault's paths: stop if another vault was opened meanwhile.
+    if (!current()) return;
+    await moveInto(p, dir);
+  }
 }
 
 /** "Move to…": pick a destination folder, then move `paths` there. */
@@ -80,6 +86,7 @@ export function pickFolderAndMove(paths: string[]) {
 
 /** Moves several items to the Trash after one confirmation. */
 export async function deletePaths(paths: string[]) {
+  const current = vaultOperation();
   const targets = topLevel(paths);
   if (targets.length === 0) return;
   if (targets.length === 1) {
@@ -102,7 +109,7 @@ export async function deletePaths(paths: string[]) {
         });
   if (!ok) return;
   for (const p of targets) {
-    if (!(await useVault.getState().remove(p))) break;
+    if (!current() || !(await useVault.getState().remove(p))) break;
     for (const b of Object.values(useWorkspace.getState().buffers)) {
       if (b.path === p || b.path.startsWith(`${p}/`))
         useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
@@ -122,14 +129,17 @@ export async function duplicatePath(path: string) {
       : "";
   const stem = ext ? name.slice(0, -(ext.length + 1)) : name;
   const vault = useVault.getState();
+  const current = vaultOperation();
   const target = uniquePath(new Set(vault.entries.map((e) => e.path.toLowerCase())), parentOf(path), stem, ext);
   try {
     await api.copy(path, target);
+    if (!current()) return;
     await vault.refresh();
+    if (!current()) return;
     vault.setSelection([target]);
     vault.setRenaming(target);
   } catch (e) {
-    vault.setError(errorMessage(e));
+    if (current()) vault.setError(errorMessage(e));
   }
 }
 
@@ -223,6 +233,7 @@ export async function createVault(isCurrent: () => boolean = () => true) {
 }
 
 export async function deletePath(path: string, isDir: boolean) {
+  const current = vaultOperation();
   const ws = useWorkspace.getState();
   const dirty = Object.values(ws.buffers).some((b) => b.dirty && (b.path === path || b.path.startsWith(`${path}/`)));
   const ok =
@@ -238,7 +249,7 @@ export async function deletePath(path: string, isDir: boolean) {
           confirmLabel: "Move to Trash",
           danger: true,
         });
-  if (!ok) return;
+  if (!ok || !current()) return;
   if (await useVault.getState().remove(path)) {
     for (const b of Object.values(useWorkspace.getState().buffers)) {
       if (b.path === path || b.path.startsWith(`${path}/`))
@@ -368,16 +379,20 @@ const readBatch = (r: FileSystemDirectoryReader) =>
  */
 export async function importDropped(items: (FileSystemEntry | File)[], dir: string): Promise<string[]> {
   const vault = useVault.getState();
+  const current = vaultOperation();
+  // Every file goes to the vault it was dropped on; the host refuses the rest after a switch.
+  const generation = sessionGeneration();
   const existing = new Set(vault.entries.map((e) => e.path.toLowerCase()));
   const importOne = async (item: FileSystemEntry | File, into: string, top: boolean): Promise<string | null> => {
     if (item.name.startsWith(".")) return null;
     if (item instanceof File || item.isFile) {
       const file = item instanceof File ? item : await entryFile(item as FileSystemFileEntry);
-      return (await api.importFile(joinPath(into, file.name), new Uint8Array(await file.arrayBuffer()))).path;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      return (await api.importFile(joinPath(into, file.name), bytes, generation)).path;
     }
     // Only top-level folders can clash with what's already there; their contents land in a fresh folder.
     const folder = top ? uniquePath(existing, into, item.name, "") : joinPath(into, item.name);
-    await api.mkdir(folder);
+    await api.mkdir(folder, generation);
     const reader = (item as FileSystemDirectoryEntry).createReader();
     for (let batch = await readBatch(reader); batch.length; batch = await readBatch(reader)) {
       for (const child of batch) await importOne(child, folder, false);
@@ -391,8 +406,9 @@ export async function importDropped(items: (FileSystemEntry | File)[], dir: stri
       if (p) out.push(p);
     }
   } catch (e) {
-    vault.setError(errorMessage(e));
+    if (current()) vault.setError(errorMessage(e));
   }
+  if (!current()) return [];
   await vault.refresh();
   if (dir) vault.toggle(dir, true);
   if (out.length) vault.setSelection(out);

@@ -1690,29 +1690,35 @@ impl FileService {
             Some(i) if i > 0 => path.split_at(name_start + i),
             _ => (path, ""),
         };
-        for n in 0.. {
+        // Only a candidate that is itself taken moves on to the next number; any other failure
+        // (a file where a folder on the way should be) is returned, never retried.
+        let mut last = None;
+        for n in 0..1000 {
             let candidate = if n == 0 {
                 path.to_string()
             } else {
                 format!("{stem} {n}{ext}")
             };
-            if self.in_review(&candidate) {
-                match self.propose_binary_create(&candidate, bytes) {
-                    Err(Error::AlreadyExists(_)) => continue,
-                    r => return r,
-                }
-            }
-            match self.vault.create_bytes(&candidate, bytes) {
-                Err(Error::AlreadyExists(_)) => continue,
-                r => {
-                    let w = r?;
+            let proposed = self.in_review(&candidate);
+            let result = if proposed {
+                // A pending proposal can hold the name too, so any "taken" moves on here.
+                self.propose_binary_create(&candidate, bytes)
+            } else {
+                self.vault.create_bytes(&candidate, bytes).inspect(|w| {
                     self.record(&w.path, Action::Created);
                     self.reindex(&w.path);
-                    return Ok(w);
+                })
+            };
+            match result {
+                Err(Error::AlreadyExists(p)) if proposed || self.vault.exists(&candidate) => {
+                    last = Some(p);
                 }
+                r => return r,
             }
         }
-        unreachable!()
+        Err(Error::AlreadyExists(
+            last.unwrap_or_else(|| path.to_string()),
+        ))
     }
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
@@ -3107,6 +3113,24 @@ mod tests {
             w.files.import(".env", b"x").unwrap_err().code(),
             "invalid_path"
         );
+    }
+
+    #[test]
+    fn importing_under_a_file_fails_instead_of_numbering_forever() {
+        let (d, w) = empty_ws();
+        w.files.write("Ideas.md", "x", None).unwrap();
+        std::os::unix::fs::symlink("gone", d.path().join("Dangling")).unwrap();
+        for path in [
+            "Ideas.md/pic.png",
+            "Ideas.md/sub/pic.png",
+            "Dangling/pic.png",
+        ] {
+            assert!(
+                matches!(w.files.import(path, b"png"), Err(Error::InvalidPath(_))),
+                "{path}"
+            );
+        }
+        assert!(!d.path().join("Ideas 1.md").exists());
     }
 
     #[test]

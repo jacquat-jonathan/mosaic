@@ -561,7 +561,7 @@ impl Vault {
         let dir = abs
             .parent()
             .ok_or_else(|| Error::InvalidPath(norm.to_string()))?;
-        fs::create_dir_all(dir).map_err(|e| Error::io(norm, e))?;
+        create_parents(norm, dir)?;
         let mut tmp = tempfile::Builder::new()
             .prefix(".mosaic-")
             .suffix(".tmp")
@@ -731,7 +731,7 @@ impl Vault {
             self.check_new_names(&to_n)?;
         }
         if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|e| Error::io(&to_n, e))?;
+            create_parents(&to_n, parent)?;
         }
         fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
         Ok(to_n)
@@ -816,6 +816,17 @@ impl Vault {
         }
         Ok(abs)
     }
+}
+
+/// Creates the folders `norm` goes in. A file (or dangling link) where a folder should be is an
+/// invalid path, not "`norm` already exists": callers retry another name on that.
+fn create_parents(norm: &str, dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotADirectory => {
+            Error::InvalidPath(format!("{norm} (a folder on the way is a file)"))
+        }
+        _ => Error::io(norm, e),
+    })
 }
 
 /// Where macOS leaves the stub for an evicted iCloud Drive file: `dir/.<name>.icloud`.

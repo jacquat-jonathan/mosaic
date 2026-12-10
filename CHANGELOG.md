@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Saved searches with slashes can be removed:** a bookmarked search or query such as `search:https://example.com/x` or `query:path:Daily/` could not be removed from the bookmarks. It now can.
 - **Moving a note keeps its links on the notes they meant:** a note linking `[[README]]` to the README in its own folder, moved to a folder with another README, silently pointed at the new one. The link is now rewritten (for example to `[[ProjA/README]]`) so it still opens the same note.
 - **Fix links after an interrupted move fixes everything:** if Mosaic stopped in the middle of a rename or move, **Fix links** now also moves the file's version history, search entries, bookmarks and template and folder settings to the new name, not only the links. Moving a folder together with files inside it no longer stops half-way, and `mosaic undo` of a rename also updates links added since by another editor.
 - **Importing into a note's name no longer hangs:** an AI app attaching a file to `Ideas.md/pic.png`, where `Ideas.md` is a note, made Mosaic's AI connection spin forever. It now gets an error saying a folder on the way is a file.

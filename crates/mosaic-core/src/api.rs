@@ -2508,11 +2508,18 @@ impl FileService {
     /// Removes a bookmark (also one whose file no longer exists).
     pub fn remove_bookmark(&self, path: &str) -> Result<Vec<Bookmark>> {
         self.check_app_write(AppScope::Bookmarks)?;
-        let path = normalize(path)?;
-        if !path.starts_with("search:") && !path.starts_with("query:") {
+        // Searches and queries are stored as `add_bookmark` keeps them (trimmed), not as paths:
+        // `search:https://x/` or `query:path:Daily/` must match exactly.
+        let path = if let Some(q) = path.strip_prefix("search:") {
+            format!("search:{}", q.trim())
+        } else if let Some(q) = path.strip_prefix("query:") {
+            format!("query:{}", q.trim())
+        } else {
+            let path = normalize(path)?;
             // A hidden path reads as "not found", bookmarked or not.
             self.check_read(&path)?;
-        }
+            path
+        };
         let mut found = false;
         crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
             let before = list.len();
@@ -3393,6 +3400,25 @@ mod tests {
             "See [[ProjA/README]] and [[Shared]].\n"
         );
         assert_eq!(r.updated_links_in, ["ProjB/notes.md"]);
+    }
+
+    #[test]
+    fn saved_searches_with_slashes_or_dots_can_be_removed() {
+        let (_d, w) = empty_ws();
+        let saved = [
+            "search:https://example.com/x",
+            "search:Projects/",
+            "search:foo/.bar",
+            "search:../x",
+            "query:path:Daily/",
+        ];
+        for b in saved {
+            w.files.add_bookmark(b).unwrap();
+        }
+        for b in saved {
+            w.files.remove_bookmark(b).unwrap_or_else(|e| panic!("{b}: {e}"));
+        }
+        assert!(w.files.bookmarks().is_empty());
     }
 
     #[test]

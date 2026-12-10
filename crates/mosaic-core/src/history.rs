@@ -185,7 +185,7 @@ impl History {
 
     /// `open_for` with explicit folders: `support` for the history, `cache` for the old one.
     pub fn open_in(vault_root: &Path, support: &Path, cache: Option<&Path>) -> Result<Self> {
-        let vault = crate::vault_id::identify(vault_root)?;
+        let vault = crate::vault_id::identify_with(vault_root, Some(support))?;
         let dir = support.join("vaults").join(&vault.id);
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
         let db = dir.join("history.db");

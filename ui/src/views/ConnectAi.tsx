@@ -67,7 +67,20 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-const RULES = { read: () => api.agentRules(), write: (next: AgentRule[]) => api.setAgentRules(next) };
+/** Rules set here are this Mac's rules for the vault: the banner asking for them goes away. */
+export function rulesConfirmed(root: string) {
+  const vault = useVault.getState().vault;
+  if (vault?.root === root && vault.rules_unconfirmed)
+    useVault.setState({ vault: { ...vault, rules_unconfirmed: null } });
+}
+const RULES = {
+  read: () => api.agentRules(),
+  write: async (next: AgentRule[]) => {
+    const root = useVault.getState().vault?.root;
+    await api.setAgentRules(next);
+    if (root) rulesConfirmed(root);
+  },
+};
 const DEPTH = {
   read: async () => (await api.tesseraStatus()).max_chain_depth,
   write: (next: number) => api.tesseraSetMaxChainDepth(next),

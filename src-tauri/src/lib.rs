@@ -136,6 +136,10 @@ struct VaultInfo {
     history_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     planner_unavailable: Option<mosaic_core::planner::PlannerUnavailable>,
+    /// Set when this Mac has no folder rules for AI of its own for a vault that existed before
+    /// (another Mac, a copy, a restore): shown as a banner until the person sets them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rules_unconfirmed: Option<bool>,
 }
 
 #[derive(Serialize, Clone)]
@@ -158,6 +162,11 @@ fn info(ws: &Workspace) -> VaultInfo {
             .unwrap_or_default(),
         history_warning: ws.history_warning(),
         planner_unavailable: ws.planner.unavailable(),
+        rules_unconfirmed: VaultState::peek(root)
+            .ok()
+            .flatten()
+            .is_some_and(|state| state.rules_unconfirmed())
+            .then_some(true),
     }
 }
 
@@ -183,6 +192,7 @@ fn create_vault(parent: String, name: String) -> CmdResult<VaultInfo> {
             .unwrap_or_default(),
         history_warning: None,
         planner_unavailable: None,
+        rules_unconfirmed: None,
     })
 }
 

@@ -27,3 +27,27 @@ test("workspace reconnection serializes and keeps the preserving-workspace optio
   });
   expect(screen.queryByRole("region")).toBeNull();
 });
+
+test("asks for this Mac's folder rules for AI until they are kept or set", async () => {
+  const { api } = await import("../ipc/api");
+  const { useUi } = await import("../state/ui");
+  useVault.setState({
+    vault: { root: "/vault", name: "Vault", rules_unconfirmed: true },
+    offline: false,
+    unfinishedRenames: [],
+  });
+  const rules = [{ path: "Private", access: "hidden" as const }];
+  vi.spyOn(api, "agentRules").mockResolvedValue(rules);
+  const set = vi.spyOn(api, "setAgentRules").mockResolvedValue(null);
+  const settings = vi.spyOn(useUi.getState(), "openSettings").mockImplementation(() => {});
+  render(<WorkspaceNotices />);
+  expect(screen.getByRole("alert").textContent).toContain("no folder rules for AI on this Mac");
+  fireEvent.click(screen.getByRole("button", { name: "Review folder rules…" }));
+  expect(settings).toHaveBeenCalledWith("ai");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Keep current rules" }));
+  });
+  expect(set).toHaveBeenCalledWith(rules);
+  expect(useVault.getState().vault?.rules_unconfirmed).toBeNull();
+  expect(screen.queryByRole("region")).toBeNull();
+});

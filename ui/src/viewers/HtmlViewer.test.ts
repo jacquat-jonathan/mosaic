@@ -39,7 +39,7 @@ describe("HTML preview resources", () => {
     expect(blocked).toContain("script-src 'none'");
     expect(blocked).not.toContain("https:");
     const allowed = htmlPreviewCsp(true);
-    expect(allowed).toContain("script-src data: mosaic-asset: http://mosaic-asset.localhost");
+    expect(allowed).toContain("script-src 'unsafe-inline' data: mosaic-asset: http://mosaic-asset.localhost");
     expect(allowed).not.toContain("https:");
 
     const connectedWithoutScripts = htmlPreviewCsp(false, ["https://cdn.example.com", "https://api.example.com:8443"]);
@@ -54,7 +54,7 @@ describe("HTML preview resources", () => {
     expect(connectedWithoutScripts).toContain("object-src 'none'");
     const connectedWithScripts = htmlPreviewCsp(true, ["https://cdn.example.com"]);
     expect(connectedWithScripts).toContain(
-      "script-src data: mosaic-asset: http://mosaic-asset.localhost https://cdn.example.com",
+      "script-src 'unsafe-inline' data: mosaic-asset: http://mosaic-asset.localhost https://cdn.example.com",
     );
     expect(connectedWithScripts).not.toContain("https:;");
   });
@@ -132,4 +132,9 @@ describe("HTML preview resources", () => {
     expect(doc.body.innerHTML).not.toMatch(/onload|<script/i);
     expect(doc.body.textContent).toContain("Rendered");
   });
+});
+
+it("a literal percent sign in a local URL is a file name", () => {
+  expect(resolveHtmlResource("charts", "growth 100%.png")).toBe("charts/growth 100%.png");
+  expect(resolveHtmlResource("charts", "a%20b.png")).toBe("charts/a b.png");
 });

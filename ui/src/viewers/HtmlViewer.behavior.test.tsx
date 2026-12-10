@@ -95,3 +95,46 @@ test("script permission alone still asks for internet, grants expire with page c
   await screen.findByRole("alert", { name: "External resource permission" });
   await waitFor(() => expect(publishedPolicy()).not.toContain("https://images.example.com"));
 });
+
+test("previews resolve beside the page without a base URL or the vault-wide asset capability", async () => {
+  mocks.publish.mockResolvedValue("about:blank");
+  const content = [
+    '<base href="https://elsewhere.example/">',
+    '<a href="#results">Results</a>',
+    '<img src="img/chart.png?v=2"><img src="growth 100%.png"><img src="/logo.png">',
+    '<link rel="stylesheet" href="../shared/style.css">',
+    '<script type="module">import { draw } from "./chart.js"; draw();</script>',
+    '<button onclick="draw()">Draw</button>',
+  ].join("");
+  render(<HtmlViewer buffer={{ ...buffer, path: "report/site/index.html", content }} />);
+  await waitFor(() => expect(mocks.publish).toHaveBeenCalled());
+  const [html, page, resources, csp] = mocks.publish.mock.lastCall!;
+  expect(mocks.fileUrl).not.toHaveBeenCalled();
+  expect(page).toBe("report/site/index.html");
+  expect(resources).toEqual(["report/shared/style.css"]);
+  expect(csp).toBe(publishedPolicy());
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  expect(doc.querySelector("base")).toBeNull();
+  expect(doc.querySelector("a")?.getAttribute("href")).toBe("#results");
+  expect([...doc.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
+    "../../report/site/img/chart.png?v=2",
+    "../../report/site/growth%20100%25.png",
+    "../../report/site/logo.png",
+  ]);
+  expect(doc.querySelector("link")?.getAttribute("href")).toBe("../../report/shared/style.css");
+  const module = doc.querySelector("script");
+  expect(module?.getAttribute("src")).toBeNull();
+  expect(module?.textContent).toContain('import { draw } from "./chart.js"');
+});
+
+test("a page's script permission does not carry over to new content", async () => {
+  mocks.publish.mockResolvedValue("about:blank");
+  const view = render(<HtmlViewer buffer={{ ...buffer, path: "scripted.html", content: "<p>one</p>" }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Scripts blocked by vault setting" }));
+  await waitFor(() => expect(publishedPolicy()).toContain("script-src 'unsafe-inline'"));
+  view.rerender(<HtmlViewer buffer={{ ...buffer, path: "scripted.html", content: "<p>two</p>" }} />);
+  await screen.findByRole("button", { name: "Scripts blocked by vault setting" });
+  await waitFor(() => expect(publishedPolicy()).toContain("script-src 'none'"));
+  view.rerender(<HtmlViewer buffer={{ ...buffer, path: "scripted.html", content: "<p>one</p>" }} />);
+  await screen.findByRole("button", { name: "Scripts allowed for this page" });
+});

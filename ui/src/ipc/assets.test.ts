@@ -45,11 +45,11 @@ test("delayed file and preview replies cannot publish URLs into a new activation
       }),
   );
   const file = fileUrl("a.png");
-  const preview = htmlPreviewDocumentUrl("<h1>A</h1>");
-  expect(native.preview).toHaveBeenCalledWith("<h1>A</h1>", "1");
+  const preview = htmlPreviewDocumentUrl("<h1>A</h1>", "a.html", ["img/a.png"], "default-src 'none'");
+  expect(native.preview).toHaveBeenCalledWith("<h1>A</h1>", "a.html", ["img/a.png"], "default-src 'none'", "1");
   active = { session: { root: "/a", generation: "2", vault_id: "a" } };
   finishFile("old/vault/a.png");
-  finishPreview("old/preview/a.html");
+  finishPreview("token/a.html");
   await expect(file).rejects.toThrow("Asset session changed");
   await expect(preview).rejects.toThrow("Asset session changed");
 });

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **HTML previews keep working when you click around and stay limited to their folder:** table-of-contents links (`#section`) scroll the preview instead of replacing it with the raw file, buttons with `onclick` and inline `type="module"` scripts run when scripts are allowed, and a `%` in a file name no longer breaks the whole preview. A preview now reads only the files in its own folder and the files it links to, the internet prompt says that allowed scripts can read them, and allowing scripts for a page applies to its current content only: if an AI app or sync changes the page, it asks again.
 - **Large CSV tables open quickly and edits change only their row:** wide or long tables show their first 100 columns and a bounded number of rows, with **Show more rows** for the rest, and editing a cell no longer removes the quotes from every other line of the file.
 - **Start a table in an empty CSV:** in a new, empty `.csv` file, **+ Row** and **+ Column** now add a first column named `column 1` instead of doing nothing.
 - **CSV files with mixed line breaks open as a table:** a CSV whose rows end in LF but with a Windows line break inside a quoted cell, or one using old Mac (CR) line breaks, no longer shows as a single row, and editing a cell no longer merges its rows.

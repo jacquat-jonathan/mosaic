@@ -7,10 +7,21 @@ generation; every protocol read checks the current capability. Switching vaults,
 including reopening the same vault, replaces the capability and deletes that
 activation's temporary HTML preview directory. Old URLs then return 403.
 
-Allowed consumers are Markdown/canvas images, image and PDF viewers, HTML preview
-resources (CSS, fonts, scripts, media and local data), and generated HTML previews.
+Allowed consumers are Markdown/canvas images, image and PDF viewers, and HTML previews.
 URLs retain directory separators so relative resources resolve within the grant.
-The main app and sandboxed previews have separate origins. HTML sandbox and CSP
+The main app and sandboxed previews have separate origins.
+
+An HTML preview never receives the activation capability. Each preview build gets its own
+random page token (the 32 most recent stay valid until the next activation). Its URL is
+`<token>/<page path>`, which serves the sanitized document with its CSP as a response header,
+so relative URLs and `#anchor` links resolve beside the page without a `<base>`. Under that
+token the preview reads only files in the page's folder (and its subfolders) plus the local
+files the page's own markup references (images, media, scripts and stylesheets, which the
+sanitizer lists). A page at the vault root reads only the files it references. A script in
+an allowed page can still read those files and, if an internet origin is approved, send
+them there; the internet prompt says so. Previews share one asset origin, so a script can
+read the token of another open preview in the same window; the HTML preview is the only
+frame on that origin. HTML sandbox and CSP
 remain in force; permission for external network resources remains separate.
 Raw vault resources carry a restrictive document CSP and sandbox response header.
 If a script-enabled preview navigates to raw HTML or SVG, it cannot shed the
@@ -48,7 +59,7 @@ addressed in a private temporary directory, never in the vault or persistent
 cache. A process crash may leave OS temporary files; normal replacement/exit
 removes the owned directory.
 
-Tests cover A-to-B and same-root revocation, stale URL issuance, preview revocation,
+Tests cover A-to-B and same-root revocation, stale URL issuance, preview revocation and page-token scope,
 PDF ranges/headers, encoded filenames, traversal and symlink replacement, and HTML
 CSP/network permission behavior. Packaged WKWebView image/PDF/HTML resource reads
 remain part of native smoke verification (architecture improvement 09).

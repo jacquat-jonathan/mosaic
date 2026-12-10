@@ -3383,7 +3383,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   unfinished_renames: ["unfinishedRenames", []],
   fix_links: ["fixLinks", ["id", "generation"]],
   asset_path: ["assetPath", ["path", "generation"]],
-  html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
+  html_preview_document: ["htmlPreviewDocument", ["html", "page", "resources", "csp", "generation"]],
   search: ["search", ["query", "limit"]],
   backlinks: ["backlinks", ["path"]],
   link_graph: ["linkGraph", []],

@@ -113,7 +113,7 @@ export function TaskEditor({
     return () => {
       live = false;
     };
-  }, [task.id]);
+  }, [task.id, generation]);
   const addToTodo = async () => {
     await api.createPlannerTodo({ title: "", task_id: task.id }, generation);
     if (current()) setListed(true);

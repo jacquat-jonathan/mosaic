@@ -46,7 +46,7 @@ export function EventArchiveDialog({
     } finally {
       if (valid()) setLoading(false);
     }
-  }, [current]);
+  }, [current, vaultGeneration]);
   useEffect(() => {
     live.current = true;
     void load();

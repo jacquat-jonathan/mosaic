@@ -62,7 +62,7 @@ test("submitting a bug opens a prefilled GitHub issue with version and OS, then 
   expect(
     (screen.getByRole("switch", { name: "Include app version and OS" }) as HTMLElement).getAttribute("aria-checked"),
   ).toBe("true");
-  expect(screen.getByText(/access to the Mosaic repository/)).toBeTruthy();
+  expect(screen.getByText(/Issues are public/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Search & replace broke" } });
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Steps:\n1. open" } });
   expect(submit.disabled).toBe(false);

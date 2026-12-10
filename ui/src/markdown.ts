@@ -10,7 +10,7 @@ import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
 /** Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. */
 export const MATH_INLINE_RE = /(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?!\d)/g;
 
-const mathInline: TokenizerAndRendererExtension = {
+export const mathInline: TokenizerAndRendererExtension = {
   name: "mathInline",
   level: "inline",
   start: (src) => src.indexOf("$"),
@@ -22,7 +22,7 @@ const mathInline: TokenizerAndRendererExtension = {
 };
 
 /** Display math: `$$` on its own line … `$$` on its own line. */
-const mathBlock: TokenizerAndRendererExtension = {
+export const mathBlock: TokenizerAndRendererExtension = {
   name: "mathBlock",
   level: "block",
   start: (src) => src.match(/^\$\$/m)?.index,
@@ -34,7 +34,7 @@ const mathBlock: TokenizerAndRendererExtension = {
 };
 
 /** Obsidian highlights: `==text==`. */
-const highlight: TokenizerAndRendererExtension = {
+export const highlight: TokenizerAndRendererExtension = {
   name: "highlight",
   level: "inline",
   start: (src) => src.indexOf("=="),

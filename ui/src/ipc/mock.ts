@@ -128,6 +128,14 @@ function mockTaskHidden(id: string): boolean {
   }
   return false;
 }
+/** Like core's normalize_remind_at: an RFC 3339 instant with its offset, stored in UTC to the second. */
+function mockRemindAt(value: string | null): string | null {
+  if (value === null) return null;
+  const text = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(text) || Number.isNaN(Date.parse(text)))
+    throw err("invalid", `"${value}" isn't a reminder time like 2026-12-10T08:00:00Z`);
+  return new Date(text).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
 function plannerConflict(current: { revision: number }, expected: number) {
   if (current.revision !== expected)
     throw { code: "conflict", message: "Planner object changed; reload it.", current_hash: String(current.revision) };
@@ -1419,6 +1427,7 @@ export const mockCommands: typeof commands = {
           completed_at: input.status === "done" ? at : null,
           archived_at: null,
           trashed_at: null,
+          remind_at: null,
         };
       plannerTasks.push(task);
       plannerRecord("task", task.id, "created", "Created task");
@@ -1612,6 +1621,36 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
+  plannerSetTaskReminder: async (id, expectedRevision, remindAt) => {
+    const remind_at = mockRemindAt(remindAt);
+    const task = plannerTasks.find((item) => item.id === id);
+    if (!task) throw err("not_found", "Planner task not found");
+    plannerConflict(task, expectedRevision);
+    task.remind_at = remind_at;
+    task.revision++;
+    task.updated_at = plannerNow();
+    plannerRecord(
+      "task",
+      task.id,
+      "updated",
+      remind_at
+        ? `Set a reminder on task "${task.title}" for ${remind_at}`
+        : `Removed the reminder from task "${task.title}"`,
+    );
+    plannerChanged([task.id]);
+    return { ...task };
+  },
+  plannerSetTodoReminder: async (id, expectedRevision, remindAt) => {
+    const remind_at = mockRemindAt(remindAt);
+    const todo = plannerTodos.find((item) => item.id === id);
+    if (!todo) throw err("not_found", "Planner to-do not found");
+    plannerConflict(todo, expectedRevision);
+    todo.remind_at = remind_at;
+    todo.revision++;
+    todo.updated_at = plannerNow();
+    plannerChanged([todo.id]);
+    return { ...todo };
+  },
   plannerTodos: async () =>
     [...plannerTodos]
       .sort((x, y) => x.position - y.position || x.created_at.localeCompare(y.created_at))
@@ -1638,6 +1677,7 @@ export const mockCommands: typeof commands = {
         created_at: at,
         updated_at: at,
         completed_at: null,
+        remind_at: null,
       };
     plannerTodos.push(todo);
     plannerChanged([todo.id]);
@@ -2146,35 +2186,33 @@ export const mockCommands: typeof commands = {
   },
   plannerExport: async (format) => {
     const a: Record<string, unknown> = { format };
-    {
-      if (a.format === "json")
-        return `${JSON.stringify(
-          {
-            format_version: 1,
-            exported_at: plannerNow(),
-            summary: await mockInvoke("planner_summary", {}),
-            epics: plannerEpics,
-            tasks: plannerTasks,
-            work_sessions: plannerWorkSessions,
-            events: plannerEvents.filter((item) => !item.series_id),
-            activity: plannerActivities,
-          },
-          null,
-          2,
-        )}\n`;
-      if (a.format === "csv")
-        return (
-          "entity_type,id,parent_id,epic_id,status,title,start,end,due_date,estimate_minutes,archived_at,trashed_at\r\n" +
-          plannerTasks
-            .map(
-              (item) =>
-                `"task","${item.id}","${item.parent_id ?? ""}","${item.epic_id ?? ""}","${item.status}","${item.title.replaceAll('"', '""')}","","","${item.due_date ?? ""}","${item.estimate_minutes ?? ""}","${item.archived_at ?? ""}","${item.trashed_at ?? ""}"`,
-            )
-            .join("\r\n") +
-          "\r\n"
-        );
-      throw err("invalid", "planner export must be JSON or CSV");
-    }
+    if (a.format === "json")
+      return `${JSON.stringify(
+        {
+          format_version: 1,
+          exported_at: plannerNow(),
+          summary: await mockInvoke("planner_summary", {}),
+          epics: plannerEpics,
+          tasks: plannerTasks,
+          work_sessions: plannerWorkSessions,
+          events: plannerEvents.filter((item) => !item.series_id),
+          activity: plannerActivities,
+        },
+        null,
+        2,
+      )}\n`;
+    if (a.format === "csv")
+      return (
+        "entity_type,id,parent_id,epic_id,status,title,start,end,due_date,estimate_minutes,archived_at,trashed_at,remind_at\r\n" +
+        plannerTasks
+          .map(
+            (item) =>
+              `"task","${item.id}","${item.parent_id ?? ""}","${item.epic_id ?? ""}","${item.status}","${item.title.replaceAll('"', '""')}","","","${item.due_date ?? ""}","${item.estimate_minutes ?? ""}","${item.archived_at ?? ""}","${item.trashed_at ?? ""}","${item.remind_at ?? ""}"`,
+          )
+          .join("\r\n") +
+        "\r\n"
+      );
+    throw err("invalid", "planner export must be JSON or CSV");
   },
   plannerExportFile: async (format, path) => {
     const a: Record<string, unknown> = { format, path };
@@ -2240,13 +2278,11 @@ export const mockCommands: typeof commands = {
     }
   },
   refreshCalendarSubscriptions: async (_force) => {
-    {
-      for (const item of mockCalendarSubscriptions) {
-        item.last_success = new Date().toISOString();
-        item.last_error = null;
-      }
-      return structuredClone(mockCalendarSubscriptions);
+    for (const item of mockCalendarSubscriptions) {
+      item.last_success = new Date().toISOString();
+      item.last_error = null;
     }
+    return structuredClone(mockCalendarSubscriptions);
   },
   calendarOverlayRange: async (from, to, timezone) => {
     const a: Record<string, unknown> = { from, to, timezone };
@@ -2602,12 +2638,10 @@ export const mockCommands: typeof commands = {
   setVaultPreferences: async (patch, root) => {
     const a: Record<string, unknown> = { patch, root };
     checkRoot(a);
-    {
-      if (a.root !== mockRoot) throw err("invalid", "The vault changed");
-      vaultPreferences.set(mockRoot, { ...vaultPreferences.get(mockRoot), ...(a.patch as object) });
-      emit("settings-changed", {});
-      return null;
-    }
+    if (a.root !== mockRoot) throw err("invalid", "The vault changed");
+    vaultPreferences.set(mockRoot, { ...vaultPreferences.get(mockRoot), ...(a.patch as object) });
+    emit("settings-changed", {});
+    return null;
   },
   setTemplateConfig: async (config) => {
     const a: Record<string, unknown> = { config };
@@ -3153,6 +3187,8 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision"]],
   planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision"]],
   planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision"]],
+  planner_set_task_reminder: ["plannerSetTaskReminder", ["id", "expectedRevision", "remindAt"]],
+  planner_set_todo_reminder: ["plannerSetTodoReminder", ["id", "expectedRevision", "remindAt"]],
   planner_todos: ["plannerTodos", []],
   planner_create_todo: ["plannerCreateTodo", ["input"]],
   planner_update_todo: ["plannerUpdateTodo", ["id", "input"]],

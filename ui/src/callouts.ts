@@ -62,6 +62,8 @@ export interface CalloutHeader {
   /** The title written after the marker, or "" (then `defaultTitle` is shown). */
   title: string;
   defaultTitle: string;
+  /** The fold sign: "-" for a panel shown folded, "+" for a foldable one shown open, "" for neither. */
+  fold: "" | "+" | "-";
   /** Offsets in the line of `[!type]` plus its fold sign and one following space. */
   markerFrom: number;
   markerTo: number;
@@ -79,5 +81,6 @@ export function parseCalloutHeader(line: string): CalloutHeader | null {
   const markerTo = line.length - m[4].length;
   const known = ALIASES[type] !== undefined;
   const defaultTitle = known ? CALLOUT_KINDS[kind].title : type.charAt(0).toUpperCase() + type.slice(1);
-  return { kind, type, title: m[4].trim(), defaultTitle, markerFrom, markerTo };
+  const fold = m[3] as CalloutHeader["fold"];
+  return { kind, type, title: m[4].trim(), defaultTitle, fold, markerFrom, markerTo };
 }

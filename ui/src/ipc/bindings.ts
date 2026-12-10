@@ -32,9 +32,19 @@ export const commands = {
 	plannerArchiveTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision }),
 	plannerRestoreTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision }),
 	plannerTrashTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision }),
+	/**
+	 *  Sets the task's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
+	 *  when it's null.
+	 */
+	plannerSetTaskReminder: (id: string, expectedRevision: number, remindAt: string | null) => __TAURI_INVOKE<PlannerTask>("planner_set_task_reminder", { id, expectedRevision, remindAt }),
 	plannerTodos: () => __TAURI_INVOKE<Todo[]>("planner_todos"),
 	plannerCreateTodo: (input: CreateTodo) => __TAURI_INVOKE<Todo>("planner_create_todo", { input }),
 	plannerUpdateTodo: (id: string, input: UpdateTodo) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input }),
+	/**
+	 *  Sets the to-do's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
+	 *  when it's null.
+	 */
+	plannerSetTodoReminder: (id: string, expectedRevision: number, remindAt: string | null) => __TAURI_INVOKE<Todo>("planner_set_todo_reminder", { id, expectedRevision, remindAt }),
 	/**  Moves a to-do before `before_id`, or to the end of the list when it's null. */
 	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId }),
 	plannerDeleteTodo: (id: string, expectedRevision: number) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision }),
@@ -215,7 +225,7 @@ export const commands = {
 };
 
 /* Constants */
-export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","close-tab","search","destination-notes","destination-find","destination-plan","destination-ai","calendar","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */
@@ -837,6 +847,12 @@ export type PlannerTask = {
 	completed_at: string | null,
 	archived_at: string | null,
 	trashed_at: string | null,
+	/**
+	 *  When to remind the person about this task: a UTC RFC 3339 instant such as
+	 *  `2026-12-10T08:00:00Z`, or `None`. The app notifies once when it passes, unless the task is
+	 *  done, archived or trashed by then.
+	 */
+	remind_at: string | null,
 };
 
 /**  A stable, machine-readable explanation of partial workspace availability. */
@@ -1183,6 +1199,8 @@ export type Todo = {
 	created_at: string,
 	updated_at: string,
 	completed_at: string | null,
+	/**  When to remind the person about this to-do (UTC RFC 3339), or `None`. Not fired once ticked. */
+	remind_at: string | null,
 };
 
 /**

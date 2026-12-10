@@ -39,11 +39,35 @@
 }
 .mosaic-ds.board-design .board-filters {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)) auto;
   align-items: end;
   gap: var(--mds-space-6);
   max-width: 1200px;
   min-width: 0;
+}
+/* Save view… or the name of the saved view the filters match, sized to its text. */
+.mosaic-ds.board-design .board-filters > .board-save-view,
+.mosaic-ds.board-design .board-filters > .board-current-view {
+  justify-self: start;
+  height: 34px;
+  white-space: nowrap;
+}
+.mosaic-ds.board-design .board-filters > .board-current-view {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  box-sizing: border-box;
+  max-width: 220px;
+  padding-block: 0;
+  color: var(--mds-text);
+}
+.mosaic-ds.board-design .board-current-view svg {
+  flex: none;
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.board-design .board-current-view span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mosaic-ds.board-design .board-filters .mds-input {
   width: 100%;

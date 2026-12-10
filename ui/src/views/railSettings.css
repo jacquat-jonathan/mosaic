@@ -1,0 +1,26 @@
+.mosaic-ds .rail-settings-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--mds-space-2) 0;
+  border-bottom: 1px solid var(--mds-border);
+}
+.mosaic-ds .rail-settings-row {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-4);
+  min-height: 36px;
+  padding: 0 var(--mds-space-2);
+}
+.mosaic-ds .rail-settings-label {
+  flex: 1;
+}
+.mosaic-ds .rail-settings-row[data-hidden] .rail-settings-label {
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .rail-settings-move {
+  display: flex;
+  gap: var(--mds-space-1);
+}
+.mosaic-ds .rail-settings-actions {
+  padding-top: var(--mds-space-4);
+}

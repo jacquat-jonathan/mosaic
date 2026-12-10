@@ -19,6 +19,7 @@ import { showMenuWhenReady, useUi } from "../../state/ui";
 import { PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
+import { ReminderPicker } from "./ReminderPicker";
 
 /** The editor's unsaved edits, while it has some. */
 export interface TaskDraft {
@@ -114,18 +115,28 @@ export function TaskEditor({
     await api.createPlannerTodo({ title: "", task_id: task.id });
     if (current()) setListed(true);
   };
+  /** The revision this editor wrote last: the Board reloading it doesn't clear a later write's error. */
+  const wrote = useRef<number | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the form resets only when another task, or a newer revision of it, arrives
   useEffect(() => {
     setTitle(task.title);
     setDescription(task.description);
     setDue(task.due_date ?? "");
     setEstimate(task.estimate_minutes?.toString() ?? "");
+    if (task.revision === wrote.current) return;
     setError(null);
     setConflict(false);
   }, [task.id, task.revision]);
-  /** Returns the written task, or `null` if nothing was written. */
-  const run = async (action: () => Promise<PlannerTask>, remove = false): Promise<PlannerTask | null> => {
-    if (writing.current || !current()) return null;
+  /**
+   * Returns the written task, or `null` if nothing was written. `still` says whether the editor
+   * still shows the task this write is for; by default, the revision it showed when the write began.
+   */
+  const run = async (
+    action: () => Promise<PlannerTask>,
+    remove = false,
+    still: () => boolean = current,
+  ): Promise<PlannerTask | null> => {
+    if (writing.current || !still()) return null;
     writing.current = true;
     setBusy(true);
     setError(null);
@@ -133,10 +144,11 @@ export function TaskEditor({
     const previousFocus = document.activeElement as HTMLElement | null;
     try {
       const value = await action();
-      if (current()) onChanged(remove ? null : value);
+      wrote.current = value.revision;
+      if (still()) onChanged(remove ? null : value);
       return value;
     } catch (e) {
-      if (current()) {
+      if (still()) {
         setError(errorMessage(e));
         setConflict(isCoreError(e) && e.code === "conflict");
       }
@@ -144,7 +156,7 @@ export function TaskEditor({
     } finally {
       writing.current = false;
       if (live.current) setBusy(false);
-      if (current())
+      if (still())
         setTimeout(() => {
           if (
             previousFocus?.isConnected &&
@@ -341,6 +353,36 @@ export function TaskEditor({
         position: task.position,
       }),
     );
+  };
+  /** Sets or removes the reminder. Unsaved edits are saved first, so the new revision keeps them. */
+  const remind = async (remindAt: string | null) => {
+    let base: PlannerTask | null = latest;
+    if (edited) base = await save();
+    if (!base) return;
+    const from = base;
+    let written = from.revision;
+    // Saving the edits makes the Board reload this task: showing that revision, or the one the
+    // reminder wrote, is still this task, so its result, error or conflict still shows.
+    const still = () =>
+      live.current &&
+      root === useVault.getState().vault?.root &&
+      [task.revision, from.revision, written].some(
+        (revision) => activeIdentity.current === `${root}/${from.id}/${revision}`,
+      );
+    const value = await run(
+      async () => {
+        const next = await api.setPlannerTaskReminder(from.id, from.revision, remindAt);
+        written = next.revision;
+        return next;
+      },
+      false,
+      still,
+    );
+    // The Board reloads the task later: until then the picker shows the written reminder.
+    if (value && live.current) {
+      known.current = value;
+      setSaved(value);
+    }
   };
   const moveEpic = async (epicId: string | null) => {
     let parent = task.parent_id;
@@ -635,6 +677,18 @@ export function TaskEditor({
           disabled={disabled || readOnly}
           onChange={(event) => setEstimate(event.target.value)}
         />
+      </div>
+      <div className="mds-field task-editor-reminder">
+        <span className="mds-label">Reminder</span>
+        <ReminderPicker
+          variant="field"
+          align="start"
+          remindAt={latest.remind_at}
+          title={task.title}
+          disabled={disabled || readOnly}
+          onChange={(value) => void decide(() => remind(value))}
+        />
+        {latest.remind_at && task.status === "done" && <span className="mds-hint">Done tasks don't remind you.</span>}
       </div>
       {(hierarchy.get(task.id)?.length ?? 0) > 0 && (
         <section className="task-editor-subtasks" aria-label="Subtasks">

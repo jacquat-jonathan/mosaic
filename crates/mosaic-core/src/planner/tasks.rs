@@ -1,8 +1,8 @@
 use super::service::PlannerService;
 use super::{
     CreateTask, FutureSessionPolicy, MoveTask, PlannerStore, PlannerTask, TaskStatus, UpdateTask,
-    bump_store_revision, expect_revision, now, record_activity, record_activity_because,
-    required_title, sql_error,
+    bump_store_revision, expect_revision, normalize_remind_at, now, record_activity,
+    record_activity_because, required_title, sql_error,
 };
 use crate::error::{Error, Result};
 use chrono::NaiveDate;
@@ -33,13 +33,15 @@ pub(super) fn row_to_task(row: &Row<'_>) -> rusqlite::Result<PlannerTask> {
         completed_at: row.get(12)?,
         archived_at: row.get(13)?,
         trashed_at: row.get(14)?,
+        remind_at: row.get(15)?,
     })
 }
 
 pub(super) fn task_in(tx: &Transaction<'_>, id: &str) -> Result<PlannerTask> {
     tx.query_row(
         "SELECT id, epic_id, parent_id, title, description, status, due_date, estimate_minutes,
-                position, revision, created_at, updated_at, completed_at, archived_at, trashed_at
+                position, revision, created_at, updated_at, completed_at, archived_at, trashed_at,
+                remind_at
          FROM tasks WHERE id = ?1",
         [id],
         row_to_task,
@@ -241,7 +243,8 @@ impl PlannerStore {
             .prepare(&format!(
                 "{HIDDEN_TASK_TREES}
                  SELECT id, epic_id, parent_id, title, description, status, due_date, estimate_minutes,
-                        position, revision, created_at, updated_at, completed_at, archived_at, trashed_at
+                        position, revision, created_at, updated_at, completed_at, archived_at, trashed_at,
+                        remind_at
                  FROM tasks
                  WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree))
                    AND (?2 OR id NOT IN (SELECT id FROM trashed_tree))
@@ -353,6 +356,43 @@ impl PlannerStore {
             &at,
             "updated",
             &updated_summary(&before, &after),
+            Some(serde_json::to_value(&before).unwrap()),
+            Some(serde_json::to_value(&after).unwrap()),
+        )?;
+        bump_store_revision(&tx, &at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(after)
+    }
+
+    /// Sets (`Some`, any RFC 3339 instant, stored in UTC) or clears (`None`) the task's reminder.
+    pub fn set_task_reminder(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+        remind_at: Option<&str>,
+    ) -> Result<PlannerTask> {
+        let remind_at = remind_at.map(normalize_remind_at).transpose()?;
+        let tx = super::write_transaction(&mut self.conn)?;
+        expect_revision(&tx, "tasks", id, expected_revision)?;
+        let before = task_in(&tx, id)?;
+        let at = now();
+        tx.execute(
+            "UPDATE tasks SET remind_at = ?2, revision = revision + 1, updated_at = ?3
+             WHERE id = ?1",
+            params![id, remind_at, at],
+        )
+        .map_err(sql_error)?;
+        let after = task_in(&tx, id)?;
+        let summary = match &after.remind_at {
+            Some(when) => format!("Set a reminder on task {:?} for {when}", after.title),
+            None => format!("Removed the reminder from task {:?}", after.title),
+        };
+        record_activity(
+            &tx,
+            ("task", id),
+            &at,
+            "updated",
+            &summary,
             Some(serde_json::to_value(&before).unwrap()),
             Some(serde_json::to_value(&after).unwrap()),
         )?;
@@ -661,6 +701,16 @@ impl PlannerService {
 
     pub fn update_task(&self, id: &str, input: UpdateTask) -> Result<PlannerTask> {
         self.write_store()?.update_task(id, input)
+    }
+
+    pub fn set_task_reminder(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        remind_at: Option<&str>,
+    ) -> Result<PlannerTask> {
+        self.write_store()?
+            .set_task_reminder(id, expected_revision, remind_at)
     }
 
     pub fn move_task(&self, id: &str, input: MoveTask) -> Result<PlannerTask> {

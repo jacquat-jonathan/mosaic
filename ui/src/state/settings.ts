@@ -11,6 +11,7 @@ import {
   type CustomTheme,
 } from "../colorThemes";
 import { inTauri } from "../ipc/api";
+import { DEFAULT_RAIL, sanitizeRail, type RailLayout } from "../rail";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -66,6 +67,8 @@ export interface Prefs {
   chatModel: "" | "sonnet" | "opus" | "haiku";
   /** Shortcuts changed in Settings › Shortcuts: command id → keys, or null for "no shortcut". */
   shortcuts: Record<string, ShortcutKeys | null>;
+  /** Order and visibility of the left bar's items. */
+  rail: RailLayout;
 }
 
 /** Same shape as `Keys` in commands.ts (kept here so settings don't import the command registry). */
@@ -111,6 +114,7 @@ export const DEFAULT_PREFS: Prefs = {
   dailyTemplate: "",
   chatModel: "",
   shortcuts: {},
+  rail: DEFAULT_RAIL,
 };
 
 export const NOTE_SIZE_MIN = 13;
@@ -170,6 +174,7 @@ export function sanitize(raw: unknown): Prefs {
             Object.entries(r.shortcuts as Record<string, unknown>).filter(([, v]) => v === null || isKeys(v)),
           ) as Prefs["shortcuts"])
         : {},
+    rail: sanitizeRail(r.rail),
   };
 }
 

@@ -45,12 +45,16 @@ describe("to-do list", () => {
     const list = screen.getByRole("list", { name: "To do" });
     expect(titles(list)).toEqual(["Call the bank", "Buy milk", "Book flights"]);
 
-    fireEvent.click(screen.getByLabelText("Move Book flights up"));
+    // The handle moves a to-do with the arrow keys; Alt+arrow works anywhere in the row.
+    fireEvent.keyDown(screen.getByLabelText("Reorder Book flights"), { key: "ArrowUp" });
     await waitFor(() => expect(titles(list)).toEqual(["Call the bank", "Book flights", "Buy milk"]));
-    fireEvent.click(screen.getByLabelText("Move Call the bank down"));
+    fireEvent.keyDown(screen.getByLabelText("Mark Call the bank done"), { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(titles(list)).toEqual(["Book flights", "Call the bank", "Buy milk"]));
+    // Past either end nothing moves.
+    fireEvent.keyDown(screen.getByLabelText("Reorder Book flights"), { key: "ArrowUp" });
+    expect(titles(list)).toEqual(["Book flights", "Call the bank", "Buy milk"]);
 
-    fireEvent.click(within(rowOf("Call the bank")).getByRole("button", { name: "Rename" }));
+    fireEvent.click(within(rowOf("Call the bank")).getByRole("button", { name: "Rename Call the bank" }));
     await screen.findByText("Call the bank today");
 
     fireEvent.click(screen.getByLabelText("Mark Buy milk done"));
@@ -81,7 +85,11 @@ describe("to-do list", () => {
     expect(within(dialog).queryByText("Fix login")).toBeNull();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Ship beta/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Add 1 task" }));
-    await screen.findByText("Board task · Epic A · In progress");
+    await screen.findByRole("button", { name: "Open Ship beta on the Board" });
+    const row = rowOf("Ship beta");
+    expect(within(row).getByText("Epic A")).toBeTruthy();
+    expect(within(row).getByText("In progress")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Open Ship beta on the Board" })).toBeTruthy();
 
     // Ticking the to-do leaves the task as it is.
     fireEvent.click(screen.getByLabelText("Mark Ship beta done"));
@@ -102,9 +110,9 @@ describe("to-do list", () => {
     // The mock vault's change events name another root, so open the list again.
     cleanup();
     render(<TodoView />);
-    await screen.findByText("Board task · Epic A · Archived");
-    expect(screen.getByText("Ship beta 2")).toBeTruthy();
-    expect(within(rowOf("Ship beta 2")).queryByRole("button", { name: "Rename" })).toBeNull();
+    await screen.findByText("Archived");
+    expect(within(rowOf("Ship beta 2")).getByText("Epic A")).toBeTruthy();
+    expect(within(rowOf("Ship beta 2")).queryByRole("button", { name: /^Rename/ })).toBeNull();
   });
 
   it("shows failures and keeps the list as stored", async () => {
@@ -145,5 +153,122 @@ describe("mock to-do commands", () => {
     await expect(mockCommands.plannerMoveTodo(linked.id, linked.revision, "missing")).rejects.toMatchObject({
       code: "not_found",
     });
+  });
+});
+
+describe("to-do reminders, dragging and the Done section", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("sets a reminder from a preset or a time of your own, shows it, and removes it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 10, 20) });
+    await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null });
+    render(<TodoView />);
+    const row = await waitFor(() => rowOf("Buy milk"));
+    fireEvent.click(within(row).getByRole("button", { name: "Set a reminder for Buy milk" }));
+    const picker = within(row).getByRole("dialog", { name: "Reminder for Buy milk" });
+    expect(within(picker).getByRole("button", { name: /This evening/ })).toBeTruthy();
+    fireEvent.click(within(picker).getByRole("button", { name: /In 1 hour/ }));
+    await waitFor(async () =>
+      expect((await mockCommands.plannerTodos())[0].remind_at).toBe(
+        new Date(2026, 11, 10, 11, 20).toISOString().replace(".000Z", "Z"),
+      ),
+    );
+    expect(await within(rowOf("Buy milk")).findByText(/Today/)).toBeTruthy();
+    expect(screen.getByText(/1 reminder/)).toBeTruthy();
+
+    fireEvent.click(within(rowOf("Buy milk")).getByRole("button", { name: "Change reminder for Buy milk" }));
+    const custom = within(rowOf("Buy milk")).getByLabelText("Pick a date and time");
+    fireEvent.change(custom, { target: { value: "2026-12-24T08:30" } });
+    fireEvent.click(within(rowOf("Buy milk")).getByRole("button", { name: "Set" }));
+    await waitFor(async () =>
+      expect((await mockCommands.plannerTodos())[0].remind_at).toBe(
+        new Date(2026, 11, 24, 8, 30).toISOString().replace(".000Z", "Z"),
+      ),
+    );
+
+    fireEvent.click(await within(rowOf("Buy milk")).findByRole("button", { name: "Change reminder for Buy milk" }));
+    fireEvent.click(within(rowOf("Buy milk")).getByRole("button", { name: "Remove reminder" }));
+    await waitFor(async () => expect((await mockCommands.plannerTodos())[0].remind_at).toBeNull());
+  });
+
+  it("closes the reminder picker with Escape and returns the focus", async () => {
+    await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null });
+    render(<TodoView />);
+    const trigger = await screen.findByRole("button", { name: "Set a reminder for Buy milk" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Reminder for Buy milk" });
+    expect(document.activeElement?.textContent).toMatch(/In 1 hour/);
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reminder for Buy milk" })).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("reorders by dragging the handle onto another to-do", async () => {
+    for (const title of ["First", "Second", "Third"]) await mockCommands.plannerCreateTodo({ title, task_id: null });
+    render(<TodoView />);
+    await screen.findByText("Third");
+    const list = screen.getByRole("list", { name: "To do" });
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      types: ["application/x-mosaic-todo"],
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    fireEvent.dragStart(screen.getByLabelText("Reorder Third"), { dataTransfer });
+    // jsdom has no layout or pointer position: the drop goes before "First".
+    fireEvent.dragOver(rowOf("First"), { dataTransfer });
+    expect(rowOf("First").dataset.drop).toBe("before");
+    fireEvent.drop(rowOf("First"), { dataTransfer });
+    await waitFor(() => expect(titles(list)).toEqual(["Third", "First", "Second"]));
+    expect(rowOf("First").dataset.drop).toBeUndefined();
+  });
+
+  it("collapses the Done section and remembers it per vault", async () => {
+    const todo = await mockCommands.plannerCreateTodo({ title: "Old", task_id: null });
+    await mockCommands.plannerUpdateTodo(todo.id, { expected_revision: todo.revision, done: true, title: null });
+    render(<TodoView />);
+    const toggle = await screen.findByRole("button", { name: /^Done/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Old")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByText("Old")).toBeNull();
+    expect(screen.getByText("Everything is done. Nice work.")).toBeTruthy();
+    cleanup();
+    render(<TodoView />);
+    expect((await screen.findByRole("button", { name: /^Done/ })).getAttribute("aria-expanded")).toBe("false");
+    localStorage.clear();
+  });
+
+  it("opens a Board task's to-do in the Board", async () => {
+    const task = await newTask("Ship beta", null);
+    await mockCommands.plannerCreateTodo({ title: "", task_id: task.id });
+    const open = vi.spyOn(await import("../../state/boardTask"), "openBoardTask").mockImplementation(() => {});
+    render(<TodoView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Ship beta on the Board" }));
+    expect(open).toHaveBeenCalledWith(task.id);
+  });
+});
+
+describe("mock reminder commands", () => {
+  it("store reminders in UTC, check revisions and refuse times that aren't RFC 3339", async () => {
+    const todo = await mockCommands.plannerCreateTodo({ title: "Call", task_id: null });
+    const set = await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, "2026-12-10T09:30:00+01:00");
+    expect(set.remind_at).toBe("2026-12-10T08:30:00Z");
+    await expect(mockCommands.plannerSetTodoReminder(todo.id, todo.revision, null)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    await expect(mockCommands.plannerSetTodoReminder(todo.id, set.revision, "tomorrow")).rejects.toMatchObject({
+      code: "invalid",
+    });
+    const task = await newTask("Task", null);
+    const reminded = await mockCommands.plannerSetTaskReminder(task.id, task.revision, "2026-12-10T08:00:00Z");
+    expect(reminded.remind_at).toBe("2026-12-10T08:00:00Z");
+    expect((await mockCommands.plannerSetTaskReminder(task.id, reminded.revision, null)).remind_at).toBeNull();
+    await expect(mockCommands.plannerSetTaskReminder("missing", 1, null)).rejects.toMatchObject({ code: "not_found" });
   });
 });

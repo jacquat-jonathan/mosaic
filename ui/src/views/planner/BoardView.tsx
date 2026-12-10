@@ -1,8 +1,10 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
+import { Filter } from "lucide-react";
 import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,7 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import { Button, Notice, Select, TextField } from "../../design-system/components";
+import { Badge, Button, Notice, Select, TextField } from "../../design-system/components";
 import {
   BoardCard,
   BoardColumn,
@@ -36,7 +38,9 @@ import { registerDraft } from "../../state/drafts";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
+import { activeView, hasFilters, useBoardViews } from "../../state/boardViews";
 import { TaskEditor, type TaskDraft } from "./TaskEditor";
+import { ReminderChip } from "./ReminderPicker";
 import { viewPath } from "../specialTabs";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
@@ -77,9 +81,6 @@ function AvailableBoardView() {
     [tasks, setTasks] = useState<PlannerTask[]>([]);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState<string | null>(null),
-    [search, setSearch] = useState(""),
-    [statusFilter, setStatusFilter] = useState<PlannerTaskStatus | "">(""),
-    [epicFilter, setEpicFilter] = useState(""),
     [lifecycle, setLifecycle] = useState<"active" | "archived" | "trash">("active");
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [historyEpic, setHistoryEpic] = useState<PlannerEpic | null>(null),
@@ -95,6 +96,24 @@ function AvailableBoardView() {
     [collapsed, setCollapsed] = useState(() => loadCollapsedLanes(root)),
     [busy, setBusy] = useState(new Set<string>());
   useEffect(() => saveCollapsedLanes(root, collapsed), [root, collapsed]);
+  // Search and filters live in a store shared with the Board's sidebar of saved views.
+  useLayoutEffect(() => useBoardViews.getState().use(root), [root]);
+  const { search, status: statusFilter, epic: epicFilter } = useBoardViews((state) => state.filters);
+  const savedViews = useBoardViews((state) => state.views);
+  const epicNames = useBoardViews((state) => state.epicNames);
+  const setFilters = useBoardViews.getState().setFilters;
+  const currentView = activeView(savedViews, { search, status: statusFilter, epic: epicFilter });
+  const saveCurrentView = async () => {
+    const name = await useUi
+      .getState()
+      .askText({ title: "Save view", value: "", placeholder: "View name, e.g. Blocked this sprint" });
+    if (!name?.trim()) return;
+    const view = useBoardViews.getState().save(name);
+    if (view) {
+      useUi.setState({ destination: "board", leftSidebar: true });
+      useUi.getState().showMessage({ text: `Saved “${view.name}”. It's in the Board's sidebar.`, tone: "info" });
+    }
+  };
   const mounted = useRef(true),
     loadVersion = useRef(0);
   const isCurrent = useCallback(() => mounted.current && vault === useVault.getState().vault, [vault]);
@@ -200,9 +219,7 @@ function AvailableBoardView() {
       next.delete(epicId ?? "__unassigned");
       return next;
     });
-    setSearch("");
-    setStatusFilter("");
-    setEpicFilter("");
+    useBoardViews.getState().apply(null);
   }, []);
   /** `retry` is the requested task that the failed load before this one couldn't select. */
   const load = useCallback(
@@ -233,6 +250,7 @@ function AvailableBoardView() {
         setSummary(nextSummary);
         setEpics(nextEpics);
         setTasks(nextTasks);
+        useBoardViews.getState().setEpicNames(Object.fromEntries(rawEpics.map((item) => [item.id, item.title])));
         const wanted = takeBoardTask() ?? (lifecycle === "active" ? heldTask.current : null) ?? retry,
           requested = lifecycle === "active" ? nextTasks.find((item) => item.id === wanted) : undefined;
         if (lifecycle === "active") heldTask.current = null;
@@ -670,9 +688,13 @@ function AvailableBoardView() {
               aria-label="Search planner tasks"
               placeholder="Search tasks…"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => setFilters({ search: event.target.value })}
             />
-            <Select label="Filter by epic" value={epicFilter} onChange={(event) => setEpicFilter(event.target.value)}>
+            <Select
+              label="Filter by epic"
+              value={epicFilter}
+              onChange={(event) => setFilters({ epic: event.target.value })}
+            >
               <option value="">All epics</option>
               {epics.map((epic) => (
                 <option value={epic.id} key={epic.id}>
@@ -680,11 +702,21 @@ function AvailableBoardView() {
                 </option>
               ))}
               <option value="__unassigned">Unassigned</option>
+              {!loading &&
+                epicFilter &&
+                epicFilter !== "__unassigned" &&
+                !epics.some((epic) => epic.id === epicFilter) && (
+                  <option value={epicFilter}>
+                    {lifecycle === "active"
+                      ? "An epic that's no longer here"
+                      : (epicNames[epicFilter] ?? "An epic that isn't in this list")}
+                  </option>
+                )}
             </Select>
             <Select
               label="Filter by status"
               value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value as PlannerTaskStatus | "")}
+              onChange={(event) => setFilters({ status: event.target.value as PlannerTaskStatus | "" })}
             >
               <option value="">All statuses</option>
               {PLANNER_STATUSES.map((item) => (
@@ -710,6 +742,22 @@ function AvailableBoardView() {
               <option value="archived">Archive</option>
               <option value="trash">Deleted</option>
             </Select>
+            {currentView ? (
+              <Badge className="board-current-view" title="The filters match this saved view">
+                <Filter size={14} aria-hidden="true" />
+                <span>{currentView.name}</span>
+              </Badge>
+            ) : (
+              <Button
+                variant="secondary"
+                className="board-save-view"
+                disabled={!hasFilters({ search, status: statusFilter, epic: epicFilter })}
+                title="Save this search and these filters as a view in the Board's sidebar"
+                onClick={() => void saveCurrentView()}
+              >
+                Save view…
+              </Button>
+            )}
           </div>
         </header>
         {error && (
@@ -1159,8 +1207,9 @@ function TaskCard({
         }
       }}
       metadata={
-        task.due_date || task.estimate_minutes !== null || progress.total > 0 || historical ? (
+        task.due_date || task.estimate_minutes !== null || progress.total > 0 || historical || task.remind_at ? (
           <div className="board-task-metadata">
+            {task.remind_at && task.status !== "done" && !historical && <ReminderChip remindAt={task.remind_at} />}
             {task.due_date && <span>Due {task.due_date}</span>}
             {task.estimate_minutes !== null && <span>{task.estimate_minutes} min</span>}
             {progress.total > 0 && (

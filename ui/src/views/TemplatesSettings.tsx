@@ -35,13 +35,29 @@ function Editor({ root }: { root: string }) {
   const id = useId();
   const dirty = useRef(false);
   const [changed, setChanged] = useState(false);
+  // Changes save on their own, like the rest of Settings: the folder shortly after typing stops (or when
+  // the field loses focus), folder defaults at once. A draft that can't be valid yet waits with a hint.
+  const latest = useRef<TemplateConfig | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saving = useRef(false);
+  const again = useRef(false);
+  const [autosaving, setAutosaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     void api
       .templateConfig()
       .then((c) => {
         if (active && !dirty.current) {
-          setConfig(c);
+          // After our own save the field may still read `Notes/` while `Notes` was saved: keep what's typed.
+          setConfig((shown) =>
+            shown &&
+            trimFolder(shown.folder) === c.folder &&
+            JSON.stringify(shown.rules) === JSON.stringify(c.rules) &&
+            shown.version === c.version
+              ? shown
+              : c,
+          );
           setError(null);
         }
       })
@@ -70,13 +86,63 @@ function Editor({ root }: { root: string }) {
       returnToPreview.current = false;
     }
   }, [starters, busy]);
-  const change = (c: TemplateConfig) => {
+  const guard = () => useVault.getState().vault?.root === root;
+  const persist = async () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    const draft = latest.current;
+    if (!draft || !dirty.current || !guard()) return;
+    const issue = draftProblem(draft);
+    setProblem(issue);
+    if (issue) return;
+    const clean = { ...draft, folder: trimFolder(draft.folder) };
+    if (saving.current) {
+      again.current = true;
+      return;
+    }
+    saving.current = true;
+    setAutosaving(true);
+    setError(null);
+    try {
+      await api.setTemplateConfig(clean);
+      if (!guard()) return;
+      if (latest.current === draft) {
+        dirty.current = false;
+        setChanged(false);
+        setMessage("Template settings saved for this vault.");
+      }
+      await useVault.getState().refresh();
+    } catch (cause) {
+      if (guard()) setError(errorMessage(cause));
+    } finally {
+      saving.current = false;
+      setAutosaving(false);
+      if (again.current) {
+        again.current = false;
+        void persist();
+      }
+    }
+  };
+  /** Stages `c`; with a delay (ms) it also saves once the delay passes without another change. */
+  const change = (c: TemplateConfig, delay: number | null = 0) => {
     dirty.current = true;
+    latest.current = c;
     setChanged(true);
     setConfig(c);
     setMessage(null);
+    setProblem(null);
+    clearTimeout(timer.current);
+    timer.current = delay === null ? undefined : setTimeout(() => void persist(), delay);
   };
-  const guard = () => useVault.getState().vault?.root === root;
+  // Leaving Settings with a save still waiting runs it now instead of dropping the change.
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(
+    () => () => {
+      if (timer.current) void persistRef.current();
+    },
+    [],
+  );
   const run = async (action: () => Promise<unknown>) => {
     if (pending.current || !guard()) return;
     pending.current = true;
@@ -92,22 +158,12 @@ function Editor({ root }: { root: string }) {
       setBusy(false);
     }
   };
-  const save = () =>
-    config &&
-    run(async () => {
-      await api.setTemplateConfig(config);
-      if (!guard()) return;
-      dirty.current = false;
-      setChanged(false);
-      setMessage("Template settings saved for this vault.");
-      await useVault.getState().refresh();
-    });
   const folderExists =
-    !!config && entries.some((e) => e.is_dir && e.path.toLowerCase() === config.folder.toLowerCase());
+    !!config && entries.some((e) => e.is_dir && e.path.toLowerCase() === trimFolder(config.folder).toLowerCase());
   const createFolder = () =>
     config &&
     run(async () => {
-      await api.mkdir(config.folder);
+      await api.mkdir(trimFolder(config.folder));
       if (guard()) await useVault.getState().refresh();
     });
   const preview = () =>
@@ -121,10 +177,10 @@ function Editor({ root }: { root: string }) {
     !changed &&
     run(async () => {
       const results: string[] = [];
-      if (!folderExists) await api.mkdir(config.folder);
+      if (!folderExists) await api.mkdir(trimFolder(config.folder));
       for (const [name, content] of starters) {
         if (!guard()) return;
-        const path = `${config.folder}/${name}`;
+        const path = `${trimFolder(config.folder)}/${name}`;
         try {
           await api.create(path, content, root);
           results.push(`Added ${name}`);
@@ -156,7 +212,8 @@ function Editor({ root }: { root: string }) {
           <Button
             onClick={() => {
               setRepairing(true);
-              change(defaultTemplateConfig());
+              // Staged only: the repaired settings save once you change or confirm them.
+              change(defaultTemplateConfig(), null);
             }}
           >
             Repair template settings
@@ -177,14 +234,27 @@ function Editor({ root }: { root: string }) {
         id={`${id}-folder`}
         label="Templates folder"
         list={`${id}-folders`}
-        hint="Choose a vault-relative folder. Selecting a location does not create it."
+        hint="A folder in this vault. Changes save automatically; choosing a folder doesn't create it."
         aria-describedby={
           [error && `${id}-error`, !folderExists && `${id}-missing`].filter(Boolean).join(" ") || undefined
         }
         value={config.folder}
         disabled={busy}
         autoFocus={repairing}
-        onChange={(event) => change({ ...config, folder: event.target.value.replace(/^\/+|\/+$/g, "") })}
+        onChange={(event) => {
+          // Slashes at the ends are trimmed when saving, not while typing, so `Notes/Templates` can be typed.
+          const folder = event.target.value;
+          // Picking a suggestion from the list saves at once; typing, even a folder name that exists on the way
+          // to a deeper one, saves when you pause.
+          const inputType = (event.nativeEvent as InputEvent).inputType;
+          const picked =
+            (inputType === undefined || inputType === "insertReplacementText") &&
+            entries.some((entry) => entry.is_dir && entry.path === trimFolder(folder));
+          change({ ...config, folder }, picked ? 0 : 800);
+        }}
+        onBlur={() => {
+          if (timer.current) void persist();
+        }}
       />
       <datalist id={`${id}-folders`}>
         {entries
@@ -275,12 +345,24 @@ function Editor({ root }: { root: string }) {
           >
             Add folder default
           </Button>
-          <Button variant="secondary" disabled={busy || !changed} onClick={() => void save()}>
-            Save template settings
-          </Button>
-          {changed && <Badge>Unsaved changes</Badge>}
         </div>
       </section>
+      <div className="template-save-state" aria-live="polite">
+        {autosaving ? (
+          <span className="mds-hint" role="status">
+            Saving…
+          </span>
+        ) : problem ? (
+          <span className="mds-hint">Not saved yet: {problem}</span>
+        ) : changed && !timer.current ? (
+          <>
+            <Badge>Unsaved changes</Badge>
+            <Button variant="secondary" disabled={busy} onClick={() => void persist()}>
+              Save template settings
+            </Button>
+          </>
+        ) : null}
+      </div>
       {busy && (
         <p className="mds-hint template-settings-note" role="status">
           Updating template settings…
@@ -291,7 +373,11 @@ function Editor({ root }: { root: string }) {
           <Notice tone="error">{error}</Notice>
         </div>
       )}
-      {message && <Notice>{message}</Notice>}
+      {message && (
+        <p className="mds-hint template-saved" role="status">
+          {message}
+        </p>
+      )}
       <section aria-label="Available templates">
         <h3>Available templates</h3>
         {listError ? (
@@ -361,4 +447,15 @@ function Editor({ root }: { root: string }) {
       )}
     </>
   );
+}
+
+/** Why a draft can't be saved yet, in words for the hint, or null. The backend checks the rest. */
+const trimFolder = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, "");
+
+export function draftProblem(config: TemplateConfig): string | null {
+  if (!trimFolder(config.folder)) return "choose a Templates folder.";
+  if (config.folder.split("/").includes("..")) return "the Templates folder must be inside the vault.";
+  const folders = config.rules.map((rule) => rule.folder.toLowerCase());
+  if (new Set(folders).size !== folders.length) return "choose a different destination folder for each default.";
+  return null;
 }

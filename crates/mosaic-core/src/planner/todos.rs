@@ -4,14 +4,14 @@
 use super::service::PlannerService;
 use super::tasks::hidden_from_planning;
 use super::{
-    CreateTodo, PlannerStore, Todo, UpdateTodo, bump_store_revision, expect_revision, now,
-    required_title, sql_error,
+    CreateTodo, PlannerStore, Todo, UpdateTodo, bump_store_revision, expect_revision,
+    normalize_remind_at, now, required_title, sql_error,
 };
 use crate::error::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const COLUMNS: &str =
-    "id, title, task_id, position, revision, created_at, updated_at, completed_at";
+    "id, title, task_id, position, revision, created_at, updated_at, completed_at, remind_at";
 const ORDER: &str = "ORDER BY position, created_at, id";
 const GAP: i64 = 1024;
 
@@ -25,6 +25,7 @@ fn row_to_todo(row: &Row<'_>) -> rusqlite::Result<Todo> {
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
         completed_at: row.get(7)?,
+        remind_at: row.get(8)?,
     })
 }
 
@@ -57,6 +58,17 @@ impl PlannerStore {
 
     /// Adds a to-do at the end of the list.
     pub fn create_todo(&mut self, input: CreateTodo) -> Result<Todo> {
+        self.create_todo_with_reminder(input, None)
+    }
+
+    /// Adds a to-do at the end of the list, with a reminder (any RFC 3339 instant, stored in UTC)
+    /// in the same write, so a bad time adds nothing.
+    pub fn create_todo_with_reminder(
+        &mut self,
+        input: CreateTodo,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        let remind_at = remind_at.map(normalize_remind_at).transpose()?;
         let tx = super::write_transaction(&mut self.conn)?;
         let title = match (input.task_id.as_deref(), input.title.trim().is_empty()) {
             (Some(_), true) => String::new(),
@@ -105,9 +117,10 @@ impl PlannerStore {
             )
             .map_err(sql_error)?;
         tx.execute(
-            "INSERT INTO todos(id, title, task_id, position, revision, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)",
-            params![id, title, input.task_id, position, at],
+            "INSERT INTO todos(id, title, task_id, position, revision, created_at, updated_at,
+                               remind_at)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5, ?6)",
+            params![id, title, input.task_id, position, at, remind_at],
         )
         .map_err(sql_error)?;
         let todo = todo_in(&tx, &id)?;
@@ -140,6 +153,29 @@ impl PlannerStore {
             "UPDATE todos SET title = ?2, completed_at = ?3, revision = revision + 1,
                     updated_at = ?4 WHERE id = ?1",
             params![id, title, completed_at, at],
+        )
+        .map_err(sql_error)?;
+        let after = todo_in(&tx, id)?;
+        bump_store_revision(&tx, &at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(after)
+    }
+
+    /// Sets (`Some`, any RFC 3339 instant, stored in UTC) or clears (`None`) the to-do's reminder.
+    pub fn set_todo_reminder(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        let remind_at = remind_at.map(normalize_remind_at).transpose()?;
+        let tx = super::write_transaction(&mut self.conn)?;
+        expect_revision(&tx, "todos", id, expected_revision)?;
+        let at = now();
+        tx.execute(
+            "UPDATE todos SET remind_at = ?2, revision = revision + 1, updated_at = ?3
+             WHERE id = ?1",
+            params![id, remind_at, at],
         )
         .map_err(sql_error)?;
         let after = todo_in(&tx, id)?;
@@ -226,8 +262,27 @@ impl PlannerService {
         self.write_store()?.create_todo(input)
     }
 
+    pub fn create_todo_with_reminder(
+        &self,
+        input: CreateTodo,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        self.write_store()?
+            .create_todo_with_reminder(input, remind_at)
+    }
+
     pub fn update_todo(&self, id: &str, input: UpdateTodo) -> Result<Todo> {
         self.write_store()?.update_todo(id, input)
+    }
+
+    pub fn set_todo_reminder(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        remind_at: Option<&str>,
+    ) -> Result<Todo> {
+        self.write_store()?
+            .set_todo_reminder(id, expected_revision, remind_at)
     }
 
     pub fn move_todo(

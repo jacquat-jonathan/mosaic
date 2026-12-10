@@ -1,6 +1,7 @@
 // Every app command in one place: the command palette lists them, keyboard shortcuts run them and menus
 // show their shortcuts from here.
 
+import { showBoard } from "./state/boardViews";
 import { useUi } from "./state/ui";
 import { addProperty, noteSelection } from "./editor/noteViews";
 import { parentOf, useVault } from "./state/vault";
@@ -27,6 +28,7 @@ import { vaultPrefs } from "./state/vaultPreferences";
 import { api } from "./ipc/api";
 import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
+import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -197,6 +199,19 @@ const buildCommands = (): Command[] => [
     run: () => void import("./export/note").then((m) => m.printNote(active()!)),
   },
   {
+    id: "copy-confluence",
+    label: "Copy current note for Confluence",
+    when: () => active()?.toLowerCase().endsWith(".md") ?? false,
+    // Not imported on demand: the clipboard write must start during the click or key press.
+    run: () => void copyNoteForConfluence(active()!),
+  },
+  {
+    id: "export-confluence",
+    label: "Export current note for Confluence…",
+    when: () => active()?.toLowerCase().endsWith(".md") ?? false,
+    run: () => void exportNoteForConfluence(active()!),
+  },
+  {
     id: "run-workflow-note",
     label: "Run workflow on current note…",
     when: () => {
@@ -265,10 +280,17 @@ const buildCommands = (): Command[] => [
     keys: { code: "KeyB", meta: true, alt: true },
     run: () => useUi.getState().toggleRightPanel(),
   },
-  ...(["notes", "find", "plan", "ai"] as const).map((destination, i) => ({
+  // ⌘3 belonged to Plan, which became the Board's own button: it opens the Board, so ⌘4 stays AI.
+  ...(
+    [
+      ["notes", "Go to Files", 1],
+      ["find", "Go to Find", 2],
+      ["ai", "Go to AI", 4],
+    ] as const
+  ).map(([destination, label, digit]) => ({
     id: `destination-${destination}`,
-    label: `Go to ${destination}`,
-    keys: { code: `Digit${i + 1}`, meta: true },
+    label,
+    keys: { code: `Digit${digit}`, meta: true },
     run: () => useUi.getState().selectDestination(destination),
   })),
   ...[
@@ -288,7 +310,8 @@ const buildCommands = (): Command[] => [
   ].map((kind) => ({
     id: `open-${kind}`,
     label: kind === "board" ? "Open task board" : kind === "todo" ? "Open to-do list" : `Open ${kind}`,
-    run: () => useUi.getState().openView(kind),
+    ...(kind === "board" ? { keys: { code: "Digit3", meta: true } } : {}),
+    run: () => (kind === "board" ? showBoard() : useUi.getState().openView(kind)),
   })),
   { id: "create-workflow", label: "Create workflow", run: () => useUi.getState().openView("new-workflow") },
   { id: "move-file", label: "Move current file…", when: hasActive, run: () => pickFolderAndMove([active()!]) },

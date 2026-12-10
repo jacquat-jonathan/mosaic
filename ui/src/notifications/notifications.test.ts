@@ -40,6 +40,7 @@ const task = (o: Partial<PlannerTask>): PlannerTask => ({
   completed_at: null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
   ...o,
 });
 const proposal = (o: Partial<Proposal>): Proposal =>

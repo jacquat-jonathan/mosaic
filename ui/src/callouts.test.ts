@@ -13,7 +13,9 @@ test("types are case-insensitive, with Obsidian and GitHub aliases and fold sign
   expect(parseCalloutHeader("> [!tip] Try this")?.kind).toBe("success");
   expect(parseCalloutHeader("> [!danger]")?.kind).toBe("error");
   expect(parseCalloutHeader("> [!caution]")?.kind).toBe("warning");
-  expect(parseCalloutHeader("> [!faq]- Folded")).toMatchObject({ kind: "info", title: "Folded" });
+  expect(parseCalloutHeader("> [!faq]- Folded")).toMatchObject({ kind: "info", title: "Folded", fold: "-" });
+  expect(parseCalloutHeader("> [!info]+")).toMatchObject({ fold: "+", title: "" });
+  expect(parseCalloutHeader("> [!info] Open")?.fold).toBe("");
 });
 
 test("custom and unknown types are neutral panels named after their title or type", () => {

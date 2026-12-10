@@ -23,7 +23,7 @@ These follow the existing ~45 tools in `crates/mosaic-cli/src/mcp.rs`.
 | `create_` / `add_` | New item; never overwrites (`add_` for entries in an existing list) | `create_note`, `create_planner_task`, `add_bookmark` |
 | `update_` / `edit_` / `patch_` / `append_to_` | Change an existing item | `update_planner_task`, `edit_file`, `patch_file` |
 | `move_`, `complete_`, `reopen_`, `archive_`, `restore_`, `trash_`, `remove_` | One lifecycle step each | `move_planner_task`, `archive_planner_task` |
-| `set_` | Replace a setting or a flag | `set_vault_preferences`, `set_template_config` (planned: `set_task`) |
+| `set_` / `clear_` | Replace a setting or a flag; `clear_` removes it | `set_vault_preferences`, `set_planner_task_reminder`, `clear_planner_task_reminder` |
 
 Objects the app owns in its planner database carry a `planner_` infix (`list_planner_epics`), which
 keeps them apart from Markdown tools: `tasks_by_day` and `carry_over` work on Markdown checkboxes,
@@ -305,12 +305,14 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_archive_task` | `archive_planner_task` | |
 | `planner_restore_task` | `restore_planner_task` | |
 | `planner_trash_task` | `trash_planner_task` | |
-| `planner_todos` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
-| `planner_create_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
-| `planner_update_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
-| `planner_move_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
-| `planner_delete_todo` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
-| `planner_clear_completed_todos` | excluded (the person's own to-do list in the app; agents plan with Board tasks) | |
+| `planner_set_task_reminder` | `set_planner_task_reminder`, `clear_planner_task_reminder` | null `remind_at` in the app is the `clear_` tool |
+| `planner_todos` | `list_planner_todos` | open to-dos unless `include_done`; a Board task's to-do shows the task |
+| `planner_create_todo` | `add_planner_todo` | optional `remind_at` is written with the to-do |
+| `planner_update_todo` | `update_planner_todo`, `complete_planner_todo`, `reopen_planner_todo` | text, tick and untick are separate tools |
+| `planner_set_todo_reminder` | `set_planner_todo_reminder`, `clear_planner_todo_reminder` | null `remind_at` in the app is the `clear_` tool |
+| `planner_move_todo` | `move_planner_todo` | returns the whole list in its new order |
+| `planner_delete_todo` | `remove_planner_todo` | the Board task of a task's to-do stays |
+| `planner_clear_completed_todos` | excluded (removes every ticked-off to-do at once without a revision check; agents remove them one by one with `remove_planner_todo`) | |
 | `planner_work_sessions` | `list_planner_work_sessions` |  |
 | `planner_create_work_session` | `create_planner_work_session` |  |
 | `planner_update_work_session` | `update_planner_work_session` |  |

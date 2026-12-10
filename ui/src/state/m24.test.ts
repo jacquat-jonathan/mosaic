@@ -23,7 +23,7 @@ afterEach(() => {
 
 test("destinations and repeated rail clicks never replace the active workspace", async () => {
   await useWorkspace.getState().open("Welcome.md");
-  for (const destination of ["find", "plan", "ai", "notes"] as const) {
+  for (const destination of ["find", "ai", "notes"] as const) {
     useUi.getState().selectDestination(destination);
     expect(useWorkspace.getState().activePath()).toBe("Welcome.md");
     expect(useUi.getState().leftSidebar).toBe(true);

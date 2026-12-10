@@ -4,6 +4,10 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **A left bar you can arrange:** **Plan** is gone from the left bar. The Board, a new **To-do list** button, the Calendar and a new **Graph view** button sit together under Files, Find and AI. Drag a button to move it, or right-click it to move it up or down or hide it. Settings › Workspace › **Left bar** shows and hides every button, reorders them and resets the bar. ⌘3, which opened Plan, now opens the Board, and View in the menu bar lists the Board, To-do list, Calendar and Graph view.
+- **Template settings save on their own:** in Settings › Templates, the Templates folder is saved shortly after you stop typing, when you leave the field or pick a suggested folder, and even if you close Settings right away. Folder defaults save as you change them, so there's no Save button any more. You can now also type a folder inside another, such as `Notes/Templates`; the field used to drop the `/`. A choice that can't be saved yet, such as two defaults for the same folder, waits with a hint instead of an error.
+- **A roomier, shorter feedback form:** the Send feedback window is wider, has a bigger message box and says only what you need: it opens a prefilled GitHub issue, and issues are public.
+
 ## 1.0.0 — 2026-12-09
 
 - **Run workflows on notes, selected text and Board tasks:** choose **Run workflow** by right-clicking a note, a tab or a Board card, from a task's details, from the toolbar that appears when you select text, or from the command palette. A workflow shows up there once you tick Notes, Selected text or Board tasks under **Run on this** in its form, and it can ask a question first, such as “Which language?”. Runs happen in the background and a message tells you when they finish or fail. A run started while the workflow is busy waits in Runs, where you can cancel it. Notes in folders hidden from AI can't be used.

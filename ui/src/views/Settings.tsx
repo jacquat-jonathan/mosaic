@@ -53,7 +53,7 @@ const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
   {
     label: "App",
     sections: [
-      { id: "workspace", label: "Workspace", icon: PanelsTopLeft, description: "Startup and panel defaults." },
+      { id: "workspace", label: "Workspace", icon: PanelsTopLeft, description: "Startup, panels and the left bar." },
       { id: "ai", label: "Connections & safety", icon: Plug, description: "Claude connections and permissions." },
       { id: "shortcuts", label: "Shortcuts", icon: Keyboard, description: "Keyboard bindings." },
       { id: "about", label: "About & updates", icon: Info, description: "Version, updates and the CLI." },
@@ -166,7 +166,7 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   templates: "templates defaults folder assignments rules starters preview",
   calendar: "week starts monday sunday new link syntax wiki markdown open note links new tab",
   workspace:
-    "startup destination restore previous plan today specific note sidebar context panel visibility default width",
+    "startup destination restore previous plan today specific note sidebar context panel visibility default width left bar rail icons order reorder hide show buttons customize",
   shortcuts: "keyboard shortcuts bindings",
   about:
     "version updates automatic check download installation CLI release notes history changelog what's new source feature tour guide onboarding",

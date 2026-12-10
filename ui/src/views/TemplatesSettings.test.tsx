@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
@@ -46,7 +46,8 @@ test("repair stages a draft and failed saves preserve it for retry", async () =>
   expect(document.activeElement).toBe(folder);
   await user.clear(folder);
   await user.type(folder, "CustomTemplates");
-  await user.click(screen.getByRole("button", { name: "Save template settings" }));
+  // Leaving the field saves the draft; the first save fails and the draft stays for a retry.
+  await user.tab();
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Cannot save template settings");
   expect(folder).toHaveProperty("value", "CustomTemplates");
   await user.click(screen.getByRole("button", { name: "Save template settings" }));
@@ -55,7 +56,7 @@ test("repair stages a draft and failed saves preserve it for retry", async () =>
   expect(api.mkdir).not.toHaveBeenCalled();
 });
 
-test("template-list retry does not overwrite an unsaved folder draft", async () => {
+test("template-list retry does not overwrite a folder being typed", async () => {
   const user = userEvent.setup();
   vi.mocked(api.templates).mockRejectedValueOnce(new Error("Template list unavailable"));
   render(<TemplatesSettings />);
@@ -70,7 +71,55 @@ test("template-list retry does not overwrite an unsaved folder draft", async () 
   await user.click(within(available).getByRole("button", { name: "Refresh templates" }));
   await waitFor(() => expect(api.templates).toHaveBeenCalledTimes(2));
   expect(screen.getByLabelText("Templates folder")).toHaveProperty("value", "MyTemplates");
-  expect(api.setTemplateConfig).not.toHaveBeenCalled();
+  await waitFor(() => expect(stored.folder).toBe("MyTemplates"));
+});
+
+test("the Templates folder saves on its own, also when Settings closes before the pause ends", async () => {
+  const user = userEvent.setup();
+  useVault.setState({
+    entries: [
+      { path: "Templates", name: "Templates", is_dir: true, kind: null, size: 0, mtime: 0 },
+      { path: "Meta", name: "Meta", is_dir: true, kind: null, size: 0, mtime: 0 },
+      { path: "Meta/Templates", name: "Templates", is_dir: true, kind: null, size: 0, mtime: 0 },
+    ],
+  });
+  const { unmount } = render(<TemplatesSettings />);
+  const folder = await screen.findByLabelText("Templates folder");
+  // Typing saves once you pause, never the existing folders passed on the way ("Meta"), and the field keeps
+  // its slashes while the save comes back.
+  await user.clear(folder);
+  await user.type(folder, "Meta/");
+  await waitFor(() => expect(stored.folder).toBe("Meta"), { timeout: 2000 });
+  expect(folder).toHaveProperty("value", "Meta/");
+  await user.type(folder, "Notes");
+  await waitFor(() => expect(stored.folder).toBe("Meta/Notes"), { timeout: 2000 });
+  expect(vi.mocked(api.setTemplateConfig).mock.calls.map(([c]) => c.folder)).toEqual(["Meta", "Meta/Notes"]);
+  expect(folder).toHaveProperty("value", "Meta/Notes");
+  expect(await screen.findByText("Template settings saved for this vault.")).toBeTruthy();
+  // Picking a suggestion (an input event that replaces the text) saves at once.
+  fireEvent.change(folder, { target: { value: "Meta/Templates" } });
+  await waitFor(() => expect(stored.folder).toBe("Meta/Templates"));
+  // A change still waiting when Settings closes is saved, not dropped.
+  await user.clear(folder);
+  await user.type(folder, "Drafts/Templates");
+  unmount();
+  await waitFor(() => expect(stored.folder).toBe("Drafts/Templates"));
+});
+
+test("a draft that can't be valid yet waits with a hint instead of failing", async () => {
+  const user = userEvent.setup();
+  render(<TemplatesSettings />);
+  const folder = await screen.findByLabelText("Templates folder");
+  await user.click(screen.getByRole("button", { name: "Add folder default" }));
+  await waitFor(() => expect(stored.rules).toHaveLength(1));
+  await user.click(screen.getByRole("button", { name: "Add folder default" }));
+  expect(await screen.findByText(/Not saved yet: choose a different destination folder/)).toBeTruthy();
+  expect(stored.rules).toHaveLength(1);
+  await user.clear(folder);
+  await user.tab();
+  expect(await screen.findByText(/Not saved yet: choose a Templates folder/)).toBeTruthy();
+  expect(stored.folder).toBe("Templates");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("starter preview cancels without writes and installation keeps existing files", async () => {

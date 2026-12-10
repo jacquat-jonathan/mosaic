@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Long writing sessions keep their history:** a note you edit for hours without a long pause now gets a version in its history at least every 10 minutes, instead of one version that kept moving forward, so you can go back to how it was half an hour ago. Your edits also no longer erase the text an AI proposal was based on, so the review can still show what you changed since.
 - **Simultaneous changes from Mosaic, the CLI and AI apps no longer overwrite each other:** an autosave, an AI edit and a quick-capture append landing on the same note at the same moment are now applied one after the other, so none is silently lost, and an append notices a change made in between by another program and adds to the new text. A move or rename never replaces a file that appeared at the destination at the last moment.
 - **Saving keeps a file's Finder tags, creation date and permissions:** editing a note in Mosaic (by hand, autosave or an AI app) no longer drops its Finder tags, comments and other extended attributes, resets its Date Created or changes who may read it, and new files get the usual permissions instead of being readable only by you. A note that is a symbolic link now stays a link, and the file it points to is updated.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.

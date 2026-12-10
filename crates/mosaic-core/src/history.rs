@@ -278,6 +278,19 @@ impl History {
             conn.execute_batch("ALTER TABLE versions ADD COLUMN run INTEGER")
                 .map_err(sql_err)?;
         }
+        // Added after 1.0.0: when the autosaves merged into a version began (NULL until the first
+        // merge, when it is the version's own time), so the merge window doesn't slide.
+        let has_started: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'started'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if !has_started {
+            conn.execute_batch("ALTER TABLE versions ADD COLUMN started INTEGER")
+                .map_err(sql_err)?;
+        }
         let h = History { conn, run: None };
         h.prune()?;
         Ok(h)
@@ -394,11 +407,13 @@ impl History {
                 && *source == Source::App
                 && v.source == "app"
                 && (v.action == "edited" || v.action == "created")
-                && now_ms() - v.time < COALESCE_MS
+                && now_ms() - self.started(v.id)? < COALESCE_MS
+                && !self.is_pending_base(path, &v.hash)?
             {
+                // `started` keeps the merged version's first time: the window doesn't slide.
                 self.conn
                     .execute(
-                        "UPDATE versions SET content = ?1, hash = ?2, size = ?3, time = ?4 WHERE id = ?5",
+                        "UPDATE versions SET content = ?1, hash = ?2, size = ?3, started = COALESCE(started, time), time = ?4 WHERE id = ?5",
                         params![content, hash, content.map_or(0, |c| c.len() as i64), now_ms(), v.id],
                     )
                     .map_err(sql_err)?;
@@ -407,6 +422,29 @@ impl History {
         }
         self.insert(path, content, hash, source, actor, action, from)?;
         self.prune_path(path)
+    }
+
+    /// When the autosaves merged into version `id` began.
+    fn started(&self, id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(started, time) FROM versions WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)
+    }
+
+    /// Whether a pending proposal for `path` was made on the content with this hash: that
+    /// version is what the review compares against, so it is never merged away.
+    fn is_pending_base(&self, path: &str, hash: &str) -> Result<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM proposals WHERE path = ?1 AND status = 'pending' AND base_hash = ?2)",
+                params![path, hash],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -811,6 +849,72 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.list("n.md", 10).unwrap().len(), 3);
+    }
+
+    /// Moves every recorded time `ms` into the past, as if that long had gone by.
+    fn age(h: &History, ms: i64) {
+        h.conn
+            .execute(
+                "UPDATE versions SET time = time - ?1, started = started - ?1",
+                [ms],
+            )
+            .unwrap();
+    }
+
+    fn autosave(h: &History, text: &str) {
+        h.record(
+            "n.md",
+            Some(text),
+            text,
+            &Source::App,
+            None,
+            Action::Edited,
+            None,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_long_editing_session_keeps_a_version_every_ten_minutes() {
+        let h = h();
+        let minute = 60 * 1000;
+        autosave(&h, "9:00");
+        // Saves every 4 minutes, never a 10-minute pause.
+        for i in 1..=5 {
+            age(&h, 4 * minute);
+            autosave(&h, &format!("save {i}"));
+        }
+        // 20 minutes in: the first version closed at its 10-minute mark and a later one began.
+        let kept: Vec<String> = h
+            .list("n.md", 10)
+            .unwrap()
+            .iter()
+            .map(|v| h.content(v.id).unwrap().unwrap())
+            .collect();
+        assert!(kept.len() >= 2, "{kept:?}");
+        assert_eq!(kept[0], "save 5");
+    }
+
+    #[test]
+    fn an_autosave_never_merges_away_a_pending_proposals_base() {
+        let h = h();
+        autosave(&h, "base");
+        h.conn
+            .execute(
+                "INSERT INTO proposals (path, action, base_hash, content, hash, source, created, updated, status)
+                 VALUES ('n.md', 'write', 'base', 'proposed', 'p', 'agent', 1, 1, 'pending')",
+                [],
+            )
+            .unwrap();
+        autosave(&h, "typed after the proposal");
+        assert_eq!(
+            h.content_by_hash("n.md", "base").unwrap().as_deref(),
+            Some("base")
+        );
+        assert_eq!(h.list("n.md", 10).unwrap().len(), 2);
+        // Later autosaves merge into the new version as usual.
+        autosave(&h, "typed more");
+        assert_eq!(h.list("n.md", 10).unwrap().len(), 2);
     }
 
     #[test]

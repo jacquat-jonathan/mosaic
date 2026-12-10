@@ -3238,6 +3238,20 @@ mod tests {
     }
 
     #[test]
+    fn undo_after_replacing_a_note_by_moving_another_onto_its_name_restores_the_moved_notes_text() {
+        let (_d, w) = agent_ws();
+        w.files.create("PlanV2.md", "v2 original\n").unwrap();
+        w.files.create("Plan.md", "old plan\n").unwrap();
+        w.files.write("Plan.md", "old plan edited\n", None).unwrap();
+        w.files.write("PlanV2.md", "v2 edited\n", None).unwrap();
+        let edit = w.files.activity(1).unwrap()[0].id;
+        w.files.delete("Plan.md").unwrap();
+        w.files.rename("PlanV2.md", "Plan.md", true).unwrap();
+        w.files.undo(edit).unwrap();
+        assert_eq!(text(&w, "Plan.md"), "v2 original\n");
+    }
+
+    #[test]
     fn undo_refuses_when_the_file_changed_since() {
         let (_d, w) = agent_ws();
         w.files.append("Ideas.md", "agent line").unwrap();

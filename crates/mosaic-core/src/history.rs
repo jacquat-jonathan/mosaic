@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// Versions kept per file (the newest are kept).
+/// Versions kept per file (the newest are kept). Files that were at the same path count apart.
 const KEEP_PER_FILE: i64 = 50;
 /// Versions older than this are dropped, except each file's newest one.
 const KEEP_DAYS: i64 = 60;
@@ -291,6 +291,22 @@ impl History {
             conn.execute_batch("ALTER TABLE versions ADD COLUMN started INTEGER")
                 .map_err(sql_err)?;
         }
+        // Added after 1.0.0: which file a version belongs to, kept across moves and new for a file
+        // created (or recreated after a deletion) at a path. Older versions count as one file per path.
+        let has_lineage: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'lineage'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if !has_lineage {
+            conn.execute_batch(
+                "ALTER TABLE versions ADD COLUMN lineage INTEGER;
+                 UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path);",
+            )
+            .map_err(sql_err)?;
+        }
         let h = History { conn, run: None };
         h.prune()?;
         Ok(h)
@@ -458,13 +474,55 @@ impl History {
         action: Action,
         from: Option<&str>,
     ) -> Result<()> {
+        let lineage = self.lineage_for(path, action)?;
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok())],
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage],
             )
             .map_err(sql_err)?;
+        if lineage.is_none() {
+            // A new file: its lineage is its first version's id.
+            self.conn
+                .execute(
+                    "UPDATE versions SET lineage = id WHERE id = last_insert_rowid()",
+                    [],
+                )
+                .map_err(sql_err)?;
+        }
         Ok(())
+    }
+
+    /// The file a new version at `path` belongs to: the one there now, unless it was deleted (only
+    /// restoring brings that one back) or this version creates a file. `None` starts a new one.
+    fn lineage_for(&self, path: &str, action: Action) -> Result<Option<i64>> {
+        if action == Action::Created {
+            return Ok(None);
+        }
+        let last: Option<(String, Option<i64>)> = self
+            .conn
+            .query_row(
+                "SELECT action, lineage FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT 1",
+                [path],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        Ok(match last {
+            Some((last, lineage)) if last != "deleted" || action == Action::Restored => lineage,
+            _ => None,
+        })
+    }
+
+    /// The lineage of version `id` (see `lineage_for`).
+    fn lineage_of(&self, id: i64) -> Result<Option<i64>> {
+        self.conn
+            .query_row("SELECT lineage FROM versions WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)
+            .map(Option::flatten)
     }
 
     /// A file or folder moved: its history follows it, and the move itself is recorded once.
@@ -475,6 +533,18 @@ impl History {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        // The moved file stays itself: rows already at `to` (a file deleted there earlier) keep
+        // their own lineage, and the move is recorded in the moved file's.
+        let moved: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT lineage FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT 1",
+                [from],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_err)?
+            .flatten();
         self.conn
             .execute(
                 "UPDATE versions SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR path LIKE ?3 ESCAPE '\\'",
@@ -482,7 +552,16 @@ impl History {
             )
             .map_err(sql_err)?;
         self.insert(to, None, "", source, actor, Action::Renamed, Some(from))?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        if let Some(lineage) = moved {
+            self.conn
+                .execute(
+                    "UPDATE versions SET lineage = ?1 WHERE id = ?2",
+                    params![lineage, id],
+                )
+                .map_err(sql_err)?;
+        }
+        Ok(id)
     }
 
     /// Journals a move before it happens, with the notes whose links will need rewriting.
@@ -602,10 +681,13 @@ impl History {
         let Some(v) = self.get(id)? else {
             return Ok(None);
         };
+        // Only the same file's: another file that was at this path before (deleted, then this one
+        // moved here) has versions in between.
+        let lineage = self.lineage_of(id)?;
         self.conn
             .query_row(
-                &format!("SELECT {} FROM versions WHERE path = ?1 AND id < ?2 AND action != 'renamed' ORDER BY id DESC LIMIT 1", Self::COLUMNS),
-                params![v.path, id],
+                &format!("SELECT {} FROM versions WHERE path = ?1 AND id < ?2 AND action != 'renamed' AND (?3 IS NULL OR lineage = ?3) ORDER BY id DESC LIMIT 1", Self::COLUMNS),
+                params![v.path, id, lineage],
                 Self::row,
             )
             .optional()
@@ -630,7 +712,7 @@ impl History {
     fn prune_path(&self, path: &str) -> Result<()> {
         self.conn
             .execute(
-                "DELETE FROM versions WHERE path = ?1 AND id NOT IN (SELECT id FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT ?2)",
+                "DELETE FROM versions WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY lineage ORDER BY id DESC) AS n FROM versions WHERE path = ?1) WHERE n > ?2)",
                 params![path, KEEP_PER_FILE],
             )
             .map_err(sql_err)?;
@@ -690,7 +772,10 @@ mod tests {
         for _ in 0..2 {
             let mut h = History::open_at(&db).unwrap();
             assert!(has(&h, "renames", "moved") && has(&h, "versions", "run"));
-            assert_eq!(h.list("a.md", 5).unwrap()[0].run, None);
+            assert!(has(&h, "versions", "started") && has(&h, "versions", "lineage"));
+            let old = h.list("a.md", 5).unwrap()[0].clone();
+            assert_eq!(old.run, None);
+            assert_eq!(h.lineage_of(old.id).unwrap(), Some(old.id));
             assert!(!h.unfinished_renames().unwrap()[0].moved);
             h.run = Some(9);
             h.record(
@@ -1063,6 +1148,40 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b.md", "deleted"), ("a.md", "edited")]
         );
+    }
+
+    #[test]
+    fn a_note_moved_onto_a_deleted_notes_path_keeps_its_own_undo_and_version_count() {
+        let h = h();
+        let rec = |path: &str, text: &str, action: Action| {
+            h.record(path, Some(text), text, &Source::Agent, None, action, None)
+                .unwrap();
+        };
+        rec("B.md", "b0", Action::Created);
+        rec("A.md", "a0", Action::Created);
+        rec("A.md", "a1", Action::Edited);
+        rec("A.md", "a1", Action::Deleted);
+        rec("B.md", "b1", Action::Edited);
+        let edit = h.latest("B.md").unwrap().unwrap().id;
+        h.renamed("B.md", "A.md", &Source::App, None).unwrap();
+        let prev = h.previous(edit).unwrap().unwrap();
+        assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("b0"));
+        // The deleted note's versions don't count against the moved one's fifty.
+        for i in 0..55 {
+            rec("A.md", &format!("n{i}"), Action::Edited);
+        }
+        let list = h.list("A.md", 200).unwrap();
+        let deleted_kept = list.iter().filter(|v| v.hash.starts_with('a')).count();
+        assert_eq!(deleted_kept, 3, "the deleted note's own versions stay");
+        // Fifty of the moved note's versions (its rename marker included) remain.
+        assert_eq!(list.len() - deleted_kept, 50);
+        // Deleting and recreating a file starts a new one: undo doesn't reach into the old.
+        rec("A.md", "gone", Action::Deleted);
+        rec("A.md", "fresh", Action::Created);
+        rec("A.md", "fresh edit", Action::Edited);
+        let edit = h.latest("A.md").unwrap().unwrap().id;
+        let prev = h.previous(edit).unwrap().unwrap();
+        assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("fresh"));
     }
 
     #[test]

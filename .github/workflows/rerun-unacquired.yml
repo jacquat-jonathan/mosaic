@@ -1,0 +1,30 @@
+name: Re-run unacquired Check jobs
+# Hosted macOS runners are sometimes not acquired: GitHub cancels the job after about 15 minutes
+# with zero steps and the Check run fails without any test failing. This re-runs such a run, at most
+# up to its third attempt, and never when a test job really failed (see the script).
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+permissions: {}
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # The default branch's script; the run's own source is never checked out or executed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Re-run when only runner acquisition failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/rerun-unacquired.mjs "$RUN_ID"

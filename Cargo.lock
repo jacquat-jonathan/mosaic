@@ -2811,7 +2811,7 @@ dependencies = [
  "ed25519-dalek",
  "libc",
  "mosaic-core",
- "muda 0.22.0",
+ "muda",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -2898,24 +2898,6 @@ dependencies = [
  "once_cell",
  "png",
  "serde",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "muda"
-version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a775675be5389020a44c56efbdf3bbea8b97f47dfdd325e6c5c5213797a7e0aa"
-dependencies = [
- "crossbeam-channel",
- "dpi",
- "keyboard-types 0.8.3",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "png",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
@@ -5027,7 +5009,7 @@ dependencies = [
  "libc",
  "log",
  "mime",
- "muda 0.20.0",
+ "muda",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -5769,7 +5751,7 @@ dependencies = [
  "crossbeam-channel",
  "dirs",
  "libappindicator",
- "muda 0.20.0",
+ "muda",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

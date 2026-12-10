@@ -27,6 +27,9 @@ export function signedAssets(root, dir, version) {
   assert.equal(manifest.archive, names[1], 'Unexpected archive');
   assert.equal(manifest.sha256, digest(files.get(names[1])), 'Archive hash mismatch');
   assert.equal(manifest.size, files.get(names[1]).length, 'Archive size mismatch');
+  assert.equal(manifest.dmg, names[0], 'Unexpected DMG');
+  assert.equal(manifest.dmg_sha256, digest(files.get(names[0])), 'DMG hash mismatch');
+  assert.equal(manifest.dmg_size, files.get(names[0]).length, 'DMG size mismatch');
   assert.equal(files.get('SHA256SUMS').toString(), `${digest(files.get(names[0]))}  ${names[0]}\n${manifest.sha256}  ${names[1]}\n`, 'Asset checksums mismatch');
   const signature = files.get('manifest.sig').toString().trim();
   assert.match(signature, /^[A-Za-z0-9+/]{86}==$/, 'Invalid Ed25519 signature encoding');

@@ -11,7 +11,6 @@
       "name": "mosaic-review",
       "source": "./plugins/mosaic-review",
       "description": "Visual change review: the agent that made a change writes a change story (decisions, steps, architecture canvases, Mermaid diagrams) into your Mosaic vault.",
-      "version": "0.1.0",
       "category": "productivity"
     }
   ]

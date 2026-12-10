@@ -10,6 +10,25 @@ concurrency:
   group: performance-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  # Runs on Linux after the measurement, so it reports even when no macOS runner was acquired.
+  freshness:
+    name: Recent successful report
+    needs: measure
+    if: always() && github.event_name == 'schedule' && needs.measure.result != 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Fail when no report succeeded for two weeks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/performance/freshness.mjs
+
   measure:
     name: Reference performance report
     runs-on: macos-15

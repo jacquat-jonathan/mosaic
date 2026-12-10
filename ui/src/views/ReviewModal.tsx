@@ -4,7 +4,7 @@ import { Button, Dialog, Notice, SegmentedControl, TextArea } from "../design-sy
 import { DiffView } from "../design-system/patterns";
 import { api } from "../ipc/api";
 import { errorMessage, type Proposal } from "../ipc/types";
-import { acceptHunks, diffLines, reviewHunks } from "../diff";
+import { acceptHunks, diffLines, labelHunks, lineEndingChange } from "../diff";
 import { useReview } from "../state/review";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
@@ -122,9 +122,11 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
   }, [proposed, current]);
   const selectable =
     proposal.action === "edited" && !proposal.binary && typeof proposed === "string" && typeof current === "string";
-  const reviewLines = useMemo(
-    () => (selectable ? reviewHunks(current!, proposed!) : null),
-    [selectable, current, proposed],
+  // One diff per version: the hunks label the same lines.
+  const reviewLines = useMemo(() => (selectable && lines ? labelHunks(lines) : null), [selectable, lines]);
+  const endings = useMemo(
+    () => (typeof current === "string" && typeof proposed === "string" ? lineEndingChange(current, proposed) : null),
+    [current, proposed],
   );
   const hunkCount = useMemo(
     () => (reviewLines ? Math.max(-1, ...reviewLines.map((line) => line.hunk ?? -1)) + 1 : 0),
@@ -303,6 +305,9 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
               />
             )}
           </Notice>
+        )}
+        {endings && !showYours && (
+          <Notice>Line endings change ({endings}) on every line; the lines below show only changes to the text.</Notice>
         )}
         {proposal.binary ? (
           <Notice>Binary files do not have a text diff.</Notice>

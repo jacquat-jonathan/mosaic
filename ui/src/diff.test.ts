@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { acceptHunks, reviewHunks } from "./diff";
+import { acceptHunks, diffLines, lineEndingChange, reviewHunks } from "./diff";
 
 test("accepts line changes one hunk at a time", () => {
   const current = "one\nold\nmiddle\nremove\nend\n";
@@ -8,4 +8,61 @@ test("accepts line changes one hunk at a time", () => {
   expect([...new Set(lines.flatMap((l) => (l.hunk == null ? [] : [l.hunk])))]).toEqual([0, 1, 2]);
   expect(acceptHunks(current, proposed, new Set([0]))).toBe("one\nnew\nmiddle\nremove\nend\n");
   expect(acceptHunks(current, proposed, new Set([1, 2]))).toBe("one\nold\nmiddle\nend\nextra\n");
+});
+
+const count = (lines: { op: string }[], op: string) => lines.filter((line) => line.op === op).length;
+
+test("a one-line edit in a long note is one changed line, however long the note", () => {
+  const long = Array.from({ length: 2_001 }, (_, i) => `line ${i}`);
+  const edited = [...long];
+  edited[1_000] = "changed";
+  const lines = diffLines(long.join("\n"), edited.join("\n"));
+  expect([count(lines, "add"), count(lines, "del")]).toEqual([1, 1]);
+  // Two distant edits stay two hunks.
+  const twice = Array.from({ length: 2_100 }, (_, i) => `line ${i}`);
+  const both = [...twice];
+  both[10] = "first";
+  both[2_090] = "second";
+  const hunks = reviewHunks(twice.join("\n"), both.join("\n"));
+  expect(new Set(hunks.flatMap((l) => (l.hunk == null ? [] : [l.hunk]))).size).toBe(2);
+  expect(count(hunks, "add") + count(hunks, "del")).toBe(4);
+});
+
+test("a CRLF note rewritten with LF shows only its text changes", () => {
+  const lines = diffLines("a\r\nb\r\nc\r\n", "a\nB\nc\n");
+  expect(lines.filter((l) => l.op !== "same").map((l) => [l.op, l.text])).toEqual([
+    ["del", "b\r"],
+    ["add", "B"],
+  ]);
+  expect(lineEndingChange("a\r\nb\r\n", "a\nb\n")).toBe("CRLF → LF");
+  expect(lineEndingChange("a\nb\n", "a\r\nb\r\n")).toBe("LF → CRLF");
+  expect(lineEndingChange("a\nb\n", "a\nc\n")).toBeNull();
+});
+
+test("every diff rebuilds both texts", () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31;
+  for (let round = 0; round < 200; round++) {
+    const words = ["a", "b", "c", "d", ""];
+    const text = (length: number) =>
+      Array.from({ length }, () => words[Math.floor(random() * words.length)]).join("\n");
+    const a = text(Math.floor(random() * 30));
+    const b = random() < 0.5 ? text(Math.floor(random() * 30)) : a.replace("b", "e");
+    const lines = diffLines(a, b);
+    expect(
+      lines
+        .filter((l) => l.op !== "add")
+        .map((l) => l.text)
+        .join("\n"),
+    ).toBe(a);
+    expect(
+      lines
+        .filter((l) => l.op !== "del")
+        .map((l) => l.text)
+        .join("\n"),
+    ).toBe(b);
+    const all = new Set(reviewHunks(a, b).flatMap((l) => (l.hunk == null ? [] : [l.hunk])));
+    expect(acceptHunks(a, b, all)).toBe(b);
+    expect(acceptHunks(a, b, new Set())).toBe(a);
+  }
 });

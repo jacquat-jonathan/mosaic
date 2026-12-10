@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Reviewing an AI change to a long note shows just the change:** a one-line edit in a note of thousands of lines no longer appears as the whole note deleted and added back, so each change can be accepted on its own. A note with Windows line breaks rewritten with Mac ones shows only its text changes, with a note that the line endings change.
 - **AI activity names every AI app:** changes from an AI app that identifies itself on each request rather than once at connection are now recorded under its name in the file history and AI activity.
 - **AI tools refuse misspelled arguments:** a Mosaic tool call with an argument it doesn't know, such as `expectedHash` instead of `expected_hash`, is now refused with the name of the unknown field, instead of running without the check the AI app thought it asked for.
 - **Large AI file imports always get an answer:** an AI app importing a file of 12 to 20 MB no longer waits forever for a reply; files over 20 MB are refused with their real size, and base64 with line breaks or without padding is accepted.

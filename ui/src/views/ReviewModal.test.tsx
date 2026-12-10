@@ -279,3 +279,10 @@ test("a newer proposal reported by the backend is reloaded instead of offered as
   await waitFor(() => expect(reject).toHaveBeenCalled());
   expect(screen.queryByText("changed")).toBeNull();
 });
+
+test("a CRLF note rewritten with LF shows its one text change and says the line endings change", async () => {
+  mockContents("one\r\ntwo\r\nthree\r\n", "one\nTWO\nthree\n");
+  render(<ReviewModal proposal={proposal()} onClose={vi.fn()} />);
+  expect(await screen.findByText(/Line endings change \(CRLF → LF\)/)).toBeTruthy();
+  expect(screen.getAllByRole("checkbox", { name: /Accept change/ })).toHaveLength(1);
+});

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Queries no longer crash on mixed values or far dates, and `today` can be a value:** `sort:` on a field holding both numbers and text (`9`, `10`, `2.1.0`) sorts numbers first instead of crashing, `due<today+99999999` is an error instead of a crash, and `tag:today`, `status=today` or a quoted `"today"` match the word instead of today's date. `due<today` and other unquoted date comparisons work as before.
 - **Search filters find every match:** `tag:` and `path:` in a search no longer miss notes that rank below the first few hundred text matches, so `meeting tag:acme` lists every tagged meeting note.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.
 - **Canvas saves change only what you changed:** moving a card no longer re-indents the whole file, rounds every position or adds sides to every connection, so a canvas made in Obsidian or by an agent keeps its layout and a diff shows just that card. Connections an agent placed at any point along a card stay exactly there instead of snapping to the nearest dot, and choosing **Card (no shape)**, **No icon** or a **Solid** border now removes the setting from the file too.

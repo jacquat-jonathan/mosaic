@@ -85,6 +85,33 @@ test("stale folder-picker callbacks do not change rules in another vault", async
   expect(api.setAgentRules).not.toHaveBeenCalled();
 });
 
+test("a folder is matched as the backend matches rules, so it can't get a second rule by case", async () => {
+  stored = [
+    { path: "Projects", access: "review" },
+    { path: "private", access: "hidden" },
+  ];
+  render(<ConnectAiSection />);
+  await screen.findByLabelText("Access for private");
+  expect(screen.getByRole("button", { name: "Add a folder…" })).toHaveProperty("disabled", true);
+  expect(screen.getByText("No more folders are available to add.")).toBeTruthy();
+  expect(screen.queryByText("Missing")).toBeNull();
+});
+
+test("a rule whose folder is gone is marked missing and can be pointed at its folder again", async () => {
+  const user = userEvent.setup();
+  stored = [{ path: "Secret", access: "hidden" }];
+  render(<ConnectAiSection />);
+  await screen.findByLabelText("Access for Secret");
+  expect(screen.getByText("Missing")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+  const picker = useUi.getState().picker!;
+  expect(picker.items.map((item) => item.id)).toEqual(["Projects", "Private"]);
+  await act(async () => picker.onPick({ id: "Private", label: "Private" }));
+  expect(api.setAgentRules).toHaveBeenCalledWith([{ path: "Private", access: "hidden" }]);
+  await screen.findByLabelText("Access for Private");
+  expect(screen.queryByText("Missing")).toBeNull();
+});
+
 test("chain-depth save failures preserve the saved depth and allow retry", async () => {
   const user = userEvent.setup();
   const write = vi.spyOn(api, "tesseraSetMaxChainDepth").mockRejectedValue(new Error("Depth save refused"));

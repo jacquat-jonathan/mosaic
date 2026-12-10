@@ -2241,13 +2241,43 @@ impl FileService {
             (None, BTreeSet::new(), vec![], vec![])
         };
 
+        // Folder rules for agents follow the move. Their copies on the new name are saved before
+        // anything moves, so the folder is never left unprotected: if they can't be, nothing moves.
+        let root = self.vault.root();
+        let mut added_rules = Vec::new();
+        crate::vault_state::update_rules_for(root, |list| {
+            let before = list.clone();
+            added_rules = crate::vault_state::copy_moved_rules(list, from, to_n);
+            *list != before
+        })
+        .map_err(|e| {
+            Error::Invalid(format!(
+                "{from} wasn't moved because its folder rules for agents can't be updated: {e}"
+            ))
+        })?;
+
         // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known and
         // its links can be fixed later. Without a history the move still happens, unjournaled.
         let sources: Vec<String> = sources.into_iter().collect();
         let journal = (old_set.is_some() && !sources.is_empty())
             .then(|| self.hist().begin_rename(from, to_n, &sources).ok())
             .flatten();
-        let out = self.vault.rename(from, to_n)?;
+        let out = match self.vault.rename(from, to_n) {
+            Ok(out) => out,
+            Err(e) => {
+                if !added_rules.is_empty() {
+                    let _ = crate::vault_state::update_rules_for(root, |list| {
+                        crate::vault_state::undo_moved_rules(list, &added_rules)
+                    });
+                }
+                return Err(e);
+            }
+        };
+        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
+        // a later file of that name hidden or read-only too.
+        let _ = crate::vault_state::update_rules_for(root, |list| {
+            crate::vault_state::forget_moved_rules(list, from, &out)
+        });
         if let Some(id) = journal
             && out != to_n
         {
@@ -2292,7 +2322,6 @@ impl FileService {
             self.reindex(p);
         }
         // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
-        let root = self.vault.root();
         let _ = crate::vault_state::update_bookmarks_for(root, |list| {
             crate::vault_state::remap_bookmarks(list, from, &out)
         });

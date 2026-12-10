@@ -42,6 +42,9 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Planner exports include to-dos and cancelled occurrences:** the JSON and CSV exports now contain your to-do list (text, order, ticks and reminders) and the cancelled or moved occurrences of repeating events. The JSON `format_version` is now 2.
 - **AI apps see the planner Trash:** listing tasks, epics or events with only "include trashed" now returns what is in Trash instead of nothing.
 - **Planner tasks keep their state when AI apps act on them:** reopening a task that isn't done, or completing one that already is, is refused instead of rewriting its history or cancelling the work sessions you chose to keep. Reordering a task in its column no longer gives each of its subtasks a new revision and history entry, so a subtask open in its details doesn't report a change, and a far-out position no longer stops new tasks or epics from being created.
+- **To-dos move where you put them:** moving an open to-do down to the end of the list, or dropping it there, no longer sends it to the top when a ticked to-do sat earlier in the list.
+- **Move earlier/later moves one place:** in a task's details, **Move earlier** and **Move later** now move the task exactly past its neighbour, even after cards were reordered by dragging, instead of sometimes jumping over two cards.
+- **Reordering the Board is one step:** dropping a card between two others or moving an epic up or down is saved as a single change that renumbers the column or the epics when needed, so a conflict can no longer leave a column half-reordered or fill the history with one "Reordered" entry per card. Connected AI apps can place a task or an epic before another one with `before_id`.
 
 ## 1.0.0 — 2026-12-09
 

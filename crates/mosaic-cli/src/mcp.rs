@@ -381,6 +381,10 @@ struct MovePlannerTaskArgs {
     /// Board position. Omit to append after the other tasks in the destination group.
     #[serde(default)]
     position: Option<i64>,
+    /// Put the task just before this task of the destination group instead (position is then
+    /// ignored); Mosaic renumbers the group when needed.
+    #[serde(default)]
+    before_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -602,6 +606,10 @@ struct UpdatePlannerEpicArgs {
     /// Board order: epics are listed by ascending position.
     #[serde(default)]
     position: Option<i64>,
+    /// Put the epic just before this epic instead (position is then ignored); Mosaic renumbers the
+    /// epics when needed.
+    #[serde(default)]
+    before_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1641,6 +1649,7 @@ impl MosaicMcp {
                     parent_id: a.parent_id,
                     status,
                     position,
+                    before_id: a.before_id,
                 },
             )
             .map_err(err)
@@ -1959,6 +1968,7 @@ impl MosaicMcp {
                     description: a.description,
                     color: a.color,
                     position: a.position,
+                    before_id: a.before_id,
                 },
             )
             .map_err(err)

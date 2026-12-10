@@ -205,6 +205,19 @@ describe("to-do reminders, dragging and the Done section", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("moves the last-but-one open to-do down past a ticked one that sits earlier", async () => {
+    for (const title of ["Alpha", "Bravo", "Charlie", "Delta"])
+      await mockCommands.plannerCreateTodo({ title, task_id: null });
+    const alpha = (await mockCommands.plannerTodos())[0];
+    await mockCommands.plannerUpdateTodo(alpha.id, { expected_revision: alpha.revision, done: true });
+    render(<TodoView />);
+    await screen.findByText("Delta");
+    const list = screen.getByRole("list", { name: "To do" });
+    expect(titles(list)).toEqual(["Bravo", "Charlie", "Delta"]);
+    fireEvent.keyDown(screen.getByLabelText("Reorder Charlie"), { key: "ArrowDown" });
+    await waitFor(() => expect(titles(list)).toEqual(["Bravo", "Delta", "Charlie"]));
+  });
+
   it("reorders by dragging the handle onto another to-do", async () => {
     for (const title of ["First", "Second", "Third"]) await mockCommands.plannerCreateTodo({ title, task_id: null });
     render(<TodoView />);

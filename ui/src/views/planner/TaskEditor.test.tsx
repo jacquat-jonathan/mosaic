@@ -181,13 +181,25 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
   vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
   const create = vi.spyOn(api, "createPlannerTask").mockResolvedValue(task({ id: "new-child", parent_id: child.id }));
   let revision = 3;
+  // The core places a task before another one itself; here "before a" lands first in the column.
   const move = vi
     .spyOn(api, "movePlannerTask")
-    .mockImplementation(async (_id, input) => task({ ...input, revision: ++revision }));
+    .mockImplementation(async (_id, input) =>
+      task({ ...input, position: input.before_id === "a" ? 512 : input.position, revision: ++revision }),
+    );
   const archive = vi.spyOn(api, "archivePlannerTask").mockResolvedValue(task({ archived_at: "2026-10-27" }));
   const changed = vi.fn();
+  // The promoted task's column, with a drag-made midpoint: fixed offsets would skip over neighbours.
+  const column = [task({ id: "a", position: 1024 }), task({ id: "b", position: 3584 })];
   render(
-    <TaskEditor task={child} epics={[epic()]} tasks={[]} onChanged={changed} onClose={vi.fn()} onReload={vi.fn()} />,
+    <TaskEditor
+      task={child}
+      epics={[epic()]}
+      tasks={column}
+      onChanged={changed}
+      onClose={vi.fn()}
+      onReload={vi.fn()}
+    />,
   );
 
   expect(screen.getByText(/Revision 3 · Subtask/)).toBeTruthy();
@@ -200,11 +212,11 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
   await user.click(screen.getByRole("button", { name: "Move task earlier" }));
   await user.click(screen.getByRole("button", { name: "Move task later" }));
   await waitFor(() => expect(move).toHaveBeenCalledTimes(3));
-  // Each move starts from the revision the one before it wrote.
-  expect(move.mock.calls.map(([, input]) => [input.expected_revision, input.position])).toEqual([
-    [3, 3072],
-    [4, 1536],
-    [5, 3072],
+  // Each move starts from the revision the one before it wrote, and goes past exactly one neighbour.
+  expect(move.mock.calls.map(([, input]) => [input.expected_revision, input.before_id])).toEqual([
+    [3, undefined],
+    [4, "a"],
+    [5, "b"],
   ]);
   await user.click(screen.getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledWith("task-1", 3));
@@ -482,7 +494,9 @@ describe("unsaved edits and a new revision", () => {
     const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(saved);
     const move = vi.spyOn(api, "movePlannerTask").mockResolvedValue({ ...saved, revision: 5 });
     const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
-    const view = render(<TaskEditor task={child} {...props} />);
+    const view = render(
+      <TaskEditor task={child} {...props} tasks={[task({ id: "sibling", parent_id: "parent", position: 2048 })]} />,
+    );
     await typeDescription(user);
     await act(user);
     await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 })));

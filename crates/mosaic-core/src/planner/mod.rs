@@ -127,6 +127,10 @@ pub struct UpdateEpic {
     pub color: Option<String>,
     #[serde(default)]
     pub position: Option<i64>,
+    /// Put the epic just before this one instead of at `position`; epics are renumbered in the same
+    /// transaction when there's no gap left.
+    #[serde(default)]
+    pub before_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -194,7 +198,12 @@ pub struct MoveTask {
     #[serde(default)]
     pub parent_id: Option<String>,
     pub status: TaskStatus,
+    /// Ignored when `before_id` is set.
     pub position: i64,
+    /// Put the task just before this task of the destination column instead of at `position`;
+    /// the column is renumbered in the same transaction when there's no gap left.
+    #[serde(default)]
+    pub before_id: Option<String>,
 }
 
 /// One line of the to-do list: free text, or a Board task shown with its live title and status.

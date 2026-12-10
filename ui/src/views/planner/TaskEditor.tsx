@@ -484,35 +484,48 @@ export function TaskEditor({
       }),
     );
   };
+  /** Moves the task past its neighbour in its column; the core renumbers the column when needed. */
   const reorder = (direction: -1 | 1) =>
-    writeFrom((from) =>
-      api.movePlannerTask(from.id, {
+    writeFrom((from) => {
+      const column = tasks
+          .filter(
+            (item) =>
+              item.id !== from.id &&
+              item.epic_id === from.epic_id &&
+              item.parent_id === from.parent_id &&
+              item.status === from.status,
+          )
+          .concat(from)
+          .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)),
+        index = column.findIndex((item) => item.id === from.id),
+        before = direction === -1 ? column[index - 1] : column[index + 2],
+        last = column[column.length - 1];
+      if (direction === -1 ? index <= 0 : index >= column.length - 1) return Promise.resolve(from);
+      return api.movePlannerTask(from.id, {
         expected_revision: from.revision,
         epic_id: from.epic_id,
         parent_id: from.parent_id,
         status: from.status,
-        position: from.position + direction * 1536,
-      }),
-    );
+        position: last.position + 1024,
+        before_id: before?.id,
+      });
+    });
   const orderSubtask = (child: PlannerTask, beforeId: string | null) => {
     if (readOnly || disabled) return;
     const siblings = hierarchy.get(child.parent_id ?? "") ?? [];
     const next = reorderTasks(siblings, child.id, beforeId);
-    const changed = next.filter(
-      (item) => siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
-    );
-    if (!changed.length) return;
+    const moved = next.find((item) => item.id === child.id);
+    if (!moved || siblings.find((sibling) => sibling.id === child.id)?.position === moved.position) return;
+    // One move: the core renumbers the siblings itself when there is no gap left before the target.
     void run(async () => {
-      for (const item of changed) {
-        if (!current()) return task;
-        await api.movePlannerTask(item.id, {
-          expected_revision: item.revision,
-          epic_id: item.epic_id,
-          parent_id: item.parent_id,
-          status: item.status,
-          position: item.position,
-        });
-      }
+      await api.movePlannerTask(child.id, {
+        expected_revision: child.revision,
+        epic_id: child.epic_id,
+        parent_id: child.parent_id,
+        status: child.status,
+        position: moved.position,
+        before_id: beforeId ?? undefined,
+      });
       return task;
     });
   };

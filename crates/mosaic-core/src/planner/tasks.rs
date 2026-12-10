@@ -130,6 +130,44 @@ pub(super) fn validate_position(position: i64) -> Result<i64> {
     }
 }
 
+/// Where to put an item just before `before_id` among `siblings` (id and position, in order, without
+/// the item itself): the new position, and the siblings whose position has to change because no
+/// gap was left.
+pub(super) fn place_before(
+    siblings: &[(String, i64)],
+    before_id: &str,
+) -> Result<(i64, Vec<(String, i64)>)> {
+    let index = siblings
+        .iter()
+        .position(|(id, _)| id == before_id)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "{before_id} isn't in the destination to place this before"
+            ))
+        })?;
+    let next = siblings[index].1;
+    let position = match index.checked_sub(1).map(|previous| siblings[previous].1) {
+        None => next.checked_sub(1024),
+        Some(previous) if next - previous > 1 => Some(previous + (next - previous) / 2),
+        Some(_) => None,
+    };
+    if let Some(position) = position.filter(|position| validate_position(*position).is_ok()) {
+        return Ok((position, Vec::new()));
+    }
+    let renumbered = siblings
+        .iter()
+        .enumerate()
+        .map(|(at, (id, _))| {
+            let slot = if at < index { at } else { at + 1 };
+            (id.clone(), (slot as i64 + 1) * 1024)
+        })
+        .zip(siblings)
+        .filter(|((_, new), (_, old))| new != old)
+        .map(|(changed, _)| changed)
+        .collect();
+    Ok(((index as i64 + 1) * 1024, renumbered))
+}
+
 fn descendant_ids(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>> {
     let mut stmt = tx
         .prepare(
@@ -455,6 +493,39 @@ impl PlannerStore {
         if input.epic_id != current.epic_id || input.parent_id != current.parent_id {
             ensure_planning_destination(&tx, input.epic_id.as_deref(), input.parent_id.as_deref())?;
         }
+        let at = now();
+        let position = match input.before_id.as_deref() {
+            None => input.position,
+            Some(before_id) => {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT id, position FROM tasks
+                         WHERE epic_id IS ?1 AND parent_id IS ?2 AND status = ?3 AND id != ?4
+                         ORDER BY position, id",
+                    )
+                    .map_err(sql_error)?;
+                let siblings: Vec<(String, i64)> = stmt
+                    .query_map(
+                        params![input.epic_id, input.parent_id, input.status.as_str(), id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .map_err(sql_error)?
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(sql_error)?;
+                drop(stmt);
+                let (position, renumbered) = place_before(&siblings, before_id)?;
+                // Only the order changed for these, so they get a new revision but no history.
+                for (sibling, sibling_position) in renumbered {
+                    tx.execute(
+                        "UPDATE tasks SET position = ?2, revision = revision + 1, updated_at = ?3
+                         WHERE id = ?1",
+                        params![sibling, sibling_position, at],
+                    )
+                    .map_err(sql_error)?;
+                }
+                position
+            }
+        };
 
         // Subtasks follow their parent's epic; a move within the same epic leaves them untouched.
         let mut ids = vec![id.to_string()];
@@ -465,7 +536,6 @@ impl PlannerStore {
             .iter()
             .map(|task_id| Ok((task_id.clone(), task_in(&tx, task_id)?)))
             .collect::<Result<_>>()?;
-        let at = now();
         tx.execute(
             "UPDATE tasks SET epic_id = ?2, parent_id = ?3, status = ?4, position = ?5,
                     completed_at = CASE WHEN ?4 = 'done' THEN COALESCE(completed_at, ?6) ELSE NULL END,
@@ -475,7 +545,7 @@ impl PlannerStore {
                 input.epic_id,
                 input.parent_id,
                 input.status.as_str(),
-                input.position,
+                position,
                 at
             ],
         )

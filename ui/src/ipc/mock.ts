@@ -101,6 +101,28 @@ const mockCalendarSubscriptions: CalendarSubscription[] = [
 const plannerActivities: PlannerActivityEntry[] = [];
 
 const plannerNow = () => new Date().toISOString();
+/** The core's `place_before`: a position just before `beforeId`, renumbering `siblings` when no gap is left. */
+const plannerPlaceBefore = <T extends { id: string; position: number; revision: number; updated_at: string }>(
+  siblings: T[],
+  beforeId: string,
+): number => {
+  const ordered = [...siblings].sort((x, y) => x.position - y.position || x.id.localeCompare(y.id)),
+    index = ordered.findIndex((item) => item.id === beforeId);
+  if (index < 0) throw err("invalid", "The item to place this before isn't in the destination");
+  const next = ordered[index].position,
+    previous = ordered[index - 1]?.position;
+  if (previous === undefined) return next - 1024;
+  if (next - previous > 1) return previous + Math.floor((next - previous) / 2);
+  const at = plannerNow();
+  ordered.forEach((item, slot) => {
+    const position = (slot < index ? slot + 1 : slot + 2) * 1024;
+    if (item.position === position) return;
+    item.position = position;
+    item.revision++;
+    item.updated_at = at;
+  });
+  return (index + 1) * 1024;
+};
 const nextPlannerId = (kind: string) => `${kind}-${++plannerId}`;
 function plannerChanged(ids: string[]) {
   plannerRevision++;
@@ -1341,7 +1363,12 @@ export const mockCommands: typeof commands = {
       }
       if (typeof input.description === "string") epic.description = input.description;
       if (typeof input.color === "string") epic.color = input.color;
-      if (typeof input.position === "number") epic.position = input.position;
+      if (input.before_id)
+        epic.position = plannerPlaceBefore(
+          plannerEpics.filter((item) => item.id !== epic.id),
+          input.before_id,
+        );
+      else if (typeof input.position === "number") epic.position = input.position;
       epic.revision++;
       epic.updated_at = plannerNow();
       plannerRecord("epic", epic.id, "updated", "Updated epic");
@@ -1547,11 +1574,23 @@ export const mockCommands: typeof commands = {
       const at = plannerNow();
       // Subtasks only change, and get a new revision, when they follow their parent to another epic.
       if (input.epic_id === task.epic_id) descendants.clear();
+      const position = input.before_id
+        ? plannerPlaceBefore(
+            plannerTasks.filter(
+              (item) =>
+                item.id !== task.id &&
+                item.epic_id === input.epic_id &&
+                item.parent_id === input.parent_id &&
+                item.status === input.status,
+            ),
+            input.before_id,
+          )
+        : input.position;
       Object.assign(task, {
         epic_id: input.epic_id,
         parent_id: input.parent_id,
         status: input.status,
-        position: input.position,
+        position,
         completed_at: input.status === "done" ? (task.completed_at ?? at) : null,
         updated_at: at,
         revision: task.revision + 1,

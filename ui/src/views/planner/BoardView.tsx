@@ -359,11 +359,14 @@ function AvailableBoardView() {
     setEpicsBusy(true);
     setError(null);
     try {
-      for (const epic of changed) {
-        if (!isCurrent()) return;
-        const current = epics.find((item) => item.id === epic.id)!;
-        await api.updatePlannerEpic(epic.id, { expected_revision: current.revision, position: epic.position });
-      }
+      // The core renumbers the epics itself when there is no gap left before the target.
+      const current = epics.find((item) => item.id === movedId)!;
+      await api.updatePlannerEpic(
+        movedId,
+        beforeId === null
+          ? { expected_revision: current.revision, position: next.find((item) => item.id === movedId)!.position }
+          : { expected_revision: current.revision, before_id: beforeId },
+      );
       await load();
     } catch (reason) {
       // load() clears the error when it succeeds, so reload first and report after.
@@ -413,6 +416,7 @@ function AvailableBoardView() {
     epicId: string | null,
     status: PlannerTaskStatus,
     requestedPosition?: number,
+    beforeId?: string,
   ) => {
     if (!isCurrent() || busy.has(task.id) || task.archived_at) return;
     // Moving the edited task gives it a new revision, which resets its editor.
@@ -442,7 +446,8 @@ function AvailableBoardView() {
       if (
         current.epic_id !== epicId ||
         (status !== "done" && current.status !== status) ||
-        requestedPosition !== undefined
+        requestedPosition !== undefined ||
+        beforeId !== undefined
       )
         current = await api.movePlannerTask(current.id, {
           expected_revision: current.revision,
@@ -450,6 +455,8 @@ function AvailableBoardView() {
           parent_id: current.parent_id,
           status: status === "done" ? current.status : status,
           position,
+          // Only into the target's own column: a task that is about to be completed moves in its old one.
+          before_id: status !== "done" || current.status === "done" ? beforeId : undefined,
         });
       if (!mounted.current || root !== useVault.getState().vault?.root) return;
       if (status === "done" && current.status !== "done") {
@@ -502,6 +509,9 @@ function AvailableBoardView() {
     // Moving or renumbering the edited task gives it a new revision, which resets its editor. Asked before
     // anything is written, so Cancel leaves the column as it was.
     if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) return endDrag();
+    // The core places the task and renumbers the column in one step, unless the drop completes it.
+    if (target.status !== "done" || dragged.status === "done")
+      return act(dragged, target.epic_id, target.status, undefined, target.id);
     try {
       for (const item of shifted) {
         if (!isCurrent()) return;

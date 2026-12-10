@@ -761,7 +761,13 @@ export type MoveTask = {
 	epic_id?: string | null,
 	parent_id?: string | null,
 	status: TaskStatus,
+	/**  Ignored when `before_id` is set. */
 	position: number,
+	/**
+	 *  Put the task just before this task of the destination column instead of at `position`;
+	 *  the column is renumbered in the same transaction when there's no gap left.
+	 */
+	before_id?: string | null,
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
@@ -1257,6 +1263,11 @@ export type UpdateEpic = {
 	description?: string | null,
 	color?: string | null,
 	position?: number | null,
+	/**
+	 *  Put the epic just before this one instead of at `position`; epics are renumbered in the same
+	 *  transaction when there's no gap left.
+	 */
+	before_id?: string | null,
 };
 
 export type UpdateEvent = {

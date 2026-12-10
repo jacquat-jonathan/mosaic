@@ -58,6 +58,7 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
             parent_id: Some(child.id.clone()),
             status: TaskStatus::New,
             position: 1024,
+            before_id: None,
         },
     );
     assert!(cycle.unwrap_err().to_string().contains("cycle"));
@@ -77,6 +78,7 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
                 parent_id: None,
                 status: TaskStatus::InProgress,
                 position: 2048,
+                before_id: None,
             },
         )
         .unwrap();
@@ -305,6 +307,7 @@ fn moving_a_parent_within_its_epic_leaves_subtasks_alone() {
                 parent_id: None,
                 status: TaskStatus::InProgress,
                 position: 4096,
+                before_id: None,
             },
         )
         .unwrap();
@@ -320,6 +323,7 @@ fn moving_a_parent_within_its_epic_leaves_subtasks_alone() {
                 parent_id: None,
                 status: TaskStatus::InProgress,
                 position: 4096,
+                before_id: None,
             },
         )
         .unwrap();
@@ -341,6 +345,7 @@ fn extreme_positions_are_refused_so_later_creates_keep_working() {
                 parent_id: None,
                 status: TaskStatus::New,
                 position: 9_223_372_036_854_775_000,
+                before_id: None,
             },
         )
         .unwrap_err();
@@ -354,6 +359,7 @@ fn extreme_positions_are_refused_so_later_creates_keep_working() {
                 parent_id: None,
                 status: TaskStatus::New,
                 position: tasks::MAX_POSITION,
+                before_id: None,
             },
         )
         .unwrap();
@@ -369,11 +375,131 @@ fn extreme_positions_are_refused_so_later_creates_keep_working() {
                 description: None,
                 color: None,
                 position: Some(i64::MIN),
+                before_id: None,
             },
         )
         .unwrap_err();
     assert!(matches!(refused, Error::Invalid(_)), "{refused}");
     epic(&mut store, "Another lane");
+}
+
+fn column(store: &PlannerStore) -> Vec<String> {
+    store
+        .list_tasks(false, false)
+        .unwrap()
+        .into_iter()
+        .map(|task| task.title)
+        .collect()
+}
+
+fn before(task: &PlannerTask, before_id: &str) -> MoveTask {
+    MoveTask {
+        expected_revision: task.revision,
+        epic_id: task.epic_id.clone(),
+        parent_id: task.parent_id.clone(),
+        status: task.status,
+        position: 0,
+        before_id: Some(before_id.into()),
+    }
+}
+
+#[test]
+fn moving_before_a_task_renumbers_the_column_in_one_step() {
+    let mut store = in_memory();
+    let a = task(&mut store, None, None, "A");
+    let b = task(&mut store, None, None, "B");
+    let c = task(&mut store, None, None, "C");
+    // A gap is left between A and B: only C changes.
+    let c = store.move_task(&c.id, before(&c, &b.id)).unwrap();
+    assert_eq!(column(&store), ["A", "C", "B"]);
+    assert_eq!(fresh_task(&store, &a.id).revision, a.revision);
+    // No gap left between A and C: moving B before C renumbers the column in the same
+    // transaction, and B gets one history entry.
+    let c = store
+        .move_task(
+            &c.id,
+            MoveTask {
+                position: fresh_task(&store, &a.id).position + 1,
+                before_id: None,
+                ..before(&c, &b.id)
+            },
+        )
+        .unwrap();
+    let b = fresh_task(&store, &b.id);
+    let history = store.activity("task", &b.id).unwrap().len();
+    store.move_task(&b.id, before(&b, &c.id)).unwrap();
+    assert_eq!(column(&store), ["A", "B", "C"]);
+    assert_eq!(store.activity("task", &b.id).unwrap().len(), history + 1);
+    let positions: Vec<i64> = store
+        .list_tasks(false, false)
+        .unwrap()
+        .iter()
+        .map(|task| task.position)
+        .collect();
+    assert_eq!(positions, [1024, 2048, 3072]);
+
+    // Placing before a task in another column is refused, and nothing changes.
+    let other = store
+        .create_task(CreateTask {
+            status: TaskStatus::Blocked,
+            ..new_task_in(None, None)
+        })
+        .unwrap();
+    let a = fresh_task(&store, &a.id);
+    assert!(matches!(
+        store.move_task(&a.id, before(&a, &other.id)),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(fresh_task(&store, &a.id).revision, a.revision);
+}
+
+#[test]
+fn moving_an_epic_before_another_renumbers_epics_in_one_step() {
+    let mut store = in_memory();
+    let first = epic(&mut store, "First");
+    let second = epic(&mut store, "Second");
+    let third = epic(&mut store, "Third");
+    let update = |epic: &Epic, before_id: &str| UpdateEpic {
+        expected_revision: epic.revision,
+        title: None,
+        description: None,
+        color: None,
+        position: None,
+        before_id: Some(before_id.into()),
+    };
+    store
+        .update_epic(&third.id, update(&third, &first.id))
+        .unwrap();
+    let titles = |store: &PlannerStore| {
+        store
+            .list_epics(false, false)
+            .unwrap()
+            .into_iter()
+            .map(|epic| epic.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&store), ["Third", "First", "Second"]);
+    // Leave no gap between First and Second, so placing Third before Second renumbers.
+    let second = store
+        .update_epic(
+            &second.id,
+            UpdateEpic {
+                position: Some(1025),
+                before_id: None,
+                ..update(&second, &first.id)
+            },
+        )
+        .unwrap();
+    let third = store
+        .list_epics(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|epic| epic.id == third.id)
+        .unwrap();
+    store
+        .update_epic(&third.id, update(&third, &second.id))
+        .unwrap();
+    assert_eq!(titles(&store), ["First", "Third", "Second"]);
 }
 
 #[test]
@@ -1060,6 +1186,7 @@ fn move_to(task: &PlannerTask, epic_id: Option<&str>, parent_id: Option<&str>) -
         parent_id: parent_id.map(Into::into),
         status: task.status,
         position: 4096,
+        before_id: None,
     }
 }
 
@@ -2013,6 +2140,7 @@ fn activity_records_actor_field_changes_and_readable_text() {
                 parent_id: None,
                 status: TaskStatus::Blocked,
                 position: 1024,
+                before_id: None,
             },
         )
         .unwrap();

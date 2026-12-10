@@ -112,6 +112,31 @@ impl PlannerStore {
             None => before.color.clone(),
         };
         let at = now();
+        let position = match input.before_id.as_deref() {
+            None => input.position.unwrap_or(before.position),
+            Some(before_id) => {
+                let mut stmt = tx
+                    .prepare("SELECT id, position FROM epics WHERE id != ?1 ORDER BY position, id")
+                    .map_err(sql_error)?;
+                let siblings: Vec<(String, i64)> = stmt
+                    .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .map_err(sql_error)?
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(sql_error)?;
+                drop(stmt);
+                let (position, renumbered) = super::tasks::place_before(&siblings, before_id)?;
+                // Only the order changed for these, so they get a new revision but no history.
+                for (sibling, sibling_position) in renumbered {
+                    tx.execute(
+                        "UPDATE epics SET position = ?2, revision = revision + 1, updated_at = ?3
+                         WHERE id = ?1",
+                        params![sibling, sibling_position, at],
+                    )
+                    .map_err(sql_error)?;
+                }
+                position
+            }
+        };
         tx.execute(
             "UPDATE epics SET title = ?2, description = ?3, color = ?4, position = ?5,
                     revision = revision + 1, updated_at = ?6 WHERE id = ?1",
@@ -122,7 +147,7 @@ impl PlannerStore {
                     .description
                     .unwrap_or_else(|| before.description.clone()),
                 color,
-                input.position.unwrap_or(before.position),
+                position,
                 at
             ],
         )

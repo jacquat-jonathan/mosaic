@@ -176,9 +176,16 @@ export function TodoView() {
     await change(() => api.updatePlannerTodo(todo.id, { expected_revision: todo.revision, title: title.trim() }));
   };
   /** Puts an open to-do before `before` (an id, or null for the end of the open ones). */
-  const place = (todo: PlannerTodo, before: string | null) =>
-    // Past the last open item means before the first done one, so open items stay ahead of done ones.
-    change(() => api.movePlannerTodo(todo.id, todo.revision, before ?? done[0]?.id ?? null));
+  const place = (todo: PlannerTodo, before: string | null) => {
+    if (before === null) {
+      // Past the last open item means right after it in the stored order: a ticked item keeps its
+      // place, so it can sit anywhere, including before the last open one.
+      const others = todos.filter((item) => item.id !== todo.id),
+        last = open.filter((item) => item.id !== todo.id).at(-1);
+      before = last ? (others[others.indexOf(last) + 1]?.id ?? null) : null;
+    }
+    return change(() => api.movePlannerTodo(todo.id, todo.revision, before));
+  };
   const move = (todo: PlannerTodo, offset: -1 | 1) => {
     const index = open.findIndex((item) => item.id === todo.id);
     if (index < 0 || (offset === -1 && index === 0) || (offset === 1 && index === open.length - 1)) return;

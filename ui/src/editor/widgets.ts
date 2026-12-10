@@ -227,9 +227,18 @@ export class ImageWidget extends WidgetType {
     const wrap = document.createElement("span");
     wrap.className = "cm-embed-image";
     let resetSize: (() => void) | undefined;
-    if (this.remote) {
+    if (this.remote && /^data:image\//i.test(this.remote)) {
+      // An image inlined in the note (imported from another tool): no network needed.
+      const img = document.createElement("img");
+      img.alt = this.alt;
+      if (this.width) img.width = this.width;
+      img.src = this.remote;
+      wrap.appendChild(img);
+    } else if (this.remote) {
       wrap.classList.add("cm-embed-missing");
-      wrap.textContent = `Remote image not loaded (offline mode): ${this.remote}`;
+      const shown = this.remote.length > 80 ? `${this.remote.slice(0, 80)}…` : this.remote;
+      wrap.textContent = `Remote image not loaded (offline mode): ${shown}`;
+      wrap.title = this.remote.length > 2000 ? "" : this.remote;
     } else if (!this.path) {
       wrap.classList.add("cm-embed-missing");
       wrap.textContent = `Missing file: ${this.alt}`;

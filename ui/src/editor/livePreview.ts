@@ -639,7 +639,7 @@ function decorateImage(
   // A stray `%` (`50%.png`) must not throw here: that would switch off live preview for the whole note.
   const src = isExternal(raw) ? raw : markdownLinkPath(raw);
   const widget = isExternal(src)
-    ? new ImageWidget(null, alt, null, ctx, src, {
+    ? new ImageWidget(null, alt, embedWidth(alt.includes("|") ? alt : null), ctx, src, {
         from: node.from,
         to: node.to,
         text: doc.sliceString(node.from, node.to),

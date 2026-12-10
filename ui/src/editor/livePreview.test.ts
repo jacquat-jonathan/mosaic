@@ -567,3 +567,22 @@ test("$$ lines inside code blocks stay code instead of becoming display math", (
     view.destroy();
   }
 });
+
+test("an inline data: image shows as the image, and a remote one doesn't dump its whole URL", () => {
+  const data = `data:image/png;base64,${"iVBOR".repeat(100)}`;
+  const remote = `https://example.test/${"x".repeat(200)}.png`;
+  const doc = `![logo|120](${data})\n\n![far](${remote})\n\nEnd\n`;
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const img = view.dom.querySelector<HTMLImageElement>(".cm-embed-image img")!;
+    expect(img.getAttribute("src")).toBe(data);
+    expect(img.width).toBe(120);
+    const missing = view.dom.querySelector<HTMLElement>(".cm-embed-missing")!;
+    expect(missing.textContent).toContain("Remote image not loaded");
+    expect(missing.textContent!.length).toBeLessThan(140);
+    expect(view.dom.textContent).not.toContain("iVBORiVBOR");
+  } finally {
+    view.destroy();
+  }
+});

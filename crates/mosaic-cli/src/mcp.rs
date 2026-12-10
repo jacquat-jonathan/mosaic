@@ -461,6 +461,38 @@ mod tests {
     /// The server answers the handshake before walking the vault: opening it doesn't index, and
     /// the first index-backed call does.
     #[tokio::test]
+    async fn a_call_keeps_the_vault_it_started_with_when_the_app_switches() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        std::fs::write(a.path().join("Only in A.md"), "a\n").unwrap();
+        let mcp = MosaicMcp::new(
+            Some(open_for_agent(a.path(), None).unwrap()),
+            VaultMode::Pinned,
+            Some(a.path().to_path_buf()),
+            None,
+        );
+        let started = mcp.workspace().unwrap();
+        let read = |mcp: MosaicMcp| async move {
+            mcp.read_file(Parameters(PathArg {
+                path: "Only in A.md".into(),
+            }))
+            .await
+        };
+        let switched = mcp.clone();
+        let during = CALL_WS
+            .scope(started, async move {
+                // The person opens another vault while the call runs.
+                *switched.ws.write().unwrap() =
+                    Some(Arc::new(open_for_agent(b.path(), None).unwrap()));
+                read(switched).await
+            })
+            .await;
+        assert!(during.is_ok(), "{during:?}");
+        // The next call starts in the vault that is open now.
+        assert!(read(mcp).await.is_err());
+    }
+
+    #[tokio::test]
     async fn opening_doesnt_index_and_the_first_search_does() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Note.md"), "findme\n").unwrap();
@@ -481,6 +513,11 @@ mod tests {
             .unwrap();
         assert!(found.contains("Note.md"), "{found}");
     }
+}
+
+tokio::task_local! {
+    /// The workspace `call_tool` resolved for the call being answered (see `MosaicMcp::ws`).
+    static CALL_WS: Arc<Workspace>;
 }
 
 /// Largest file an agent can add in one `import_file` call.
@@ -785,10 +822,12 @@ impl MosaicMcp {
     /// `Workspace::freeze_rules`). Only reached after `call_tool` (or another entry point) has
     /// checked that a vault is open; the slot never goes back to `None`.
     fn ws(&self) -> mosaic_core::api::RulesFrozen<Arc<Workspace>> {
-        Workspace::frozen(
-            self.workspace()
-                .expect("entry points check for an open vault first"),
-        )
+        let ws = CALL_WS
+            .try_with(Arc::clone)
+            .ok()
+            .or_else(|| self.workspace())
+            .expect("entry points check for an open vault first");
+        Workspace::frozen(ws)
     }
 
     /// To-dos as the person sees them, with their Board tasks' titles and statuses.
@@ -1589,9 +1628,20 @@ impl ServerHandler for MosaicMcp {
         {
             self.remember_actor(info.name);
         }
-        if request.name != "vault_guide" && self.open_vault(&context.peer).await.is_none() {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(self.no_vault())]).into());
-        }
+        // The vault is resolved once per call: every `ws()` in the tool uses this one, so a call
+        // can't act on two vaults when the person switches in the app while it runs.
+        let opened = if request.name == "vault_guide" {
+            None
+        } else {
+            match self.open_vault(&context.peer).await {
+                Some(ws) => Some(ws),
+                None => {
+                    return Ok(
+                        CallToolResult::error(vec![ContentBlock::text(self.no_vault())]).into(),
+                    );
+                }
+            }
+        };
         // The person switched vaults in the app since the agent's last call: refuse this one call,
         // so a change meant for the old vault isn't made in the new one without the agent knowing.
         if request.name != "vault_guide"
@@ -1614,7 +1664,11 @@ impl ServerHandler for MosaicMcp {
             runtime.block_on(async {
                 let tcc =
                     rmcp::handler::server::tool::ToolCallContext::new(&server, request, context);
-                server.tool_router.call(tcc).await
+                let call = server.tool_router.call(tcc);
+                match opened {
+                    Some(ws) => CALL_WS.scope(ws, call).await,
+                    None => call.await,
+                }
             })
         })
         .await

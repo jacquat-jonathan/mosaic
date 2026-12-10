@@ -2160,6 +2160,14 @@ fn changes_in_a_reviewed_folder_become_proposals() {
     let (err, d) = c.call("delete_file", json!({ "path": "Drafts/Plan.md" }));
     assert!(!err && d["review"].is_i64(), "{d}");
     assert!(root.join("Drafts/Plan.md").exists());
+    // A rename can't be stacked on the pending deletion (one would replace the other).
+    let (err, m) = c.call(
+        "rename",
+        json!({ "from": "Drafts/Plan.md", "to": "Plan.md" }),
+    );
+    assert!(err, "{m}");
+    let (err, _) = c.call("withdraw_proposal", json!({ "id": d["review"] }));
+    assert!(!err);
     let (err, m) = c.call(
         "rename",
         json!({ "from": "Drafts/Plan.md", "to": "Plan.md" }),

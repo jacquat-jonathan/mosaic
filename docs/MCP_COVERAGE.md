@@ -351,10 +351,12 @@ names in Notes are proposals for the slice, not commitments.
 | `tessera_run` | `run_agent` | core: `tessera::request_run`; queued, counts as a chained run |
 | `tessera_run_on` | excluded (the person's choice of item: an agent can work on the item directly, and `run_agent` starts workflows) | |
 | `tessera_cancel_waiting` | excluded (a person's waiting runs are theirs to cancel) | |
+| `tessera_stop` | excluded (a person stops runs; an agent can't end another run) | |
 | `tessera_test_event` | excluded (starts a run outside the queue, pauses and chain limit; agents create the matching note or use `run_agent`) | see M7b |
 | `tessera_pause_all` | `pause_agents`, `resume_agents` | core: `tessera::pause_all` |
 | `tessera_pause_agent` | `pause_agent`, `resume_agent` | core: `tessera::pause_agent` |
 | `tessera_set_max_chain_depth` | excluded (hard: the agent chain limit is a permission) | |
+| `tessera_set_max_run_minutes` | excluded (hard: the workflow time limit bounds what a run can do) | |
 | `tessera_pending_approvals` | excluded (the person's consent screen for workflows that run on their own) | |
 | `tessera_approve` | excluded (hard: an agent would allow its own workflows to run unattended) | core: `workflow_approval::approve` refuses non-app sources |
 | `proposals` | `list_proposals` | an agent sees its own proposals |

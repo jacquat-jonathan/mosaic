@@ -12,3 +12,4 @@ coverage/
 ui/coverage/
 ui/coverage-unit/
 ui/.nyc_output/
+__pycache__/

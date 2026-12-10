@@ -167,3 +167,14 @@ test('the menu shortcut test parses with the muda version the app ships', () => 
   const cargo = YAML.parse(readFileSync(join(root, '.github/dependabot.yml'), 'utf8')).updates.find(u => u['package-ecosystem'] === 'cargo');
   assert(cargo.ignore?.some(rule => rule['dependency-name'] === 'muda'));
 });
+
+test('plugins declare no fixed version, so updates follow the commit', () => {
+  // Claude Code keeps an installed plugin while its computed version is unchanged; with no declared
+  // version it uses the commit SHA, so every merged change to a skill reaches /plugin update.
+  const marketplace = JSON.parse(readFileSync(join(root, '.claude-plugin/marketplace.json'), 'utf8'));
+  for (const entry of marketplace.plugins) {
+    assert.equal(entry.version, undefined, `${entry.name}: marketplace entry pins a version`);
+    const manifest = JSON.parse(readFileSync(join(root, entry.source, '.claude-plugin/plugin.json'), 'utf8'));
+    assert.equal(manifest.version, undefined, `${entry.name}: plugin.json pins a version`);
+  }
+});

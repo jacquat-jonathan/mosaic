@@ -1771,8 +1771,20 @@ impl FileService {
     pub fn move_into(&self, paths: &[String], folder: &str) -> Result<Vec<Renamed>> {
         let folder = self.vault.spelled(folder)?;
         let mut moves: Vec<(String, String)> = Vec::new();
-        for p in paths {
-            let from = self.vault.spelled(p)?;
+        let paths = paths
+            .iter()
+            .map(|p| self.vault.spelled(p))
+            .collect::<Result<Vec<_>>>()?;
+        // A file inside a folder that is moved too goes with its folder (and is listed once).
+        let kept: Vec<&String> = paths
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                !paths[..*i].contains(p) && !paths.iter().any(|q| p.starts_with(&format!("{q}/")))
+            })
+            .map(|(_, p)| p)
+            .collect();
+        for from in kept.into_iter().cloned() {
             self.check_write(&from)?;
             self.vault.stat(&from)?;
             if folder == from || folder.starts_with(&format!("{from}/")) {
@@ -2314,12 +2326,11 @@ impl FileService {
             ))
         })?;
 
-        // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known and
-        // its links can be fixed later. Without a history the move still happens, unjournaled.
+        // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known, and
+        // `fix_links` finishes its links and everything that follows the move (history, index,
+        // bookmarks, settings). Without a history the move still happens, unjournaled.
         let sources: Vec<String> = sources.into_iter().collect();
-        let journal = (old_set.is_some() && !sources.is_empty())
-            .then(|| self.hist().begin_rename(from, to_n, &sources).ok())
-            .flatten();
+        let journal = self.hist().begin_rename(from, to_n, &sources).ok();
         let out = match self.vault.rename(from, to_n) {
             Ok(out) => out,
             Err(e) => {
@@ -2335,15 +2346,12 @@ impl FileService {
                 return Err(e);
             }
         };
-        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
-        // a later file of that name hidden or read-only too.
-        let _ = crate::vault_state::update_rules_for(root, |list| {
-            crate::vault_state::forget_moved_rules(list, from, &out)
-        });
+        // The history follows before the journal says "moved": a recovery of a move not marked
+        // moved still has the history to move (see `fix_links`).
+        let version_id = self.hist().renamed(from, &out, source, actor).ok();
         if let Some(id) = journal {
             let _ = self.hist().moved_to(id, &out);
         }
-        let version_id = self.hist().renamed(from, &out, source, actor).ok();
         let (mut updated, mut failed, mut proposed) = (Vec::new(), Vec::new(), Vec::new());
 
         if let Some(old_set) = old_set {
@@ -2383,36 +2391,7 @@ impl FileService {
         for p in &updated {
             self.reindex(p);
         }
-        // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
-        let _ = crate::vault_state::update_bookmarks_for(root, |list| {
-            crate::vault_state::remap_bookmarks(list, from, &out)
-        });
-        let _ = Settings::update(|s| {
-            let mut changed = false;
-            if let Some(raw) = s.vault_preferences.get_mut(root)
-                && let Ok(mut config) =
-                    serde_json::from_value::<crate::preferences::VaultPreferences>(raw.clone())
-            {
-                let old = config.clone();
-                config.remap(from, &out);
-                if config != old {
-                    *raw = serde_json::to_value(config).expect("preferences");
-                    changed = true;
-                }
-            }
-            if let Some(raw) = s.templates.get_mut(root)
-                && let Ok(mut config) =
-                    serde_json::from_value::<crate::templates::TemplateConfig>(raw.clone())
-            {
-                let old = config.clone();
-                config.remap(from, &out);
-                if config != old {
-                    *raw = serde_json::to_value(config).expect("template configuration");
-                    changed = true;
-                }
-            }
-            changed
-        });
+        self.after_move(from, &out);
         Ok((
             Renamed {
                 path: out,
@@ -2423,6 +2402,48 @@ impl FileService {
             },
             version_id,
         ))
+    }
+
+    /// What follows a move besides links: the folder rules, bookmarks and preferences that name
+    /// the old path. Each step is idempotent, so `fix_links` runs it again after an interruption.
+    /// These are secondary: a failure here doesn't undo the rename.
+    fn after_move(&self, from: &str, out: &str) {
+        let root = self.vault.root();
+        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
+        // a later file of that name hidden or read-only too.
+        let _ = crate::vault_state::update_rules_for(root, |list| {
+            crate::vault_state::forget_moved_rules(list, from, out)
+        });
+        // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
+        let _ = crate::vault_state::update_bookmarks_for(root, |list| {
+            crate::vault_state::remap_bookmarks(list, from, out)
+        });
+        let _ = Settings::update(|s| {
+            let mut changed = false;
+            if let Some(raw) = s.vault_preferences.get_mut(root)
+                && let Ok(mut config) =
+                    serde_json::from_value::<crate::preferences::VaultPreferences>(raw.clone())
+            {
+                let old = config.clone();
+                config.remap(from, out);
+                if config != old {
+                    *raw = serde_json::to_value(config).expect("preferences");
+                    changed = true;
+                }
+            }
+            if let Some(raw) = s.templates.get_mut(root)
+                && let Ok(mut config) =
+                    serde_json::from_value::<crate::templates::TemplateConfig>(raw.clone())
+            {
+                let old = config.clone();
+                config.remap(from, out);
+                if config != old {
+                    *raw = serde_json::to_value(config).expect("template configuration");
+                    changed = true;
+                }
+            }
+            changed
+        });
     }
 
     /// The vault's bookmarks, in the user's order. They live in the app's settings, not in the vault.
@@ -2596,6 +2617,14 @@ impl FileService {
             // Stopped before the move itself: nothing points at a new name.
             return done(Rewritten::default(), from);
         };
+        let actor = self.actor();
+        // Stopped between the move and its journal entry "moved": the history hasn't followed yet.
+        if !op.moved {
+            let _ = self
+                .hist()
+                .renamed(from, to, &self.source(), actor.as_deref());
+            let _ = self.hist().moved_to(id, to);
+        }
         let moved: Vec<String> = if dest.is_dir {
             self.vault
                 .list(to, true)?
@@ -2639,7 +2668,6 @@ impl FileService {
         );
         let moved_before: Vec<String> = moved.iter().map(|p| swap(p, to, from)).collect();
         let map_path = |p: &str| swap(p, from, to);
-        let actor = self.actor();
         // The app's own Fix links writes directly, as a rename does; anyone else (an agent, the
         // CLI) goes through the normal write path, so folder rules and review apply per note.
         let guarded = self.source() != Source::App;
@@ -2653,9 +2681,13 @@ impl FileService {
             actor.as_deref(),
             guarded,
         );
+        // What else follows a move: each step is idempotent, so a finished part is not redone.
+        self.forget_indexed(from);
+        self.reindex(to);
         for p in &rewritten.updated {
             self.reindex(p);
         }
+        self.after_move(from, to);
         done(rewritten, to)
     }
 
@@ -3758,6 +3790,46 @@ mod tests {
             assert_eq!(text(&w, &p), "See [[B]].");
         }
         assert!(w.files.unfinished_renames().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fixing_an_interrupted_move_also_moves_its_history_index_and_bookmarks() {
+        let (d, db, w) = linked_vault();
+        w.files.write("A.md", "# A\nzebra", None).unwrap();
+        w.files.add_bookmark("A.md").unwrap();
+        // Mosaic stopped right after moving the file, before anything followed it.
+        w.hist().begin_rename("A.md", "B.md", &[]).unwrap();
+        w.vault.rename("A.md", "B.md").unwrap();
+        drop(w);
+
+        let w = Workspace::with_history_file(
+            Vault::open(d.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &db,
+        );
+        let open = w.files.unfinished_renames().unwrap();
+        w.files.fix_links(open[0].id).unwrap();
+        assert!(w.files.history("A.md", 10).unwrap().is_empty());
+        assert!(w.files.history("B.md", 10).unwrap().len() >= 2);
+        let marks: Vec<String> = w.files.bookmarks().into_iter().map(|b| b.path).collect();
+        assert!(marks.contains(&"B.md".to_string()) && !marks.contains(&"A.md".to_string()));
+        assert_eq!(hits(&w, "zebra"), ["B.md"]);
+        assert!(w.files.unfinished_renames().unwrap().is_empty());
+        // Running it again changes nothing: there is nothing left to fix.
+        assert!(w.files.fix_links(open[0].id).is_err());
+    }
+
+    #[test]
+    fn moving_a_folder_and_a_file_inside_it_moves_everything_once() {
+        let (d, w) = empty_ws();
+        for p in ["A/x.md", "C.md"] {
+            w.files.write(p, "x", None).unwrap();
+        }
+        let paths = ["A", "A/x.md", "C.md", "C.md"].map(String::from);
+        let moved = w.files.move_into(&paths, "B").unwrap();
+        let moved: Vec<&str> = moved.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(moved, ["B/A", "B/C.md"]);
+        assert!(d.path().join("B/A/x.md").exists() && d.path().join("B/C.md").exists());
     }
 
     #[test]

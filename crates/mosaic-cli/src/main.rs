@@ -569,6 +569,8 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Outline { .. }
             | Cmd::Rename { .. }
             | Cmd::Move { .. }
+            // Undoing a rename renames back, rewriting links found through the index.
+            | Cmd::Undo { .. }
     );
     if needs_index {
         ws.sync(|_, _| {})?;

@@ -394,6 +394,35 @@ fn renaming_a_folder_keeps_links_between_and_into_its_notes() {
 }
 
 #[test]
+fn undoing_a_rename_rewrites_links_added_since() {
+    let dir = fixture();
+    let v = dir.path();
+    assert_eq!(
+        mosaic(v, &["rename", "Ideas.md", "Thoughts.md"], None).code,
+        0
+    );
+    // Another editor (or a git pull) links the new name while Mosaic isn't running.
+    std::fs::write(v.join("Later.md"), "See [[Thoughts]].\n").unwrap();
+    let activity = json(v, &["activity"]);
+    let id = activity
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["action"] == "renamed")
+        .expect("the rename")["id"]
+        .as_i64()
+        .unwrap()
+        .to_string();
+    let out = mosaic(v, &["undo", &id], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(v.join("Ideas.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(v.join("Later.md")).unwrap(),
+        "See [[Ideas]].\n"
+    );
+}
+
+#[test]
 fn move_history_restore_and_render() {
     let dir = fixture();
     let v = dir.path();

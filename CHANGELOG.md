@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Fix links after an interrupted move fixes everything:** if Mosaic stopped in the middle of a rename or move, **Fix links** now also moves the file's version history, search entries, bookmarks and template and folder settings to the new name, not only the links. Moving a folder together with files inside it no longer stops half-way, and `mosaic undo` of a rename also updates links added since by another editor.
 - **Importing into a note's name no longer hangs:** an AI app attaching a file to `Ideas.md/pic.png`, where `Ideas.md` is a note, made Mosaic's AI connection spin forever. It now gets an error saying a folder on the way is a file.
 - **One unreadable folder no longer breaks the whole vault:** a folder or note Mosaic can't read (no permission, a protected location, a link that loops back on itself) used to leave the file list empty and stop search indexing for every file after it. It is now skipped, its previous search results are kept, and it is tried again on the next scan. A folder reached through a link is listed but not walked, so its notes no longer appear twice. When indexing fails, Mosaic keeps retrying every minute instead of waiting for **Rebuild search index**.
 - **Links find notes named in Finder:** a link typed as `[[Café]]` now finds a `Café.md` created or renamed in Finder or another Mac app, which stores accented names differently; backlinks, the graph and link updates on rename include it too. Search is rebuilt once after updating.

@@ -1478,14 +1478,7 @@ function ShapeCard({
       {!css && <ShapeOutline shape={shape} style={style} />}
       {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {shape === "timing" ? (
-        <TimingCard
-          id={n.id}
-          text={n.text ?? ""}
-          width={width}
-          height={height}
-          stroke={color}
-          onText={data.onText}
-        />
+        <TimingCard id={n.id} text={n.text ?? ""} width={width} height={height} stroke={color} onText={data.onText} />
       ) : (
         !LABELLESS.has(shape) && (
           <div className="shape-text">
@@ -1686,10 +1679,18 @@ function TimingCard({
   );
 }
 
+/** What changes when a file card's file does: its time and size, or null when it isn't in the vault. */
+export function fileStamp(entries: readonly { path: string; mtime: number; size: number }[], file: string) {
+  const entry = entries.find((e) => e.path === file);
+  return entry ? `${entry.mtime}:${entry.size}` : null;
+}
+
 function FileCard({ file, subpath }: { file: string; subpath?: string }) {
   const kind = kindOf(file);
-  const exists = useVault((s) => s.entries.some((e) => e.path === file));
-  const revision = useVault((s) => s.revision);
+  // Read again only when this file changes (its time or size), not on every change in the vault,
+  // such as the canvas's own autosave.
+  const stamp = useVault((s) => fileStamp(s.entries, file));
+  const exists = stamp !== null;
   const [preview, setPreview] = useState<{ html?: string; img?: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -1706,7 +1707,7 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
     return () => {
       live = false;
     };
-  }, [file, kind, exists, revision]);
+  }, [file, kind, exists, stamp]);
   const name = file.split("/").pop()!.replace(/\.md$/, "");
   const body = useRenderedBlocks(preview?.html ?? "", file);
   const onClick = useLinkClicks(file);

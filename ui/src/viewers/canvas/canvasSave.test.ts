@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { commitDoc, draggedMove, reconcileFlow, toFlow } from "./CanvasEditor";
+import { commitDoc, draggedMove, fileStamp, reconcileFlow, toFlow } from "./CanvasEditor";
 import { detectCanvasFormat, parseCanvas, serializeCanvas } from "./jsonCanvas";
 
 // Opens a canvas, lets `change` act on the flow as the editor would, and saves it like the editor does.
@@ -173,4 +173,14 @@ test("only a dragged card snaps to the others, not one resized from its left or 
   // What React Flow's resizer sends with the new size: a position without `dragging`.
   expect(draggedMove([{ id: "a", type: "position" as const, position: { x: 3, y: 4 } }])).toBeNull();
   expect(draggedMove([drag, { ...drag, id: "b" }])).toBeNull();
+});
+
+test("a file card reads its file again only when that file changes", () => {
+  const entry = (path: string, mtime: number, size = 10) => ({ path, mtime, size });
+  const before = fileStamp([entry("Notes/Plan.md", 1), entry("Board.canvas", 1)], "Notes/Plan.md");
+  // The canvas's own autosave (or any other file) changes nothing for the card.
+  expect(fileStamp([entry("Notes/Plan.md", 1), entry("Board.canvas", 2, 99)], "Notes/Plan.md")).toBe(before);
+  expect(fileStamp([entry("Notes/Plan.md", 2)], "Notes/Plan.md")).not.toBe(before);
+  expect(fileStamp([entry("Notes/Plan.md", 1, 11)], "Notes/Plan.md")).not.toBe(before);
+  expect(fileStamp([], "Notes/Plan.md")).toBeNull();
 });

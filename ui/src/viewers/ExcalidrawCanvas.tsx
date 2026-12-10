@@ -1,8 +1,9 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { useDark } from "../theme";
 import { openExternal } from "../ipc/api";
+import { saveQueue } from "./excalidrawSave";
 
 type Scene = {
   elements: readonly { version: number }[];
@@ -14,6 +15,13 @@ type Scene = {
 export default function ExcalidrawCanvas({ initial, onSave }: { initial: Scene; onSave(json: string): void }) {
   const lastVersion = useRef<number | null>(null);
   const dark = useDark();
+  const save = useRef(onSave);
+  save.current = onSave;
+  type Parts = Parameters<typeof serializeAsJSON>;
+  // Serialised only when a stroke ends or after a short pause, not on every pointer move.
+  const [queue] = useState(() => saveQueue((p: Parts) => save.current(serializeAsJSON(p[0], p[1], p[2], "local"))));
+  // Closing the drawing writes what is still waiting.
+  useEffect(() => () => queue.flush(), [queue]);
   return (
     <div className="excalidraw-host">
       <Excalidraw
@@ -39,8 +47,10 @@ export default function ExcalidrawCanvas({ initial, onSave }: { initial: Scene; 
           }
           if (version === lastVersion.current) return;
           lastVersion.current = version;
-          onSave(serializeAsJSON(elements, appState, files, "local"));
+          queue.change([elements, appState, files, "local"]);
         }}
+        onPointerDown={() => queue.pointerDown()}
+        onPointerUp={() => queue.pointerUp()}
       />
     </div>
   );

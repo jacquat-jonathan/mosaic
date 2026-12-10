@@ -39,8 +39,9 @@ for layer in unit e2e; do
   fi
 done
 
-# CI collects WebKit maps on macOS and the other layers on Linux. NYC merges by absolute path,
-# so key every map by this checkout's UI sources first (a no-op for maps written here).
+# Maps collected in another checkout (another machine, or a macOS runner) carry its absolute paths,
+# and NYC merges by absolute path, so key every map by this checkout's UI sources first (a no-op
+# for maps written here). CI collects every layer on Linux.
 python3 ../scripts/rebase-coverage-maps.py .nyc_output --ui-root "$PWD"
 
 pnpm exec nyc report \

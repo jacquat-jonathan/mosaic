@@ -42,8 +42,8 @@ only repeat implementation. The JSON contains all uncovered lines; the summary d
 caps displayed filenames/line numbers. LCOV paths must resolve inside the checkout; malformed
 or empty data fails reporting rather than producing a misleading percentage.
 
-Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain their existing
-per-shard trace, video and screenshot artifacts. The final **CI feedback** summary links failed
+Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain per-shard
+screenshot artifacts, plus the trace and video recorded on the CI retry of each failing test. The final **CI feedback** summary links failed
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
 relax the required **Rust** or **UI coverage** checks, and no retries were added.
 
@@ -58,10 +58,12 @@ smoke** lints it with workspace Clippy on macOS, and the release workflow still 
 Rust check on macOS before each release (its only test job: UI and E2E results come from main's
 **Check**). The Rust 70% floor is measured on the Linux build.
 
-**UI coverage** merges maps from both runner kinds. Maps are keyed by absolute checkout paths
-(`/Users/runner/work/...` on macOS, `/home/runner/work/...` on Linux), so `coverage report`
-first runs `scripts/rebase-coverage-maps.py` to key every map by this checkout's `ui/src`.
-Maps written in the same checkout are left unchanged.
+Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** shards run
+every spec without instrumentation: it slows every test, and on the scarce macOS runners it would
+mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
+on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
+`scripts/rebase-coverage-maps.py` to key every map by this checkout's `ui/src`, for maps
+collected on another machine. Maps written in the same checkout are left unchanged.
 
 ## Timing baseline and honest comparisons
 
@@ -86,6 +88,10 @@ The repository already split fast UI checks and four E2E shards before this impl
 There is no measured before/after speedup from this reporting change, so no new execution split
 or speed claim is made. Collect comparable warm and cold distributions before changing worker
 counts or adding lanes. Diagnose trace evidence before increasing retries.
+
+Playwright's `fullyParallel` makes `--shard` split by test rather than by file. By file, shard 1
+of 2 held 151 tests and shard 2 held 91, and shard 1 decided each run's length. Compare
+**CI feedback** durations against runs from before that change, not against the baseline above.
 
 ## Integration with other architecture PRs
 

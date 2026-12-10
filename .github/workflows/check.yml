@@ -142,8 +142,18 @@ jobs:
       - name: Install WebKit test browser
         if: matrix.browser == 'webkit'
         run: pnpm --dir ui exec playwright install webkit
+      # Browser coverage comes from Chrome only: instrumenting the app slows every test, and WebKit
+      # on the scarce macOS runners would only repeat the same maps. WebKit still runs every spec.
       - name: Run E2E shard
-        run: pnpm --dir ui coverage e2e --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2 --workers=1
+        env:
+          BROWSER: ${{ matrix.browser }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [[ "$BROWSER" == chrome ]]; then
+            pnpm --dir ui coverage e2e --project=chrome --shard="$SHARD/2" --workers=1
+          else
+            pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/2" --workers=1
+          fi
       - name: Verify lockfiles unchanged
         if: always()
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
@@ -158,12 +168,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload E2E coverage maps
+        if: matrix.browser == 'chrome'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-coverage-maps-${{ matrix.browser }}-${{ matrix.shard }}
           path: ui/.nyc_output/
           include-hidden-files: true
-          # Only flows.spec.ts collects browser coverage; other shards can have no maps.
+          # Only flows.spec.ts collects browser coverage, and shards split by test, so a shard
+          # can hold few or none of its tests.
           if-no-files-found: ignore
           retention-days: 1
 

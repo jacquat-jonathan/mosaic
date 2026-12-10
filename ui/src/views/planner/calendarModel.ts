@@ -15,6 +15,15 @@ export const DAY_MS = 86_400_000;
 export const CALENDAR_START_HOUR = 5;
 export const CALENDAR_END_HOUR = 23;
 export const CALENDAR_MINUTES_PER_STEP = 15;
+/** How long a work session scheduled for a task lasts, in hours: its estimate rounded to the
+ *  calendar's 15-minute steps, or an hour when it has none. */
+export const sessionHours = (estimateMinutes: number | null) =>
+  estimateMinutes && estimateMinutes > 0
+    ? Math.max(
+        CALENDAR_MINUTES_PER_STEP,
+        Math.round(estimateMinutes / CALENDAR_MINUTES_PER_STEP) * CALENDAR_MINUTES_PER_STEP,
+      ) / 60
+    : 1;
 export const EXPANDED_CALENDAR_MIN_WIDTH = 840;
 export const EVENT_DRAG = "application/x-mosaic-calendar-event";
 export const SESSION_DRAG = "application/x-mosaic-work-session";

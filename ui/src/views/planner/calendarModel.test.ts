@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  sessionHours,
   CALENDAR_END_HOUR,
   CALENDAR_START_HOUR,
   EXPANDED_CALENDAR_MIN_WIDTH,
@@ -95,4 +96,12 @@ it("resizes either endpoint while preserving the other and a 15 minute minimum",
     start_value: start,
     end_value: "2026-11-02T09:15:00.000Z",
   });
+});
+
+it("a scheduled session lasts the task's estimate in 15-minute steps, or an hour without one", () => {
+  expect(sessionHours(null)).toBe(1);
+  expect(sessionHours(0)).toBe(1);
+  expect(sessionHours(180)).toBe(3);
+  expect(sessionHours(50)).toBe(0.75);
+  expect(sessionHours(5)).toBe(0.25);
 });

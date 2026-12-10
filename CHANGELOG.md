@@ -46,6 +46,9 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Move earlier/later moves one place:** in a task's details, **Move earlier** and **Move later** now move the task exactly past its neighbour, even after cards were reordered by dragging, instead of sometimes jumping over two cards.
 - **Reordering the Board is one step:** dropping a card between two others or moving an epic up or down is saved as a single change that renumbers the column or the epics when needed, so a conflict can no longer leave a column half-reordered or fill the history with one "Reordered" entry per card. Connected AI apps can place a task or an epic before another one with `before_id`.
 - **Planner changes stay in their vault:** a Board, calendar or to-do change that finishes after you switched vaults, or after you reopened the same one, is now refused with "The vault changed. Try again." instead of landing in the vault that is open now.
+- **Rescheduled sessions remind you again:** moving an event or a work session to a later time after its "Starting soon" reminder showed, or after you dismissed it, now reminds you again before the new time.
+- **The calendar side panel follows the date:** left open overnight, the panel next to the calendar moves on to the new day instead of showing yesterday's tasks and daily note until the vault is reopened.
+- **Scheduling a task uses its estimate:** dragging a task from the tray onto the calendar, or scheduling it from the tray, creates a session as long as the task's estimate (in 15-minute steps) instead of always one hour, and the drop preview shows that length.
 
 ## 1.0.0 — 2026-12-09
 

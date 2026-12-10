@@ -214,7 +214,7 @@ export function WeekView({
     event.preventDefault();
     setDropPreview((current) => ({
       ...(taskDragPreview
-        ? { label: taskDragPreview.label, color: taskDragPreview.color, durationHours: 1 }
+        ? { label: taskDragPreview.label, color: taskDragPreview.color, durationHours: taskDragPreview.durationHours }
         : (current ?? { label: "New work session", color: "var(--accent)", durationHours: 1 })),
       targetDay: day,
       targetHour: hour,
@@ -229,7 +229,7 @@ export function WeekView({
         (taskDragPreview
           ? taskDragPreview.grabOffsetPx / renderedHourHeight
           : (dragPreview.current?.grabOffsetHours ?? 0)),
-      duration = dragPreview.current?.durationHours ?? 1;
+      duration = taskDragPreview?.durationHours ?? dragPreview.current?.durationHours ?? 1;
     return Math.max(
       CALENDAR_START_HOUR,
       Math.min(CALENDAR_END_HOUR - Math.min(duration, HOURS.length), Math.round(raw * 4) / 4),

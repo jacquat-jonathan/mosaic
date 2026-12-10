@@ -4,7 +4,7 @@ import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { useUi } from "../state/ui";
 import { ChatContext } from "./ChatContext";
-import { usePlanning } from "../state/planning";
+import { useFollowToday, usePlanning } from "../state/planning";
 import { WorkflowContext } from "./Workflows";
 
 import { CalendarContext } from "./CalendarContext";
@@ -19,6 +19,7 @@ export function RightPanel() {
   const kind = contextKind(active);
   const root = useVault((s) => s.vault?.root);
   const day = usePlanning((s) => s.selectedDay);
+  useFollowToday();
   if (!active || !kind) return null;
   const id = parseView(active).id;
   return (

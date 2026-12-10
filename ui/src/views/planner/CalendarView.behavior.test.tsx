@@ -413,6 +413,12 @@ describe("planner calendar container", () => {
     act(() => invoke(childProps.week, "onTaskDrop", "missing", "2026-10-30", 13));
     act(() => invoke(childProps.tray, "onSchedule", task));
     await waitFor(() => expect(api.createPlannerWorkSession).toHaveBeenCalled());
+    // A task estimated at three hours gets a three-hour session.
+    act(() => invoke(childProps.tray, "onSchedule", { ...task, estimate_minutes: 180 }));
+    await waitFor(() => {
+      const input = vi.mocked(api.createPlannerWorkSession).mock.lastCall![0];
+      expect(Date.parse(input.end_value) - Date.parse(input.start_value)).toBe(3 * 3_600_000);
+    });
 
     act(() => invoke(childProps.week, "onOverlay", external));
     expect(screen.getByTestId("overlay-details")).toBeTruthy();

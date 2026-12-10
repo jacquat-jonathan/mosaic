@@ -41,6 +41,8 @@ import {
   type ResizeEdge,
   type CalendarMode,
   visibleDays,
+  CALENDAR_END_HOUR,
+  sessionHours,
 } from "./calendarModel";
 
 const MODE_KEY = "mosaic:planner-calendar-mode";
@@ -394,7 +396,14 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         task_id: task.id,
         all_day: hour === null,
         start_value: hour === null ? day : localInstant(day, hour),
-        end_value: hour === null ? plusIsoDays(day, 1) : localInstant(day, hour + 1),
+        // As long as the task's estimate, ending by the last hour the calendar shows.
+        end_value:
+          hour === null
+            ? plusIsoDays(day, 1)
+            : localInstant(
+                day,
+                Math.max(hour + 0.25, Math.min(hour + sessionHours(task.estimate_minutes), CALENDAR_END_HOUR)),
+              ),
         timezone,
       }),
     );

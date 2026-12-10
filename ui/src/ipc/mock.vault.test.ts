@@ -111,6 +111,7 @@ test("paths ignore case like APFS and keep the case they were made with", async 
   ]);
 });
 
+// Mock only until the core's matching `link_mention` change lands (link_mention is not contracted).
 test("a linked mention is a wiki link only when the name fits in one", async () => {
   await invoke("create_file", { path: "Notes/Plan.md", content: "", root: null });
   await invoke("create_file", { path: "Notes/C# tips.md", content: "", root: null });

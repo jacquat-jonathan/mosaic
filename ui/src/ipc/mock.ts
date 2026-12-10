@@ -3309,8 +3309,10 @@ export const mockCommands: typeof commands = {
       const text = String(a.text);
       const target = norm(a.target);
       const title = target.split("/").pop()!.replace(/\.md$/, "");
-      // Like the core: a wiki link only when the name can sit inside [[…]] and parse back,
-      // otherwise a Markdown link to the percent-encoded relative path.
+      // A wiki link only when the name can sit inside [[…]] and parse back, otherwise a Markdown
+      // link to the percent-encoded relative path. This mirrors the editor branch's core
+      // `link_mention`, which isn't in this core yet (here the core always writes [[…]]). Known
+      // gaps: only the file name is checked, and the core's shortest-unique-path text isn't used.
       const link = !wikiSafe(title)
         ? `[${text}](${markdownUrlFor(target, p)})`
         : text === title

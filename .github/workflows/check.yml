@@ -81,6 +81,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_coverage_feedback.py'
       - name: Test release invariants with disposable repositories
         run: node --test scripts/tests/release-invariants.test.mjs
+      - name: Test CI workflow invariants
+        run: node --test scripts/tests/ci-workflows.test.mjs
       - name: Check TypeScript
         run: pnpm --dir ui lint
       - name: Check formatting and lint
@@ -270,6 +272,21 @@ jobs:
           path: target/native-smoke/
           if-no-files-found: error
           retention-days: 14
+
+  # The check the main ruleset should require. Rust and UI coverage alone let a PR merge that
+  # breaks the macOS-only code, which only Packaged desktop smoke compiles and tests.
+  required:
+    name: Required checks
+    needs: [rust, ui, e2e, ui-coverage, native-smoke]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every check job to pass
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          test "$(jq -r 'map(select(. != "success")) | length' <<< "$RESULTS")" = 0
 
   feedback:
     name: CI feedback

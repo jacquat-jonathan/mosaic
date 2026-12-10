@@ -450,7 +450,10 @@ Read-only inspection on 9 November 2026 found:
 
 - The `release` environment restricts deployment to tags `v*` and requires reviewer
   `jacquat-jonathan`. Self-review is allowed and administrators may bypass protection.
-- The active main ruleset requires a PR and the `Rust` and `UI coverage` checks. It
+- The active main ruleset requires a PR and the `Rust` and `UI coverage` checks. Replace them
+  with `Required checks`, which passes only when every Check job passed, including
+  **Packaged desktop smoke**: it is the only job that compiles, lints and tests the macOS-only
+  code, so without it a PR that breaks the macOS build can merge. It
   allows merge, squash and rebase, with no approving-review minimum; release PRs must
   still use a merge commit to preserve their exact tagged commit.
 - The active release-tag ruleset blocks creation, updates, deletion and non-fast-forward

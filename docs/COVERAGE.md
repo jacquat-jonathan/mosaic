@@ -45,7 +45,8 @@ or empty data fails reporting rather than producing a misleading percentage.
 Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain per-shard
 screenshot artifacts, plus the trace and video recorded on the CI retry of each failing test. The final **CI feedback** summary links failed
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
-relax the required **Rust** or **UI coverage** checks, and no retries were added.
+relax the required checks, and no retries were added. **Required checks** is the one check the
+main ruleset needs: it passes only when every Check job except **CI feedback** passed.
 
 ## Runner layout
 

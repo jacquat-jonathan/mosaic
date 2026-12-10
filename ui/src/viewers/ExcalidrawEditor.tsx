@@ -74,6 +74,9 @@ export function ExcalidrawEditor({ buffer }: { buffer: Buffer }) {
             initial={parsed.data}
             onSave={(json) => {
               if (json === lastWritten.current) return;
+              // Reloaded from disk since this drawing opened (it is being replaced): a change it
+              // still held must not overwrite what was just loaded.
+              if (useWorkspace.getState().buffers[buffer.path]?.version !== buffer.version) return;
               lastWritten.current = json;
               useWorkspace.getState().edit(buffer.path, json);
             }}

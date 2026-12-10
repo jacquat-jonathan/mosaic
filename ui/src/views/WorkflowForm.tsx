@@ -355,14 +355,14 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
       const result = useAttention.getState().agents.find((a) => a.path === path);
       unregister.current?.();
       setDirty(false);
-      if (!result) {
-        // Saved, but not listed: say so instead of closing as if it worked.
-        setError(
-          `Saved as ${path}, but Mosaic doesn't list it as a workflow: another agent already uses its name. Open the file to give it another name.`,
-        );
-        return;
-      }
-      useUi.getState().openView("workflow", result.name);
+      // Saved, but not listed: say so rather than close as if it worked. The form closes anyway, so
+      // saving again can't make a second file.
+      if (!result)
+        useUi.getState().showMessage({
+          text: `Saved as ${path}, but Mosaic doesn't list it as a workflow: another agent already uses its name. Open the file to give it another name.`,
+          tone: "error",
+        });
+      else useUi.getState().openView("workflow", result.name);
       if (onDone) onDone();
       else {
         const ws = useWorkspace.getState();

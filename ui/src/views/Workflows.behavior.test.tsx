@@ -1070,7 +1070,7 @@ describe("workflow form", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("stays open and says why when the saved workflow isn't listed", async () => {
+  it("says why when the saved workflow isn't listed, and closes so it isn't saved twice", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "create").mockResolvedValue({ path: "Agents/Digest.md", hash: "hash", review: null });
     vi.spyOn(api, "mirrorAgents").mockResolvedValue({ written: [], removed: [], skipped: [] });
@@ -1080,8 +1080,9 @@ describe("workflow form", () => {
     await user.type(screen.getByLabelText("Name"), "Digest");
     await user.type(screen.getByLabelText("Instructions"), "Sum up");
     fireEvent.submit(document.querySelector("form")!);
-    expect((await screen.findByRole("alert")).textContent).toContain("doesn't list it as a workflow");
-    expect(done).not.toHaveBeenCalled();
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(useUi.getState().message?.text).toContain("doesn't list it as a workflow");
+    expect(useUi.getState().openView).not.toHaveBeenCalled();
   });
 
   it("reloads a source that changed underneath and saves the form's changes onto it", async () => {

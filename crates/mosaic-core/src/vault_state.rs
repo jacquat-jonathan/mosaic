@@ -241,7 +241,7 @@ impl VaultState {
 
     fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
         let path = self.dir.join(name);
-        match std::fs::read(&path) {
+        match crate::settings::read_or_backup(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(|e| Error::Invalid(format!("{} can't be read: {e}", path.display()))),
@@ -256,8 +256,7 @@ impl VaultState {
         let json = serde_json::to_vec_pretty(value).map_err(|e| Error::Invalid(e.to_string()))?;
         let mut tmp = tempfile::NamedTempFile::new_in(&self.dir).map_err(io)?;
         std::io::Write::write_all(&mut tmp, &json).map_err(io)?;
-        tmp.persist(self.dir.join(name)).map_err(|e| io(e.error))?;
-        Ok(())
+        crate::settings::persist_durably(tmp, &self.dir.join(name)).map_err(io)
     }
 
     /// Serializes read-modify-write between the app, the CLI and MCP servers.
@@ -808,5 +807,23 @@ mod tests {
         assert!(copy_moved_rules(&mut list, "", "X").is_empty());
         assert!(!forget_moved_rules(&mut list, "", "X"));
         assert!(copy_moved_rules(&mut list, "A/deeper", "Z").is_empty());
+    }
+
+    #[test]
+    fn a_state_file_emptied_by_a_power_cut_comes_back_from_its_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let root = folder(d.path(), "Vault");
+        let support = folder(d.path(), "support");
+        let state = VaultState::open_in(&root, &support).unwrap();
+        for note in ["A.md", "B.md"] {
+            state
+                .update_bookmarks(|b| {
+                    b.push(note.into());
+                    true
+                })
+                .unwrap();
+        }
+        std::fs::write(state.dir.join(BOOKMARKS_FILE), "").unwrap();
+        assert_eq!(state.bookmarks().unwrap(), vec!["A.md"]);
     }
 }

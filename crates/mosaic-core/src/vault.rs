@@ -474,25 +474,43 @@ impl Vault {
     }
 
     /// Writes via a temp file in the same folder plus rename, so readers never see a half-written file.
+    /// The replaced file's extended attributes (Finder tags and comments), creation date, owner and
+    /// permissions carry over; a new file gets the umask's default permissions. A symlinked file is
+    /// written through to its target (which `resolve` keeps inside the vault). A hard link is still
+    /// replaced by a separate file.
     fn atomic_write(&self, norm: &str, abs: &Path, bytes: &[u8], no_clobber: bool) -> Result<()> {
-        let dir = abs
+        let is_link = fs::symlink_metadata(abs).is_ok_and(|m| m.file_type().is_symlink());
+        let target = match is_link.then(|| fs::canonicalize(abs)) {
+            Some(Ok(real)) if real.starts_with(&self.root) => real,
+            Some(Ok(_)) => {
+                return Err(Error::InvalidPath(format!(
+                    "{norm} (resolves outside the vault)"
+                )));
+            }
+            _ => abs.to_path_buf(),
+        };
+        let dir = target
             .parent()
             .ok_or_else(|| Error::InvalidPath(norm.to_string()))?;
         fs::create_dir_all(dir).map_err(|e| Error::io(norm, e))?;
-        let mut tmp = tempfile::Builder::new()
-            .prefix(".mosaic-")
-            .suffix(".tmp")
-            .tempfile_in(dir)
-            .map_err(|e| Error::io(norm, e))?;
-        tmp.write_all(bytes).map_err(|e| Error::io(norm, e))?;
-        tmp.as_file().sync_all().map_err(|e| Error::io(norm, e))?;
-        if let Ok(meta) = fs::metadata(abs) {
-            let _ = fs::set_permissions(tmp.path(), meta.permissions());
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".mosaic-").suffix(".tmp");
+        #[cfg(unix)]
+        {
+            // Created with 0666 so the umask applies, as for any new file (tempfile's default is 0600).
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
         }
+        let mut tmp = builder.tempfile_in(dir).map_err(|e| Error::io(norm, e))?;
+        tmp.write_all(bytes).map_err(|e| Error::io(norm, e))?;
+        if let Ok(meta) = fs::metadata(&target) {
+            keep_metadata(&target, &meta, tmp.as_file());
+        }
+        tmp.as_file().sync_all().map_err(|e| Error::io(norm, e))?;
         let res = if no_clobber {
-            tmp.persist_noclobber(abs).map(|_| ())
+            tmp.persist_noclobber(&target).map(|_| ())
         } else {
-            tmp.persist(abs).map(|_| ())
+            tmp.persist(&target).map(|_| ())
         };
         res.map_err(|e| Error::io(norm, e.error))
     }
@@ -725,6 +743,111 @@ impl Vault {
         Ok(abs)
     }
 }
+
+/// Gives the file about to replace `old` its extended attributes, creation date (macOS), owner and
+/// permissions. Best effort: a write never fails because an attribute couldn't be kept.
+fn keep_metadata(old: &Path, meta: &fs::Metadata, new: &fs::File) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        copy_xattrs(old, new);
+        // Only takes for another owner when allowed (root, or a group the process is in).
+        let _ = std::os::unix::fs::fchown(new, Some(meta.uid()), Some(meta.gid()));
+        let _ = new.set_permissions(meta.permissions());
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(created) = meta.created() {
+        use std::os::macos::fs::FileTimesExt;
+        let _ = new.set_times(fs::FileTimes::new().set_created(created));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (old, new);
+        let _ = new.set_permissions(meta.permissions());
+    }
+}
+
+/// Copies every extended attribute of `from` onto `to` (Finder tags, comments, colour labels…).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn copy_xattrs(from: &Path, to: &fs::File) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+    let Ok(path) = CString::new(from.as_os_str().as_bytes()) else {
+        return;
+    };
+    let size = xattr::list(&path, &mut []);
+    if size <= 0 {
+        return;
+    }
+    let mut names = vec![0u8; size as usize];
+    let size = xattr::list(&path, &mut names);
+    if size <= 0 {
+        return;
+    }
+    names.truncate(size as usize);
+    for name in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let Ok(name) = CString::new(name) else {
+            continue;
+        };
+        let len = xattr::get(&path, &name, &mut []);
+        if len < 0 {
+            continue;
+        }
+        let mut value = vec![0u8; len as usize];
+        let len = xattr::get(&path, &name, &mut value);
+        if len >= 0 {
+            xattr::set(to.as_raw_fd(), &name, &value[..len as usize]);
+        }
+    }
+}
+
+/// The platform's extended-attribute calls (they differ only in the macOS extra arguments).
+/// An empty buffer asks for the size needed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod xattr {
+    use std::ffi::CStr;
+
+    fn buf(b: &mut [u8]) -> *mut u8 {
+        if b.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            b.as_mut_ptr()
+        }
+    }
+
+    pub fn list(path: &CStr, names: &mut [u8]) -> isize {
+        let (ptr, len) = (buf(names).cast(), names.len());
+        // SAFETY: `path` is NUL-terminated and `ptr` is null or valid for `len` bytes.
+        #[cfg(target_os = "macos")]
+        let n = unsafe { libc::listxattr(path.as_ptr(), ptr, len, 0) };
+        #[cfg(target_os = "linux")]
+        let n = unsafe { libc::listxattr(path.as_ptr(), ptr, len) };
+        n
+    }
+
+    pub fn get(path: &CStr, name: &CStr, value: &mut [u8]) -> isize {
+        let (ptr, len) = (buf(value).cast(), value.len());
+        // SAFETY: both strings are NUL-terminated and `ptr` is null or valid for `len` bytes.
+        #[cfg(target_os = "macos")]
+        let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), ptr, len, 0, 0) };
+        #[cfg(target_os = "linux")]
+        let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), ptr, len) };
+        n
+    }
+
+    pub fn set(fd: i32, name: &CStr, value: &[u8]) {
+        let (ptr, len) = (value.as_ptr().cast(), value.len());
+        // SAFETY: `name` is NUL-terminated and `ptr` is valid for `len` bytes.
+        #[cfg(target_os = "macos")]
+        let _ = unsafe { libc::fsetxattr(fd, name.as_ptr(), ptr, len, 0, 0) };
+        #[cfg(target_os = "linux")]
+        let _ = unsafe { libc::fsetxattr(fd, name.as_ptr(), ptr, len, 0) };
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn copy_xattrs(_from: &Path, _to: &fs::File) {}
 
 /// Where macOS leaves the stub for an evicted iCloud Drive file: `dir/.<name>.icloud`.
 fn icloud_placeholder(abs: &Path) -> Option<PathBuf> {
@@ -1240,5 +1363,90 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn xattr_of(p: &Path, name: &str) -> Option<Vec<u8>> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
+        let name = std::ffi::CString::new(name).unwrap();
+        let mut value = vec![0u8; 256];
+        let n = xattr::get(&path, &name, &mut value);
+        (n >= 0).then(|| value[..n as usize].to_vec())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_save_keeps_the_files_attributes_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, v) = vault();
+        let note = d.path().join("a.md");
+        fs::write(&note, "one").unwrap();
+        // A tag set by another program, and permissions other than the default.
+        let file = fs::File::open(&note).unwrap();
+        xattr::set(
+            std::os::unix::io::AsRawFd::as_raw_fd(&file),
+            c"user.mosaic.tag",
+            b"Red",
+        );
+        drop(file);
+        assert_eq!(
+            xattr_of(&note, "user.mosaic.tag").as_deref(),
+            Some(&b"Red"[..])
+        );
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o640)).unwrap();
+
+        v.write("a.md", "two", None).unwrap();
+        assert_eq!(fs::read_to_string(&note).unwrap(), "two");
+        assert_eq!(
+            xattr_of(&note, "user.mosaic.tag").as_deref(),
+            Some(&b"Red"[..])
+        );
+        assert_eq!(
+            fs::metadata(&note).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_new_file_gets_the_umask_default_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, v) = vault();
+        // What any program creating a file gets: 0666 less the umask.
+        fs::write(d.path().join("plain.txt"), "x").unwrap();
+        let default = fs::metadata(d.path().join("plain.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        v.create("new.md", "x").unwrap();
+        v.write("written.md", "x", None).unwrap();
+        v.create_bytes("pic.png", b"x").unwrap();
+        for p in ["new.md", "written.md", "pic.png"] {
+            let mode = fs::metadata(d.path().join(p)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, default, "{p}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_symlinked_note_is_written_through_to_its_target() {
+        let (d, v) = vault();
+        fs::create_dir(d.path().join("real")).unwrap();
+        fs::write(d.path().join("real/target.md"), "one").unwrap();
+        std::os::unix::fs::symlink("real/target.md", d.path().join("link.md")).unwrap();
+        v.write("link.md", "two", None).unwrap();
+        v.append("link.md", "three").unwrap();
+        assert!(
+            fs::symlink_metadata(d.path().join("link.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(d.path().join("real/target.md")).unwrap(),
+            "two\nthree"
+        );
     }
 }

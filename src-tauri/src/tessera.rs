@@ -1161,7 +1161,7 @@ fn tick(app: &AppHandle, startup: bool) {
     // The heartbeat rewrites the small control file only, never the run history.
     let Ok(cfg) = state.update_tessera_control(|cfg| {
         let previous = cfg.clone();
-        cfg.last_checked = cfg.last_checked.max(now.timestamp());
+        cfg.last_checked = mosaic_core::schedule::next_check(cfg.last_checked, now.timestamp());
         previous
     }) else {
         return;

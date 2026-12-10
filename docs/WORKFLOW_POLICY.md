@@ -59,6 +59,11 @@ agent has (or that has no letter or digit), writes only the keys that changed, w
 lines, and with the file's own line endings, and offers to reload the source when it changed
 underneath.
 
+A timed schedule (`daily 02:30`) runs once a day even at a clock change: at the first of two
+equal times in autumn, and at the first existing minute after a skipped time in spring
+(`schedule::occurrence`). The heartbeat's `last_checked` never stays more than a minute ahead of
+now (`schedule::next_check`), so a clock set ahead and corrected doesn't hold every schedule.
+
 Unattended runs (schedule, events with `test: false`, requests) start only for a definition the
 person approved on this Mac (`mosaic_core::workflow_approval`): its path and content hash are kept in
 `vaults/<id>/workflow-approvals.json`, outside the vault. `spawn` checks it for every start, queued or

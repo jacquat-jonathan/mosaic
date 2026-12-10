@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Change stories for reviewing AI-made code (Claude Code plugin):** install `mosaic-review` in Claude Code (`/plugin marketplace add jacquat-jonathan/mosaic`, then `/plugin install mosaic-review@mosaic`) and ask for a change story after a change. The agent writes it into the feature's folder in your vault: the ask, its decisions and the alternatives it rejected, its steps with dead ends, an architecture canvas whose flows light up on hover, and Mermaid diagrams. Write questions in the story and ask the agent to answer them; it posts the story to the pull request only when you ask.
+
 ## 1.0.0 — 2026-12-09
 
 - **Run workflows on notes, selected text and Board tasks:** choose **Run workflow** by right-clicking a note, a tab or a Board card, from a task's details, from the toolbar that appears when you select text, or from the command palette. A workflow shows up there once you tick Notes, Selected text or Board tasks under **Run on this** in its form, and it can ask a question first, such as “Which language?”. Runs happen in the background and a message tells you when they finish or fail. A run started while the workflow is busy waits in Runs, where you can cancel it. Notes in folders hidden from AI can't be used.

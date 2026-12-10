@@ -30,6 +30,14 @@ export interface Buffer {
   version: number;
   /** A hidden file shown with "Show hidden files and folders": view-only, never saved. */
   readOnly?: boolean;
+  /** The file's line break when it isn't "\n". Editors work in "\n"; edits are stored with this. */
+  eol?: "\r\n" | "\r";
+}
+
+/** The line break a text uses, when it isn't "\n" (the first one found decides). */
+function eolOf(content: string | null): Buffer["eol"] {
+  const found = content ? /\r\n?|\n/.exec(content)?.[0] : undefined;
+  return found === "\r\n" || found === "\r" ? found : undefined;
 }
 
 /** Reads a file for a tab: hidden files through the view-only command (see hidden.ts). */
@@ -192,6 +200,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             error: null,
             version: (prev?.version ?? 0) + 1,
             ...(isHiddenPath(path) ? { readOnly: true } : {}),
+            ...(eolOf(f.content) ? { eol: eolOf(f.content) } : {}),
           },
         },
       }));
@@ -391,7 +400,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     edit(path, content) {
       const b = get().buffers[path];
-      if (!b || b.readOnly || b.content === content) return;
+      if (!b || b.readOnly) return;
+      // Keep the file's own line breaks (a CRLF file stays CRLF).
+      if (b.eol) content = content.replace(/\r\n?|\n/g, b.eol);
+      if (b.content === content) return;
       updateBuffer(path, { content, dirty: true });
       clearTimeout(saveTimers.get(path));
       saveTimers.set(
@@ -460,6 +472,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
               ...now,
               content: disk.content,
               kind: disk.kind,
+              eol: eolOf(disk.content),
               baseHash: disk.hash,
               conflict: null,
               deleted: false,

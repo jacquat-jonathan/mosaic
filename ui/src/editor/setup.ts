@@ -3,6 +3,7 @@ import {
   EditorSelection,
   EditorState,
   Prec,
+  Transaction,
   type Extension,
   type SelectionRange,
 } from "@codemirror/state";
@@ -128,7 +129,9 @@ function changeReporter(onChange: (text: string) => void) {
       timer: ReturnType<typeof setTimeout> | undefined;
       constructor(readonly view: EditorView) {}
       update(u: ViewUpdate) {
-        if (!u.docChanged) return;
+        // A reload from outside (applyReload, marked remote) is already the stored text: reporting it
+        // back would mark the file edited and save it.
+        if (!u.transactions.some((tr) => tr.docChanged && !tr.annotation(Transaction.remote))) return;
         clearTimeout(this.timer);
         this.timer = setTimeout(() => this.flush(), u.state.doc.length > 50_000 ? 150 : 0);
       }

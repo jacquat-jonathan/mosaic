@@ -10,9 +10,12 @@ import { rememberTableFocus, restoreTableFocus } from "./TableWidget";
  * step; the user's own edits stay undoable and are mapped past it.
  */
 export function applyReload(view: EditorView, doc: string) {
+  // The editor holds line breaks as "\n" (CodeMirror splits on "\r\n", "\r" and "\n"). Compare and
+  // diff in that form, or each "\r" of a CRLF file would be inserted as a line of its own.
+  const next = doc.replace(/\r\n?/g, "\n");
   const current = view.state.doc.toString();
-  if (current === doc) return;
-  const changes = view.state.changes(textChanges(current, doc));
+  if (current === next) return;
+  const changes = view.state.changes(textChanges(current, next));
   const focus = rememberTableFocus(view);
   view.dispatch({
     changes,

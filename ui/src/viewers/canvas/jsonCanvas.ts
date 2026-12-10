@@ -101,7 +101,7 @@ export function parseCanvas(text: string): CanvasDoc {
       throw new CanvasParseError(`Invalid edge: ${String(JSON.stringify(e)).slice(0, 120)}`);
     }
   }
-  const problem = diagramProblem(data as Record<string, unknown>, nodes, edges as CanvasEdge[]);
+  const problem = diagramProblem(nodes, edges as CanvasEdge[]);
   if (problem) throw new CanvasParseError(problem);
   return { ...doc, nodes, edges } as CanvasDoc;
 }
@@ -128,22 +128,17 @@ function numberIn(item: Record<string, unknown>, key: string, min: number, max: 
 }
 
 /**
- * What the write validator (crates/mosaic-core/src/validate.rs) refuses in a canvas that the editor
- * would otherwise draw wrongly or silently change: repeated ids, connections to missing cards, and
- * diagram fields with values Mosaic doesn't know. Same checks, order and messages (see
- * canvas_checks.json). Missing positions and card text are left to the lenient handling above.
+ * What the write validator (crates/mosaic-core/src/validate.rs) refuses and the editor can't draw
+ * faithfully: repeated ids, connections to missing cards (dropped on the next save), and sides or
+ * attachment points that have no handle (an invisible connection). Same order and messages as the
+ * validator (see canvas_checks.json). Unknown shapes, icons, line styles and the like are refused on
+ * write but still drawn here with a fallback, and missing positions and card text stay lenient.
  */
-function diagramProblem(doc: Record<string, unknown>, nodes: CanvasNode[], edges: CanvasEdge[]): string | null {
-  if (Object.hasOwn(doc, "hover") && doc.hover !== "neighbours" && doc.hover !== "arrows")
-    return `"hover" must be one of neighbours, arrows, not ${shown(doc.hover)}`;
+function diagramProblem(nodes: CanvasNode[], edges: CanvasEdge[]): string | null {
   const ids = new Set<string>();
   for (const n of nodes) {
-    const at = `node ${shown(n.id)}`;
-    if (ids.has(n.id)) return `${at}: the id is used twice`;
+    if (ids.has(n.id)) return `node ${shown(n.id)}: the id is used twice`;
     ids.add(n.id);
-    const problem =
-      oneOf(n, "shape", "shapes", at) ?? oneOf(n, "border", "borders", at) ?? oneOf(n, "icon", "icons", at);
-    if (problem) return problem;
   }
   for (const e of edges) {
     const at = `edge ${shown(e.id)}`;
@@ -152,19 +147,9 @@ function diagramProblem(doc: Record<string, unknown>, nodes: CanvasNode[], edges
     const problem =
       oneOf(e, "fromSide", "sides", at) ??
       oneOf(e, "toSide", "sides", at) ??
-      oneOf(e, "line", "lines", at) ??
-      oneOf(e, "route", "routes", at) ??
-      oneOf(e, "fromEnd", "ends", at) ??
-      oneOf(e, "toEnd", "ends", at) ??
       numberIn(e, "fromOffset", 0, 1, at) ??
-      numberIn(e, "toOffset", 0, 1, at) ??
-      numberIn(e, "thickness", 0.5, 20, at);
+      numberIn(e, "toOffset", 0, 1, at);
     if (problem) return problem;
-    if (
-      Object.hasOwn(e, "flows") &&
-      !(Array.isArray(e.flows) && e.flows.every((f) => typeof f === "string" && f.trim() !== ""))
-    )
-      return `${at}: "flows" must be a list of flow names, not ${shown(e.flows)}`;
   }
   return null;
 }

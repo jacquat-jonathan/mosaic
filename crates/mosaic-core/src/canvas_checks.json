@@ -1,5 +1,5 @@
 {
-  "about": "Canvases the write validator (validate.rs) and the canvas editor's parser (ui/src/viewers/canvas/jsonCanvas.ts) must judge alike, with the same message. \"problem\" is null for a canvas both accept.",
+  "about": "Canvases the write validator (validate.rs) and the canvas editor's parser (ui/src/viewers/canvas/jsonCanvas.ts) judge, with the same message. \"problem\" is null for a canvas the validator accepts. \"editor\": \"draws\" marks a value the validator refuses but the editor still draws with a fallback (a plain card, the default line or arrowhead), so the file stays usable.",
   "cases": [
     {
       "canvas": {
@@ -185,7 +185,8 @@
         ],
         "edges": []
       },
-      "problem": "node \"a\": \"shape\" must be one of activation, actor, artifact, bar, class, cloud, component, cylinder, diamond, document, ellipse, final, frame, hexagon, initial, lifeline, node, note, package, parallelogram, pill, port, process, rectangle, rounded, timing, not \"toString\""
+      "problem": "node \"a\": \"shape\" must be one of activation, actor, artifact, bar, class, cloud, component, cylinder, diamond, document, ellipse, final, frame, hexagon, initial, lifeline, node, note, package, parallelogram, pill, port, process, rectangle, rounded, timing, not \"toString\"",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -204,7 +205,8 @@
         ],
         "edges": []
       },
-      "problem": "node \"a\": \"border\" must be one of solid, dashed, dotted, none, not \"double\""
+      "problem": "node \"a\": \"border\" must be one of solid, dashed, dotted, none, not \"double\"",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -222,7 +224,8 @@
         ],
         "edges": []
       },
-      "problem": "node \"a\": \"icon\" must be one of bell, box, building, cloud, container, cpu, credit-card, database, file, globe, hard-drive, key, laptop, lock, mail, message, monitor, network, router, server, shield, smartphone, user, users, wifi, workflow, not \"rocket\""
+      "problem": "node \"a\": \"icon\" must be one of bell, box, building, cloud, container, cpu, credit-card, database, file, globe, hard-drive, key, laptop, lock, mail, message, monitor, network, router, server, shield, smartphone, user, users, wifi, workflow, not \"rocket\"",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -255,7 +258,8 @@
           }
         ]
       },
-      "problem": "edge \"e\": \"line\" must be one of solid, dashed, dotted, not \"wavy\""
+      "problem": "edge \"e\": \"line\" must be one of solid, dashed, dotted, not \"wavy\"",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -288,7 +292,8 @@
           }
         ]
       },
-      "problem": "edge \"e\": \"route\" must be one of curved, straight, orthogonal, not \"zigzag\""
+      "problem": "edge \"e\": \"route\" must be one of curved, straight, orthogonal, not \"zigzag\"",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -321,7 +326,8 @@
           }
         ]
       },
-      "problem": "edge \"e\": \"toEnd\" must be one of arrow, circle, diamond, diamond-open, none, open, triangle, not \"constructor\""
+      "problem": "edge \"e\": \"toEnd\" must be one of arrow, circle, diamond, diamond-open, none, open, triangle, not \"constructor\"",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -387,7 +393,8 @@
           }
         ]
       },
-      "problem": "edge \"e\": \"thickness\" must be a number from 0.5 to 20, not 30"
+      "problem": "edge \"e\": \"thickness\" must be a number from 0.5 to 20, not 30",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -423,7 +430,8 @@
           }
         ]
       },
-      "problem": "edge \"e\": \"flows\" must be a list of flow names, not [\"A\",\" \"]"
+      "problem": "edge \"e\": \"flows\" must be a list of flow names, not [\"A\",\" \"]",
+      "editor": "draws"
     },
     {
       "canvas": {
@@ -450,7 +458,8 @@
         "edges": [],
         "hover": "all"
       },
-      "problem": "\"hover\" must be one of neighbours, arrows, not \"all\""
+      "problem": "\"hover\" must be one of neighbours, arrows, not \"all\"",
+      "editor": "draws"
     }
   ]
 }

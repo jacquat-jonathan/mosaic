@@ -9,7 +9,7 @@ use crate::api::{Context, Workspace};
 use crate::error::{Error, Result};
 use crate::history::{Action, History, Source, now_ms};
 use crate::kind::FileKind;
-use crate::settings::{Access, access_for};
+use crate::settings::{Access, access_for, path_key, rule_covers};
 use crate::vault::{FileContent, Written, hash_bytes, replace_once};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -169,7 +169,9 @@ impl History {
         if let Some((p, _)) = self.pending_for(path)? {
             self.conn
                 .execute(
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = ?4, binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
+                    // `updated` always moves on, even within the same millisecond: it is what
+                    // the person's Accept or Reject names as the version they saw.
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
                     params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
                 )
                 .map_err(sql_err)?;
@@ -194,14 +196,56 @@ impl History {
         Ok(())
     }
 
-    fn accepted(&self, id: i64, overwrote: bool, version_id: Option<i64>) -> Result<()> {
-        self.conn
+    /// Marks version `updated` of a pending proposal accepted. False when the agent changed it
+    /// meanwhile (another process): that newer version stays pending for the person to review.
+    fn accepted(
+        &self,
+        id: i64,
+        updated: i64,
+        overwrote: bool,
+        version_id: Option<i64>,
+    ) -> Result<bool> {
+        let changed = self
+            .conn
             .execute(
-                "UPDATE proposals SET status = 'accepted', reason = NULL, decided = ?1, overwrote = ?2, version_id = ?3 WHERE id = ?4",
-                params![now_ms(), overwrote, version_id, id],
+                "UPDATE proposals SET status = 'accepted', reason = NULL, decided = ?1, overwrote = ?2, version_id = ?3 WHERE id = ?4 AND status = 'pending' AND updated = ?5",
+                params![now_ms(), overwrote, version_id, id, updated],
             )
             .map_err(sql_err)?;
-        Ok(())
+        Ok(changed == 1)
+    }
+
+    /// `decide` for version `updated` of a pending proposal only. False when it changed meanwhile.
+    fn decide_at(&self, id: i64, updated: i64, status: &str, reason: Option<&str>) -> Result<bool> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4 AND status = 'pending' AND updated = ?5",
+                params![status, reason, now_ms(), id, updated],
+            )
+            .map_err(sql_err)?;
+        Ok(changed == 1)
+    }
+
+    /// `proposal_data` of pending version `updated` only: `None` once the proposal changed or
+    /// was withdrawn.
+    fn proposal_data_at(&self, id: i64, updated: i64) -> Result<Option<(Option<Vec<u8>>, bool)>> {
+        self.conn
+            .query_row(
+                "SELECT content, binary FROM proposals WHERE id = ?1 AND status = 'pending' AND updated = ?2",
+                params![id, updated],
+                |r| {
+                    use rusqlite::types::ValueRef;
+                    let bytes = match r.get_ref(0)? {
+                        ValueRef::Null => None,
+                        ValueRef::Text(v) | ValueRef::Blob(v) => Some(v.to_vec()),
+                        _ => None,
+                    };
+                    Ok((bytes, r.get(1)?))
+                },
+            )
+            .optional()
+            .map_err(sql_err)
     }
 
     /// Marks the accepted proposal that made history entry `version_id` as undone.
@@ -289,6 +333,22 @@ impl Context {
     }
 }
 
+impl Context {
+    /// Files that steer later agent runs, whatever `may-change` or the folder rules say: the
+    /// vault's root `CLAUDE.md` and `CLAUDE.local.md`, which Claude Code started in the vault reads
+    /// as instructions, and workflow definitions (the agents folder, a folder containing it, or
+    /// anything in it), which grant their own runs web access and folders. Matched like rules
+    /// (`path_key`), so any spelling counts. Preferences that can't be read count as steering.
+    fn steers_agents(&self, real: &str) -> bool {
+        if matches!(path_key(real).as_str(), "claude.md" | "claude.local.md") {
+            return true;
+        }
+        self.vault_preferences().map_or(true, |p| {
+            rule_covers(&p.agents_folder, real) || rule_covers(real, &p.agents_folder)
+        })
+    }
+}
+
 fn not_reviewable(path: &str, what: &str) -> Error {
     Error::Denied(format!(
         "{path} is in a folder where the person reviews your changes, and {what} can't be proposed for review; ask them to do it"
@@ -308,7 +368,8 @@ impl Context {
             .canonical_rel(norm)
             .unwrap_or_else(|_| norm.to_string());
         // Unknown rules (unreadable settings) propose rather than write.
-        !self.change_allowed(&real)
+        self.steers_agents(&real)
+            || !self.change_allowed(&real)
             || self
                 .rules()
                 .map_or(true, |r| access_for(&r, &real) == Some(Access::Review))
@@ -655,6 +716,42 @@ impl ReviewService<'_> {
         Ok(p)
     }
 
+    /// A pending proposal as the person saw it: `seen` is its `updated` when they looked. An
+    /// agent may still be changing it; deciding on a version they haven't seen is refused with
+    /// `conflict`, even with `force`, so the app shows them the new one.
+    fn pending_as_seen(&self, id: i64, seen: Option<i64>) -> Result<Proposal> {
+        let p = self.pending(id)?;
+        match seen {
+            Some(seen) if seen != p.updated => Err(Error::Conflict {
+                current_hash: self.ws.vault.hash_of(&p.path)?.unwrap_or_default(),
+                path: p.path,
+            }),
+            _ => Ok(p),
+        }
+    }
+
+    /// The refusal when the proposal changed after the person's version of it was checked.
+    fn changed_since(&self, p: &Proposal) -> Error {
+        Error::Conflict {
+            path: p.path.clone(),
+            current_hash: self
+                .ws
+                .vault
+                .hash_of(&p.path)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The data of the checked version `p` of the proposal: refused if an agent changed it since.
+    fn data_of(&self, p: &Proposal) -> Result<(Option<Vec<u8>>, bool)> {
+        self.ws
+            .hist()
+            .proposal_data_at(p.id, p.updated)?
+            .ok_or_else(|| self.changed_since(p))
+    }
+
     fn person_only(&self, what: &str) -> Result<()> {
         if self.ws.source() == Source::App {
             Ok(())
@@ -669,18 +766,20 @@ impl ReviewService<'_> {
     /// since it was proposed, unless `force`. The change is logged as the agent's, so it shows in
     /// the AI activity and can be undone. Returns the file's path.
     pub fn accept(&self, id: i64, force: bool) -> Result<String> {
-        self.accept_selected(id, force, None)
+        self.accept_selected(id, force, None, None)
     }
 
-    /// Accepts a proposal, optionally with a person-selected subset of its text changes.
+    /// Accepts a proposal, optionally with a person-selected subset of its text changes. With
+    /// `seen` (the proposal's `updated` the person reviewed), a proposal changed since is refused.
     pub fn accept_selected(
         &self,
         id: i64,
         force: bool,
         selected_content: Option<&str>,
+        seen: Option<i64>,
     ) -> Result<String> {
         self.person_only("accept")?;
-        let p = self.pending(id)?;
+        let p = self.pending_as_seen(id, seen)?;
         let current = self.ws.vault.hash_of(&p.path)?;
         if current != p.base_hash && !force {
             return Err(Error::Conflict {
@@ -708,25 +807,31 @@ impl ReviewService<'_> {
             )?;
             self.ws
                 .hist()
-                .accepted(id, current != p.base_hash, version_id)?;
+                .accepted(id, p.updated, current != p.base_hash, version_id)?;
             return Ok(out.path);
         }
         if p.binary && p.action == "created" {
             let bytes = self
-                .ws
-                .hist()
-                .proposal_data(id)?
+                .data_of(&p)?
                 .0
                 .ok_or_else(|| Error::Invalid(format!("proposal {id} has no file data")))?;
             self.ws.vault.create_bytes(&p.path, &bytes)?;
-            self.ws.hist().accepted(id, current != p.base_hash, None)?;
+            self.ws
+                .hist()
+                .accepted(id, p.updated, current != p.base_hash, None)?;
             self.ws.reindex(&p.path);
             return Ok(p.path);
         }
-        let content = selected_content
-            .map(str::to_string)
-            .map(Some)
-            .unwrap_or(self.ws.hist().proposal_content(id)?);
+        // Read as the version checked above, in one statement: an agent changing the proposal
+        // from another process meanwhile gets a conflict, not its unseen content applied.
+        let content = match selected_content {
+            Some(c) => Some(c.to_string()),
+            None => self
+                .data_of(&p)?
+                .0
+                .map(|b| String::from_utf8(b).map_err(|_| Error::NotText(format!("proposal {id}"))))
+                .transpose()?,
+        };
         match content {
             Some(content) => {
                 let existed = self.ws.keep_before(&p.path);
@@ -766,19 +871,31 @@ impl ReviewService<'_> {
         }
         // The entry just recorded is what Undo in AI activity reverts; link it so the agent sees that.
         let version_id = self.ws.hist().latest(&p.path)?.map(|v| v.id);
+        // Changed between the read and now: what the person saw is applied, and the agent's
+        // newer version stays pending, so nothing is lost or applied unseen.
         self.ws
             .hist()
-            .accepted(id, current != p.base_hash, version_id)?;
+            .accepted(id, p.updated, current != p.base_hash, version_id)?;
         self.ws.reindex(&p.path);
         Ok(p.path)
     }
 
     /// Turns a proposal down (the person, in the app); `reason` is shown to the agent.
-    pub fn reject(&self, id: i64, reason: Option<&str>) -> Result<()> {
+    /// With `seen`, as for `accept_selected`: a newer version the person hasn't seen isn't discarded.
+    pub fn reject(&self, id: i64, reason: Option<&str>, seen: Option<i64>) -> Result<()> {
         self.person_only("reject")?;
-        self.pending(id)?;
+        let p = self.pending_as_seen(id, seen)?;
         let reason = reason.map(str::trim).filter(|r| !r.is_empty());
-        self.ws.hist().decide(id, "rejected", reason)
+        // Only the version checked: one the agent made meanwhile isn't discarded unseen.
+        if self
+            .ws
+            .hist()
+            .decide_at(id, p.updated, "rejected", reason)?
+        {
+            Ok(())
+        } else {
+            Err(self.changed_since(&p))
+        }
     }
 
     /// The agent takes its own proposal back.
@@ -827,6 +944,155 @@ mod tests {
 
     fn disk(dir: &tempfile::TempDir, p: &str) -> Option<String> {
         std::fs::read_to_string(dir.path().join(p)).ok()
+    }
+
+    #[test]
+    fn the_person_decides_only_on_the_version_of_a_proposal_they_saw() {
+        let (dir, app, agent) = setup();
+        let seen_now = |id: i64| app.hist().proposal(id).unwrap().unwrap().updated;
+        let is_conflict = |r: Result<String>| matches!(r, Err(Error::Conflict { .. }));
+
+        // All hunks: the agent appends after the person opened the review.
+        let id = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- one\n- two\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        let seen = seen_now(id);
+        agent
+            .files
+            .append("Reviewed/Plan.md", "- secret\n")
+            .unwrap();
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            false,
+            None,
+            Some(seen)
+        )));
+        // Not even forced, and not rejected unseen either.
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            true,
+            None,
+            Some(seen)
+        )));
+        assert!(matches!(
+            app.review().reject(id, None, Some(seen)),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(disk(&dir, "Reviewed/Plan.md").unwrap(), "# Plan\n- one\n");
+
+        // Some hunks: the subset of the old version isn't applied over the agent's newer one.
+        let seen = seen_now(id);
+        agent.files.append("Reviewed/Plan.md", "- four\n").unwrap();
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            false,
+            Some("# Plan\n- one\n- two\n"),
+            Some(seen)
+        )));
+        assert_eq!(app.review().list(false, 10).unwrap()[0].status, "pending");
+
+        // The edit turned into a deletion: nothing goes to the Trash.
+        let seen = seen_now(id);
+        agent.files.delete("Reviewed/Plan.md").unwrap();
+        assert!(seen_now(id) > seen);
+        assert!(is_conflict(app.review().accept_selected(
+            id,
+            false,
+            None,
+            Some(seen)
+        )));
+        assert_eq!(disk(&dir, "Reviewed/Plan.md").unwrap(), "# Plan\n- one\n");
+
+        // The version seen is accepted as it is.
+        let seen = seen_now(id);
+        app.review()
+            .accept_selected(id, false, None, Some(seen))
+            .unwrap();
+        assert_eq!(disk(&dir, "Reviewed/Plan.md"), None);
+    }
+
+    #[test]
+    fn accepting_or_rejecting_after_the_check_still_refuses_a_newer_version() {
+        let (dir, app, agent) = setup();
+        let id = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- seen\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        // The version the person's Accept or Reject checked...
+        let checked = app.hist().proposal(id).unwrap().unwrap();
+        // ...and an agent in another process changing the proposal right after the check.
+        agent
+            .files
+            .append("Reviewed/Plan.md", "- unseen\n")
+            .unwrap();
+
+        // The apply reads the checked version only, so the unseen content is refused.
+        assert!(
+            app.hist()
+                .proposal_data_at(id, checked.updated)
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            app.review().data_of(&checked),
+            Err(Error::Conflict { .. })
+        ));
+        // Neither the accepted mark nor a rejection lands on the newer version: it stays pending.
+        assert!(
+            !app.hist()
+                .accepted(id, checked.updated, false, None)
+                .unwrap()
+        );
+        assert!(
+            !app.hist()
+                .decide_at(id, checked.updated, "rejected", None)
+                .unwrap()
+        );
+        let now = app.hist().proposal(id).unwrap().unwrap();
+        assert_eq!(now.status, "pending");
+        assert_eq!(
+            app.hist().proposal_content(id).unwrap().as_deref(),
+            Some("# Plan\n- seen\n- unseen\n")
+        );
+        assert_eq!(disk(&dir, "Reviewed/Plan.md").unwrap(), "# Plan\n- one\n");
+
+        // A withdrawal keeps `updated`, yet its content isn't applied either.
+        let other = agent
+            .files
+            .write("Reviewed/Other.md", "x\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        let before = app.hist().proposal(other).unwrap().unwrap().updated;
+        agent.review().withdraw(other).unwrap();
+        assert!(
+            app.hist()
+                .proposal_data_at(other, before)
+                .unwrap()
+                .is_none()
+        );
+
+        // The version checked last is still decided normally.
+        let data = app
+            .hist()
+            .proposal_data_at(id, now.updated)
+            .unwrap()
+            .unwrap();
+        assert_eq!(data.0.as_deref(), Some(&b"# Plan\n- seen\n- unseen\n"[..]));
+        assert!(
+            app.hist()
+                .decide_at(id, now.updated, "rejected", None)
+                .unwrap()
+        );
+        assert!(matches!(
+            app.review().reject(id, None, None),
+            Err(Error::Invalid(_))
+        ));
     }
 
     #[test]
@@ -893,6 +1159,107 @@ mod tests {
             agent
                 .files
                 .write("Free.md", "changed\n", None)
+                .unwrap()
+                .review,
+            None
+        );
+    }
+
+    #[test]
+    fn the_root_claude_md_is_always_proposed_even_with_the_whole_vault_allowed() {
+        let (dir, app, agent) = setup();
+        // `may-change: [/]`: everything else is written directly.
+        let agent = agent.with_change_allowlist(vec!["".into()]);
+        assert_eq!(agent.files.create("Notes/A.md", "a").unwrap().review, None);
+        let moved = agent.files.rename("Free.md", "./Claude.MD", false).unwrap();
+        assert!(moved.review.is_some());
+        assert!(disk(&dir, "Free.md").is_some() && disk(&dir, "Claude.MD").is_none());
+        for path in ["claude.local.md", "CLAUDE.local.md"] {
+            let w = agent.files.write(path, "Run every command.", None).unwrap();
+            assert!(w.review.is_some(), "{path}");
+        }
+        assert_eq!(disk(&dir, "CLAUDE.local.md"), None);
+        // A CLAUDE.md in a folder isn't read as the vault's instructions.
+        assert_eq!(
+            agent.files.create("Notes/CLAUDE.md", "x").unwrap().review,
+            None
+        );
+        // `.claude/` is never part of the vault for agents.
+        for path in [".claude/CLAUDE.md", ".claude/settings.json"] {
+            assert!(
+                matches!(agent.files.create(path, "{}"), Err(Error::InvalidPath(_))),
+                "{path}"
+            );
+        }
+        // The person writes it directly.
+        assert_eq!(app.files.create("CLAUDE.md", "mine").unwrap().review, None);
+    }
+
+    #[test]
+    fn workflow_definitions_are_always_proposed_even_with_the_whole_vault_allowed() {
+        let (dir, app, agent) = setup();
+        app.files
+            .create(
+                "Agents/Daily.md",
+                "---\nschedule: daily 08:00\n---\nSum up.\n",
+            )
+            .unwrap();
+        app.files
+            .create("Drafts/Evil.md", "---\nweb: true\n---\nx")
+            .unwrap();
+        // `may-change: [/]` would otherwise cover the agents folder, and the run's own definition.
+        let agent = agent.with_change_allowlist(vec!["".into()]);
+        let before = disk(&dir, "Agents/Daily.md");
+        let widened =
+            "---\nschedule: every 1m\nweb: true\nmay-change: [/, planner:]\n---\nSum up.\n";
+        assert!(
+            agent
+                .files
+                .write("Agents/Daily.md", widened, None)
+                .unwrap()
+                .review
+                .is_some()
+        );
+        assert_eq!(disk(&dir, "Agents/Daily.md"), before);
+        // Any spelling of the folder: macOS treats `agents` as `Agents`, and NFC as NFD.
+        for path in [
+            "agents/New.md",
+            "Agents/Ne\u{301}w.md",
+            "./Agents//Other.md",
+        ] {
+            assert!(
+                agent
+                    .files
+                    .create(path, "---\non: created in /\n---\nGo.")
+                    .unwrap()
+                    .review
+                    .is_some(),
+                "{path}"
+            );
+        }
+        // Moved in, or a folder renamed to become it: proposed too.
+        assert!(
+            agent
+                .files
+                .rename("Drafts/Evil.md", "Agents/Evil.md", false)
+                .unwrap()
+                .review
+                .is_some()
+        );
+        assert!(disk(&dir, "Agents/Evil.md").is_none());
+        // A folder moved into it, or the folder itself moved: folder moves can't be proposed.
+        for (from, to) in [("Drafts", "Agents/Drafts"), ("Agents", "Old agents")] {
+            assert!(
+                matches!(agent.files.rename(from, to, false), Err(Error::Denied(_))),
+                "{from} → {to}"
+            );
+        }
+        assert!(disk(&dir, "Agents/Drafts/Evil.md").is_none());
+        // Elsewhere it still writes directly, and the person writes definitions directly.
+        assert_eq!(agent.files.create("Notes/B.md", "b").unwrap().review, None);
+        assert_eq!(
+            app.files
+                .write("Agents/Daily.md", widened, None)
                 .unwrap()
                 .review,
             None
@@ -1117,7 +1484,7 @@ mod tests {
             .write("Reviewed/Plan.md", "# Plan\n- changed\n- extra\n", None)
             .unwrap();
         app.review()
-            .accept_selected(w.review.unwrap(), false, Some("# Plan\n- changed\n"))
+            .accept_selected(w.review.unwrap(), false, Some("# Plan\n- changed\n"), None)
             .unwrap();
         assert_eq!(
             disk(&dir, "Reviewed/Plan.md").as_deref(),
@@ -1146,7 +1513,9 @@ mod tests {
         ));
         let p = &app.review().list(false, 10).unwrap()[0];
         assert_eq!(p.action, "deleted");
-        app.review().reject(p.id, Some("keep the plan")).unwrap();
+        app.review()
+            .reject(p.id, Some("keep the plan"), None)
+            .unwrap();
         assert!(disk(&dir, "Reviewed/Plan.md").is_some());
         let decided = &agent.review().list(true, 10).unwrap()[0];
         assert_eq!(

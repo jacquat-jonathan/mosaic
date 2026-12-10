@@ -18,6 +18,233 @@ pub struct Chain {
     pub depth: u8,
 }
 
+/// Who made a note that a `created in` trigger saw, from the note's history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Author {
+    /// An agent working for this workflow run (`tessera::RUN_ENV`).
+    Run(u64),
+    /// An agent outside any workflow run.
+    Agent,
+    /// A person, or another program.
+    Other,
+}
+
+impl Author {
+    /// From a note's versions, newest first: the newest one a workflow run made, else any agent's.
+    pub fn of(versions: &[crate::history::Version]) -> Author {
+        if let Some(run) = versions.iter().find_map(|v| v.run) {
+            Author::Run(run)
+        } else if versions.iter().any(|v| v.source == "agent") {
+            Author::Agent
+        } else {
+            Author::Other
+        }
+    }
+}
+
+/// The workflow chain a created note's event joins. A note a run made continues that run's chain
+/// one step deeper, whichever tool made it, so the depth, repeat and 20-run limits apply; the same
+/// chain `tessera::requested_chain` gives a run that run requests. Anything else starts a chain:
+/// at depth 1 for an agent, so it counts as chained, else at 0.
+pub fn creation_chain(
+    cfg: &TesseraSettings,
+    author: Author,
+    fresh: impl FnOnce() -> String,
+) -> Chain {
+    match author {
+        Author::Run(run) => {
+            let record = cfg.runs.iter().find(|r| r.id == run);
+            Chain {
+                id: record
+                    .and_then(|r| r.chain_id.clone())
+                    .unwrap_or_else(|| format!("run-{run}")),
+                depth: record
+                    .and_then(|r| r.chain_depth)
+                    .unwrap_or(0)
+                    .saturating_add(1),
+            }
+        }
+        Author::Agent => Chain {
+            id: fresh(),
+            depth: 1,
+        },
+        Author::Other => Chain {
+            id: fresh(),
+            depth: 0,
+        },
+    }
+}
+
+/// How long a new note must stay unchanged before its `created in` workflows start, so they read it
+/// once it has been written: a note made in the app may still be its template, and a clipper or a
+/// sync tool may create a file and fill it a moment later.
+pub const CREATED_QUIET: Duration = Duration::from_secs(3);
+
+/// What creation detection needs to know about the vault and its history.
+pub trait VaultView {
+    fn exists(&self, path: &str) -> bool;
+    fn is_dir(&self, path: &str) -> bool;
+    /// The files (not folders) anywhere under folder `dir`.
+    fn files_under(&self, dir: &str) -> Vec<String>;
+    /// Where Mosaic moved `path` from, by its newest history versions (`renamed`).
+    fn renamed_from(&self, path: &str) -> Vec<String>;
+}
+
+/// What a watcher batch means for `created in` triggers.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Detected {
+    /// New Markdown notes.
+    pub created: Vec<String>,
+    /// Notes and folders that moved, as (old path, new path): never creations.
+    pub moved: Vec<(String, String)>,
+}
+
+fn under(path: &str, dir: &str) -> bool {
+    path.len() > dir.len() && path.starts_with(dir) && path.as_bytes()[dir.len()] == b'/'
+}
+
+/// Finds the notes a watcher batch created, and keeps `known` (every file the watcher has seen)
+/// current. The batch holds what the watcher reported; a moved or deleted folder is reported
+/// without its contents, so a folder that appeared or disappeared is listed again here.
+///
+/// A path is moved, not created, when Mosaic's history says it (or a folder above it) was moved
+/// from a path that was known: no clock is involved, and an old move can't hide a new note later.
+/// A folder that appears without a Mosaic move brings its files in silently when a known folder
+/// disappeared in the same batch (a rename in the Finder), and otherwise its files the batch
+/// doesn't name (a folder moved in from outside the vault): only notes reported one by one count.
+pub fn detect_creations(
+    batch: &[String],
+    known: &mut HashSet<String>,
+    vault: &impl VaultView,
+) -> Detected {
+    let named: HashSet<&str> = batch.iter().map(String::as_str).collect();
+    let has_under = |known: &HashSet<String>, dir: &str| known.iter().any(|k| under(k, dir));
+    let gone_dirs: Vec<&String> = batch
+        .iter()
+        .filter(|p| !vault.exists(p) && has_under(known, p))
+        .collect();
+    let appeared: Vec<&String> = batch
+        .iter()
+        .filter(|p| vault.is_dir(p) && !has_under(known, p))
+        .collect();
+    // Decided against `known` as it was before this batch.
+    let mut detected = Detected::default();
+    let mut moved_files = HashSet::new();
+    for path in batch {
+        if known.contains(path) || !vault.exists(path) || vault.is_dir(path) {
+            continue;
+        }
+        if let Some(from) = moved_from(path, known, vault) {
+            moved_files.insert(path.clone());
+            detected.moved.push((from, path.clone()));
+        }
+    }
+    let mut folder_moves = Vec::new();
+    for dir in &appeared {
+        let source = vault
+            .renamed_from(dir)
+            .into_iter()
+            .find(|from| has_under(known, from));
+        folder_moves.push(source);
+    }
+    for dir in &gone_dirs {
+        known.retain(|k| !under(k, dir));
+    }
+    for (dir, source) in appeared.iter().zip(folder_moves) {
+        if let Some(from) = source {
+            known.retain(|k| !under(k, &from));
+            detected.moved.push((from, (*dir).clone()));
+        }
+        let external_move = !gone_dirs.is_empty();
+        for file in vault.files_under(dir) {
+            // Known now, so the batch loop below doesn't take it for a creation.
+            if external_move || !named.contains(file.as_str()) {
+                known.insert(file);
+            }
+        }
+    }
+    for path in batch {
+        if !vault.exists(path) {
+            known.remove(path);
+            continue;
+        }
+        if !vault.is_dir(path)
+            && known.insert(path.clone())
+            && !moved_files.contains(path)
+            && path.to_ascii_lowercase().ends_with(".md")
+        {
+            detected.created.push(path.clone());
+        }
+    }
+    detected
+}
+
+/// Where `path` came from, if Mosaic moved it or a folder above it from a known path.
+fn moved_from(path: &str, known: &HashSet<String>, vault: &impl VaultView) -> Option<String> {
+    let mut candidate = path;
+    loop {
+        let suffix = &path[candidate.len()..];
+        if let Some(from) = vault
+            .renamed_from(candidate)
+            .into_iter()
+            .map(|from| format!("{from}{suffix}"))
+            .find(|from| known.contains(from))
+        {
+            return Some(from);
+        }
+        candidate = candidate.rsplit_once('/')?.0;
+    }
+}
+
+/// New notes waiting for `CREATED_QUIET` before their `created in` workflows start.
+#[derive(Default)]
+pub struct PendingCreations {
+    /// Path, and when it last changed; oldest first.
+    notes: Vec<(String, Instant)>,
+}
+
+impl PendingCreations {
+    /// A batch: new notes start waiting, changed ones wait again, and a waiting note that moved
+    /// waits at its new path. A removed note is dropped when it comes due (the caller checks it
+    /// still exists).
+    pub fn observe(&mut self, batch: &[String], detected: &Detected, now: Instant) {
+        for (from, to) in &detected.moved {
+            for (path, at) in &mut self.notes {
+                if path == from {
+                    *path = to.clone();
+                    *at = now;
+                } else if under(path, from) {
+                    *path = format!("{to}{}", &path[from.len()..]);
+                    *at = now;
+                }
+            }
+        }
+        for (path, at) in &mut self.notes {
+            if batch.contains(path) {
+                *at = now;
+            }
+        }
+        for path in &detected.created {
+            if !self.notes.iter().any(|(p, _)| p == path) {
+                self.notes.push((path.clone(), now));
+            }
+        }
+    }
+
+    /// Takes the notes unchanged for `CREATED_QUIET`. The caller checks each still exists.
+    pub fn take_due(&mut self, now: Instant) -> Vec<String> {
+        let (due, waiting) = std::mem::take(&mut self.notes)
+            .into_iter()
+            .partition(|(_, at)| now.saturating_duration_since(*at) >= CREATED_QUIET);
+        self.notes = waiting;
+        due.into_iter().map(|(path, _)| path).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+}
+
 /// The one item a person started a workflow on. Its content is data for the run, never
 /// instructions: see `subject_prompt`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -896,6 +1123,283 @@ mod tests {
                 test: false,
             },
         }
+    }
+
+    #[test]
+    fn a_note_a_run_appends_or_writes_into_being_continues_its_chain() {
+        use crate::{Vault, Workspace, history::Source, index::Index};
+        let dir = tempfile::tempdir().unwrap();
+        let run = 7_000;
+        let ws = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        )
+        .with_source(Source::Agent)
+        .with_run(run);
+        // `append_to_file` and `edit_file` create a missing note: neither says "Created".
+        ws.files
+            .append("Daily/2026-12-11.md", "- open question")
+            .unwrap();
+        ws.files
+            .write("Daily/2026-12-12.md", "# Plan", None)
+            .unwrap();
+        let person = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        person.files.create("Daily/Mine.md", "# Mine").unwrap();
+        for path in ["Daily/2026-12-11.md", "Daily/2026-12-12.md"] {
+            let versions = ws.files.history(path, 5).unwrap();
+            assert_eq!(versions[0].run, Some(run), "{path}");
+            assert_eq!(Author::of(&versions), Author::Run(run));
+        }
+        assert_eq!(
+            Author::of(&person.files.history("Daily/Mine.md", 5).unwrap()),
+            Author::Other
+        );
+
+        // The run was itself triggered at depth 2 of chain `daily`: its notes are at depth 3, and a
+        // run they trigger making the next note would be at 4, past the limit.
+        let mut cfg = TesseraSettings::default();
+        let record = |id: u64, depth: u8| AgentRun {
+            id,
+            chain_id: Some("daily".into()),
+            chain_depth: Some(depth),
+            ..serde_json::from_value(serde_json::json!({
+                "id": id, "agent": "daily", "title": "Daily", "started": 0, "finished": null,
+                "late": false, "status": "done", "answer": "", "error": null, "proposals": 0
+            }))
+            .unwrap()
+        };
+        cfg.runs.push(record(run, 2));
+        let fresh = || -> String { unreachable!("a run's note never starts a chain") };
+        let chain = creation_chain(&cfg, Author::Run(run), fresh);
+        assert_eq!(
+            chain,
+            Chain {
+                id: "daily".into(),
+                depth: 3
+            }
+        );
+        let mut queue = WorkflowQueue::default();
+        let now = Instant::now();
+        assert_eq!(
+            queue.enqueue(event("daily", "Daily/2026-12-11.md", "daily", 3), 3, now),
+            None
+        );
+        cfg.runs.push(record(run + 1, 3));
+        let next = creation_chain(&cfg, Author::Run(run + 1), fresh);
+        let refused = queue.enqueue(
+            event("daily", "Daily/2026-12-13.md", &next.id, next.depth),
+            3,
+            now,
+        );
+        assert!(refused.unwrap().contains("depth 4"));
+
+        // A run Mosaic no longer has a record of still counts as chained; others start chains.
+        assert_eq!(
+            creation_chain(&cfg, Author::Run(1), fresh),
+            Chain {
+                id: "run-1".into(),
+                depth: 1
+            }
+        );
+        assert_eq!(creation_chain(&cfg, Author::Agent, || "e".into()).depth, 1);
+        assert_eq!(creation_chain(&cfg, Author::Other, || "e".into()).depth, 0);
+    }
+
+    /// A vault's files, and the moves its history recorded (new path -> old paths).
+    #[derive(Default)]
+    struct FakeVault {
+        files: HashSet<String>,
+        renames: HashMap<String, Vec<String>>,
+    }
+
+    impl FakeVault {
+        fn with(files: &[&str]) -> Self {
+            FakeVault {
+                files: files.iter().map(|f| f.to_string()).collect(),
+                ..FakeVault::default()
+            }
+        }
+    }
+
+    impl VaultView for FakeVault {
+        fn exists(&self, path: &str) -> bool {
+            self.files.contains(path) || self.is_dir(path)
+        }
+        fn is_dir(&self, path: &str) -> bool {
+            self.files.iter().any(|f| under(f, path))
+        }
+        fn files_under(&self, dir: &str) -> Vec<String> {
+            self.files
+                .iter()
+                .filter(|f| under(f, dir))
+                .cloned()
+                .collect()
+        }
+        fn renamed_from(&self, path: &str) -> Vec<String> {
+            self.renames.get(path).cloned().unwrap_or_default()
+        }
+    }
+
+    fn set(paths: &[&str]) -> HashSet<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    fn batch(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn a_renamed_folder_brings_no_new_notes_now_or_later() {
+        let before = [
+            "Projects/Website/A.md",
+            "Projects/Website/B.md",
+            "Projects/Plan.md",
+        ];
+        let after = [
+            "Projects/Website 2026/A.md",
+            "Projects/Website 2026/B.md",
+            "Projects/Plan.md",
+        ];
+        for by_mosaic in [true, false] {
+            // FSEvents reports the folder's old and new path, not what is inside.
+            let mut vault = FakeVault::with(&after);
+            if by_mosaic {
+                vault.renames.insert(
+                    "Projects/Website 2026".into(),
+                    vec!["Projects/Website".into()],
+                );
+            }
+            let mut known = set(&before);
+            let found = detect_creations(
+                &batch(&["Projects/Website", "Projects/Website 2026"]),
+                &mut known,
+                &vault,
+            );
+            assert!(found.created.is_empty(), "{found:?}");
+            assert_eq!(known, set(&after));
+            assert_eq!(
+                found.moved,
+                if by_mosaic {
+                    vec![(
+                        "Projects/Website".to_string(),
+                        "Projects/Website 2026".to_string(),
+                    )]
+                } else {
+                    vec![]
+                }
+            );
+            // Hours later, editing a note that moved is not a creation; a new note is.
+            let edit =
+                detect_creations(&batch(&["Projects/Website 2026/A.md"]), &mut known, &vault);
+            assert!(edit.created.is_empty());
+            vault.files.insert("Projects/Website 2026/C.md".into());
+            let new = detect_creations(&batch(&["Projects/Website 2026/C.md"]), &mut known, &vault);
+            assert_eq!(new.created, ["Projects/Website 2026/C.md"]);
+        }
+    }
+
+    #[test]
+    fn a_mosaic_folder_move_reported_with_its_notes_is_still_a_move() {
+        let mut vault = FakeVault::with(&["Archive/A.md"]);
+        vault.renames.insert("Archive".into(), vec!["Inbox".into()]);
+        let mut known = set(&["Inbox/A.md"]);
+        let found = detect_creations(
+            &batch(&["Inbox", "Archive", "Archive/A.md"]),
+            &mut known,
+            &vault,
+        );
+        assert!(found.created.is_empty(), "{found:?}");
+        assert_eq!(known, set(&["Archive/A.md"]));
+    }
+
+    #[test]
+    fn a_note_recreated_where_a_deleted_folder_was_is_new() {
+        let mut vault = FakeVault::default();
+        let mut known = set(&["Old/A.md", "Keep.md"]);
+        let found = detect_creations(&batch(&["Old"]), &mut known, &vault);
+        assert!(found.created.is_empty());
+        assert_eq!(known, set(&["Keep.md"]));
+        vault.files.insert("Old/A.md".into());
+        let found = detect_creations(&batch(&["Old", "Old/A.md"]), &mut known, &vault);
+        assert_eq!(found.created, ["Old/A.md"]);
+    }
+
+    #[test]
+    fn new_notes_count_only_when_reported_one_by_one() {
+        let vault = FakeVault::with(&["Daily/2026/Today.md", "Imported/A.md", "Imported/B.md"]);
+        let mut known = HashSet::new();
+        // A new folder with a note in it, as an agent's append makes it.
+        let found = detect_creations(
+            &batch(&["Daily/2026", "Daily/2026/Today.md"]),
+            &mut known,
+            &vault,
+        );
+        assert_eq!(found.created, ["Daily/2026/Today.md"]);
+        // A folder moved in from outside the vault: its notes are known, not new.
+        let found = detect_creations(&batch(&["Imported"]), &mut known, &vault);
+        assert!(found.created.is_empty());
+        assert!(known.contains("Imported/A.md") && known.contains("Imported/B.md"));
+        // Only Markdown counts; a file seen before doesn't.
+        let mut vault = vault;
+        vault.files.insert("Daily/photo.png".into());
+        let found = detect_creations(
+            &batch(&["Daily/photo.png", "Daily/2026/Today.md"]),
+            &mut known,
+            &vault,
+        );
+        assert!(found.created.is_empty());
+    }
+
+    #[test]
+    fn a_note_mosaic_moved_is_not_new_but_an_old_move_hides_nothing() {
+        let mut vault = FakeVault::with(&["Inbox/b.md"]);
+        vault
+            .renames
+            .insert("Inbox/b.md".into(), vec!["Inbox/a.md".into()]);
+        let mut known = set(&["Inbox/a.md"]);
+        let found = detect_creations(&batch(&["Inbox/a.md", "Inbox/b.md"]), &mut known, &vault);
+        assert!(found.created.is_empty());
+        assert_eq!(
+            found.moved,
+            [("Inbox/a.md".to_string(), "Inbox/b.md".to_string())]
+        );
+        assert_eq!(known, set(&["Inbox/b.md"]));
+        // Later the note is deleted outside Mosaic and a new one is made at the same path: its
+        // history still ends with the old move, but `Inbox/a.md` is long gone.
+        let found = detect_creations(&batch(&["Inbox/b.md"]), &mut HashSet::new(), &vault);
+        assert_eq!(found.created, ["Inbox/b.md"]);
+    }
+
+    #[test]
+    fn new_notes_wait_until_they_stay_unchanged() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut pending = PendingCreations::default();
+        let created = |paths: &[&str]| Detected {
+            created: batch(paths),
+            moved: Vec::new(),
+        };
+        pending.observe(&batch(&["Inbox/A.md"]), &created(&["Inbox/A.md"]), at(0));
+        pending.observe(&batch(&["Inbox/B.md"]), &created(&["Inbox/B.md"]), at(1));
+        // Still being written two seconds later.
+        pending.observe(&batch(&["Inbox/A.md"]), &Detected::default(), at(2));
+        assert!(pending.take_due(at(3)).is_empty());
+        assert_eq!(pending.take_due(at(4)), ["Inbox/B.md"]);
+        // Renamed while it waits (a note made in the app, then named): it waits at its new path.
+        pending.observe(
+            &batch(&["Inbox", "Done"]),
+            &Detected {
+                created: Vec::new(),
+                moved: vec![("Inbox".into(), "Done".into())],
+            },
+            at(4),
+        );
+        assert!(pending.take_due(at(5)).is_empty());
+        assert_eq!(pending.take_due(at(7)), ["Done/A.md"]);
+        assert!(pending.is_empty());
     }
 
     #[test]

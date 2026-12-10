@@ -245,6 +245,10 @@ fn serve_mcp(vault: Option<PathBuf>, mode: mcp::VaultMode, may_change: Vec<Strin
             if !may_change.is_empty() {
                 ws = ws.with_change_allowlist(may_change.clone());
             }
+            // As `mcp` does for each vault it opens later: a workflow run's changes carry its run.
+            if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
+                ws = ws.with_run(run);
+            }
             // The index is shared with the app (WAL); an incremental sync keeps results current.
             // A failure here is retried before index-backed calls, so it must not stop the server.
             if let Err(e) = ws.sync(|_, _| {}) {

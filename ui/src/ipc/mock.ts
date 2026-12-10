@@ -37,7 +37,7 @@ import type {
   GraphEdge,
   GraphNode,
 } from "./types";
-import type { commands, Day, DayTask, DesktopState } from "./bindings";
+import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
 import { kindOf } from "./kinds";
 import { linkTextFor, parseWikiLink, resolveLink } from "../links";
 import { parse as parseYaml } from "yaml";
@@ -68,6 +68,10 @@ let tesseraPaused = false;
 let tesseraMaxDepth = 3;
 const tesseraPausedAgents: string[] = [];
 const tesseraRuns: AgentRun[] = [];
+/** Approved workflow definitions (path → content hash), as `workflow-approvals.json` keeps them. */
+const workflowApprovals = new Map<string, string>();
+/** Like a vault already used here before the upgrade: what's there at first look is approved. */
+let approveExistingWorkflows = true;
 /** The subjects of waiting runs, by run id: a record doesn't keep the selected text. */
 const waitingSubjects = new Map<number, RunSubject>();
 const proposals: (Proposal & { content: string | null })[] = [];
@@ -347,6 +351,18 @@ function mockOverlayRange(from: string, to: string): CalendarOverlayOccurrence[]
 export function mockPropose(path: string, content: string | null, actor = "claude-code"): number {
   const now = Date.now();
   const existing = files.get(path);
+  // Like the core: a later change updates the pending proposal, and `updated` always moves on.
+  const pending = proposals.find((x) => x.path === path && x.status === "pending");
+  if (pending) {
+    Object.assign(pending, {
+      action: content === null ? "deleted" : pending.base_hash === null ? "created" : "edited",
+      content,
+      hash: content === null ? null : hash(content),
+      updated: Math.max(now, pending.updated + 1),
+    });
+    emit("history-changed", mockSession());
+    return pending.id;
+  }
   const p = {
     id: proposals.length + 1,
     path,
@@ -523,6 +539,20 @@ function mockDays(from: string, to: string, today: string) {
     }
   }
   return { days, overdue };
+}
+
+function pendingWorkflows(): PendingWorkflow[] {
+  const agents = mockAgents();
+  if (approveExistingWorkflows) {
+    for (const a of agents) workflowApprovals.set(a.path, hash(files.get(a.path)?.content ?? ""));
+    approveExistingWorkflows = false;
+  }
+  return agents.flatMap((a) => {
+    const f = files.get(a.path);
+    if (!f || workflowApprovals.get(a.path) === hash(f.content)) return [];
+    const { name, title, path, schedule, on, web, may_change } = a;
+    return [{ name, title, path, hash: hash(f.content), schedule, on, web, may_change }];
+  });
 }
 
 function mockAgents(): Agent[] {
@@ -950,6 +980,8 @@ export function resetMock() {
   tesseraPausedAgents.length = 0;
   tesseraPaused = false;
   tesseraMaxDepth = 3;
+  workflowApprovals.clear();
+  approveExistingWorkflows = true;
   opened = false;
   mockRoot = "/mock/vault";
   for (const timer of updateTimers) clearTimeout(timer);
@@ -1119,11 +1151,25 @@ function checkRoot(a: Record<string, unknown>) {
   if (typeof a.root === "string" && a.root !== mockRoot) throw err("invalid", "The vault changed");
 }
 
+/** Like `AppState::get_for`: a change meant for another activation is refused. An empty generation
+ *  comes only from test fixtures without a session (see `sessionGeneration`). */
+function checkGeneration(generation: unknown) {
+  if (typeof generation === "string" && generation !== "" && generation !== String(mockGeneration))
+    throw err("stale_session", "The vault changed. Try again.");
+}
+
 /** Like the core: an unknown proposal is not found, a decided one can't be decided again. */
 function pendingProposal(id: number) {
   const p = proposals.find((x) => x.id === id);
   if (!p) throw err("not_found", `proposal ${id}`);
   if (p.status !== "pending") throw err("invalid", `proposal ${id} is already ${p.status}`);
+  return p;
+}
+
+/** Like the core: deciding on a version of the proposal the person didn't see is a conflict. */
+function seenProposal(id: number, seen: number | null | undefined) {
+  const p = pendingProposal(id);
+  if (seen != null && seen !== p.updated) throw err("conflict", `proposal ${id} changed since it was reviewed`);
   return p;
 }
 
@@ -1155,7 +1201,11 @@ let mockDesktopState: DesktopState = { state: "not-configured" };
 export const mockCommands: typeof commands = {
   indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null }),
   rebuildIndex: async () => {
-    emit("index-health", { root: mockRoot, health: { status: "healthy", watching: true, diagnostic: null } });
+    emit("index-health", {
+      session: mockSession(),
+      root: mockRoot,
+      health: { status: "healthy", watching: true, diagnostic: null },
+    });
     return null;
   },
   openVault: async (path) => {
@@ -2493,6 +2543,26 @@ export const mockCommands: typeof commands = {
       return null;
     }
   },
+  tesseraPendingApprovals: async () => pendingWorkflows(),
+  tesseraApprove: async (items, generation) => {
+    checkGeneration(generation);
+    pendingWorkflows();
+    const agents = mockAgents();
+    const approve: [string, string][] = [];
+    for (const item of items) {
+      const agent = agents.find((a) => a.path === item.path);
+      if (!agent) continue;
+      if (hash(files.get(agent.path)?.content ?? "") !== item.hash)
+        throw {
+          code: "invalid",
+          message: `${agent.title} changed since it was shown. Check it again before allowing it.`,
+        };
+      approve.push([item.path, item.hash]);
+    }
+    for (const [path, h] of approve) workflowApprovals.set(path, h);
+    if (approve.length) emit("tessera-changed", {});
+    return null;
+  },
   tesseraSetMaxChainDepth: async (depth) => {
     const a: Record<string, unknown> = { depth };
     tesseraMaxDepth = Number(a.depth);
@@ -2519,8 +2589,9 @@ export const mockCommands: typeof commands = {
   proposalBase: async (_id) => {
     return null;
   },
-  acceptProposal: async (id, force, content) => {
-    const p = pendingProposal(id);
+  acceptProposal: async (id, force, content, seen, generation) => {
+    checkGeneration(generation);
+    const p = seenProposal(id, seen);
     const current = files.has(p.path) ? hash(files.get(p.path)!.content) : null;
     if (current !== p.base_hash && !force) throw err("conflict", `file changed since it was read: ${p.path}`);
     const accepted = typeof content === "string" ? content : p.content;
@@ -2531,8 +2602,9 @@ export const mockCommands: typeof commands = {
     Object.assign(p, { status: "accepted", reason: null, decided: Date.now() });
     return p.path;
   },
-  rejectProposal: async (id, reason) => {
-    const p = pendingProposal(id);
+  rejectProposal: async (id, reason, seen, generation) => {
+    checkGeneration(generation);
+    const p = seenProposal(id, seen);
     Object.assign(p, { status: "rejected", reason: reason ?? null, decided: Date.now() });
     return null;
   },
@@ -2554,12 +2626,14 @@ export const mockCommands: typeof commands = {
   getBookmarks: async () => {
     return bookmarks;
   },
-  setBookmarks: async (paths) => {
+  setBookmarks: async (paths, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { paths };
     bookmarks = [...(a.paths as string[])];
     return null;
   },
-  copyPath: async (from, to) => {
+  copyPath: async (from, to, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
       const from = files.get(norm(a.from));
@@ -2745,9 +2819,9 @@ export const mockCommands: typeof commands = {
       `# {{title}}\n\nDate: {{date}}\n\n${sections.map((s) => `## ${s}\n`).join("\n")}\n`,
     ]);
   },
-  writeFile: async (path, content, expectedHash, root) => {
-    const a: Record<string, unknown> = { path, content, expectedHash, root };
-    checkRoot(a);
+  writeFile: async (path, content, expectedHash, generation) => {
+    const a: Record<string, unknown> = { path, content, expectedHash };
+    checkGeneration(generation);
     {
       const p = norm(a.path);
       const cur = files.get(p);
@@ -2771,7 +2845,8 @@ export const mockCommands: typeof commands = {
     emit("vault-changed", { paths: [p], root_missing: false });
     return out;
   },
-  makeDir: async (path) => {
+  makeDir: async (path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     {
       const p = norm(a.path);
@@ -2780,7 +2855,8 @@ export const mockCommands: typeof commands = {
       return null;
     }
   },
-  renamePath: async (from, to) => {
+  renamePath: async (from, to, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
       const from = norm(a.from);
@@ -2861,7 +2937,8 @@ export const mockCommands: typeof commands = {
       };
     }
   },
-  deletePath: async (path) => {
+  deletePath: async (path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     {
       const p = norm(a.path);
@@ -2907,6 +2984,9 @@ export const mockCommands: typeof commands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
+  // The browser has no app to quit (api.ts answers quit requests only inside Tauri).
+  holdQuit: async () => {},
+  finishQuit: async () => {},
   // No global shortcuts or second window in the browser: `?window=capture` shows the form instead.
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
@@ -2929,7 +3009,8 @@ export const mockCommands: typeof commands = {
   getAgentRules: async () => {
     return agentRules;
   },
-  setAgentRules: async (rules) => {
+  setAgentRules: async (rules, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { rules };
     agentRules = a.rules as typeof agentRules;
     return null;
@@ -2938,7 +3019,8 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { id };
     return versions.find((v) => v.id === a.id)?.content ?? "";
   },
-  restoreVersion: async (path, id, expectedHash) => {
+  restoreVersion: async (path, id, expectedHash, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, id, expectedHash };
     {
       const p = norm(a.path);
@@ -2954,7 +3036,8 @@ export const mockCommands: typeof commands = {
       .reverse()
       .map(({ content: _c, ...v }) => v);
   },
-  undoChange: async (id) => {
+  undoChange: async (id, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id };
     {
       const v = versions.find((x) => x.id === a.id);
@@ -2987,7 +3070,8 @@ export const mockCommands: typeof commands = {
   unfinishedRenames: async () => {
     return [];
   },
-  fixLinks: async (id) => {
+  fixLinks: async (id, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id };
     throw err("invalid", `there is no unfinished move ${a.id}`);
   },
@@ -3243,17 +3327,19 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   tessera_pause_all: ["tesseraPauseAll", ["paused"]],
   tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
   tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
+  tessera_pending_approvals: ["tesseraPendingApprovals", []],
+  tessera_approve: ["tesseraApprove", ["items", "generation"]],
   proposals: ["proposals", ["includeDecided"]],
   proposal_content: ["proposalContent", ["id"]],
   proposal_base: ["proposalBase", ["id"]],
-  accept_proposal: ["acceptProposal", ["id", "force", "content"]],
-  reject_proposal: ["rejectProposal", ["id", "reason"]],
+  accept_proposal: ["acceptProposal", ["id", "force", "content", "seen", "generation"]],
+  reject_proposal: ["rejectProposal", ["id", "reason", "seen", "generation"]],
   create_vault: ["createVault", ["parent", "name"]],
   recent_vaults: ["recentVaults", []],
   forget_vault: ["forgetVault", ["path"]],
   get_bookmarks: ["getBookmarks", []],
-  set_bookmarks: ["setBookmarks", ["paths"]],
-  copy_path: ["copyPath", ["from", "to"]],
+  set_bookmarks: ["setBookmarks", ["paths", "generation"]],
+  copy_path: ["copyPath", ["from", "to", "generation"]],
   current_vault: ["currentVault", []],
   last_vault: ["lastVault", []],
   list_dir: ["listDir", ["dir", "recursive", "includeHidden"]],
@@ -3268,32 +3354,34 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   render_template: ["renderTemplate", ["request"]],
   create_note: ["createNote", ["request"]],
   template_starters: ["templateStarters", []],
-  write_file: ["writeFile", ["path", "content", "expectedHash", "root"]],
+  write_file: ["writeFile", ["path", "content", "expectedHash", "generation"]],
   append_file: ["appendFile", ["path", "content", "root"]],
-  make_dir: ["makeDir", ["path"]],
-  rename_path: ["renamePath", ["from", "to"]],
-  delete_path: ["deletePath", ["path"]],
+  make_dir: ["makeDir", ["path", "generation"]],
+  rename_path: ["renamePath", ["from", "to", "generation"]],
+  delete_path: ["deletePath", ["path", "generation"]],
   file_history: ["fileHistory", ["path"]],
   unlinked_mentions: ["unlinkedMentions", ["path"]],
   print_window: ["printWindow", []],
   sync_menu: ["syncMenu", ["items"]],
+  hold_quit: ["holdQuit", []],
+  finish_quit: ["finishQuit", ["proceed"]],
   set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
   show_capture: ["showCapture", []],
   hide_capture: ["hideCapture", []],
   link_mention: ["linkMention", ["source", "line", "text", "target"]],
   get_agent_rules: ["getAgentRules", []],
-  set_agent_rules: ["setAgentRules", ["rules"]],
+  set_agent_rules: ["setAgentRules", ["rules", "generation"]],
   version_content: ["versionContent", ["id"]],
-  restore_version: ["restoreVersion", ["path", "id", "expectedHash"]],
+  restore_version: ["restoreVersion", ["path", "id", "expectedHash", "generation"]],
   ai_activity: ["aiActivity", ["limit"]],
-  undo_change: ["undoChange", ["id"]],
+  undo_change: ["undoChange", ["id", "generation"]],
   absolute_path: ["absolutePath", ["path"]],
   open_in_default_app: ["openInDefaultApp", ["path"]],
   drag_out_attach: ["dragOutAttach", ["paths"]],
   drag_out_detach: ["dragOutDetach", []],
   drag_out_end: ["dragOutEnd", []],
   unfinished_renames: ["unfinishedRenames", []],
-  fix_links: ["fixLinks", ["id"]],
+  fix_links: ["fixLinks", ["id", "generation"]],
   asset_path: ["assetPath", ["path", "generation"]],
   html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
   search: ["search", ["query", "limit"]],
@@ -3323,6 +3411,7 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promi
   }
   switch (cmd) {
     case "import_file": {
+      checkGeneration(a.generation);
       // Binary files are kept as data: URLs, like the mock's sample images.
       const p = norm(a.path);
       const bytes = new Uint8Array(a.bytes as ArrayLike<number>);

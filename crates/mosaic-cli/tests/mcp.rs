@@ -1573,6 +1573,45 @@ fn tessera_writes_need_the_agents_scope_under_may_change() {
     }
 }
 
+/// A workflow run's server stamps its run on the history of every note it changes, including notes
+/// `append_to_file` and `edit_file` create, so the app continues the run's chain from them.
+#[test]
+fn a_workflow_runs_changes_carry_its_run_in_the_history() {
+    let (_home, vault, settings, cache) = tessera_vault();
+    let mut c = Client::start_env(
+        Some(&vault),
+        &settings,
+        &cache,
+        &["Daily"],
+        &[("MOSAIC_TESSERA_RUN", "42")],
+    );
+    for (tool, path) in [
+        ("append_to_file", "Daily/Tomorrow.md"),
+        ("edit_file", "Daily/Next.md"),
+    ] {
+        let (err, result) = c.call(tool, json!({ "path": path, "content": "- open question" }));
+        assert!(!err, "{tool}: {result}");
+    }
+    drop(c);
+    let mut c = Client::start_env(Some(&vault), &settings, &cache, &["Daily"], &[]);
+    let (err, result) = c.call(
+        "append_to_file",
+        json!({ "path": "Daily/Outside.md", "content": "x" }),
+    );
+    assert!(!err, "{result}");
+    drop(c);
+    let history = mosaic_core::history::History::open_in(&vault, &settings, Some(&cache)).unwrap();
+    for (path, run) in [
+        ("Daily/Tomorrow.md", Some(42)),
+        ("Daily/Next.md", Some(42)),
+        ("Daily/Outside.md", None),
+    ] {
+        let versions = history.list(path, 5).unwrap();
+        assert_eq!(versions[0].action, "created", "{path}");
+        assert_eq!(versions[0].run, run, "{path}");
+    }
+}
+
 /// A server started for a workflow run (`MOSAIC_TESSERA_RUN`) requests runs one step deeper in that
 /// run's chain, refuses them past the limit, and ignores any parent given as an argument.
 #[test]
@@ -2141,11 +2180,17 @@ fn changes_in_a_reviewed_folder_become_proposals() {
 fn agents_are_prompts_and_days_carry_over() {
     let dir = fixture();
     let mut c = Client::start(dir.path());
-    let (err, _) = c.call(
+    let definition = "---\ndescription: Sum up the week\nschedule: fri 17:00\n---\nRead this week's daily notes.\n";
+    // An agent's workflow definition is proposed for the person's review, never written.
+    let (err, w) = c.call(
         "create_file",
-        json!({ "path": "Agents/Weekly review.md", "content": "---\ndescription: Sum up the week\nschedule: fri 17:00\n---\nRead this week's daily notes.\n" }),
+        json!({ "path": "Agents/Weekly review.md", "content": definition }),
     );
-    assert!(!err);
+    assert!(!err && w["review"].is_i64(), "{w}");
+    assert!(!dir.path().join("Agents/Weekly review.md").exists());
+    // The person's own.
+    std::fs::create_dir_all(dir.path().join("Agents")).unwrap();
+    std::fs::write(dir.path().join("Agents/Weekly review.md"), definition).unwrap();
     let (err, list) = c.call("list_agents", json!({}));
     assert!(!err, "{list}");
     assert_eq!(list[0]["name"], "weekly-review");

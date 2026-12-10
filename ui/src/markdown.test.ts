@@ -67,3 +67,31 @@ test("a callout inside a panel stays a quote inside it", () => {
   expect(html.match(/class="callout /g)).toHaveLength(1);
   expect(html).toContain("<blockquote>");
 });
+
+test("double brackets inside code spans and fences stay literal", () => {
+  const inline = markdownToHtml("Use `[[Note]]` to link.");
+  expect(inline).toContain("<code>[[Note]]</code>");
+  expect(inline).not.toContain("md-wikilink");
+  const fenced = markdownToHtml('```bash\nif [[ -f "$file" ]]; then\n```');
+  expect(fenced).toContain("if [[ -f &quot;$file&quot; ]]; then");
+  expect(fenced).not.toContain("md-wikilink");
+  const table = markdownToHtml("| Syntax | Use |\n| --- | --- |\n| `[[Note]]` | link |");
+  expect(table).toContain("<code>[[Note]]</code>");
+  expect(table).not.toContain("md-wikilink");
+  expect(inlineMarkdownToHtml("`[[Note]]` and [[Note]]")).toBe(
+    '<code>[[Note]]</code> and <span class="md-wikilink" data-target="Note">Note</span>',
+  );
+});
+
+test("wikilinks, aliases, headings and embeds still render as link spans", () => {
+  const resolve = (t: string) => (t === "Missing" ? null : `${t}.md`);
+  const html = renderMarkdown("[[Note]] [[Note|label]] [[Note#Heading]] ![[pic.png]] **[[Missing]]**", resolve);
+  expect(html).toContain('<span class="md-wikilink" data-target="Note">Note</span>');
+  expect(html).toContain('<span class="md-wikilink" data-target="Note">label</span>');
+  expect(html).toContain('<span class="md-wikilink" data-target="Note">Note › Heading</span>');
+  expect(html).toContain('<span class="md-wikilink embed" data-target="pic.png">');
+  expect(html).toContain('<strong><span class="md-wikilink unresolved" data-target="Missing">Missing</span></strong>');
+  // Inside a callout too, with the same link check.
+  expect(renderMarkdown("> [!note] Title\n> See [[Missing]]", resolve)).toContain("md-wikilink unresolved");
+  expect(markdownToHtml("> [!note] Title\n> Area $x^2$")).toContain('class="katex"');
+});

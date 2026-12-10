@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, Download, RefreshCw, X } from "lucide-react";
 import { Badge, Button, Notice, SettingRow } from "../design-system/components";
-import { api, openExternal } from "../ipc/api";
+import { api } from "../ipc/api";
 import { errorMessage, type Release, type UpdateStatus } from "../ipc/types";
-import { renderInlineMarkdown } from "../markdown";
+import { handleRenderedLinkClick, renderInlineMarkdown } from "../markdown";
 import { useUpdateFlow, checkForUpdates, downloadUpdate, restartToUpdate } from "../state/updates";
 import { useSettings } from "../state/settings";
 import { showTour } from "../state/tour";
@@ -306,13 +306,8 @@ export function ReleaseNotes({ releases, tag }: { releases: Release[]; tag?: (re
                 key={index}
                 // biome-ignore lint/security/noDangerouslySetInnerHtml: renderInlineMarkdown output is sanitized by DOMPurify
                 dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(note) }}
-                onClick={(event) => {
-                  const link = (event.target as HTMLElement).closest("a");
-                  if (link) {
-                    event.preventDefault();
-                    void openExternal(link.href);
-                  }
-                }}
+                // Release notes link only to the web: nothing in them is a note in this vault.
+                onClick={(event) => handleRenderedLinkClick(event, { resolve: () => null, openNote: () => {} })}
               />
             ))}
           </ul>

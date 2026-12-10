@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useWorkspace, type Buffer } from "../state/workspace";
+
+vi.mock("./canvas/CanvasEditor", () => ({
+  CanvasEditor: ({ buffer }: { buffer: Buffer }) => {
+    if (buffer.content?.includes("broken")) throw new Error("text.replace is not a function");
+    return <div>canvas shown</div>;
+  },
+}));
+vi.mock("./CodeEditor", () => ({ CodeEditor: ({ buffer }: { buffer: Buffer }) => <pre>{buffer.content}</pre> }));
+vi.mock("../views/ConflictBar", () => ({ ConflictBar: () => null }));
+import { FileView } from "./FileView";
+
+const buffer = (content: string, version = 1): Buffer => ({
+  path: "Board.canvas",
+  kind: "canvas",
+  content,
+  baseHash: "h",
+  dirty: false,
+  conflict: null,
+  deleted: false,
+  error: null,
+  version,
+});
+
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  useWorkspace.setState({
+    panes: [
+      { id: "left", tabs: ["Board.canvas"], active: null, size: 1 },
+      { id: "right", tabs: ["Board.canvas"], active: "Board.canvas", size: 1 },
+    ],
+    buffers: { "Board.canvas": buffer('{"broken":1}') },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+test("a viewer that throws shows the error in its tab instead of unmounting the window", () => {
+  render(<FileView path="Board.canvas" paneId="right" />);
+  expect(screen.getByRole("alert").textContent).toContain("This file couldn't be shown");
+  expect(screen.getByRole("alert").textContent).toContain("text.replace is not a function");
+  expect(console.error).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Open as text" }));
+  expect(screen.getByText('{"broken":1}')).toBeTruthy();
+});
+
+test("Close tab closes the file in its own pane", () => {
+  const close = vi.spyOn(useWorkspace.getState(), "closeTab").mockImplementation(() => {});
+  render(<FileView path="Board.canvas" paneId="right" />);
+  fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+  expect(close).toHaveBeenCalledWith("right", "Board.canvas");
+});
+
+test("a new version of the file tries the viewer again", () => {
+  render(<FileView path="Board.canvas" paneId="right" />);
+  expect(screen.getByRole("alert")).toBeTruthy();
+  act(() => useWorkspace.setState({ buffers: { "Board.canvas": buffer('{"nodes":[]}', 2) } }));
+  expect(screen.getByText("canvas shown")).toBeTruthy();
+});

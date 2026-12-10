@@ -33,12 +33,17 @@ test("reconnection preserves unsaved buffers and panes, then reconciles their di
   vi.spyOn(api, "openVault").mockResolvedValue({ root: "/vault", name: "Vault" });
   const restore = vi.spyOn(useWorkspace.getState(), "restoreLayout");
   const reconcile = vi.spyOn(useWorkspace.getState(), "externalChange").mockResolvedValue();
+  const write = vi
+    .spyOn(api, "write")
+    .mockResolvedValue({ path: "draft.md", hash: "saved" } as Awaited<ReturnType<typeof api.write>>);
   const panes = useWorkspace.getState().panes;
   await useVault.getState().openVault("/vault", { preserveWorkspace: true });
   expect(useVault.getState().offline).toBe(false);
   expect(useWorkspace.getState().panes).toBe(panes);
   expect(useWorkspace.getState().buffers["draft.md"].content).toBe("Unsaved words");
-  expect(useWorkspace.getState().buffers["draft.md"].dirty).toBe(true);
+  // Kept through the outage, then saved once the vault is back.
+  expect(write).toHaveBeenCalledWith("draft.md", "Unsaved words", "base", "");
+  expect(useWorkspace.getState().buffers["draft.md"].dirty).toBe(false);
   expect(restore).not.toHaveBeenCalled();
   expect(reconcile).toHaveBeenCalledWith("draft.md");
 });

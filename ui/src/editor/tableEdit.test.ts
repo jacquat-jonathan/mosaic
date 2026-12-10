@@ -8,6 +8,7 @@ import {
   moveRow,
   parseTable,
   pasteCells,
+  rowPrefix,
   setAlign,
   setCell,
   updateTable,
@@ -131,5 +132,42 @@ describe("updateTable keeps unchanged lines byte for byte", () => {
   test("adding a column rewrites the table", () => {
     const next = insertColumn(parseTable(source), 2);
     expect(updateTable(source, next)).toBe(formatTable(next));
+  });
+});
+
+describe("tables inside quotes and lists", () => {
+  const callout = "> | a | b |\n> | - | - |\n> | 1 | 2 |";
+  test("rows are read without their container prefix", () => {
+    expect(parseTable(callout)).toEqual({ header: ["a", "b"], align: [null, null], rows: [["1", "2"]] });
+    expect(parseTable("- | a | b |\n  | - | - |\n  | 1 | 2 |").header).toEqual(["a", "b"]);
+    expect(rowPrefix("> > | a |", false)).toBe("> > ");
+    expect(rowPrefix("1. | a |", true)).toBe("1. ");
+    expect(rowPrefix("- | - |", false)).toBe("");
+  });
+  test("an edited cell keeps the prefix and every other cell", () => {
+    expect(updateTable(callout, setCell(parseTable(callout), 0, 1, "2!"))).toBe(
+      "> | a | b |\n> | - | - |\n> | 1 | 2! |",
+    );
+    const list = "  | a | b |\n  | - | - |\n  | 1 | 2 |\n";
+    expect(updateTable(list, setCell(parseTable(list), -1, 0, "a!"))).toBe("  | a! | b |\n  | - | - |\n  | 1 | 2 |\n");
+  });
+  test("new rows and rewritten tables stay inside the container", () => {
+    expect(updateTable(callout, insertRow(parseTable(callout), 1))).toBe(`${callout}\n> |     |     |`);
+    const list = "- | a |\n  | - |\n  | 1 |";
+    expect(updateTable(list, insertColumn(parseTable(list), 1))).toBe(
+      "- | a   |     |\n  | --- | --- |\n  | 1   |     |",
+    );
+  });
+  test("an edit keeps an aligned column's width where the padding allows", () => {
+    const aligned = "| Name   | Qty |\n| ------ | --: |\n| Apple  |   3 |";
+    expect(updateTable(aligned, setCell(parseTable(aligned), 0, 0, "Apples"))).toBe(
+      "| Name   | Qty |\n| ------ | --: |\n| Apples |   3 |",
+    );
+    expect(updateTable(aligned, setCell(parseTable(aligned), 0, 1, "30"))).toBe(
+      "| Name   | Qty |\n| ------ | --: |\n| Apple  |  30 |",
+    );
+    expect(updateTable(aligned, setCell(parseTable(aligned), 0, 0, "Pineapples"))).toBe(
+      "| Name   | Qty |\n| ------ | --: |\n| Pineapples |   3 |",
+    );
   });
 });

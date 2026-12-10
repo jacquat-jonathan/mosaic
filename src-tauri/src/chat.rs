@@ -4,7 +4,7 @@
 
 use crate::{AppState, bundled_cli};
 use mosaic_core::Error;
-use mosaic_core::chat::{ChatEvent, allowed_tools, disallowed_tools, parse_line, system_prompt};
+use mosaic_core::chat::{ChatEvent, Launch, claude_args, parse_line, system_prompt};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -39,6 +39,19 @@ pub struct ClaudeInfo {
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+/// The folder Claude Code runs in: Mosaic's own and empty, never the vault, so nothing the vault
+/// ships (`CLAUDE.md`, `.claude/`) configures it. Mosaic's MCP server is given the vault itself.
+pub(crate) fn claude_dir() -> Result<PathBuf, Error> {
+    let dir = mosaic_core::settings::app_support_dir()
+        .ok_or_else(|| Error::Invalid("HOME is not set".into()))?
+        .join("claude");
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Io {
+        path: dir.display().to_string(),
+        source: e,
+    })?;
+    Ok(dir)
 }
 
 /// The PATH Claude Code and its tools should see: the app starts with a minimal one.
@@ -137,7 +150,7 @@ pub fn chat_send(
     let mosaic = mosaic_cli().ok_or_else(|| {
         Error::Invalid("The mosaic command wasn't found: install it in Settings › AI first.".into())
     })?;
-    // Agents as skills for this session, fresh.
+    // Kept fresh for Claude Code sessions people start in the vault; this one doesn't load them.
     let _ = ws.mirror_agents();
     let prompt = match agent.as_deref().filter(|a| !a.is_empty()) {
         Some(name) => mosaic_core::agents::agent_prompt(&ws.agent(name)?, Some(&message)),
@@ -154,36 +167,24 @@ pub fn chat_send(
             "args": ["--vault", root.display().to_string(), "mcp"],
         }}
     });
+    let args = claude_args(&Launch {
+        mcp_config: &mcp.to_string(),
+        system_prompt: &system_prompt(
+            &name,
+            active.as_deref(),
+            &context,
+            selection_path.as_deref().zip(selection_text.as_deref()),
+        ),
+        // A chat is attended, so it keeps the web; it reads the vault only through Mosaic.
+        web: true,
+        model: model.as_deref().filter(|m| !m.trim().is_empty()),
+        resume: session.as_deref().filter(|s| !s.is_empty()),
+    })
+    .map_err(Error::Invalid)?;
     let mut cmd = Command::new(claude);
-    cmd.args([
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--strict-mcp-config",
-    ])
-    .arg("--mcp-config")
-    .arg(mcp.to_string())
-    .arg("--append-system-prompt")
-    .arg(system_prompt(
-        &name,
-        active.as_deref(),
-        &context,
-        selection_path.as_deref().zip(selection_text.as_deref()),
-    ))
-    // A chat is attended, so it keeps the web; it reads the vault only through Mosaic.
-    .arg("--allowedTools")
-    .args(allowed_tools(true))
-    .arg("--disallowedTools")
-    .args(disallowed_tools(true));
-    if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
-        cmd.arg("--model").arg(model);
-    }
-    if let Some(s) = session.filter(|s| !s.is_empty()) {
-        cmd.arg("--resume").arg(s);
-    }
+    cmd.args(args);
     let mut child = cmd
-        .current_dir(&root)
+        .current_dir(claude_dir()?)
         .env("PATH", path_env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

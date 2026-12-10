@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
@@ -30,7 +30,10 @@ vi.mock("./TaskEditor", () => ({
     onSelect?(id: string): void;
     onDraft?(draft: TaskDraft | null): void;
   }) => {
-    useEffect(() => () => onDraft?.(null), [onDraft]);
+    // Like the real editor, the draft is reported from an effect once the fields are edited, and withdrawn
+    // by its cleanup. Reporting it from the click instead raced the previous editor's unmount cleanup,
+    // which React may run after a query has already seen the new editor.
+    const [edited, setEdited] = useState(false);
     const draft: TaskDraft = {
       dirty: () => editorDraft.dirty,
       leave: async () => {
@@ -43,11 +46,17 @@ vi.mock("./TaskEditor", () => ({
         });
         if (ok) {
           editorDraft.dirty = false;
-          onDraft?.(null);
+          setEdited(false);
         }
         return ok;
       },
     };
+    // biome-ignore lint/correctness/useExhaustiveDependencies: one draft per edit, as the real editor keeps one
+    useEffect(() => {
+      if (!edited) return;
+      onDraft?.(draft);
+      return () => onDraft?.(null);
+    }, [edited, onDraft]);
     return (
       <aside data-testid="task-editor">
         Editing {task.title}
@@ -56,7 +65,7 @@ vi.mock("./TaskEditor", () => ({
         <button
           onClick={() => {
             editorDraft.dirty = true;
-            onDraft?.(draft);
+            setEdited(true);
           }}
         >
           Edit task
@@ -756,7 +765,9 @@ describe("planner board", () => {
     expect(await screen.findByText(/Added 1 task to your to-do list\. 1 was already there\./)).toBeTruthy();
     expect(create.mock.calls).toEqual([[{ title: "", task_id: "d2" }]]);
     expect(archiveTask).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Open to-do list" }));
+    // The notice shows as the dialog closes, but the Board stays hidden from assistive technology until
+    // the dialog's effect cleanup runs after that render: wait for the button to be reachable.
+    fireEvent.click(await screen.findByRole("button", { name: "Open to-do list" }));
     expect(openView).toHaveBeenCalledWith("todo");
   });
 
@@ -1114,6 +1125,31 @@ describe("unsaved edits in the task editor", () => {
       expect((screen.getByLabelText("Planner lifecycle view") as HTMLSelectElement).value).toBe("archived"),
     );
     expect(asked()).toBe(6);
+  });
+
+  it("asks before archiving a column that holds the edited task or its parent", async () => {
+    const archive = vi
+      .spyOn(api, "archivePlannerTask")
+      .mockImplementation(async (id) => ({ ...activeTasks.find((item) => item.id === id)!, archived_at: "x" }));
+    render(<BoardView />);
+    fireEvent.click(await card("Task t1"));
+    // The subtask's editor: archiving its parent takes it along.
+    fireEvent.click(screen.getByRole("button", { name: "Open subtask" }));
+    await waitFor(() => expect(editor()).toContain("Child open"));
+    edit();
+    answers.push(false);
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: New"));
+    fireEvent.click(await screen.findByRole("button", { name: "Archive 1 task" }));
+    await waitFor(() => expect(asked()).toBe(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(archive).not.toHaveBeenCalled();
+    expect(editor()).toContain("Child open");
+
+    answers.push(true);
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: New"));
+    fireEvent.click(await screen.findByRole("button", { name: "Archive 1 task" }));
+    await waitFor(() => expect(archive).toHaveBeenCalledWith("t1", 1));
+    expect(asked()).toBe(2);
   });
 });
 

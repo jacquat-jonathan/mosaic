@@ -89,6 +89,9 @@ pub struct UnfinishedRename {
     /// Notes (by their path before the move) whose links pointed at the moved files.
     #[serde(skip)]
     pub sources: Vec<String>,
+    /// The move itself happened (older histories didn't record it and say false).
+    #[serde(skip)]
+    pub moved: bool,
 }
 
 /// One version of a file (its content is fetched separately with [`History::content`]).
@@ -108,10 +111,16 @@ pub struct Version {
     pub size: i64,
     /// For renames: where the file came from.
     pub from_path: Option<String>,
+    /// The workflow run whose agent made the change (`tessera::RUN_ENV`), if one did. Tessera
+    /// continues that run's workflow chain from a note it created, however it created it.
+    #[serde(skip)]
+    pub run: Option<u64>,
 }
 
 pub struct History {
     pub(crate) conn: Connection,
+    /// The workflow run changing files through this history, stamped on every version it records.
+    pub(crate) run: Option<u64>,
 }
 
 fn sql_err(e: rusqlite::Error) -> Error {
@@ -245,7 +254,31 @@ impl History {
                     .map_err(sql_err)?;
             }
         }
-        let h = History { conn };
+        // Added after 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
+        let has_moved: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('renames') WHERE name = 'moved'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if !has_moved {
+            conn.execute_batch("ALTER TABLE renames ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
+                .map_err(sql_err)?;
+        }
+        // Added after 1.0.0: the workflow run behind a change.
+        let has_run: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'run'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        if !has_run {
+            conn.execute_batch("ALTER TABLE versions ADD COLUMN run INTEGER")
+                .map_err(sql_err)?;
+        }
+        let h = History { conn, run: None };
         h.prune()?;
         Ok(h)
     }
@@ -261,10 +294,14 @@ impl History {
             hash: r.get(6)?,
             size: r.get(7)?,
             from_path: r.get(8)?,
+            run: r
+                .get::<_, Option<i64>>(9)?
+                .and_then(|run| u64::try_from(run).ok()),
         })
     }
 
-    const COLUMNS: &'static str = "id, path, time, source, actor, action, hash, size, from_path";
+    const COLUMNS: &'static str =
+        "id, path, time, source, actor, action, hash, size, from_path, run";
 
     /// The newest version of `path` that has content (not a rename marker).
     pub fn latest(&self, path: &str) -> Result<Option<Version>> {
@@ -385,8 +422,8 @@ impl History {
     ) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from],
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok())],
             )
             .map_err(sql_err)?;
         Ok(())
@@ -421,13 +458,21 @@ impl History {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// Where the move ended up (the vault may spell the destination differently).
+    /// The move happened, and where it ended up (the vault may spell the destination differently).
     pub fn moved_to(&self, id: i64, to: &str) -> Result<()> {
         self.conn
             .execute(
-                "UPDATE renames SET to_path = ?2 WHERE id = ?1",
+                "UPDATE renames SET to_path = ?2, moved = 1 WHERE id = ?1",
                 params![id, to],
             )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    /// The move was refused: forgets it, so nothing offers to fix its links.
+    pub fn cancel_rename(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM renames WHERE id = ?1", params![id])
             .map_err(sql_err)?;
         Ok(())
     }
@@ -448,7 +493,7 @@ impl History {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT id, from_path, to_path, started, sources FROM renames WHERE finished IS NULL ORDER BY id",
+                "SELECT id, from_path, to_path, started, sources, moved FROM renames WHERE finished IS NULL ORDER BY id",
             )
             .map_err(sql_err)?;
         stmt.query_map([], |r| {
@@ -458,6 +503,7 @@ impl History {
                 to: r.get(2)?,
                 started: r.get(3)?,
                 sources: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                moved: r.get(5)?,
             })
         })
         .map_err(sql_err)?
@@ -572,6 +618,57 @@ mod tests {
 
     fn h() -> History {
         History::in_memory().unwrap()
+    }
+
+    #[test]
+    fn a_1_0_history_gains_the_move_and_run_columns() {
+        let has = |h: &History, table: &str, col: &str| -> bool {
+            h.conn
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+                    params![table, col],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        // The 1.0.0 tables, with one version and one journaled move in them.
+        let old = Connection::open(&db).unwrap();
+        old.execute_batch(
+            "CREATE TABLE versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                size INTEGER NOT NULL, content TEXT, from_path TEXT);
+             CREATE TABLE renames (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
+                sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+             INSERT INTO versions (path, time, source, action, hash, size, content)
+                VALUES ('a.md', 1, 'app', 'created', 'h', 1, 'a');
+             INSERT INTO renames (from_path, to_path, sources, started) VALUES ('a', 'b', '[]', 1);",
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let mut h = History::open_at(&db).unwrap();
+            assert!(has(&h, "renames", "moved") && has(&h, "versions", "run"));
+            assert_eq!(h.list("a.md", 5).unwrap()[0].run, None);
+            assert!(!h.unfinished_renames().unwrap()[0].moved);
+            h.run = Some(9);
+            h.record(
+                "c.md",
+                Some("c"),
+                "hc",
+                &Source::Agent,
+                None,
+                Action::Created,
+                None,
+            )
+            .unwrap();
+            assert_eq!(h.list("c.md", 1).unwrap()[0].run, Some(9));
+        }
+        let fresh = h();
+        assert!(has(&fresh, "renames", "moved") && has(&fresh, "versions", "run"));
     }
 
     #[test]

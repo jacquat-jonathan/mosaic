@@ -1295,6 +1295,11 @@ impl MosaicMcp {
             if let Some(only) = &self.may_change {
                 next = next.with_change_allowlist(only.clone());
             }
+            // A workflow run's server stamps its run on every change, so the app can continue the
+            // run's workflow chain from any note it creates (with any tool).
+            if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
+                next = next.with_run(run);
+            }
             let next = Arc::new(next);
             if let Some(name) = self
                 .actor

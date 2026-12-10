@@ -5,7 +5,7 @@ import { openDismissLayer } from "../design-system/dismiss";
 import { api, fileUrl } from "../ipc/api";
 import { kindOf } from "../ipc/kinds";
 import { resolveLink, parseWikiLink } from "../links";
-import { renderMarkdown } from "../markdown";
+import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { renderBlocksAll } from "../editor/blocks";
 import { useVault, parentOf } from "../state/vault";
@@ -194,6 +194,16 @@ export async function printNote(path: string): Promise<void> {
   });
   closePreview = close;
   root.addEventListener("click", (e) => {
+    // Links in the note open in the browser, or close the preview and open the note.
+    const linked = handleRenderedLinkClick(e, {
+      resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, path, [], markdown),
+      openNote: (note, newTab) => {
+        close();
+        return useWorkspace.getState().open(note, { newTab });
+      },
+      onError: (err) => useVault.getState().setError(String((err as Error)?.message ?? err)),
+    });
+    if (linked) return;
     const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
     if (act === "close") close();
     if (act === "print")

@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CalendarOverlayOccurrence } from "../../ipc/types";
+import * as ipc from "../../ipc/api";
 import { OverlayDetails } from "./OverlayDetails";
 const occurrence: CalendarOverlayOccurrence = {
   source_id: "source",
@@ -43,4 +44,14 @@ test("subscribed details serialize copies and retain read-only information after
   expect(await screen.findByText("copy failed")).toBeTruthy();
   expect(screen.getByText("Studio")).toBeTruthy();
   expect(screen.getByText(/This event is read-only/)).toBeTruthy();
+});
+
+test("the meeting link opens in the browser and leaves the app window where it is", async () => {
+  const open = vi.spyOn(ipc, "openExternal").mockResolvedValue();
+  render(<OverlayDetails occurrence={occurrence} onImport={vi.fn()} onClose={vi.fn()} />);
+  const link = screen.getByRole("link", { name: "Open meeting link" });
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+  link.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(open).toHaveBeenCalledWith("https://example.com/meeting");
 });

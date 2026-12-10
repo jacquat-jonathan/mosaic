@@ -38,7 +38,7 @@ import { useUi, type MenuItem } from "../../state/ui";
 import { api, fileUrl, openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
-import { renderMarkdown } from "../../markdown";
+import { handleRenderedLinkClick, renderMarkdown } from "../../markdown";
 import { renderBlocksIn } from "../../editor/blocks";
 import { CodeEditor } from "../CodeEditor";
 import { DocumentToolbar } from "../Toolbar";
@@ -53,7 +53,9 @@ import {
   newId,
   parseCanvas,
   serializeCanvas,
+  detectCanvasFormat,
   type CanvasDoc,
+  type CanvasFormat,
   type CanvasEdge,
   type CanvasNode,
   type Side,
@@ -79,7 +81,7 @@ import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMod
 import { align } from "./align";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
-import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
+import { ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
 import { canvasToMermaid } from "../../diagrams/canvasToMermaid";
 import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
@@ -101,7 +103,13 @@ const POS: Record<Side, Position> = {
   left: Position.Left,
 };
 
-type CardData = { node: CanvasNode; canvasPath: string; onText(id: string, text: string): void };
+type CardData = {
+  node: CanvasNode;
+  canvasPath: string;
+  onText(id: string, text: string): void;
+  /** Handles at stored connection points that aren't among the card's usual ones (see `portsOf`). */
+  extraHandles?: string[];
+};
 type FlowNode = Node<CardData>;
 
 function bestSides(a: CanvasNode, b: CanvasNode): [Side, Side] {
@@ -130,11 +138,12 @@ function parseHandle(id: string | null | undefined): { side: Side; offset: numbe
   return SIDES.includes(side as Side) ? { side: side as Side, offset: offset ? Number(offset) : 0.5 } : null;
 }
 
-/** The handle for a stored side and offset, snapped to the nearest point the card has. */
-function handleFor(n: CanvasNode | undefined, side: Side, offset: unknown): string {
-  const want = typeof offset === "number" ? offset : 0.5;
-  const nearest = portsOf(n).reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
-  return handleId(side, nearest);
+/**
+ * The handle for a stored side and offset, at exactly that offset: a connection an agent placed at
+ * 0.08 stays there (the card gets a handle for it, see `extraHandles`) rather than snapping to 0.1.
+ */
+function handleFor(side: Side, offset: unknown): string {
+  return handleId(side, typeof offset === "number" && offset >= 0 && offset <= 1 ? offset : 0.5);
 }
 
 /**
@@ -148,14 +157,21 @@ function toFlowEdge(e: CanvasEdge, byId: Map<string, CanvasNode>): Edge {
   const from = byId.get(e.fromNode);
   const to = byId.get(e.toNode);
   const [fs, ts] = from && to ? bestSides(from, to) : (["right", "left"] as [Side, Side]);
-  const data: DiagramEdgeData = { edge: e, color: colorOf(e.color) ?? DEFAULT_EDGE_COLOR };
+  const sourceHandle = handleFor(e.fromSide ?? fs, e.fromOffset);
+  const targetHandle = handleFor(e.toSide ?? ts, e.toOffset);
+  // The handles as loaded: a save rewrites the stored side and offset only when the user reconnects.
+  const data: DiagramEdgeData = {
+    edge: e,
+    color: colorOf(e.color) ?? DEFAULT_EDGE_COLOR,
+    loaded: { sourceHandle, targetHandle },
+  };
   return {
     id: e.id,
     type: "diagram",
     source: e.fromNode,
     target: e.toNode,
-    sourceHandle: handleFor(from, e.fromSide ?? fs, e.fromOffset),
-    targetHandle: handleFor(to, e.toSide ?? ts, e.toOffset),
+    sourceHandle,
+    targetHandle,
     label: e.label,
     zIndex: EDGE_Z,
     data,
@@ -183,11 +199,25 @@ function withField<T extends object>(item: T, key: string, value: unknown, fallb
   return out as T;
 }
 
-function toFlow(doc: CanvasDoc, canvasPath: string, onText: CardData["onText"]): { nodes: FlowNode[]; edges: Edge[] } {
+export function toFlow(
+  doc: CanvasDoc,
+  canvasPath: string,
+  onText: CardData["onText"],
+): { nodes: FlowNode[]; edges: Edge[] } {
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
   // Groups and frames first so they render beneath their contents.
   const behind = (n: CanvasNode) => n.type === "group" || (isShape(n.shape) && BACKGROUND.has(n.shape));
   const ordered = [...doc.nodes.filter(behind), ...doc.nodes.filter((n) => !behind(n))];
+  const edges = doc.edges.filter((e) => byId.has(e.fromNode) && byId.has(e.toNode)).map((e) => toFlowEdge(e, byId));
+  const extra = new Map<string, Set<string>>();
+  for (const e of edges)
+    for (const [id, handle] of [
+      [e.source, e.sourceHandle],
+      [e.target, e.targetHandle],
+    ] as const) {
+      const h = parseHandle(handle);
+      if (h && !portsOf(byId.get(id)).includes(h.offset)) extra.set(id, (extra.get(id) ?? new Set()).add(handle!));
+    }
   return {
     nodes: ordered.map((n) => ({
       id: n.id,
@@ -196,10 +226,63 @@ function toFlow(doc: CanvasDoc, canvasPath: string, onText: CardData["onText"]):
       width: n.width,
       height: n.height,
       zIndex: behind(n) ? -1 : 0,
-      data: { node: n, canvasPath, onText },
+      data: { node: n, canvasPath, onText, extraHandles: extra.has(n.id) ? [...extra.get(n.id)!] : undefined },
     })),
-    edges: doc.edges.filter((e) => byId.has(e.fromNode) && byId.has(e.toNode)).map((e) => toFlowEdge(e, byId)),
+    edges,
   };
+}
+
+/** A stored coordinate or size is kept unless it really changed, so untouched cards save byte for byte. */
+const keep = (stored: unknown, now: number) =>
+  typeof stored === "number" && Math.abs(now - stored) < 0.5 ? stored : Math.round(now);
+
+/**
+ * The canvas as it should be saved: each card is its own data (with every field Mosaic doesn't know),
+ * and a connection's side and offset change only when the user reconnected it.
+ */
+export function commitDoc(prev: CanvasDoc, flowNodes: FlowNode[], flowEdges: Edge[]): CanvasDoc {
+  const prevNodes = new Map(prev.nodes.map((n) => [n.id, n]));
+  const prevEdges = new Map(prev.edges.map((e) => [e.id, e]));
+  const outNodes: CanvasNode[] = [];
+  // Keep the original order for existing nodes, then append new ones.
+  const flowById = new Map(flowNodes.map((n) => [n.id, n]));
+  const ids = [
+    ...prev.nodes.map((n) => n.id).filter((id) => flowById.has(id)),
+    ...flowNodes.map((n) => n.id).filter((id) => !prevNodes.has(id)),
+  ];
+  for (const id of ids) {
+    const f = flowById.get(id)!;
+    // Only the card's own data: a field the user removed (a shape, an icon) stays removed.
+    const node = f.data.node;
+    const stored = prevNodes.get(id) ?? node;
+    outNodes.push({
+      ...node,
+      x: keep(stored.x, f.position.x),
+      y: keep(stored.y, f.position.y),
+      width: keep(stored.width, f.measured?.width ?? f.width ?? node.width),
+      height: keep(stored.height, f.measured?.height ?? f.height ?? node.height),
+    });
+  }
+  const outEdges: CanvasEdge[] = flowEdges.map((e) => {
+    const data = e.data as DiagramEdgeData | undefined;
+    const orig = data?.edge ?? prevEdges.get(e.id);
+    const out: CanvasEdge = { ...(orig ?? {}), id: e.id, fromNode: e.source, toNode: e.target };
+    for (const [handle, loaded, sideKey, offsetKey] of [
+      [e.sourceHandle, data?.loaded?.sourceHandle, "fromSide", "fromOffset"],
+      [e.targetHandle, data?.loaded?.targetHandle, "toSide", "toOffset"],
+    ] as const) {
+      if (handle === loaded) continue;
+      const h = parseHandle(handle);
+      if (!h) continue;
+      out[sideKey] = h.side;
+      if (h.offset === 0.5) delete out[offsetKey];
+      else out[offsetKey] = h.offset;
+    }
+    if (typeof e.label === "string" && e.label) out.label = e.label;
+    else delete out.label;
+    return out;
+  });
+  return { ...prev, nodes: outNodes, edges: outEdges };
 }
 
 export function CanvasEditor({ buffer }: { buffer: Buffer }) {
@@ -208,9 +291,10 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-parse on external reloads and view switches; canvas edits already live in flow state
   const parsed = useMemo(() => {
     try {
-      return { doc: parseCanvas(buffer.content ?? ""), error: null };
+      const text = buffer.content ?? "";
+      return { doc: parseCanvas(text), format: detectCanvasFormat(text), error: null };
     } catch (e) {
-      return { doc: null, error: e instanceof CanvasParseError ? e.message : String(e) };
+      return { doc: null, format: undefined, error: e instanceof CanvasParseError ? e.message : String(e) };
     }
   }, [buffer.version, buffer.path, mode]);
 
@@ -242,7 +326,13 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
         <CodeEditor buffer={buffer} />
       ) : (
         <ReactFlowProvider>
-          <CanvasFlow key={buffer.version} path={buffer.path} doc={parsed.doc!} toolsHost={toolsHost} />
+          <CanvasFlow
+            key={buffer.version}
+            path={buffer.path}
+            doc={parsed.doc!}
+            format={parsed.format}
+            toolsHost={toolsHost}
+          />
         </ReactFlowProvider>
       )}
     </div>
@@ -252,10 +342,13 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
 function CanvasFlow({
   path,
   doc: initial,
+  format,
   toolsHost,
 }: {
   path: string;
   doc: CanvasDoc;
+  /** How the file was written; saves keep it (see detectCanvasFormat). */
+  format?: CanvasFormat;
   toolsHost: HTMLElement | null;
 }) {
   const flow = useReactFlow<FlowNode, Edge>();
@@ -412,48 +505,10 @@ function CanvasFlow({
 
   /** Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. */
   const commit = useCallback(() => {
-    const prev = docRef.current;
-    const prevNodes = new Map(prev.nodes.map((n) => [n.id, n]));
-    const prevEdges = new Map(prev.edges.map((e) => [e.id, e]));
-    const outNodes: CanvasNode[] = [];
-    // Keep the original order for existing nodes, then append new ones.
-    const flowById = new Map(nodesRef.current.map((n) => [n.id, n]));
-    const ids = [
-      ...prev.nodes.map((n) => n.id).filter((id) => flowById.has(id)),
-      ...nodesRef.current.map((n) => n.id).filter((id) => !prevNodes.has(id)),
-    ];
-    for (const id of ids) {
-      const f = flowById.get(id)!;
-      const base = { ...(prevNodes.get(id) ?? {}), ...f.data.node };
-      outNodes.push({
-        ...base,
-        x: Math.round(f.position.x),
-        y: Math.round(f.position.y),
-        width: Math.round(f.measured?.width ?? f.width ?? base.width),
-        height: Math.round(f.measured?.height ?? f.height ?? base.height),
-      });
-    }
-    const outEdges: CanvasEdge[] = edgesRef.current.map((e) => {
-      const orig = (e.data?.edge as CanvasEdge | undefined) ?? prevEdges.get(e.id);
-      const out: CanvasEdge = { ...(orig ?? {}), id: e.id, fromNode: e.source, toNode: e.target };
-      for (const [handle, sideKey, offsetKey] of [
-        [e.sourceHandle, "fromSide", "fromOffset"],
-        [e.targetHandle, "toSide", "toOffset"],
-      ] as const) {
-        const h = parseHandle(handle);
-        if (!h) continue;
-        out[sideKey] = h.side;
-        if (h.offset === 0.5) delete out[offsetKey];
-        else out[offsetKey] = h.offset;
-      }
-      if (typeof e.label === "string" && e.label) out.label = e.label;
-      else delete out.label;
-      return out;
-    });
-    const next: CanvasDoc = { ...prev, nodes: outNodes, edges: outEdges };
+    const next = commitDoc(docRef.current, nodesRef.current, edgesRef.current);
     docRef.current = next;
-    useWorkspace.getState().edit(path, serializeCanvas(next));
-  }, [path]);
+    useWorkspace.getState().edit(path, serializeCanvas(next, format));
+  }, [path, format]);
   const commitRef = useRef(commit);
   commitRef.current = commit;
 
@@ -673,7 +728,14 @@ function CanvasFlow({
           let orig = { ...((x.data?.edge as CanvasEdge) ?? {}) } as CanvasEdge;
           for (const [k, v] of Object.entries(patch)) orig = withField(orig, k, v, fallback?.[k]);
           const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-          return { ...toFlowEdge(orig, byId), sourceHandle: x.sourceHandle, targetHandle: x.targetHandle };
+          const next = toFlowEdge(orig, byId);
+          const loaded = (x.data as DiagramEdgeData | undefined)?.loaded;
+          return {
+            ...next,
+            data: { ...(next.data as DiagramEdgeData), loaded },
+            sourceHandle: x.sourceHandle,
+            targetHandle: x.targetHandle,
+          };
         }),
       );
       queueMicrotask(() => commitRef.current());
@@ -1131,12 +1193,13 @@ function CanvasTools({
   );
 }
 
-function Handles({ node }: { node: CanvasNode }) {
+function Handles({ node, extra = [] }: { node: CanvasNode; extra?: string[] }) {
   const ports = portsOf(node);
+  const exact = extra.map(parseHandle).filter((h): h is { side: Side; offset: number } => !!h);
   return (
     <>
       {SIDES.flatMap((s) =>
-        ports.map((p) => (
+        [...ports, ...exact.filter((h) => h.side === s).map((h) => h.offset)].map((p) => (
           <Handle
             key={handleId(s, p)}
             id={handleId(s, p)}
@@ -1173,8 +1236,8 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
         lineClassName="canvas-resize-line"
         handleClassName="canvas-resize-handle"
       />
-      <Handles node={n} />
-      {n.type === "text" && n.icon && ICONS[n.icon] && <CardIcon name={n.icon} color={color} />}
+      <Handles node={n} extra={data.extraHandles} />
+      {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {n.type === "text" && (
         <TextCard id={n.id} text={n.text ?? ""} onText={data.onText} canvasPath={data.canvasPath} />
       )}
@@ -1193,7 +1256,7 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
 });
 
 function CardIcon({ name, color }: { name: string; color: string | undefined }) {
-  const Icon = ICONS[name];
+  const Icon = iconOf(name)!;
   return (
     <div className="card-icon" aria-hidden>
       <Icon size={34} strokeWidth={1.75} color={color ?? "currentColor"} />
@@ -1232,9 +1295,9 @@ function ShapeCard({
         lineClassName="canvas-resize-line"
         handleClassName="canvas-resize-handle"
       />
-      <Handles node={n} />
+      <Handles node={n} extra={data.extraHandles} />
       {!css && <ShapeOutline shape={shape} style={style} />}
-      {n.icon && ICONS[n.icon] && <CardIcon name={n.icon} color={color} />}
+      {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {shape === "timing" ? (
         <TimingCard
           id={n.id}
@@ -1277,7 +1340,7 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
         lineClassName="canvas-resize-line"
         handleClassName="canvas-resize-handle"
       />
-      <Handles node={n} />
+      <Handles node={n} extra={data.extraHandles} />
       {n.label && (
         <div className="canvas-group-label" style={color ? { color } : undefined}>
           {n.label}
@@ -1291,17 +1354,11 @@ const NODE_TYPES = { card: Card, "group-card": GroupCard };
 
 function useLinkClicks(canvasPath: string) {
   return (e: ReactMouseEvent) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-target], a[href]");
-    if (!el) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (el.dataset.target !== undefined) {
-      const resolved = resolveLink(el.dataset.target, useVault.getState().entries, canvasPath);
-      if (resolved) void useWorkspace.getState().open(resolved, { newTab: e.metaKey });
-    } else {
-      const href = el.getAttribute("href") ?? "";
-      if (/^(https?|mailto):/.test(href)) void openExternal(href);
-    }
+    const handled = handleRenderedLinkClick(e, {
+      resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, canvasPath, [], markdown),
+      openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+    });
+    if (handled) e.stopPropagation();
   };
 }
 
@@ -1464,6 +1521,7 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
   }, [file, kind, exists, revision]);
   const name = file.split("/").pop()!.replace(/\.md$/, "");
   const body = useRenderedBlocks(preview?.html ?? "", file);
+  const onClick = useLinkClicks(file);
   return (
     <div className="canvas-file">
       <button
@@ -1474,7 +1532,7 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
         {name}
         {subpath ? ` ${subpath}` : ""}
       </button>
-      <div className="canvas-file-body nowheel">
+      <div className="canvas-file-body nowheel" onClick={onClick}>
         {!exists && <span className="canvas-placeholder">File not found: {file}</span>}
         {preview?.img && <img src={preview.img} alt={file} />}
         {preview?.html && (

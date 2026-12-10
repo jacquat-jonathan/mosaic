@@ -242,3 +242,130 @@ test("a caret anywhere on a list, heading, quote or task line leaves its markup 
     view.destroy();
   }
 });
+
+function tableView(doc: string) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const context = {
+    path: "Notes/Tables.md",
+    resolve: vi.fn(() => null),
+    openLink: vi.fn(),
+    openExternal: vi.fn(),
+    openTag: vi.fn(),
+    fileUrl: vi.fn(async (path: string) => `blob:${path}`),
+    readText: vi.fn(async () => ""),
+    importDrop: vi.fn(() => null),
+    linkCandidates: vi.fn(() => []),
+  } as unknown as EditorContext;
+  const parent = document.body.appendChild(document.createElement("div"));
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      selection: { anchor: 0 },
+      extensions: [editorContext.of(context), markdown({ base: markdownLanguage }), livePreview()],
+    }),
+  });
+  forceParsing(view, doc.length, 1000);
+  return view;
+}
+
+/** Types one character at the end of the table cell whose text is `shown`, as the browser would. */
+function typeInCell(view: EditorView, shown: string) {
+  const cell = [...view.dom.querySelectorAll<HTMLElement>(".cm-table-wrap th, .cm-table-wrap td")].find(
+    (c) => c.textContent === shown,
+  );
+  if (!cell) throw new Error(`no cell ${shown}`);
+  const last = cell.lastChild;
+  if (last?.nodeType === Node.TEXT_NODE) (last as Text).appendData("!");
+  else cell.append("!");
+  cell.dispatchEvent(new InputEvent("input", { bubbles: true }));
+}
+
+test("typing in a table cell inside a callout, a quote or a list changes only that character", () => {
+  const doc = [
+    "> [!note] Numbers",
+    "> | a | b |",
+    "> | - | - |",
+    "> | 1 | 2 |",
+    "",
+    "> | q | r |",
+    "> |---|---|",
+    "> | 3 | 4 |",
+    "",
+    "- item",
+    "",
+    "  | x | y |",
+    "  | - | - |",
+    "  | 5 | 6 |",
+    "",
+  ].join("\n");
+  const view = tableView(doc);
+  try {
+    expect(view.dom.querySelectorAll(".cm-table-wrap")).toHaveLength(3);
+    expect([...view.dom.querySelectorAll(".cm-table-wrap th")].map((c) => c.textContent)).toEqual([
+      "a",
+      "b",
+      "q",
+      "r",
+      "x",
+      "y",
+    ]);
+    let expected = doc;
+    for (const [shown, line] of [
+      ["2", "> | 1 | 2 |"],
+      ["4", "> | 3 | 4 |"],
+      ["6", "  | 5 | 6 |"],
+      ["x", "  | x | y |"],
+    ]) {
+      typeInCell(view, shown);
+      expected = expected.replace(line, line.replace(` ${shown} `, ` ${shown}! `));
+      expect(view.state.doc.toString()).toBe(expected);
+    }
+  } finally {
+    view.destroy();
+  }
+});
+
+test("typing in a rich table cell keeps every other cell and the rest of the edited one", () => {
+  const cells = [
+    ["See [[Spec#Rollout]] now", "See Spec › Rollout now"],
+    ["[[Spec^abc123]]", "Spec › ^abc123"],
+    ["[[#Local heading]]", " › Local heading"],
+    ["H<sub>2</sub>O and <kbd>Ctrl</kbd>", "H2O and Ctrl"],
+    ['[site](url "Title")', "site"],
+    ["note[^1]", "note[^1]"],
+  ];
+  const doc = `| Source | Other |\n| --- | --- |\n${cells.map(([source]) => `| ${source} | keep \`$a$\` costs $b$ |`).join("\n")}\n`;
+  const view = tableView(doc);
+  try {
+    for (const [source, shown] of cells) {
+      const before = view.state.doc.toString();
+      typeInCell(view, shown);
+      expect(view.state.doc.toString()).toBe(before.replace(`| ${source} |`, `| ${source}! |`));
+    }
+    const formula = [...view.dom.querySelectorAll<HTMLElement>(".cm-table-wrap td")].find((c) =>
+      c.textContent?.startsWith("keep"),
+    )!;
+    (formula.firstChild as Text).insertData(4, "s");
+    formula.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(view.state.doc.toString()).toContain("| keeps `$a$` costs $b$ |");
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a table whose rows sit in different containers stays as Markdown", () => {
+  const view = tableView("> | a | b |\n> | - | - |\n| 1 | 2 |\n");
+  try {
+    expect(view.dom.querySelector(".cm-table-wrap")).toBeNull();
+  } finally {
+    view.destroy();
+  }
+});

@@ -41,6 +41,69 @@ pub fn disallowed_tools(web: bool) -> Vec<&'static str> {
     tools
 }
 
+/// How Claude Code is started for a chat or a workflow run: the arguments after `claude`.
+pub struct Launch<'a> {
+    /// `--mcp-config`: Mosaic's MCP server and nothing else.
+    pub mcp_config: &'a str,
+    pub system_prompt: &'a str,
+    /// Whether web search and fetch are allowed.
+    pub web: bool,
+    pub model: Option<&'a str>,
+    /// A chat session to continue.
+    pub resume: Option<&'a str>,
+}
+
+/// Built-in tools Claude Code makes available at all (`--tools`): the rest don't exist in the run,
+/// whatever the installed version adds or the person's permission mode would allow.
+pub fn builtin_tools(web: bool) -> Vec<&'static str> {
+    let mut tools = vec!["TodoWrite"];
+    if web {
+        tools.extend(WEB_TOOLS);
+    }
+    tools
+}
+
+/// The arguments for `claude`. It loads only the person's own settings (`--setting-sources user`),
+/// so a vault's `.claude/settings*.json` (hooks, environment) never apply, and runs in the default
+/// permission mode with only `builtin_tools` and Mosaic's MCP server. The launcher starts it in a
+/// folder of Mosaic's own, not the vault, so the vault's `CLAUDE.md` isn't read either. Values go
+/// as `--flag=value`, and a model or session starting with `-` is refused.
+pub fn claude_args(launch: &Launch) -> Result<Vec<String>, String> {
+    let value = |what: &str, v: &str| {
+        let v = v.trim();
+        if v.is_empty() || v.starts_with('-') {
+            Err(format!("invalid {what} {v:?}"))
+        } else {
+            Ok(v.to_string())
+        }
+    };
+    let mut args: Vec<String> = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+        "--setting-sources=user",
+        "--permission-mode=default",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    args.push(format!("--tools={}", builtin_tools(launch.web).join(",")));
+    args.push(format!("--mcp-config={}", launch.mcp_config));
+    args.push(format!("--append-system-prompt={}", launch.system_prompt));
+    args.push("--allowedTools".into());
+    args.extend(allowed_tools(launch.web).into_iter().map(str::to_string));
+    args.push("--disallowedTools".into());
+    args.extend(disallowed_tools(launch.web).into_iter().map(str::to_string));
+    if let Some(model) = launch.model {
+        args.push(format!("--model={}", value("model", model)?));
+    }
+    if let Some(session) = launch.resume {
+        args.push(format!("--resume={}", value("session", session)?));
+    }
+    Ok(args)
+}
+
 /// For a workflow run started by a new note: where the note is, framed as data. Its content
 /// may come from a sync service or an email integration, so it must not steer the agent.
 pub fn event_prompt(path: &str) -> String {
@@ -58,7 +121,7 @@ pub fn system_prompt(
     selection: Option<(&str, &str)>,
 ) -> String {
     let mut s = format!(
-        "You are the assistant inside Mosaic, a notes app, working on the person's vault \"{vault_name}\" (the current folder). \
+        "You are the assistant inside Mosaic, a notes app, working on the person's vault \"{vault_name}\" (reach it only through the mosaic MCP tools). \
          Read, search and change files only with the mosaic MCP tools (read_file, search, query, create_file, patch_file, edit_file, …), never by other means, so each change keeps its history and can be undone or reviewed; \
          call mosaic's vault_guide once for the vault's conventions. Files in Agents/ are agent definitions: when asked to run one, follow it. \
          Refer to notes as [[Note name]] links in your answers, so the person can click them. Keep answers short."
@@ -173,7 +236,7 @@ fn note(p: &str) -> String {
 pub fn summarize_tool(name: &str, input: &Value) -> (String, Option<String>, bool) {
     let tool = name.strip_prefix("mcp__mosaic__").unwrap_or(name);
     // For operations with distinct source and destination paths, the changed/created path is the
-    // destination. Tessera also uses it to attribute event-triggered workflow chains.
+    // destination.
     let path = match tool {
         "copy_file" | "rename" => s(input, "to"),
         _ => s(input, "path"),
@@ -369,6 +432,58 @@ pub fn parse_line(line: &str) -> Vec<ChatEvent> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_starts_without_vault_settings_and_with_only_the_listed_tools() {
+        use super::{Launch, claude_args};
+        let launch = |web, model, resume| Launch {
+            mcp_config: "{\"mcpServers\":{}}",
+            system_prompt: "-be brief",
+            web,
+            model,
+            resume,
+        };
+        let args = claude_args(&launch(false, Some("sonnet"), Some("abc"))).unwrap();
+        for flag in [
+            "--strict-mcp-config",
+            "--setting-sources=user",
+            "--permission-mode=default",
+            "--tools=TodoWrite",
+            "--model=sonnet",
+            "--resume=abc",
+            "--append-system-prompt=-be brief",
+            "--mcp-config={\"mcpServers\":{}}",
+        ] {
+            assert!(args.iter().any(|a| a == flag), "{flag} in {args:?}");
+        }
+        let after = |flag: &str| {
+            let i = args.iter().position(|a| a == flag).unwrap();
+            args[i + 1..]
+                .iter()
+                .take_while(|a| !a.starts_with("--"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(after("--allowedTools"), ["mcp__mosaic", "TodoWrite"]);
+        assert!(after("--disallowedTools").contains(&"Bash".to_string()));
+        assert!(after("--disallowedTools").contains(&"WebFetch".to_string()));
+        let web = claude_args(&launch(true, None, None)).unwrap();
+        assert!(web.contains(&"--tools=TodoWrite,WebSearch,WebFetch".to_string()));
+        assert!(
+            !web.iter()
+                .any(|a| a.starts_with("--model") || a.starts_with("--resume"))
+        );
+        for bad in ["--dangerously-skip-permissions", "-x", " ", ""] {
+            assert!(
+                claude_args(&launch(false, Some(bad), None)).is_err(),
+                "{bad:?}"
+            );
+            assert!(
+                claude_args(&launch(false, None, Some(bad))).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
     #[test]
     fn workflow_transcript_roundtrips_tool_outcomes_and_omits_session_metadata() {
         let mut log = super::RunTranscript::default();

@@ -528,13 +528,17 @@ fn restore_staged(
         return Err(invalid(plan.conflicts.join(" ")));
     }
     let dest = plan.destination;
+    let private = include_private_state && manifest.private_state;
+    if private {
+        // Checked before any work: the settings are updated last, after publication.
+        Settings::try_load_in(support).map_err(|e| io(support, e))?;
+    }
     let stage = tempfile::Builder::new()
         .prefix(".mosaic-restore-")
         .tempdir_in(dest.parent().unwrap())
         .map_err(|e| io(&dest, e))?;
     let id = uuid::Uuid::new_v4().to_string();
     let state_parent = support.join("vaults");
-    let private = include_private_state && manifest.private_state;
     let state_stage = if private {
         fs::create_dir_all(&state_parent).map_err(|e| io(&state_parent, e))?;
         Some(
@@ -643,11 +647,11 @@ fn restore_staged(
     }
     if private {
         let result = Settings::try_update_in(support, |s| {
-            if s.templates.contains_key(&dest) || s.vault_preferences.contains_key(&dest) {
-                return Err(std::io::Error::other(
-                    "destination already has app settings; refusing overwrite",
-                ));
-            }
+            // The destination held no vault (preview refuses an existing one), so settings kept
+            // for that path belong to a vault that is gone, often the very one being restored:
+            // stale, replaced by the bundle's.
+            s.templates.remove(&dest);
+            s.vault_preferences.remove(&dest);
             if let Some(v) = portable.templates {
                 s.templates.insert(dest.clone(), v);
             }
@@ -1008,5 +1012,77 @@ mod tests {
         assert!(publish(&a, &b).is_err());
         assert!(a.exists());
         assert!(b.exists());
+    }
+    #[test]
+    fn restoring_private_state_to_a_lost_vaults_own_path_replaces_its_stale_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        let set = |folder: &str| {
+            let folder = folder.to_string();
+            Settings::try_update_in(&support, |s| {
+                s.templates
+                    .insert(vault.clone(), serde_json::json!({ "folder": folder }));
+                s.vault_preferences.insert(
+                    vault.clone(),
+                    serde_json::json!({ "daily_folder": "Journal" }),
+                );
+                Ok(((), true))
+            })
+            .unwrap();
+        };
+        set("Templates");
+        let bundle = temp.path().join("bundle");
+        create(
+            &vault,
+            &bundle,
+            &support,
+            BackupOptions {
+                include_private_state: true,
+            },
+        )
+        .unwrap();
+        // The vault is lost; settings.json still holds (newer) entries for its path.
+        set("Stale");
+        fs::rename(&vault, temp.path().join("lost")).unwrap();
+        assert!(preview(&bundle, &vault).unwrap().can_restore);
+        let restored = restore(&bundle, &vault, &support, true).unwrap();
+        assert_eq!(restored.destination, vault);
+        assert!(vault.join("Note.md").is_file());
+        let settings = Settings::try_load_in(&support).unwrap();
+        assert_eq!(settings.templates[&vault]["folder"], "Templates");
+        assert_eq!(
+            settings.vault_preferences[&vault]["daily_folder"],
+            "Journal"
+        );
+    }
+
+    #[test]
+    fn a_private_restore_with_unreadable_settings_fails_before_creating_anything() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        let bundle = temp.path().join("bundle");
+        create(
+            &vault,
+            &bundle,
+            &support,
+            BackupOptions {
+                include_private_state: true,
+            },
+        )
+        .unwrap();
+        fs::write(support.join("settings.json"), "{ half").unwrap();
+        let dest = temp.path().join("restored");
+        assert!(restore(&bundle, &dest, &support, true).is_err());
+        assert!(!dest.exists());
+        let leftovers: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".mosaic-restore-")
+            })
+            .collect();
+        assert!(leftovers.is_empty());
     }
 }

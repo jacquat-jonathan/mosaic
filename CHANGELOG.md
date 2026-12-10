@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Restoring a lost vault to its old place works:** `mosaic backup restore … --apply --include-private-state` to the folder where the vault used to be no longer copies everything and then deletes the restored vault because Mosaic still had settings for that folder; the old settings are replaced by the backup's. A settings file Mosaic can't read is reported before the restore starts.
 - **Clearer error when a file sits where a folder should be:** creating, saving, importing or moving something into `note.md/…` now says a folder on the path is a file, instead of claiming the new file already exists. Importing there no longer makes Mosaic try name after name without end.
 - **AI apps can't slip a broken canvas in by renaming or copying:** the check that stops the CLI and AI apps from writing a canvas, drawing, chart or JSON file Mosaic can't open now also applies when they rename a file into one of those types, copy one or import one.
 - **Renaming a folder keeps other folders' history apart:** on a case-sensitive disk, renaming `daily` no longer takes the version history of the notes in a separate `Daily` folder with it.

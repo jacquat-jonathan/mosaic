@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
@@ -30,7 +30,10 @@ vi.mock("./TaskEditor", () => ({
     onSelect?(id: string): void;
     onDraft?(draft: TaskDraft | null): void;
   }) => {
-    useEffect(() => () => onDraft?.(null), [onDraft]);
+    // Like the real editor, the draft is reported from an effect once the fields are edited, and withdrawn
+    // by its cleanup. Reporting it from the click instead raced the previous editor's unmount cleanup,
+    // which React may run after a query has already seen the new editor.
+    const [edited, setEdited] = useState(false);
     const draft: TaskDraft = {
       dirty: () => editorDraft.dirty,
       leave: async () => {
@@ -43,11 +46,17 @@ vi.mock("./TaskEditor", () => ({
         });
         if (ok) {
           editorDraft.dirty = false;
-          onDraft?.(null);
+          setEdited(false);
         }
         return ok;
       },
     };
+    // biome-ignore lint/correctness/useExhaustiveDependencies: one draft per edit, as the real editor keeps one
+    useEffect(() => {
+      if (!edited) return;
+      onDraft?.(draft);
+      return () => onDraft?.(null);
+    }, [edited, onDraft]);
     return (
       <aside data-testid="task-editor">
         Editing {task.title}
@@ -56,7 +65,7 @@ vi.mock("./TaskEditor", () => ({
         <button
           onClick={() => {
             editorDraft.dirty = true;
-            onDraft?.(draft);
+            setEdited(true);
           }}
         >
           Edit task

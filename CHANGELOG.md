@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Charts load data files with `%` in their name:** a chart whose data file is named like `50%.csv`, or written with escapes like `Q%26A.csv`, now loads that file instead of failing to draw.
 - **Links in query results and diagrams open the right note:** a Markdown link drawn by a query block or a Graphviz diagram opens the note next to the current one first, and a `#` in a file name no longer cuts the link short.
 - **Typing no longer reloads images, charts and queries:** typing above an image, a chart, a query, a diagram or a task in a note keeps them as they are, instead of reloading each one on every keystroke (with query blocks flashing “Loading query results…” and the text below jumping). Typing in a long note with the pointer over it is also lighter.
 - **Links to names with `#`, `^`, `|` or brackets work:** picking a note such as “C# tips” from `[[` completion, dropping or pasting a file like `Figure #3.png`, linking selected text to such a note, and **Link** on an unlinked mention now write a Markdown link that opens the right file, instead of a `[[…]]` link that pointed at a note named “C”. Clicking a Markdown link (`[see](Note.md)`) now opens the note next to the current one first, as backlinks and search already did, and an unresolved one offers a new note in that folder.

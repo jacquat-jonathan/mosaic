@@ -49,7 +49,15 @@ function Editor({ root }: { root: string }) {
       .templateConfig()
       .then((c) => {
         if (active && !dirty.current) {
-          setConfig(c);
+          // After our own save the field may still read `Notes/` while `Notes` was saved: keep what's typed.
+          setConfig((shown) =>
+            shown &&
+            trimFolder(shown.folder) === c.folder &&
+            JSON.stringify(shown.rules) === JSON.stringify(c.rules) &&
+            shown.version === c.version
+              ? shown
+              : c,
+          );
           setError(null);
         }
       })
@@ -236,8 +244,12 @@ function Editor({ root }: { root: string }) {
         onChange={(event) => {
           // Slashes at the ends are trimmed when saving, not while typing, so `Notes/Templates` can be typed.
           const folder = event.target.value;
-          // Picking a suggested folder saves at once; typing saves when you pause.
-          const picked = entries.some((entry) => entry.is_dir && entry.path === trimFolder(folder));
+          // Picking a suggestion from the list saves at once; typing, even a folder name that exists on the way
+          // to a deeper one, saves when you pause.
+          const inputType = (event.nativeEvent as InputEvent).inputType;
+          const picked =
+            (inputType === undefined || inputType === "insertReplacementText") &&
+            entries.some((entry) => entry.is_dir && entry.path === trimFolder(folder));
           change({ ...config, folder }, picked ? 0 : 800);
         }}
         onBlur={() => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
@@ -79,24 +79,31 @@ test("the Templates folder saves on its own, also when Settings closes before th
   useVault.setState({
     entries: [
       { path: "Templates", name: "Templates", is_dir: true, kind: null, size: 0, mtime: 0 },
+      { path: "Meta", name: "Meta", is_dir: true, kind: null, size: 0, mtime: 0 },
       { path: "Meta/Templates", name: "Templates", is_dir: true, kind: null, size: 0, mtime: 0 },
     ],
   });
   const { unmount } = render(<TemplatesSettings />);
   const folder = await screen.findByLabelText("Templates folder");
-  // Typing saves once you pause.
+  // Typing saves once you pause, never the existing folders passed on the way ("Meta"), and the field keeps
+  // its slashes while the save comes back.
   await user.clear(folder);
-  await user.type(folder, "Notes/Templates");
-  await waitFor(() => expect(stored.folder).toBe("Notes/Templates"), { timeout: 2000 });
+  await user.type(folder, "Meta/");
+  await waitFor(() => expect(stored.folder).toBe("Meta"), { timeout: 2000 });
+  expect(folder).toHaveProperty("value", "Meta/");
+  await user.type(folder, "Notes");
+  await waitFor(() => expect(stored.folder).toBe("Meta/Notes"), { timeout: 2000 });
+  expect(vi.mocked(api.setTemplateConfig).mock.calls.map(([c]) => c.folder)).toEqual(["Meta", "Meta/Notes"]);
+  expect(folder).toHaveProperty("value", "Meta/Notes");
   expect(await screen.findByText("Template settings saved for this vault.")).toBeTruthy();
-  // Picking an existing folder (as from the suggestions) saves at once.
-  await user.clear(folder);
-  await user.paste("Meta/Templates");
+  // Picking a suggestion (an input event that replaces the text) saves at once.
+  fireEvent.change(folder, { target: { value: "Meta/Templates" } });
   await waitFor(() => expect(stored.folder).toBe("Meta/Templates"));
   // A change still waiting when Settings closes is saved, not dropped.
-  await user.type(folder, "X");
+  await user.clear(folder);
+  await user.type(folder, "Drafts/Templates");
   unmount();
-  await waitFor(() => expect(stored.folder).toBe("Meta/TemplatesX"));
+  await waitFor(() => expect(stored.folder).toBe("Drafts/Templates"));
 });
 
 test("a draft that can't be valid yet waits with a hint instead of failing", async () => {

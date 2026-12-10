@@ -709,6 +709,18 @@ impl Context {
         }
     }
 
+    /// Remembers which of the stored rules' folders exist now, so that one disappearing later
+    /// (renamed in Finder before any agent asked) keeps agents out (see `rule_folder_vanished`).
+    /// Called when the person sets the rules, when the app opens the vault, and after a move in
+    /// Mosaic carries a rule to a new name. Best effort.
+    pub fn remember_rule_folders(&self) {
+        if let Ok(Some(state)) = crate::vault_state::VaultState::peek(self.vault.root())
+            && let Ok(rules) = state.rules()
+        {
+            let _ = state.vanished_rule(&rules, |p| self.rule_target_exists(p));
+        }
+    }
+
     /// Whether the file or folder a rule names exists, matched as rules are (ignoring letter case
     /// and Unicode form), so a rule written `private` for `Private` counts on any disk.
     fn rule_target_exists(&self, path: &str) -> bool {
@@ -2555,6 +2567,7 @@ impl FileService {
         let _ = crate::vault_state::update_rules_for(root, |list| {
             crate::vault_state::forget_moved_rules(list, from, &out)
         });
+        self.remember_rule_folders();
         if let Some(id) = journal {
             let _ = self.hist().moved_to(id, &out);
         }

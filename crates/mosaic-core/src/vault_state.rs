@@ -220,6 +220,7 @@ impl VaultState {
     ) -> Result<bool> {
         let seen: Vec<String> = self.read(SEEN_FILE)?.unwrap_or_default();
         let mut found = Vec::new();
+        let mut vanished = false;
         for rule in rules {
             let key = path_key(&rule.path);
             if exists(&rule.path) {
@@ -227,7 +228,7 @@ impl VaultState {
                     found.push(key);
                 }
             } else if seen.contains(&key) {
-                return Ok(true);
+                vanished = true;
             }
         }
         if !found.is_empty() {
@@ -241,7 +242,7 @@ impl VaultState {
                 self.write(SEEN_FILE, &seen)
             })?;
         }
-        Ok(false)
+        Ok(vanished)
     }
 
     /// Whether the rules were never set on this Mac for a vault that already existed: it may have

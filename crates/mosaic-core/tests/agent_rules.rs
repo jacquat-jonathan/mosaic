@@ -273,3 +273,65 @@ fn agents_are_kept_out_while_a_ruled_folder_is_missing() {
         }
     }
 }
+
+#[test]
+fn a_ruled_folder_renamed_before_any_agent_asked_still_keeps_agents_out() {
+    if in_child("a_ruled_folder_renamed_before_any_agent_asked_still_keeps_agents_out") {
+        return;
+    }
+    let rule = |path: &str| AgentRule {
+        path: path.into(),
+        access: Access::Hidden,
+        written_as: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    app.files.create("Private/Salary.md", "s").unwrap();
+    app.files.create("Open.md", "o").unwrap();
+    let state = VaultState::open(app.vault.root()).unwrap();
+    let agent = || {
+        Workspace::open(dir.path())
+            .unwrap()
+            .with_source(Source::Agent)
+    };
+    // Set in Settings › AI (the app remembers the folders then), and a rule for a folder that
+    // doesn't exist yet: agents may create it, so it never pauses them.
+    state
+        .set_rules(vec![rule("Private"), rule("Later")])
+        .unwrap();
+    app.remember_rule_folders();
+    // Moved in Mosaic: the rule follows, and its new name is remembered too.
+    app.files.rename("Private", "Personal", true).unwrap();
+    std::fs::rename(dir.path().join("Personal"), dir.path().join("Secret")).unwrap();
+    // No agent request ever saw the folder, yet agents are kept out.
+    assert!(matches!(
+        agent().files.read("Open.md"),
+        Err(Error::Denied(_))
+    ));
+    state
+        .set_rules(vec![rule("Secret"), rule("Later")])
+        .unwrap();
+    app.remember_rule_folders();
+    assert!(agent().files.read("Open.md").is_ok());
+    // Removed in Finder before Mosaic opened it: opening the app remembers it first.
+    let dir2 = tempfile::tempdir().unwrap();
+    let app2 = Workspace::open(dir2.path()).unwrap();
+    app2.files.create("Private/Salary.md", "s").unwrap();
+    app2.files.create("Open.md", "o").unwrap();
+    VaultState::open(app2.vault.root())
+        .unwrap()
+        .set_rules(vec![rule("Private")])
+        .unwrap();
+    Workspace::open(dir2.path())
+        .unwrap()
+        .remember_rule_folders();
+    std::fs::remove_dir_all(dir2.path().join("Private")).unwrap();
+    assert!(matches!(
+        Workspace::open(dir2.path())
+            .unwrap()
+            .with_source(Source::Agent)
+            .files
+            .read("Open.md"),
+        Err(Error::Denied(_))
+    ));
+}

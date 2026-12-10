@@ -207,6 +207,8 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     });
     // Moves this vault's rules, bookmarks and scheduler state out of settings.json the first time.
     let _ = VaultState::open(ws.vault.root());
+    // Ruled folders there now count as seen: one renamed in Finder later keeps agents out.
+    ws.remember_rule_folders();
     let history_events = app.clone();
     let history_session = session.clone();
     *state.history_watcher.lock().expect("watcher lock poisoned") =
@@ -388,7 +390,11 @@ fn set_agent_rules(
     rules: Vec<AgentRule>,
     generation: String,
 ) -> CmdResult<()> {
-    VaultState::open(state.get_for(&generation)?.vault.root())?.set_rules(rules)
+    let ws = state.get_for(&generation)?;
+    VaultState::open(ws.vault.root())?.set_rules(rules)?;
+    // A ruled folder that disappears from now on keeps agents out.
+    ws.remember_rule_folders();
+    Ok(())
 }
 
 #[tauri::command(async)]

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **AI activity names every AI app:** changes from an AI app that identifies itself on each request rather than once at connection are now recorded under its name in the file history and AI activity.
 - **AI tools refuse misspelled arguments:** a Mosaic tool call with an argument it doesn't know, such as `expectedHash` instead of `expected_hash`, is now refused with the name of the unknown field, instead of running without the check the AI app thought it asked for.
 - **Large AI file imports always get an answer:** an AI app importing a file of 12 to 20 MB no longer waits forever for a reply; files over 20 MB are refused with their real size, and base64 with line breaks or without padding is accepted.
 - **AI apps notice when you switch vaults:** an AI app connected without a fixed vault now has its first request after you switch vaults in Mosaic turned down once with an explanation, so a note or task meant for the previous vault isn't written into the new one unnoticed. Its pending proposals in the previous vault stay its own.

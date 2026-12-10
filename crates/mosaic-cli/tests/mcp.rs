@@ -3866,3 +3866,48 @@ fn unknown_arguments_are_refused() {
         .unwrap();
     assert_eq!(edit["inputSchema"]["additionalProperties"], false);
 }
+
+/// A client on the stateless lifecycle sends no `initialize`: its name comes with each request,
+/// and the history records it.
+#[test]
+fn a_client_without_initialize_is_still_named_in_the_history() {
+    let dir = fixture();
+    let cache = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mosaic"))
+        .env_remove("MOSAIC_TESSERA_RUN")
+        .env_remove("MOSAIC_VAULT")
+        .env("MOSAIC_CACHE_DIR", cache.path())
+        .env("MOSAIC_SETTINGS_DIR", cache.path())
+        .args(["--vault", dir.path().to_str().unwrap(), "mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut c = Client {
+        stdin: child.stdin.take().unwrap(),
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        child,
+        next_id: 1,
+        notifications: vec![],
+    };
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "stateless-client", "version": "1" }
+    });
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "create_file", "arguments": { "path": "S.md", "content": "s\n" }, "_meta": meta }),
+    );
+    assert_ne!(res["result"]["isError"], true, "{res}");
+    assert!(dir.path().join("S.md").exists(), "{res}");
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "file_history", "arguments": { "path": "S.md" }, "_meta": meta }),
+    );
+    let text = res["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("stateless-client"), "{res}");
+}

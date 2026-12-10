@@ -1448,6 +1448,15 @@ impl MosaicMcp {
         current
     }
 
+    /// The MCP client's name, recorded with every change; a vault opened later picks it up in
+    /// `workspace()`.
+    fn remember_actor(&self, name: String) {
+        if let Some(ws) = self.workspace() {
+            ws.set_actor(&name);
+        }
+        *self.actor.write().unwrap_or_else(|p| p.into_inner()) = Some(name);
+    }
+
     /// `pause_agents` / `resume_agents`: the new pause state.
     fn set_all_paused(&self, paused: bool) -> ToolResult {
         let ws = self.ws();
@@ -3108,6 +3117,16 @@ impl ServerHandler for MosaicMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // Clients that skip `initialize` (the stateless lifecycle) name themselves on each request.
+        if self
+            .actor
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_none()
+            && let Some(info) = context.meta.client_info()
+        {
+            self.remember_actor(info.name);
+        }
         if request.name != "vault_guide" && self.open_vault(&context.peer).await.is_none() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(self.no_vault())]).into());
         }
@@ -3242,12 +3261,7 @@ impl ServerHandler for MosaicMcp {
         request: InitializeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
-        let name = request.client_info.name.clone();
-        // A vault opened later picks the name up in `workspace()`.
-        if let Some(ws) = self.workspace() {
-            ws.set_actor(&name);
-        }
-        *self.actor.write().unwrap_or_else(|p| p.into_inner()) = Some(name);
+        self.remember_actor(request.client_info.name.clone());
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }

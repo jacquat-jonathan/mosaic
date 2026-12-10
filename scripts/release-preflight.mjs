@@ -20,7 +20,10 @@ export function verifyChecks(runs, jobs, sha) {
   assert(jobs.every(j => j.status === 'completed' && j.conclusion === 'success'), 'Check run includes unsuccessful jobs');
   return run;
 }
-export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jacquat-jonathan/mosaic', api } = {}) {
+// preTag runs every publication check except the two on the remote tag, so a release can be
+// verified before its tag is pushed; once pushed, a tag can only be replaced by exception.
+export function preflight({ cwd = process.cwd(), tag, local = false, preTag = false, repo = 'jacquat-jonathan/mosaic', api } = {}) {
+  assert(!(local && preTag), 'Choose --local or --pre-tag, not both');
   assert.match(tag ?? '', /^v\d+\.\d+\.\d+$/, 'Expected vX.Y.Z tag');
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/, 'Invalid repository');
   const git = (...args) => exec('git', args, cwd);
@@ -42,13 +45,15 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   const changelog = source('CHANGELOG.md');
   assert.equal(releaseNotes(changelog, 'Unreleased', { allowEmpty: true }).notes.length, 0, 'Unreleased must be empty');
   releaseNotes(changelog, version);
-  const result = { tag, tagObject, commit, version, mode: local ? 'local-metadata-only' : 'publication-preflight' };
+  const result = { tag, tagObject, commit, version, mode: local ? 'local-metadata-only' : preTag ? 'pre-tag-publication-preflight' : 'publication-preflight' };
   if (local) return result;
   const main = git('rev-parse', 'refs/remotes/origin/main');
   git('merge-base', '--is-ancestor', commit, main);
   const remote = new Map(git('ls-remote', 'origin', ref, `${ref}^{}`, 'refs/heads/main').split('\n').map(line => line.split(/\s+/).reverse()));
-  assert.equal(remote.get(ref), tagObject, 'Remote tag object changed or missing');
-  assert.equal(remote.get(`${ref}^{}`), commit, 'Remote tag target changed');
+  if (!preTag) {
+    assert.equal(remote.get(ref), tagObject, 'Remote tag object changed or missing');
+    assert.equal(remote.get(`${ref}^{}`), commit, 'Remote tag target changed');
+  }
   const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
   const remoteMain = remote.get('refs/heads/main');
   assert.match(remoteMain ?? '', /^[0-9a-f]{40}$/, 'Remote main missing');
@@ -98,6 +103,6 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2), tag = args.find(a => /^v\d/.test(a));
-  assert(args.every(a => a === tag || a === '--local'), 'Usage: release-preflight.mjs vX.Y.Z [--local]');
-  console.log(JSON.stringify(preflight({ tag, local: args.includes('--local'), repo: process.env.GH_REPO }), null, 2));
+  assert(args.every(a => a === tag || a === '--local' || a === '--pre-tag'), 'Usage: release-preflight.mjs vX.Y.Z [--local | --pre-tag]');
+  console.log(JSON.stringify(preflight({ tag, local: args.includes('--local'), preTag: args.includes('--pre-tag'), repo: process.env.GH_REPO }), null, 2));
 }

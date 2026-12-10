@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, existsSync, statSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { preflight, requiredJobs, verifyChecks } from '../release-preflight.mjs';
 import { releaseNotes, notesMarkdown, releaseDocument } from '../release-notes.mjs';
@@ -260,4 +260,19 @@ test('a main that moved forward after the checkout fetched it still passes; a re
   assert.deepEqual(compared, [`repos/jacquat-jonathan/mosaic/compare/${sha}...${newer}`]);
   assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: api('diverged') }), /not a fast-forward/);
   assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: api('behind') }), /not a fast-forward/);
+});
+test('pre-tag preflight checks the merged release before its tag is pushed', t => {
+  const f = released(t), commit = f.git('rev-parse', 'HEAD');
+  f.git('checkout', 'main'); f.git('merge', '--no-ff', 'release/0.2.0', '-m', 'Merge release PR');
+  const sha = f.git('rev-parse', 'HEAD'); f.git('push', 'origin', 'main'); f.git('checkout', 'release/0.2.0');
+  assert.equal(f.git('ls-remote', 'origin', 'refs/tags/v0.2.0'), '');
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: apiFor(sha) }), /Remote tag object/);
+  const result = preflight({ cwd: f.root, tag: 'v0.2.0', preTag: true, api: apiFor(sha) });
+  assert.equal(result.mode, 'pre-tag-publication-preflight'); assert.equal(result.merge, sha); assert.equal(result.commit, commit);
+  // Everything else still runs: a red main Check fails.
+  const red = path => path.includes('/jobs?') ? { jobs: jobs().map((j, i) => i ? j : { ...j, conclusion: 'cancelled' }), total_count: requiredJobs.length } : apiFor(sha)(path);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', preTag: true, api: red }), /Required job not successful/);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', local: true, preTag: true }), /not both/);
+  const cli = spawnSync(process.execPath, [resolve(source, 'scripts/release-preflight.mjs'), 'v0.2.0', '--bogus'], { cwd: f.root, encoding: 'utf8' });
+  assert.match(cli.stderr, /--pre-tag/);
 });

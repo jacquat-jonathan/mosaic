@@ -192,7 +192,19 @@ git merge-base --is-ancestor "$release_commit" origin/main
 gh run list --repo "$release_repo" --workflow check.yml --branch main --limit 5
 ```
 
-Confirm the main check for the relevant merge is green. If the shell was restarted,
+Once the main `Check` run of the release's merge has finished, run the publication
+preflight before pushing the tag. From the exact release commit (the release branch), it
+checks everything the release workflow checks except the remote tag: tag metadata, the
+earliest main merge containing the release and its tree, and that merge's `Check` run and
+every required job:
+
+```sh
+git checkout "release/$release_version"
+GH_REPO="$release_repo" node scripts/release-preflight.mjs "$release_tag" --pre-tag
+```
+
+Fix any failure now: once the tag is pushed, the tag ruleset makes a fix cost a new patch
+version or a tag-replacement exception. If the shell was restarted,
 restore `release_version`, `release_tag`, `release_repo`, and the recorded release
 commit SHA; never reconstruct the SHA from the latest `main` tip.
 

@@ -1,0 +1,72 @@
+{
+  "about": "Markdown parsing cases shared by crates/mosaic-core/src/parse.rs and ui/src/parse.test.ts, so the Rust parser and the UI's copies of its patterns can't drift apart. `wikiInner` and `lineTags` run on both sides (parse.rs split_wiki_inner and tags_in; links.ts parseWikiLink, WIKI_RE and TAG_RE). `notes` runs whole notes through parse.rs only, because the UI reads links, tags and tasks from the index rather than parsing notes itself. Add a case here, not in one suite.",
+  "wikiInner": [
+    { "why": "plain target", "inner": "Plan", "target": "Plan", "heading": null, "block": null, "alias": null },
+    { "why": "alias", "inner": "Plan|the plan", "target": "Plan", "heading": null, "block": null, "alias": "the plan" },
+    { "why": "pipe escaped in a table cell", "inner": "Plan\\|the plan", "target": "Plan", "heading": null, "block": null, "alias": "the plan" },
+    { "why": "heading and escaped alias", "inner": "Spec#Rollout\\|rollout", "target": "Spec", "heading": "Rollout", "block": null, "alias": "rollout" },
+    { "why": "heading", "inner": "Spec#Rollout plan", "target": "Spec", "heading": "Rollout plan", "block": null, "alias": null },
+    { "why": "block", "inner": "Spec^abc-1", "target": "Spec", "heading": null, "block": "abc-1", "alias": null },
+    { "why": "folder path and spaces", "inner": " Projects/My Note ", "target": "Projects/My Note", "heading": null, "block": null, "alias": null },
+    { "why": "empty alias", "inner": "Plan|", "target": "Plan", "heading": null, "block": null, "alias": null }
+  ],
+  "lineTags": [
+    { "why": "tags after spaces, parentheses and commas", "line": "#one and (#two),#three", "tags": ["one", "two", "three"] },
+    { "why": "a heading marker is not a tag", "line": "# Heading", "tags": [] },
+    { "why": "numbers alone are not a tag", "line": "issue #123 and #1st", "tags": ["1st"] },
+    { "why": "inside a word is not a tag", "line": "C# and a#b", "tags": [] },
+    { "why": "nested tags and accents", "line": "#area/work #café", "tags": ["area/work", "café"] }
+  ],
+  "notes": [
+    {
+      "why": "aliased link in a table keeps its target",
+      "text": "| Link |\n| --- |\n| [[Plan\\|the plan]] |\n",
+      "links": [{ "target": "Plan", "heading": null, "alias": "the plan", "embed": false, "targetText": "Plan" }]
+    },
+    {
+      "why": "in-page anchors are not tags",
+      "text": "- [Install](#install)\n- [Usage](<#usage>)\n- [Site](https://example.com/#top)\n#real\n",
+      "tags": ["real"],
+      "links": []
+    },
+    {
+      "why": "a fence indented inside a list item is code",
+      "text": "- step\n\n    ```sh\n    #include x\n    [[ -f x ]]\n    - [ ] sample\n    ```\n- [ ] real\n",
+      "tags": [],
+      "links": [],
+      "tasks": [[8, " ", "real"]]
+    },
+    {
+      "why": "links and tags inside code are ignored",
+      "text": "`[[Not]]` and `#not` but [[Yes]] #yes\n```\n[[No]] #no\n```\n",
+      "tags": ["yes"],
+      "links": [{ "target": "Yes", "heading": null, "alias": null, "embed": false, "targetText": "Yes" }]
+    },
+    {
+      "why": "embeds, headings and Markdown links",
+      "text": "![[diagram.png]] [[Spec#Rollout|r]] [doc](My%20Note.md#Part)\n",
+      "links": [
+        { "target": "diagram.png", "heading": null, "alias": null, "embed": true, "targetText": "diagram.png" },
+        { "target": "Spec", "heading": "Rollout", "alias": "r", "embed": false, "targetText": "Spec" },
+        { "target": "My Note.md", "heading": "Part", "alias": "doc", "embed": false, "targetText": "My%20Note.md" }
+      ]
+    },
+    {
+      "why": "task marks, nesting, due dates and state comments",
+      "text": "- [ ] Write 📅 2026-10-05 <!-- mosaic:state=doing -->\n    - [x] Outline\n- [>] Moved\n- [-] Dropped\n",
+      "tasks": [
+        [1, " ", "Write 📅 2026-10-05 <!-- mosaic:state=doing -->"],
+        [2, "x", "Outline"],
+        [3, ">", "Moved"],
+        [4, "-", "Dropped"]
+      ]
+    },
+    {
+      "why": "a byte order mark keeps frontmatter and title",
+      "text": "﻿---\ntags: [project]\naliases: [Home page]\n---\n# Welcome\n",
+      "tags": ["project"],
+      "aliases": ["Home page"],
+      "title": "Welcome"
+    }
+  ]
+}

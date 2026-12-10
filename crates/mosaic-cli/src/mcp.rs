@@ -1449,10 +1449,14 @@ impl MosaicMcp {
     )]
     async fn search(&self, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
         self.fresh();
-        self.ws()
+        let mut hits = self
+            .ws()
             .search(&a.query, a.limit.unwrap_or(20))
-            .map_err(err)
-            .and_then(ok)
+            .map_err(err)?;
+        for h in &mut hits {
+            h.snippet = h.snippet_marked("**", "**");
+        }
+        ok(hits)
     }
 
     #[tool(
@@ -2793,7 +2797,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Rebuild the search index from the vault's files, re-reading every file (a full rescan; it can take a while in a large vault). Changes no notes and no app data: the index is a cache derived from the files, so it is allowed whatever folders you may change. Returns indexed, removed and unchanged counts."
+        description = "Rebuild the search index from the vault's files, re-reading every file (a full rescan; it can take a while in a large vault). Changes no notes and no app data: the index is a cache derived from the files, so it is allowed whatever folders you may change. Returns indexed, removed and unchanged counts, and too_large: text files over 32 MB, which are listed but not read."
     )]
     async fn rebuild_index(&self) -> ToolResult {
         let ws = self.ws();

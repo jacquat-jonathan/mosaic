@@ -11,7 +11,7 @@ import { SearchPanel } from "./SearchPanel";
 const hit = (title: string): SearchHit => ({
   path: `Notes/${title}.md`,
   title,
-  snippet: "Safe **match** <img src=x>",
+  snippet: "Safe **bold** \uE000match\uE001 <img src=x>",
   score: 1,
 });
 beforeEach(() => {
@@ -30,7 +30,9 @@ test("search results preserve plain-text snippets, keyboard opening and Escape c
   const input = screen.getByRole("textbox", { name: "Search notes" });
   fireEvent.change(input, { target: { value: "match" } });
   await screen.findByTitle("Notes/Found.md");
-  expect(container.querySelector("mark")?.textContent).toBe("match");
+  // Only the core's markers highlight; a `**` written in the note stays as text.
+  expect([...container.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["match"]);
+  expect(container.textContent).toContain("**bold**");
   expect(container.querySelector("img")).toBeNull();
   fireEvent.keyDown(input, { key: "Enter", metaKey: true });
   expect(open).toHaveBeenCalledWith("Notes/Found.md", { newTab: true });

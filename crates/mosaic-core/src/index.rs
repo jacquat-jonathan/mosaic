@@ -13,14 +13,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-/// Text files above this size are listed but their content isn't indexed.
-const MAX_INDEXED_BYTES: u64 = 2 * 1024 * 1024;
+/// The searchable text kept per file; links, tags and tasks are read from the whole file.
+const MAX_INDEXED_BYTES: usize = 2 * 1024 * 1024;
+/// Text files above this size are listed but not read at all (counted as `too_large`).
+const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// Bump when the tables or what's extracted from files change: the index is then rebuilt from scratch.
 /// 2: Excalidraw text only, canvas backlink context, chart data files as embeds.
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
 /// 4: checkbox tasks (`tasks`), for task queries.
-/// 5: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
-const SCHEMA_VERSION: i64 = 5;
+/// 5: escaped-pipe aliases in tables, anchor links, fences in list items, byte order marks.
+/// 6: substring search for CJK text (`fts_cjk`).
+/// 7: tags folded to lower case in Rust (`tags.key`), for non-ASCII tags.
+/// 8: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
+const SCHEMA_VERSION: i64 = 8;
 
 pub struct Index {
     conn: Connection,
@@ -39,6 +44,26 @@ pub struct SyncStats {
     /// Files and folders that couldn't be read: kept as they were in the index (a folder) or
     /// listed without their content (a file), and tried again on the next sync.
     pub unreadable: usize,
+    /// Text files too large to read: listed, but their content, links, tags and tasks aren't indexed.
+    pub too_large: usize,
+}
+
+/// What `Index::ranked` found: the FTS query, the CJK substrings and the hits with their rowids.
+struct Ranked {
+    text_query: Option<String>,
+    cjk: Vec<String>,
+    hits: Vec<(i64, SearchHit)>,
+}
+
+/// What `Index::index_entry` did with a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Indexed {
+    /// The index already held this content; nothing was rewritten.
+    Unchanged,
+    /// The file's rows were written (or removed, for a file that vanished).
+    Written,
+    /// A text file that couldn't be read: listed by name only, to be tried again.
+    Unreadable,
 }
 
 /// Files indexed per transaction in a sync: a write waits for one batch at most, not the walk.
@@ -78,6 +103,7 @@ impl SyncPlan {
             .cloned()
             .collect();
         let total = entries.len();
+        let too_large = entries.iter().filter(|e| too_large(e)).count();
         let changed: Vec<Entry> = entries
             .into_iter()
             .filter(|e| known.get(&e.path) != Some(&(e.mtime, e.size)))
@@ -87,6 +113,7 @@ impl SyncPlan {
             removed: removed.len(),
             unchanged: total - changed.len(),
             unreadable: skipped.len(),
+            too_large,
         };
         Ok(SyncPlan {
             changed,
@@ -125,7 +152,8 @@ impl SyncPlan {
 pub struct SearchHit {
     pub path: String,
     pub title: String,
-    /// Matching excerpt; matched terms are wrapped in `**`.
+    /// Matching excerpt; matched terms are wrapped in U+E000 and U+E001 (private-use characters, so
+    /// a `**` already in the note isn't taken for a match). See `SearchHit::snippet_marked`.
     pub snippet: String,
     pub score: f64,
 }
@@ -248,6 +276,55 @@ pub(crate) fn retry_busy<T>(mut f: impl FnMut() -> rusqlite::Result<T>) -> rusql
     }
 }
 
+/// Opens a match in a search snippet.
+pub const SNIPPET_OPEN: char = '\u{E000}';
+/// Closes a match in a search snippet.
+pub const SNIPPET_CLOSE: char = '\u{E001}';
+
+impl SearchHit {
+    /// The snippet with its matches wrapped in `open` and `close` (`**` for a terminal or an agent).
+    pub fn snippet_marked(&self, open: &str, close: &str) -> String {
+        self.snippet
+            .replace(SNIPPET_OPEN, open)
+            .replace(SNIPPET_CLOSE, close)
+    }
+}
+
+/// Chinese, Japanese and Korean text, which isn't split into words by spaces: searched as
+/// substrings in `fts_cjk` rather than by word prefix.
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c,
+            '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF66}'..='\u{FF9F}' | '\u{20000}'..='\u{3134F}')
+    })
+}
+
+/// Whether SQLite finds the database file damaged (not a busy or locked one).
+fn damaged(conn: &Connection) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)) {
+        Ok(result) => result != "ok",
+        Err(rusqlite::Error::SqliteFailure(f, _)) => {
+            matches!(f.code, DatabaseCorrupt | NotADatabase)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Removes an index database and its WAL and shared-memory files.
+fn remove_db(db: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let path = PathBuf::from(format!("{}{suffix}", db.display()));
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::io(path.display().to_string(), e)),
+        }
+    }
+    Ok(())
+}
+
 fn sql_err(e: rusqlite::Error) -> Error {
     Error::Io {
         path: "index".into(),
@@ -297,6 +374,11 @@ fn extract(path: &str, kind: FileKind, text: &str) -> Extracted {
             contexts: Vec::new(),
         },
     }
+}
+
+/// A text file too large to read for the index.
+fn too_large(e: &Entry) -> bool {
+    e.kind.is_some_and(|k| k.is_text()) && e.size > MAX_READ_BYTES
 }
 
 /// An embed found outside Markdown (a canvas file card, a chart's data file).
@@ -521,10 +603,39 @@ impl Index {
         if let Some(dir) = db.parent() {
             std::fs::create_dir_all(dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
         }
-        let conn = Connection::open(db).map_err(sql_err)?;
-        let mut index = Self::init(conn)?;
+        let (mut index, reset) = match Self::init(Connection::open(db).map_err(sql_err)?) {
+            Ok(opened) => opened,
+            // A damaged database (a full disk, a cleaner that removed the WAL) is only a cache
+            // of the vault: start a new one instead of failing on every open.
+            Err(e) => {
+                if !damaged(&Connection::open(db).map_err(sql_err)?) {
+                    return Err(e);
+                }
+                remove_db(db)?;
+                Self::init(Connection::open(db).map_err(sql_err)?)?
+            }
+        };
         index.path = Some(db.to_path_buf());
+        if reset {
+            // Other processes' freshness leases describe tables that are gone.
+            index.invalidate_watch();
+        }
         Ok(index)
+    }
+
+    /// Starts a new database file when this one is damaged; true when it did. Reopen readers.
+    pub(crate) fn recover(&mut self) -> Result<bool> {
+        let Some(db) = self.path.clone() else {
+            return Ok(false);
+        };
+        if !damaged(&self.conn) {
+            return Ok(false);
+        }
+        // The damaged connection stays usable as it is until the new file is open; it keeps the
+        // removed file's data until it's dropped.
+        remove_db(&db)?;
+        *self = Self::open_at(&db)?;
+        Ok(true)
     }
 
     /// A second, read-only connection to the same database. With WAL it reads the last committed
@@ -618,10 +729,11 @@ impl Index {
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory().map_err(sql_err)?)
+        Ok(Self::init(Connection::open_in_memory().map_err(sql_err)?)?.0)
     }
 
-    fn init(mut conn: Connection) -> Result<Self> {
+    /// Opens the schema; true when the tables were (re)created.
+    fn init(mut conn: Connection) -> Result<(Self, bool)> {
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(sql_err)?;
         // Switching to WAL needs the file to itself for a moment: wait while another process has it.
@@ -637,9 +749,16 @@ impl Index {
         let version: i64 = tx
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(sql_err)?;
-        if version != SCHEMA_VERSION {
+        if version > SCHEMA_VERSION {
+            // Dropping it would empty the index under the newer Mosaic that uses it.
+            return Err(Error::Invalid(format!(
+                "the search index was made by a newer Mosaic (version {version}); update this one"
+            )));
+        }
+        let reset = version != SCHEMA_VERSION;
+        if reset {
             tx.execute_batch(
-                "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks;",
+                "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_cjk; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks;",
             )
             .map_err(sql_err)?;
         }
@@ -652,11 +771,12 @@ impl Index {
                 embed INTEGER NOT NULL, markdown INTEGER NOT NULL, line INTEGER NOT NULL, context TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS links_key ON links(key);
              CREATE INDEX IF NOT EXISTS links_src ON links(src);
-             CREATE TABLE IF NOT EXISTS tags (path TEXT NOT NULL, tag TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS tags_tag ON tags(tag COLLATE NOCASE);
+             CREATE TABLE IF NOT EXISTS tags (path TEXT NOT NULL, tag TEXT NOT NULL, key TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS tags_key ON tags(key);
              CREATE INDEX IF NOT EXISTS tags_path ON tags(path);
              CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path, title, body, tokenize = 'unicode61 remove_diacritics 2');
              CREATE TABLE IF NOT EXISTS fts_paths (rowid INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+             CREATE VIRTUAL TABLE IF NOT EXISTS fts_cjk USING fts5(body, tokenize = 'trigram');
              CREATE TABLE IF NOT EXISTS tasks (
                 path TEXT NOT NULL, line INTEGER NOT NULL, mark TEXT NOT NULL, text TEXT NOT NULL,
                 depth INTEGER NOT NULL, parent INTEGER, due TEXT);
@@ -666,11 +786,14 @@ impl Index {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(sql_err)?;
         tx.commit().map_err(sql_err)?;
-        Ok(Index {
-            conn,
-            files: RwLock::new(None),
-            path: None,
-        })
+        Ok((
+            Index {
+                conn,
+                files: RwLock::new(None),
+                path: None,
+            },
+            reset,
+        ))
     }
 
     fn invalidate(&self) {
@@ -762,8 +885,9 @@ impl Index {
         let mut unreadable = 0;
         for e in changed {
             match vault.stat(&e.path) {
+                // Sync and full rebuilds re-extract every file they're given, unchanged or not.
                 Ok(now) if !now.is_dir => {
-                    if !Self::index_entry(&tx, vault, &now)? {
+                    if Self::index_entry(&tx, vault, &now, true)? == Indexed::Unreadable {
                         unreadable += 1;
                     }
                 }
@@ -773,8 +897,32 @@ impl Index {
                 Err(error) => return Err(error),
             }
         }
+        // The plan listed these as gone, but a file can come back between the listing and this
+        // batch (a checkout, a delete-then-create save) and be indexed by the watcher meanwhile.
+        // Only a path its folder lists again under that exact name counts as back: on a
+        // case-insensitive disk `ideas.md` still stats after a rename to `Ideas.md`, and an
+        // excluded file still stats but isn't listed.
+        let mut listings: HashMap<String, HashMap<String, Entry>> = HashMap::new();
         for path in removed {
-            Self::delete_rows(&tx, path)?;
+            let parent = path.rsplit_once('/').map_or("", |(p, _)| p).to_string();
+            if !listings.contains_key(&parent) {
+                let listed = match vault.list(&parent, false) {
+                    Ok(entries) => entries
+                        .into_iter()
+                        .filter(|e| !e.is_dir)
+                        .map(|e| (e.path.clone(), e))
+                        .collect(),
+                    Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => HashMap::new(),
+                    Err(error) => return Err(error),
+                };
+                listings.insert(parent.clone(), listed);
+            }
+            match listings[&parent].get(path) {
+                Some(now) => {
+                    Self::index_entry(&tx, vault, now, true)?;
+                }
+                None => Self::delete_rows(&tx, path)?,
+            }
         }
         tx.commit().map_err(sql_err)?;
         self.invalidate();
@@ -789,6 +937,7 @@ impl Index {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_err)?;
+        let mut changed = false;
         // Rows are keyed by the spelling the vault lists. On a case-insensitive volume `plan.md`
         // still opens `Plan.md` after a case-only rename, so rows under another spelling of the
         // same path are forgotten rather than indexed again.
@@ -800,6 +949,7 @@ impl Index {
             Err(_) => (path.to_string(), path.to_string()),
         };
         if spelled != path {
+            changed = true;
             Self::forget_tx(&tx, &path)?;
         }
         match vault.stat(&spelled) {
@@ -809,17 +959,22 @@ impl Index {
                     .into_iter()
                     .filter(|c| !c.is_dir)
                 {
-                    Self::index_entry(&tx, vault, &child)?;
+                    changed |= Self::index_entry(&tx, vault, &child, false)? != Indexed::Unchanged;
                 }
             }
             Ok(e) => {
-                Self::index_entry(&tx, vault, &e)?;
+                changed = Self::index_entry(&tx, vault, &e, false)? != Indexed::Unchanged;
             }
-            Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => Self::forget_tx(&tx, &spelled)?,
+            Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
+                changed = true;
+                Self::forget_tx(&tx, &spelled)?;
+            }
             Err(e) => return Err(e),
         }
         tx.commit().map_err(sql_err)?;
-        self.invalidate();
+        if changed {
+            self.invalidate();
+        }
         Ok(())
     }
 
@@ -864,6 +1019,7 @@ impl Index {
             "DELETE FROM tags WHERE path = ?1",
             "DELETE FROM tasks WHERE path = ?1",
             "DELETE FROM fts WHERE rowid = (SELECT rowid FROM fts_paths WHERE path = ?1)",
+            "DELETE FROM fts_cjk WHERE rowid = (SELECT rowid FROM fts_paths WHERE path = ?1)",
             "DELETE FROM fts_paths WHERE path = ?1",
         ] {
             tx.execute(sql, [path]).map_err(sql_err)?;
@@ -871,26 +1027,32 @@ impl Index {
         Ok(())
     }
 
-    /// Indexes one file. Returns `false` when it is a text file that couldn't be read: it is then
-    /// listed by name only, with an mtime no file has, so the next sync tries it again.
-    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<bool> {
+    /// Indexes one file. Unless `force`, a file whose content the index already holds (an app save
+    /// followed by its watcher event, or a folder event over unchanged files) is left as is
+    /// (`Indexed::Unchanged`). A text file that couldn't be read is listed by name only, with an
+    /// mtime no file has, so the next sync tries it again (`Indexed::Unreadable`).
+    fn index_entry(
+        tx: &rusqlite::Transaction,
+        vault: &Vault,
+        e: &Entry,
+        force: bool,
+    ) -> Result<Indexed> {
         // Rows are keyed by the spelling the vault lists, never by a caller's variant of it.
         debug_assert_eq!(
             vault.spelled(&e.path).ok().as_deref(),
             Some(e.path.as_str()),
             "index row not spelled as on disk"
         );
-        Self::delete_rows(tx, &e.path)?;
         let kind = e.kind.unwrap_or(FileKind::Other);
         let mut readable = true;
-        let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
+        let text = if kind.is_text() && !too_large(e) {
             // Invalid UTF-8 is a non-text file. An unreadable text file (no permission, an
             // iCloud file offline) must not stop the scan, nor be stored as indexed.
             match vault.read_bytes(&e.path) {
                 Ok(bytes) => String::from_utf8(bytes).ok(),
                 Err(Error::NotFound(_)) => {
                     Self::delete_rows(tx, &e.path)?;
-                    return Ok(true);
+                    return Ok(Indexed::Written);
                 }
                 Err(_) => {
                     readable = false;
@@ -900,8 +1062,40 @@ impl Index {
         } else {
             None
         };
+        let hash = text.as_ref().map(|t| hash_bytes(t.as_bytes()));
+        let kind_name = serde_json::to_value(kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let stored: Option<(String, i64, i64, Option<String>)> = tx
+            .query_row(
+                "SELECT kind, size, mtime, hash FROM files WHERE path = ?1",
+                [&e.path],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        if let Some((k, size, mtime, h)) = stored.filter(|_| !force && readable)
+            && k == kind_name
+            && h == hash
+        {
+            // Same content: what's extracted can't differ. Without text, same size and time.
+            let same_stat = size == e.size as i64 && mtime == e.mtime as i64;
+            if h.is_some() && !same_stat {
+                tx.execute(
+                    "UPDATE files SET size = ?2, mtime = ?3 WHERE path = ?1",
+                    params![e.path, e.size as i64, e.mtime as i64],
+                )
+                .map_err(sql_err)?;
+                return Ok(Indexed::Written);
+            }
+            if same_stat {
+                return Ok(Indexed::Unchanged);
+            }
+        }
+        Self::delete_rows(tx, &e.path)?;
         let name = crate::links::file_name(&e.path).to_string();
-        let ex = match &text {
+        let mut ex = match &text {
             Some(t) => extract(&e.path, kind, t),
             None => Extracted {
                 title: name.clone(),
@@ -910,7 +1104,13 @@ impl Index {
                 contexts: Vec::new(),
             },
         };
-        let hash = text.as_ref().map(|t| hash_bytes(t.as_bytes()));
+        if ex.body.len() > MAX_INDEXED_BYTES {
+            let mut end = MAX_INDEXED_BYTES;
+            while !ex.body.is_char_boundary(end) {
+                end -= 1;
+            }
+            ex.body.truncate(end);
+        }
         // Frontmatter as a JSON object (dates stay strings), for structured queries.
         let props = ex
             .parsed
@@ -923,7 +1123,7 @@ impl Index {
             "INSERT INTO files (path, kind, size, mtime, hash, title, aliases, props) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 e.path,
-                serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+                kind_name,
                 e.size as i64,
                 if readable { e.mtime as i64 } else { -1 },
                 hash,
@@ -961,8 +1161,8 @@ impl Index {
         }
         for t in &ex.parsed.tags {
             tx.execute(
-                "INSERT INTO tags (path, tag) VALUES (?1, ?2)",
-                params![e.path, t],
+                "INSERT INTO tags (path, tag, key) VALUES (?1, ?2, ?3)",
+                params![e.path, t, t.to_lowercase()],
             )
             .map_err(sql_err)?;
         }
@@ -987,17 +1187,111 @@ impl Index {
             params![searchable_path, ex.title, ex.body],
         )
         .map_err(sql_err)?;
+        let rowid = tx.last_insert_rowid();
         // The FTS path column is tokenized for matching; map its rowid back to the real path.
         tx.execute(
             "INSERT INTO fts_paths (rowid, path) VALUES (?1, ?2)",
-            params![tx.last_insert_rowid(), e.path],
+            params![rowid, e.path],
         )
         .map_err(sql_err)?;
-        Ok(readable)
+        if has_cjk(&ex.title) || has_cjk(&ex.body) {
+            tx.execute(
+                "INSERT INTO fts_cjk (rowid, body) VALUES (?1, ?2)",
+                params![rowid, format!("{}\n{}", ex.title, ex.body)],
+            )
+            .map_err(sql_err)?;
+        }
+        Ok(if readable {
+            Indexed::Written
+        } else {
+            Indexed::Unreadable
+        })
     }
 
     /// Full-text search over path, title and content. Supports `tag:name` and `path:folder` filters.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        let ranked = self.ranked(query, limit)?;
+        let mut hits = Vec::with_capacity(ranked.hits.len());
+        // Snippets only for the hits returned: one per match before the cut would cost most of
+        // a broad search.
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT snippet(fts, 2, '{SNIPPET_OPEN}', '{SNIPPET_CLOSE}', '…', 14) FROM fts WHERE fts MATCH ?1 AND rowid = ?2"
+            ))
+            .map_err(sql_err)?;
+        for (rowid, mut hit) in ranked.hits {
+            if let Some(q) = &ranked.text_query {
+                hit.snippet = stmt
+                    .query_row(params![q, rowid], |r| r.get(0))
+                    .optional()
+                    .map_err(sql_err)?
+                    .unwrap_or_default();
+            } else if let Some(term) = ranked.cjk.first() {
+                hit.snippet = self.substring_snippet(rowid, term)?;
+            }
+            hits.push(hit);
+        }
+        Ok(hits)
+    }
+
+    /// A snippet around the first place `term` occurs in a file's text, for substring matches.
+    fn substring_snippet(&self, rowid: i64, term: &str) -> Result<String> {
+        let body: Option<String> = self
+            .conn
+            .query_row("SELECT body FROM fts WHERE rowid = ?1", [rowid], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)?;
+        let body = body.unwrap_or_default();
+        let lower = body.to_lowercase();
+        let Some(at) = body.find(term).or_else(|| {
+            (lower.len() == body.len())
+                .then(|| lower.find(&term.to_lowercase()))
+                .flatten()
+        }) else {
+            return Ok(String::new());
+        };
+        let end = at + term.len();
+        // Lower-casing can move offsets (`K` is 3 bytes, `k` 1): never slice off a character.
+        let (Some(head), Some(hit), Some(rest)) =
+            (body.get(..at), body.get(at..end), body.get(end..))
+        else {
+            return Ok(String::new());
+        };
+        let before: String = head
+            .chars()
+            .rev()
+            .take(20)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let after: String = rest.chars().take(30).collect();
+        let lead = if before.len() < at { "…" } else { "" };
+        let tail = if end + after.len() < body.len() {
+            "…"
+        } else {
+            ""
+        };
+        Ok(format!(
+            "{lead}{before}{SNIPPET_OPEN}{hit}{SNIPPET_CLOSE}{after}{tail}"
+        ))
+    }
+
+    /// The paths `search` would return, best first, without a limit or snippets (for queries).
+    pub fn search_paths(&self, query: &str) -> Result<Vec<String>> {
+        Ok(self
+            .ranked(query, usize::MAX)?
+            .hits
+            .into_iter()
+            .map(|(_, h)| h.path)
+            .collect())
+    }
+
+    /// The hits of `search` with their FTS rowids, without snippets.
+    fn ranked(&self, query: &str, limit: usize) -> Result<Ranked> {
         let mut terms = Vec::new();
         let mut tag_filter: Option<String> = None;
         let mut path_filter: Option<String> = None;
@@ -1010,31 +1304,99 @@ impl Index {
                 terms.push(word);
             }
         }
+        // CJK words match anywhere in a run of text, not only at its start.
+        let (cjk, terms): (Vec<&str>, Vec<&str>) = terms.into_iter().partition(|w| has_cjk(w));
+        let cjk: Vec<String> = cjk.iter().map(|w| w.replace('"', "")).collect();
+        let cjk_rows = if cjk.is_empty() {
+            None
+        } else {
+            Some(self.cjk_rows(&cjk)?)
+        };
         let text_query = fts_query(&terms.join(" "));
+        let tagged: Option<HashSet<String>> = match &tag_filter {
+            Some(t) => Some(self.paths_with_tag(t)?.into_iter().collect()),
+            None => None,
+        };
+        // Filters run as rows arrive in rank order, so a filtered search reads past the top
+        // matches until it has `limit` hits instead of filtering a cut that may hold none.
+        let keep = |path: &str| {
+            let in_path = path_filter.as_ref().is_none_or(|p| {
+                let lower = path.to_lowercase();
+                lower == *p || lower.starts_with(&format!("{p}/"))
+            });
+            in_path && tagged.as_ref().is_none_or(|t| t.contains(path))
+        };
+        let in_cjk = |rowid: i64| cjk_rows.as_ref().is_none_or(|r| r.contains(&rowid));
+        let filtered = tagged.is_some() || path_filter.is_some() || cjk_rows.is_some();
         let mut hits = Vec::new();
-        if let Some(q) = text_query {
+        if let Some(q) = &text_query {
             let mut stmt = self
                 .conn
                 .prepare_cached(
-                    "SELECT p.path, f.title, snippet(fts, 2, '**', '**', '…', 14), bm25(fts, 4.0, 8.0, 1.0)
+                    "SELECT p.path, f.title, fts.rowid, bm25(fts, 4.0, 8.0, 1.0)
                      FROM fts JOIN fts_paths p ON p.rowid = fts.rowid JOIN files f ON f.path = p.path
                      WHERE fts MATCH ?1 ORDER BY bm25(fts, 4.0, 8.0, 1.0) LIMIT ?2",
                 )
                 .map_err(sql_err)?;
+            let sql_limit = if filtered {
+                -1
+            } else {
+                i64::try_from(limit).unwrap_or(-1)
+            };
             let rows = stmt
-                .query_map(params![q, (limit * 4).max(50) as i64], |r| {
-                    Ok(SearchHit {
-                        path: r.get(0)?,
-                        title: r.get(1)?,
-                        snippet: r.get(2)?,
-                        score: -r.get::<_, f64>(3)?,
-                    })
+                .query_map(params![q, sql_limit], |r| {
+                    Ok((
+                        r.get::<_, i64>(2)?,
+                        SearchHit {
+                            path: r.get(0)?,
+                            title: r.get(1)?,
+                            snippet: String::new(),
+                            score: -r.get::<_, f64>(3)?,
+                        },
+                    ))
                 })
                 .map_err(sql_err)?;
             for h in rows {
-                hits.push(h.map_err(sql_err)?);
+                if hits.len() >= limit {
+                    break;
+                }
+                let h = h.map_err(sql_err)?;
+                if in_cjk(h.0) && keep(&h.1.path) {
+                    hits.push(h);
+                }
             }
-        } else if tag_filter.is_some() || path_filter.is_some() {
+        } else if let Some(rows) = &cjk_rows {
+            let ids: Vec<i64> = rows.iter().copied().collect();
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "SELECT p.rowid, p.path, f.title FROM fts_paths p JOIN files f ON f.path = p.path
+                     WHERE p.rowid IN (SELECT value FROM json_each(?1)) ORDER BY p.path",
+                )
+                .map_err(sql_err)?;
+            let rows = stmt
+                .query_map([serde_json::to_string(&ids).unwrap_or_default()], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        SearchHit {
+                            path: r.get(1)?,
+                            title: r.get(2)?,
+                            snippet: String::new(),
+                            score: 0.0,
+                        },
+                    ))
+                })
+                .map_err(sql_err)?;
+            for h in rows {
+                if hits.len() >= limit {
+                    break;
+                }
+                let h = h.map_err(sql_err)?;
+                if keep(&h.1.path) {
+                    hits.push(h);
+                }
+            }
+        } else if filtered {
             let mut stmt = self
                 .conn
                 .prepare_cached("SELECT path, title FROM files ORDER BY path")
@@ -1050,21 +1412,47 @@ impl Index {
                 })
                 .map_err(sql_err)?;
             for h in rows {
-                hits.push(h.map_err(sql_err)?);
+                if hits.len() >= limit {
+                    break;
+                }
+                let h = h.map_err(sql_err)?;
+                if keep(&h.path) {
+                    hits.push((0, h));
+                }
             }
         }
-        if let Some(p) = &path_filter {
-            hits.retain(|h| {
-                let lower = h.path.to_lowercase();
-                lower == *p || lower.starts_with(&format!("{p}/"))
+        Ok(Ranked {
+            text_query,
+            cjk,
+            hits,
+        })
+    }
+
+    /// The FTS rowids of files containing every one of `terms` as a substring.
+    fn cjk_rows(&self, terms: &[String]) -> Result<HashSet<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT rowid FROM fts_cjk WHERE body LIKE ?1 ESCAPE '\\'")
+            .map_err(sql_err)?;
+        let mut out: Option<HashSet<i64>> = None;
+        for term in terms {
+            let pattern = format!(
+                "%{}%",
+                term.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            );
+            let rows: HashSet<i64> = stmt
+                .query_map([pattern], |r| r.get(0))
+                .map_err(sql_err)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(sql_err)?;
+            out = Some(match out {
+                Some(prev) => prev.intersection(&rows).copied().collect(),
+                None => rows,
             });
         }
-        if let Some(t) = &tag_filter {
-            let tagged: HashSet<String> = self.paths_with_tag(t)?.into_iter().collect();
-            hits.retain(|h| tagged.contains(&h.path));
-        }
-        hits.truncate(limit);
-        Ok(hits)
+        Ok(out.unwrap_or_default())
     }
 
     /// Paths carrying `tag` or any nested tag under it (`area` matches `area/work`).
@@ -1072,13 +1460,19 @@ impl Index {
         let tag = tag.trim_start_matches('#');
         let mut stmt = self
             .conn
-            .prepare_cached("SELECT DISTINCT path FROM tags WHERE tag = ?1 COLLATE NOCASE OR tag LIKE ?2 ESCAPE '\\' ORDER BY path")
+            .prepare_cached(
+                "SELECT DISTINCT path FROM tags WHERE key = ?1 OR (key > ?2 AND key < ?3) ORDER BY path",
+            )
             .map_err(sql_err)?;
-        let like = format!("{}/%", tag.replace('%', "\\%").replace('_', "\\_"));
-        stmt.query_map(params![tag, like], |r| r.get(0))
-            .map_err(sql_err)?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(sql_err)
+        // Case folded in Rust (`Été` = `été`), which SQLite's NOCASE and lower() only do for ASCII.
+        // Nested tags are the keys between `tag/` and `tag0` ('0' follows '/').
+        let key = tag.to_lowercase();
+        stmt.query_map(params![key, format!("{key}/"), format!("{key}0")], |r| {
+            r.get(0)
+        })
+        .map_err(sql_err)?
+        .collect::<std::result::Result<_, _>>()
+        .map_err(sql_err)
     }
 
     /// Notes that link to (or embed) `path`.
@@ -1260,7 +1654,7 @@ impl Index {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT tag, COUNT(DISTINCT path) FROM tags GROUP BY lower(tag) ORDER BY 2 DESC, 1",
+                "SELECT tag, COUNT(DISTINCT path) FROM tags GROUP BY key ORDER BY 2 DESC, 1",
             )
             .map_err(sql_err)?;
         stmt.query_map([], |r| {
@@ -1276,13 +1670,27 @@ impl Index {
 
     /// Every checkbox task, in note order (for task queries in `crate::query`).
     pub fn tasks(&self) -> Result<Vec<TaskMeta>> {
+        self.tasks_where("1", "[]")
+    }
+
+    /// The tasks with a due date or in one of `paths`, in note order (for the calendar).
+    pub fn tasks_due_or_in(&self, paths: &[String]) -> Result<Vec<TaskMeta>> {
+        let paths = serde_json::to_string(paths).unwrap_or_else(|_| "[]".into());
+        self.tasks_where(
+            "due IS NOT NULL OR path IN (SELECT value FROM json_each(?1))",
+            &paths,
+        )
+    }
+
+    fn tasks_where(&self, condition: &str, arg: &str) -> Result<Vec<TaskMeta>> {
         let mut stmt = self
             .conn
-            .prepare_cached(
-                "SELECT path, line, mark, text, depth, parent, due FROM tasks ORDER BY path, line",
-            )
+            .prepare_cached(&format!(
+                "SELECT path, line, mark, text, depth, parent, due FROM tasks
+                 WHERE ({condition}) AND ?1 IS NOT NULL ORDER BY path, line"
+            ))
             .map_err(sql_err)?;
-        stmt.query_map([], |r| {
+        stmt.query_map([arg], |r| {
             Ok(TaskMeta {
                 path: r.get(0)?,
                 line: r.get::<_, i64>(1)? as usize,
@@ -1296,6 +1704,30 @@ impl Index {
         .map_err(sql_err)?
         .collect::<std::result::Result<_, _>>()
         .map_err(sql_err)
+    }
+
+    /// The paths of indexed Markdown notes, in path order.
+    pub fn note_paths(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path FROM files WHERE kind = 'markdown' ORDER BY path")
+            .map_err(sql_err)?;
+        stmt.query_map([], |r| r.get(0))
+            .map_err(sql_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_err)
+    }
+
+    /// Every (path, tag) pair, for counting tags over the notes a caller may see.
+    pub fn tag_rows(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path, tag FROM tags")
+            .map_err(sql_err)?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(sql_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_err)
     }
 
     /// Every indexed file with its frontmatter and tags (for `crate::query`).
@@ -1426,9 +1858,129 @@ pub(crate) mod tests {
                 removed: 0,
                 unchanged: 7,
                 unreadable: 0,
+                too_large: 0,
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+    }
+
+    #[test]
+    fn a_damaged_or_foreign_index_file_is_handled() {
+        let (_d, v) = fixture();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        // Not a database at all: replaced by a new one.
+        fs::write(
+            &db,
+            b"this is not an SQLite database, just junk bytes......",
+        )
+        .unwrap();
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        assert!(!idx.search("graph view", 5).unwrap().is_empty());
+        assert!(!idx.recover().unwrap());
+        // A leaseholder's token stops being current when the schema is reset.
+        idx.invalidate_watch();
+        let token = idx.freshness_token().unwrap();
+        drop(idx);
+        let raw = Connection::open(&db).unwrap();
+        raw.pragma_update(None, "user_version", SCHEMA_VERSION - 1)
+            .unwrap();
+        drop(raw);
+        let idx = Index::open_at(&db).unwrap();
+        assert_ne!(idx.freshness_token().unwrap(), token);
+        drop(idx);
+        // A newer Mosaic's index is refused, not emptied.
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        drop(idx);
+        let raw = Connection::open(&db).unwrap();
+        raw.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(raw);
+        assert!(matches!(Index::open_at(&db), Err(Error::Invalid(_))));
+        let raw = Connection::open(&db).unwrap();
+        let files: i64 = raw
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(files, 7);
+    }
+
+    #[test]
+    fn a_rebuild_replaces_an_index_file_with_damaged_pages() {
+        let (_d, v) = fixture();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        idx.conn
+            .pragma_update(None, "wal_checkpoint", "TRUNCATE")
+            .unwrap();
+        drop(idx);
+        // The first page (header and schema) survives, the tables' pages don't: it opens, but
+        // reading it fails until a rebuild starts a new file.
+        let mut bytes = fs::read(&db).unwrap();
+        let page: usize = u16::from_be_bytes([bytes[16], bytes[17]]).into();
+        bytes[page..].fill(0x5a);
+        fs::write(&db, &bytes).unwrap();
+        let mut idx = Index::open_at(&db).unwrap();
+        assert!(idx.recover().unwrap());
+        idx.sync(&v, |_, _| {}).unwrap();
+        assert!(!idx.search("graph view", 5).unwrap().is_empty());
+        assert!(!idx.recover().unwrap());
+    }
+
+    #[test]
+    fn a_planned_removal_keeps_a_file_that_came_back() {
+        let (d, v, mut idx) = synced();
+        // Planned as removed, then recreated before the batch ran: it stays in the index.
+        idx.apply_sync(&v, &[], &["Ideas.md".to_string()]).unwrap();
+        assert!(idx.file_set().unwrap().contains("Ideas.md"));
+        // On disk but not listed under that name (excluded here; a case-only rename on macOS
+        // behaves the same): not indexed again.
+        idx.apply_sync(&v, &[], &[".obsidian/app.json".to_string()])
+            .unwrap();
+        assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+        // Still gone: forgotten.
+        idx.apply_sync(&v, &[], &["Nowhere.md".to_string()])
+            .unwrap();
+        fs::remove_file(d.path().join("Home.md")).unwrap();
+        idx.apply_sync(&v, &[], &["Home.md".to_string()]).unwrap();
+        assert!(!idx.file_set().unwrap().contains("Home.md"));
+    }
+
+    #[test]
+    fn large_files_keep_links_tags_and_tasks() {
+        let (d, v, mut idx) = synced();
+        // Past the searchable-text cap: links, tags and tasks still count; only search stops early.
+        let big = format!(
+            "early-word\n{}\nlate-word [[Ideas]] #bigtag\n- [ ] Big task\n",
+            "filler text line\n".repeat(200_000)
+        );
+        assert!(big.len() > MAX_INDEXED_BYTES);
+        v.write("Big.md", &big, None).unwrap();
+        idx.update_path(&v, "Big.md").unwrap();
+        assert!(
+            idx.backlinks("Ideas.md")
+                .unwrap()
+                .iter()
+                .any(|b| b.source == "Big.md")
+        );
+        assert_eq!(idx.paths_with_tag("bigtag").unwrap(), ["Big.md"]);
+        assert!(idx.tasks().unwrap().iter().any(|t| t.path == "Big.md"));
+        assert!(
+            idx.search("early-word", 5)
+                .unwrap()
+                .iter()
+                .any(|h| h.path == "Big.md")
+        );
+        assert!(idx.search("late-word", 5).unwrap().is_empty());
+        // A file too large to read is listed and counted.
+        let huge = fs::File::create(d.path().join("Huge.md")).unwrap();
+        huge.set_len(MAX_READ_BYTES + 1).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!(stats.too_large, 1);
+        assert!(idx.file_set().unwrap().contains("Huge.md"));
     }
 
     #[test]
@@ -1436,7 +1988,7 @@ pub(crate) mod tests {
         let (_d, _v, idx) = synced();
         let hits = idx.search("graph view", 10).unwrap();
         assert_eq!(hits[0].path, "Ideas.md");
-        assert!(hits[0].snippet.contains("**"));
+        assert!(hits[0].snippet.contains(SNIPPET_OPEN) && hits[0].snippet.contains(SNIPPET_CLOSE));
         assert_eq!(
             idx.search("plan", 10).unwrap()[0].path,
             "Projects/Mosaic/Plan.md"
@@ -1465,6 +2017,136 @@ pub(crate) mod tests {
         );
         assert!(idx.search("hello path:Daily", 10).unwrap().is_empty());
         assert!(idx.search("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn non_ascii_tags_match_and_merge_ignoring_case() {
+        let (_d, v, mut idx) = synced();
+        v.write("A.md", "#Été #Été/juillet\n", None).unwrap();
+        v.write("B.md", "#été\n", None).unwrap();
+        idx.update_path(&v, "A.md").unwrap();
+        idx.update_path(&v, "B.md").unwrap();
+        assert_eq!(idx.paths_with_tag("ÉTÉ").unwrap(), ["A.md", "B.md"]);
+        assert_eq!(idx.paths_with_tag("été/JUILLET").unwrap(), ["A.md"]);
+        let counts: Vec<(String, usize)> = idx
+            .tags()
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.tag.to_lowercase().starts_with("été"))
+            .map(|t| (t.tag.to_lowercase(), t.count))
+            .collect();
+        assert_eq!(
+            counts,
+            [("été".to_string(), 2), ("été/juillet".to_string(), 1)]
+        );
+        assert_eq!(idx.search("tag:Été", 10).unwrap().len(), 2);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+        /// Every word of a note finds it, punctuation and all (as written, case aside).
+        #[test]
+        fn every_word_of_a_note_finds_it(
+            words in proptest::collection::vec("[A-Za-zéüß0-9][A-Za-zéüß0-9.,;:'@#+/&_-]{0,10}", 1..12)
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let v = Vault::open(dir.path()).unwrap();
+            let text = words.join(" ");
+            v.write("Note.md", &format!("{text}\n"), None).unwrap();
+            let mut idx = Index::in_memory().unwrap();
+            idx.sync(&v, |_, _| {}).unwrap();
+            for w in &words {
+                let found = idx.search(w, 5).unwrap().iter().any(|h| h.path == "Note.md");
+                proptest::prop_assert!(found, "{w:?} in {text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cjk_text_is_found_by_substring() {
+        let (_d, v, mut idx) = synced();
+        v.write("Zh.md", "这是中文句子，关于报告。\n", None)
+            .unwrap();
+        v.write("Ja.md", "# 会議メモ\n東京で打ち合わせ report\n", None)
+            .unwrap();
+        idx.update_path(&v, "Zh.md").unwrap();
+        idx.update_path(&v, "Ja.md").unwrap();
+        v.write("Shift.md", "\u{212A} ab漢字 İİ\n", None).unwrap();
+        idx.update_path(&v, "Shift.md").unwrap();
+        let paths = |q: &str| -> Vec<String> {
+            idx.search(q, 10)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.path)
+                .collect()
+        };
+        // The middle of a run, short and long substrings, alone or with other words.
+        assert_eq!(paths("中文"), ["Zh.md"]);
+        assert_eq!(paths("中文句子"), ["Zh.md"]);
+        assert_eq!(paths("文"), ["Zh.md"]);
+        assert_eq!(paths("打ち合わせ"), ["Ja.md"]);
+        assert_eq!(paths("メモ"), ["Ja.md"]);
+        assert_eq!(paths("打ち合わせ report"), ["Ja.md"]);
+        assert_eq!(paths("中文 report"), Vec::<String>::new());
+        assert_eq!(paths("中文 path:Zh.md"), ["Zh.md"]);
+        assert!(paths("韓国").is_empty());
+        // Lower-casing that shifts byte offsets (K, İ) never panics the snippet.
+        assert_eq!(paths("Ab漢字"), ["Shift.md"]);
+        let hit = &idx.search("中文", 1).unwrap()[0];
+        assert!(
+            hit.snippet.contains("\u{E000}中文\u{E001}"),
+            "{}",
+            hit.snippet
+        );
+        assert_eq!(idx.search_paths("中文").unwrap(), ["Zh.md"]);
+        // Forgotten with its file.
+        std::fs::remove_file(v.root().join("Zh.md")).ok();
+        idx.update_path(&v, "Zh.md").unwrap();
+        assert!(idx.search("中文", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn snippet_markers_dont_collide_with_bold_text() {
+        let (_d, v, mut idx) = synced();
+        v.write(
+            "Bold.md",
+            "This is **important** and mentions zebras.\n",
+            None,
+        )
+        .unwrap();
+        idx.update_path(&v, "Bold.md").unwrap();
+        let hit = &idx.search("zebras", 1).unwrap()[0];
+        assert!(hit.snippet.contains("**important**"), "{}", hit.snippet);
+        assert_eq!(
+            hit.snippet_marked("[", "]"),
+            hit.snippet
+                .replace('\u{E000}', "[")
+                .replace('\u{E001}', "]")
+        );
+        assert!(hit.snippet_marked("[", "]").contains("[zebras]"));
+    }
+
+    #[test]
+    fn search_filters_apply_before_the_result_limit() {
+        let (_d, v, mut idx) = synced();
+        // Sixty notes outrank the one tagged note for "meeting"; a filter applied after a
+        // top-N cut would drop it.
+        for i in 0..60 {
+            let path = format!("Notes/M{i}.md");
+            v.write(&path, "meeting meeting meeting\n", None).unwrap();
+            idx.update_path(&v, &path).unwrap();
+        }
+        let long = format!("meeting #acme {}\n", "filler ".repeat(400));
+        v.write("Clients/Acme.md", &long, None).unwrap();
+        idx.update_path(&v, "Clients/Acme.md").unwrap();
+        let hits = idx.search("meeting tag:acme", 1).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "Clients/Acme.md");
+        let hits = idx.search("meeting path:clients", 1).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "Clients/Acme.md");
+        assert_eq!(idx.search("meeting", 5).unwrap().len(), 5);
+        assert_eq!(idx.search("tag:acme", 5).unwrap().len(), 1);
     }
 
     #[test]
@@ -1583,6 +2265,50 @@ pub(crate) mod tests {
             .map(|b| b.source)
             .collect();
         assert_eq!(sources, ["Other.md"]);
+    }
+
+    #[test]
+    fn update_path_leaves_unchanged_content_alone() {
+        let (d, v, mut idx) = synced();
+        v.write("Same.md", "# Same\n[[Ideas]] #tag\n", None)
+            .unwrap();
+        idx.update_path(&v, "Same.md").unwrap();
+        // The watcher's event after an app save, or a folder event: nothing is rewritten.
+        let before = idx.conn.total_changes();
+        idx.update_path(&v, "Same.md").unwrap();
+        idx.update_path(&v, "Daily").unwrap();
+        assert_eq!(idx.conn.total_changes(), before);
+        // A new modification time with the same content only updates the stored time.
+        let file = fs::File::options()
+            .write(true)
+            .open(d.path().join("Same.md"))
+            .unwrap();
+        file.set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000),
+        )
+        .unwrap();
+        idx.update_path(&v, "Same.md").unwrap();
+        assert_eq!(idx.known_files().unwrap()["Same.md"].0, 1_000_000_000);
+        assert_eq!(idx.conn.total_changes(), before + 1);
+        assert!(
+            idx.backlinks("Ideas.md")
+                .unwrap()
+                .iter()
+                .any(|b| b.source == "Same.md")
+        );
+        // Changed content is indexed again.
+        v.write("Same.md", "# Same\n#other\n", None).unwrap();
+        idx.update_path(&v, "Same.md").unwrap();
+        assert_eq!(idx.paths_with_tag("other").unwrap(), ["Same.md"]);
+        assert!(idx.paths_with_tag("tag").unwrap().is_empty());
+        assert_eq!(
+            idx.search_paths("same").unwrap(),
+            idx.search("same", 100)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.path)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

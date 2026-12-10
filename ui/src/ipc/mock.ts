@@ -735,8 +735,12 @@ function mockDays(from: string, to: string, today: string) {
   const days: Day[] = [];
   for (let d = new Date(`${from}T12:00`); mockDay(d) <= to; d.setDate(d.getDate() + 1)) {
     const date = mockDay(d);
-    const notes = [...files.keys()].filter((p) => dailyOf(p) === date);
-    if (notes.length > 1) throw err("invalid", `Two daily notes represent ${date}; rename one before continuing`);
+    // Like core: the note in the daily folder, else the shortest path, is the day's note.
+    const folder = String(vaultPreferences.get(mockRoot)?.daily_folder ?? "Daily").replace(/^\/+|\/+$/g, "");
+    const rank = (p: string) => (p.slice(0, Math.max(p.lastIndexOf("/"), 0)) === folder ? 0 : 1);
+    const notes = [...files.keys()]
+      .filter((p) => dailyOf(p) === date)
+      .sort((a, b) => rank(a) - rank(b) || a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
     days.push({ date, note: notes[0] ?? null, tasks: [] });
   }
   const overdue: DayTask[] = [];
@@ -3408,7 +3412,7 @@ export const mockCommands: typeof commands = {
         const snippet =
           i < 0
             ? ""
-            : `…${f.content.slice(Math.max(0, i - 40), i)}**${f.content.slice(i, i + terms[0].length)}**${f.content.slice(i + terms[0].length, i + 60)}…`;
+            : `…${f.content.slice(Math.max(0, i - 40), i)}\uE000${f.content.slice(i, i + terms[0].length)}\uE001${f.content.slice(i + terms[0].length, i + 60)}…`;
         hits.push({
           path,
           title: path.split("/").pop()!.replace(/\.md$/, ""),

@@ -1100,7 +1100,10 @@ export type RunTranscript = {
 export type SearchHit = {
 	path: string,
 	title: string,
-	/**  Matching excerpt; matched terms are wrapped in `**`. */
+	/**
+	 *  Matching excerpt; matched terms are wrapped in U+E000 and U+E001 (private-use characters, so
+	 *  a `**` already in the note isn't taken for a match). See `SearchHit::snippet_marked`.
+	 */
 	snippet: string,
 	score: number | null,
 };

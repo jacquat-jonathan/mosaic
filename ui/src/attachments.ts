@@ -1,5 +1,5 @@
 import type { Entry } from "./ipc/types";
-import { parseWikiLink, resolveLink } from "./links";
+import { parseWikiLink, resolveLink, WIKI_RE } from "./links";
 
 /** Binary assets that usually add noise beside notes in the ordinary file tree. */
 export const isQuietAttachment = (entry: Entry) => !entry.is_dir && (entry.kind === "image" || entry.kind === "pdf");
@@ -30,8 +30,8 @@ export function noteAttachments(
     if (entry && entry.kind !== "markdown" && !found.includes(entry.path)) found.push(entry.path);
   };
   const targets: { index: number; target: string; markdown: boolean }[] = [];
-  for (const match of text.matchAll(/!\[\[([^[\]\n]+?)\]\]/g))
-    targets.push({ index: match.index, target: parseWikiLink(match[1]).target, markdown: false });
+  for (const match of text.matchAll(WIKI_RE))
+    if (match[1]) targets.push({ index: match.index, target: parseWikiLink(match[2]).target, markdown: false });
   for (const match of text.matchAll(/!\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)\n]+))(?:\s+["'][^\n)]*["'])?\s*\)/g))
     targets.push({ index: match.index, target: match[1] ?? match[2], markdown: true });
   for (const target of targets.sort((a, b) => a.index - b.index)) add(target.target, target.markdown);

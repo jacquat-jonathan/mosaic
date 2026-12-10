@@ -68,7 +68,16 @@ fn vault_preferences_are_scoped_preserved_and_used_by_the_core() {
     wa.files
         .create("Legacy/2026-10-08.md", "Legacy daily\n")
         .unwrap();
-    assert!(wa.days("2026-10-08", "2026-10-08", "2026-10-08").is_err());
+    // A second note for the date: the daily folder's note stays the day's note, but carrying
+    // tasks into the ambiguous day is refused.
+    assert_eq!(
+        wa.days("2026-10-08", "2026-10-08", "2026-10-08")
+            .unwrap()
+            .days[0]
+            .note
+            .as_deref(),
+        Some("Journal/08-10-2026.md")
+    );
     assert!(wa.carry_over("2026-10-08", None, None).is_err());
     wa.files.rename("People", "Staff", true).unwrap();
     assert_eq!(wa.vault_preferences().unwrap().agents_folder, "Staff");

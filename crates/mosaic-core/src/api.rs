@@ -999,7 +999,19 @@ impl Workspace {
             (health.generation, index.freshness_token())
         };
         let result = (|| {
-            let token = token?;
+            let mut token = token?;
+            if full {
+                // A rebuild also repairs a damaged index file, which every sync fails on.
+                let mut index = self.index();
+                if index.recover()? {
+                    if let Some(reader) = &self.reader
+                        && let Some(fresh) = index.open_reader()
+                    {
+                        *reader.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
+                    }
+                    token = index.freshness_token()?;
+                }
+            }
             let mut known = self.index().known_files()?;
             if full {
                 known
@@ -2119,14 +2131,29 @@ impl Workspace {
         if !rules.iter().any(|r| r.access == Access::Hidden) {
             return Ok(all);
         }
-        let mut out = Vec::new();
-        for t in all {
-            let count = self.paths_with_tag(&t.tag)?.len();
-            if count > 0 {
-                out.push(TagCount { tag: t.tag, count });
+        // One pass over the tag rows: each visible note counts for its tag and the tags above it
+        // (`area` counts `area/work`), as `paths_with_tag` does.
+        let mut paths: std::collections::HashMap<String, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+        for (path, tag) in self.reading().tag_rows()? {
+            if !Context::visible(&rules, &path) {
+                continue;
+            }
+            let tag = tag.to_lowercase();
+            for (i, _) in tag.match_indices('/').chain([(tag.len(), "")]) {
+                paths
+                    .entry(tag[..i].to_string())
+                    .or_default()
+                    .insert(path.clone());
             }
         }
-        Ok(out)
+        Ok(all
+            .into_iter()
+            .filter_map(|t| {
+                let count = paths.get(&t.tag.to_lowercase()).map_or(0, |p| p.len());
+                (count > 0).then_some(TagCount { tag: t.tag, count })
+            })
+            .collect())
     }
 
     pub fn paths_with_tag(&self, tag: &str) -> Result<Vec<String>> {
@@ -3991,6 +4018,48 @@ mod tests {
             .map(|e| (e.source.as_str(), e.target.as_str()))
             .collect();
         assert_eq!(edges, [("Open.md", "missing:shared ghost")]);
+    }
+
+    #[test]
+    fn tag_counts_leave_out_notes_hidden_from_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        for (p, c) in [
+            ("Open/A.md", "#area/work #Solo"),
+            ("Open/B.md", "#area #area/home"),
+            ("Secret/C.md", "#area/work #secret"),
+        ] {
+            let full = dir.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, c).unwrap();
+        }
+        let w = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        w.sync(|_, _| {}).unwrap();
+        let w = w
+            .with_agent_rules(vec![rule("Secret", Access::Hidden)])
+            .with_source(Source::Agent);
+        let mut counts: Vec<(String, usize)> = w
+            .tags()
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.tag, t.count))
+            .collect();
+        counts.sort();
+        // A tag counts its nested tags' notes too (`area` has A and B), as `paths_with_tag` does.
+        assert_eq!(
+            counts,
+            [
+                ("Solo".to_string(), 1),
+                ("area".to_string(), 2),
+                ("area/home".to_string(), 1),
+                ("area/work".to_string(), 1),
+            ]
+        );
+        for (tag, count) in &counts {
+            assert_eq!(w.paths_with_tag(tag).unwrap().len(), *count, "{tag}");
+        }
     }
 
     fn lock(dir: &std::path::Path, locked: bool) {

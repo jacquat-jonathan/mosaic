@@ -14,7 +14,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 import { editorContext, type EditorContext } from "./context";
 import { onVisualThemeChange } from "../theme";
-import { parseWikiLink, linkLabel } from "../links";
+import { parseWikiLink, linkLabel, TAG_RE, WIKI_RE } from "../links";
 import { kindOf } from "../ipc/kinds";
 import { blockRenderers } from "./blocks";
 import { outlineNumber } from "./outline";
@@ -48,8 +48,6 @@ const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ 
 const line = (cls: string) => Decoration.line({ class: cls });
 
 export const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?=\r?\n|$)/;
-const WIKI_RE = /(!?)\[\[([^[\]\n]+?)\]\]/g;
-const TAG_RE = /(^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
 export const HIGHLIGHT_RE = /==(?!\s)([^=\n]*?[^=\s])==/g;
 
 export function selectionTouches(state: EditorState, from: number, to: number): boolean {

@@ -1,0 +1,112 @@
+//! Whole-vault operations on large vaults (the `large` profile in scripts/performance/fixture.json):
+//! what a tree refresh, a save followed by a link lookup, the graph and a query cost at 20,000 and
+//! 50,000 notes. Generating and indexing the vault is setup and isn't timed.
+//! Run with `scripts/bench.sh`; `scripts/performance/report.mjs core` collects the MOSAIC_PERF lines.
+
+// PERFORMANCE WORKLOAD BEGIN large
+use mosaic_core::index::Index;
+use mosaic_core::{Vault, Workspace};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+fn perf_metric(name: &str, elapsed: Duration) {
+    eprintln!(
+        "MOSAIC_PERF {}",
+        serde_json::json!({"name": name, "unit": "ms", "value": elapsed.as_secs_f64() * 1000.0})
+    );
+}
+
+fn timed<T>(name: &str, work: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let out = work();
+    perf_metric(name, start.elapsed());
+    out
+}
+
+/// The `large` profile: note counts and vault shape.
+fn profile() -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../scripts/performance/fixture.json")).unwrap();
+    fixture["large"].clone()
+}
+
+/// `notes` notes in `folders` folders; each links to two others and every `alias_every`th note has
+/// a frontmatter alias, so aliases, backlinks and the graph have real work to do.
+fn write_vault(dir: &std::path::Path, notes: usize, folders: usize, alias_every: usize) {
+    for i in 0..notes {
+        let folder = dir.join(format!("f{}", i % folders));
+        std::fs::create_dir_all(&folder).unwrap();
+        let front = if i % alias_every == 0 {
+            format!("---\naliases: [Alias {i}]\n---\n")
+        } else {
+            String::new()
+        };
+        let body = format!(
+            "{front}# Note {i}\n\nSee [[Note {}]] and [[Alias {}]]. #tag{} - [ ] task {i}\n",
+            (i * 7 + 1) % notes,
+            (i / alias_every * alias_every + alias_every) % notes,
+            i % 20
+        );
+        std::fs::write(folder.join(format!("Note {i}.md")), body).unwrap();
+    }
+}
+
+#[test]
+#[ignore]
+fn bench_large_vault_whole_vault_operations() {
+    let profile = profile();
+    let folders = profile["folders"].as_u64().unwrap() as usize;
+    let alias_every = profile["aliasEvery"].as_u64().unwrap() as usize;
+    for notes in profile["notes"].as_array().unwrap() {
+        let notes = notes.as_u64().unwrap() as usize;
+        let dir = tempfile::tempdir().unwrap();
+        write_vault(dir.path(), notes, folders, alias_every);
+        let support = tempfile::tempdir().unwrap();
+        let ws = Workspace::with_history_file(
+            Vault::open(dir.path()).unwrap(),
+            Index::open_at(&support.path().join("index.db")).unwrap(),
+            &support.path().join("history.db"),
+        );
+        ws.sync(|_, _| {}).unwrap();
+
+        // A tree refresh: what ui/src/state/vault.ts asks for after every change it can't patch in.
+        let entries = timed(&format!("core.list_recursive_{notes}"), || {
+            ws.files.list("", true).unwrap()
+        });
+        assert_eq!(entries.iter().filter(|e| !e.is_dir).count(), notes);
+        let aliases = timed(&format!("core.aliases_{notes}"), || ws.aliases().unwrap());
+        assert_eq!(aliases.len(), notes.div_ceil(alias_every));
+        timed(&format!("core.unfinished_renames_{notes}"), || {
+            ws.files.unfinished_renames().unwrap()
+        });
+
+        // A save commits a write, so the next link lookup rebuilds the cached link-resolution set.
+        let target = "f1/Note 1.md";
+        let before = ws.files.read(target).unwrap();
+        ws.files
+            .write(
+                target,
+                &format!("{}\nEdited.\n", before.content.unwrap()),
+                Some(&before.hash),
+            )
+            .unwrap();
+        let first = timed(&format!("core.backlinks_after_write_{notes}"), || {
+            ws.links.backlinks("f0/Note 0.md").unwrap()
+        });
+        let warm = timed(&format!("core.backlinks_{notes}"), || {
+            ws.links.backlinks("f0/Note 0.md").unwrap()
+        });
+        assert_eq!(first.len(), warm.len());
+        assert!(!warm.is_empty());
+
+        let graph = timed(&format!("core.link_graph_{notes}"), || {
+            ws.links.graph().unwrap()
+        });
+        assert!(graph.nodes.len() >= notes);
+        let rows = timed(&format!("core.query_{notes}"), || {
+            ws.query("tag:tag3 task:open sort:path limit:50").unwrap()
+        });
+        assert!(!rows.rows.is_empty());
+    }
+}
+// PERFORMANCE WORKLOAD END large

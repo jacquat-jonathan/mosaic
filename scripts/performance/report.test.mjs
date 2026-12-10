@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compare, distribution, workloadFingerprint, validateCoreSamples, requireSameSource } from "./report.mjs";
+import { compare, distribution, workloadFingerprint, validateCoreSamples, requireSameSource, largeMetrics } from "./report.mjs";
 const report = (values) => ({
   schema: 2,
   source: { dirty: false },
@@ -59,8 +59,11 @@ test("missing or duplicated core metrics cannot hide behind a correct total coun
   const samples = Array.from({ length: 5 }, (_, repetition) => [
     ...["core.cold_index_5000", "core.warm_index_5000", "core.burst_100_sync", "core.concurrent_indexers_5000_40_edits"].map((name) => ({ name, unit: "ms", value: 1, repetition })),
     ...Array.from({ length: 20 }, () => ({ name: "core.search_5000", unit: "ms", value: 1, repetition })),
+    ...largeMetrics.flatMap((metric) => [20000, 50000].map((notes) => ({ name: `core.${metric}_${notes}`, unit: "ms", value: 1, repetition }))),
   ]).flat();
   validateCoreSamples(samples, 5);
+  // The large profile is required too: a run without the 50,000-note vault is incomplete.
+  assert.throws(() => validateCoreSamples(samples.filter((s) => s.name !== "core.link_graph_50000"), 5), /Missing core/);
   const bad = structuredClone(samples);
   bad[0] = { ...bad[1] };
   assert.throws(() => validateCoreSamples(bad, 5), /Missing core/);

@@ -428,3 +428,20 @@ fn agents_change_template_defaults_and_read_but_never_write_folder_rules() {
         vec![rule("Plans", Some("Templates/Secret.md"))]
     );
 }
+
+#[test]
+fn unreadable_settings_stop_templates_instead_of_dropping_their_defaults() {
+    if !isolated("unreadable_settings_stop_templates_instead_of_dropping_their_defaults") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    let support = std::env::var_os("MOSAIC_SETTINGS_DIR").unwrap();
+    std::fs::write(
+        std::path::Path::new(&support).join("settings.json"),
+        "{ half",
+    )
+    .unwrap();
+    assert!(app.template_config().is_err());
+    assert!(app.list_templates(None).is_err());
+}

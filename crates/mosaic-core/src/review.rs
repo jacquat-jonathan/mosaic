@@ -164,17 +164,27 @@ impl History {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        if content.is_some_and(|c| c.len() > crate::history::MAX_PROPOSAL_BYTES) {
+            return Err(Error::Invalid(format!(
+                "{path} is too large to propose for review (over {} MB)",
+                crate::history::MAX_PROPOSAL_BYTES / (1024 * 1024)
+            )));
+        }
         let now = now_ms();
         let hash = content.map(hash_bytes);
+        // Looked up and written in one write transaction: two agent processes proposing for the
+        // same file can't both miss the pending proposal and leave two.
+        let tx = self.write_transaction()?;
         if let Some((p, _)) = self.pending_for(path)? {
             self.conn
                 .execute(
                     // `updated` always moves on, even within the same millisecond: it is what
                     // the person's Accept or Reject names as the version they saw.
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8 AND status = 'pending'",
                     params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
                 )
                 .map_err(sql_err)?;
+            tx.commit().map_err(sql_err)?;
             return Ok(p.id);
         }
         self.conn
@@ -183,17 +193,22 @@ impl History {
                 params![path, action_str(action), base_hash, content, hash, source.as_str(), actor, now, binary, to_path, update_links],
             )
             .map_err(sql_err)?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        tx.commit().map_err(sql_err)?;
+        Ok(id)
     }
 
-    fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<()> {
-        self.conn
+    /// Decides a pending proposal. False when it was no longer pending (the person accepted or
+    /// rejected it meanwhile, maybe from another process): that decision stands.
+    fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<bool> {
+        let changed = self
+            .conn
             .execute(
-                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4",
+                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4 AND status = 'pending'",
                 params![status, reason, now_ms(), id],
             )
             .map_err(sql_err)?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     /// Marks version `updated` of a pending proposal accepted. False when the agent changed it
@@ -453,6 +468,7 @@ impl Context {
         if disk.as_ref().is_some_and(|(_, h)| *h == hash) {
             if let Some((p, _)) = pending {
                 self.check_proposal_owner(norm, &p)?;
+                // Already decided meanwhile: that decision stands, and nothing is left to withdraw.
                 self.hist().decide(p.id, "withdrawn", None)?;
             }
             return Ok(Written {
@@ -670,12 +686,46 @@ impl ReviewService<'_> {
         let rules = self.ws.rules()?;
         let mut list = self.ws.hist().proposals(include_decided, limit)?;
         list.retain(|p| access_for(&rules, &p.path) != Some(Access::Hidden));
+        // The list is asked for on every history change (each autosave), so a file is hashed again
+        // only when its modification time or size changed.
+        let mut cache = self
+            .ws
+            .proposal_hashes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut kept = std::collections::HashMap::new();
         for p in &mut list {
             if p.status == "pending" {
-                p.stale = self.ws.vault.hash_of(&p.path).ok().flatten() != p.base_hash;
+                let current = self.current_hash(&p.path, &mut cache, &mut kept);
+                p.stale = current != p.base_hash;
             }
         }
+        *cache = kept;
         Ok(list)
+    }
+
+    /// `vault.hash_of(path)`, from `cache` while the file's modification time and size are those
+    /// it was hashed at. What it used goes into `kept`.
+    fn current_hash(
+        &self,
+        path: &str,
+        cache: &mut std::collections::HashMap<String, crate::api::FileStamp>,
+        kept: &mut std::collections::HashMap<String, crate::api::FileStamp>,
+    ) -> Option<String> {
+        let meta = self
+            .ws
+            .vault
+            .resolve(path)
+            .and_then(|abs| std::fs::metadata(abs).map_err(|e| Error::io(path, e)))
+            .ok()
+            .filter(|m| m.is_file())?;
+        let stamp = (meta.modified().ok()?, meta.len());
+        let hash = match cache.remove(path) {
+            Some((t, n, h)) if (t, n) == stamp => h,
+            _ => self.ws.vault.hash_of(path).ok().flatten()?,
+        };
+        kept.insert(path.to_string(), (stamp.0, stamp.1, hash.clone()));
+        Some(hash)
     }
 
     /// The file as it was when the proposal was made (`None`: it didn't exist, or that version
@@ -911,7 +961,13 @@ impl ReviewService<'_> {
                 "Refused: proposal {id} wasn't made in this session, and a restricted agent can withdraw only its own proposals. Leave it for the person to accept or reject; mention it to them if it should go."
             )));
         }
-        self.ws.hist().decide(id, "withdrawn", None)
+        if self.ws.hist().decide(id, "withdrawn", None)? {
+            Ok(())
+        } else {
+            Err(Error::Invalid(format!(
+                "proposal {id} was decided meanwhile and can't be withdrawn"
+            )))
+        }
     }
 }
 
@@ -1627,5 +1683,114 @@ mod tests {
             agent.files.delete("Reviewed"),
             Err(Error::Denied(_))
         ));
+    }
+
+    fn propose_in(h: &History, path: &str, text: &str) -> i64 {
+        h.propose(
+            path,
+            Action::Edited,
+            None,
+            Some(text.as_bytes()),
+            false,
+            None,
+            true,
+            &Source::Agent,
+            Some("bot"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn two_processes_proposing_for_one_file_leave_one_pending_proposal() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for who in ["a", "b"] {
+                let (barrier, db) = (&barrier, &db);
+                s.spawn(move || {
+                    let h = History::open_at(db).unwrap();
+                    for i in 0..30 {
+                        barrier.wait();
+                        propose_in(&h, &format!("n{i}.md"), who);
+                    }
+                });
+            }
+        });
+        let a = History::open_at(&db).unwrap();
+        let most: i64 = a
+            .conn
+            .query_row(
+                "SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending' GROUP BY path)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(most, 1);
+    }
+
+    #[test]
+    fn a_decided_proposal_is_never_withdrawn_or_overwritten_afterwards() {
+        let h = History::in_memory().unwrap();
+        let id = propose_in(&h, "n.md", "one");
+        let updated = h.proposal(id).unwrap().unwrap().updated;
+        assert!(h.accepted(id, updated, false, None).unwrap());
+        assert!(!h.decide(id, "withdrawn", None).unwrap());
+        assert_eq!(h.proposal(id).unwrap().unwrap().status, "accepted");
+        // A later proposal for the file starts a new one; the accepted one keeps its content.
+        let next = propose_in(&h, "n.md", "two");
+        assert_ne!(next, id);
+        assert_eq!(h.proposal_content(id).unwrap().as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn a_proposal_larger_than_the_cap_is_refused() {
+        let h = History::in_memory().unwrap();
+        let big = vec![b'x'; crate::history::MAX_PROPOSAL_BYTES + 1];
+        let err = h
+            .propose(
+                "big.bin",
+                Action::Created,
+                None,
+                Some(&big),
+                true,
+                None,
+                true,
+                &Source::Agent,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn the_proposal_list_rehashes_a_file_only_when_it_changed() {
+        let (dir, app, agent) = setup();
+        agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- one\n- two\n", None)
+            .unwrap();
+        let stale = || app.review().list(false, 10).unwrap()[0].stale;
+        assert!(!stale());
+        let file = dir.path().join("Reviewed/Plan.md");
+        let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+        // Same size and time: taken from the cache, not read again (so this change goes unseen).
+        std::fs::write(&file, "# Plan\n- 1ne\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert!(!stale());
+        // A real change moves the time: hashed again, and seen.
+        let later = stamp + std::time::Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(stale());
     }
 }

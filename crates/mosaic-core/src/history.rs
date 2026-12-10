@@ -8,12 +8,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// Versions kept per file (the newest are kept).
+/// Versions kept per file (the newest are kept). Files that were at the same path count apart.
 const KEEP_PER_FILE: i64 = 50;
 /// Versions older than this are dropped, except each file's newest one.
 const KEEP_DAYS: i64 = 60;
 /// The app's autosaves to one file within this window become a single version.
 const COALESCE_MS: i64 = 10 * 60 * 1000;
+/// How long the history waits for a database another process holds.
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How often `prune` runs.
+const PRUNE_EVERY_MS: i64 = 24 * 3600 * 1000;
+/// A proposal's content may be at most this large (a review folder isn't a place for huge files).
+pub const MAX_PROPOSAL_BYTES: usize = 64 * 1024 * 1024;
 /// Text files above this size get no history.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -121,6 +127,8 @@ pub struct History {
     pub(crate) conn: Connection,
     /// The workflow run changing files through this history, stamped on every version it records.
     pub(crate) run: Option<u64>,
+    /// Where a damaged history file was moved when this one was started in its place.
+    pub(crate) set_aside: Option<PathBuf>,
 }
 
 fn sql_err(e: rusqlite::Error) -> Error {
@@ -145,22 +153,30 @@ fn legacy_db_path(cache: &Path, vault_root: &Path) -> PathBuf {
 }
 
 /// Copies an old history into `db`, once: the old file is kept, marked as migrated.
-fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
+fn migrate(legacy: &Path, db: &Path, id: &str, busy: std::time::Duration) -> Result<bool> {
     let marker = legacy.with_extension("db.migrated");
     if !legacy.is_file() || marker.exists() {
         return Ok(false);
     }
     let src = Connection::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(sql_err)?;
-    src.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(sql_err)?;
+    src.busy_timeout(busy).map_err(sql_err)?;
+    // A first read waits at most the busy timeout; the copy below retries a busy file forever.
+    src.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map_err(sql_err)?;
     // Into a temporary file first, so an interrupted copy never looks like a history.
     let tmp = db.with_extension(format!("db.{}.migrating", uuid::Uuid::new_v4()));
     {
         let mut dst = Connection::open(&tmp).map_err(sql_err)?;
-        rusqlite::backup::Backup::new(&src, &mut dst)
+        if let Err(e) = rusqlite::backup::Backup::new(&src, &mut dst)
             .and_then(|b| b.run_to_completion(256, std::time::Duration::ZERO, None))
-            .map_err(sql_err)?;
+        {
+            drop(dst);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(sql_err(e));
+        }
     }
     // Only if no other process got there first (a hard link fails if `db` exists).
     let linked = std::fs::hard_link(&tmp, db);
@@ -171,6 +187,37 @@ fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
     }
     let _ = std::fs::write(&marker, format!("moved to vault {id}\n"));
     Ok(true)
+}
+
+/// Whether the database file is damaged (not merely busy or unreadable): only then is it set aside.
+fn is_damaged(db: &Path, busy: std::time::Duration) -> bool {
+    let Ok(conn) = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return false;
+    };
+    let _ = conn.busy_timeout(busy);
+    match conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)) {
+        Ok(result) => result != "ok",
+        Err(rusqlite::Error::SqliteFailure(e, _)) => matches!(
+            e.code,
+            rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+        ),
+        Err(_) => false,
+    }
+}
+
+/// Moves a damaged history (with its WAL files) to `history.db.corrupt-<ms>`, kept for recovery.
+fn set_aside(db: &Path) -> std::io::Result<PathBuf> {
+    let aside = db.with_extension(format!("db.corrupt-{}", now_ms()));
+    std::fs::rename(db, &aside)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut from = db.as_os_str().to_owned();
+        from.push(suffix);
+        let mut to = aside.as_os_str().to_owned();
+        to.push(suffix);
+        let _ = std::fs::rename(&from, &to);
+    }
+    Ok(aside)
 }
 
 impl History {
@@ -185,6 +232,16 @@ impl History {
 
     /// `open_for` with explicit folders: `support` for the history, `cache` for the old one.
     pub fn open_in(vault_root: &Path, support: &Path, cache: Option<&Path>) -> Result<Self> {
+        Self::open_in_waiting(vault_root, support, cache, BUSY_TIMEOUT)
+    }
+
+    /// `open_in`, waiting at most `busy` for a database another process holds.
+    fn open_in_waiting(
+        vault_root: &Path,
+        support: &Path,
+        cache: Option<&Path>,
+        busy: std::time::Duration,
+    ) -> Result<Self> {
         let vault = crate::vault_id::identify(vault_root)?;
         let dir = support.join("vaults").join(&vault.id);
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
@@ -194,26 +251,62 @@ impl History {
         {
             // Under the vault's current path, or the one it had before it was moved.
             for root in std::iter::once(vault_root).chain(vault.moved_from.as_deref()) {
-                if migrate(&legacy_db_path(cache, root), &db, &vault.id)? {
-                    break;
+                let legacy = legacy_db_path(cache, root);
+                match migrate(&legacy, &db, &vault.id, busy) {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    // A damaged old file is marked, so it isn't retried on every open (it stays
+                    // where it is). Any other failure may pass: the open fails and is tried again.
+                    Err(e) if is_damaged(&legacy, busy) => {
+                        let _ = std::fs::write(
+                            legacy.with_extension("db.migrated"),
+                            format!("not moved to vault {}: {e}\n", vault.id),
+                        );
+                    }
+                    Err(e) => return Err(e),
                 }
             }
         }
-        Self::open_at(&db)
+        match Self::open_at_waiting(&db, busy) {
+            Err(e) if is_damaged(&db, busy) => {
+                let aside = set_aside(&db).map_err(|_| e)?;
+                let mut h = Self::open_at_waiting(&db, busy)?;
+                h.set_aside = Some(aside);
+                Ok(h)
+            }
+            r => r.map_err(|e| match e {
+                Error::Io { source, .. } => Error::Io {
+                    path: db.display().to_string(),
+                    source,
+                },
+                e => e,
+            }),
+        }
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory().map_err(sql_err)?)
+        Self::init(Connection::open_in_memory().map_err(sql_err)?, BUSY_TIMEOUT)
     }
 
     /// A history in a given database file (tests where two workspaces share one history).
     pub fn open_at(db: &Path) -> Result<Self> {
-        Self::init(Connection::open(db).map_err(sql_err)?)
+        Self::open_at_waiting(db, BUSY_TIMEOUT)
     }
 
-    fn init(conn: Connection) -> Result<Self> {
-        conn.busy_timeout(std::time::Duration::from_secs(5))
+    fn open_at_waiting(db: &Path, busy: std::time::Duration) -> Result<Self> {
+        Self::init(Connection::open(db).map_err(sql_err)?, busy)
+    }
+
+    fn init(conn: Connection, busy: std::time::Duration) -> Result<Self> {
+        conn.busy_timeout(busy).map_err(sql_err)?;
+        // A new history gives freed pages back to the disk (`prune`); it can only be chosen before
+        // the first table. Older ones keep their size until compacted.
+        let empty: bool = conn
+            .query_row("SELECT COUNT(*) = 0 FROM sqlite_master", [], |r| r.get(0))
             .map_err(sql_err)?;
+        if empty {
+            let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+        }
         crate::index::retry_busy(|| conn.pragma_update(None, "journal_mode", "WAL"))
             .map_err(sql_err)?;
         conn.execute_batch(
@@ -231,55 +324,82 @@ impl History {
              CREATE INDEX IF NOT EXISTS proposals_status ON proposals(status, path);
              CREATE TABLE IF NOT EXISTS renames (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
-                sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);",
+                sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+             CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);",
         )
         .map_err(sql_err)?;
-        // Added in 0.9.1: what an accepted proposal overwrote, and the change it made (for Undo).
-        for (col, ty) in [
-            ("overwrote", "INTEGER NOT NULL DEFAULT 0"),
-            ("version_id", "INTEGER"),
-            ("binary", "INTEGER NOT NULL DEFAULT 0"),
-            ("to_path", "TEXT"),
-            ("update_links", "INTEGER NOT NULL DEFAULT 1"),
-        ] {
-            let has: bool = conn
-                .query_row(
-                    "SELECT COUNT(*) > 0 FROM pragma_table_info('proposals') WHERE name = ?1",
-                    [col],
-                    |r| r.get(0),
+        // Columns added since the first version: (table, column, type).
+        const ADDED: &[(&str, &str, &str)] = &[
+            // 0.9.1: what an accepted proposal overwrote, and the change it made (for Undo).
+            ("proposals", "overwrote", "INTEGER NOT NULL DEFAULT 0"),
+            ("proposals", "version_id", "INTEGER"),
+            ("proposals", "binary", "INTEGER NOT NULL DEFAULT 0"),
+            ("proposals", "to_path", "TEXT"),
+            ("proposals", "update_links", "INTEGER NOT NULL DEFAULT 1"),
+            // After 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
+            ("renames", "moved", "INTEGER NOT NULL DEFAULT 0"),
+            // After 1.0.0: the workflow run behind a change.
+            ("versions", "run", "INTEGER"),
+            // After 1.0.0: when the autosaves merged into a version began (NULL until the first
+            // merge, when it is the version's own time), so the merge window doesn't slide.
+            ("versions", "started", "INTEGER"),
+            // After 1.0.0: which file a version belongs to, kept across moves and new for a file
+            // created (or recreated after a deletion) at a path. Older versions count as one file
+            // per path (the backfill below, run until no version lacks one).
+            ("versions", "lineage", "INTEGER"),
+        ];
+        let has = |table: &str, col: &str| -> Result<bool> {
+            conn.query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, col],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)
+        };
+        let untagged = || -> Result<bool> {
+            Ok(has("versions", "lineage")?
+                && conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM versions WHERE lineage IS NULL)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql_err)?)
+        };
+        let mut pending = untagged()?;
+        for (table, col, _) in ADDED {
+            pending |= !has(table, col)?;
+        }
+        if pending {
+            // Under the write lock, checked again: two processes upgrading at once don't both
+            // add a column (the second would fail), and the upgrade is all or nothing.
+            let tx = rusqlite::Transaction::new_unchecked(
+                &conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(sql_err)?;
+            for (table, col, ty) in ADDED {
+                if !has(table, col)? {
+                    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))
+                        .map_err(sql_err)?;
+                }
+            }
+            if untagged()? {
+                conn.execute(
+                    "UPDATE versions SET lineage = (SELECT MIN(id) FROM versions v WHERE v.path = versions.path) WHERE lineage IS NULL",
+                    [],
                 )
                 .map_err(sql_err)?;
-            if !has {
-                conn.execute_batch(&format!("ALTER TABLE proposals ADD COLUMN {col} {ty}"))
-                    .map_err(sql_err)?;
             }
+            tx.commit().map_err(sql_err)?;
         }
-        // Added after 1.0.0: whether a journaled move happened, so it is never guessed from the disk.
-        let has_moved: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('renames') WHERE name = 'moved'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if !has_moved {
-            conn.execute_batch("ALTER TABLE renames ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
-                .map_err(sql_err)?;
-        }
-        // Added after 1.0.0: the workflow run behind a change.
-        let has_run: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('versions') WHERE name = 'run'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_err)?;
-        if !has_run {
-            conn.execute_batch("ALTER TABLE versions ADD COLUMN run INTEGER")
-                .map_err(sql_err)?;
-        }
-        let h = History { conn, run: None };
-        h.prune()?;
+        let h = History {
+            conn,
+            run: None,
+            set_aside: None,
+        };
+        // Housekeeping: a failure here (a read-only folder, a busy database) never fails the open.
+        let _ = h.prune();
         Ok(h)
     }
 
@@ -394,11 +514,13 @@ impl History {
                 && *source == Source::App
                 && v.source == "app"
                 && (v.action == "edited" || v.action == "created")
-                && now_ms() - v.time < COALESCE_MS
+                && now_ms() - self.started(v.id)? < COALESCE_MS
+                && !self.is_pending_base(path, &v.hash)?
             {
+                // `started` keeps the merged version's first time: the window doesn't slide.
                 self.conn
                     .execute(
-                        "UPDATE versions SET content = ?1, hash = ?2, size = ?3, time = ?4 WHERE id = ?5",
+                        "UPDATE versions SET content = ?1, hash = ?2, size = ?3, started = COALESCE(started, time), time = ?4 WHERE id = ?5",
                         params![content, hash, content.map_or(0, |c| c.len() as i64), now_ms(), v.id],
                     )
                     .map_err(sql_err)?;
@@ -407,6 +529,36 @@ impl History {
         }
         self.insert(path, content, hash, source, actor, action, from)?;
         self.prune_path(path)
+    }
+
+    /// Starts a write transaction (`BEGIN IMMEDIATE`: the write lock is taken first, so another
+    /// process's read-then-write can't interleave). Rolled back unless committed.
+    pub(crate) fn write_transaction(&self) -> Result<rusqlite::Transaction<'_>> {
+        rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_err)
+    }
+
+    /// When the autosaves merged into version `id` began.
+    fn started(&self, id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(started, time) FROM versions WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)
+    }
+
+    /// Whether a pending proposal for `path` was made on the content with this hash: that
+    /// version is what the review compares against, so it is never merged away.
+    fn is_pending_base(&self, path: &str, hash: &str) -> Result<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM proposals WHERE path = ?1 AND status = 'pending' AND base_hash = ?2)",
+                params![path, hash],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -420,13 +572,48 @@ impl History {
         action: Action,
         from: Option<&str>,
     ) -> Result<()> {
+        let lineage = self.lineage_for(path, action)?;
+        // A new file's lineage is its first version's id, set in the same statement.
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok())],
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
+                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage],
             )
             .map_err(sql_err)?;
         Ok(())
+    }
+
+    /// The file a new version at `path` belongs to: the one there now, unless it was deleted (only
+    /// restoring brings that one back) or this version creates a file. `None` starts a new one.
+    fn lineage_for(&self, path: &str, action: Action) -> Result<Option<i64>> {
+        if action == Action::Created {
+            return Ok(None);
+        }
+        let last: Option<(String, Option<i64>)> = self
+            .conn
+            .query_row(
+                "SELECT action, lineage FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT 1",
+                [path],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        Ok(match last {
+            Some((last, lineage)) if last != "deleted" || action == Action::Restored => lineage,
+            _ => None,
+        })
+    }
+
+    /// The lineage of version `id` (see `lineage_for`).
+    fn lineage_of(&self, id: i64) -> Result<Option<i64>> {
+        self.conn
+            .query_row("SELECT lineage FROM versions WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)
+            .map(Option::flatten)
     }
 
     /// A file or folder moved: its history follows it, and the move itself is recorded once.
@@ -437,14 +624,38 @@ impl History {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        // All or nothing: the versions follow the file and the move is recorded together.
+        let tx = self.write_transaction()?;
+        // The moved file stays itself: rows already at `to` (a file deleted there earlier) keep
+        // their own lineage, and the move is recorded in the moved file's.
+        let moved: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT lineage FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT 1",
+                [from],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_err)?
+            .flatten();
         self.conn
             .execute(
-                "UPDATE versions SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR path LIKE ?3 ESCAPE '\\'",
-                params![from, to, format!("{}/%", from.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))],
+                "UPDATE versions SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
+                params![from, to],
             )
             .map_err(sql_err)?;
         self.insert(to, None, "", source, actor, Action::Renamed, Some(from))?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        if let Some(lineage) = moved {
+            self.conn
+                .execute(
+                    "UPDATE versions SET lineage = ?1 WHERE id = ?2",
+                    params![lineage, id],
+                )
+                .map_err(sql_err)?;
+        }
+        tx.commit().map_err(sql_err)?;
+        Ok(id)
     }
 
     /// Journals a move before it happens, with the notes whose links will need rewriting.
@@ -564,10 +775,13 @@ impl History {
         let Some(v) = self.get(id)? else {
             return Ok(None);
         };
+        // Only the same file's: another file that was at this path before (deleted, then this one
+        // moved here) has versions in between.
+        let lineage = self.lineage_of(id)?;
         self.conn
             .query_row(
-                &format!("SELECT {} FROM versions WHERE path = ?1 AND id < ?2 AND action != 'renamed' ORDER BY id DESC LIMIT 1", Self::COLUMNS),
-                params![v.path, id],
+                &format!("SELECT {} FROM versions WHERE path = ?1 AND id < ?2 AND action != 'renamed' AND (?3 IS NULL OR lineage = ?3) ORDER BY id DESC LIMIT 1", Self::COLUMNS),
+                params![v.path, id, lineage],
                 Self::row,
             )
             .optional()
@@ -592,7 +806,7 @@ impl History {
     fn prune_path(&self, path: &str) -> Result<()> {
         self.conn
             .execute(
-                "DELETE FROM versions WHERE path = ?1 AND id NOT IN (SELECT id FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT ?2)",
+                "DELETE FROM versions WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY lineage ORDER BY id DESC) AS n FROM versions WHERE path = ?1) WHERE n > ?2)",
                 params![path, KEEP_PER_FILE],
             )
             .map_err(sql_err)?;
@@ -600,14 +814,57 @@ impl History {
     }
 
     /// Drops versions older than the retention period, keeping each file's newest one.
+    /// Also drops the content of proposals decided before the retention period (their outcome and
+    /// the versions they made stay), and moves whose links were all fixed by then. Runs at most
+    /// once a day, not on every open (each CLI command opens the history).
     fn prune(&self) -> Result<()> {
-        let cutoff = now_ms() - KEEP_DAYS * 24 * 3600 * 1000;
+        let now = now_ms();
+        let last: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT value FROM maintenance WHERE key = 'pruned'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        if last.is_some_and(|t| (0..PRUNE_EVERY_MS).contains(&(now - t))) {
+            return Ok(());
+        }
+        let cutoff = now - KEEP_DAYS * 24 * 3600 * 1000;
+        let tx = self.write_transaction()?;
         self.conn
             .execute(
                 "DELETE FROM versions WHERE time < ?1 AND id NOT IN (SELECT MAX(id) FROM versions GROUP BY path)",
                 [cutoff],
             )
             .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "UPDATE proposals SET content = NULL WHERE status != 'pending' AND decided < ?1 AND content IS NOT NULL",
+                [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "DELETE FROM renames WHERE finished IS NOT NULL AND finished < ?1",
+                [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "INSERT INTO maintenance (key, value) VALUES ('pruned', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+                [now],
+            )
+            .map_err(sql_err)?;
+        tx.commit().map_err(sql_err)?;
+        // Returns freed pages to the disk where the history allows it (see `init`).
+        // One page per step: drained to the end.
+        if let Ok(mut stmt) = self.conn.prepare("PRAGMA incremental_vacuum")
+            && let Ok(mut rows) = stmt.query([])
+        {
+            while let Ok(Some(_)) = rows.next() {}
+        }
         Ok(())
     }
 }
@@ -652,7 +909,10 @@ mod tests {
         for _ in 0..2 {
             let mut h = History::open_at(&db).unwrap();
             assert!(has(&h, "renames", "moved") && has(&h, "versions", "run"));
-            assert_eq!(h.list("a.md", 5).unwrap()[0].run, None);
+            assert!(has(&h, "versions", "started") && has(&h, "versions", "lineage"));
+            let old = h.list("a.md", 5).unwrap()[0].clone();
+            assert_eq!(old.run, None);
+            assert_eq!(h.lineage_of(old.id).unwrap(), Some(old.id));
             assert!(!h.unfinished_renames().unwrap()[0].moved);
             h.run = Some(9);
             h.record(
@@ -669,6 +929,111 @@ mod tests {
         }
         let fresh = h();
         assert!(has(&fresh, "renames", "moved") && has(&fresh, "versions", "run"));
+    }
+
+    #[test]
+    fn two_processes_upgrading_an_old_history_at_once_both_open_it() {
+        for _ in 0..5 {
+            let d = tempfile::tempdir().unwrap();
+            let db = d.path().join("history.db");
+            Connection::open(&db)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE versions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                        source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                        size INTEGER NOT NULL, content TEXT, from_path TEXT);
+                     INSERT INTO versions (path, time, source, action, hash, size, content)
+                        VALUES ('a.md', 1, 'app', 'created', 'h', 1, 'a');",
+                )
+                .unwrap();
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| {
+                        barrier.wait();
+                        History::open_at(&db).unwrap();
+                    });
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn pruning_runs_daily_and_drops_old_decided_proposals_content_and_finished_moves() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let long_ago = now_ms() - (KEEP_DAYS + 1) * 24 * 3600 * 1000;
+        let h = History::open_at(&db).unwrap();
+        h.conn
+            .execute_batch(&format!(
+                "INSERT INTO proposals (path, action, content, source, created, updated, status, decided)
+                    VALUES ('old.md', 'edited', 'old text', 'agent', 1, 1, 'accepted', {long_ago}),
+                           ('new.md', 'edited', 'new text', 'agent', 1, 1, 'rejected', {now}),
+                           ('wait.md', 'edited', 'waiting', 'agent', 1, 1, 'pending', NULL);
+                 INSERT INTO renames (from_path, to_path, sources, started, finished)
+                    VALUES ('a', 'b', '[]', 1, {long_ago}), ('c', 'd', '[]', 1, NULL);",
+                now = now_ms()
+            ))
+            .unwrap();
+        let content = |h: &History, path: &str| -> Option<String> {
+            h.conn
+                .query_row(
+                    "SELECT content FROM proposals WHERE path = ?1",
+                    [path],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        drop(h);
+        // Opened again the same day: nothing is pruned yet.
+        let h = History::open_at(&db).unwrap();
+        assert!(content(&h, "old.md").is_some());
+        // A day later it is.
+        h.conn
+            .execute(
+                "UPDATE maintenance SET value = value - ?1",
+                [PRUNE_EVERY_MS + 1],
+            )
+            .unwrap();
+        drop(h);
+        let h = History::open_at(&db).unwrap();
+        assert_eq!(content(&h, "old.md"), None);
+        assert_eq!(content(&h, "new.md").as_deref(), Some("new text"));
+        assert_eq!(content(&h, "wait.md").as_deref(), Some("waiting"));
+        assert_eq!(h.unfinished_renames().unwrap().len(), 1);
+        let renames: i64 = h
+            .conn
+            .query_row("SELECT COUNT(*) FROM renames", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(renames, 1);
+        let mode: i64 = h
+            .conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, 2, "a new history frees pages incrementally");
+        // Pages freed by a prune go back to the disk, all of them.
+        let big = "x".repeat(200_000);
+        h.conn
+            .execute(
+                "INSERT INTO versions (path, time, source, action, hash, size, content, lineage)
+                 VALUES ('gone.md', ?1, 'app', 'edited', 'h1', 1, ?2, 1),
+                        ('gone.md', ?1, 'app', 'edited', 'h2', 1, ?2, 1)",
+                params![long_ago, big],
+            )
+            .unwrap();
+        h.conn
+            .execute(
+                "UPDATE maintenance SET value = value - ?1",
+                [PRUNE_EVERY_MS + 1],
+            )
+            .unwrap();
+        h.prune().unwrap();
+        let free: i64 = h
+            .conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(free, 0);
     }
 
     #[test]
@@ -704,6 +1069,120 @@ mod tests {
         std::fs::remove_dir_all(&cache).unwrap();
         let h = History::open_in(&root, &support, Some(&cache)).unwrap();
         assert_eq!(h.list("Note.md", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_interrupted_lineage_upgrade_is_finished_on_the_next_open() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let h = History::open_at(&db).unwrap();
+        h.record(
+            "n.md",
+            Some("a"),
+            "a",
+            &Source::Agent,
+            None,
+            Action::Created,
+            None,
+        )
+        .unwrap();
+        h.record(
+            "n.md",
+            Some("b"),
+            "b",
+            &Source::Agent,
+            None,
+            Action::Edited,
+            None,
+        )
+        .unwrap();
+        // The column was added, but the process stopped before the backfill.
+        h.conn
+            .execute("UPDATE versions SET lineage = NULL", [])
+            .unwrap();
+        drop(h);
+        let h = History::open_at(&db).unwrap();
+        h.record(
+            "n.md",
+            Some("c"),
+            "c",
+            &Source::Agent,
+            None,
+            Action::Edited,
+            None,
+        )
+        .unwrap();
+        let edit = h.latest("n.md").unwrap().unwrap().id;
+        let prev = h.previous(edit).unwrap().unwrap();
+        assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_legacy_history_that_fails_to_move_for_another_reason_is_tried_again() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, cache) = (d.path().join("support"), d.path().join("cache"));
+        let root = d.path().join("Vault");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let legacy = legacy_db_path(&cache, &root);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let old = History::open_at(&legacy).unwrap();
+        old.keep_before("Note.md", "old text", "h1", &Source::Cli)
+            .unwrap();
+        // Another process holds the old file locked: the move fails, but nothing is damaged.
+        old.conn
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
+        old.conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let short = std::time::Duration::from_millis(20);
+        assert!(History::open_in_waiting(&root, &support, Some(&cache), short).is_err());
+        assert!(!legacy.with_extension("db.migrated").exists());
+        old.conn.execute_batch("COMMIT").unwrap();
+        drop(old);
+        // Once it is free, the next open moves it.
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        assert_eq!(h.list("Note.md", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside_and_a_failed_migration_is_not_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, cache) = (d.path().join("support"), d.path().join("cache"));
+        let root = d.path().join("Vault");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let id = crate::vault_id::identify(&root).unwrap().id;
+        // An old history that can't be read, and a current one that is damaged.
+        let legacy = legacy_db_path(&cache, &root);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, vec![7u8; 4096]).unwrap();
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        drop(h);
+        let marker = legacy.with_extension("db.migrated");
+        assert!(
+            std::fs::read_to_string(&marker)
+                .unwrap()
+                .starts_with("not moved")
+        );
+        let db = support.join("vaults").join(&id).join("history.db");
+        std::fs::remove_file(&db).unwrap();
+        std::fs::write(&db, vec![7u8; 4096]).unwrap();
+
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        let aside = h.set_aside.clone().expect("the damaged file is set aside");
+        assert_eq!(std::fs::read(&aside).unwrap(), vec![7u8; 4096]);
+        h.keep_before("Note.md", "text", "h", &Source::App).unwrap();
+        drop(h);
+        // The failed migration isn't tried again, and the new history opens as it is.
+        assert!(
+            std::fs::read_to_string(&marker)
+                .unwrap()
+                .starts_with("not moved")
+        );
+        assert!(legacy.is_file(), "the old file is kept");
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        assert!(h.set_aside.is_none());
+        assert_eq!(h.list("Note.md", 5).unwrap().len(), 1);
     }
 
     #[test]
@@ -811,6 +1290,72 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.list("n.md", 10).unwrap().len(), 3);
+    }
+
+    /// Moves every recorded time `ms` into the past, as if that long had gone by.
+    fn age(h: &History, ms: i64) {
+        h.conn
+            .execute(
+                "UPDATE versions SET time = time - ?1, started = started - ?1",
+                [ms],
+            )
+            .unwrap();
+    }
+
+    fn autosave(h: &History, text: &str) {
+        h.record(
+            "n.md",
+            Some(text),
+            text,
+            &Source::App,
+            None,
+            Action::Edited,
+            None,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_long_editing_session_keeps_a_version_every_ten_minutes() {
+        let h = h();
+        let minute = 60 * 1000;
+        autosave(&h, "9:00");
+        // Saves every 4 minutes, never a 10-minute pause.
+        for i in 1..=5 {
+            age(&h, 4 * minute);
+            autosave(&h, &format!("save {i}"));
+        }
+        // 20 minutes in: the first version closed at its 10-minute mark and a later one began.
+        let kept: Vec<String> = h
+            .list("n.md", 10)
+            .unwrap()
+            .iter()
+            .map(|v| h.content(v.id).unwrap().unwrap())
+            .collect();
+        assert!(kept.len() >= 2, "{kept:?}");
+        assert_eq!(kept[0], "save 5");
+    }
+
+    #[test]
+    fn an_autosave_never_merges_away_a_pending_proposals_base() {
+        let h = h();
+        autosave(&h, "base");
+        h.conn
+            .execute(
+                "INSERT INTO proposals (path, action, base_hash, content, hash, source, created, updated, status)
+                 VALUES ('n.md', 'write', 'base', 'proposed', 'p', 'agent', 1, 1, 'pending')",
+                [],
+            )
+            .unwrap();
+        autosave(&h, "typed after the proposal");
+        assert_eq!(
+            h.content_by_hash("n.md", "base").unwrap().as_deref(),
+            Some("base")
+        );
+        assert_eq!(h.list("n.md", 10).unwrap().len(), 2);
+        // Later autosaves merge into the new version as usual.
+        autosave(&h, "typed more");
+        assert_eq!(h.list("n.md", 10).unwrap().len(), 2);
     }
 
     #[test]
@@ -959,6 +1504,64 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b.md", "deleted"), ("a.md", "edited")]
         );
+    }
+
+    #[test]
+    fn a_note_moved_onto_a_deleted_notes_path_keeps_its_own_undo_and_version_count() {
+        let h = h();
+        let rec = |path: &str, text: &str, action: Action| {
+            h.record(path, Some(text), text, &Source::Agent, None, action, None)
+                .unwrap();
+        };
+        rec("B.md", "b0", Action::Created);
+        rec("A.md", "a0", Action::Created);
+        rec("A.md", "a1", Action::Edited);
+        rec("A.md", "a1", Action::Deleted);
+        rec("B.md", "b1", Action::Edited);
+        let edit = h.latest("B.md").unwrap().unwrap().id;
+        h.renamed("B.md", "A.md", &Source::App, None).unwrap();
+        let prev = h.previous(edit).unwrap().unwrap();
+        assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("b0"));
+        // The deleted note's versions don't count against the moved one's fifty.
+        for i in 0..55 {
+            rec("A.md", &format!("n{i}"), Action::Edited);
+        }
+        let list = h.list("A.md", 200).unwrap();
+        let deleted_kept = list.iter().filter(|v| v.hash.starts_with('a')).count();
+        assert_eq!(deleted_kept, 3, "the deleted note's own versions stay");
+        // Fifty of the moved note's versions (its rename marker included) remain.
+        assert_eq!(list.len() - deleted_kept, 50);
+        // Deleting and recreating a file starts a new one: undo doesn't reach into the old.
+        rec("A.md", "gone", Action::Deleted);
+        rec("A.md", "fresh", Action::Created);
+        rec("A.md", "fresh edit", Action::Edited);
+        let edit = h.latest("A.md").unwrap().unwrap().id;
+        let prev = h.previous(edit).unwrap().unwrap();
+        assert_eq!(h.content(prev.id).unwrap().as_deref(), Some("fresh"));
+    }
+
+    #[test]
+    fn renaming_a_folder_leaves_folders_differing_only_in_case_alone() {
+        let h = h();
+        for path in ["daily/a.md", "Daily/b.md", "daily_x/c.md", "daily%/d.md"] {
+            h.record(
+                path,
+                Some("x"),
+                "hx",
+                &Source::App,
+                None,
+                Action::Created,
+                None,
+            )
+            .unwrap();
+        }
+        h.renamed("daily", "journal", &Source::App, None).unwrap();
+        assert_eq!(h.list("journal/a.md", 5).unwrap().len(), 1);
+        // A case-sensitive volume holds both folders: the other one's history stays.
+        assert_eq!(h.list("Daily/b.md", 5).unwrap().len(), 1);
+        assert_eq!(h.list("daily_x/c.md", 5).unwrap().len(), 1);
+        assert_eq!(h.list("daily%/d.md", 5).unwrap().len(), 1);
+        assert!(h.list("journal/b.md", 5).unwrap().is_empty());
     }
 
     #[test]

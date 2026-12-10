@@ -31,7 +31,7 @@ pub struct VaultIdentity {
 
 fn read(root: &Path) -> Result<Option<Stored>> {
     let path = root.join(FILE);
-    match std::fs::read(&path) {
+    match crate::settings::read_or_backup(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
             Error::Invalid(format!(
                 "{FILE} can't be read ({e}); fix or remove it to start a new undo history"
@@ -56,7 +56,12 @@ fn write(root: &Path, id: &str, first: bool, migration_roots: &[PathBuf]) -> Res
     .map_err(|e| Error::Invalid(e.to_string()))?;
     // Written whole, then renamed: a half-written file would orphan the history.
     let tmp = dir.join(format!(".vault.json.{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&tmp, json).map_err(|e| Error::io(tmp.display().to_string(), e))?;
+    std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            std::io::Write::write_all(&mut f, &json)?;
+            f.sync_all()
+        })
+        .map_err(|e| Error::io(tmp.display().to_string(), e))?;
     let done = if first {
         // A hard link fails if the file exists, unlike a rename.
         match std::fs::hard_link(&tmp, &path) {
@@ -64,9 +69,11 @@ fn write(root: &Path, id: &str, first: bool, migration_roots: &[PathBuf]) -> Res
             other => other,
         }
     } else {
+        crate::settings::keep_backup(&path);
         std::fs::rename(&tmp, &path)
     };
     let _ = std::fs::remove_file(&tmp);
+    crate::settings::sync_parent(&path);
     done.map_err(|e| Error::io(path.display().to_string(), e))
 }
 
@@ -252,5 +259,18 @@ mod tests {
         std::fs::write(a.join(FILE), "{ half").unwrap();
         assert!(identify(&a).is_err());
         assert_eq!(std::fs::read_to_string(a.join(FILE)).unwrap(), "{ half");
+    }
+
+    #[test]
+    fn an_identity_emptied_by_a_power_cut_comes_back_from_its_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let a = folder(d.path(), "A");
+        let id = identify(&a).unwrap().id;
+        // Moved: the file is rewritten, and the version it replaced is kept.
+        std::fs::rename(&a, d.path().join("B")).unwrap();
+        let b = folder(d.path(), "B");
+        assert_eq!(identify(&b).unwrap().id, id);
+        std::fs::write(b.join(FILE), "").unwrap();
+        assert_eq!(peek(&b).unwrap().unwrap().id, id);
     }
 }

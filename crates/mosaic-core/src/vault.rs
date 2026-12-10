@@ -19,6 +19,8 @@ pub struct Vault {
     root: PathBuf,
     /// Refuse malformed canvases, drawings, charts and JSON (see `validate`). Off for the app.
     validate: AtomicBool,
+    /// How long a write waits for another Mosaic process's write to this vault (`write_lock`).
+    lock_wait: std::time::Duration,
 }
 
 impl Clone for Vault {
@@ -26,6 +28,7 @@ impl Clone for Vault {
         Self {
             root: self.root.clone(),
             validate: AtomicBool::new(self.validate.load(Ordering::Relaxed)),
+            lock_wait: self.lock_wait,
         }
     }
 }
@@ -67,6 +70,14 @@ pub struct Written {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<i64>,
 }
+
+/// How many times `append` rebuilds on a file another program changed under it.
+const APPEND_TRIES: usize = 3;
+/// How long a write waits for another Mosaic process's write to the same vault.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The vault's write lock while held (`None` where locking isn't available); released on drop.
+struct WriteLock(#[allow(dead_code)] Option<fs::File>);
 
 /// `text` with exactly one occurrence of `find` replaced (the rule `patch` enforces).
 pub(crate) fn replace_once(norm: &str, text: &str, find: &str, replace: &str) -> Result<String> {
@@ -189,6 +200,7 @@ impl Vault {
         Ok(Vault {
             root,
             validate: AtomicBool::new(false),
+            lock_wait: LOCK_WAIT,
         })
     }
 
@@ -427,13 +439,14 @@ impl Vault {
 
     fn content_of(norm: String, abs: &Path, kind: FileKind, bytes: Vec<u8>) -> Result<FileContent> {
         let meta = fs::metadata(abs).map_err(|e| Error::io(&norm, e))?;
+        let hash = hash_bytes(&bytes);
         let content = if kind.is_text() {
-            Some(String::from_utf8(bytes.clone()).map_err(|_| Error::NotText(norm.clone()))?)
+            Some(String::from_utf8(bytes).map_err(|_| Error::NotText(norm.clone()))?)
         } else {
             None
         };
         Ok(FileContent {
-            hash: hash_bytes(&bytes),
+            hash,
             size: meta.len(),
             mtime: mtime_ms(&meta),
             path: norm,
@@ -452,6 +465,13 @@ impl Vault {
         }
     }
 
+    /// Sets how long writes wait for another process's write (tests use short, explicit limits).
+    #[cfg(test)]
+    pub(crate) fn with_lock_wait(mut self, wait: std::time::Duration) -> Self {
+        self.lock_wait = wait;
+        self
+    }
+
     /// Turns on checking of structured files on write (for the CLI and MCP server).
     pub fn set_validate(&self, on: bool) {
         self.validate.store(on, Ordering::Relaxed);
@@ -465,6 +485,25 @@ impl Vault {
         }
     }
 
+    /// `check_content` for raw bytes arriving at `norm` (a copy, an import, a rename that changes
+    /// the kind): only structured kinds are checked, and those must be UTF-8 text.
+    fn check_bytes(&self, norm: &str, bytes: &[u8]) -> Result<()> {
+        if !self.validate.load(Ordering::Relaxed) || !Self::is_structured(norm) {
+            return Ok(());
+        }
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| Error::Invalid(format!("{norm} wasn't written: it isn't UTF-8 text")))?;
+        self.check_content(norm, text)
+    }
+
+    /// Kinds `validate::check` looks into (a `.vl.json` is checked more strictly than other JSON).
+    fn is_structured(norm: &str) -> bool {
+        matches!(
+            FileKind::of(Path::new(norm)),
+            FileKind::Canvas | FileKind::Excalidraw | FileKind::Json
+        )
+    }
+
     fn require_text_kind(norm: &str) -> Result<()> {
         if FileKind::of(Path::new(norm)).is_text() {
             Ok(())
@@ -474,25 +513,43 @@ impl Vault {
     }
 
     /// Writes via a temp file in the same folder plus rename, so readers never see a half-written file.
+    /// The replaced file's extended attributes (Finder tags and comments), creation date, owner and
+    /// permissions carry over; a new file gets the umask's default permissions. A symlinked file is
+    /// written through to its target (which `resolve` keeps inside the vault). A hard link is still
+    /// replaced by a separate file.
     fn atomic_write(&self, norm: &str, abs: &Path, bytes: &[u8], no_clobber: bool) -> Result<()> {
-        let dir = abs
+        let is_link = fs::symlink_metadata(abs).is_ok_and(|m| m.file_type().is_symlink());
+        let target = match is_link.then(|| fs::canonicalize(abs)) {
+            Some(Ok(real)) if real.starts_with(&self.root) => real,
+            Some(Ok(_)) => {
+                return Err(Error::InvalidPath(format!(
+                    "{norm} (resolves outside the vault)"
+                )));
+            }
+            _ => abs.to_path_buf(),
+        };
+        let dir = target
             .parent()
             .ok_or_else(|| Error::InvalidPath(norm.to_string()))?;
-        fs::create_dir_all(dir).map_err(|e| Error::io(norm, e))?;
-        let mut tmp = tempfile::Builder::new()
-            .prefix(".mosaic-")
-            .suffix(".tmp")
-            .tempfile_in(dir)
-            .map_err(|e| Error::io(norm, e))?;
-        tmp.write_all(bytes).map_err(|e| Error::io(norm, e))?;
-        tmp.as_file().sync_all().map_err(|e| Error::io(norm, e))?;
-        if let Ok(meta) = fs::metadata(abs) {
-            let _ = fs::set_permissions(tmp.path(), meta.permissions());
+        fs::create_dir_all(dir).map_err(|e| folder_error(norm, e))?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".mosaic-").suffix(".tmp");
+        #[cfg(unix)]
+        {
+            // Created with 0666 so the umask applies, as for any new file (tempfile's default is 0600).
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
         }
+        let mut tmp = builder.tempfile_in(dir).map_err(|e| raw_io(norm, e))?;
+        tmp.write_all(bytes).map_err(|e| raw_io(norm, e))?;
+        if let Ok(meta) = fs::metadata(&target) {
+            keep_metadata(&target, &meta, tmp.as_file());
+        }
+        tmp.as_file().sync_all().map_err(|e| raw_io(norm, e))?;
         let res = if no_clobber {
-            tmp.persist_noclobber(abs).map(|_| ())
+            tmp.persist_noclobber(&target).map(|_| ())
         } else {
-            tmp.persist(abs).map(|_| ())
+            tmp.persist(&target).map(|_| ())
         };
         res.map_err(|e| Error::io(norm, e.error))
     }
@@ -527,6 +584,7 @@ impl Vault {
         if abs.exists() {
             return Err(Error::AlreadyExists(norm));
         }
+        self.check_bytes(&norm, bytes)?;
         self.atomic_write(&norm, &abs, bytes, true)?;
         Ok(Written {
             hash: hash_bytes(bytes),
@@ -539,6 +597,18 @@ impl Vault {
     /// overwrite a file that changed since it was read.
     pub fn write(&self, rel: &str, content: &str, expected_hash: Option<&str>) -> Result<Written> {
         let norm = normalize(rel)?;
+        let _lock = self.write_lock(&norm)?;
+        self.write_unlocked(&norm, content, expected_hash)
+    }
+
+    /// `write` for a caller holding the write lock.
+    fn write_unlocked(
+        &self,
+        norm: &str,
+        content: &str,
+        expected_hash: Option<&str>,
+    ) -> Result<Written> {
+        let norm = norm.to_string();
         if norm.is_empty() {
             return Err(Error::InvalidPath("empty path".into()));
         }
@@ -567,20 +637,34 @@ impl Vault {
         })
     }
 
-    /// Appends text, starting on a new line if the file doesn't end with one. Creates the file if missing.
+    /// Appends text, starting on a new line if the file doesn't end with one. Creates the file if
+    /// missing. Builds on exactly what it read: a change by another program in between is noticed
+    /// and the append retried on the new text.
     pub fn append(&self, rel: &str, content: &str) -> Result<Written> {
         let norm = normalize(rel)?;
-        let current = match self.read(&norm) {
-            Ok(f) => f.content.unwrap_or_default(),
-            Err(Error::NotFound(_)) => String::new(),
-            Err(e) => return Err(e),
-        };
-        let mut next = current;
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
+        let _lock = self.write_lock(&norm)?;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let (mut next, hash) = match self.read(&norm) {
+                Ok(f) => (f.content.unwrap_or_default(), Some(f.hash)),
+                Err(Error::NotFound(_)) => (String::new(), None),
+                Err(e) => return Err(e),
+            };
+            if !next.is_empty() && !next.ends_with('\n') {
+                next.push('\n');
+            }
+            next.push_str(content);
+            let res = match &hash {
+                Some(h) => self.write_unlocked(&norm, &next, Some(h)),
+                None => self.create(&norm, &next),
+            };
+            match res {
+                Err(Error::Conflict { .. } | Error::AlreadyExists(_) | Error::NotFound(_))
+                    if tries < APPEND_TRIES => {}
+                r => return r,
+            }
         }
-        next.push_str(content);
-        self.write(&norm, &next, None)
     }
 
     /// Replaces exactly one occurrence of `find`.
@@ -592,6 +676,7 @@ impl Vault {
         expected_hash: Option<&str>,
     ) -> Result<Written> {
         let norm = normalize(rel)?;
+        let _lock = self.write_lock(&norm)?;
         let file = self.read(&norm)?;
         let text = file.content.ok_or_else(|| Error::NotText(norm.clone()))?;
         if let Some(expected) = expected_hash
@@ -603,7 +688,44 @@ impl Vault {
             });
         }
         let next = replace_once(&norm, &text, find, replace)?;
-        self.write(&norm, &next, Some(&file.hash))
+        self.write_unlocked(&norm, &next, Some(&file.hash))
+    }
+
+    /// Serializes writes to this vault between the app, the CLI and MCP servers (an advisory lock
+    /// next to the settings, keyed by the vault's folder), so a hash check and the replace after it
+    /// can't interleave with another Mosaic process. Other programs don't take it: their changes
+    /// are only caught by the hash checks. Where locks aren't available, writes go ahead unlocked.
+    fn write_lock(&self, norm: &str) -> Result<WriteLock> {
+        let Some(dir) = crate::settings::app_support_dir().map(|d| d.join("locks")) else {
+            return Ok(WriteLock(None));
+        };
+        if fs::create_dir_all(&dir).is_err() {
+            return Ok(WriteLock(None));
+        }
+        let key = hash_bytes(self.root.to_string_lossy().as_bytes());
+        let mut opts = fs::OpenOptions::new();
+        opts.create(true).truncate(false).read(true).write(true);
+        let Ok(file) = opts.open(dir.join(format!("{}.lock", &key[..16]))) else {
+            return Ok(WriteLock(None));
+        };
+        let deadline = std::time::Instant::now() + self.lock_wait;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(WriteLock(Some(file))),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(Error::Io {
+                        path: norm.to_string(),
+                        source: std::io::Error::other(
+                            "another Mosaic process is still writing to this vault; try again",
+                        ),
+                    });
+                }
+                Err(fs::TryLockError::Error(_)) => return Ok(WriteLock(None)),
+            }
+        }
     }
 
     pub fn mkdir(&self, rel: &str) -> Result<()> {
@@ -612,7 +734,7 @@ impl Vault {
         if abs.is_file() {
             return Err(Error::AlreadyExists(norm));
         }
-        fs::create_dir_all(&abs).map_err(|e| Error::io(norm, e))
+        fs::create_dir_all(&abs).map_err(|e| folder_error(&norm, e))
     }
 
     /// Moves or renames a file or folder. The target must not exist.
@@ -639,10 +761,28 @@ impl Vault {
         if dst.exists() && !case_only {
             return Err(Error::AlreadyExists(to_n));
         }
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|e| Error::io(&to_n, e))?;
+        // A file renamed into a structured kind (`draft.md` to `draft.canvas`) is checked like a
+        // write. Renames within one kind keep content that was already checked or the person's own.
+        let lower = |p: &str| p.to_lowercase().ends_with(".vl.json");
+        if self.validate.load(Ordering::Relaxed)
+            && Self::is_structured(&to_n)
+            && src.is_file()
+            && (FileKind::of(Path::new(&from_n)) != FileKind::of(Path::new(&to_n))
+                || lower(&from_n) != lower(&to_n))
+        {
+            self.check_bytes(&to_n, &self.read_bytes(&from_n)?)?;
         }
-        fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| folder_error(&to_n, e))?;
+        }
+        if case_only {
+            fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
+        } else {
+            rename_noclobber(&src, &dst).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Error::AlreadyExists(to_n.clone()),
+                _ => Error::io(&from_n, e),
+            })?;
+        }
         Ok(to_n)
     }
 
@@ -658,6 +798,7 @@ impl Vault {
         if dst.exists() {
             return Err(Error::AlreadyExists(to_n));
         }
+        self.check_bytes(&to_n, &bytes)?;
         self.atomic_write(&to_n, &dst, &bytes, true)?;
         Ok(Written {
             hash: hash_bytes(&bytes),
@@ -724,6 +865,170 @@ impl Vault {
         }
         Ok(abs)
     }
+}
+
+/// An I/O failure that isn't about `norm` itself (a temp file, a sync): reported as such, never as
+/// `norm` being missing or taken.
+fn raw_io(norm: &str, source: std::io::Error) -> Error {
+    Error::Io {
+        path: norm.to_string(),
+        source,
+    }
+}
+
+/// Creating the folders on the way to `norm` failed. "Already exists" there means one of them is a
+/// file, which is said plainly instead of claiming `norm` exists.
+fn folder_error(norm: &str, e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotADirectory => {
+            Error::InvalidPath(format!("{norm} (a folder on its path is a file)"))
+        }
+        _ => raw_io(norm, e),
+    }
+}
+
+/// Gives the file about to replace `old` its extended attributes, creation date (macOS), owner and
+/// permissions. Best effort: a write never fails because an attribute couldn't be kept.
+fn keep_metadata(old: &Path, meta: &fs::Metadata, new: &fs::File) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        copy_xattrs(old, new);
+        // Only takes for another owner when allowed (root, or a group the process is in).
+        let _ = std::os::unix::fs::fchown(new, Some(meta.uid()), Some(meta.gid()));
+        let _ = new.set_permissions(meta.permissions());
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(created) = meta.created() {
+        use std::os::macos::fs::FileTimesExt;
+        let _ = new.set_times(fs::FileTimes::new().set_created(created));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (old, new);
+        let _ = new.set_permissions(meta.permissions());
+    }
+}
+
+/// Copies every extended attribute of `from` onto `to` (Finder tags, comments, colour labels…).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn copy_xattrs(from: &Path, to: &fs::File) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+    let Ok(path) = CString::new(from.as_os_str().as_bytes()) else {
+        return;
+    };
+    let size = xattr::list(&path, &mut []);
+    if size <= 0 {
+        return;
+    }
+    let mut names = vec![0u8; size as usize];
+    let size = xattr::list(&path, &mut names);
+    if size <= 0 {
+        return;
+    }
+    names.truncate(size as usize);
+    for name in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let Ok(name) = CString::new(name) else {
+            continue;
+        };
+        let len = xattr::get(&path, &name, &mut []);
+        if len < 0 {
+            continue;
+        }
+        let mut value = vec![0u8; len as usize];
+        let len = xattr::get(&path, &name, &mut value);
+        if len >= 0 {
+            xattr::set(to.as_raw_fd(), &name, &value[..len as usize]);
+        }
+    }
+}
+
+/// The platform's extended-attribute calls (they differ only in the macOS extra arguments).
+/// An empty buffer asks for the size needed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod xattr {
+    use std::ffi::CStr;
+
+    fn buf(b: &mut [u8]) -> *mut u8 {
+        if b.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            b.as_mut_ptr()
+        }
+    }
+
+    pub fn list(path: &CStr, names: &mut [u8]) -> isize {
+        let (ptr, len) = (buf(names).cast(), names.len());
+        // SAFETY: `path` is NUL-terminated and `ptr` is null or valid for `len` bytes.
+        #[cfg(target_os = "macos")]
+        let n = unsafe { libc::listxattr(path.as_ptr(), ptr, len, 0) };
+        #[cfg(target_os = "linux")]
+        let n = unsafe { libc::listxattr(path.as_ptr(), ptr, len) };
+        n
+    }
+
+    pub fn get(path: &CStr, name: &CStr, value: &mut [u8]) -> isize {
+        let (ptr, len) = (buf(value).cast(), value.len());
+        // SAFETY: both strings are NUL-terminated and `ptr` is null or valid for `len` bytes.
+        #[cfg(target_os = "macos")]
+        let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), ptr, len, 0, 0) };
+        #[cfg(target_os = "linux")]
+        let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), ptr, len) };
+        n
+    }
+
+    pub fn set(fd: i32, name: &CStr, value: &[u8]) {
+        let (ptr, len) = (value.as_ptr().cast(), value.len());
+        // SAFETY: `name` is NUL-terminated and `ptr` is valid for `len` bytes.
+        #[cfg(target_os = "macos")]
+        let _ = unsafe { libc::fsetxattr(fd, name.as_ptr(), ptr, len, 0, 0) };
+        #[cfg(target_os = "linux")]
+        let _ = unsafe { libc::fsetxattr(fd, name.as_ptr(), ptr, len, 0) };
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn copy_xattrs(_from: &Path, _to: &fs::File) {}
+
+/// Renames `from` to `to` unless something is already at `to` (checked by the filesystem in the same
+/// step, so a file created there in between is never replaced). Volumes without an exclusive
+/// rename fall back to a check, then a plain rename.
+fn rename_noclobber(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+        let (f, t) = (c(from)?, c(to)?);
+        // SAFETY: both paths are NUL-terminated C strings that outlive the call.
+        #[cfg(target_os = "macos")]
+        let rc = unsafe { libc::renamex_np(f.as_ptr(), t.as_ptr(), libc::RENAME_EXCL) };
+        // SAFETY: as above; AT_FDCWD makes the paths resolve like rename(2).
+        #[cfg(target_os = "linux")]
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                f.as_ptr(),
+                libc::AT_FDCWD,
+                t.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {}
+            _ => return Err(err),
+        }
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
 }
 
 /// Where macOS leaves the stub for an evicted iCloud Drive file: `dir/.<name>.icloud`.
@@ -1240,5 +1545,254 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn xattr_of(p: &Path, name: &str) -> Option<Vec<u8>> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
+        let name = std::ffi::CString::new(name).unwrap();
+        let mut value = vec![0u8; 256];
+        let n = xattr::get(&path, &name, &mut value);
+        (n >= 0).then(|| value[..n as usize].to_vec())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_save_keeps_the_files_attributes_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, v) = vault();
+        let note = d.path().join("a.md");
+        fs::write(&note, "one").unwrap();
+        // A tag set by another program, and permissions other than the default.
+        let file = fs::File::open(&note).unwrap();
+        xattr::set(
+            std::os::unix::io::AsRawFd::as_raw_fd(&file),
+            c"user.mosaic.tag",
+            b"Red",
+        );
+        drop(file);
+        assert_eq!(
+            xattr_of(&note, "user.mosaic.tag").as_deref(),
+            Some(&b"Red"[..])
+        );
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o640)).unwrap();
+
+        v.write("a.md", "two", None).unwrap();
+        assert_eq!(fs::read_to_string(&note).unwrap(), "two");
+        assert_eq!(
+            xattr_of(&note, "user.mosaic.tag").as_deref(),
+            Some(&b"Red"[..])
+        );
+        assert_eq!(
+            fs::metadata(&note).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_new_file_gets_the_umask_default_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, v) = vault();
+        // What any program creating a file gets: 0666 less the umask.
+        fs::write(d.path().join("plain.txt"), "x").unwrap();
+        let default = fs::metadata(d.path().join("plain.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        v.create("new.md", "x").unwrap();
+        v.write("written.md", "x", None).unwrap();
+        v.create_bytes("pic.png", b"x").unwrap();
+        for p in ["new.md", "written.md", "pic.png"] {
+            let mode = fs::metadata(d.path().join(p)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, default, "{p}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_symlinked_note_is_written_through_to_its_target() {
+        let (d, v) = vault();
+        fs::create_dir(d.path().join("real")).unwrap();
+        fs::write(d.path().join("real/target.md"), "one").unwrap();
+        std::os::unix::fs::symlink("real/target.md", d.path().join("link.md")).unwrap();
+        v.write("link.md", "two", None).unwrap();
+        v.append("link.md", "three").unwrap();
+        assert!(
+            fs::symlink_metadata(d.path().join("link.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(d.path().join("real/target.md")).unwrap(),
+            "two\nthree"
+        );
+    }
+
+    #[test]
+    fn appends_from_two_processes_at_once_are_all_kept() {
+        let (d, v) = vault();
+        v.write("Daily.md", "# Today\n", None).unwrap();
+        // Two vaults on one folder stand for the app and an agent's MCP server. The limit is
+        // generous so a slow machine can't fail this; the timeout itself is tested on its own.
+        let v = v.with_lock_wait(std::time::Duration::from_secs(600));
+        let other = Vault::open(d.path())
+            .unwrap()
+            .with_lock_wait(std::time::Duration::from_secs(600));
+        std::thread::scope(|s| {
+            for (who, vault) in [("app", &v), ("agent", &other)] {
+                s.spawn(move || {
+                    for i in 0..40 {
+                        vault.append("Daily.md", &format!("- {who} {i}\n")).unwrap();
+                    }
+                });
+            }
+        });
+        let text = fs::read_to_string(d.path().join("Daily.md")).unwrap();
+        for who in ["app", "agent"] {
+            for i in 0..40 {
+                assert!(text.contains(&format!("- {who} {i}\n")), "{who} {i} lost");
+            }
+        }
+    }
+
+    #[test]
+    fn a_compare_and_swap_write_under_contention_never_loses_an_edit() {
+        let (d, v) = vault();
+        v.write("n.md", "0", None).unwrap();
+        let v = v.with_lock_wait(std::time::Duration::from_secs(600));
+        let other = Vault::open(d.path())
+            .unwrap()
+            .with_lock_wait(std::time::Duration::from_secs(600));
+        // Each side reads, then writes back one more with the hash it read; a lost update would
+        // leave the count short.
+        let bump = |vault: &Vault| {
+            let mut done = 0;
+            while done < 40 {
+                let f = vault.read("n.md").unwrap();
+                let n: u32 = f.content.unwrap().parse().unwrap();
+                match vault.write("n.md", &(n + 1).to_string(), Some(&f.hash)) {
+                    Ok(_) => done += 1,
+                    Err(Error::Conflict { .. }) => {}
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| bump(&v));
+            s.spawn(|| bump(&other));
+        });
+        assert_eq!(fs::read_to_string(d.path().join("n.md")).unwrap(), "80");
+    }
+
+    #[test]
+    fn a_write_gives_up_with_a_clear_error_while_another_process_holds_the_lock() {
+        let (d, v) = vault();
+        v.write("n.md", "0", None).unwrap();
+        let held = v.write_lock("n.md").unwrap();
+        assert!(held.0.is_some(), "locking is available here");
+        let other = Vault::open(d.path())
+            .unwrap()
+            .with_lock_wait(std::time::Duration::from_millis(20));
+        let err = other.write("n.md", "1", None).unwrap_err();
+        assert!(err.to_string().contains("still writing"), "{err}");
+        assert!(other.append("n.md", "1").is_err());
+        drop(held);
+        other.write("n.md", "1", None).unwrap();
+        assert_eq!(fs::read_to_string(d.path().join("n.md")).unwrap(), "1");
+    }
+
+    #[test]
+    fn rename_never_replaces_what_is_at_the_destination() {
+        let (d, v) = vault();
+        fs::write(d.path().join("a.md"), "a").unwrap();
+        fs::write(d.path().join("b.md"), "b").unwrap();
+        let err = rename_noclobber(&d.path().join("a.md"), &d.path().join("b.md")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        // A plain rename(2) replaces an empty folder; this one doesn't.
+        fs::create_dir(d.path().join("src")).unwrap();
+        fs::create_dir(d.path().join("dst")).unwrap();
+        let err = rename_noclobber(&d.path().join("src"), &d.path().join("dst")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(d.path().join("src").is_dir());
+        assert_eq!(fs::read_to_string(d.path().join("b.md")).unwrap(), "b");
+        assert_eq!(v.rename("a.md", "c.md").unwrap(), "c.md");
+        assert!(matches!(
+            v.rename("c.md", "b.md"),
+            Err(Error::AlreadyExists(_))
+        ));
+    }
+
+    #[test]
+    fn checked_vaults_refuse_broken_structured_files_by_rename_copy_and_import() {
+        let (d, v) = vault();
+        v.set_validate(true);
+        v.create("draft.md", "not json").unwrap();
+        v.create("ok.json", "[]").unwrap();
+        for e in [
+            v.rename("draft.md", "draft.canvas").unwrap_err(),
+            v.copy("draft.md", "copy.canvas").unwrap_err(),
+            v.create_bytes("pic.excalidraw", b"{").unwrap_err(),
+            v.rename("ok.json", "chart.vl.json").unwrap_err(),
+        ] {
+            assert!(matches!(e, Error::Invalid(_)), "{e}");
+        }
+        for p in [
+            "draft.canvas",
+            "copy.canvas",
+            "pic.excalidraw",
+            "chart.vl.json",
+        ] {
+            assert!(!d.path().join(p).exists(), "{p}");
+        }
+        // Valid content, other kinds, and an unchecked vault go through.
+        v.create_bytes("data.json", b"[1]").unwrap();
+        v.copy("ok.json", "ok2.json").unwrap();
+        v.rename("draft.md", "draft.txt").unwrap();
+        v.set_validate(false);
+        v.rename("draft.txt", "draft.canvas").unwrap();
+    }
+
+    #[test]
+    fn a_file_in_place_of_a_folder_is_named_as_the_problem() {
+        let (_d, v) = vault();
+        v.create("note.md", "x").unwrap();
+        v.create("a.md", "a").unwrap();
+        for e in [
+            v.create("note.md/child.md", "y").unwrap_err(),
+            v.write("note.md/child.md", "y", None).unwrap_err(),
+            v.create_bytes("note.md/pic.png", b"y").unwrap_err(),
+            v.mkdir("note.md/sub").unwrap_err(),
+            v.rename("a.md", "note.md/a.md").unwrap_err(),
+        ] {
+            assert!(
+                matches!(&e, Error::InvalidPath(m) if m.contains("is a file")),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unchecked_rename_into_another_kind_never_reads_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root reads any file, so an unreadable one can't be made here
+        }
+        let (d, v) = vault();
+        let clip = d.path().join("clip.mov");
+        fs::write(&clip, "frames").unwrap();
+        fs::set_permissions(&clip, fs::Permissions::from_mode(0o000)).unwrap();
+        // Reading it would fail: the rename must not read it.
+        v.rename("clip.mov", "clip.canvas").unwrap();
+        fs::set_permissions(
+            d.path().join("clip.canvas"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
     }
 }

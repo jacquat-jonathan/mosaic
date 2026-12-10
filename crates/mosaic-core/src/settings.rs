@@ -235,7 +235,7 @@ impl Settings {
 
     /// `try_load` from the settings.json in `dir`.
     pub fn try_load_in(dir: &Path) -> std::io::Result<Self> {
-        match std::fs::read(dir.join(SETTINGS_FILE)) {
+        match read_or_backup(&dir.join(SETTINGS_FILE)) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
@@ -260,8 +260,7 @@ impl Settings {
         // load as defaults and lose every setting on the next save.
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         std::io::Write::write_all(&mut tmp, &json)?;
-        tmp.persist(dir.join(SETTINGS_FILE)).map_err(|e| e.error)?;
-        Ok(())
+        persist_durably(tmp, &dir.join(SETTINGS_FILE))
     }
 
     /// Loads, applies `change`, and saves only if something changed.
@@ -354,6 +353,57 @@ impl Settings {
             self.bookmarks.insert(root.to_path_buf(), paths);
         }
     }
+}
+
+/// Where `path`'s previous good version is kept (`settings.json.bak`).
+fn backup_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    PathBuf::from(name)
+}
+
+/// Replaces `path` with `tmp` so that a power cut can't leave it empty: the new bytes reach the disk
+/// before the rename, the replaced file is kept as `<path>.bak`, and the rename itself is synced.
+pub(crate) fn persist_durably(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    tmp.as_file().sync_all()?;
+    keep_backup(path);
+    tmp.persist(path).map_err(|e| e.error)?;
+    sync_parent(path);
+    Ok(())
+}
+
+/// Keeps the current, non-empty `path` as `<path>.bak` (a hard link, so nothing is copied: the
+/// rename that follows gives `path` a new file and leaves this one to the backup).
+pub(crate) fn keep_backup(path: &Path) {
+    if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        let bak = backup_of(path);
+        let _ = std::fs::remove_file(&bak);
+        if std::fs::hard_link(path, &bak).is_err() {
+            let _ = std::fs::copy(path, &bak);
+        }
+    }
+}
+
+/// Makes a rename in `path`'s folder durable (best effort).
+pub(crate) fn sync_parent(path: &Path) {
+    if let Some(dir) = path.parent()
+        && let Ok(dir) = std::fs::File::open(dir)
+    {
+        let _ = dir.sync_all();
+    }
+}
+
+/// Reads `path`, or its `.bak` when `path` is empty: what a power cut during an unsynced save
+/// leaves behind. Any other unreadable content is reported, never silently replaced.
+pub(crate) fn read_or_backup(path: &Path) -> std::io::Result<Vec<u8>> {
+    let bytes = std::fs::read(path)?;
+    if bytes.is_empty()
+        && let Ok(bak) = std::fs::read(backup_of(path))
+        && !bak.is_empty()
+    {
+        return Ok(bak);
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -469,5 +519,23 @@ mod tests {
         assert!(s.bookmarks(Path::new("/b")).is_empty());
         s.set_bookmarks(a, vec![]);
         assert!(!s.bookmarks.contains_key(a));
+    }
+
+    #[test]
+    fn a_settings_file_emptied_by_a_power_cut_comes_back_from_its_backup() {
+        let d = tempfile::tempdir().unwrap();
+        for daily in ["One", "Two"] {
+            Settings::try_update_in(d.path(), |s| {
+                s.other.insert("daily".into(), serde_json::json!(daily));
+                Ok(((), true))
+            })
+            .unwrap();
+        }
+        std::fs::write(d.path().join(SETTINGS_FILE), "").unwrap();
+        let s = Settings::try_load_in(d.path()).unwrap();
+        assert_eq!(s.other["daily"], "One");
+        // Anything else that can't be read is still reported, not replaced.
+        std::fs::write(d.path().join(SETTINGS_FILE), "{ half").unwrap();
+        assert!(Settings::try_load_in(d.path()).is_err());
     }
 }

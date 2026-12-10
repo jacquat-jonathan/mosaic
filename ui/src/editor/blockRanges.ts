@@ -10,6 +10,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Text } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { renumberMovedSection } from "../views/outline";
+import { splitFrontmatter } from "../markdownSource";
 import { parseWidths } from "./tableWidths";
 
 export interface Block {
@@ -36,11 +37,10 @@ interface Unit {
 
 const LIST = new Set(["BulletList", "OrderedList"]);
 
-/** Where YAML front matter ends (the offset after its closing line), or 0 when there is none. */
+/** Where YAML front matter ends (the offset after its closing line), or 0 when there is none. Like
+ * live preview, only the first 64 KB are searched. */
 function frontMatterEnd(doc: Text): number {
-  if (doc.lines < 2 || !/^---\s*$/.test(doc.line(1).text)) return 0;
-  for (let n = 2; n <= doc.lines; n++) if (/^---\s*$/.test(doc.line(n).text)) return doc.line(n).to;
-  return 0;
+  return splitFrontmatter(doc.sliceString(0, Math.min(doc.length, 64 * 1024)))?.fenceEnd ?? 0;
 }
 
 /** The line range a node covers, without trailing blank lines. */

@@ -4,6 +4,9 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Images and links with `%` in their address work:** an image like `![chart](50%.png)` no longer stops headings, bold text, links and checkboxes from rendering in the whole note, and it no longer breaks HTML export or printing. Links Mosaic writes for names with `&`, `,` or `+` (such as `Q%26A.md`) now open the right note and show their image.
+- **Export and print work after removing the last property:** a note whose properties block is empty exports as HTML and prints again, and when an export or print fails Mosaic now says why instead of doing nothing.
+- **One broken link or image no longer turns off live preview:** if Mosaic can't draw one element of a note, that element shows as Markdown and the rest of the note stays rendered.
 - **Link completion stays quick in large vaults:** typing `[[` no longer freezes the editor for seconds in a vault with thousands of files, and moving the caret in a note full of links no longer slows down with the size of the vault.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.
 - **Canvas saves change only what you changed:** moving a card no longer re-indents the whole file, rounds every position or adds sides to every connection, so a canvas made in Obsidian or by an agent keeps its layout and a diff shows just that card. Connections an agent placed at any point along a card stay exactly there instead of snapping to the nearest dot, and choosing **Card (no shape)**, **No icon** or a **Solid** border now removes the setting from the file too.

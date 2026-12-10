@@ -3,15 +3,15 @@
 
 import { openDismissLayer } from "../design-system/dismiss";
 import { api, fileUrl } from "../ipc/api";
+import { errorMessage } from "../ipc/types";
 import { kindOf } from "../ipc/kinds";
 import { resolveLink, parseWikiLink } from "../links";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
+import { decodeLinkUrl, splitFrontmatter } from "../markdownSource";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { renderBlocksAll } from "../editor/blocks";
 import { useVault, parentOf } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
-
-const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(\r?\n|$)/;
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -92,8 +92,8 @@ function propertiesHtml(yaml: string): string {
 
 /** The note's body as standalone HTML (no <html> wrapper). `depth` stops embedded notes recursing. */
 async function noteBody(path: string, text: string, depth = 0): Promise<string> {
-  const fm = FRONTMATTER.exec(text);
-  const body = fm ? text.slice(fm[0].length) : text;
+  const fm = splitFrontmatter(text);
+  const body = fm ? fm.body : text;
   const entries = useVault.getState().entries;
   const host = document.createElement("div");
   // Laid out off screen: Mermaid measures text while drawing.
@@ -136,11 +136,11 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
     for (const img of [...host.querySelectorAll<HTMLImageElement>("img")]) {
       const src = img.getAttribute("src") ?? "";
       if (/^(data:|https?:)/.test(src)) continue;
-      const resolved = resolveLink(decodeURI(src), entries, path, [], true);
+      const resolved = resolveLink(decodeLinkUrl(src), entries, path, [], true);
       const data = resolved && (await asDataUrl(resolved));
       if (data) img.src = data;
     }
-    return (fm && depth === 0 ? propertiesHtml(fm[1]) : "") + host.innerHTML;
+    return (fm && depth === 0 ? propertiesHtml(fm.yaml) : "") + host.innerHTML;
   } finally {
     host.remove();
   }
@@ -159,14 +159,24 @@ export async function noteToHtml(path: string): Promise<string> {
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(titleOf(path))}</title><style>${exportCss()}</style></head><body>${body}</body></html>\n`;
 }
 
-/** Writes `<note>.html` next to the note (never overwriting) and opens it. */
-export async function exportNoteHtml(path: string): Promise<string> {
-  const html = await noteToHtml(path);
-  const dir = parentOf(path);
-  const name = `${titleOf(path)}.html`;
-  const written = await api.importFile(dir ? `${dir}/${name}` : name, new TextEncoder().encode(html));
-  await useWorkspace.getState().open(written.path, { newTab: true });
-  return written.path;
+/** Shows why an export failed instead of letting the menu command fail silently. */
+function reportExportError(what: string, error: unknown): null {
+  useVault.getState().setError(`Couldn't ${what}: ${errorMessage(error)}`);
+  return null;
+}
+
+/** Writes `<note>.html` next to the note (never overwriting) and opens it; null if that failed (reported). */
+export async function exportNoteHtml(path: string): Promise<string | null> {
+  try {
+    const html = await noteToHtml(path);
+    const dir = parentOf(path);
+    const name = `${titleOf(path)}.html`;
+    const written = await api.importFile(dir ? `${dir}/${name}` : name, new TextEncoder().encode(html));
+    await useWorkspace.getState().open(written.path, { newTab: true });
+    return written.path;
+  } catch (error) {
+    return reportExportError("export the note as HTML", error);
+  }
 }
 
 let closePreview: (() => void) | null = null;
@@ -176,7 +186,13 @@ let closePreview: (() => void) | null = null;
  * Print CSS shows only the preview's page. Escape or a click on the dimmed area closes it.
  */
 export async function printNote(path: string): Promise<void> {
-  const body = await noteBody(path, await noteText(path));
+  let body: string;
+  try {
+    body = await noteBody(path, await noteText(path));
+  } catch (error) {
+    reportExportError("print the note", error);
+    return;
+  }
   closePreview?.();
   document.querySelector(".print-root")?.remove();
   const root = document.createElement("div");

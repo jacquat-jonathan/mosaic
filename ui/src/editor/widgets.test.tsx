@@ -128,6 +128,9 @@ test("note and canvas embeds cover resolved, missing and failed content", async 
   expect(block.eq(new RenderedBlockWidget("coverage-sync", "diagram", context, false))).toBe(false);
   expect(stripFrontmatter("---\na: 1\n---\nBody")).toBe("Body");
   expect(stripFrontmatter("Body")).toBe("Body");
+  // The same block the editor and exports accept: spaces after the opening fence, or nothing inside.
+  expect(stripFrontmatter("--- \na: 1\n---\nBody")).toBe("Body");
+  expect(stripFrontmatter("---\n---\nBody")).toBe("Body");
 });
 
 test("rendered blocks handle links, source replacement, async success and errors", async () => {

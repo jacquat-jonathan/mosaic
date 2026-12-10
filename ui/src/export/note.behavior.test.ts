@@ -156,3 +156,38 @@ test("print preview closes on a click on the dimmed area, not on a drag out of t
   root.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(root.isConnected).toBe(false);
 });
+
+test("a note whose frontmatter is empty exports and prints, and images with a stray % don't break it", async () => {
+  // Removing the last property in the Properties panel leaves an empty `---`/`---` block.
+  useWorkspace.setState({
+    buffers: { "Notes/Main.md": buffer("Notes/Main.md", "---\n---\n# Body\n![chart](50%.png) ![r](R%2BD.png)\n") },
+  });
+  useVault.setState({
+    entries: ["Notes/Main.md", "Notes/50%.png", "Notes/R+D.png"].map((path) => ({
+      path,
+      name: path.split("/").pop()!,
+      is_dir: false,
+      kind: null,
+      size: 1,
+      mtime: 1,
+    })),
+  });
+  const html = await noteToHtml("Notes/Main.md");
+  expect(html).toContain("<h1");
+  expect(html).not.toContain('class="properties"');
+  expect(html.match(/src="data:image\/png/g)).toHaveLength(2);
+  expect(await exportNoteHtml("Notes/Main.md")).toBe("Notes/Main.html");
+  await printNote("Notes/Main.md");
+  expect(document.querySelector(".print-root")).not.toBeNull();
+  expect(useVault.getState().setError).not.toHaveBeenCalled();
+});
+
+test("a failed export or print says so instead of failing silently", async () => {
+  vi.mocked(api.importFile).mockRejectedValueOnce(new Error("disk full"));
+  expect(await exportNoteHtml("Notes/Main.md")).toBeNull();
+  expect(useVault.getState().setError).toHaveBeenCalledWith("Couldn't export the note as HTML: disk full");
+  vi.mocked(api.read).mockRejectedValueOnce(new Error("gone"));
+  await printNote("Notes/Elsewhere.md");
+  expect(useVault.getState().setError).toHaveBeenCalledWith("Couldn't print the note: gone");
+  expect(document.querySelector(".print-root")).toBeNull();
+});

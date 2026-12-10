@@ -11,7 +11,7 @@ import {
 } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { editorContext, type EditorContext } from "./context";
 import { onVisualThemeChange } from "../theme";
 import { parseWikiLink, linkLabel } from "../links";
@@ -19,6 +19,7 @@ import { kindOf } from "../ipc/kinds";
 import { blockRenderers } from "./blocks";
 import { outlineNumber } from "./outline";
 import { MATH_INLINE_RE } from "../markdown";
+import { FRONTMATTER_RE, markdownLinkPath, splitFrontmatter } from "../markdownSource";
 import {
   BulletWidget,
   CalloutMarkerWidget,
@@ -47,7 +48,7 @@ const hide = Decoration.replace({});
 const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ class: cls, attributes: attrs });
 const line = (cls: string) => Decoration.line({ class: cls });
 
-export const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?=\r?\n|$)/;
+export { FRONTMATTER_RE };
 const WIKI_RE = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 const TAG_RE = /(^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
 export const HIGHLIGHT_RE = /==(?!\s)([^=\n]*?[^=\s])==/g;
@@ -101,6 +102,24 @@ function isExternal(url: string) {
   return /^[a-z][a-z0-9+.-]*:/i.test(url);
 }
 
+/**
+ * Wraps one node's decoration work. If it throws, whatever it added is dropped so that span shows as
+ * source: CodeMirror switches off a plugin that throws (and a throwing state field breaks every edit),
+ * so one bad link or image would otherwise stop live preview for the whole note.
+ */
+function guarded<A, T>(out: Range<Decoration>[], fallback: T, work: (arg: A) => T): (arg: A) => T {
+  return (arg) => {
+    const mark = out.length;
+    try {
+      return work(arg);
+    } catch (error) {
+      out.length = mark;
+      console.warn("Live preview left a span as source:", error);
+      return fallback;
+    }
+  };
+}
+
 interface Blocks {
   decorations: DecorationSet;
   /** Replaced by block widgets: nothing else may decorate inside. */
@@ -124,9 +143,9 @@ function buildBlocks(state: EditorState): Blocks {
 
   let bodyStart = 0;
   const head = doc.sliceString(0, Math.min(doc.length, 64 * 1024));
-  const fm = FRONTMATTER_RE.exec(head);
+  const fm = splitFrontmatter(head);
   if (fm) {
-    const end = fm.index + fm[0].length;
+    const end = fm.fenceEnd;
     bodyStart = end;
     code.push({ from: 0, to: end });
     if (!selectionTouches(state, 0, end)) {
@@ -164,7 +183,7 @@ function buildBlocks(state: EditorState): Blocks {
   }
 
   syntaxTree(state).iterate({
-    enter: (ref) => {
+    enter: guarded(out, false, (ref: SyntaxNodeRef) => {
       const { name, from, to } = ref;
       if (to <= bodyStart) return false;
       switch (name) {
@@ -248,7 +267,7 @@ function buildBlocks(state: EditorState): Blocks {
         default:
           return false;
       }
-    },
+    }),
   });
   return { decorations: Decoration.set(out, true), blocked, code, bodyStart };
 }
@@ -332,7 +351,7 @@ function buildInline(
   syntaxTree(state).iterate({
     from: from0,
     to: to0,
-    enter: (ref) => {
+    enter: guarded(out, false, (ref: SyntaxNodeRef) => {
       const { name, from, to } = ref;
       if (to <= bodyStart) return false;
       if (name === "Document") return undefined;
@@ -502,20 +521,20 @@ function buildInline(
           return false;
       }
       return undefined;
-    },
+    }),
   });
 
   // Obsidian syntax the CommonMark parser doesn't know: wikilinks, embeds, tags, math, highlights.
   const skip = (from: number, to: number) => from < bodyStart || inside(blocked, from, to) || inside(code, from, to);
-  for (const { m, from, to } of wikiMatches) {
-    if (skip(from, to)) continue;
+  const decorateWiki = guarded(out, undefined, ({ m, from, to }: (typeof wikiMatches)[number]) => {
+    if (skip(from, to)) return;
     const link = parseWikiLink(m[2]);
     const embed = m[1] === "!";
     const resolved = resolve(link.target);
     code.push({ from, to });
     if (selectionTouches(state, from, to)) {
       out.push(mark("cm-wikilink-src").range(from, to));
-      continue;
+      return;
     }
     if (embed) {
       const kind = kindOf(resolved ?? link.target);
@@ -542,7 +561,8 @@ function buildInline(
         Decoration.replace({ widget: new LinkWidget(linkLabel(link), target, resolved !== null) }).range(from, to),
       );
     }
-  }
+  });
+  for (const w of wikiMatches) decorateWiki(w);
   for (const m of text.matchAll(TAG_RE)) {
     const from = from0 + m.index! + m[1].length;
     const to = from + 1 + m[2].length;
@@ -594,7 +614,9 @@ function decorateImage(
   const marks = node.getChildren("LinkMark");
   const url = node.getChild("URL");
   const alt = marks.length >= 2 ? doc.sliceString(marks[0].to, marks[1].from) : "";
-  const src = url ? decodeURI(doc.sliceString(url.from, url.to).replace(/^<|>$/g, "")) : "";
+  const raw = url ? doc.sliceString(url.from, url.to).replace(/^<|>$/g, "") : "";
+  // A stray `%` (`50%.png`) must not throw here: that would switch off live preview for the whole note.
+  const src = isExternal(raw) ? raw : markdownLinkPath(raw);
   const widget = isExternal(src)
     ? new ImageWidget(null, alt, null, ctx, src, {
         from: node.from,
@@ -665,7 +687,7 @@ const linkClicks = EditorView.domEventHandlers({
     else if (el.dataset.href) {
       const href = el.dataset.href;
       if (isExternal(href)) ctx.openExternal(href);
-      else ctx.openLink(decodeURI(href).replace(/\.md$/i, ""), e.metaKey);
+      else ctx.openLink(markdownLinkPath(href).replace(/\.md$/i, ""), e.metaKey);
     }
     return true;
   },

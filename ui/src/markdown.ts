@@ -7,6 +7,7 @@ import { parseWikiLink, linkLabel } from "./links";
 import { renderMath } from "./editor/render";
 import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
 import { openExternal } from "./ipc/api";
+import { decodeLinkUrl } from "./markdownSource";
 
 /**
  * Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. No regex
@@ -222,12 +223,7 @@ export function handleRenderedLinkClick(
   else if (href && /^(https?|mailto):/i.test(href)) void openExternal(href).catch(fail);
   else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("#")) {
     const path = href.replace(/[?#].*$/, "");
-    let decoded: string | null = null;
-    try {
-      decoded = decodeURI(path);
-    } catch {
-      // A malformed escape: not a link to anything in the vault.
-    }
+    const decoded = decodeLinkUrl(path);
     if (decoded) open(resolve(decoded, true));
   }
   return true;

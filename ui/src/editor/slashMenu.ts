@@ -1,6 +1,7 @@
 import type { Completion, CompletionContext, CompletionResult, CompletionSection } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
+import { splitFrontmatter } from "../markdownSource";
 
 interface Insertion {
   label: string;
@@ -196,13 +197,11 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
   const match = /^\s*\/([\w -]*)$/.exec(before);
   if (!match || ctx.state.sliceDoc(ctx.pos, line.to).trim()) return null;
   const doc = ctx.state.doc.toString();
-  if (doc.startsWith("---\n") || doc.startsWith("---\r\n")) {
-    const end = /^---\s*$/gm;
-    end.lastIndex = 4;
-    const close = end.exec(doc);
-    if (close && ctx.pos <= close.index + close[0].length) return null;
+  if (/^---[ \t]*\r?\n/.test(doc)) {
+    const fm = splitFrontmatter(doc);
+    if (fm && ctx.pos <= fm.fenceEnd) return null;
     // A leading divider is also `---`; only unfinished YAML with properties blocks the menu.
-    if (!close && /^[\w-]+\s*:/m.test(doc.slice(4, ctx.pos))) return null;
+    if (!fm && /^[\w-]+\s*:/m.test(doc.slice(4, ctx.pos))) return null;
   }
   for (let node = syntaxTree(ctx.state).resolveInner(ctx.pos, -1); node; node = node.parent!) {
     if (["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock"].includes(node.name)) return null;

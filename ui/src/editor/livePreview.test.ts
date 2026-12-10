@@ -383,3 +383,44 @@ test("each decoration rebuild resolves a repeated link target once", () => {
     view.destroy();
   }
 });
+
+test("an image URL with a stray % renders and leaves the rest of the note rendered", () => {
+  const doc = "# Title\n\n![x](50%.png) and ![y](<Sales 50%.png>) and **bold**\n\nEnd\n";
+  const view = tableView(doc);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const resolve = view.state.facet(editorContext).resolve as ReturnType<typeof vi.fn>;
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    expect(resolve).toHaveBeenCalledWith("50%.png", true);
+    expect(resolve).toHaveBeenCalledWith("Sales 50%.png", true);
+    expect(view.dom.querySelector(".cm-h1")?.textContent).toBe("Title");
+    expect(view.dom.querySelector(".cm-strong")?.textContent).toBe("bold");
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a node whose decoration throws stays as source and the rest of the note still renders", () => {
+  const doc = "# Title\n\n[[Boom]] and [[Fine]] and **bold**\n\nEnd\n";
+  const view = tableView(doc);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const resolve = view.state.facet(editorContext).resolve as ReturnType<typeof vi.fn>;
+    resolve.mockImplementation((t: string) => {
+      if (t === "Boom") throw new Error("boom");
+      return null;
+    });
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    expect(view.dom.textContent).toContain("[[Boom]]");
+    expect(view.dom.querySelector(".cm-wikilink")?.textContent).toBe("Fine");
+    expect(view.dom.querySelector(".cm-strong")?.textContent).toBe("bold");
+    // Later updates keep rendering: the plugin wasn't switched off.
+    view.dispatch({ changes: { from: doc.indexOf("End"), insert: "**more** " } });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    expect([...view.dom.querySelectorAll(".cm-strong")].map((e) => e.textContent)).toContain("more");
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});

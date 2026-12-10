@@ -3,6 +3,7 @@ import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderMath } from "./render";
 import { handleRenderedLinkClick } from "../markdown";
+import { splitFrontmatter } from "../markdownSource";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
@@ -380,8 +381,7 @@ export class CanvasEmbedWidget extends WidgetType {
 }
 
 export function stripFrontmatter(text: string): string {
-  const m = /^---\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(\r?\n|$)/.exec(text);
-  return m ? text.slice(m[0].length) : text;
+  return splitFrontmatter(text)?.body ?? text;
 }
 
 /** A nested ordered list's number shown as an outline number ("2.1."); the Markdown keeps "1.". */

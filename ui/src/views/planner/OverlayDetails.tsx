@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Lock, X } from "lucide-react";
 import { Button, IconButton, Notice } from "../../design-system/components";
 import { errorMessage, type CalendarOverlayOccurrence } from "../../ipc/types";
+import { openExternal } from "../../ipc/api";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./plannerEditor.css";
@@ -72,7 +73,17 @@ export function OverlayDetails({
       )}
       {occurrence.description && <p className="overlay-description">{occurrence.description}</p>}
       {occurrence.meeting_url && (
-        <a className="mds-button" href={occurrence.meeting_url} target="_blank" rel="noreferrer">
+        <a
+          className="mds-button"
+          href={occurrence.meeting_url}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => {
+            // The window's navigation guard cancels the link itself; open it in the browser here.
+            event.preventDefault();
+            void openExternal(occurrence.meeting_url!);
+          }}
+        >
           Open meeting link
         </a>
       )}

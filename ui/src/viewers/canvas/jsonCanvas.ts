@@ -79,15 +79,78 @@ export function parseCanvas(text: string): CanvasDoc {
     for (const key of ["x", "y", "width", "height"] as const) {
       if (key in n && !Number.isFinite(n[key])) n[key] = Number.isFinite(Number(n[key])) ? Number(n[key]) : 0;
     }
+    // Card text, paths and labels are rendered as strings: anything else would throw while drawing.
+    for (const key of ["text", "file", "subpath", "url", "label"] as const) {
+      if (n[key] !== undefined && typeof n[key] !== "string")
+        throw new CanvasParseError(`Invalid node "${n.id}": "${key}" must be text.`);
+    }
+  }
+  for (const e of edges as unknown[]) {
+    const edge = e as Partial<CanvasEdge> | null;
+    if (
+      !edge ||
+      typeof edge !== "object" ||
+      Array.isArray(edge) ||
+      typeof edge.id !== "string" ||
+      typeof edge.fromNode !== "string" ||
+      typeof edge.toNode !== "string" ||
+      (edge.label !== undefined && typeof edge.label !== "string")
+    ) {
+      throw new CanvasParseError(`Invalid edge: ${String(JSON.stringify(e)).slice(0, 120)}`);
+    }
   }
   return { ...doc, nodes, edges } as CanvasDoc;
 }
 
 export const KNOWN_NODE_TYPES = ["text", "file", "link", "group"];
 
-/** Obsidian writes canvases with tab indentation. */
-export function serializeCanvas(doc: CanvasDoc): string {
-  return JSON.stringify(doc, null, "\t");
+/**
+ * How a canvas file was written, so saving it keeps its layout and a diff shows only what changed:
+ * Obsidian puts each card and connection on one line (`compact`), other tools indent every field,
+ * minified files have no indent at all.
+ */
+export interface CanvasFormat {
+  indent: string;
+  compact: boolean;
+  trailingNewline: boolean;
+  crlf: boolean;
+}
+
+/** New canvases: Obsidian's tab indentation. */
+export const DEFAULT_CANVAS_FORMAT: CanvasFormat = {
+  indent: "\t",
+  compact: false,
+  trailingNewline: false,
+  crlf: false,
+};
+
+export function detectCanvasFormat(text: string): CanvasFormat {
+  if (!text.trim()) return DEFAULT_CANVAS_FORMAT;
+  const indent = /\n([ \t]+)"/.exec(text)?.[1] ?? (/\n/.test(text.trim()) ? "\t" : "");
+  return {
+    indent,
+    // An item written whole on its own line inside "nodes" or "edges".
+    compact: /^[ \t]+\{".*\},?\r?$/m.test(text),
+    trailingNewline: /\n$/.test(text),
+    crlf: text.includes("\r\n"),
+  };
+}
+
+export function serializeCanvas(doc: CanvasDoc, format: CanvasFormat = DEFAULT_CANVAS_FORMAT): string {
+  let out: string;
+  if (format.compact) {
+    const i = format.indent || "\t";
+    const fields = Object.entries(doc)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) =>
+        Array.isArray(value) && (key === "nodes" || key === "edges") && value.length
+          ? `${i}${JSON.stringify(key)}:[\n${value.map((item) => `${i}${i}${JSON.stringify(item)}`).join(",\n")}\n${i}]`
+          : `${i}${JSON.stringify(key)}:${JSON.stringify(value)}`,
+      );
+    out = `{\n${fields.join(",\n")}\n}`;
+  } else out = JSON.stringify(doc, null, format.indent);
+  if (format.trailingNewline) out += "\n";
+  return format.crlf ? out.replace(/\n/g, "\r\n") : out;
 }
 
 /** Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple) or any hex value. */

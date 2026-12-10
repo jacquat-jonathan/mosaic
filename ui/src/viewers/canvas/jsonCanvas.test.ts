@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { CanvasParseError, colorOf, parseCanvas, serializeCanvas } from "./jsonCanvas";
+import {
+  CanvasParseError,
+  DEFAULT_CANVAS_FORMAT,
+  colorOf,
+  detectCanvasFormat,
+  parseCanvas,
+  serializeCanvas,
+} from "./jsonCanvas";
 
 test("round-trips unknown fields with tab indentation", () => {
   const src = serializeCanvas({
@@ -49,4 +56,33 @@ test("node geometry is always a finite number", () => {
   );
   expect(doc.nodes[0]).toMatchObject({ x: 0, y: 12, width: 0, height: 0 });
   expect(doc.nodes[1]).toEqual({ id: "b", type: "text", x: 5, y: 6 });
+});
+
+test("cards and connections that would throw while drawing are refused, so the canvas opens in Source", () => {
+  const node = { id: "a", type: "text", x: 0, y: 0, width: 10, height: 10 };
+  for (const bad of [
+    { nodes: [{ ...node, text: 5 }] },
+    { nodes: [{ ...node, type: "file", file: ["x"] }] },
+    { nodes: [{ ...node, type: "link", url: {} }] },
+    { nodes: [{ ...node, type: "group", label: 1 }] },
+    { nodes: [node], edges: [null] },
+    { nodes: [node], edges: ["a"] },
+    { nodes: [node], edges: [{ id: "e", fromNode: "a" }] },
+    { nodes: [node], edges: [{ id: "e", fromNode: "a", toNode: "a", label: 2 }] },
+  ])
+    expect(() => parseCanvas(JSON.stringify(bad)), JSON.stringify(bad)).toThrow(CanvasParseError);
+  expect(parseCanvas(JSON.stringify({ nodes: [{ ...node, text: "ok" }], edges: [] })).nodes).toHaveLength(1);
+});
+
+test("the file's own layout is detected and written back", () => {
+  const doc = { nodes: [{ id: "a", type: "text", x: 0, y: 0, width: 1, height: 1 }], edges: [], extra: { k: 1 } };
+  for (const text of [
+    serializeCanvas(doc),
+    `${JSON.stringify(doc, null, 2)}\n`,
+    JSON.stringify(doc),
+    JSON.stringify(doc, null, "\t").replace(/\n/g, "\r\n"),
+    '{\n\t"nodes":[\n\t\t{"id":"a","type":"text","x":0,"y":0,"width":1,"height":1}\n\t],\n\t"edges":[],\n\t"extra":{"k":1}\n}\n',
+  ])
+    expect(serializeCanvas(parseCanvas(text), detectCanvasFormat(text))).toBe(text);
+  expect(detectCanvasFormat("")).toEqual(DEFAULT_CANVAS_FORMAT);
 });

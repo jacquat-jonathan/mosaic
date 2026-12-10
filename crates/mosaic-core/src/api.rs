@@ -49,6 +49,8 @@ pub struct Context {
     source: Mutex<Source>,
     /// The agent's name (MCP client), once known.
     actor: Mutex<Option<String>>,
+    /// The workflow run this workspace works for (`tessera::RUN_ENV`), recorded in the history.
+    run: Mutex<Option<u64>>,
     /// Folder rules for agents given directly instead of read from the settings (tests).
     fixed_rules: Mutex<Option<Vec<AgentRule>>>,
     /// While an agent operation runs (see `freeze_rules`), the rules it read first, so every check
@@ -424,6 +426,7 @@ impl Workspace {
             history_problem: OnceLock::new(),
             source: Mutex::new(Source::App),
             actor: Mutex::new(None),
+            run: Mutex::new(None),
             fixed_rules: Mutex::new(None),
             frozen_rules: Mutex::default(),
             change_allowlist: Mutex::new(None),
@@ -522,6 +525,13 @@ impl Workspace {
         self.ctx.set_actor(name);
         self.planner.set_actor_context(None, Some(name));
     }
+
+    /// The workflow run whose agent changes files through this workspace. Every version it records
+    /// carries the run, so a note the run creates continues its workflow chain.
+    pub fn with_run(self, run: u64) -> Self {
+        *self.run.lock().unwrap_or_else(|p| p.into_inner()) = Some(run);
+        self
+    }
 }
 
 impl Context {
@@ -593,7 +603,8 @@ impl Context {
     }
 
     pub(crate) fn hist(&self) -> MutexGuard<'_, History> {
-        self.history
+        let mut history = self
+            .history
             .get_or_init(|| {
                 let opened = match &self.history_root {
                     Some(root) => History::open_for(root),
@@ -609,7 +620,10 @@ impl Context {
                 Mutex::new(history)
             })
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(|p| p.into_inner());
+        // Opened lazily, so the run is handed over each time rather than once.
+        history.run = *self.run.lock().unwrap_or_else(|p| p.into_inner());
+        history
     }
 
     /// Older versions left a refused move open, offering to "fix" links to a note that never

@@ -277,7 +277,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
           useWorkspace.getState().splitWith(path, from, pane.id, where);
         }}
       >
-        {pane.active ? <FileView key={pane.active} path={pane.active} /> : <EmptyPane />}
+        {pane.active ? <FileView key={pane.active} path={pane.active} paneId={pane.id} /> : <EmptyPane />}
         {edge && <div className={`split-preview ${edge}`} aria-hidden />}
       </div>
     </section>

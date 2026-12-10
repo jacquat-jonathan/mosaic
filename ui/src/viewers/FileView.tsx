@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useWorkspace, type Buffer } from "../state/workspace";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { CodeEditor } from "./CodeEditor";
@@ -13,13 +13,14 @@ import { RenderedSourceViewer } from "./RenderedSourceViewer";
 import { renderChart, renderGraphviz } from "./visuals";
 import { isSpecialTab } from "../views/specialTabs";
 import { UnsupportedFile as Unsupported } from "./UnsupportedFile";
-import { Notice } from "../design-system/components";
+import { Button, Notice } from "../design-system/components";
+import { ErrorBoundary } from "../views/ErrorBoundary";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./documentStates.css";
 import { SpecialView } from "../views/SpecialView";
 
 /** Picks the viewer or editor for a file by its kind. */
-export function FileView({ path }: { path: string }) {
+export function FileView({ path, paneId }: { path: string; paneId?: string }) {
   const buffer = useWorkspace((s) => s.buffers[path]);
   // Restored tabs (only the active one per pane is read at startup) load when first shown.
   useEffect(() => {
@@ -38,9 +39,53 @@ export function FileView({ path }: { path: string }) {
       {buffer.error && !buffer.deleted && buffer.content === null && buffer.kind === "other" ? (
         <Unsupported path={path} message={buffer.error} />
       ) : (
-        <Viewer buffer={buffer} />
+        <ViewerBoundary buffer={buffer} paneId={paneId} />
       )}
     </div>
+  );
+}
+
+/**
+ * A viewer that throws while rendering (a malformed file, a bug) shows what went wrong here instead of
+ * taking the whole window down; the file can still be opened as text or its tab closed. A new version
+ * of the file (fixed on disk or in Source) tries the viewer again.
+ */
+function ViewerBoundary({ buffer, paneId }: { buffer: Buffer; paneId?: string }) {
+  const [asSource, setAsSource] = useState(false);
+  if (asSource && buffer.content !== null)
+    return <CodeEditor buffer={buffer} wrap={buffer.kind === "text" || buffer.kind === "markdown"} />;
+  return (
+    <ErrorBoundary
+      label={`viewer for ${buffer.path}`}
+      resetKey={`${buffer.path}\n${buffer.version}`}
+      fallback={(error) => (
+        <DesignSystemScope className="document-state">
+          <Notice tone="error">
+            <strong>This file couldn't be shown.</strong> {error.message}
+          </Notice>
+          <div className="document-state-actions">
+            {buffer.content !== null && (
+              <Button variant="secondary" onClick={() => setAsSource(true)}>
+                Open as text
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const ws = useWorkspace.getState();
+                const pane =
+                  ws.panes.find((p) => p.id === paneId) ?? ws.panes.find((p) => p.tabs.includes(buffer.path));
+                if (pane) ws.closeTab(pane.id, buffer.path);
+              }}
+            >
+              Close tab
+            </Button>
+          </div>
+        </DesignSystemScope>
+      )}
+    >
+      <Viewer buffer={buffer} />
+    </ErrorBoundary>
   );
 }
 

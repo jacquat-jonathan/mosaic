@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { useDark } from "../theme";
+import { openExternal } from "../ipc/api";
 
 type Scene = {
   elements: readonly { version: number }[];
@@ -23,6 +24,12 @@ export default function ExcalidrawCanvas({ initial, onSave }: { initial: Scene; 
           scrollToContent: true,
         }}
         theme={dark ? "dark" : "light"}
+        // Excalidraw opens a link by navigating a window, which here is the app itself: web links go
+        // to the browser instead, and nothing else navigates.
+        onLinkOpen={(element, event) => {
+          event.preventDefault();
+          if (element.link && /^(https?|mailto):/i.test(element.link)) void openExternal(element.link);
+        }}
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: true } }}
         onChange={(elements, appState, files) => {
           const version = elements.reduce((n, e) => n + e.version, 0) + Object.keys(files).length;

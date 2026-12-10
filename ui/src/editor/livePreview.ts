@@ -40,6 +40,7 @@ import { PdfViewer } from "../viewers/PdfViewer";
 import { editTableSource, tableSource, TableSourceButton } from "./tableSource";
 import { focusTableAtSelection } from "./TableWidget";
 import { parseWidths } from "./tableWidths";
+import { rowPrefix } from "./tableEdit";
 import { CALLOUT_KINDS, parseCalloutHeader } from "../callouts";
 
 const hide = Decoration.replace({});
@@ -49,7 +50,7 @@ const line = (cls: string) => Decoration.line({ class: cls });
 export const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?=\r?\n|$)/;
 const WIKI_RE = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 const TAG_RE = /(^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
-const HIGHLIGHT_RE = /==(?!\s)([^=\n]+?)(?<!\s)==/g;
+export const HIGHLIGHT_RE = /==(?!\s)([^=\n]*?[^=\s])==/g;
 
 export function selectionTouches(state: EditorState, from: number, to: number): boolean {
   return state.selection.ranges.some((r) =>
@@ -210,6 +211,7 @@ function buildBlocks(state: EditorState): Blocks {
         case "Table": {
           if (from < bodyStart || inside(blocked, from, to)) return false;
           code.push({ from, to });
+          if (!editableTable(state, ref.node)) return false;
           const source = state.field(tableSource, false);
           if (!source || source.from !== doc.lineAt(from).from) {
             const first = doc.lineAt(from);
@@ -249,6 +251,25 @@ function buildBlocks(state: EditorState): Blocks {
     },
   });
   return { decorations: Decoration.set(out, true), blocked, code, bodyStart };
+}
+
+/**
+ * Whether the table editor can rewrite this table's rows in place: the quote or list markup before
+ * each row must be what `rowPrefix` splits off, and the rows below the header must share theirs, so
+ * a new row lands in the same container. Any other table stays as Markdown rather than be damaged.
+ */
+function editableTable(state: EditorState, table: SyntaxNode): boolean {
+  const doc = state.doc;
+  const prefixes: string[] = [];
+  for (let row = table.firstChild; row; row = row.nextSibling) {
+    if (row.name !== "TableHeader" && row.name !== "TableDelimiter" && row.name !== "TableRow") continue;
+    const line = doc.lineAt(row.from);
+    const prefix = doc.sliceString(line.from, row.from);
+    if (prefix !== rowPrefix(line.text, prefixes.length === 0)) return false;
+    prefixes.push(prefix);
+  }
+  const lines = doc.lineAt(table.to).number - doc.lineAt(table.from).number + 1;
+  return prefixes.length === lines && prefixes.length >= 2 && prefixes.every((p, i) => i === 0 || p === prefixes[1]);
 }
 
 /** Inline decorations for one visible range: syntax hiding, marks, links, tags, inline math. */

@@ -236,7 +236,7 @@ fn note(p: &str) -> String {
 pub fn summarize_tool(name: &str, input: &Value) -> (String, Option<String>, bool) {
     let tool = name.strip_prefix("mcp__mosaic__").unwrap_or(name);
     // For operations with distinct source and destination paths, the changed/created path is the
-    // destination. Tessera also uses it to attribute event-triggered workflow chains.
+    // destination.
     let path = match tool {
         "copy_file" | "rename" => s(input, "to"),
         _ => s(input, "path"),

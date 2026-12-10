@@ -6,14 +6,15 @@ use chrono::Local;
 use mosaic_core::Error;
 use mosaic_core::agents::{Agent, EventTrigger};
 use mosaic_core::chat::{
-    ChatEvent, Launch, RunTranscript, claude_args, event_prompt, parse_line, system_prompt,
+    Launch, RunTranscript, claude_args, event_prompt, parse_line, system_prompt,
 };
 use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
-    Chain, QueuedRun, RunCause, RunHost, RunOutput, RunSubject, WorkflowQueue, question_prompt,
-    run_with_retry, scheduled_runs, subject_prompt,
+    Author, Chain, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunSubject,
+    VaultView, WorkflowQueue, creation_chain, detect_creations, question_prompt, run_with_retry,
+    scheduled_runs, subject_prompt,
 };
 use mosaic_core::workflow_approval::{self as approval, PendingWorkflow, WorkflowApproval};
 use std::collections::{HashMap, HashSet};
@@ -22,7 +23,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -38,8 +39,8 @@ struct EventState {
     root: PathBuf,
     known: HashSet<String>,
     queue: WorkflowQueue,
-    /// A workflow registers the chain before its create tool runs; the watcher consumes it.
-    origins: HashMap<String, Chain>,
+    /// New notes waiting to stay unchanged before their workflows start.
+    pending: PendingCreations,
 }
 
 /// Lock order: `running`, then `events`, then the stored state's own file lock. No lock is held
@@ -82,6 +83,12 @@ fn update<T>(root: &Path, change: impl FnOnce(&mut TesseraSettings) -> T) -> Cmd
     store(root)?.update_tessera(change)
 }
 
+/// Takes a lock even if a thread panicked while holding it: the state stays usable, and one panic
+/// can't take down the watcher, the scheduler and the status the UI asks for.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 fn running_key(root: &Path, agent: &str) -> String {
     format!("{}\0{agent}", root.display())
 }
@@ -96,10 +103,7 @@ struct Reservation {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.running
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.key);
+        lock(&self.running).remove(&self.key);
     }
 }
 
@@ -188,16 +192,28 @@ pub fn tessera_status(
     let ws = state.get()?;
     let root = ws.vault.root();
     let cfg = {
-        let transcripts = tessera.transcripts.lock().expect("tessera transcript lock");
+        let transcripts = lock(&tessera.transcripts);
         core::with_transcripts(config(root)?, |id| transcripts.get(&id).cloned())
     };
-    let running = tessera.running.lock().expect("tessera lock");
-    let events = tessera.events.lock().expect("tessera event lock");
+    // Read the live state first and let go of it: `core::status` reads every workflow, and no lock
+    // may be held while it does (a panic there would poison them for the watcher and scheduler).
+    let names: Vec<String> = ws.agents()?.into_iter().map(|a| a.name).collect();
+    let running = lock(&tessera.running).clone();
+    let queued: HashMap<String, usize> = {
+        let events = lock(&tessera.events);
+        names
+            .into_iter()
+            .map(|name| {
+                let count = events.queue.count(root, &name);
+                (name, count)
+            })
+            .collect()
+    };
     core::status(
         &ws,
         cfg,
         |name| running.contains(&running_key(root, name)),
-        |name| events.queue.count(root, name),
+        |name| queued.get(name).copied().unwrap_or(0),
     )
 }
 
@@ -418,15 +434,11 @@ fn moves_in(ws: &mosaic_core::Workspace, paths: &[String]) -> Vec<(String, Strin
 }
 
 /// Called after the vault watcher refreshed changed paths. A path not in the activation snapshot is
-/// a creation; only Markdown notes can match M26 event triggers.
+/// a creation (see `detect_creations`); only Markdown notes can match M26 event triggers.
 pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &[String]) {
     let root = ws.vault.root();
     // Looking up moves reads the history for every path, so only when a run could follow one.
-    let waiting = app
-        .state::<TesseraState>()
-        .events
-        .lock()
-        .expect("tessera event lock")
+    let waiting = lock(&app.state::<TesseraState>().events)
         .queue
         .person_waiting();
     if waiting {
@@ -434,59 +446,67 @@ pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &
             follow_move(app, ws, &from, &to);
         }
     }
-    let mut created = Vec::new();
-    let removed_known;
-    {
-        let state = app.state::<TesseraState>();
-        let mut events = state.events.lock().expect("tessera event lock");
-        if events.root != root {
+    let state = app.state::<TesseraState>();
+    let mut events = lock(&state.events);
+    if events.root != root {
+        return;
+    }
+    let events = &mut *events;
+    let detected = detect_creations(paths, &mut events.known, &VaultFiles(ws));
+    // Started by `flush_created` once each note has stayed unchanged for `CREATED_QUIET`.
+    events.pending.observe(paths, &detected, Instant::now());
+}
+
+/// Starts the `created in` workflows of new notes that have stayed unchanged long enough and still
+/// exist. The scheduler loop calls it.
+fn flush_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
+    let root = ws.vault.root();
+    let state = app.state::<TesseraState>();
+    let due = {
+        let mut events = lock(&state.events);
+        if events.root != root || events.pending.is_empty() {
             return;
         }
-        removed_known = paths
-            .iter()
-            .filter(|path| events.known.contains(*path) && !ws.vault.exists(path))
-            .cloned()
-            .collect::<HashSet<_>>();
-        for path in paths {
-            let exists = ws.vault.exists(path);
-            let known = events.known.contains(path);
-            if exists {
-                events.known.insert(path.clone());
-                if !known && path.to_ascii_lowercase().ends_with(".md") {
-                    created.push((path.clone(), events.origins.remove(path)));
-                } else if !known {
-                    // Origins are registered before an agent creates any kind of file. Only
-                    // Markdown can trigger a workflow, so don't retain binary-file origins.
-                    events.origins.remove(path);
-                }
-            } else {
-                events.known.remove(path);
-                events.origins.remove(path);
-            }
-        }
-    }
-    for (path, origin) in created {
-        // A move has a new destination path too, but it is not a creation trigger. Mosaic records
-        // the rename before the watcher fires. For a moved folder, map the destination child back
-        // to its source and require that source to have disappeared in the same watcher batch.
-        let moved = recent_mosaic_move_source(ws, &path)
-            .is_some_and(|(source, exact)| exact || removed_known.contains(&source));
-        if ws.files.read(&path).is_err() || moved {
+        events.pending.take_due(Instant::now())
+    };
+    for path in due {
+        if !ws.vault.exists(&path) || ws.files.read(&path).is_err() {
             continue;
         }
-        let chain = origin.unwrap_or_else(|| {
-            let from_agent = ws
-                .files
-                .history(&path, 1)
-                .ok()
-                .and_then(|v| v.into_iter().next())
-                .is_some_and(|v| v.source == "agent");
-            Chain {
-                id: new_id(app, "event"),
-                depth: u8::from(from_agent),
-            }
-        });
+        // The history says who made the note: a workflow run's server stamps its run on every
+        // change, whichever tool made it, so the run's chain continues.
+        let author = Author::of(&ws.files.history(&path, 10).unwrap_or_default());
+        let cfg = config(root).unwrap_or_default();
+        let chain = creation_chain(&cfg, author, || new_id(app, "event"));
         dispatch_created(app, ws, &path, chain);
+    }
+}
+
+/// The vault and its history as creation detection sees them.
+struct VaultFiles<'a>(&'a mosaic_core::Workspace);
+
+impl VaultView for VaultFiles<'_> {
+    fn exists(&self, path: &str) -> bool {
+        self.0.vault.exists(path)
+    }
+    fn is_dir(&self, path: &str) -> bool {
+        self.0.vault.stat(path).is_ok_and(|entry| entry.is_dir)
+    }
+    fn files_under(&self, dir: &str) -> Vec<String> {
+        let entries = self.0.files.list(dir, true).unwrap_or_default();
+        entries
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.path)
+            .collect()
+    }
+    fn renamed_from(&self, path: &str) -> Vec<String> {
+        let versions = self.0.files.history(path, 3).unwrap_or_default();
+        versions
+            .into_iter()
+            .filter(|v| v.action == "renamed")
+            .filter_map(|v| v.from_path)
+            .collect()
     }
 }
 
@@ -509,6 +529,14 @@ fn recent_mosaic_move_source(ws: &mosaic_core::Workspace, path: &str) -> Option<
     }
 }
 
+/// Runs one turn of the scheduler loop. A panic ends only that turn: the loop keeps handling
+/// schedules and run requests for the rest of the session.
+fn guarded(turn: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(turn)).is_err() {
+        eprintln!("mosaic: a workflow scheduler turn failed; still scheduling");
+    }
+}
+
 /// Invalidates the old vault's schedule loop and starts one for the newly active vault.
 pub fn start_scheduler(app: AppHandle) {
     let generation = app
@@ -517,7 +545,7 @@ pub fn start_scheduler(app: AppHandle) {
         .fetch_add(1, Ordering::SeqCst)
         + 1;
     std::thread::spawn(move || {
-        tick(&app, true);
+        guarded(|| tick(&app, true));
         let mut last_tick = Instant::now();
         loop {
             std::thread::sleep(core::POLL);
@@ -530,11 +558,12 @@ pub fn start_scheduler(app: AppHandle) {
                 break;
             }
             if let Ok(ws) = app.state::<AppState>().get() {
-                poll_external(&app, &ws);
+                guarded(|| poll_external(&app, &ws));
+                guarded(|| flush_created(&app, &ws));
             }
             if last_tick.elapsed() >= Duration::from_secs(30) {
                 last_tick = Instant::now();
-                tick(&app, false);
+                guarded(|| tick(&app, false));
             }
         }
     });
@@ -585,7 +614,7 @@ impl TesseraState {
             }
         }
         let modified = state.tessera_modified();
-        let mut control = self.control.lock().expect("tessera control lock");
+        let mut control = lock(&self.control);
         let unchanged = control
             .as_ref()
             .is_some_and(|(r, _, m)| r == root && *m == modified);
@@ -621,20 +650,15 @@ impl TesseraState {
             )));
         }
         let cfg = config(root).map_err(|e| Box::new((cause.clone(), e.to_string())))?;
-        let reason = self
-            .events
-            .lock()
-            .expect("tessera event lock")
-            .queue
-            .enqueue(
-                QueuedRun {
-                    root: root.to_path_buf(),
-                    agent: request.agent,
-                    cause: cause.clone(),
-                },
-                cfg.max_chain_depth,
-                Instant::now(),
-            );
+        let reason = lock(&self.events).queue.enqueue(
+            QueuedRun {
+                root: root.to_path_buf(),
+                agent: request.agent,
+                cause: cause.clone(),
+            },
+            cfg.max_chain_depth,
+            Instant::now(),
+        );
         reason.map_or(Ok(()), |reason| Err(Box::new((cause, reason))))
     }
 
@@ -643,8 +667,8 @@ impl TesseraState {
     /// time, so a pause another process wrote holds the queue.
     fn take_next(&self, root: &Path) -> Option<(QueuedRun, Reservation)> {
         let cfg = config(root).ok()?;
-        let mut running = self.running.lock().expect("tessera lock");
-        let mut events = self.events.lock().expect("tessera event lock");
+        let mut running = lock(&self.running);
+        let mut events = lock(&self.events);
         let job = events.queue.next(root, &cfg, |root, agent| {
             running.contains(&running_key(root, agent))
         })?;
@@ -660,9 +684,7 @@ impl TesseraState {
     /// Reserves a workflow for a run that doesn't go through the queue. `None` if it is running.
     fn reserve(&self, root: &Path, agent: &str) -> Option<Reservation> {
         let key = running_key(root, agent);
-        self.running
-            .lock()
-            .expect("tessera lock")
+        lock(&self.running)
             .insert(key.clone())
             .then(|| Reservation {
                 running: self.running.clone(),
@@ -712,7 +734,7 @@ impl TesseraState {
             cfg.max_chain_depth
         })?;
         let refused = {
-            let mut events = self.events.lock().expect("tessera event lock");
+            let mut events = lock(&self.events);
             if events.root == root {
                 let job = QueuedRun {
                     root: root.to_path_buf(),
@@ -737,11 +759,7 @@ impl TesseraState {
         if !leave_queue(root, id, |run| end_waiting(run, "cancelled", None))? {
             return Err(Error::Invalid("This run has already started.".into()));
         }
-        self.events
-            .lock()
-            .expect("tessera event lock")
-            .queue
-            .cancel(root, id);
+        lock(&self.events).queue.cancel(root, id);
         Ok(())
     }
 
@@ -790,7 +808,7 @@ impl TesseraState {
         // Before the switch, when nothing can be queued for a vault that isn't open yet.
         skip_waiting(root, |_| true);
         let (left, dropped) = {
-            let mut events = self.events.lock().expect("tessera event lock");
+            let mut events = lock(&self.events);
             let dropped = events.queue.drop_waiting();
             let entered = EventState {
                 root: root.to_path_buf(),
@@ -811,7 +829,7 @@ impl TesseraState {
     /// Makes waiting runs and their records follow a move (normalized paths). Returns whether any
     /// did.
     fn follow_move(&self, root: &Path, from: &str, to: &str) -> bool {
-        let mut events = self.events.lock().expect("tessera event lock");
+        let mut events = lock(&self.events);
         let moved = events.queue.retarget(root, from, to);
         if moved.is_empty() {
             return false;
@@ -902,7 +920,7 @@ fn enqueue_event(
     };
     let reason = {
         let state = app.state::<TesseraState>();
-        let mut events = state.events.lock().expect("tessera event lock");
+        let mut events = lock(&state.events);
         events.queue.enqueue(
             QueuedRun {
                 root: ws.vault.root().to_path_buf(),
@@ -1107,12 +1125,7 @@ fn spawn(
                 completed.apply_to(run, Local::now().timestamp());
             }
         });
-        handle
-            .state::<TesseraState>()
-            .transcripts
-            .lock()
-            .expect("tessera transcript lock")
-            .remove(&id);
+        lock(&handle.state::<TesseraState>().transcripts).remove(&id);
         drop(reservation);
         let _ = handle.emit("tessera-changed", ());
         if let Ok(ws) = handle.state::<AppState>().get()
@@ -1197,18 +1210,13 @@ fn launch(
 }
 
 fn publish_transcript(app: &AppHandle, id: u64, transcript: &RunTranscript) {
-    app.state::<TesseraState>()
-        .transcripts
-        .lock()
-        .expect("tessera transcript lock")
-        .insert(id, transcript.clone());
+    lock(&app.state::<TesseraState>().transcripts).insert(id, transcript.clone());
     let _ = app.emit("tessera-changed", ());
 }
 
 fn collect_child(
     app: &AppHandle,
     mut child: Child,
-    cause: &RunCause,
     run_id: u64,
     transcript: &mut RunTranscript,
 ) -> RunOutput {
@@ -1221,41 +1229,11 @@ fn collect_child(
         }
         s
     });
-    let child_chain = cause.chain().map_or_else(
-        || Chain {
-            id: format!("run-{run_id}"),
-            depth: 1,
-        },
-        |chain| Chain {
-            id: chain.id.clone(),
-            depth: chain.depth.saturating_add(1),
-        },
-    );
     let mut output = RunOutput::default();
     let mut published = Instant::now() - Duration::from_secs(1);
-    let mut creation_tools: HashMap<String, String> = HashMap::new();
     if let Some(out) = stdout {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             for event in parse_line(&line) {
-                match &event {
-                    ChatEvent::Tool {
-                        id,
-                        summary,
-                        path: Some(path),
-                        writes: true,
-                    } if creation_summary(summary) => {
-                        creation_tools.insert(id.clone(), path.clone());
-                        register_origin(app, path, child_chain.clone());
-                    }
-                    ChatEvent::ToolDone { id, error, review }
-                        if error.is_some() || review.is_some() =>
-                    {
-                        if let Some(path) = creation_tools.remove(id) {
-                            remove_origin(app, &path, &child_chain.id);
-                        }
-                    }
-                    _ => {}
-                }
                 transcript.push(event.clone());
                 output.apply(event);
                 if published.elapsed() >= Duration::from_millis(250) {
@@ -1287,29 +1265,6 @@ fn collect_child(
     output
 }
 
-fn creation_summary(summary: &str) -> bool {
-    summary.starts_with("Created ")
-        || summary.starts_with("Copied ")
-        || (summary.starts_with("Added ") && !summary.starts_with("Added to "))
-}
-
-fn register_origin(app: &AppHandle, path: &str, chain: Chain) {
-    app.state::<TesseraState>()
-        .events
-        .lock()
-        .expect("tessera event lock")
-        .origins
-        .insert(path.to_string(), chain);
-}
-
-fn remove_origin(app: &AppHandle, path: &str, chain_id: &str) {
-    let state = app.state::<TesseraState>();
-    let mut events = state.events.lock().expect("tessera event lock");
-    if events.origins.get(path).is_some_and(|c| c.id == chain_id) {
-        events.origins.remove(path);
-    }
-}
-
 /// Tauri/process/storage adapter; retry and result-transition decisions live in mosaic-core.
 struct DesktopRun<'a> {
     app: &'a AppHandle,
@@ -1334,7 +1289,7 @@ impl RunHost for DesktopRun<'_> {
             self.cause,
             self.id,
         )
-        .map(|child| collect_child(self.app, child, self.cause, self.id, transcript))
+        .map(|child| collect_child(self.app, child, self.id, transcript))
         .unwrap_or_else(RunOutput::failed)
     }
     fn publish(&mut self, transcript: &RunTranscript) {
@@ -1462,10 +1417,22 @@ mod tests {
     }
 
     #[test]
-    fn creation_detection_is_precise() {
-        assert!(creation_summary("Created Daily/2026-10-07"));
-        assert!(creation_summary("Copied Template to Daily/2026-10-07"));
-        assert!(!creation_summary("Added to Daily/2026-10-07"));
+    fn a_panic_poisons_neither_the_scheduler_nor_its_locks() {
+        let tessera = TesseraState::default();
+        guarded(|| {
+            let _events = lock(&tessera.events);
+            let _running = lock(&tessera.running);
+            panic!("a turn failed");
+        });
+        assert!(tessera.events.is_poisoned() && tessera.running.is_poisoned());
+        // Every later use still works.
+        assert!(tessera.reserve(Path::new("/vault"), "digest").is_some());
+        assert_eq!(
+            lock(&tessera.events)
+                .queue
+                .count(Path::new("/vault"), "digest"),
+            0
+        );
     }
 
     #[test]
@@ -1747,6 +1714,36 @@ mod tests {
         // Something new at the old path: what waits there now is not what moved.
         v.ws.files.create("Archive/New.md", "# New").unwrap();
         assert!(moves_in(&v.ws, &batch).is_empty());
+    }
+
+    #[test]
+    fn moves_in_the_vault_are_not_creations_by_the_history() {
+        let v = Open::new();
+        let all = |ws: &Workspace| -> HashSet<String> {
+            VaultFiles(ws).files_under("").into_iter().collect()
+        };
+        assert!(
+            VaultFiles(&v.ws)
+                .files_under("")
+                .contains(&"Work/Plan.md".to_string())
+        );
+        let mut known = all(&v.ws);
+        v.ws.files.rename("Work", "Archive", true).unwrap();
+        let batch = ["Work".to_string(), "Archive".to_string()];
+        let found = detect_creations(&batch, &mut known, &VaultFiles(&v.ws));
+        assert!(found.created.is_empty());
+        assert_eq!(found.moved, [("Work".to_string(), "Archive".to_string())]);
+        assert_eq!(known, all(&v.ws));
+
+        v.ws.files.rename("A.md", "Archive/A.md", true).unwrap();
+        v.ws.files.create("Archive/New.md", "# New").unwrap();
+        let batch = ["A.md", "Archive/A.md", "Archive/New.md"].map(String::from);
+        let found = detect_creations(&batch, &mut known, &VaultFiles(&v.ws));
+        assert_eq!(found.created, ["Archive/New.md"]);
+        assert_eq!(
+            found.moved,
+            [("A.md".to_string(), "Archive/A.md".to_string())]
+        );
     }
 
     #[test]

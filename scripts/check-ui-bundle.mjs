@@ -1,0 +1,132 @@
+// Fails the production UI build when its JavaScript uses regex lookbehind, `(?<=` or `(?<!`, that may
+// run unguarded. Mosaic declares macOS 12.0; WKWebView there (and up to macOS 13.2) has no lookbehind,
+// and a regex the engine rejects throws where it is evaluated: at module level that blanks the window.
+// Source maps attribute each occurrence: Mosaic's own code never passes; third-party code passes only
+// for the exact patterns listed in ALLOWANCES below. Anything that can't be attributed fails.
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+/**
+ * Third-party lookbehind the bundle may keep, by npm package. Each pattern is the generated text that
+ * starts at the `(?<`; minified output is fixed by the lockfile, so a dependency update that changes
+ * these fails the build until the new code is reviewed and the list updated.
+ */
+export const ALLOWANCES = [
+  {
+    // Feature-detects lookbehind in a try/catch and picks lookbehind-free rules when unsupported.
+    package: 'marked',
+    patterns: ['(?<=1)(?<!1)', '(?<!1)`', '(?<!`)()', '(?<![^\\\\s*_~(])www'],
+  },
+  {
+    // Built inside try/catch blocks with lookbehind-free fallbacks (flow scalars, block scalar ends).
+    package: 'yaml',
+    patterns: ['(?<![ \t])[ \t]+$', '(?<!\n))\n+(?!\n|$)'],
+  },
+  {
+    // NOT feature-detected. Excalidraw's text-wrapping regex builder compiles these on first text wrap
+    // in a drawing (lazily loaded chunk), not at startup. Before macOS 13.3 wrapping text in a drawing
+    // can throw; startup and notes are unaffected. Allowed because it can't be fixed here; reported.
+    package: '@excalidraw/excalidraw',
+    patterns: ['(?<=[${t}])', '(?<![${t}])'],
+  },
+  {
+    // Not executed as regexes here: an error message and elk's translation of Java regex syntax for
+    // user-supplied patterns, which Mosaic's layouts never pass. Lazily loaded with ELK layouts.
+    package: 'elkjs',
+    patterns: ["(?<!' is expected", '(?<=`+', '(?<!`+'],
+  },
+];
+
+const LOOKBEHIND = /\(\?<[=!]/g;
+const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Decodes source map `mappings` to, per generated line, [column, source index or -1] segments. */
+export function decodeMappings(mappings) {
+  const lines = [];
+  let source = 0;
+  const state = [0, 0, 0, 0];
+  for (const line of mappings.split(';')) {
+    const segments = [];
+    let column = 0;
+    for (const segment of line.split(',')) {
+      if (!segment) continue;
+      const values = [];
+      let value = 0, shift = 0;
+      for (const char of segment) {
+        const digit = BASE64.indexOf(char);
+        if (digit < 0) throw new Error(`Malformed source map segment: ${segment}`);
+        value += (digit & 31) << shift;
+        if (digit & 32) shift += 5;
+        else { values.push(value & 1 ? -(value >>> 1) : value >>> 1); value = 0; shift = 0; }
+      }
+      column += values[0];
+      if (values.length >= 4) {
+        for (let i = 1; i < 4; i++) state[i] += values[i];
+        source = state[1];
+        segments.push([column, source]);
+      } else segments.push([column, -1]);
+    }
+    lines.push(segments);
+  }
+  return lines;
+}
+
+/** The npm package a source path comes from, or undefined for Mosaic's own (or unknown) code. */
+export function packageOf(source) {
+  const at = source.lastIndexOf('node_modules/');
+  if (at < 0) return undefined;
+  const parts = source.slice(at + 'node_modules/'.length).split('/');
+  return parts[0].startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
+}
+
+function scripts(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return scripts(path);
+    return /\.(?:m?js|html)$/.test(entry.name) ? [path] : [];
+  });
+}
+
+/** Returns every lookbehind occurrence in `dist` that the allowances do not cover. */
+export function findLookbehind(dist, allowances = ALLOWANCES) {
+  const problems = [];
+  for (const file of scripts(dist).sort()) {
+    const code = readFileSync(file, 'utf8');
+    const offsets = [...code.matchAll(LOOKBEHIND)].map(m => m.index);
+    if (!offsets.length) continue;
+    let map;
+    try { map = JSON.parse(readFileSync(`${file}.map`, 'utf8')); } catch { map = undefined; }
+    const lines = map ? decodeMappings(map.mappings) : [];
+    const starts = [0];
+    for (let i = code.indexOf('\n'); i >= 0; i = code.indexOf('\n', i + 1)) starts.push(i + 1);
+    for (const offset of offsets) {
+      let line = starts.length - 1;
+      while (starts[line] > offset) line--;
+      const column = offset - starts[line];
+      const segment = (lines[line] ?? []).filter(([col]) => col <= column).at(-1);
+      const source = segment && segment[1] >= 0 ? map.sources[segment[1]] : undefined;
+      const pkg = source === undefined ? undefined : packageOf(source);
+      const text = code.slice(offset, offset + 60);
+      const allowed = pkg && allowances.some(a => a.package === pkg && a.patterns.some(p => text.startsWith(p)));
+      if (!allowed) {
+        const from = source === undefined ? 'unattributed (no source map entry)' : pkg ? `package ${pkg}` : `Mosaic source ${source}`;
+        problems.push({ file: relative(dist, file), line: line + 1, column: column + 1, from, text });
+      }
+    }
+  }
+  return problems;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const dist = process.argv[2];
+  if (!dist) throw new Error('Usage: node scripts/check-ui-bundle.mjs <ui-dist-directory>');
+  const problems = findLookbehind(resolve(dist));
+  if (problems.length) {
+    console.error('Regex lookbehind in the UI bundle. macOS 12.0 to 13.2 WebKit rejects it; rewrite it without lookbehind,');
+    console.error(`or, for third-party code that only uses it behind a feature check, add it to ALLOWANCES in ${relative(process.cwd(), join(dirname(new URL(import.meta.url).pathname), 'check-ui-bundle.mjs'))}:`);
+    for (const p of problems) console.error(`  ${p.file}:${p.line}:${p.column} (${p.from}): ${JSON.stringify(p.text)}`);
+    process.exit(1);
+  }
+  console.log('UI bundle: no unguarded regex lookbehind.');
+}

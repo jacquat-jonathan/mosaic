@@ -12,21 +12,28 @@ pub enum Schedule {
     },
 }
 
+/// The longest interval `every` accepts (a year), so a step in seconds can never overflow.
+const MAX_INTERVAL_MINUTES: i64 = 366 * 24 * 60;
+
 pub fn parse(text: &str) -> Result<Schedule, String> {
     let words: Vec<_> = text.split_whitespace().collect();
     if words.len() == 2 && words[0].eq_ignore_ascii_case("every") {
-        let unit = words[1].chars().last().ok_or("missing interval")?;
-        let n: i64 = words[1][..words[1].len() - 1]
+        // Split on a character boundary: the unit may be any character, `м` or `ｈ` included.
+        let (at, unit) = words[1].char_indices().last().ok_or("missing interval")?;
+        let n: i64 = words[1][..at]
             .parse()
             .map_err(|_| "interval must be like every 2h or every 30m")?;
         let minutes = match unit.to_ascii_lowercase() {
-            'h' => n * 60,
-            'm' => n,
+            'h' => n.checked_mul(60),
+            'm' => Some(n),
             _ => return Err("interval must end in h or m".into()),
         };
-        return (minutes > 0)
-            .then_some(Schedule::EveryMinutes(minutes))
-            .ok_or("interval must be positive".into());
+        return match minutes {
+            Some(m) if m > MAX_INTERVAL_MINUTES => Err("interval must be at most a year".into()),
+            Some(m) if m > 0 => Ok(Schedule::EveryMinutes(m)),
+            Some(_) => Err("interval must be positive".into()),
+            None => Err("interval must be at most a year".into()),
+        };
     }
     let (days, time) = match words.as_slice() {
         [time] => (all_days(), *time),
@@ -93,7 +100,10 @@ pub fn due(schedule: &Schedule, last: DateTime<Local>, now: DateTime<Local>) -> 
         return false;
     }
     match schedule {
-        Schedule::EveryMinutes(n) => now.timestamp() / (n * 60) > last.timestamp() / (n * 60),
+        Schedule::EveryMinutes(n) => match n.checked_mul(60).filter(|step| *step > 0) {
+            Some(step) => now.timestamp() / step > last.timestamp() / step,
+            None => false,
+        },
         Schedule::At {
             weekdays,
             hour,
@@ -139,6 +149,44 @@ mod tests {
             matches!(parse("fri 17:00"), Ok(Schedule::At { weekdays, hour: 17, minute: 0 }) if weekdays == [Weekday::Fri])
         );
         assert!(parse("daily 25:00").is_err());
+    }
+
+    #[test]
+    fn odd_intervals_are_refused_not_a_panic() {
+        for text in [
+            "every 30м",
+            "every 2ｈ",
+            "every 30分",
+            "every м",
+            "every 4611686018427387904m",
+            "every 153722867280912931h",
+            "every 527041m",
+            "every 0m",
+            "every -5h",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+        assert_eq!(parse("every 8784h"), Ok(Schedule::EveryMinutes(527_040)));
+        // Never built by `parse`, but the variant is public.
+        let now = Local::now();
+        for n in [0, -1, i64::MAX] {
+            assert!(!due(
+                &Schedule::EveryMinutes(n),
+                now - Duration::days(1),
+                now
+            ));
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn parsing_any_text_never_panics(text in "\\PC*", interval in "-?[0-9]{0,22}\\PC") {
+            let _ = parse(&text);
+            if let Ok(schedule) = parse(&format!("every {interval}")) {
+                let now = Local::now();
+                let _ = due(&schedule, now - Duration::days(400), now);
+            }
+        }
     }
 
     #[test]

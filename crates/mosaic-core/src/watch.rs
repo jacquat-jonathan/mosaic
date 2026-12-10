@@ -80,12 +80,19 @@ pub fn watch(ws: Arc<Workspace>, on_change: impl Fn(Changes) + Send + 'static) -
     let start = || -> Result<_> {
         let show_hidden = ShowHidden::default();
         let mut debouncer = new_debouncer(DEBOUNCE, None, move |res: DebounceEventResult| {
-            handle_events(
-                &handler_ws,
-                res,
-                &|| show_hidden.get(&handler_ws),
-                &on_change,
-            );
+            // A panic here would end the debouncer's thread, and with it every later change, while
+            // the heartbeat still reported a live watcher. One bad batch must cost only itself.
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handle_events(
+                    &handler_ws,
+                    res,
+                    &|| show_hidden.get(&handler_ws),
+                    &on_change,
+                );
+            }));
+            if handled.is_err() {
+                eprintln!("mosaic: a vault change couldn't be handled; still watching");
+            }
         })
         .map_err(|e| Error::io("vault watcher", std::io::Error::other(e.to_string())))?;
         debouncer
@@ -440,6 +447,36 @@ mod tests {
             })
             .unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
+    }
+
+    #[test]
+    fn a_panicking_handler_does_not_stop_the_watcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Arc::new(Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        ));
+        ws.sync(|_, _| {}).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let _w = watch(ws.clone(), move |c| {
+            if c.paths.iter().any(|p| p == "First.md") {
+                panic!("handler failed");
+            }
+            let _ = tx.send(c);
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(dir.path().join("First.md"), "one").unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        std::fs::write(dir.path().join("Second.md"), "two").unwrap();
+        let start = Instant::now();
+        let mut seen = Vec::new();
+        while start.elapsed() < Duration::from_secs(3) && !seen.iter().any(|p| p == "Second.md") {
+            if let Ok(c) = rx.recv_timeout(Duration::from_millis(50)) {
+                seen.extend(c.paths);
+            }
+        }
+        assert!(seen.iter().any(|p| p == "Second.md"), "saw {seen:?}");
     }
 
     #[test]

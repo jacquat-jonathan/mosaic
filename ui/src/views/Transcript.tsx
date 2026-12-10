@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { Button, Notice } from "../design-system/components";
 import { ToolActivity, TranscriptMessage } from "../design-system/patterns";
-import { renderMarkdown } from "../markdown";
+import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
 import { resolveLink } from "../links";
 import type { ChatItem } from "../state/chat";
 import { useVault } from "../state/vault";
@@ -69,14 +69,19 @@ export function TranscriptItem({ item }: { item: ChatItem }) {
   }
 }
 
-/** Clicks on [[links]] in answers and on tool lines open the note. */
+/** Clicks on links in answers and on tool lines open the note; web links open in the browser. */
 export function openTranscriptLink(e: MouseEvent, onError?: (cause: unknown) => void) {
-  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-target], [data-path]");
-  if (!el) return;
   const { entries, aliases } = useVault.getState();
-  const path = el.dataset.path ?? resolveLink(el.dataset.target ?? "", entries, null, aliases);
-  if (path && entries.some((x) => x.path === path)) {
+  const openNote = (path: string) => {
+    if (!entries.some((x) => x.path === path)) return;
     const opening = useWorkspace.getState().open(path, { newTab: true });
     if (onError) void opening.catch(onError);
-  }
+  };
+  const tool = (e.target as Element).closest?.<HTMLElement>("[data-path]");
+  if (tool?.dataset.path) return openNote(tool.dataset.path);
+  handleRenderedLinkClick(e, {
+    resolve: (target, markdown) => resolveLink(target, entries, null, aliases, markdown),
+    openNote,
+    onError,
+  });
 }

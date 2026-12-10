@@ -206,20 +206,26 @@ installed copies unable to update.
 **Set up the standby key once, before the next release:**
 
 ```sh
-node scripts/create-release-key.mjs --next
+node scripts/create-release-key.mjs /Volumes/<offline-disk>/mosaic-standby.pem
 ```
 
-It writes a new private key to a protected temporary file and prints its public key; it uploads
-nothing. Move the private key to offline storage (an encrypted disk or password manager, not this
-repository and not GitHub), add the public key as a second line of `release-public-key.hex`
-(`<hex>  # standby, created YYYY-MM-DD`), and release as usual. From that release on, installs
-accept either key. The `sign` job warns while only one key is listed.
+Give the path where the key will stay: offline storage such as an encrypted disk, not this
+repository and not GitHub. The script refuses temporary folders (macOS purges them after a few
+idle days, which is how a key was lost before), refuses paths inside the repository, and never
+overwrites an existing file. It writes the private key readable only by you, prints its public
+key and uploads nothing. Add the public key as a second line of `release-public-key.hex`
+(`<hex>  # standby, created YYYY-MM-DD`) and release as usual. From that release on, installs
+accept either key. The `sign` job warns while only one key is listed. Run with no arguments, the
+script only prints its usage.
 
 **To rotate** (routinely, or at once if the current key may have leaked):
 
-1. Put the standby key in the `release` environment's `MOSAIC_RELEASE_PRIVATE_KEY` secret.
+1. Put the standby key in the `release` environment's `MOSAIC_RELEASE_PRIVATE_KEY` secret:
+   `node scripts/create-release-key.mjs --upload <standby-key-path>`. It uploads only a key whose
+   public key is already in `release-public-key.hex`, because the secret it replaces can't be read
+   back.
 2. In `release-public-key.hex`, remove the old key's line and mark the standby as current. Make a
-   new standby key with `--next` and add it as the second line.
+   new standby key as above and add it as the second line.
 3. Release. That release is signed with the former standby key, which every install that has the
    two-key list already trusts; from it on, the old key is no longer accepted.
 4. Destroy the old private key everywhere it was kept.
@@ -228,5 +234,5 @@ Installs older than the first two-key release trust only the original key. To re
 compromise, they need a manual download of the DMG (say so in the release notes). That is why the
 standby key should ship as soon as possible.
 
-If the **standby** key leaks, replace it: drop its line, add a new `--next` key, release, still
+If the **standby** key leaks, replace it: drop its line, add a new standby key, release, still
 signing with the current key.

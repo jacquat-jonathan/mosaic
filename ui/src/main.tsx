@@ -2,6 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { CaptureWindow } from "./views/CaptureWindow";
+import { ErrorBoundary } from "./views/ErrorBoundary";
+import { installNavigationGuard } from "./navigationGuard";
 import "./styles.css";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
@@ -12,12 +14,39 @@ for (const type of ["dragover", "drop"]) {
   });
 }
 
+installNavigationGuard();
+
 /** The quick capture window (src-tauri/src/capture.rs marks it; `?window=capture` in the browser). */
 const isCapture =
   !!(window as { __MOSAIC_CAPTURE__?: boolean }).__MOSAIC_CAPTURE__ ||
   new URLSearchParams(location.search).get("window") === "capture";
 
-createRoot(document.getElementById("root")!).render(<StrictMode>{isCapture ? <CaptureWindow /> : <App />}</StrictMode>);
+/** Shown when the window itself fails to render; the stores keep their state, so Try again picks up where it was. */
+function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
+  return (
+    <div className="app-crashed" role="alert">
+      <h1>Something went wrong</h1>
+      <p>Mosaic couldn't show this window. Your notes are safe on disk.</p>
+      <pre>{error.message}</pre>
+      <div>
+        <button type="button" onClick={reset}>
+          Try again
+        </button>
+        <button type="button" onClick={() => location.reload()}>
+          Reload
+        </button>
+      </div>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
+      {isCapture ? <CaptureWindow /> : <App />}
+    </ErrorBoundary>
+  </StrictMode>,
+);
 
 // Dev-only handle for driving the mock backend from browser automation.
 if (import.meta.env.DEV && !isCapture) {

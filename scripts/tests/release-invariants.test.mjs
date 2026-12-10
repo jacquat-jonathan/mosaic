@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, existsSync, statSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -9,6 +9,7 @@ import { preflight, requiredJobs, verifyChecks } from '../release-preflight.mjs'
 import { releaseNotes, notesMarkdown, releaseDocument } from '../release-notes.mjs';
 import { digest, signedAssets } from '../release-assets.mjs';
 import { recover, draftPlan } from '../recover-release-draft.mjs';
+import { main as releaseKey, trustedKeys } from '../create-release-key.mjs';
 const source = resolve(import.meta.dirname, '../..');
 function fixture(t) {
   const temp = mkdtempSync(join(tmpdir(), 'mosaic-release-test-')), root = join(temp, 'source'), remote = join(temp, 'remote.git');
@@ -174,4 +175,73 @@ test('preflight rejects inconsistent or incomplete API counts', t => {
   const f = released(t), { sha } = merge(f);
   assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: () => ({ workflow_runs: checks(sha), total_count: 2 }) }), /truncated/);
   assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: path => path.includes('/jobs?') ? { jobs: jobs(), total_count: requiredJobs.length - 1 } : { workflow_runs: checks(sha), total_count: 1 } }), /Inconsistent jobs/);
+});
+
+function keyTool(t) {
+  const temp = mkdtempSync(join(tmpdir(), 'mosaic-key-test-')), repo = join(temp, 'repo'), vault = join(temp, 'vault'), purged = join(temp, 'purged');
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  for (const dir of [join(repo, 'src-tauri'), vault, purged]) mkdirSync(dir, { recursive: true });
+  const key = generateKeyPairSync('ed25519').privateKey, other = generateKeyPairSync('ed25519').privateKey;
+  const hex = k => Buffer.from(k.export({ format: 'jwk' }).x, 'base64url').toString('hex');
+  writeFileSync(join(repo, 'src-tauri/release-public-key.hex'), `# keys\n${hex(key)}  # current\n`);
+  const gh = [], out = [], err = [];
+  let generated = 0;
+  const deps = { root: repo, temporaryDirs: [purged], generateKey: () => { generated++; return other; }, gh: (args, input) => gh.push({ args, input: String(input) }), log: l => out.push(l), error: l => err.push(l) };
+  const run = (...argv) => releaseKey(argv, deps);
+  const pem = k => k.export({ type: 'pkcs8', format: 'pem' });
+  return { repo, vault, purged, key, other, hex, gh, out, err, deps, run, pem, generated: () => generated };
+}
+test('release key tool with no arguments changes nothing and prints usage', t => {
+  const k = keyTool(t);
+  assert.equal(k.run(), 1);
+  assert.equal(k.generated(), 0); assert.deepEqual(k.gh, []);
+  assert.match(k.err.join('\n'), /Usage:/);
+  // The old standby flag no longer does anything on its own, nor do unknown flags.
+  for (const argv of [['--next'], ['--upload'], ['--next', join(k.vault, 'a.pem')], ['a', 'b']]) assert.equal(k.run(...argv), 1);
+  assert.equal(k.generated(), 0); assert.deepEqual(k.gh, []);
+});
+test('release key tool creates a key only at a new, durable, private path and never uploads it', t => {
+  const k = keyTool(t), path = join(k.vault, 'standby.pem');
+  assert.equal(k.run(path), 0);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(readFileSync(path, 'utf8'), k.pem(k.other));
+  assert.equal(JSON.parse(k.out[0]).publicKey, k.hex(k.other));
+  assert.ok(!k.out.join('').includes('PRIVATE KEY'));
+  assert.deepEqual(k.gh, []);
+  // Never over an existing file, in a purged temporary folder (also via a symlink), in the repository, or in a missing folder.
+  symlinkSync(k.purged, join(k.vault, 'link'));
+  for (const bad of [path, join(k.purged, 'k.pem'), join(k.vault, 'link', 'k.pem'), join(k.repo, 'k.pem'), join(k.vault, 'missing', 'k.pem')]) {
+    k.err.length = 0;
+    assert.equal(k.run(bad), 1, bad);
+    assert.match(k.err[0], /Refusing|doesn't exist/);
+  }
+  assert.equal(readFileSync(path, 'utf8'), k.pem(k.other));
+  assert.ok(!existsSync(join(k.purged, 'k.pem')) && !existsSync(join(k.repo, 'k.pem')));
+  assert.equal(k.generated(), 1);
+  // The real defaults refuse the OS temporary folder and this repository.
+  const stubs = { generateKey: k.deps.generateKey, gh: k.deps.gh, log: k.deps.log, error: k.deps.error };
+  for (const bad of [join(tmpdir(), `mosaic-key-${process.pid}.pem`), join(source, `mosaic-key-${process.pid}.pem`)]) {
+    assert.equal(releaseKey([bad], stubs), 1);
+    assert.ok(!existsSync(bad));
+  }
+});
+test('release key tool uploads only an explicitly given key the app already trusts', t => {
+  const k = keyTool(t), trusted = join(k.vault, 'current.pem'), untrusted = join(k.vault, 'new.pem');
+  writeFileSync(trusted, k.pem(k.key)); writeFileSync(untrusted, k.pem(k.other));
+  assert.deepEqual(trustedKeys(k.repo), [k.hex(k.key)]);
+  assert.equal(k.run('--upload', untrusted), 1);
+  assert.match(k.err.join('\n'), /isn't in src-tauri\/release-public-key\.hex/);
+  assert.equal(k.run('--upload', join(k.vault, 'missing.pem')), 1);
+  assert.deepEqual(k.gh, []);
+  assert.equal(k.run('--upload', trusted), 0);
+  assert.deepEqual(k.gh, [{ args: ['secret', 'set', 'MOSAIC_RELEASE_PRIVATE_KEY', '--env', 'release', '--repo', 'jacquat-jonathan/mosaic'], input: k.pem(k.key) }]);
+  assert.ok(!k.out.join('').includes('PRIVATE KEY'));
+  k.deps.gh = () => { throw Object.assign(new Error('boom'), { stderr: Buffer.from('HTTP 403') }); };
+  assert.equal(k.run('--upload', trusted), 1);
+  assert.match(k.err.at(-1), /HTTP 403/);
+  assert.equal(k.generated(), 0);
+});
+test('the trusted key list the release key tool checks is the one the app ships', () => {
+  assert.ok(trustedKeys(source).length >= 1);
+  for (const key of trustedKeys(source)) assert.match(key, /^[0-9a-f]{64}$/);
 });

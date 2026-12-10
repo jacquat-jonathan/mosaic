@@ -94,6 +94,12 @@ export function journalNow() {
   writeJournal(entries);
 }
 
+/** Whether the open vault's journal holds `path`. */
+function journaled(path: string): boolean {
+  const at = vaultKey();
+  return !!at && entryKey({ vault: at.vault, path }) in readJournal();
+}
+
 /** Forgets the open vault's entries for `paths` (their changes were knowingly discarded). */
 export function forgetJournaled(paths: string[]) {
   const at = vaultKey();
@@ -112,6 +118,11 @@ export function startUnsavedJournal(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = useWorkspace.subscribe((s, prev) => {
     if (s.buffers === prev.buffers) return;
+    // Saved (or discarded) now: its entry goes at once, whichever vault is open a second later.
+    const done = Object.values(prev.buffers)
+      .filter((b) => b.dirty && s.buffers[b.path] && !s.buffers[b.path].dirty)
+      .map((b) => b.path);
+    if (done.length && done.some((path) => journaled(path))) forgetJournaled(done);
     clearTimeout(timer);
     timer = setTimeout(journalNow, JOURNAL_DELAY_MS);
   });
@@ -177,6 +188,11 @@ export async function recoverUnsavedEdits() {
     deferred.delete(entryKey(e));
     await useWorkspace.getState().open(e.path, { newTab: true });
     if (!current()) return;
+    if (!useWorkspace.getState().buffers[e.path]) {
+      // Not opened (the person stayed on a draft): kept, and offered again next time.
+      deferred.add(entryKey(e));
+      continue;
+    }
     if (disk && disk.hash === e.baseHash) {
       // As they left it: the changes are unsaved edits again, and save as usual.
       useWorkspace.getState().replaceContent(e.path, e.content);

@@ -3,7 +3,7 @@
 
 import { api, onQuitRequested } from "../ipc/api";
 import { leaveAllDrafts } from "./drafts";
-import { forgetJournaled } from "./journal";
+import { forgetJournaled, journalNow } from "./journal";
 import { useUi } from "./ui";
 import { FLUSH_MS, unsavedPaths, useWorkspace } from "./workspace";
 
@@ -22,6 +22,8 @@ export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
   ]);
   clearTimeout(timer);
   const unsaved = unsavedPaths(useWorkspace.getState().buffers);
+  // What saved meanwhile leaves the journal now, before the vault is left.
+  journalNow();
   if (!unsaved.length) return true;
   const names = unsaved.map((path) => `“${path.split("/").pop()}”`);
   const listed = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");

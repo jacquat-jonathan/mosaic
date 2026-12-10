@@ -194,3 +194,34 @@ test("edits dropped with Quit anyway aren't offered back", async () => {
   expect(await leaveWorkspace("quit")).toBe(true);
   expect(readJournal()).toEqual({});
 });
+
+test("an entry goes as soon as its note saves, even before this vault's edits were offered back", async () => {
+  const stop = startUnsavedJournal();
+  try {
+    seed([{ path: "Note.md", content: "typed" }]);
+    const buffer = {
+      kind: "markdown" as const,
+      baseHash: "h0",
+      conflict: null,
+      deleted: false,
+      error: null,
+      version: 1,
+    };
+    useWorkspace.setState({ buffers: { "Note.md": { ...buffer, path: "Note.md", content: "typed", dirty: true } } });
+    useWorkspace.setState({ buffers: { "Note.md": { ...buffer, path: "Note.md", content: "typed", dirty: false } } });
+    expect(readJournal()).toEqual({});
+  } finally {
+    stop();
+  }
+});
+
+test("edits whose note couldn't be opened to restore them are kept for next time", async () => {
+  seed([{ path: "Note.md", content: "mine" }]);
+  vi.spyOn(api, "read").mockResolvedValue(file("Note.md", "disk", "h0"));
+  answers(true);
+  // Opening is refused (the person stayed on an unsaved draft elsewhere).
+  useWorkspace.setState({ open: vi.fn(async () => {}) });
+  await recoverUnsavedEdits();
+  journalNow();
+  expect(Object.values(readJournal()).map((e) => e.content)).toEqual(["mine"]);
+});

@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Remove Mosaic from Claude Desktop:** AI › Connections now has a button that takes Mosaic's entry out of Claude Desktop's settings, leaving everything else as it was, so an uninstalled or moved Mosaic no longer shows a connection error in Claude Desktop.
 - **Adding Mosaic to Claude Desktop changes only Mosaic's entry:** your other settings keep their order and layout, a config file that is a link (to a dotfiles folder, say) stays a link, and the file from before Mosaic first changed it is kept as `claude_desktop_config.json.before-mosaic.bak`.
 - **Big vaults stay readable for AI apps:** listing every file of a large vault now comes in pages of 2,000 that the AI app can continue, notes offered as attachments continue past the first 5,000, and every tool result is about a third smaller.
 - **AI apps connect at once to large vaults:** `mosaic mcp` answers an AI app's connection before reading the vault, so a large vault with a fresh search index no longer makes the app report that it failed to connect. While Mosaic is open and keeping the index current, starting an AI app no longer re-reads the whole vault.

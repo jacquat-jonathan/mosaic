@@ -159,7 +159,8 @@ In **AI › Connections**, quit Claude Desktop, choose **Add Mosaic to Claude De
 Claude Desktop again. Mosaic changes only its own entry, keeping your other servers and settings
 as written (a linked file stays a link). The previous file is saved as
 `claude_desktop_config.json.bak`, and the file from before Mosaic first changed it as
-`claude_desktop_config.json.before-mosaic.bak`.
+`claude_desktop_config.json.before-mosaic.bak`. **Remove Mosaic from Claude Desktop** takes only Mosaic's entry
+out again, for example after you uninstall or move the app.
 
 To set it up by hand, open Claude Desktop's settings › Developer › **Edit Config**, or edit
 `~/Library/Application Support/Claude/claude_desktop_config.json`. Add `mosaic` inside

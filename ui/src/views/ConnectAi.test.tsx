@@ -171,6 +171,20 @@ test("an older Desktop setup can be updated, and a write failure is shown", asyn
   expect((await screen.findAllByRole("alert")).some((a) => a.textContent === "Permission denied")).toBe(true);
 });
 
+test("Mosaic can be removed from Claude Desktop", async () => {
+  const user = userEvent.setup();
+  setupStatus = { desktop: { path: DESKTOP_PATH, state: { state: "configured" } }, claude_code: [] };
+  const remove = vi.spyOn(api, "removeClaudeDesktopEntry").mockResolvedValue({
+    path: DESKTOP_PATH,
+    state: { state: "not-configured" },
+  });
+  render(<ConnectAiSection />);
+  await user.click(await screen.findByRole("button", { name: "Remove Mosaic from Claude Desktop" }));
+  expect(remove).toHaveBeenCalledOnce();
+  expect(await screen.findByText(/Removed\. Your other servers/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add Mosaic to Claude Desktop" })).toBeTruthy();
+});
+
 test("registrations that hide the recommended one are listed with a fix", async () => {
   setupStatus = {
     desktop: null,

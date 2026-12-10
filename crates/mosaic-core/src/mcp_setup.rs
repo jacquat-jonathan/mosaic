@@ -436,6 +436,38 @@ pub fn write_desktop_config(path: &Path, entry: &ServerEntry) -> Result<DesktopS
     Ok(desktop_status(path, entry))
 }
 
+/// Takes Mosaic out of Claude Desktop's config at `path`, changing nothing else (after an uninstall
+/// or a move, Claude Desktop would otherwise report a failed server on every start). Refuses a
+/// file it can't read as a JSON object, like `write_desktop_config`; nothing to remove is fine.
+pub fn remove_desktop_entry(path: &Path, expected: &ServerEntry) -> Result<DesktopStatus> {
+    let Some(existing) = read_config(path)? else {
+        return Ok(desktop_status(path, expected));
+    };
+    let mut map = parse_config(&existing).map_err(|e| {
+        Error::Invalid(format!(
+            "Claude Desktop's config file isn't valid JSON ({e}); fix or remove it first"
+        ))
+    })?;
+    let Some(servers) = map.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return Ok(desktop_status(path, expected));
+    };
+    if servers.remove(SERVER_NAME).is_none() {
+        return Ok(desktop_status(path, expected));
+    }
+    let text = splice_server(&existing, None)
+        .filter(|t| {
+            parse_config(t).is_ok_and(|m| {
+                m.get("mcpServers")
+                    .is_some_and(|s| s.get(SERVER_NAME).is_none())
+            })
+        })
+        .unwrap_or_else(|| {
+            serde_json::to_string_pretty(&Value::Object(map)).expect("JSON values serialize") + "\n"
+        });
+    write_config_text(path, Some(&existing), &text)?;
+    Ok(desktop_status(path, expected))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -854,6 +886,50 @@ mod tests {
             empty.starts_with("{\n  \"mcpServers\": {\n    \"mosaic\": {\n      \"args\""),
             "{empty}"
         );
+    }
+
+    #[test]
+    fn removing_takes_out_only_mosaics_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude_desktop_config.json");
+        // Missing, or nothing to remove: nothing written.
+        assert_eq!(
+            remove_desktop_entry(&path, &entry()).unwrap().state,
+            DesktopState::Missing
+        );
+        for (before, after) in [
+            (
+                "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"/a\"},\n    \"mosaic\": {\"command\": \"/old\", \"args\": [\"mcp\"]},\n    \"z\": {\"command\": \"/z\"}\n  },\n  \"k\": 1\n}\n",
+                "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"/a\"},\n    \"z\": {\"command\": \"/z\"}\n  },\n  \"k\": 1\n}\n",
+            ),
+            (
+                "{\"mcpServers\":{\"mosaic\":{\"command\":\"/old\"},\"z\":{}}}",
+                "{\"mcpServers\":{\"z\":{}}}",
+            ),
+            (
+                "{\"mcpServers\":{\"z\":{},\"mosaic\":{\"command\":\"/old\"}}}",
+                "{\"mcpServers\":{\"z\":{}}}",
+            ),
+            (
+                "{\n  \"mcpServers\": {\n    \"mosaic\": {\"command\": \"/old\"}\n  }\n}\n",
+                "{\n  \"mcpServers\": {}\n}\n",
+            ),
+        ] {
+            std::fs::write(&path, before).unwrap();
+            assert_eq!(
+                remove_desktop_entry(&path, &entry()).unwrap().state,
+                DesktopState::NotConfigured
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+        }
+        let unchanged = "{\"mcpServers\":{\"z\":{}}}";
+        std::fs::write(&path, unchanged).unwrap();
+        remove_desktop_entry(&path, &entry()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), unchanged);
+        // A broken file is refused and left alone.
+        std::fs::write(&path, "{oops").unwrap();
+        assert!(remove_desktop_entry(&path, &entry()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{oops");
     }
 
     #[cfg(unix)]

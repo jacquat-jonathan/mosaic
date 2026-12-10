@@ -3196,6 +3196,11 @@ export const mockCommands: typeof commands = {
     mockDesktopState = { state: "configured" };
     return { path: MOCK_DESKTOP_CONFIG, state: mockDesktopState };
   },
+  removeClaudeDesktopEntry: async () => {
+    if (mockDesktopState.state === "configured" || mockDesktopState.state === "different")
+      mockDesktopState = { state: "not-configured" };
+    return { path: MOCK_DESKTOP_CONFIG, state: mockDesktopState };
+  },
   testMcpConnection: async () => ({
     ok: true,
     server_version: "0.0.0-mock",
@@ -3394,6 +3399,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   install_cli: ["installCli", []],
   ai_setup_status: ["aiSetupStatus", []],
   write_claude_desktop_config: ["writeClaudeDesktopConfig", []],
+  remove_claude_desktop_entry: ["removeClaudeDesktopEntry", []],
   test_mcp_connection: ["testMcpConnection", []],
   update_status: ["updateStatus", []],
   check_updates: ["checkUpdates", []],

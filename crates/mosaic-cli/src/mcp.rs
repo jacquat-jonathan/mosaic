@@ -1073,6 +1073,30 @@ mod tests {
         );
         assert_eq!(resource_path("file:///x"), None);
     }
+
+    /// The server answers the handshake before walking the vault: opening it doesn't index, and
+    /// the first index-backed call does.
+    #[tokio::test]
+    async fn opening_doesnt_index_and_the_first_search_does() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Note.md"), "findme\n").unwrap();
+        let ws = open_for_agent(dir.path(), None).unwrap();
+        assert_eq!(ws.index().hash_of("Note.md").unwrap(), None);
+        let mcp = MosaicMcp::new(
+            Some(ws),
+            VaultMode::Pinned,
+            Some(dir.path().to_path_buf()),
+            None,
+        );
+        let found = mcp
+            .search(Parameters(SearchArgs {
+                query: "findme".into(),
+                limit: None,
+            }))
+            .await
+            .unwrap();
+        assert!(found.contains("Note.md"), "{found}");
+    }
 }
 
 /// Largest file an agent can add in one `import_file` call.
@@ -1314,6 +1338,29 @@ pub struct MosaicMcp {
     last_sync: Arc<Mutex<Option<(PathBuf, Instant)>>>,
 }
 
+/// Opens `root` for an agent: as the agent, with `--may-change` and the workflow run this server
+/// works for. Every open (at startup, the lazy first one and each follow-mode switch) goes through
+/// here. The index isn't synced: answering the handshake and quick calls mustn't wait for a walk
+/// of a large vault, and the first index-backed call syncs when the app isn't keeping it current
+/// (`MosaicMcp::fresh`).
+pub fn open_for_agent(
+    root: &std::path::Path,
+    may_change: Option<&[String]>,
+) -> mosaic_core::Result<Workspace> {
+    let mut ws = Workspace::open(root)?
+        .validating()
+        .with_source(mosaic_core::history::Source::Agent);
+    if let Some(only) = may_change {
+        ws = ws.with_change_allowlist(only.to_vec());
+    }
+    // A workflow run's server stamps its run on every change, so the app can continue the run's
+    // workflow chain from any note it creates (with any tool).
+    if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
+        ws = ws.with_run(run);
+    }
+    Ok(ws)
+}
+
 /// The app's watcher marks the index every 2 s; older than this, it isn't running.
 const APP_HEARTBEAT_AGE: Duration = Duration::from_secs(5);
 /// Calls closer together than this share one walk of the vault.
@@ -1399,23 +1446,9 @@ impl MosaicMcp {
         };
         if let Some(root) = wanted
             && current.as_ref().is_none_or(|c| root != c.vault.root())
-            && let Ok(next) = Workspace::open(&root)
+            && let Ok(next) = open_for_agent(&root, self.may_change.as_deref())
         {
-            let mut next = next
-                .validating()
-                .with_source(mosaic_core::history::Source::Agent);
-            // Every open (the lazy first one and each follow-mode switch) builds the workspace
-            // here, so the `--may-change` restriction is applied to each one.
-            if let Some(only) = &self.may_change {
-                next = next.with_change_allowlist(only.clone());
-            }
-            next = next.with_proposal_session(&self.proposal_session);
-            // A workflow run's server stamps its run on every change, so the app can continue the
-            // run's workflow chain from any note it creates (with any tool).
-            if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
-                next = next.with_run(run);
-            }
-            let next = Arc::new(next);
+            let next = Arc::new(next.with_proposal_session(&self.proposal_session));
             if let Some(name) = self
                 .actor
                 .read()
@@ -1424,9 +1457,10 @@ impl MosaicMcp {
             {
                 next.set_actor(name);
             }
-            let _ = next.sync(|_, _| {});
+            // Not synced here: the first index-backed call does it (`fresh`), unless the app's
+            // watcher keeps the index current.
             let mut slot = self.ws.write().unwrap_or_else(|p| p.into_inner());
-            // Another call may have switched while this one synced: keep whichever came first.
+            // Another call may have switched meanwhile: keep whichever came first.
             let unchanged = match (&*slot, &current) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),

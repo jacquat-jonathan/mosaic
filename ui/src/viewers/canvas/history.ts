@@ -1,0 +1,79 @@
+// Undo and redo for the canvas editor (whole-document snapshots taken at each save to the buffer),
+// and copies of cards for Duplicate and Paste.
+
+import { newId, type CanvasDoc, type CanvasEdge, type CanvasNode } from "./jsonCanvas";
+
+/** How many steps back ⌘Z can go. */
+export const HISTORY_LIMIT = 100;
+
+export class CanvasHistory {
+  private past: CanvasDoc[] = [];
+  private future: CanvasDoc[] = [];
+  /** The card whose typing the last step holds: more typing in it joins that step. */
+  private typing: string | null = null;
+
+  /** Remembers `before`, the canvas as it was before a change. `typing` names the card being typed in. */
+  record(before: CanvasDoc, typing: string | null = null) {
+    this.future = [];
+    if (typing !== null && typing === this.typing) return;
+    this.typing = typing;
+    this.past.push(before);
+    if (this.past.length > HISTORY_LIMIT) this.past.shift();
+  }
+
+  /** The canvas one step back, given the current one, or null when there is nothing to undo. */
+  undo(current: CanvasDoc): CanvasDoc | null {
+    const doc = this.past.pop();
+    if (!doc) return null;
+    this.typing = null;
+    this.future.push(current);
+    return doc;
+  }
+
+  redo(current: CanvasDoc): CanvasDoc | null {
+    const doc = this.future.pop();
+    if (!doc) return null;
+    this.typing = null;
+    this.past.push(current);
+    return doc;
+  }
+
+  /** Forgets every step (the file changed on disk: older snapshots would undo that change too). */
+  clear() {
+    this.past = [];
+    this.future = [];
+    this.typing = null;
+  }
+}
+
+/** Cards and the connections between them, as copied. */
+export interface CanvasClip {
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+}
+
+/** The chosen cards and the connections that join two of them. */
+export function clipOf(doc: CanvasDoc, ids: ReadonlySet<string>): CanvasClip | null {
+  const nodes = doc.nodes.filter((n) => ids.has(n.id));
+  if (!nodes.length) return null;
+  const edges = doc.edges.filter((e) => ids.has(e.fromNode) && ids.has(e.toNode));
+  return structuredClone({ nodes, edges });
+}
+
+/** A copy of `clip` with fresh ids, moved by `offset`, ready to add to a canvas. */
+export function copyOf(clip: CanvasClip, offset: { x: number; y: number }, id: () => string = newId): CanvasClip {
+  const ids = new Map(clip.nodes.map((n) => [n.id, id()]));
+  return structuredClone({
+    nodes: clip.nodes.map((n) => ({ ...n, id: ids.get(n.id)!, x: n.x + offset.x, y: n.y + offset.y })),
+    edges: clip.edges.map((e) => ({ ...e, id: id(), fromNode: ids.get(e.fromNode)!, toNode: ids.get(e.toNode)! })),
+  });
+}
+
+/** Cards copied in this window (⌘C), for ⌘V in any canvas. */
+let clipboard: CanvasClip | null = null;
+export const canvasClipboard = {
+  get: () => clipboard,
+  set: (clip: CanvasClip | null) => {
+    clipboard = clip;
+  },
+};

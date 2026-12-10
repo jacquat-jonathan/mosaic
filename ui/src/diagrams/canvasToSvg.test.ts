@@ -155,3 +155,14 @@ test("shape, end and icon names that are inherited object keys are ignored, not 
   expect(svg).not.toContain("function");
   expect(svg).not.toContain("[native code]");
 });
+
+test("control characters in card text are left out, so the exported SVG stays well-formed XML", () => {
+  const svg = canvasToSvg({
+    nodes: [{ id: "a", type: "text", x: 0, y: 0, width: 200, height: 80, text: "\u001b[31mFAIL\u001b[0m\fnext\bback" }],
+    edges: [],
+  });
+  // Control characters XML can't hold (everything below U+0020 but tab, line feed and carriage return).
+  const xmlInvalid = (c: string) => c < " " && !"\t\n\r".includes(c);
+  expect([...svg].some(xmlInvalid)).toBe(false);
+  expect(svg).toContain("FAIL");
+});

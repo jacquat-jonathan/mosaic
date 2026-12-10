@@ -140,6 +140,8 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
                 ));
             }
         }
+        one_of(edge, "fromSide", "sides", &at)?;
+        one_of(edge, "toSide", "sides", &at)?;
         one_of(edge, "line", "lines", &at)?;
         one_of(edge, "route", "routes", &at)?;
         one_of(edge, "fromEnd", "ends", &at)?;
@@ -181,6 +183,27 @@ mod tests {
     }
 
     const NODE: &str = r#""x":0,"y":0,"width":10,"height":10"#;
+
+    /// The cases in `canvas_checks.json`, which the canvas editor's parser checks too
+    /// (`ui/src/viewers/canvas/jsonCanvas.test.ts`), with the same messages.
+    #[test]
+    fn refuses_what_the_editor_refuses_with_the_same_message() {
+        let doc: Value =
+            serde_json::from_str(include_str!("canvas_checks.json")).expect("valid fixture");
+        for case in doc["cases"].as_array().unwrap() {
+            let got = match check("x.canvas", &case["canvas"].to_string()) {
+                Ok(()) => None,
+                Err(Error::Invalid(m)) => Some(m.replace("x.canvas wasn't written: ", "")),
+                Err(e) => panic!("{e:?}"),
+            };
+            assert_eq!(
+                got.as_deref(),
+                case["problem"].as_str(),
+                "{}",
+                case["canvas"]
+            );
+        }
+    }
 
     #[test]
     fn accepts_good_files_and_ignores_others() {

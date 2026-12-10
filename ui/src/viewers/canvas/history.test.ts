@@ -1,0 +1,65 @@
+import { expect, test } from "vitest";
+import { CanvasHistory, HISTORY_LIMIT, clipOf, copyOf } from "./history";
+import type { CanvasDoc } from "./jsonCanvas";
+
+const doc = (text: string): CanvasDoc => ({
+  nodes: [{ id: "a", type: "text", text, x: 0, y: 0, width: 100, height: 60 }],
+  edges: [],
+});
+
+test("undo steps back through changes and redo forward again; a new change drops the redo steps", () => {
+  const h = new CanvasHistory();
+  h.record(doc("1"));
+  h.record(doc("2"));
+  expect(h.undo(doc("3"))).toEqual(doc("2"));
+  expect(h.undo(doc("2"))).toEqual(doc("1"));
+  expect(h.undo(doc("1"))).toBeNull();
+  expect(h.redo(doc("1"))).toEqual(doc("2"));
+  h.record(doc("2"));
+  expect(h.redo(doc("x"))).toBeNull();
+});
+
+test("typing in one card is one step, and the history is bounded", () => {
+  const h = new CanvasHistory();
+  h.record(doc(""), "a");
+  h.record(doc("H"), "a");
+  h.record(doc("He"), "a");
+  expect(h.undo(doc("Hey"))).toEqual(doc(""));
+  expect(h.undo(doc(""))).toBeNull();
+  for (let i = 0; i < HISTORY_LIMIT + 5; i++) h.record(doc(String(i)));
+  let steps = 0;
+  for (let d = doc("now"); ; steps++) {
+    const back = h.undo(d);
+    if (!back) break;
+    d = back;
+  }
+  expect(steps).toBe(HISTORY_LIMIT);
+  h.clear();
+  expect(h.undo(doc("x"))).toBeNull();
+});
+
+test("copies get fresh ids, move by the offset and keep only connections inside the copy", () => {
+  const canvas: CanvasDoc = {
+    nodes: [
+      { id: "a", type: "text", text: "A", x: 0, y: 0, width: 100, height: 60, color: "1" },
+      { id: "b", type: "text", text: "B", x: 200, y: 0, width: 100, height: 60 },
+      { id: "c", type: "text", text: "C", x: 400, y: 0, width: 100, height: 60 },
+    ],
+    edges: [
+      { id: "ab", fromNode: "a", toNode: "b", label: "uses" },
+      { id: "bc", fromNode: "b", toNode: "c" },
+    ],
+  };
+  const clip = clipOf(canvas, new Set(["a", "b"]))!;
+  let n = 0;
+  const copy = copyOf(clip, { x: 40, y: 40 }, () => `n${n++}`);
+  expect(copy.nodes).toEqual([
+    { id: "n0", type: "text", text: "A", x: 40, y: 40, width: 100, height: 60, color: "1" },
+    { id: "n1", type: "text", text: "B", x: 240, y: 40, width: 100, height: 60 },
+  ]);
+  expect(copy.edges).toEqual([{ id: "n2", fromNode: "n0", toNode: "n1", label: "uses" }]);
+  // The copy is its own: changing it leaves the canvas alone.
+  copy.nodes[0].text = "changed";
+  expect(canvas.nodes[0].text).toBe("A");
+  expect(clipOf(canvas, new Set())).toBeNull();
+});

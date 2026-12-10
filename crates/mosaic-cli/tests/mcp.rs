@@ -1867,6 +1867,31 @@ fn render_returns_a_picture_of_a_canvas() {
         json!({ "name": "render", "arguments": { "path": "Logo.svg" } }),
     );
     assert_eq!(res["result"]["content"][0]["type"], "image", "{res}");
+
+    // Pasted terminal output (a colour escape, a form feed) in a card still draws.
+    let pasted = json!({ "nodes": [
+        { "id": "a", "type": "text", "text": "\u{1b}[31mFAIL\u{1b}[0m\u{c}next", "x": 0, "y": 0, "width": 200, "height": 80 }
+    ] });
+    std::fs::write(dir.path().join("Log.canvas"), pasted.to_string()).unwrap();
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "render", "arguments": { "path": "Log.canvas" } }),
+    );
+    assert_eq!(res["result"]["content"][0]["type"], "image", "{res}");
+
+    // A broken SVG says why, not only that it isn't valid.
+    std::fs::write(
+        dir.path().join("Broken.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect></svg>"#,
+    )
+    .unwrap();
+    let (err, payload) = c.call("render", json!({ "path": "Broken.svg" }));
+    assert!(err);
+    let message = payload["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("the drawing isn't valid SVG: "),
+        "{payload}"
+    );
 }
 
 #[test]

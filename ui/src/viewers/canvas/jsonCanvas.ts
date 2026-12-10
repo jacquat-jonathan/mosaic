@@ -1,6 +1,8 @@
 // JSON Canvas 1.0 (https://jsoncanvas.org) — the format Obsidian uses for .canvas files.
 // Unknown fields are preserved on save so files written by other tools survive a round trip.
 
+import format from "../../../../crates/mosaic-core/src/diagram_format.json";
+
 export type Side = "top" | "right" | "bottom" | "left";
 
 export interface CanvasNode {
@@ -99,7 +101,57 @@ export function parseCanvas(text: string): CanvasDoc {
       throw new CanvasParseError(`Invalid edge: ${String(JSON.stringify(e)).slice(0, 120)}`);
     }
   }
+  const problem = diagramProblem(nodes, edges as CanvasEdge[]);
+  if (problem) throw new CanvasParseError(problem);
   return { ...doc, nodes, edges } as CanvasDoc;
+}
+
+/** Shows a value in a message as JSON, like the Rust validator does. */
+const shown = (v: unknown) => JSON.stringify(v);
+
+/** An optional field must hold one of the names in diagram_format.json (an object's keys, or a list). */
+function oneOf(item: Record<string, unknown>, key: string, allowed: string, at: string): string | null {
+  if (!Object.hasOwn(item, key)) return null;
+  const list = (format as Record<string, unknown>)[allowed];
+  // Object keys sorted like serde_json's map, so the messages match the validator's.
+  const names = Array.isArray(list) ? (list as string[]) : Object.keys(list ?? {}).sort();
+  const v = item[key];
+  if (typeof v === "string" && names.includes(v)) return null;
+  return `${at}: "${key}" must be one of ${names.join(", ")}, not ${shown(v)}`;
+}
+
+function numberIn(item: Record<string, unknown>, key: string, min: number, max: number, at: string): string | null {
+  if (!Object.hasOwn(item, key)) return null;
+  const v = item[key];
+  if (typeof v === "number" && v >= min && v <= max) return null;
+  return `${at}: "${key}" must be a number from ${min} to ${max}, not ${shown(v)}`;
+}
+
+/**
+ * What the write validator (crates/mosaic-core/src/validate.rs) refuses and the editor can't draw
+ * faithfully: repeated ids, connections to missing cards (dropped on the next save), and sides or
+ * attachment points that have no handle (an invisible connection). Same order and messages as the
+ * validator (see canvas_checks.json). Unknown shapes, icons, line styles and the like are refused on
+ * write but still drawn here with a fallback, and missing positions and card text stay lenient.
+ */
+function diagramProblem(nodes: CanvasNode[], edges: CanvasEdge[]): string | null {
+  const ids = new Set<string>();
+  for (const n of nodes) {
+    if (ids.has(n.id)) return `node ${shown(n.id)}: the id is used twice`;
+    ids.add(n.id);
+  }
+  for (const e of edges) {
+    const at = `edge ${shown(e.id)}`;
+    for (const key of ["fromNode", "toNode"] as const)
+      if (!ids.has(e[key])) return `${at}: "${key}" points to ${shown(e[key])}, which isn't a node`;
+    const problem =
+      oneOf(e, "fromSide", "sides", at) ??
+      oneOf(e, "toSide", "sides", at) ??
+      numberIn(e, "fromOffset", 0, 1, at) ??
+      numberIn(e, "toOffset", 0, 1, at);
+    if (problem) return problem;
+  }
+  return null;
 }
 
 export const KNOWN_NODE_TYPES = ["text", "file", "link", "group"];

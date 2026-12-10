@@ -3023,7 +3023,8 @@ impl MosaicMcp {
                 CallToolResult::error(vec![ContentBlock::text(match e.downcast::<Error>() {
                     Ok(core) => err(core),
                     Err(other) => {
-                        serde_json::json!({ "code": "invalid", "message": other.to_string() })
+                        // `{:#}` keeps the cause ("…: a non-XML character found at 1:20").
+                        serde_json::json!({ "code": "invalid", "message": format!("{other:#}") })
                             .to_string()
                     }
                 })])

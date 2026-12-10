@@ -1,5 +1,5 @@
 {
-  "about": "Diagram fields Mosaic adds to JSON Canvas, and how to draw them. Read by the write validator (validate.rs), the Rust renderer (render.rs) and the canvas editor (ui/src/diagrams/shapes.tsx), and documented in docs/AGENTS.md. A node without \"shape\" is an ordinary card. \"group\" sorts shapes in the Shape menu. \"draw\": rect (corner radius or \"pill\"), ellipse, or path (100×100 box, stretched; extra = unfilled lines; inset = label margin as a fraction), special figures (timing: lines \"Lane: State@0 Other@5\", optional \"time: 0..20 s\"), solid (filled with the line colour), hollow (no fill), label false (a symbol), behind (drawn under other cards), decor (an 18×18 UML icon top right), compartments (class box). \"icons\": inner SVG of 24×24 Lucide icons for a card's \"icon\". \"routes\": how a connection is drawn (orthogonal = around other cards).",
+  "about": "Diagram fields Mosaic adds to JSON Canvas, and how to draw them. Read by the write validator (validate.rs), the Rust renderer (render.rs) and the canvas editor (ui/src/diagrams/shapes.tsx), and documented in docs/AGENTS.md. A node without \"shape\" is an ordinary card. \"group\" sorts shapes in the Shape menu. \"draw\": rect (corner radius or \"pill\"), ellipse, or path (100×100 box, stretched; extra = unfilled lines; inset = label margin as a fraction), special figures (timing: lines \"Lane: State@0 Other@5\", optional \"time: 0..20 s\"), solid (filled with the line colour), hollow (no fill), label false (a symbol), behind (drawn under other cards), decor (an 18×18 UML icon top right), compartments (class box). \"icons\": inner SVG of 24×24 Lucide icons for a card's \"icon\". \"routes\": how a connection is drawn (orthogonal = around other cards). \"sides\": the JSON Canvas sides a connection's fromSide / toSide may name.",
   "shapes": {
     "rectangle": {
       "label": "Rectangle",
@@ -304,6 +304,12 @@
     "file": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"></path><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"></path>",
     "workflow": "<rect width=\"8\" height=\"8\" x=\"3\" y=\"3\" rx=\"2\"></rect><path d=\"M7 11v4a2 2 0 0 0 2 2h4\"></path><rect width=\"8\" height=\"8\" x=\"13\" y=\"13\" rx=\"2\"></rect>"
   },
+  "sides": [
+    "top",
+    "right",
+    "bottom",
+    "left"
+  ],
   "routes": [
     "curved",
     "straight",

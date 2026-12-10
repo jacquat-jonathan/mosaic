@@ -1,0 +1,465 @@
+{
+  "about": "Canvases the write validator (validate.rs) and the canvas editor's parser (ui/src/viewers/canvas/jsonCanvas.ts) judge, with the same message. \"problem\" is null for a canvas the validator accepts. \"editor\": \"draws\" marks a value the validator refuses but the editor still draws with a fallback (a plain card, the default line or arrowhead), so the file stays usable.",
+  "cases": [
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "fromSide": "right",
+            "toSide": "left",
+            "line": "dashed",
+            "route": "orthogonal",
+            "toEnd": "triangle",
+            "fromOffset": 0,
+            "toOffset": 1,
+            "thickness": 3,
+            "flows": [
+              "A"
+            ]
+          }
+        ],
+        "hover": "arrows"
+      },
+      "problem": null
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "fromSide": "east"
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"fromSide\" must be one of top, right, bottom, left, not \"east\""
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "toSide": 3
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"toSide\" must be one of top, right, bottom, left, not 3"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": the id is used twice"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "gone"
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"toNode\" points to \"gone\", which isn't a node"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "shape": "toString"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"shape\" must be one of activation, actor, artifact, bar, class, cloud, component, cylinder, diamond, document, ellipse, final, frame, hexagon, initial, lifeline, node, note, package, parallelogram, pill, port, process, rectangle, rounded, timing, not \"toString\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "shape": "cylinder",
+            "border": "double"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"border\" must be one of solid, dashed, dotted, none, not \"double\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "icon": "rocket"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"icon\" must be one of bell, box, building, cloud, container, cpu, credit-card, database, file, globe, hard-drive, key, laptop, lock, mail, message, monitor, network, router, server, shield, smartphone, user, users, wifi, workflow, not \"rocket\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "line": "wavy"
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"line\" must be one of solid, dashed, dotted, not \"wavy\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "route": "zigzag"
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"route\" must be one of curved, straight, orthogonal, not \"zigzag\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "toEnd": "constructor"
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"toEnd\" must be one of arrow, circle, diamond, diamond-open, none, open, triangle, not \"constructor\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "fromOffset": 2
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"fromOffset\" must be a number from 0 to 1, not 2"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "thickness": 30
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"thickness\" must be a number from 0.5 to 20, not 30",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "fromNode": "a",
+            "toNode": "b",
+            "flows": [
+              "A",
+              " "
+            ]
+          }
+        ]
+      },
+      "problem": "edge \"e\": \"flows\" must be a list of flow names, not [\"A\",\" \"]",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60
+          }
+        ],
+        "edges": [],
+        "hover": "all"
+      },
+      "problem": "\"hover\" must be one of neighbours, arrows, not \"all\"",
+      "editor": "draws"
+    }
+  ]
+}

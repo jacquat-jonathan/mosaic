@@ -13,8 +13,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-/// Text files above this size are listed but their content isn't indexed.
-const MAX_INDEXED_BYTES: u64 = 2 * 1024 * 1024;
+/// The searchable text kept per file; links, tags and tasks are read from the whole file.
+const MAX_INDEXED_BYTES: usize = 2 * 1024 * 1024;
+/// Text files above this size are listed but not read at all (counted as `too_large`).
+const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// Bump when the tables or what's extracted from files change: the index is then rebuilt from scratch.
 /// 2: Excalidraw text only, canvas backlink context, chart data files as embeds.
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
@@ -36,6 +38,8 @@ pub struct SyncStats {
     pub indexed: usize,
     pub removed: usize,
     pub unchanged: usize,
+    /// Text files too large to read: listed, but their content, links, tags and tasks aren't indexed.
+    pub too_large: usize,
 }
 
 /// Files indexed per transaction in a sync: a write waits for one batch at most, not the walk.
@@ -70,6 +74,7 @@ impl SyncPlan {
             .cloned()
             .collect();
         let total = entries.len();
+        let too_large = entries.iter().filter(|e| too_large(e)).count();
         let changed: Vec<Entry> = entries
             .into_iter()
             .filter(|e| known.get(&e.path) != Some(&(e.mtime, e.size)))
@@ -78,6 +83,7 @@ impl SyncPlan {
             indexed: changed.len(),
             removed: removed.len(),
             unchanged: total - changed.len(),
+            too_large,
         };
         Ok(SyncPlan {
             changed,
@@ -288,6 +294,11 @@ fn extract(path: &str, kind: FileKind, text: &str) -> Extracted {
             contexts: Vec::new(),
         },
     }
+}
+
+/// A text file too large to read for the index.
+fn too_large(e: &Entry) -> bool {
+    e.kind.is_some_and(|k| k.is_text()) && e.size > MAX_READ_BYTES
 }
 
 /// An embed found outside Markdown (a canvas file card, a chart's data file).
@@ -836,7 +847,7 @@ impl Index {
         force: bool,
     ) -> Result<bool> {
         let kind = e.kind.unwrap_or(FileKind::Other);
-        let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
+        let text = if kind.is_text() && !too_large(e) {
             // Invalid UTF-8 is a non-text file; an unreadable text file is an index failure.
             // Do not store its metadata as successfully indexed and skip it on every later scan.
             match vault.read_bytes(&e.path) {
@@ -883,7 +894,7 @@ impl Index {
         }
         Self::delete_rows(tx, &e.path)?;
         let name = crate::links::file_name(&e.path).to_string();
-        let ex = match &text {
+        let mut ex = match &text {
             Some(t) => extract(&e.path, kind, t),
             None => Extracted {
                 title: name.clone(),
@@ -892,6 +903,13 @@ impl Index {
                 contexts: Vec::new(),
             },
         };
+        if ex.body.len() > MAX_INDEXED_BYTES {
+            let mut end = MAX_INDEXED_BYTES;
+            while !ex.body.is_char_boundary(end) {
+                end -= 1;
+            }
+            ex.body.truncate(end);
+        }
         // Frontmatter as a JSON object (dates stay strings), for structured queries.
         let props = ex
             .parsed
@@ -1502,10 +1520,45 @@ pub(crate) mod tests {
             SyncStats {
                 indexed: 0,
                 removed: 0,
-                unchanged: 7
+                unchanged: 7,
+                too_large: 0,
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+    }
+
+    #[test]
+    fn large_files_keep_links_tags_and_tasks() {
+        let (d, v, mut idx) = synced();
+        // Past the searchable-text cap: links, tags and tasks still count; only search stops early.
+        let big = format!(
+            "early-word\n{}\nlate-word [[Ideas]] #bigtag\n- [ ] Big task\n",
+            "filler text line\n".repeat(200_000)
+        );
+        assert!(big.len() > MAX_INDEXED_BYTES);
+        v.write("Big.md", &big, None).unwrap();
+        idx.update_path(&v, "Big.md").unwrap();
+        assert!(
+            idx.backlinks("Ideas.md")
+                .unwrap()
+                .iter()
+                .any(|b| b.source == "Big.md")
+        );
+        assert_eq!(idx.paths_with_tag("bigtag").unwrap(), ["Big.md"]);
+        assert!(idx.tasks().unwrap().iter().any(|t| t.path == "Big.md"));
+        assert!(
+            idx.search("early-word", 5)
+                .unwrap()
+                .iter()
+                .any(|h| h.path == "Big.md")
+        );
+        assert!(idx.search("late-word", 5).unwrap().is_empty());
+        // A file too large to read is listed and counted.
+        let huge = fs::File::create(d.path().join("Huge.md")).unwrap();
+        huge.set_len(MAX_READ_BYTES + 1).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!(stats.too_large, 1);
+        assert!(idx.file_set().unwrap().contains("Huge.md"));
     }
 
     #[test]

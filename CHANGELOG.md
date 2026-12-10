@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Large notes and drawings keep their links:** a note or Excalidraw drawing over 2 MB, for example one with a pasted screenshot, now shows its backlinks, tags and tasks, and its links are updated when you rename the note they point to. Only search stops reading after its first 2 MB. Files over 32 MB are still not read; the AI `rebuild_index` tool reports how many.
 - **Faster search, queries and calendar in large vaults:** search builds excerpts only for the results it shows, query blocks and the calendar read only what they need from the index, and saving a note no longer indexes it a second time when the file watcher reports the same save.
 - **Fewer made-up links, tags and tasks:** an aliased link in a table (`[[Plan\|the plan]]`, as Mosaic's table editor writes it) now shows as a backlink on Plan and is updated when Plan is renamed; table-of-contents links like `[Install](#install)` no longer add tags; a code block indented inside a list item no longer adds tags, links or tasks from its code; and a note saved with a byte order mark keeps its properties, tags and title.
 - **A second note named after a date no longer breaks the calendar:** with `Daily/2024-03-01.md` and `Meetings/2024-03-01.md` in the vault, the calendar, **Open today's note** and carry-over keep working. The note in your daily-notes folder is that day's note and the day lists the tasks of both; only carrying tasks out of or into that one day asks you to rename one.

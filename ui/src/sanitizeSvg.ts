@@ -34,10 +34,28 @@ export function sanitizeMathHtml(html: string): string {
 /** Cleans Mermaid's SVG while retaining the HTML labels it emits inside `foreignObject`. Mermaid
  * also renders with `securityLevel: "strict"`; this second boundary protects the HTML preview from
  * renderer regressions without requiring arbitrary page scripts. */
+/**
+ * The SVG as an XML document. Mermaid serialises its output as HTML, so labels can hold `<br>` or
+ * `&nbsp;`, which aren't XML: such markup is read with the HTML parser and converted instead.
+ */
+function parseSvg(svg: string): Element | null {
+  const parser = new DOMParser();
+  const broken = (doc: Document) => doc.getElementsByTagName("parsererror").length > 0;
+  let parsed = parser.parseFromString(svg, "image/svg+xml");
+  if (broken(parsed)) {
+    const element = parser.parseFromString(`<body>${svg}`, "text/html").body.querySelector("svg");
+    if (!element) return null;
+    // The HTML parser keeps `xmlns` as plain attributes; the serializer writes namespaces itself.
+    for (const el of [element, ...element.querySelectorAll("*")]) el.removeAttribute("xmlns");
+    parsed = parser.parseFromString(new XMLSerializer().serializeToString(element), "image/svg+xml");
+    if (broken(parsed)) return null;
+  }
+  return parsed.documentElement;
+}
+
 export function sanitizeMermaidSvg(svg: string): string {
-  const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
-  const root = parsed.documentElement;
-  if (root.localName === "parsererror") return "";
+  const root = parseSvg(svg);
+  if (!root || root.localName !== "svg") return "";
   const labels = [...root.querySelectorAll("foreignObject")].map((foreignObject, index) => {
     // `xmlns` is dropped here: the serializer writes the XHTML namespace itself, and a copied attribute
     // would be a duplicate that makes the SVG unreadable.

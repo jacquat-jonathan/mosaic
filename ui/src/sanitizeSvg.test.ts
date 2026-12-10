@@ -62,3 +62,16 @@ test("cleaning Mermaid output twice keeps labels with line breaks and non-breaki
   expect(label.textContent).toBe("OneTwo\u00a0end");
   expect(label.querySelectorAll("br")).toHaveLength(1);
 });
+
+test("Mermaid output serialised as HTML (<br>, &nbsp;) is read instead of dropped", () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg"><g class="node" id="flowchart-B-1"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><span>One<br>Two&nbsp;end</span></div></foreignObject></g></svg>';
+  const clean = sanitizeMermaidSvg(svg);
+  const host = document.createElement("div");
+  host.innerHTML = clean;
+  const label = host.querySelector("svg g#flowchart-B-1 foreignObject span")!;
+  expect(label.textContent).toBe("OneTwo end");
+  expect(label.querySelectorAll("br")).toHaveLength(1);
+  expect(sanitizeMermaidSvg(clean)).toBe(clean);
+  expect(sanitizeMermaidSvg("<svg><g>broken")).not.toContain("<script");
+});

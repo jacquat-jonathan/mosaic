@@ -3416,7 +3416,9 @@ mod tests {
             w.files.add_bookmark(b).unwrap();
         }
         for b in saved {
-            w.files.remove_bookmark(b).unwrap_or_else(|e| panic!("{b}: {e}"));
+            w.files
+                .remove_bookmark(b)
+                .unwrap_or_else(|e| panic!("{b}: {e}"));
         }
         assert!(w.files.bookmarks().is_empty());
     }

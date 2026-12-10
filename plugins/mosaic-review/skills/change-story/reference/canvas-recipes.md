@@ -14,7 +14,7 @@ uses. Finished examples: [../examples/Architecture.canvas](../examples/Architect
   words, so the labels must read well as plain text. No `<…>` in labels: the app reads it as HTML and drops
   it (write `{vault root}`, not `<vault root>`).
 - A grid: cards 240×120 (steps 220×120), columns 380 px apart (steps 320), rows 220 px apart (steps 420). That leaves
-  ~140 px between cards for arrowheads and edge labels. Cylinders 240×120 too.
+  ~140 px between architecture cards and 100 px between steps, for arrowheads and edge labels. Cylinders 240×120 too.
 - A title card at the top (plain text card, no `shape`): `## <Title>: architecture` and one line
   (`Base <base> → head <head>. Hover a card to light the flows through it.`), ~70 px high, as wide as the grid.
 - A legend card (`"shape": "note"`), one colour per line in words.

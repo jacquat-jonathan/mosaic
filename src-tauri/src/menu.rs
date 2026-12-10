@@ -114,12 +114,14 @@ pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
     (
         "View",
         &[
-            Command("destination-notes", "Notes"),
+            Command("destination-notes", "Files"),
             Command("destination-find", "Find"),
-            Command("destination-plan", "Plan"),
             Command("destination-ai", "AI"),
             Separator,
+            Command("open-board", "Board"),
+            Command("open-todo", "To-do List"),
             Command("calendar", "Calendar"),
+            Command("graph", "Graph View"),
             Command("chat", "Chat with Claude"),
             Command("palette", "Command Palette…"),
             Separator,

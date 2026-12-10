@@ -45,7 +45,8 @@ Links you click open in your browser.
 - **Other files:** sandboxed HTML preview and source editing, with separate per-vault script/internet
   defaults and per-page session overrides; a PDF viewer, an editable CSV/TSV table, and a
   syntax-highlighted editor for JSON, YAML, code and text.
-- **Navigation:** Notes, Find, Plan and AI destinations; full-text search (`tag:`, `path:`,
+- **Navigation:** a left bar you can reorder and trim, with Files, Find and AI sidebars and Board,
+  To-do list, Calendar, Graph view and Notifications buttons; full-text search (`tag:`, `path:`,
   `"phrases"`), bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
   views share tabs and split panes; resizable context panels follow the active item.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between

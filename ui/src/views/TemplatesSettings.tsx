@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { sessionGeneration } from "../state/vaultSession";
 import { Badge, Button, Notice, Select, TextField } from "../design-system/components";
 import { api } from "../ipc/api";
 import { errorMessage, type TemplateConfig, type TemplateList } from "../ipc/types";
@@ -176,13 +177,14 @@ function Editor({ root }: { root: string }) {
     starters &&
     !changed &&
     run(async () => {
+      const generation = sessionGeneration();
       const results: string[] = [];
       if (!folderExists) await api.mkdir(trimFolder(config.folder));
       for (const [name, content] of starters) {
         if (!guard()) return;
         const path = `${trimFolder(config.folder)}/${name}`;
         try {
-          await api.create(path, content, root);
+          await api.create(path, content, generation);
           results.push(`Added ${name}`);
         } catch (cause) {
           if ((cause as { code?: string }).code === "already_exists") results.push(`Kept existing ${name}`);

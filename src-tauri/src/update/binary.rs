@@ -314,12 +314,43 @@ pub(super) fn tree_digest(root: &Path) -> Result<String, String> {
     walk(root, Path::new(""), &mut hash)?;
     Ok(hash.finalize().iter().map(|v| format!("{v:02x}")).collect())
 }
-fn command_ok(command: &mut Command) -> Result<(), String> {
-    let output = command.output().map_err(|e| e.to_string())?;
-    if output.status.success() {
-        Ok(())
+/// Runs `command` to completion and returns its output; a set `cancel` stops it promptly.
+pub(super) fn run(command: &mut Command, cancel: Option<&AtomicBool>) -> Result<Vec<u8>, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = loop {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CANCELLED.into());
+        }
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    if status.success() {
+        Ok(stdout)
     } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        Err(String::from_utf8_lossy(&stderr.join().unwrap_or_default())
+            .trim()
+            .to_string())
     }
 }
 fn plist(bundle: &Path, field: &str) -> Result<String, String> {
@@ -333,17 +364,33 @@ fn plist(bundle: &Path, field: &str) -> Result<String, String> {
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
-pub(super) fn validate_bundle(bundle: &Path, version: Option<&str>) -> Result<(), String> {
+/// Whether a downloaded bundle still has the files an install needs. Downloads that wait for
+/// "Restart to finish" can be emptied by cleaners; this is cheap, the full check follows.
+pub(super) fn still_complete(bundle: &Path) -> bool {
+    [
+        "Contents/Info.plist",
+        "Contents/MacOS/mosaic-app",
+        "Contents/MacOS/mosaic",
+    ]
+    .iter()
+    .all(|file| bundle.join(file).is_file())
+}
+pub(super) fn validate_bundle(
+    bundle: &Path,
+    version: Option<&str>,
+    cancel: Option<&AtomicBool>,
+) -> Result<(), String> {
     if plist(bundle, "CFBundleIdentifier")? != mosaic_core::settings::APP_ID
         || version
             .is_some_and(|v| plist(bundle, "CFBundleShortVersionString").ok().as_deref() != Some(v))
     {
         return Err("Wrong update bundle identity or version".into());
     }
-    command_ok(
+    run(
         Command::new("/usr/bin/codesign")
             .args(["--verify", "--deep", "--strict"])
             .arg(bundle),
+        cancel,
     )?;
     for name in ["mosaic-app", "mosaic"] {
         let executable = bundle.join("Contents/MacOS").join(name);
@@ -390,56 +437,77 @@ fn safe_archive(list: &str) -> bool {
             }) && (line == "Mosaic.app" || line.starts_with("Mosaic.app/"))
         })
 }
+/// Where downloads wait for "Restart to finish": a cache folder, not `$TMPDIR`, which macOS
+/// empties after a few days.
+pub(super) fn downloads_dir() -> Option<PathBuf> {
+    mosaic_core::settings::cache_dir().map(|dir| dir.join("updates"))
+}
+fn new_stage() -> Result<tempfile::TempDir, String> {
+    let root = downloads_dir().ok_or("HOME isn't set")?;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    tempfile::Builder::new()
+        .prefix("mosaic-update-")
+        .tempdir_in(root)
+        .map_err(|e| e.to_string())
+}
+/// How long the download may wait for the next bytes. The whole download has no time limit, so a
+/// slow connection can finish.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) async fn download(app: &AppHandle) -> Result<PathBuf, String> {
-    let (manifest, url) = latest()
+    let state = app.state::<UpdateState>();
+    let cancel = Some(&state.cancelled);
+    let (manifest, url) = state
+        .until_cancelled(latest())
         .await?
         .ok_or("No complete signed download release is available yet")?;
     if parse_version(&manifest.version) <= parse_version(env!("CARGO_PKG_VERSION")) {
         return Err("You're already up to date".into());
     }
-    let stage = tempfile::Builder::new()
-        .prefix("mosaic-update-")
-        .tempdir()
-        .map_err(|e| e.to_string())?;
+    let stage = new_stage()?;
     let archive = stage.path().join("update.tar.gz");
-    let state = app.state::<UpdateState>();
     let _ = app.emit(
         "update-log",
         format!("Downloading Mosaic {}…", manifest.version),
     );
-    let client = crate::http::client(Duration::from_secs(600))?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| "Download failed; check your connection and try again".to_string())?;
+    let client = crate::http::streaming_client(IDLE_TIMEOUT)?;
+    let response = state
+        .until_cancelled(async {
+            client
+                .get(&url)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|_| "Download failed; check your connection and try again".to_string())
+        })
+        .await?;
     let mut file = std::fs::File::create(&archive).map_err(|e| e.to_string())?;
     let mut last = 101;
-    // At most the signed size is accepted; cancelling stops at the next chunk.
-    let result = crate::http::read_capped(response, manifest.size, |chunk, size| {
-        if state.cancelled.load(Ordering::SeqCst) {
-            return Err(CANCELLED.into());
-        }
-        file.write_all(chunk).map_err(|e| e.to_string())?;
-        let percent = size * 100 / manifest.size;
-        if percent != last {
-            last = percent;
-            let _ = app.emit(
-                "update-log",
-                format!("Download {percent}% · {size} / {} bytes", manifest.size),
-            );
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| {
-        if e.contains("larger") {
-            "Download exceeds signed size".to_string()
-        } else {
-            e
-        }
-    });
+    // At most the signed size is accepted; cancelling stops the wait for the next chunk.
+    let result = state
+        .until_cancelled(crate::http::read_capped(
+            response,
+            manifest.size,
+            |chunk, size| {
+                file.write_all(chunk).map_err(|e| e.to_string())?;
+                let percent = size * 100 / manifest.size;
+                if percent != last {
+                    last = percent;
+                    let _ = app.emit(
+                        "update-log",
+                        format!("Download {percent}% · {size} / {} bytes", manifest.size),
+                    );
+                }
+                Ok(())
+            },
+        ))
+        .await
+        .map_err(|e| {
+            if e.contains("larger") {
+                "Download exceeds signed size".to_string()
+            } else {
+                e
+            }
+        });
     drop(file);
     result?;
     if archive.metadata().map_err(|e| e.to_string())?.len() != manifest.size
@@ -447,28 +515,29 @@ pub(super) async fn download(app: &AppHandle) -> Result<PathBuf, String> {
     {
         return Err("Download checksum verification failed. Nothing was installed.".into());
     }
+    state.check_cancelled()?;
     let _ = app.emit("update-log", "Verifying signed package and universal app…");
-    let listing = Command::new("/usr/bin/tar")
-        .arg("-tzf")
-        .arg(&archive)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !listing.status.success() || !safe_archive(&String::from_utf8_lossy(&listing.stdout)) {
+    let listing = run(
+        Command::new("/usr/bin/tar").arg("-tzf").arg(&archive),
+        cancel,
+    );
+    state.check_cancelled()?;
+    if !listing.is_ok_and(|list| safe_archive(&String::from_utf8_lossy(&list))) {
         return Err("Unsafe update archive".into());
     }
-    command_ok(
+    run(
         Command::new("/usr/bin/tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
             .arg(stage.path()),
+        cancel,
     )?;
+    state.check_cancelled()?;
     let bundle = stage.path().join("Mosaic.app");
-    validate_bundle(&bundle, Some(&manifest.version))?;
+    validate_bundle(&bundle, Some(&manifest.version), cancel)?;
     let digest = tree_digest(&bundle)?;
-    if state.cancelled.load(Ordering::SeqCst) {
-        return Err(CANCELLED.into());
-    }
+    state.check_cancelled()?;
     *state.download_digest.lock().expect("update lock") = Some(digest);
     *state.download_manifest.lock().expect("update lock") = Some(manifest);
     *state.staging.lock().expect("update lock") = Some(stage);

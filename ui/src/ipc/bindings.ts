@@ -7,14 +7,14 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	openVault: (path: string) => __TAURI_INVOKE<VaultInfo_Serialize>("open_vault", { path }),
-	indexHealth: (root: string) => __TAURI_INVOKE<IndexHealth>("index_health", { root }),
+	indexHealth: (generation: string) => __TAURI_INVOKE<IndexHealth>("index_health", { generation }),
 	/**  Requests an asynchronous full reindex. Does not reopen the vault or replace editor buffers. */
-	rebuildIndex: (root: string) => __TAURI_INVOKE<null>("rebuild_index", { root }),
+	rebuildIndex: (generation: string) => __TAURI_INVOKE<null>("rebuild_index", { generation }),
 	queryNotes: (query: string) => __TAURI_INVOKE<QueryResult_Serialize>("query_notes", { query }),
-	setTask: (path: string, line: number, text: string, done: boolean) => __TAURI_INVOKE<Written_Serialize>("set_task", { path, line, text, done }),
-	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next }),
+	setTask: (path: string, line: number, text: string, done: boolean, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task", { path, line, text, done, generation }),
+	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next, generation }),
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
-	carryOver: (day: string, path: string | null, newNote: string | null) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote }),
+	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
 	plannerSummary: () => __TAURI_INVOKE<PlannerSummary>("planner_summary"),
 	plannerActivity: (entityKind: string, entityId: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId }),
 	plannerEpics: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed }),
@@ -76,7 +76,7 @@ export const commands = {
 	refreshCalendarSubscriptions: (force: boolean) => __TAURI_INVOKE<SubscriptionView[]>("refresh_calendar_subscriptions", { force }),
 	calendarOverlayRange: (from: string, to: string, timezone: string) => __TAURI_INVOKE<OverlayRange>("calendar_overlay_range", { from, to, timezone }),
 	agents: () => __TAURI_INVOKE<Agent[]>("agents"),
-	mirrorAgents: () => __TAURI_INVOKE<MirrorReport>("mirror_agents"),
+	mirrorAgents: (generation: string) => __TAURI_INVOKE<MirrorReport>("mirror_agents", { generation }),
 	chatCheck: () => __TAURI_INVOKE<ClaudeInfo>("chat_check"),
 	/**
 	 *  Sends a message: starts Claude Code (resuming `session` if given) and returns the run's id;
@@ -139,18 +139,18 @@ export const commands = {
 	 *  folders" is on. The MCP server and CLI have no such command.
 	 */
 	readHiddenFile: (path: string) => __TAURI_INVOKE<FileContent_Serialize>("read_hidden_file", { path }),
-	createFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("create_file", { path, content, root }),
+	createFile: (path: string, content: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("create_file", { path, content, generation }),
 	templateConfig: () => __TAURI_INVOKE<TemplateConfig>("template_config"),
 	vaultPreferences: () => __TAURI_INVOKE<VaultPreferences>("vault_preferences"),
-	setVaultPreferences: (patch: unknown, root: string) => __TAURI_INVOKE<null>("set_vault_preferences", { patch, root }),
-	setTemplateConfig: (config: TemplateConfig) => __TAURI_INVOKE<null>("set_template_config", { config }),
+	setVaultPreferences: (patch: unknown, generation: string) => __TAURI_INVOKE<null>("set_vault_preferences", { patch, generation }),
+	setTemplateConfig: (config: TemplateConfig, generation: string) => __TAURI_INVOKE<null>("set_template_config", { config, generation }),
 	listTemplates: (path: string | null) => __TAURI_INVOKE<TemplateList>("list_templates", { path }),
 	renderTemplate: (request: TemplateRequest) => __TAURI_INVOKE<TemplatePreview>("render_template", { request }),
-	createNote: (request: TemplateRequest) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request }),
+	createNote: (request: TemplateRequest, generation: string) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request, generation }),
 	templateStarters: () => __TAURI_INVOKE<([string, string])[]>("template_starters"),
 	writeFile: (path: string, content: string, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, content, expectedHash, generation }),
 	/**  Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture. */
-	appendFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, root }),
+	appendFile: (path: string, content: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, generation }),
 	makeDir: (path: string, generation: string) => __TAURI_INVOKE<null>("make_dir", { path, generation }),
 	renamePath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to, generation }),
 	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
@@ -161,7 +161,7 @@ export const commands = {
 	 *  print preview when printing, through print CSS.
 	 */
 	printWindow: () => __TAURI_INVOKE<null>("print_window"),
-	linkMention: (source: string, line: number, text: string, target: string) => __TAURI_INVOKE<Written_Serialize>("link_mention", { source, line, text, target }),
+	linkMention: (source: string, line: number, text: string, target: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("link_mention", { source, line, text, target, generation }),
 	getAgentRules: () => __TAURI_INVOKE<AgentRule[]>("get_agent_rules"),
 	setAgentRules: (rules: AgentRule[], generation: string) => __TAURI_INVOKE<null>("set_agent_rules", { rules, generation }),
 	versionContent: (id: number) => __TAURI_INVOKE<string>("version_content", { id }),
@@ -227,6 +227,8 @@ export const commands = {
 	cancelUpdate: () => __TAURI_INVOKE<null>("cancel_update"),
 	/**  Quits, then a detached helper waits for this process to exit, swaps in the new build and reopens it. */
 	finishUpdate: () => __TAURI_INVOKE<null>("finish_update"),
+	/**  Hides the last failed install's message ("Dismiss" in Settings › About). */
+	dismissInstallError: () => __TAURI_INVOKE<null>("dismiss_install_error"),
 	/**
 	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
@@ -590,10 +592,16 @@ export type Epic = {
 
 /**  The shape `Error` serializes to, for the app's TypeScript bindings. */
 export type Error = {
-	code: string,
+	code: ErrorCode,
 	message: string,
 	current_hash: string | null,
 };
+
+/**
+ *  Every `code` an [`Error`] can carry, so front ends can only compare against real codes (the
+ *  TypeScript bindings get a string-literal union). Shared with `fixtures/contract.json`.
+ */
+export type ErrorCode = "not_found" | "already_exists" | "conflict" | "invalid_path" | "not_text" | "invalid" | "denied" | "stale_session" | "no_vault" | "unavailable" | "io" | "planner_corrupt" | "planner_newer_schema" | "planner_unavailable";
 
 export type EventOccurrence = {
 	event_id: string,
@@ -1295,8 +1303,16 @@ export type UpdateStatus = {
 	app_path: string | null,
 	running: boolean,
 	ready_to_install: boolean,
-	/**  Why the last "Restart to finish" couldn't install the new build (cleared by the next success). */
+	/**
+	 *  Why the last "Restart to finish" couldn't install the new build. Cleared by the next
+	 *  success, by running the version it was installing (or a newer one), or by dismissing it.
+	 */
 	last_install_error: string | null,
+	/**
+	 *  Why this copy of the app can't update itself where it is (for example, run from the disk
+	 *  image); `None` when it can, or for a development build.
+	 */
+	location_problem: string | null,
 };
 
 export type UpdateTask = {

@@ -112,7 +112,7 @@ pub fn watch(ws: Arc<Workspace>, on_change: impl Fn(Changes) + Send + 'static) -
     let stop = Arc::new(AtomicBool::new(false));
     let beat = stop.clone();
     let workspace = ws.clone();
-    std::thread::spawn(move || {
+    crate::diag::spawn("index-heartbeat", move || {
         while !beat.load(Ordering::Relaxed) {
             ws.heartbeat();
             std::thread::park_timeout(HEARTBEAT);

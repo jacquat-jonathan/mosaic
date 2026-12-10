@@ -282,7 +282,7 @@ describe("file tree menus and rename editing", () => {
   it("sets, clears and reports folder colors from the folder Color submenu", async () => {
     vi.spyOn(api, "templates").mockResolvedValue({ templates: [], default: { template: null, rule_folder: null } });
     let stored: Record<string, string> = { Folder: "blue" };
-    const save = vi.spyOn(api, "setVaultPreferences").mockImplementation(async (_root, patch) => {
+    const save = vi.spyOn(api, "setVaultPreferences").mockImplementation(async (patch) => {
       stored = { ...patch.folder_colors };
       return null;
     });
@@ -316,7 +316,7 @@ describe("file tree menus and rename editing", () => {
 
     menu.children!.find((item) => item.label === "Red")!.action!();
     await waitFor(() => expect(folder.getAttribute("data-folder-color")).toBe("red"));
-    expect(save).toHaveBeenLastCalledWith("/vault", { folder_colors: { Folder: "red" } });
+    expect(save).toHaveBeenLastCalledWith({ folder_colors: { Folder: "red" } }, expect.any(String));
     expect(folder.getAttribute("aria-label")).toBe("Folder, red folder");
 
     const sub = (await colorMenu("Folder/Sub"))!;
@@ -324,11 +324,14 @@ describe("file tree menus and rename editing", () => {
     expect(sub.children!.find((item) => item.checked)!.label).toBe("No color");
     sub.children!.find((item) => item.label === "Green")!.action!();
     await waitFor(() => expect(screen.getByTitle("Folder/Sub").getAttribute("data-folder-color")).toBe("green"));
-    expect(save).toHaveBeenLastCalledWith("/vault", { folder_colors: { Folder: "red", "Folder/Sub": "green" } });
+    expect(save).toHaveBeenLastCalledWith(
+      { folder_colors: { Folder: "red", "Folder/Sub": "green" } },
+      expect.any(String),
+    );
 
     (await colorMenu("Folder"))!.children!.find((item) => item.label === "No color")!.action!();
     await waitFor(() => expect(folder.hasAttribute("data-folder-color")).toBe(false));
-    expect(save).toHaveBeenLastCalledWith("/vault", { folder_colors: { "Folder/Sub": "green" } });
+    expect(save).toHaveBeenLastCalledWith({ folder_colors: { "Folder/Sub": "green" } }, expect.any(String));
 
     save.mockRejectedValueOnce(new Error("disk full"));
     (await colorMenu("Folder"))!.children!.find((item) => item.label === "Purple")!.action!();

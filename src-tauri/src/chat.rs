@@ -182,10 +182,12 @@ pub fn chat_send(
 ) -> CmdResult<u64> {
     let ws = state.get()?;
     let claude = find_claude().ok_or_else(|| {
-        Error::Invalid("Claude Code isn't installed: install it from claude.com/claude-code, run `claude` once in a terminal to log in, then try again.".into())
+        Error::Unavailable("Claude Code isn't installed: install it from claude.com/claude-code, run `claude` once in a terminal to log in, then try again.".into())
     })?;
     let mosaic = mosaic_cli().ok_or_else(|| {
-        Error::Invalid("The mosaic command wasn't found: install it in Settings › AI first.".into())
+        Error::Unavailable(
+            "The mosaic command wasn't found: install it in Settings › AI first.".into(),
+        )
     })?;
     // `Workspace::rules` is empty for the app, so the stored rules are read here.
     // While a ruled folder is missing (see `rule_folder_vanished`), every note counts as hidden.

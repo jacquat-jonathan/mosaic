@@ -142,8 +142,8 @@ test("starter preview cancels without writes and installation keeps existing fil
   panel = await screen.findByRole("region", { name: "Starter template previews" });
   await user.click(within(panel).getByRole("button", { name: "Add starter templates" }));
   await screen.findByText("Kept existing Meeting.md · Added Project.md");
-  expect(create).toHaveBeenCalledWith("Templates/Meeting.md", "# {{title}}\n\nDate: {{date}}", "/vault");
-  expect(create).toHaveBeenCalledWith("Templates/Project.md", "# Project", "/vault");
+  expect(create).toHaveBeenCalledWith("Templates/Meeting.md", "# {{title}}\n\nDate: {{date}}", expect.any(String));
+  expect(create).toHaveBeenCalledWith("Templates/Project.md", "# Project", expect.any(String));
   await waitFor(() => expect(document.activeElement).toBe(preview));
 });
 

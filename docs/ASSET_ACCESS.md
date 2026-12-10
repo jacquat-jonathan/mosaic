@@ -45,8 +45,9 @@ careful prevention of cached old loads. The protocol keeps the established UI
 lifecycle and isolates authorization in one module (`assets.rs`). The built-in
 asset protocol is disabled and has no allow grants. Preview files are content
 addressed in a private temporary directory, never in the vault or persistent
-cache. A process crash may leave OS temporary files; normal replacement/exit
-removes the owned directory.
+cache. Replacement and normal exit (Tauri's `RunEvent::Exit`, since the process
+ends without dropping managed state) remove the owned directory; a crash may leave
+one behind, and the next launch removes `mosaic-preview-*` folders untouched for a day.
 
 Tests cover A-to-B and same-root revocation, stale URL issuance, preview revocation,
 PDF ranges/headers, encoded filenames, traversal and symlink replacement, and HTML

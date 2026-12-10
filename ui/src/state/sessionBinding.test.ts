@@ -33,7 +33,7 @@ test("the mock host refuses a change meant for another activation, like the app"
   const opened = await mockCommands.openVault("/mock/vault");
   const current = opened.session!.generation;
   const stale = String(Number(current) - 1);
-  await mockCommands.createFile("Kept.md", "kept", null);
+  await mockCommands.createFile("Kept.md", "kept", "");
   await expect(mockCommands.deletePath("Kept.md", stale)).rejects.toMatchObject({ code: "stale_session" });
   await expect(mockCommands.writeFile("Kept.md", "lost", null, stale)).rejects.toMatchObject({
     code: "stale_session",
@@ -44,6 +44,47 @@ test("the mock host refuses a change meant for another activation, like the app"
   });
   expect((await mockCommands.readFile("Kept.md")).content).toBe("kept");
   await mockCommands.deletePath("Kept.md", current);
+});
+
+test("every vault-changing command carries the current activation, and the mock refuses an old one", async () => {
+  const create = vi.spyOn(mockCommands, "createFile");
+  const prefs = vi.spyOn(mockCommands, "setVaultPreferences");
+  const task = vi.spyOn(mockCommands, "setTask").mockResolvedValue(null as never);
+  const health = vi.spyOn(mockCommands, "indexHealth");
+  await api.create("Via.md", "x").catch(() => {});
+  await api.setVaultPreferences({ daily_folder: "Daily" }).catch(() => {});
+  await api.setTask("Via.md", 1, "x", true);
+  await api.indexHealth().catch(() => {});
+  expect(create).toHaveBeenCalledWith("Via.md", "x", "1");
+  expect(prefs).toHaveBeenCalledWith({ daily_folder: "Daily" }, "1");
+  expect(task).toHaveBeenCalledWith("Via.md", 1, "x", true, "1");
+  expect(health).toHaveBeenCalledWith("1");
+  task.mockRestore();
+
+  // A → B → A: the same folder, opened again, is a new activation.
+  const first = (await mockCommands.openVault("/mock/vault")).session!.generation;
+  await mockCommands.openVault("/mock/vault");
+  const current = (await mockCommands.openVault("/mock/vault")).session!.generation;
+  expect(current).not.toBe(first);
+  await mockCommands.createFile("Tasks.md", "- [ ] one\n", current);
+  const refused = [
+    () => mockCommands.createFile("New.md", "x", first),
+    () => mockCommands.appendFile("Tasks.md", "x", first),
+    () => mockCommands.setVaultPreferences({ daily_folder: "Elsewhere" }, first),
+    () => mockCommands.setTemplateConfig({ version: 1, folder: "Elsewhere", rules: [] }, first),
+    () => mockCommands.createNote({ path: "Made.md", template: null, timestamp: "2026-11-05T12:00:00Z" }, first),
+    () => mockCommands.setTask("Tasks.md", 1, "one", true, first),
+    () => mockCommands.setTaskWorkflow("Tasks.md", 1, "one", "todo", "done", first),
+    () => mockCommands.linkMention("Tasks.md", 1, "one", "Other", first),
+    () => mockCommands.carryOver("2026-11-05", null, null, first),
+    () => mockCommands.mirrorAgents(first),
+    () => mockCommands.rebuildIndex(first),
+    () => mockCommands.indexHealth(first),
+  ];
+  for (const call of refused) await expect(call()).rejects.toMatchObject({ code: "stale_session" });
+  expect((await mockCommands.readFile("Tasks.md")).content).toBe("- [ ] one\n");
+  await expect(mockCommands.readFile("New.md")).rejects.toBeTruthy();
+  await mockCommands.createFile("New.md", "x", current);
 });
 
 test("moving several items stops when another vault is opened meanwhile", async () => {

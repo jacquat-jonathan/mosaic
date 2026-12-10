@@ -56,7 +56,9 @@
     "tessera_pause_agent": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "tessera_set_max_chain_depth": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "tessera_pending_approvals": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
-    "tessera_approve": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive."
+    "tessera_approve": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
+    "remove_claude_desktop_entry": "Claude Desktop/CLI setup touches files outside the vault.",
+    "dismiss_install_error": "Updater state machine in src-tauri; the mock fakes it for the UI."
   },
   "not_contracted": {
     "append_file": "Core behaviour with a mock re-implementation that no scenario checks yet.",

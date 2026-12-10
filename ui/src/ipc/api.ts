@@ -54,8 +54,8 @@ export const api = {
     opening = next;
     return next;
   },
-  indexHealth: (root: string) => cmd.indexHealth(root),
-  rebuildIndex: (root: string) => cmd.rebuildIndex(root),
+  indexHealth: (generation = sessionGeneration()) => cmd.indexHealth(generation),
+  rebuildIndex: (generation = sessionGeneration()) => cmd.rebuildIndex(generation),
   currentVault: () => cmd.currentVault(),
   lastVault: () => cmd.lastVault(),
   createVault: (parent: string, name: string) => cmd.createVault(parent, name),
@@ -69,20 +69,23 @@ export const api = {
   read: (path: string) => cmd.readFile(path),
   /** A hidden file, view-only, while "Show hidden files and folders" is on (see hidden.ts). */
   readHidden: (path: string) => cmd.readHiddenFile(path),
-  create: (path: string, content = "", root?: string) => cmd.createFile(path, content, root ?? null),
+  create: (path: string, content = "", generation = sessionGeneration()) => cmd.createFile(path, content, generation),
   templateConfig: () => cmd.templateConfig(),
   // The core serializes every field; `#[serde(default)]` only makes them optional when it reads.
   vaultPreferences: () => cmd.vaultPreferences() as Promise<VaultPreferences>,
-  setVaultPreferences: (root: string, patch: Partial<VaultPreferences>) => cmd.setVaultPreferences(patch, root),
-  setTemplateConfig: (config: TemplateConfig) => cmd.setTemplateConfig(config),
+  setVaultPreferences: (patch: Partial<VaultPreferences>, generation = sessionGeneration()) =>
+    cmd.setVaultPreferences(patch, generation),
+  setTemplateConfig: (config: TemplateConfig, generation = sessionGeneration()) =>
+    cmd.setTemplateConfig(config, generation),
   templates: (path: string | null = null) => cmd.listTemplates(path),
   renderTemplate: (request: TemplateRequest) => cmd.renderTemplate(request),
-  createNote: (request: TemplateRequest) => cmd.createNote(request),
+  createNote: (request: TemplateRequest, generation = sessionGeneration()) => cmd.createNote(request, generation),
   templateStarters: () => cmd.templateStarters(),
   write: (path: string, content: string, expectedHash?: string | null, generation = sessionGeneration()) =>
     cmd.writeFile(path, content, expectedHash ?? null, generation),
   /** Adds text at the end of a note (on a new line), creating the note if it's missing. */
-  append: (path: string, content: string, root?: string) => cmd.appendFile(path, content, root ?? null),
+  append: (path: string, content: string, generation = sessionGeneration()) =>
+    cmd.appendFile(path, content, generation),
   mkdir: (path: string, generation = sessionGeneration()) => cmd.makeDir(path, generation),
   rename: (from: string, to: string, generation = sessionGeneration()) => cmd.renamePath(from, to, generation),
   unfinishedRenames: () => cmd.unfinishedRenames(),
@@ -113,7 +116,7 @@ export const api = {
   /** The agents in the vault's Agents/ folder. */
   agents: () => cmd.agents(),
   /** Mirrors the agents into the vault's .claude/skills/ for Claude Code. */
-  mirrorAgents: () => cmd.mirrorAgents(),
+  mirrorAgents: (generation = sessionGeneration()) => cmd.mirrorAgents(generation),
   tesseraStatus: () => cmd.tesseraStatus(),
   /** Run now. `reply` answers the workflow's question: null if it wasn't asked, "" if left blank. */
   tesseraRun: (name: string, reply: string | null = null) => cmd.tesseraRun(name, reply),
@@ -134,11 +137,19 @@ export const api = {
   /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */
   days: (from: string, to: string, today: string) => cmd.days(from, to, today),
   /** Moves the open tasks of the last daily note before `day` into `path` (created with `newNote`). */
-  carryOver: (day: string, path: string | null, newNote: string | null) => cmd.carryOver(day, path, newNote),
+  carryOver: (day: string, path: string | null, newNote: string | null, generation = sessionGeneration()) =>
+    cmd.carryOver(day, path, newNote, generation),
   /** Ticks or unticks the task on `line` of a note; `conflict` when that line changed. */
-  setTask: (path: string, line: number, text: string, done: boolean) => cmd.setTask(path, line, text, done),
-  setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string) =>
-    cmd.setTaskWorkflow(path, line, text, expectedState, next),
+  setTask: (path: string, line: number, text: string, done: boolean, generation = sessionGeneration()) =>
+    cmd.setTask(path, line, text, done, generation),
+  setTaskWorkflow: (
+    path: string,
+    line: number,
+    text: string,
+    expectedState: string,
+    next: string,
+    generation = sessionGeneration(),
+  ) => cmd.setTaskWorkflow(path, line, text, expectedState, next, generation),
   plannerSummary: () => cmd.plannerSummary(),
   plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string) =>
     cmd.plannerActivity(entityKind, entityId),
@@ -265,8 +276,8 @@ export const api = {
   showCapture: () => cmd.showCapture(),
   hideCapture: () => cmd.hideCapture(),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
-  linkMention: (source: string, line: number, text: string, target: string) =>
-    cmd.linkMention(source, line, text, target),
+  linkMention: (source: string, line: number, text: string, target: string, generation = sessionGeneration()) =>
+    cmd.linkMention(source, line, text, target, generation),
   setAgentRules: (rules: AgentRule[], generation = sessionGeneration()) => cmd.setAgentRules(rules, generation),
   versionContent: (id: number) => cmd.versionContent(id),
   restoreVersion: (path: string, id: number, expectedHash: string | null, generation = sessionGeneration()) =>
@@ -276,6 +287,7 @@ export const api = {
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),
+  dismissInstallError: () => cmd.dismissInstallError(),
   /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
   holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
   finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),

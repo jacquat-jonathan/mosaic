@@ -1,5 +1,21 @@
 {
   "about": "Command scenarios shared by crates/mosaic-core/tests/contract.rs (the real core) and ui/src/ipc/contract.test.ts (the browser mock). Both run every step and check the same expectations, so the mock can't quietly behave differently from the app. Steps call commands by their Tauri name with the UI's argument names. `expect` lists fields the result must have (other fields are ignored); `error` is the expected error code; `$last.<field>` is that field of the previous result; `$proposal` is the id of the last agent proposal. `agent_proposes` is an agent writing to a folder under review. Each scenario starts empty. Nested objects/arrays resolve $last.path and $saved.name.path; save captures an immutable successful result. Failed calls leave last unchanged. expect recursively matches a subset (array lengths exact); result matches the whole value. actor:agent uses scenario rules. external_directory deterministically replaces an indexed backlink after the initial scan to test partial failure.",
+  "error_codes": [
+    "not_found",
+    "already_exists",
+    "conflict",
+    "invalid_path",
+    "not_text",
+    "invalid",
+    "denied",
+    "stale_session",
+    "no_vault",
+    "unavailable",
+    "io",
+    "planner_corrupt",
+    "planner_newer_schema",
+    "planner_unavailable"
+  ],
   "scenarios": [
     {
       "name": "a write needs the file's current hash",

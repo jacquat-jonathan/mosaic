@@ -313,7 +313,8 @@ You can also open **Settings › About & updates** (⌘,).
 
 1. **Check for updates** reads public GitHub Releases metadata over HTTPS. Only complete, stable
    universal releases with a valid signed manifest are offered; drafts and prereleases are ignored.
-2. **Download update** stages the package with progress and Cancel. An embedded Ed25519 public key
+2. **Download update** stages the package in `~/Library/Caches/mosaic/updates` with progress and
+   Cancel; a slow connection can take as long as it needs. An embedded Ed25519 public key
    verifies the release manifest, and the download must match its signed size and checksum: that
    signature is what proves the update is genuine. Mosaic then checks the bundle ID, version,
    universal app/CLI architectures and code signature for consistency; the app is ad-hoc signed,
@@ -322,10 +323,11 @@ You can also open **Settings › About & updates** (⌘,).
    release can't be verified, the newest one that can is offered instead.
 3. **Restart to finish** saves your notes, replaces only the installed app, and reopens it. Failed
    swaps roll back; the previous app is retained under a unique hidden `.mosaic-install-*` directory
-   beside the installed bundle for recovery. Your vault, settings, history and CLI/MCP path are preserved.
+   beside the installed bundle for recovery. Only the newest such directory is kept; older ones
+   are removed at the next launch or install. Your vault, settings, history and CLI/MCP path are preserved.
 
-Install into `/Applications` or your own `~/Applications` first. A read-only DMG cannot update
-itself, and an unwritable Applications folder requires a manual install or your own Applications folder.
+Install into `/Applications` or your own `~/Applications` first; Mosaic says so before downloading
+when it runs from elsewhere. A read-only DMG cannot update itself, and an unwritable Applications folder requires a manual install or your own Applications folder.
 macOS may still request app-specific approval; the updater doesn't remove quarantine. Restart
 connected MCP clients afterward to load the new executable.
 
@@ -336,6 +338,8 @@ manually (or rebuild once); those older apps don't acquire the new updater just 
 `git pull` and `scripts/install.sh`.
 
 **If an update fails:** inspect the update log in Settings and `~/Library/Logs/Mosaic/update.log`.
+Other unexpected failures (Mosaic, the CLI and the MCP server) are logged to
+`~/Library/Logs/Mosaic/mosaic.log`, one JSON line each; attach it when you report a problem.
 Corrupt packages or signature failures never replace the app. An interrupted download is safe to retry.
 For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after quitting Mosaic.
 

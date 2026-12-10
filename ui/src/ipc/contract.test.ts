@@ -3,6 +3,7 @@
 import { expect, test } from "vitest";
 import shared from "../../../fixtures/contract.json";
 import uncovered from "../../../fixtures/contract-uncovered.json";
+import type { ErrorCode } from "./bindings";
 import { commands } from "./bindings";
 import {
   bindingCall,
@@ -118,7 +119,7 @@ test("the mock reads every binding's command name and argument order from bindin
     "plannerCompleteTask",
     ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
   ]);
-  expect(table.get("carry_over")).toEqual(["carryOver", ["day", "path", "newNote"]]);
+  expect(table.get("carry_over")).toEqual(["carryOver", ["day", "path", "newNote", "generation"]]);
   expect(table.get("planner_summary")).toEqual(["plannerSummary", []]);
 });
 
@@ -140,4 +141,27 @@ test("bindings are read as written and as a minifier writes them", () => {
   // A generator change (e.g. Result-wrapped bindings) must fail here, not in the dev server.
   expect(() => bindingCall(async () => ({ status: "ok", data: await invoke("x") }))).toThrow();
   expect(() => bindingCall((path: string, extra: number) => invoke("read_file", { path, extra: extra + 1 }))).toThrow();
+});
+
+test("the error codes the UI can compare against are exactly the core's", () => {
+  // Fails to compile when the core adds or removes a code (`ErrorCode` comes from the bindings).
+  const codes: Record<ErrorCode, true> = {
+    not_found: true,
+    already_exists: true,
+    conflict: true,
+    invalid_path: true,
+    not_text: true,
+    invalid: true,
+    denied: true,
+    stale_session: true,
+    no_vault: true,
+    unavailable: true,
+    io: true,
+    planner_corrupt: true,
+    planner_newer_schema: true,
+    planner_unavailable: true,
+  };
+  expect(Object.keys(codes)).toEqual(shared.error_codes);
+  const expected = shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.error ?? []));
+  for (const code of expected) expect(shared.error_codes).toContain(code);
 });

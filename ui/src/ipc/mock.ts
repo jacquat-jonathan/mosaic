@@ -542,6 +542,7 @@ function updateStatus() {
     running: updateRunning,
     ready_to_install: updateBuilt,
     last_install_error: null,
+    location_problem: null,
   };
 }
 
@@ -1442,11 +1443,6 @@ function write(p: string, content: string) {
 }
 
 const vaultPreferences = new Map<string, Record<string, unknown>>();
-/** Commands whose arguments name a vault root refuse another vault, like the real backend. */
-function checkRoot(a: Record<string, unknown>) {
-  if (typeof a.root === "string" && a.root !== mockRoot) throw err("invalid", "The vault changed");
-}
-
 /** Like `AppState::get_for`: a change meant for another activation is refused. An empty generation
  *  comes only from test fixtures without a session (see `sessionGeneration`). */
 function checkGeneration(generation: unknown) {
@@ -1496,8 +1492,12 @@ const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop
 let mockDesktopState: DesktopState = { state: "not-configured" };
 
 export const mockCommands: typeof commands = {
-  indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null, unreadable: 0 }),
-  rebuildIndex: async () => {
+  indexHealth: async (generation) => {
+    checkGeneration(generation);
+    return { status: "healthy", watching: true, diagnostic: null, unreadable: 0 };
+  },
+  rebuildIndex: async (generation) => {
+    checkGeneration(generation);
     emit("index-health", {
       session: mockSession(),
       root: mockRoot,
@@ -1516,7 +1516,8 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { query };
     return mockQuery(String(a.query ?? ""));
   },
-  setTask: async (path, line, text, done) => {
+  setTask: async (path, line, text, done, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, line, text, done };
     {
       const f = files.get(a.path as string);
@@ -1530,7 +1531,8 @@ export const mockCommands: typeof commands = {
       return write(storedPath(path), lines.join("\n"));
     }
   },
-  setTaskWorkflow: async (path, line, text, expectedState, next) => {
+  setTaskWorkflow: async (path, line, text, expectedState, next, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, line, text, expectedState, next };
     {
       const f = files.get(a.path as string);
@@ -1551,7 +1553,10 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { from, to, today };
     return mockDays(a.from as string, a.to as string, a.today as string);
   },
-  carryOver: async (day, path, newNote) => mockCarryOver(day, path, newNote),
+  carryOver: async (day, path, newNote, generation) => {
+    checkGeneration(generation);
+    return mockCarryOver(day, path, newNote);
+  },
   plannerSummary: async () => {
     return {
       schema_version: 1,
@@ -2657,7 +2662,8 @@ export const mockCommands: typeof commands = {
   agents: async () => {
     return mockAgents();
   },
-  mirrorAgents: async () => {
+  mirrorAgents: async (generation) => {
+    checkGeneration(generation);
     return { written: [], removed: [], skipped: [] };
   },
   chatCheck: async () => {
@@ -2756,7 +2762,7 @@ export const mockCommands: typeof commands = {
     }
   },
   tesseraRunOn: async (name, chosen, reply, root) => {
-    if (root !== mockRoot) throw err("invalid", "The vault changed. Try again.");
+    if (root !== mockRoot) throw err("stale_session", "The vault changed. Try again.");
     const agent = mockAgents().find((agent) => agent.name === name);
     if (!agent) throw err("not_found", "Agent not found");
     checkRunOn(agent, chosen);
@@ -3003,9 +3009,9 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
-  createFile: async (path, content, root) => {
-    const a: Record<string, unknown> = { path, content, root };
-    checkRoot(a);
+  createFile: async (path, content, generation) => {
+    const a: Record<string, unknown> = { path, content };
+    checkGeneration(generation);
     {
       const p = norm(a.path);
       if (exists(p)) throw err("already_exists", `already exists: ${p}`);
@@ -3021,15 +3027,15 @@ export const mockCommands: typeof commands = {
       return { ...DEFAULT_VAULT_PREFS, ...vaultPreferences.get(mockRoot) };
     }
   },
-  setVaultPreferences: async (patch, root) => {
-    const a: Record<string, unknown> = { patch, root };
-    checkRoot(a);
-    if (a.root !== mockRoot) throw err("invalid", "The vault changed");
+  setVaultPreferences: async (patch, generation) => {
+    const a: Record<string, unknown> = { patch };
+    checkGeneration(generation);
     vaultPreferences.set(mockRoot, { ...vaultPreferences.get(mockRoot), ...(a.patch as object) });
     emit("settings-changed", {});
     return null;
   },
-  setTemplateConfig: async (config) => {
+  setTemplateConfig: async (config, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { config };
     {
       const c = a.config as TemplateConfig;
@@ -3109,7 +3115,8 @@ export const mockCommands: typeof commands = {
       };
     }
   },
-  createNote: async (request) => {
+  createNote: async (request, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { request };
     {
       const p = (await mockInvoke("render_template", a)) as import("./types").TemplatePreview;
@@ -3148,8 +3155,8 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
-  appendFile: async (path, content, root) => {
-    checkRoot({ root });
+  appendFile: async (path, content, generation) => {
+    checkGeneration(generation);
     const p = norm(path);
     const existed = files.has(p);
     const cur = files.get(p)?.content ?? "";
@@ -3304,7 +3311,8 @@ export const mockCommands: typeof commands = {
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
   hideCapture: async () => {},
-  linkMention: async (source, line, text, target) => {
+  linkMention: async (source, line, text, target, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { source, line, text, target };
     {
       const p = norm(a.source);
@@ -3563,6 +3571,7 @@ export const mockCommands: typeof commands = {
     window.location.reload();
     return null;
   },
+  dismissInstallError: async () => null,
 };
 
 /** How a binding in ./bindings.ts calls its command: the Tauri name and, for each argument the

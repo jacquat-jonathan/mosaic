@@ -1,7 +1,7 @@
 //! The app's HTTP helpers. The stack itself (TLS and redirect policy) lives in `mosaic_core::http`,
 //! shared with calendar feeds; this adds the update downloader's metadata fetch.
 
-pub(crate) use mosaic_core::http::{client, read_capped};
+pub(crate) use mosaic_core::http::{client, read_capped, streaming_client};
 
 /// A whole small body (metadata), capped at `max` bytes.
 pub(crate) async fn get_bytes(

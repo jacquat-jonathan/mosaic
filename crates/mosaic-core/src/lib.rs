@@ -7,6 +7,7 @@ pub mod backup;
 pub mod calendar_subscriptions;
 pub mod chat;
 pub mod days;
+pub mod diag;
 pub mod error;
 pub mod history;
 pub mod http;

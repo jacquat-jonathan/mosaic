@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **`$$` in a code block stays code:** a code block that shows how to write math (`$$` on its own line) keeps its code styling instead of turning into a math formula, and a lone `$$` in code no longer hides the text that follows it.
 - **Moving a block keeps the others apart:** dragging a block or moving it with Ctrl+Shift+↑/↓ no longer joins the paragraph, list or text it leaves behind into one, when they were separated by a single line break.
 - **Charts load data files with `%` in their name:** a chart whose data file is named like `50%.csv`, or written with escapes like `Q%26A.csv`, now loads that file instead of failing to draw.
 - **Links in query results and diagrams open the right note:** a Markdown link drawn by a query block or a Graphviz diagram opens the note next to the current one first, and a `#` in a file name no longer cuts the link short.

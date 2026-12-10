@@ -162,6 +162,15 @@ function buildBlocks(state: EditorState): Blocks {
     }
   }
 
+  // `$$` lines inside code (a fence showing how to write math) are code, not math delimiters.
+  const codeBlocks: Span[] = [];
+  syntaxTree(state).iterate({
+    enter: ({ name, from, to }) => {
+      if (name === "FencedCode" || name === "CodeBlock") codeBlocks.push({ from, to });
+      return ["Document", "BulletList", "OrderedList", "ListItem", "Blockquote"].includes(name);
+    },
+  });
+
   // Display math: $$ on its own line … $$ on its own line. iterLines is a cheap sequential scan.
   let pos = 0;
   let open: { from: number; bodyFrom: number } | null = null;
@@ -169,6 +178,7 @@ function buildBlocks(state: EditorState): Blocks {
     const lineFrom = pos;
     pos += text.length + 1;
     if (lineFrom < bodyStart || text.charCodeAt(0) !== 36 /* $ */ || !/^\$\$[ \t]*$/.test(text)) continue;
+    if (inside(codeBlocks, lineFrom, lineFrom + text.length)) continue;
     if (!open) {
       open = { from: lineFrom, bodyFrom: pos };
       continue;

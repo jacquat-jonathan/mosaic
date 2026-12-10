@@ -552,3 +552,18 @@ test("resizing an image from the keyboard writes the width and keeps the focus o
     view.destroy();
   }
 });
+
+test("$$ lines inside code blocks stay code instead of becoming display math", () => {
+  const doc = "Intro\n\n```markdown\n$$\nx^2\n$$\n```\n\n    $$\n\nText\n\n$$\ny\n$$\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const fence = [...view.dom.querySelectorAll(".cm-codeblock")].map((l) => l.textContent);
+    expect(fence).toContain("x^2");
+    expect(view.dom.textContent).toContain("Text");
+    // Only the real math block after the code renders as math.
+    expect(view.dom.querySelectorAll(".cm-math-block")).toHaveLength(1);
+  } finally {
+    view.destroy();
+  }
+});

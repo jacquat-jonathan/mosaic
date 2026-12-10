@@ -28,6 +28,7 @@ import { vaultPrefs } from "./state/vaultPreferences";
 import { api } from "./ipc/api";
 import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
+import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -196,6 +197,19 @@ const buildCommands = (): Command[] => [
     keys: { code: "KeyP", meta: true, shift: true },
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     run: () => void import("./export/note").then((m) => m.printNote(active()!)),
+  },
+  {
+    id: "copy-confluence",
+    label: "Copy current note for Confluence",
+    when: () => active()?.toLowerCase().endsWith(".md") ?? false,
+    // Not imported on demand: the clipboard write must start during the click or key press.
+    run: () => void copyNoteForConfluence(active()!),
+  },
+  {
+    id: "export-confluence",
+    label: "Export current note for Confluence…",
+    when: () => active()?.toLowerCase().endsWith(".md") ?? false,
+    run: () => void exportNoteForConfluence(active()!),
   },
   {
     id: "run-workflow-note",

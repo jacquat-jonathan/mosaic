@@ -9,6 +9,12 @@ import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "../state/vaultPreferen
 import { useWorkspace } from "../state/workspace";
 import { displayName, FileTree, kindIcon } from "./FileTree";
 import { treeDragActive } from "../dragOut";
+import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
+
+vi.mock("../export/confluenceNote", () => ({
+  copyNoteForConfluence: vi.fn(async () => {}),
+  exportNoteForConfluence: vi.fn(async () => null),
+}));
 
 const entry = (path: string, is_dir = false, kind: FileKind = "markdown"): Entry => ({
   path,
@@ -225,6 +231,25 @@ describe("file tree menus and rename editing", () => {
     expect(openHistory).toHaveBeenCalledWith("Folder/Note.md");
     expect(toggleBookmark).toHaveBeenCalledWith("Folder/Note.md");
     expect(setRenaming).toHaveBeenCalledWith("Folder/Note.md");
+  });
+
+  it("offers Copy for Confluence and the storage format in a note's Export submenu", async () => {
+    vi.spyOn(api, "agentRules").mockResolvedValue([]);
+    render(<FileTree />);
+    fireEvent.contextMenu(screen.getByTitle("Folder/Note.md"), { clientX: 5, clientY: 6 });
+    await waitFor(() => expect(useUi.getState().menu).not.toBeNull());
+    const exports = useUi.getState().menu!.items.find((item) => item.label === "Export")!.children!;
+    expect(exports.map((item) => item.label)).toEqual([
+      "As HTML file",
+      "As PDF (print)…",
+      "",
+      "Copy for Confluence",
+      "As Confluence storage format",
+    ]);
+    exports.find((item) => item.label === "Copy for Confluence")!.action!();
+    expect(copyNoteForConfluence).toHaveBeenCalledWith("Folder/Note.md");
+    exports.find((item) => item.label === "As Confluence storage format")!.action!();
+    expect(exportNoteForConfluence).toHaveBeenCalledWith("Folder/Note.md");
   });
 
   it("builds folder template menus for inherited, root, blank and failed defaults", async () => {

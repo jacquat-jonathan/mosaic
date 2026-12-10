@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { commands, formatKeys, matches } from "./commands";
+import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 import { filterItems } from "./views/Picker";
+
+vi.mock("./export/confluenceNote", () => ({
+  copyNoteForConfluence: vi.fn(async () => {}),
+  exportNoteForConfluence: vi.fn(async () => null),
+}));
 
 const key = (code: string, mods: { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean } = {}) => ({
   code,
@@ -80,6 +86,34 @@ describe("run-workflow-note", () => {
     command().run();
     await vi.waitFor(() => expect(useUi.getState().picker?.placeholder).toBe('Run workflow on "Idea"'));
     vi.restoreAllMocks();
+  });
+});
+
+describe("Confluence commands", () => {
+  it("copy or export the current Markdown note, and only a Markdown note", async () => {
+    const { useWorkspace } = await import("./state/workspace");
+    const command = (id: string) => commands().find((c) => c.id === id)!;
+    expect(command("copy-confluence").label).toBe("Copy current note for Confluence");
+    expect(command("export-confluence").label).toBe("Export current note for Confluence…");
+    const at = (active: string | null) =>
+      useWorkspace.setState({ panes: [{ id: "p", tabs: active ? [active] : [], active }], focused: "p" });
+    for (const other of ["Board.canvas", "photo.png", null]) {
+      at(other);
+      expect(command("copy-confluence").when!()).toBe(false);
+      expect(command("export-confluence").when!()).toBe(false);
+    }
+    at("Notes/Idea.md");
+    expect(command("copy-confluence").when!()).toBe(true);
+    command("copy-confluence").run();
+    expect(copyNoteForConfluence).toHaveBeenCalledWith("Notes/Idea.md");
+    command("export-confluence").run();
+    expect(exportNoteForConfluence).toHaveBeenCalledWith("Notes/Idea.md");
+    expect(
+      filterItems(
+        commands().map((c) => ({ id: c.id, label: c.label })),
+        "copy confl",
+      )[0].id,
+    ).toBe("copy-confluence");
   });
 });
 

@@ -220,6 +220,8 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
               "file-history",
               "export-html",
               "export-pdf",
+              "copy-confluence",
+              "export-confluence",
               "move-file",
               "rename",
               "bookmark",

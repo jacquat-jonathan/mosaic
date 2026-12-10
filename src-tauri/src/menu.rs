@@ -90,6 +90,9 @@ pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
             Command("save", "Save"),
             Command("export-html", "Export as HTML…"),
             Command("export-pdf", "Export as PDF…"),
+            // Only the export: "Copy for Confluence" writes the clipboard, which the web view allows
+            // during a click or key press in the page, not from the native menu.
+            Command("export-confluence", "Export for Confluence…"),
             Separator,
             Command("close-tab", "Close Tab"),
             // Not the native Close Window: that one takes ⌘W, which is Close Tab here.

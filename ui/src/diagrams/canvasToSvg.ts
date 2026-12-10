@@ -46,7 +46,12 @@ const FONT = 14;
 const LINE = 19;
 const PAD = 40;
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// XML can't hold control characters (other than tab and line breaks) at all: leave them out, or the
+// exported SVG won't open. Same as `esc` in crates/mosaic-core/src/render.rs.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const NOT_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g;
+const esc = (s: string) =>
+  s.replace(NOT_XML, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Markdown → plain lines: headings, emphasis, links and list markers removed. */
 export function plainLines(text: string): string[] {

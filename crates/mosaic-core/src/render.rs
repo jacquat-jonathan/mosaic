@@ -58,8 +58,15 @@ fn color_of(c: Option<&str>) -> Option<String> {
     }
 }
 
+/// Text for an SVG attribute or element: XML-escaped, without the characters XML can't hold at all
+/// (control characters such as a terminal colour escape), which would make the drawing unreadable.
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
+    s.chars()
+        .filter(|&c| {
+            matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && !matches!(c, '\u{FFFE}' | '\u{FFFF}'))
+        })
+        .collect::<String>()
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -871,6 +878,19 @@ mod tests {
             plain_lines("`~/Library/Caches/mosaic/<hash>/` and ~~old~~"),
             ["~/Library/Caches/mosaic/<hash>/ and old"]
         );
+    }
+
+    #[test]
+    fn control_characters_in_card_text_are_left_out_of_the_drawing() {
+        let doc = r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":200,"height":80,
+            "text":"\u001b[31mred\u001b[0m\fpage\bback\ttab"}]}"#;
+        let svg = canvas_to_svg(doc, false).unwrap();
+        assert!(
+            !svg.chars()
+                .any(|c| c < ' ' && !matches!(c, '\t' | '\n' | '\r')),
+            "{svg}"
+        );
+        assert!(svg.contains("31mred0mpageback"), "{svg}");
     }
 
     #[test]

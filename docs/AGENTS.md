@@ -180,6 +180,7 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `toEnd`, `fromEnd` | edge | `none`, `arrow`, `triangle` (hollow: inheritance), `open` (dependency), `diamond` (composition), `diamond-open` (aggregation), `circle`. Defaults: `toEnd` `arrow`, `fromEnd` `none` |
 | `fromLabel`, `toLabel` | edge | Short text near each end, e.g. multiplicities `1` and `1..*` |
 | `icon` | text card | A network / cloud icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow` |
+| `fromSide`, `toSide` | edge | `top`, `right`, `bottom`, `left` (JSON Canvas); the nearest sides when absent |
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |
 | `thickness` | edge | Line width in pixels (2 when absent) |
 | `route` | edge | `curved` (default), `straight`, `orthogonal` (right angles, around the other cards) |

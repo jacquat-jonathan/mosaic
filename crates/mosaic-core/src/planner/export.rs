@@ -49,6 +49,23 @@ impl PlannerStore {
             .map_err(sql_error)
     }
 
+    /// Every event, including the ones that replace an occurrence of a series (which `list_events`
+    /// leaves out because the calendar shows them through their series).
+    fn all_events(&self) -> Result<Vec<super::PlannerEvent>> {
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM events ORDER BY start_value, id",
+                super::calendar::EVENT_COLUMNS
+            ))
+            .map_err(sql_error)?;
+        statement
+            .query_map([], super::calendar::row_to_event)
+            .map_err(sql_error)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_error)
+    }
+
     fn all_event_exceptions(&self) -> Result<Vec<EventException>> {
         let mut statement = self
             .conn
@@ -85,7 +102,7 @@ impl PlannerStore {
             epics: self.list_epics(true, true)?,
             tasks: self.list_tasks(true, true)?,
             work_sessions: self.list_work_sessions(None, true)?,
-            events: self.list_events(true, true)?,
+            events: self.all_events()?,
             event_exceptions: self.all_event_exceptions()?,
             todos: self.list_todos()?,
             activity: self.all_activity()?,
@@ -153,11 +170,12 @@ impl PlannerStore {
                 "",
             ]));
         }
-        for event in self.list_events(true, true)? {
+        // `parent_id` is the series an occurrence replacement belongs to.
+        for event in self.all_events()? {
             output.push(csv_row(&[
                 "event",
                 &event.id,
-                "",
+                event.series_id.as_deref().unwrap_or(""),
                 event.epic_id.as_deref().unwrap_or(""),
                 "",
                 &event.title,

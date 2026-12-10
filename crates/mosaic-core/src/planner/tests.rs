@@ -470,6 +470,19 @@ fn a_subtask_moves_before_a_sibling_of_another_status() {
 }
 
 #[test]
+fn a_new_subtask_goes_after_its_siblings_of_every_status() {
+    let mut store = in_memory();
+    let parent = task(&mut store, None, None, "Parent");
+    let a = task(&mut store, None, Some(parent.id.clone()), "A");
+    let b = task(&mut store, None, Some(parent.id.clone()), "B");
+    store
+        .complete_task(&b.id, b.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    let c = task(&mut store, None, Some(parent.id.clone()), "C");
+    assert!(a.position < b.position && b.position < c.position);
+}
+
+#[test]
 fn moving_an_epic_before_another_renumbers_epics_in_one_step() {
     let mut store = in_memory();
     let first = epic(&mut store, "First");
@@ -981,8 +994,29 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
             recurrence_rule: Some("FREQ=DAILY;UNTIL=20260331".into()),
         })
         .unwrap();
-    store
+    let series = store
         .cancel_event_occurrence(&series.id, series.revision, "2026-03-29")
+        .unwrap();
+    let moved = store
+        .replace_event_occurrence(
+            &series.id,
+            series.revision,
+            "2026-03-30",
+            CreateEvent {
+                title: "Late sync".into(),
+                description: String::new(),
+                location: String::new(),
+                meeting_url: None,
+                participants: Vec::new(),
+                epic_id: None,
+                color: None,
+                all_day: false,
+                start_value: "2026-03-30T13:00:00Z".into(),
+                end_value: "2026-03-30T14:00:00Z".into(),
+                timezone: "Europe/Zurich".into(),
+                recurrence_rule: None,
+            },
+        )
         .unwrap();
 
     let json = store.export_json().unwrap();
@@ -996,6 +1030,21 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
         "2026-03-29"
     );
     assert_eq!(parsed["event_exceptions"][0]["action"], "cancelled");
+    // The moved occurrence's own event is exported, so its exception doesn't point at nothing.
+    let replacement = parsed["event_exceptions"][1]["replacement_event_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(parsed["event_exceptions"][1]["action"], "replaced");
+    let replaced = parsed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["id"] == replacement.as_str())
+        .expect("the replacement event is exported");
+    assert_eq!(replacement, moved.id);
+    assert_eq!(replaced["title"], "Late sync");
+    assert_eq!(replaced["series_id"], series.id);
     assert_eq!(parsed["tasks"][0]["title"], "Review \"copy\"");
     assert!(parsed["tasks"][0]["trashed_at"].is_string());
     assert!(parsed["activity"].as_array().unwrap().len() >= 4);
@@ -1012,6 +1061,10 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
     )));
     assert!(csv.contains(&format!(
         "\"event_exception\",\"\",\"{}\",\"\",\"cancelled\",\"\",\"2026-03-29\"",
+        series.id
+    )));
+    assert!(csv.contains(&format!(
+        "\"event\",\"{replacement}\",\"{}\",\"\",\"\",\"Late sync\"",
         series.id
     )));
 }

@@ -108,8 +108,9 @@ fn next_position(
     status: TaskStatus,
 ) -> Result<i64> {
     tx.query_row(
+        // Subtasks share one list under their parent, whatever their status.
         "SELECT COALESCE(MAX(position), 0) + 1024 FROM tasks
-         WHERE epic_id IS ?1 AND parent_id IS ?2 AND status = ?3",
+         WHERE epic_id IS ?1 AND parent_id IS ?2 AND (?2 IS NOT NULL OR status = ?3)",
         params![epic_id, parent_id, status.as_str()],
         |row| row.get(0),
     )

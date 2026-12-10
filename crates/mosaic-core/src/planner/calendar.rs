@@ -122,7 +122,7 @@ pub(super) fn row_to_event(row: &Row<'_>) -> rusqlite::Result<PlannerEvent> {
     })
 }
 
-const EVENT_COLUMNS: &str = "id, series_id, title, description, location, meeting_url,
+pub(super) const EVENT_COLUMNS: &str = "id, series_id, title, description, location, meeting_url,
     participants_json, epic_id, color, all_day, start_value, end_value, timezone,
     recurrence_rule, revision, created_at, updated_at, archived_at, trashed_at";
 

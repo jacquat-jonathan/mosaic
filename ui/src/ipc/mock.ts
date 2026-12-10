@@ -1501,7 +1501,8 @@ export const mockCommands: typeof commands = {
                   (item) =>
                     item.epic_id === input.epic_id &&
                     item.parent_id === input.parent_id &&
-                    item.status === input.status,
+                    // Subtasks share one list under their parent, whatever their status.
+                    (input.parent_id != null || item.status === input.status),
                 )
                 .map((item) => item.position),
             ) + 1024,
@@ -2296,7 +2297,7 @@ export const mockCommands: typeof commands = {
           epics: plannerEpics,
           tasks: plannerTasks,
           work_sessions: plannerWorkSessions,
-          events: plannerEvents.filter((item) => !item.series_id),
+          events: plannerEvents,
           event_exceptions: [...plannerEventExceptions].map(([key, exception]) => ({
             series_id: key.slice(0, key.indexOf(":")),
             occurrence_key: key.slice(key.indexOf(":") + 1),

@@ -1631,7 +1631,7 @@ impl MosaicMcp {
                         task.id != a.id
                             && task.epic_id == a.epic_id
                             && task.parent_id == a.parent_id
-                            && task.status == status
+                            && (a.parent_id.is_some() || task.status == status)
                     })
                     .map(|task| task.position)
                     .max()

@@ -168,6 +168,80 @@ struct OverlayArgs {
     timezone: Option<String>,
 }
 
+/// The host of an `https://` or `webcal://` URL (`None` for anything else: core refuses it).
+fn feed_host(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = ["https://", "webcal://"].iter().find_map(|scheme| {
+        url.get(..scheme.len())
+            .filter(|p| p.eq_ignore_ascii_case(scheme))
+            .map(|_| &url[scheme.len()..])
+    })?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host_port.split(':').next().unwrap_or_default(),
+    };
+    Some(host.trim_end_matches('.').to_ascii_lowercase())
+}
+
+/// Whether `ip` is on this computer or a private, link-local or shared network.
+fn is_local(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_local(IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (first & 0xfe00) == 0xfc00
+                    || (first & 0xffc0) == 0xfe80
+            }
+        },
+    }
+}
+
+/// An agent's feed URL may not point at this computer or the local network: the download would
+/// reach services there on the agent's behalf. A name that doesn't resolve is left to core, which
+/// reports the failed download.
+async fn refuse_local_feed(url: &str) -> Result<()> {
+    let Some(host) = feed_host(url) else {
+        return Ok(());
+    };
+    let refused = || {
+        Err(Error::Denied(
+            "Refused: this feed is on this computer or a private network. Ask the person to add it in the Mosaic app if they want it.".into(),
+        ))
+    };
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return refused();
+    }
+    let lookup = host.clone();
+    let addrs = tokio::task::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+        (lookup.as_str(), 443)
+            .to_socket_addrs()
+            .map(|a| a.map(|a| a.ip()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
+    if addrs.into_iter().any(is_local) {
+        return refused();
+    }
+    Ok(())
+}
+
 impl MosaicMcp {
     fn feeds(&self) -> std::result::Result<&dyn Feeds, String> {
         self.feeds.as_deref().ok_or_else(|| {
@@ -197,6 +271,7 @@ impl MosaicMcp {
         Parameters(a): Parameters<AddSubscriptionArgs>,
     ) -> ToolResult {
         let feeds = self.feeds()?;
+        refuse_local_feed(&a.url).await.map_err(err)?;
         let ws = self.ws();
         feeds
             .add(
@@ -218,6 +293,9 @@ impl MosaicMcp {
         &self,
         Parameters(a): Parameters<UpdateSubscriptionArgs>,
     ) -> ToolResult {
+        if let Some(url) = &a.url {
+            refuse_local_feed(url).await.map_err(err)?;
+        }
         let patch = SubscriptionPatch {
             name: a.name,
             color: a.color,

@@ -35,7 +35,7 @@ write shows up in the app within a second.
   `Agents/Name/SKILL.md` defines an agent the person made: its frontmatter has `name`, `description`
   and, for Mosaic, `schedule`, `on` (for example `created in Daily/`), `model`, `may-change`
   (folders it may write without review, plus `planner:` if its scheduled runs may change Board
-  tasks and calendar items, and `subscriptions:` for calendar subscriptions; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
+  tasks and calendar items, and `subscriptions:` for calendar subscriptions, which needs `web: true` too; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
   the web; off by default), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
   appears in that kind's menu and nowhere else; unknown values are ignored) and `ask` (a question put to the person only when they start it by hand,
   never in scheduled or event runs; their reply reaches the run); the body is its instructions. `on` can be one event or a
@@ -452,6 +452,7 @@ feed's HTTPS or `webcal://` link, and `update_calendar_subscription` changes onl
 goes into the macOS Keychain and no tool returns it, so don't repeat it in notes or replies, and never
 invent or guess one. `remove_calendar_subscription` forgets the link and the cached events; it can't be
 undone without the link. These changes apply at once, never as proposals; a workflow restricted to
-some folders is refused (`denied`) unless its `may-change` includes `subscriptions:`. The app shows
+some folders is refused (`denied`) unless its `may-change` includes `subscriptions:` and it has `web: true`.
+A feed on this computer or a private network (`localhost`, `192.168.…`, `10.…`) is refused (`denied`). The app shows
 your changes when the calendar next reloads (on focus, or within five minutes). Subscriptions need
 macOS: elsewhere adding one fails with "calendar subscriptions currently require macOS Keychain".

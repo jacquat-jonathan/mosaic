@@ -304,3 +304,57 @@ async fn writes_are_refused_without_the_subscriptions_scope() {
     assert!(!f.remove(&id).await.0);
     f.assert_no_url_in_outputs();
 }
+
+#[tokio::test]
+async fn feeds_on_this_computer_or_a_private_network_are_refused() {
+    let mut f = Fixture::new(None);
+    for url in [
+        "https://127.0.0.1/cal.ics",
+        "webcal://localhost:8080/cal.ics",
+        "https://user@192.168.1.10/cal.ics",
+        "https://169.254.169.254/latest",
+        "https://[::1]/cal.ics",
+        "https://[::ffff:10.0.0.1]/cal.ics",
+        "https://printer.local/cal.ics",
+    ] {
+        let (failed, out) = f.add(url).await;
+        assert!(failed, "{url}: {out}");
+        assert_eq!(out["code"], "denied", "{url}: {out}");
+    }
+    assert!(f.service.fetcher().take_calls().is_empty());
+    assert_eq!(f.list().await.1, serde_json::json!([]));
+    // Changing a feed's URL is checked the same way.
+    f.respond(FEED);
+    let (_, added) = f.add(URL).await;
+    let id = added["id"].as_str().unwrap().to_string();
+    let (failed, out) = f
+        .update(serde_json::json!({ "id": id, "url": "https://10.1.2.3/x.ics" }))
+        .await;
+    assert!(failed && out["code"] == "denied", "{out}");
+}
+
+#[test]
+fn feed_hosts_and_local_addresses() {
+    assert_eq!(
+        feed_host("WEBCAL://a@Cal.Example.:443/x?y").as_deref(),
+        Some("cal.example")
+    );
+    assert_eq!(
+        feed_host("https://[fe80::1]:8443/").as_deref(),
+        Some("fe80::1")
+    );
+    assert_eq!(feed_host("http://127.0.0.1/"), None);
+    for ip in [
+        "10.0.0.1",
+        "172.16.0.1",
+        "100.64.0.1",
+        "0.0.0.0",
+        "fd00::1",
+        "fe80::1",
+    ] {
+        assert!(is_local(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in ["93.184.216.34", "100.128.0.1", "2606:4700::1111"] {
+        assert!(!is_local(ip.parse().unwrap()), "{ip}");
+    }
+}

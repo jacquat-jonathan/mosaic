@@ -329,6 +329,22 @@ mod tests {
             ]
         );
         assert!(!agent.web);
+        // Adding a calendar feed downloads from the web: only with `web: true`.
+        let feeds = |web: &str| {
+            let text =
+                format!("---\nweb: {web}\nmay-change:\n  - \"subscriptions:\"\n---\nDo it.\n");
+            mcp_args(
+                root,
+                Some(&mosaic_core::agents::parse_agent(
+                    "Agents/F.md",
+                    "F",
+                    false,
+                    &text,
+                )),
+            )
+        };
+        assert!(!feeds("false").contains(&"subscriptions:".to_string()));
+        assert!(feeds("true").contains(&"subscriptions:".to_string()));
         // No `may-change`: nothing is changed directly.
         let agent = mosaic_core::agents::parse_agent("Agents/Sum.md", "Sum", false, "Sum up.\n");
         assert_eq!(

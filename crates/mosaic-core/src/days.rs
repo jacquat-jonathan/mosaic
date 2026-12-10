@@ -119,12 +119,11 @@ impl Workspace {
         let rules = self.rules()?;
         let mut out: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();
         let preferences = self.vault_preferences()?;
-        for n in self.reading().notes_meta()? {
-            if n.kind == "markdown"
-                && Context::visible(&rules, &n.path)
-                && let Some(d) = preferences.daily_date(&n.path)
+        for path in self.reading().note_paths()? {
+            if Context::visible(&rules, &path)
+                && let Some(d) = preferences.daily_date(&path)
             {
-                out.entry(d).or_default().push(n.path);
+                out.entry(d).or_default().push(path);
             }
         }
         let folder = preferences.daily_folder.trim_matches('/');
@@ -166,7 +165,12 @@ impl Workspace {
             }
         }
         let mut overdue = Vec::new();
-        for t in self.reading().tasks()? {
+        // Only dated tasks and the tasks of the range's daily notes can land on a day.
+        let in_range: Vec<String> = notes
+            .range(from..=to)
+            .flat_map(|(_, paths)| paths.iter().cloned())
+            .collect();
+        for t in self.reading().tasks_due_or_in(&in_range)? {
             if !Context::visible(&rules, &t.path) {
                 continue;
             }

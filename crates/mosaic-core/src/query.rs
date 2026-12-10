@@ -672,10 +672,10 @@ impl Query {
                 } else {
                     Ok(Some(
                         index
-                            .search(&g.text.join(" "), 100_000)?
+                            .search_paths(&g.text.join(" "))?
                             .into_iter()
                             .enumerate()
-                            .map(|(i, h)| (h.path, i))
+                            .map(|(i, p)| (p, i))
                             .collect(),
                     ))
                 }

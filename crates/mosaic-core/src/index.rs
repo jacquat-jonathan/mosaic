@@ -751,7 +751,9 @@ impl Index {
             .map_err(sql_err)?;
         for e in changed {
             match vault.stat(&e.path) {
-                Ok(now) if !now.is_dir => Self::index_entry(&tx, vault, &now)?,
+                Ok(now) if !now.is_dir => {
+                    Self::index_entry(&tx, vault, &now)?;
+                }
                 Ok(_) | Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
                     Self::delete_rows(&tx, &e.path)?
                 }
@@ -774,14 +776,16 @@ impl Index {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_err)?;
+        let mut changed = false;
         match vault.stat(path) {
             Ok(e) if e.is_dir => {
                 for child in vault.list(path, true)?.into_iter().filter(|c| !c.is_dir) {
-                    Self::index_entry(&tx, vault, &child)?;
+                    changed |= Self::index_entry(&tx, vault, &child)?;
                 }
             }
-            Ok(e) => Self::index_entry(&tx, vault, &e)?,
+            Ok(e) => changed = Self::index_entry(&tx, vault, &e)?,
             Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
+                changed = true;
                 Self::delete_rows(&tx, path)?;
                 // A folder: forget everything under it.
                 let like = format!("{}/%", path.replace('%', "\\%").replace('_', "\\_"));
@@ -801,7 +805,9 @@ impl Index {
             Err(e) => return Err(e),
         }
         tx.commit().map_err(sql_err)?;
-        self.invalidate();
+        if changed {
+            self.invalidate();
+        }
         Ok(())
     }
 
@@ -819,8 +825,9 @@ impl Index {
         Ok(())
     }
 
-    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<()> {
-        Self::delete_rows(tx, &e.path)?;
+    /// Indexes one file; false when the index already held exactly this content (an app save
+    /// followed by its watcher event, or a folder event over unchanged files), which is left as is.
+    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<bool> {
         let kind = e.kind.unwrap_or(FileKind::Other);
         let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
             // Invalid UTF-8 is a non-text file; an unreadable text file is an index failure.
@@ -828,13 +835,46 @@ impl Index {
             match vault.read_bytes(&e.path) {
                 Ok(bytes) => String::from_utf8(bytes).ok(),
                 Err(Error::NotFound(_)) => {
-                    return Self::delete_rows(tx, &e.path);
+                    Self::delete_rows(tx, &e.path)?;
+                    return Ok(true);
                 }
                 Err(error) => return Err(error),
             }
         } else {
             None
         };
+        let hash = text.as_ref().map(|t| hash_bytes(t.as_bytes()));
+        let kind_name = serde_json::to_value(kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let stored: Option<(String, i64, i64, Option<String>)> = tx
+            .query_row(
+                "SELECT kind, size, mtime, hash FROM files WHERE path = ?1",
+                [&e.path],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        if let Some((k, size, mtime, h)) = stored
+            && k == kind_name
+            && h == hash
+        {
+            // Same content: what's extracted can't differ. Without text, same size and time.
+            let same_stat = size == e.size as i64 && mtime == e.mtime as i64;
+            if h.is_some() && !same_stat {
+                tx.execute(
+                    "UPDATE files SET size = ?2, mtime = ?3 WHERE path = ?1",
+                    params![e.path, e.size as i64, e.mtime as i64],
+                )
+                .map_err(sql_err)?;
+                return Ok(true);
+            }
+            if same_stat {
+                return Ok(false);
+            }
+        }
+        Self::delete_rows(tx, &e.path)?;
         let name = crate::links::file_name(&e.path).to_string();
         let ex = match &text {
             Some(t) => extract(&e.path, kind, t),
@@ -845,7 +885,6 @@ impl Index {
                 contexts: Vec::new(),
             },
         };
-        let hash = text.as_ref().map(|t| hash_bytes(t.as_bytes()));
         // Frontmatter as a JSON object (dates stay strings), for structured queries.
         let props = ex
             .parsed
@@ -858,7 +897,7 @@ impl Index {
             "INSERT INTO files (path, kind, size, mtime, hash, title, aliases, props) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 e.path,
-                serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+                kind_name,
                 e.size as i64,
                 e.mtime as i64,
                 hash,
@@ -928,11 +967,47 @@ impl Index {
             params![tx.last_insert_rowid(), e.path],
         )
         .map_err(sql_err)?;
-        Ok(())
+        Ok(true)
     }
 
     /// Full-text search over path, title and content. Supports `tag:name` and `path:folder` filters.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        let (text_query, ranked) = self.ranked(query, limit)?;
+        let mut hits = Vec::with_capacity(ranked.len());
+        // Snippets only for the hits returned: one per match before the cut would cost most of
+        // a broad search.
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT snippet(fts, 2, '**', '**', '…', 14) FROM fts WHERE fts MATCH ?1 AND rowid = ?2",
+            )
+            .map_err(sql_err)?;
+        for (rowid, mut hit) in ranked {
+            if let Some(q) = &text_query {
+                hit.snippet = stmt
+                    .query_row(params![q, rowid], |r| r.get(0))
+                    .optional()
+                    .map_err(sql_err)?
+                    .unwrap_or_default();
+            }
+            hits.push(hit);
+        }
+        Ok(hits)
+    }
+
+    /// The paths `search` would return, best first, without a limit or snippets (for queries).
+    pub fn search_paths(&self, query: &str) -> Result<Vec<String>> {
+        Ok(self
+            .ranked(query, usize::MAX)?
+            .1
+            .into_iter()
+            .map(|(_, h)| h.path)
+            .collect())
+    }
+
+    /// The FTS query and the hits of `search` with their FTS rowids, without snippets.
+    #[allow(clippy::type_complexity)]
+    fn ranked(&self, query: &str, limit: usize) -> Result<(Option<String>, Vec<(i64, SearchHit)>)> {
         let mut terms = Vec::new();
         let mut tag_filter: Option<String> = None;
         let mut path_filter: Option<String> = None;
@@ -961,24 +1036,31 @@ impl Index {
         };
         let filtered = tagged.is_some() || path_filter.is_some();
         let mut hits = Vec::new();
-        if let Some(q) = text_query {
+        if let Some(q) = &text_query {
             let mut stmt = self
                 .conn
                 .prepare_cached(
-                    "SELECT p.path, f.title, snippet(fts, 2, '**', '**', '…', 14), bm25(fts, 4.0, 8.0, 1.0)
+                    "SELECT p.path, f.title, fts.rowid, bm25(fts, 4.0, 8.0, 1.0)
                      FROM fts JOIN fts_paths p ON p.rowid = fts.rowid JOIN files f ON f.path = p.path
                      WHERE fts MATCH ?1 ORDER BY bm25(fts, 4.0, 8.0, 1.0) LIMIT ?2",
                 )
                 .map_err(sql_err)?;
-            let sql_limit = if filtered { -1 } else { limit as i64 };
+            let sql_limit = if filtered {
+                -1
+            } else {
+                i64::try_from(limit).unwrap_or(-1)
+            };
             let rows = stmt
                 .query_map(params![q, sql_limit], |r| {
-                    Ok(SearchHit {
-                        path: r.get(0)?,
-                        title: r.get(1)?,
-                        snippet: r.get(2)?,
-                        score: -r.get::<_, f64>(3)?,
-                    })
+                    Ok((
+                        r.get::<_, i64>(2)?,
+                        SearchHit {
+                            path: r.get(0)?,
+                            title: r.get(1)?,
+                            snippet: String::new(),
+                            score: -r.get::<_, f64>(3)?,
+                        },
+                    ))
                 })
                 .map_err(sql_err)?;
             for h in rows {
@@ -986,7 +1068,7 @@ impl Index {
                     break;
                 }
                 let h = h.map_err(sql_err)?;
-                if keep(&h.path) {
+                if keep(&h.1.path) {
                     hits.push(h);
                 }
             }
@@ -1011,11 +1093,11 @@ impl Index {
                 }
                 let h = h.map_err(sql_err)?;
                 if keep(&h.path) {
-                    hits.push(h);
+                    hits.push((0, h));
                 }
             }
         }
-        Ok(hits)
+        Ok((text_query, hits))
     }
 
     /// Paths carrying `tag` or any nested tag under it (`area` matches `area/work`).
@@ -1227,13 +1309,27 @@ impl Index {
 
     /// Every checkbox task, in note order (for task queries in `crate::query`).
     pub fn tasks(&self) -> Result<Vec<TaskMeta>> {
+        self.tasks_where("1", "[]")
+    }
+
+    /// The tasks with a due date or in one of `paths`, in note order (for the calendar).
+    pub fn tasks_due_or_in(&self, paths: &[String]) -> Result<Vec<TaskMeta>> {
+        let paths = serde_json::to_string(paths).unwrap_or_else(|_| "[]".into());
+        self.tasks_where(
+            "due IS NOT NULL OR path IN (SELECT value FROM json_each(?1))",
+            &paths,
+        )
+    }
+
+    fn tasks_where(&self, condition: &str, arg: &str) -> Result<Vec<TaskMeta>> {
         let mut stmt = self
             .conn
-            .prepare_cached(
-                "SELECT path, line, mark, text, depth, parent, due FROM tasks ORDER BY path, line",
-            )
+            .prepare_cached(&format!(
+                "SELECT path, line, mark, text, depth, parent, due FROM tasks
+                 WHERE ({condition}) AND ?1 IS NOT NULL ORDER BY path, line"
+            ))
             .map_err(sql_err)?;
-        stmt.query_map([], |r| {
+        stmt.query_map([arg], |r| {
             Ok(TaskMeta {
                 path: r.get(0)?,
                 line: r.get::<_, i64>(1)? as usize,
@@ -1247,6 +1343,30 @@ impl Index {
         .map_err(sql_err)?
         .collect::<std::result::Result<_, _>>()
         .map_err(sql_err)
+    }
+
+    /// The paths of indexed Markdown notes, in path order.
+    pub fn note_paths(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path FROM files WHERE kind = 'markdown' ORDER BY path")
+            .map_err(sql_err)?;
+        stmt.query_map([], |r| r.get(0))
+            .map_err(sql_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_err)
+    }
+
+    /// Every (path, tag) pair, for counting tags over the notes a caller may see.
+    pub fn tag_rows(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path, tag FROM tags")
+            .map_err(sql_err)?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(sql_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_err)
     }
 
     /// Every indexed file with its frontmatter and tags (for `crate::query`).
@@ -1538,6 +1658,50 @@ pub(crate) mod tests {
         assert!(tags.iter().any(|t| t.tag == "hub" && t.count == 1));
         assert!(tags.iter().any(|t| t.tag == "journal"));
         assert!(!tags.iter().any(|t| t.tag == "notatag"));
+    }
+
+    #[test]
+    fn update_path_leaves_unchanged_content_alone() {
+        let (d, v, mut idx) = synced();
+        v.write("Same.md", "# Same\n[[Ideas]] #tag\n", None)
+            .unwrap();
+        idx.update_path(&v, "Same.md").unwrap();
+        // The watcher's event after an app save, or a folder event: nothing is rewritten.
+        let before = idx.conn.total_changes();
+        idx.update_path(&v, "Same.md").unwrap();
+        idx.update_path(&v, "Daily").unwrap();
+        assert_eq!(idx.conn.total_changes(), before);
+        // A new modification time with the same content only updates the stored time.
+        let file = fs::File::options()
+            .write(true)
+            .open(d.path().join("Same.md"))
+            .unwrap();
+        file.set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000),
+        )
+        .unwrap();
+        idx.update_path(&v, "Same.md").unwrap();
+        assert_eq!(idx.known_files().unwrap()["Same.md"].0, 1_000_000_000);
+        assert_eq!(idx.conn.total_changes(), before + 1);
+        assert!(
+            idx.backlinks("Ideas.md")
+                .unwrap()
+                .iter()
+                .any(|b| b.source == "Same.md")
+        );
+        // Changed content is indexed again.
+        v.write("Same.md", "# Same\n#other\n", None).unwrap();
+        idx.update_path(&v, "Same.md").unwrap();
+        assert_eq!(idx.paths_with_tag("other").unwrap(), ["Same.md"]);
+        assert!(idx.paths_with_tag("tag").unwrap().is_empty());
+        assert_eq!(
+            idx.search_paths("same").unwrap(),
+            idx.search("same", 100)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.path)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

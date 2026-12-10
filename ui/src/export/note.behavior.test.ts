@@ -208,7 +208,8 @@ test("export keeps block-list properties, image widths, embedded sections and fr
     mtime: 1,
     hash: "hash",
     review: null,
-    content: "# Top\nIntro\n## Part\nIn part\n### Sub\nStill part\n## Other\nNot part\n\nFirst line\nBlock line ^blk\n\nAfter\n",
+    content:
+      "# Top\nIntro\n## Part\nIn part\n### Sub\nStill part\n## Other\nNot part\n\nFirst line\nBlock line ^blk\n\nAfter\n",
   }));
   useWorkspace.setState({
     buffers: {

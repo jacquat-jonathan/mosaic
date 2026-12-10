@@ -36,7 +36,8 @@ jobs:
 
   # The main Check run that preflight requires already ran every check of scripts/check.sh on this
   # exact tree (preflight refuses a main merge whose tree differs from the release commit). That run
-  # tests Rust on Linux only, so the release keeps one macOS Rust job; the UI and E2E jobs would only
+  # tests Rust on Linux and macOS but checks fmt and coverage on Linux only, so the release keeps
+  # one macOS Rust job; the UI and E2E jobs would only
   # repeat main's results and hold macOS runners the build needs. Like build, it gets no secrets.
   rust:
     name: Rust

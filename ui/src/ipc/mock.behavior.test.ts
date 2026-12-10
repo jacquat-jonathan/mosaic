@@ -231,10 +231,10 @@ describe("browser mock file and query behavior", () => {
         })
       ).days,
     ).toHaveLength(3);
-    expect(await invoke("carry_over", { day: "2026-10-20", path: null, newNote: true })).toMatchObject({
+    expect(await invoke("carry_over", { day: "2026-10-20", path: null, newNote: null })).toMatchObject({
       to: "Daily/2026-10-20.md",
     });
-    expect(await invoke("carry_over", { day: "2026-10-20", path: "Daily/today.md", newNote: false })).toMatchObject({
+    expect(await invoke("carry_over", { day: "2026-10-20", path: "Daily/today.md", newNote: null })).toMatchObject({
       to: "Daily/today.md",
     });
 

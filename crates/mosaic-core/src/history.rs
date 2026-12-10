@@ -121,6 +121,8 @@ pub struct History {
     pub(crate) conn: Connection,
     /// The workflow run changing files through this history, stamped on every version it records.
     pub(crate) run: Option<u64>,
+    /// Where a damaged history file was moved when this one was started in its place.
+    pub(crate) set_aside: Option<PathBuf>,
 }
 
 fn sql_err(e: rusqlite::Error) -> Error {
@@ -158,9 +160,13 @@ fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
     let tmp = db.with_extension(format!("db.{}.migrating", uuid::Uuid::new_v4()));
     {
         let mut dst = Connection::open(&tmp).map_err(sql_err)?;
-        rusqlite::backup::Backup::new(&src, &mut dst)
+        if let Err(e) = rusqlite::backup::Backup::new(&src, &mut dst)
             .and_then(|b| b.run_to_completion(256, std::time::Duration::ZERO, None))
-            .map_err(sql_err)?;
+        {
+            drop(dst);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(sql_err(e));
+        }
     }
     // Only if no other process got there first (a hard link fails if `db` exists).
     let linked = std::fs::hard_link(&tmp, db);
@@ -171,6 +177,37 @@ fn migrate(legacy: &Path, db: &Path, id: &str) -> Result<bool> {
     }
     let _ = std::fs::write(&marker, format!("moved to vault {id}\n"));
     Ok(true)
+}
+
+/// Whether the database file is damaged (not merely busy or unreadable): only then is it set aside.
+fn is_damaged(db: &Path) -> bool {
+    let Ok(conn) = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return false;
+    };
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    match conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)) {
+        Ok(result) => result != "ok",
+        Err(rusqlite::Error::SqliteFailure(e, _)) => matches!(
+            e.code,
+            rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+        ),
+        Err(_) => false,
+    }
+}
+
+/// Moves a damaged history (with its WAL files) to `history.db.corrupt-<ms>`, kept for recovery.
+fn set_aside(db: &Path) -> std::io::Result<PathBuf> {
+    let aside = db.with_extension(format!("db.corrupt-{}", now_ms()));
+    std::fs::rename(db, &aside)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut from = db.as_os_str().to_owned();
+        from.push(suffix);
+        let mut to = aside.as_os_str().to_owned();
+        to.push(suffix);
+        let _ = std::fs::rename(&from, &to);
+    }
+    Ok(aside)
 }
 
 impl History {
@@ -194,12 +231,35 @@ impl History {
         {
             // Under the vault's current path, or the one it had before it was moved.
             for root in std::iter::once(vault_root).chain(vault.moved_from.as_deref()) {
-                if migrate(&legacy_db_path(cache, root), &db, &vault.id)? {
-                    break;
+                let legacy = legacy_db_path(cache, root);
+                match migrate(&legacy, &db, &vault.id) {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    // Marked, so it isn't retried on every open; the old file stays where it is.
+                    Err(e) => {
+                        let _ = std::fs::write(
+                            legacy.with_extension("db.migrated"),
+                            format!("not moved to vault {}: {e}\n", vault.id),
+                        );
+                    }
                 }
             }
         }
-        Self::open_at(&db)
+        match Self::open_at(&db) {
+            Err(e) if is_damaged(&db) => {
+                let aside = set_aside(&db).map_err(|_| e)?;
+                let mut h = Self::open_at(&db)?;
+                h.set_aside = Some(aside);
+                Ok(h)
+            }
+            r => r.map_err(|e| match e {
+                Error::Io { source, .. } => Error::Io {
+                    path: db.display().to_string(),
+                    source,
+                },
+                e => e,
+            }),
+        }
     }
 
     pub fn in_memory() -> Result<Self> {
@@ -307,8 +367,13 @@ impl History {
             )
             .map_err(sql_err)?;
         }
-        let h = History { conn, run: None };
-        h.prune()?;
+        let h = History {
+            conn,
+            run: None,
+            set_aside: None,
+        };
+        // Housekeeping: a failure here (a read-only folder, a busy database) never fails the open.
+        let _ = h.prune();
         Ok(h)
     }
 
@@ -827,6 +892,47 @@ mod tests {
         std::fs::remove_dir_all(&cache).unwrap();
         let h = History::open_in(&root, &support, Some(&cache)).unwrap();
         assert_eq!(h.list("Note.md", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside_and_a_failed_migration_is_not_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, cache) = (d.path().join("support"), d.path().join("cache"));
+        let root = d.path().join("Vault");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let id = crate::vault_id::identify(&root).unwrap().id;
+        // An old history that can't be read, and a current one that is damaged.
+        let legacy = legacy_db_path(&cache, &root);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, vec![7u8; 4096]).unwrap();
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        drop(h);
+        let marker = legacy.with_extension("db.migrated");
+        assert!(
+            std::fs::read_to_string(&marker)
+                .unwrap()
+                .starts_with("not moved")
+        );
+        let db = support.join("vaults").join(&id).join("history.db");
+        std::fs::remove_file(&db).unwrap();
+        std::fs::write(&db, vec![7u8; 4096]).unwrap();
+
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        let aside = h.set_aside.clone().expect("the damaged file is set aside");
+        assert_eq!(std::fs::read(&aside).unwrap(), vec![7u8; 4096]);
+        h.keep_before("Note.md", "text", "h", &Source::App).unwrap();
+        drop(h);
+        // The failed migration isn't tried again, and the new history opens as it is.
+        assert!(
+            std::fs::read_to_string(&marker)
+                .unwrap()
+                .starts_with("not moved")
+        );
+        assert!(legacy.is_file(), "the old file is kept");
+        let h = History::open_in(&root, &support, Some(&cache)).unwrap();
+        assert!(h.set_aside.is_none());
+        assert_eq!(h.list("Note.md", 5).unwrap().len(), 1);
     }
 
     #[test]

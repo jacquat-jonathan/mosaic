@@ -15,7 +15,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub struct Workspace {
     ctx: Arc<Context>,
@@ -30,6 +30,43 @@ pub struct Workspace {
 /// State shared by the workspace's services. `Workspace` dereferences to this context so existing
 /// integrations that inspect `ws.vault` keep working while file and link operations move behind
 /// their focused services.
+/// The workspace's history and how it was opened.
+#[derive(Default)]
+struct HistorySlot {
+    history: Option<History>,
+    /// Why the history on disk couldn't be opened, while an in-memory one stands in for it.
+    problem: Option<String>,
+    /// Something the person should know about a history that did open (it was repaired).
+    notice: Option<String>,
+    /// When an agent or CLI workspace tries the history on disk again.
+    retry_at: Option<std::time::Instant>,
+}
+
+/// How long an agent or CLI workspace waits before trying an unopenable history again.
+const HISTORY_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The workspace's history, locked (see `Context::hist`).
+pub(crate) struct HistoryGuard<'a>(MutexGuard<'a, HistorySlot>);
+
+impl std::ops::Deref for HistoryGuard<'_> {
+    type Target = History;
+    fn deref(&self) -> &History {
+        self.0
+            .history
+            .as_ref()
+            .expect("history is opened before it is handed out")
+    }
+}
+
+impl std::ops::DerefMut for HistoryGuard<'_> {
+    fn deref_mut(&mut self) -> &mut History {
+        self.0
+            .history
+            .as_mut()
+            .expect("history is opened before it is handed out")
+    }
+}
+
 pub struct Context {
     pub vault: Vault,
     health: Mutex<Health>,
@@ -41,10 +78,8 @@ pub struct Context {
     reader: Option<Mutex<Index>>,
     /// Versions of every file changed through this workspace (see `history`).
     /// Opened on first use for `open` (from `history_root`), so reading notes creates nothing.
-    history: OnceLock<Mutex<History>>,
+    history: Mutex<HistorySlot>,
     history_root: Option<std::path::PathBuf>,
-    /// Why the history is only in memory this session, when it couldn't be opened on disk.
-    history_problem: OnceLock<String>,
     /// Who changes files through this workspace: the app, the CLI or an agent.
     source: Mutex<Source>,
     /// The agent's name (MCP client), once known.
@@ -411,10 +446,10 @@ impl Workspace {
         planner_root: Option<std::path::PathBuf>,
     ) -> Self {
         let reader = index.open_reader().map(Mutex::new);
-        let history = history
-            .map(Mutex::new)
-            .map(OnceLock::from)
-            .unwrap_or_default();
+        let history = Mutex::new(HistorySlot {
+            history,
+            ..Default::default()
+        });
         let ctx = Arc::new(Context {
             vault,
             health: Default::default(),
@@ -423,7 +458,6 @@ impl Workspace {
             index: Mutex::new(index),
             history,
             history_root,
-            history_problem: OnceLock::new(),
             source: Mutex::new(Source::App),
             actor: Mutex::new(None),
             run: Mutex::new(None),
@@ -432,8 +466,13 @@ impl Workspace {
             change_allowlist: Mutex::new(None),
             own_proposals: Mutex::default(),
         });
-        if let Some(history) = ctx.history.get() {
-            ctx.close_refused_renames(&history.lock().unwrap_or_else(|p| p.into_inner()));
+        if let Some(history) = &ctx
+            .history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .history
+        {
+            ctx.close_refused_renames(history);
         }
         let files = FileService { ctx: ctx.clone() };
         let links = LinkService {
@@ -504,11 +543,14 @@ impl Workspace {
         ))
     }
 
-    /// Why undo history and proposals won't outlast this session, if they won't. Opens the history
-    /// now: the app asks when a vault opens, to show it.
+    /// Why undo history and proposals won't outlast this session, if they won't, or that a damaged
+    /// history was set aside. Opens the history now: the app asks when a vault opens, to show it.
     pub fn history_warning(&self) -> Option<String> {
-        drop(self.hist());
-        self.history_problem.get().cloned()
+        let h = self.hist();
+        h.0.problem
+            .as_ref()
+            .map(|e| format!("Undo history and AI proposals can't be saved for this vault, so changes from this session can't be undone after Mosaic quits: {e}"))
+            .or_else(|| h.0.notice.clone())
     }
 
     /// Who changes files through this workspace (recorded in the history). The app is the default.
@@ -602,28 +644,60 @@ impl Context {
         }
     }
 
-    pub(crate) fn hist(&self) -> MutexGuard<'_, History> {
-        let mut history = self
-            .history
-            .get_or_init(|| {
-                let opened = match &self.history_root {
-                    Some(root) => History::open_for(root),
-                    None => History::in_memory(),
-                };
-                let history = opened.unwrap_or_else(|e| {
-                    let _ = self.history_problem.set(format!(
-                        "Undo history and AI proposals can't be saved for this vault, so changes from this session can't be undone after Mosaic quits: {e}"
+    /// The history, opened on first use. When the one on disk can't be opened, an in-memory one
+    /// stands in: for the app for the whole session (its versions and ids must stay stable), while
+    /// an agent or CLI workspace, which can't change files meanwhile (`require_history`), tries the
+    /// disk again now and then.
+    pub(crate) fn hist(&self) -> HistoryGuard<'_> {
+        let mut slot = self.history.lock().unwrap_or_else(|p| p.into_inner());
+        let retry = slot.problem.is_some()
+            && self.source() != Source::App
+            && slot
+                .retry_at
+                .is_none_or(|at| std::time::Instant::now() >= at);
+        if slot.history.is_none() || retry {
+            let opened = match &self.history_root {
+                Some(root) => History::open_for(root),
+                None => History::in_memory(),
+            };
+            match opened {
+                Ok(mut history) => {
+                    slot.notice = history.set_aside.take().map(|p| format!(
+                        "This vault's undo history was damaged, so Mosaic set it aside as {} and started a new one. Earlier versions and pending AI proposals are in that file.",
+                        p.display()
                     ));
-                    History::in_memory().expect("in-memory history")
-                });
-                self.close_refused_renames(&history);
-                Mutex::new(history)
-            })
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+                    slot.problem = None;
+                    slot.retry_at = None;
+                    self.close_refused_renames(&history);
+                    slot.history = Some(history);
+                }
+                Err(e) => {
+                    slot.problem = Some(e.to_string());
+                    slot.retry_at = Some(std::time::Instant::now() + HISTORY_RETRY);
+                    if slot.history.is_none() {
+                        slot.history = Some(History::in_memory().expect("in-memory history"));
+                    }
+                }
+            }
+        }
+        let mut history = HistoryGuard(slot);
         // Opened lazily, so the run is handed over each time rather than once.
         history.run = *self.run.lock().unwrap_or_else(|p| p.into_inner());
         history
+    }
+
+    /// Refuses a change by an agent or the CLI while the vault's history can't be opened: it would
+    /// leave no undo, no activity entry, and a proposal the person never sees.
+    pub(crate) fn require_history(&self) -> Result<()> {
+        if self.source() == Source::App {
+            return Ok(());
+        }
+        match &self.hist().0.problem {
+            Some(e) => Err(Error::Invalid(format!(
+                "Mosaic can't change files right now: this vault's undo history can't be opened, so the change couldn't be undone or reviewed ({e}). Try again later, or open the vault in the Mosaic app."
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Older versions left a refused move open, offering to "fix" links to a note that never
@@ -718,6 +792,7 @@ impl Context {
 
     /// Refuses changes to read-only or hidden paths — for a folder, to anything inside it too.
     fn check_write(&self, path: &str) -> Result<()> {
+        self.require_history()?;
         let norm = normalize(path)?;
         let rules = self.rules()?;
         // Rules are matched against the on-disk spelling: `private/x.md` opens `Private/x.md`.
@@ -2897,6 +2972,36 @@ mod tests {
             std::fs::read_to_string(d.path().join(".mosaic/vault.json")).unwrap(),
             "{ half"
         );
+    }
+
+    #[test]
+    fn an_agent_cant_change_files_while_the_history_cant_open_and_retries_it() {
+        let (d, _) = fixture();
+        // A folder where the history database should be: it can't be opened, and isn't damage.
+        let id = crate::vault_id::identify(&std::fs::canonicalize(d.path()).unwrap())
+            .unwrap()
+            .id;
+        let db = crate::settings::app_support_dir()
+            .unwrap()
+            .join("vaults")
+            .join(id)
+            .join("history.db");
+        std::fs::create_dir_all(&db).unwrap();
+        let w = Workspace::open(d.path())
+            .unwrap()
+            .with_source(Source::Agent);
+        let before = text(&w, "Ideas.md");
+        let err = w.files.write("Ideas.md", "changed", None).unwrap_err();
+        assert!(err.to_string().contains("undo history"), "{err}");
+        assert!(w.files.append("Ideas.md", "more").is_err());
+        assert!(w.files.create("New.md", "x").is_err());
+        assert_eq!(text(&w, "Ideas.md"), before);
+        // Once the history opens again, writes go through and are kept on disk.
+        std::fs::remove_dir(&db).unwrap();
+        w.history.lock().unwrap().retry_at = None;
+        w.files.write("Ideas.md", "changed", None).unwrap();
+        assert!(w.history_warning().is_none());
+        assert_eq!(w.files.activity(5).unwrap()[0].path, "Ideas.md");
     }
 
     #[test]

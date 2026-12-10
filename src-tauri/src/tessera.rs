@@ -1082,7 +1082,7 @@ fn spawn(
     reservation: Reservation,
 ) -> CmdResult<u64> {
     // Every start ends here, queued or not: the definition as it is now must be allowed.
-    approval::check_run(ws, &store(ws.vault.root())?, &agent, &cause)?;
+    let agent = approval::runnable(ws, &store(ws.vault.root())?, agent, &cause)?;
     let (claude, mosaic) = programs()?;
     let _ = ws.mirror_agents();
     let root = ws.vault.root().to_path_buf();

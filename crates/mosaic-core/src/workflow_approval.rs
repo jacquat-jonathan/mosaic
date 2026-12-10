@@ -5,10 +5,11 @@
 //! content hash: any change to the file needs approving again, except the person's own edits in
 //! Mosaic, which the app approves as it saves them. Starting a workflow yourself needs no approval.
 
-use crate::agents::Agent;
+use crate::agents::{Agent, parse_agent};
 use crate::api::Workspace;
 use crate::error::{Error, Result};
 use crate::history::Source;
+use crate::vault::hash_bytes;
 use crate::vault_state::VaultState;
 use crate::workflow::RunCause;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,36 @@ pub fn approved_only(ws: &Workspace, state: &VaultState, agents: Vec<Agent>) -> 
     }
 }
 
+/// The workflow to run for `cause`. A run that starts without the person needs the definition
+/// approved, and gets it parsed from the very bytes whose hash was checked, so a change made after
+/// `agent` was read (or while checking) can never run with its own grants.
+pub fn runnable(
+    ws: &Workspace,
+    state: &VaultState,
+    agent: Agent,
+    cause: &RunCause,
+) -> Result<Agent> {
+    if !unattended(cause) {
+        return Ok(agent);
+    }
+    let refused = || {
+        Error::Denied(format!(
+            "{} hasn't been allowed to run on its own on this Mac. Allow it in Workflows.",
+            agent.title
+        ))
+    };
+    let bytes = ws.vault.read_bytes(&agent.path).map_err(|_| refused())?;
+    if approved(ws, state)?.get(&agent.path) != Some(&hash_bytes(&bytes)) {
+        return Err(refused());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| refused())?;
+    let checked = parse_agent(&agent.path, &agent.title, agent.skill_folder, &text);
+    if checked.name != agent.name {
+        return Err(refused());
+    }
+    Ok(checked)
+}
+
 /// Refuses a run that would start without the person, of a definition they haven't allowed.
 pub fn check_run(
     ws: &Workspace,
@@ -94,13 +125,7 @@ pub fn check_run(
     agent: &Agent,
     cause: &RunCause,
 ) -> Result<()> {
-    if !unattended(cause) || is_approved(ws, &approved(ws, state)?, agent) {
-        return Ok(());
-    }
-    Err(Error::Denied(format!(
-        "{} hasn't been allowed to run on its own on this Mac. Allow it in Workflows.",
-        agent.title
-    )))
+    runnable(ws, state, agent.clone(), cause).map(|_| ())
 }
 
 /// The definitions waiting for the person's approval, with what they would be allowed to do.
@@ -372,6 +397,39 @@ mod tests {
         let w = app.agent("w").unwrap();
         assert!(check_run(&app, &state, &w, schedule).is_err());
         assert_eq!(pending(&app, &state).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_run_gets_the_approved_definition_never_one_written_after_it() {
+        let (d, ws) = vault(&[("Agents/W.md", "---\nschedule: every 1m\n---\nGo.\n")]);
+        let support = tempfile::tempdir().unwrap();
+        let state = VaultState::in_dir(support.path().join("v")).unwrap();
+        let shown = pending(&ws, &state).unwrap().remove(0);
+        approve(
+            &ws,
+            &state,
+            &[WorkflowApproval {
+                path: shown.path,
+                hash: shown.hash,
+            }],
+        )
+        .unwrap();
+        let approved_agent = ws.agent("w").unwrap();
+        let schedule = &causes()[0].0;
+        // Changed (grants widened) after the scheduler read the approved one: refused.
+        let file = d.path().join("Agents/W.md");
+        std::fs::write(&file, SCHEDULED).unwrap();
+        assert!(runnable(&ws, &state, approved_agent.clone(), schedule).is_err());
+        // Read while widened, then put back before the check: it runs the approved text's grants.
+        let widened = ws.agent("w").unwrap();
+        assert!(widened.web && widened.may_change == [""]);
+        std::fs::write(&file, "---\nschedule: every 1m\n---\nGo.\n").unwrap();
+        let run = runnable(&ws, &state, widened.clone(), schedule).unwrap();
+        assert!(!run.web && run.may_change.is_empty());
+        assert_eq!(run, approved_agent);
+        // A run the person starts uses what they chose, unchecked.
+        let manual = runnable(&ws, &state, widened.clone(), &causes()[4].0).unwrap();
+        assert_eq!(manual, widened);
     }
 
     #[test]

@@ -58,7 +58,8 @@
     "tessera_pending_approvals": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "tessera_approve": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "remove_claude_desktop_entry": "Claude Desktop/CLI setup touches files outside the vault.",
-    "dismiss_install_error": "Updater state machine in src-tauri; the mock fakes it for the UI."
+    "dismiss_install_error": "Updater state machine in src-tauri; the mock fakes it for the UI.",
+    "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only."
   },
   "not_contracted": {
     "append_file": "Core behaviour with a mock re-implementation that no scenario checks yet.",

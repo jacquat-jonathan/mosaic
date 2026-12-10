@@ -22,6 +22,9 @@ goes online only in these cases:
   Scheduled and event-triggered workflows do this in the background when they run. A workflow can use
   the web only when you tick **Can use the web**.
 
+- **HTML previews:** a page you preview loads resources from internet origins only after you allow
+  them for that page (or turn on internet access for HTML previews in the vault's settings).
+
 Links you click open in your browser.
 
 ## Getting started

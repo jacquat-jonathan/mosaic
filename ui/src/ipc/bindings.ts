@@ -175,6 +175,11 @@ export const commands = {
 	 *  "open path" permission: programs, installers and folders are refused (`Vault::openable`).
 	 */
 	openInDefaultApp: (path: string) => __TAURI_INVOKE<null>("open_in_default_app", { path }),
+	/**
+	 *  Shows a file or folder of the open vault (or the vault itself, with `""`) in Finder. The
+	 *  webview has no general reveal permission, so it can't point Finder outside the vault.
+	 */
+	revealInFinder: (path: string) => __TAURI_INVOKE<null>("reveal_in_finder", { path }),
 	/**  Adds the dragged items' files to the drag that just left the window. */
 	dragOutAttach: (paths: string[]) => __TAURI_INVOKE<null>("drag_out_attach", { paths }),
 	/**
@@ -191,10 +196,11 @@ export const commands = {
 	unfinishedRenames: () => __TAURI_INVOKE<UnfinishedRename[]>("unfinished_renames"),
 	fixLinks: (id: number, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("fix_links", { id, generation }),
 	/**
-	 *  Publishes a sanitized preview on the asset origin. Unlike `srcdoc`, this gives WebKit a real,
-	 *  app-distinct origin on which scripts and sibling vault resources can run inside the sandbox.
+	 *  Publishes a sanitized preview of `page` on the asset origin. Unlike `srcdoc`, this gives WebKit a
+	 *  real, app-distinct origin on which scripts can run inside the sandbox. Its URL is a page-scoped
+	 *  token that reads only the page's folder and the `resources` it references, served with `csp`.
 	 */
-	htmlPreviewDocument: (html: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, generation }),
+	htmlPreviewDocument: (html: string, page: string, resources: string[], csp: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, page, resources, csp, generation }),
 	search: (query: string, limit: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit }),
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
 	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),

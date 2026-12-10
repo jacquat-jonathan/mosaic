@@ -734,6 +734,17 @@ fn open_in_default_app(app: AppHandle, state: State<AppState>, path: String) -> 
         .map_err(|error| Error::Invalid(format!("Couldn't open {path}: {error}")))
 }
 
+/// Shows a file or folder of the open vault (or the vault itself, with `""`) in Finder. The
+/// webview has no general reveal permission, so it can't point Finder outside the vault.
+#[tauri::command(async)]
+#[specta::specta]
+fn reveal_in_finder(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<()> {
+    let abs = state.get()?.vault.resolve(&path)?;
+    app.opener()
+        .reveal_item_in_dir(&abs)
+        .map_err(|error| Error::Invalid(format!("Couldn't show {path} in Finder: {error}")))
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 fn search(
@@ -1190,6 +1201,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             absolute_path,
             assets::asset_path,
             open_in_default_app,
+            reveal_in_finder,
             drag_out::drag_out_attach,
             drag_out::drag_out_detach,
             drag_out::drag_out_end,

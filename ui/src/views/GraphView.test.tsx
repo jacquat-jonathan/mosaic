@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
@@ -68,4 +68,26 @@ test("a note that no longer exists offers the whole vault, and errors can be ret
   await userEvent.click(screen.getByRole("button", { name: "Show whole vault" }));
   expect(node("A")).toBeTruthy();
   expect(load).toHaveBeenCalledTimes(2);
+});
+
+test("saves elsewhere neither re-lay out the graph nor reset the zoom", async () => {
+  const fetch = vi.spyOn(api, "linkGraph").mockResolvedValue(graph);
+  const { container } = render(<GraphView note={null} />);
+  expect(await screen.findByText("4 notes · 2 links")).toBeTruthy();
+  const view = () => container.querySelector(".graph-canvas > g")!.getAttribute("transform");
+  const place = (name: string) => node(name)!.getAttribute("transform");
+  await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  const zoomed = view();
+  const spot = place("Lonely");
+  fetch.mockResolvedValue(structuredClone(graph));
+  act(() => useVault.setState({ revision: 1 }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await act(async () => {});
+  expect(view()).toBe(zoomed);
+  expect(place("Lonely")).toBe(spot);
+  // A real change lays the graph out again but keeps the person's zoom.
+  fetch.mockResolvedValue({ ...graph, edges: [...graph.edges, { source: "Lonely.md", target: "A.md" }] });
+  act(() => useVault.setState({ revision: 2 }));
+  expect(await screen.findByText("4 notes · 3 links")).toBeTruthy();
+  expect(view()).toBe(zoomed);
 });

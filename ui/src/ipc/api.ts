@@ -316,11 +316,17 @@ export async function fileUrl(path: string): Promise<string> {
   return assetUrl(resource);
 }
 
-/** Publishes a sanitized HTML preview under the same revocable capability as its resources. */
-export async function htmlPreviewDocumentUrl(html: string): Promise<string> {
+/** Publishes a sanitized preview of `page` under a revocable token that reads only the page's folder
+ * and the listed `resources`, served with `csp`. */
+export async function htmlPreviewDocumentUrl(
+  html: string,
+  page: string,
+  resources: string[],
+  csp: string,
+): Promise<string> {
   if (!inTauri) return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
   const current = vaultOperation();
-  const path = await cmd.htmlPreviewDocument(html, assetGeneration());
+  const path = await cmd.htmlPreviewDocument(html, page, resources, csp, assetGeneration());
   if (!current()) throw new Error("Asset session changed");
   return assetUrl(path);
 }
@@ -430,8 +436,7 @@ export async function openInDefaultApp(path: string): Promise<void> {
 /** Shows a vault file (or the vault itself, with `""`) in Finder. */
 export async function revealInFinder(path: string): Promise<void> {
   if (!inTauri) return;
-  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-  await revealItemInDir(await api.absolutePath(path));
+  await cmd.revealInFinder(path);
 }
 
 /** Subscribes to backend events (or the mock's window events in the browser). */

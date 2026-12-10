@@ -1,21 +1,54 @@
 //! Revocable asset access, separate from public vault-session identity.
 use crate::{AppState, CmdResult};
 use mosaic_core::Error;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use tauri::State;
 use tauri::http::{Request, Response, StatusCode};
 
 #[derive(Default)]
-pub(crate) struct AssetState(RwLock<Option<ActiveAssets>>);
+pub(crate) struct AssetState(
+    RwLock<Option<ActiveAssets>>,
+    /// Why the latest activation failed, with its generation, for a useful viewer message.
+    Mutex<Option<(String, String)>>,
+);
 
 struct ActiveAssets {
     generation: String,
     capability: String,
     root: File,
     previews: tempfile::TempDir,
+    /// Most recent HTML previews first to last; older ones are dropped beyond `MAX_PAGE_GRANTS`.
+    pages: Mutex<VecDeque<PageGrant>>,
+}
+
+/// HTML previews kept readable at once; each rebuild of a preview issues a new grant.
+const MAX_PAGE_GRANTS: usize = 32;
+
+/// An HTML preview's own token. It reads the sanitized document at the page's path and, beside it,
+/// only the files in the page's folder and the files the page references, never the whole vault.
+struct PageGrant {
+    token: String,
+    /// The sanitized document's file name in the previews directory.
+    document: String,
+    page: String,
+    /// The page's folder; `None` for a page at the vault root, which reads only `resources`.
+    dir: Option<String>,
+    resources: HashSet<String>,
+    csp: String,
+}
+
+impl PageGrant {
+    fn allows(&self, path: &str) -> bool {
+        self.resources.contains(path)
+            || self.dir.as_deref().is_some_and(|dir| {
+                path.strip_prefix(dir)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
 }
 
 impl AssetState {
@@ -30,10 +63,14 @@ impl AssetState {
                 previews: tempfile::Builder::new()
                     .prefix("mosaic-preview-")
                     .tempdir()?,
+                pages: Mutex::default(),
             })
-        })()
-        .ok();
-        *self.0.write().expect("asset lock poisoned") = next;
+        })();
+        *self.1.lock().expect("asset lock poisoned") = next
+            .as_ref()
+            .err()
+            .map(|error| (generation.to_owned(), error.to_string()));
+        *self.0.write().expect("asset lock poisoned") = next.ok();
     }
 
     /// Revokes every URL and removes the preview folder (on exit, which skips destructors).
@@ -50,7 +87,14 @@ impl AssetState {
         let active = guard
             .as_ref()
             .filter(|a| a.generation == generation)
-            .ok_or_else(|| Error::Invalid("Asset session is no longer active".into()))?;
+            .ok_or_else(|| {
+                match self.1.lock().expect("asset lock poisoned").as_ref() {
+                    Some((failed, reason)) if failed == generation => Error::Invalid(format!(
+                        "Images, PDFs and HTML previews can't be shown in this vault because Mosaic couldn't open its folder: {reason}"
+                    )),
+                    _ => Error::Invalid("Asset session is no longer active".into()),
+                }
+            })?;
         f(active)
     }
 
@@ -65,25 +109,57 @@ impl AssetState {
         })
     }
 
-    pub(crate) fn preview_path(&self, html: &str, generation: &str) -> CmdResult<String> {
+    /// Publishes a sanitized preview of `page` under a new page-scoped token, served with `csp`.
+    /// `resources` are the vault files outside the page's folder that the page references.
+    pub(crate) fn preview_path(
+        &self,
+        html: &str,
+        page: &str,
+        resources: &[String],
+        csp: &str,
+        generation: &str,
+    ) -> CmdResult<String> {
+        validate_path(page).map_err(|_| Error::InvalidPath(page.into()))?;
+        if csp.contains(['\r', '\n']) {
+            return Err(Error::Invalid("Invalid preview policy".into()));
+        }
         self.with_active(generation, |active| {
             let path = crate::html_preview::write_document(active.previews.path(), html)?;
-            Ok(format!(
-                "{}/preview/{}",
-                active.capability,
-                path.file_name().unwrap().to_string_lossy()
-            ))
+            let token = uuid::Uuid::new_v4().simple().to_string();
+            let grant = PageGrant {
+                token: token.clone(),
+                document: path.file_name().unwrap().to_string_lossy().into_owned(),
+                page: page.into(),
+                dir: page.rsplit_once('/').map(|(dir, _)| dir.to_owned()),
+                resources: resources
+                    .iter()
+                    .filter(|path| validate_path(path).is_ok())
+                    .cloned()
+                    .collect(),
+                csp: csp.into(),
+            };
+            let mut pages = active.pages.lock().expect("preview lock poisoned");
+            if pages.len() >= MAX_PAGE_GRANTS {
+                pages.pop_front();
+            }
+            pages.push_back(grant);
+            Ok(format!("{token}/{page}"))
         })
     }
 
     pub(crate) fn respond(&self, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-        // Hold the grant through the read. Activation waits for in-flight reads to finish, then
-        // no request can use the old capability. No-store prevents a later HTTP-cache bypass.
-        let guard = self.0.read().expect("asset lock poisoned");
-        let Some(active) = guard.as_ref() else {
-            return response(StatusCode::FORBIDDEN, Vec::new());
+        // Authorize and open under the grant guard; once activation replaces the grant no request
+        // can use the old capability. The body is read after the guard is released, so a slow
+        // read (a stalled network share) never holds up opening a vault. No-store prevents a
+        // later HTTP-cache bypass.
+        let prepared = {
+            let guard = self.0.read().expect("asset lock poisoned");
+            let Some(active) = guard.as_ref() else {
+                return response(StatusCode::FORBIDDEN, Vec::new());
+            };
+            prepare(active, &request)
         };
-        match serve(active, &request) {
+        match prepared.and_then(Prepared::finish) {
             Ok(result) => result,
             Err(status) => response(status, Vec::new()),
         }
@@ -130,6 +206,19 @@ fn validate_path(path: &str) -> Result<(), StatusCode> {
     Ok(())
 }
 
+/// Opens a directory only to look names up in it. This needs search (execute) permission, not
+/// read: a vault under a folder the person can enter but not list (such as iCloud Drive's
+/// `Mobile Documents` without Full Disk Access) still opens.
+#[cfg(target_vendor = "apple")]
+const SEARCH_DIRECTORY: libc::c_int = libc::O_SEARCH;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SEARCH_DIRECTORY: libc::c_int = libc::O_PATH | libc::O_DIRECTORY;
+#[cfg(all(
+    unix,
+    not(any(target_vendor = "apple", target_os = "linux", target_os = "android"))
+))]
+const SEARCH_DIRECTORY: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY;
+
 /// Anchor the canonical vault root without following a swapped symlink in any ancestor.
 #[cfg(unix)]
 fn open_root(root: &Path) -> std::io::Result<File> {
@@ -152,7 +241,7 @@ fn open_root(root: &Path) -> std::io::Result<File> {
             libc::openat(
                 dir.as_raw_fd(),
                 name.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_DIRECTORY,
+                SEARCH_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
             )
         };
         if fd < 0 {
@@ -178,10 +267,11 @@ fn open_beneath(root: &File, path: &str) -> std::io::Result<File> {
     let parts: Vec<_> = path.split('/').collect();
     for (index, part) in parts.iter().enumerate() {
         let name = std::ffi::CString::new(*part).map_err(|_| std::io::ErrorKind::InvalidInput)?;
-        let mut flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-        if index + 1 < parts.len() {
-            flags |= libc::O_DIRECTORY;
-        }
+        let flags = if index + 1 < parts.len() {
+            SEARCH_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW
+        } else {
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK
+        };
         // SAFETY: dir and CString live through openat; the successful owned fd is wrapped once.
         let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
@@ -218,27 +308,90 @@ fn decoded_path(encoded: &str) -> Result<String, StatusCode> {
         .map_err(|_| StatusCode::BAD_REQUEST)
 }
 
+/// Longest body sent for one range request; clients ask again for the rest, as with Tauri's own
+/// asset protocol.
+const MAX_RANGE_BYTES: u64 = 1024 * 1024;
+/// Largest body sent to a request without a range. Responses are built in memory, so a larger
+/// file is refused rather than read whole; media and PDF.js read large files in ranges.
+const MAX_UNRANGED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// An authorized response whose body (if any) is read after the grant guard is released.
+struct Prepared {
+    file: File,
+    start: u64,
+    count: u64,
+    read_body: bool,
+    response: Response<Vec<u8>>,
+}
+
+impl Prepared {
+    fn finish(mut self) -> Result<Response<Vec<u8>>, StatusCode> {
+        if self.read_body {
+            let mut body = Vec::new();
+            self.file
+                .seek(SeekFrom::Start(self.start))
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            self.file
+                .take(self.count)
+                .read_to_end(&mut body)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if body.len() as u64 != self.count {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            *self.response.body_mut() = body;
+        }
+        Ok(self.response)
+    }
+}
+
+#[cfg(test)]
 fn serve(
     active: &ActiveAssets,
     request: &Request<Vec<u8>>,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
+    prepare(active, request)?.finish()
+}
+
+/// Checks the grant, opens the file and builds the headers. The open file stays readable after
+/// the grant is revoked, so the body can be read without holding the grant guard.
+fn prepare(active: &ActiveAssets, request: &Request<Vec<u8>>) -> Result<Prepared, StatusCode> {
     if request.method() != "GET" && request.method() != "HEAD" {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
     }
     let decoded = decoded_path(request.uri().path())?;
-    let mut parts = decoded.trim_start_matches('/').splitn(3, '/');
-    if parts.next() != Some(active.capability.as_str()) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let kind = parts.next().ok_or(StatusCode::FORBIDDEN)?;
-    let path = parts.next().ok_or(StatusCode::FORBIDDEN)?;
-    validate_path(path)?;
-    let root = match kind {
-        "vault" => active.root.try_clone(),
-        "preview" if !path.contains('/') => File::open(active.previews.path()),
-        _ => return Err(StatusCode::FORBIDDEN),
-    }
-    .map_err(|_| StatusCode::FORBIDDEN)?;
+    let (head, rest) = decoded
+        .trim_start_matches('/')
+        .split_once('/')
+        .ok_or(StatusCode::FORBIDDEN)?;
+    // `document_csp` is set for a preview document; every vault file gets the inert raw-file policy.
+    let (root, path, document_csp) = if head == active.capability {
+        let (kind, path) = rest.split_once('/').ok_or(StatusCode::FORBIDDEN)?;
+        if kind != "vault" {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        validate_path(path)?;
+        (active.root.try_clone(), path.to_owned(), None)
+    } else {
+        validate_path(rest)?;
+        let pages = active.pages.lock().expect("preview lock poisoned");
+        let grant = pages
+            .iter()
+            .find(|grant| grant.token == head)
+            .ok_or(StatusCode::FORBIDDEN)?;
+        if rest == grant.page {
+            (
+                File::open(active.previews.path()),
+                grant.document.clone(),
+                Some(grant.csp.clone()),
+            )
+        } else if grant.allows(rest) {
+            (active.root.try_clone(), rest.to_owned(), None)
+        } else {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    };
+    let root = root.map_err(|_| StatusCode::FORBIDDEN)?;
+    let path = path.as_str();
     let mut file = open_beneath(&root, path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             StatusCode::NOT_FOUND
@@ -262,34 +415,40 @@ fn serve(
         }
         h.to_str().ok().and_then(|s| byte_range(s, len))
     });
+    let head = request.method() == "HEAD";
     if range == Some(None) {
         let mut out = response(StatusCode::RANGE_NOT_SATISFIABLE, Vec::new());
         out.headers_mut()
             .insert("Content-Range", format!("bytes */{len}").parse().unwrap());
-        return Ok(out);
+        return Ok(Prepared {
+            file,
+            start: 0,
+            count: 0,
+            read_body: false,
+            response: out,
+        });
     }
-    let (start, count) = range.flatten().unwrap_or((0, len));
-    let mut body = Vec::new();
-    if request.method() != "HEAD" {
-        file.seek(SeekFrom::Start(start))
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        file.take(count)
-            .read_to_end(&mut body)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if body.len() as u64 != count {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-    }
+    let (start, count) = match range.flatten() {
+        Some((start, count)) => (start, count.min(MAX_RANGE_BYTES)),
+        None if !head && len > MAX_UNRANGED_BYTES => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+        None => (0, len),
+    };
     let mut out = response(
         if range.is_some() {
             StatusCode::PARTIAL_CONTENT
         } else {
             StatusCode::OK
         },
-        body,
+        Vec::new(),
     );
     let headers = out.headers_mut();
-    if kind == "vault" {
+    if let Some(csp) = document_csp {
+        // The preview's permission-specific policy, also as a header so markup can't loosen it.
+        headers.insert(
+            "Content-Security-Policy",
+            csp.parse().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        );
+    } else {
         // A script-enabled preview can navigate its own frame to a raw HTML/SVG asset.
         // Do not let that discard the preview's network/script policy. This policy applies
         // when the response becomes a document; image/PDF/CSS/script subresource consumers
@@ -317,7 +476,13 @@ fn serve(
                 .unwrap(),
         );
     }
-    Ok(out)
+    Ok(Prepared {
+        file,
+        start,
+        count,
+        read_body: !head,
+        response: out,
+    })
 }
 
 /// Single ranges suffice for PDF.js/media. Reject multipart rather than returning an incorrect body.
@@ -367,14 +532,20 @@ mod tests {
         let state = AssetState::default();
         state.activate(&a.path().canonicalize().unwrap(), "1");
         let old = state.file_path("image.svg", "1").unwrap();
-        let preview = state.preview_path("<h1>A</h1>", "1").unwrap();
+        let preview = state
+            .preview_path("<h1>A</h1>", "page.html", &[], "default-src 'none'", "1")
+            .unwrap();
         assert_eq!(state.respond(request(&old, None)).body(), b"<svg>A</svg>");
         assert_eq!(state.respond(request(&preview, None)).status(), 200);
         state.activate(&b.path().canonicalize().unwrap(), "2");
         assert_eq!(state.respond(request(&old, None)).status(), 403);
         assert_eq!(state.respond(request(&preview, None)).status(), 403);
         assert!(state.file_path("image.svg", "1").is_err());
-        assert!(state.preview_path("stale", "1").is_err());
+        assert!(
+            state
+                .preview_path("stale", "page.html", &[], "default-src 'none'", "1")
+                .is_err()
+        );
         let new = state.file_path("image.svg", "2").unwrap();
         assert_eq!(state.respond(request(&new, None)).body(), b"<svg>B</svg>");
         state.activate(&b.path().canonicalize().unwrap(), "3");
@@ -387,7 +558,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = AssetState::default();
         state.activate(&dir.path().canonicalize().unwrap(), "1");
-        let preview = state.preview_path("<p>x</p>", "1").unwrap();
+        let preview = state
+            .preview_path("<p>x</p>", "page.html", &[], "default-src 'none'", "1")
+            .unwrap();
         let folder = state
             .0
             .read()
@@ -480,10 +653,18 @@ mod tests {
                 assert!(!csp.contains("https:"));
             }
         }
-        let preview = state.preview_path("<meta http-equiv=Content-Security-Policy content=\"script-src data:; connect-src https://approved.example\">", "1").unwrap();
+        let csp = "script-src data:; connect-src https://approved.example";
+        let preview = state
+            .preview_path("<p>preview</p>", "page.html", &[], csp, "1")
+            .unwrap();
         let response = state.respond(request(&preview, None));
-        assert!(!response.headers().contains_key("Content-Security-Policy"));
-        assert!(String::from_utf8_lossy(response.body()).contains("https://approved.example"));
+        assert_eq!(response.headers()["Content-Security-Policy"], csp);
+        assert_eq!(response.body(), b"<p>preview</p>");
+        assert!(
+            state
+                .preview_path("<p>x</p>", "page.html", &[], "a\r\nSet-Cookie: x", "1")
+                .is_err()
+        );
     }
 
     #[test]
@@ -530,7 +711,9 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         let state = Arc::new(AssetState::default());
         state.activate(&root, "1");
-        let old = state.preview_path("<p>old</p>", "1").unwrap();
+        let old = state
+            .preview_path("<p>old</p>", "page.html", &[], "default-src 'none'", "1")
+            .unwrap();
         let grant = state.0.read().unwrap();
         let preview_dir = grant.as_ref().unwrap().previews.path().to_owned();
         let barrier = Arc::new(Barrier::new(2));
@@ -621,5 +804,160 @@ mod tests {
         let old = state.file_path("a.txt", "1").unwrap();
         state.activate(&dir.path().join("missing"), "2");
         assert_eq!(state.respond(request(&old, None)).status(), 403);
+    }
+
+    #[test]
+    fn previews_read_only_their_folder_and_listed_resources() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, body) in [
+            ("notes/secret.md", "secret"),
+            ("report/index.html", "raw"),
+            ("report/img/chart.png", "chart"),
+            ("shared/style.css", "css"),
+            ("shared/other.css", "other"),
+            ("top.html", "raw top"),
+            ("logo.png", "logo"),
+        ] {
+            let file = dir.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, body).unwrap();
+        }
+        let state = AssetState::default();
+        state.activate(&dir.path().canonicalize().unwrap(), "1");
+        let none = "default-src 'none'";
+        let capability = state.file_path("logo.png", "1").unwrap();
+        let capability = capability.split('/').next().unwrap();
+        let resources = ["shared/style.css".to_owned(), "../escape".to_owned()];
+        let url = state
+            .preview_path("<p>doc</p>", "report/index.html", &resources, none, "1")
+            .unwrap();
+        let (token, page) = url.split_once('/').unwrap();
+        assert_eq!(page, "report/index.html");
+        // The page URL carries its own token, never the vault-wide capability.
+        assert!(!url.contains(capability));
+        let get =
+            |token: &str, path: &str| state.respond(request(&format!("{token}/{path}"), None));
+        // The page path serves the sanitized document, so `#anchor` links stay in the preview.
+        assert_eq!(get(token, "report/index.html").body(), b"<p>doc</p>");
+        let chart = get(token, "report/img/chart.png");
+        assert_eq!(chart.body(), b"chart");
+        assert!(
+            chart.headers()["Content-Security-Policy"]
+                .to_str()
+                .unwrap()
+                .ends_with("sandbox")
+        );
+        assert_eq!(get(token, "shared/style.css").body(), b"css");
+        for path in [
+            "shared/other.css",
+            "notes/secret.md",
+            "logo.png",
+            "report/../notes/secret.md",
+            "reportx/a.png",
+            "report",
+        ] {
+            assert_eq!(get(token, path).status(), 403, "{path}");
+        }
+        // A page at the vault root reads only itself and what it references.
+        let top = state
+            .preview_path(
+                "<p>top</p>",
+                "top.html",
+                &["logo.png".to_owned()],
+                none,
+                "1",
+            )
+            .unwrap();
+        let (top_token, _) = top.split_once('/').unwrap();
+        assert_eq!(get(top_token, "top.html").body(), b"<p>top</p>");
+        assert_eq!(get(top_token, "logo.png").body(), b"logo");
+        assert_eq!(get(top_token, "notes/secret.md").status(), 403);
+        assert_eq!(get(top_token, "report/img/chart.png").status(), 403);
+        assert!(
+            state
+                .preview_path("<p>x</p>", "../top.html", &[], none, "1")
+                .is_err()
+        );
+        // Older grants are dropped once enough newer previews exist, and activation revokes all.
+        for n in 0..MAX_PAGE_GRANTS {
+            state
+                .preview_path(&format!("<p>{n}</p>"), "top.html", &[], none, "1")
+                .unwrap();
+        }
+        assert_eq!(get(token, "report/index.html").status(), 403);
+        let fresh = state
+            .preview_path("<p>doc</p>", "report/index.html", &[], none, "1")
+            .unwrap();
+        assert_eq!(state.respond(request(&fresh, None)).status(), 200);
+        state.activate(&dir.path().canonicalize().unwrap(), "2");
+        assert_eq!(state.respond(request(&fresh, None)).status(), 403);
+    }
+
+    #[test]
+    fn vaults_under_folders_that_can_be_entered_but_not_listed_serve_assets() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("locked/vault");
+        fs::create_dir_all(vault.join("img")).unwrap();
+        fs::write(vault.join("img/a.png"), "png").unwrap();
+        let root = vault.canonicalize().unwrap();
+        // Search permission without read, like iCloud Drive's container without Full Disk Access.
+        fs::set_permissions(dir.path().join("locked"), fs::Permissions::from_mode(0o311)).unwrap();
+        fs::set_permissions(vault.join("img"), fs::Permissions::from_mode(0o311)).unwrap();
+        let state = AssetState::default();
+        state.activate(&root, "1");
+        let url = state.file_path("img/a.png", "1");
+        fs::set_permissions(vault.join("img"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(dir.path().join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(state.respond(request(&url.unwrap(), None)).body(), b"png");
+    }
+
+    #[test]
+    fn a_failed_activation_says_why_assets_are_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AssetState::default();
+        state.activate(&dir.path().join("missing"), "1");
+        let error = state.file_path("a.png", "1").unwrap_err().to_string();
+        assert!(error.contains("couldn't open its folder"), "{error}");
+        state.activate(&dir.path().canonicalize().unwrap(), "2");
+        let stale = state.file_path("a.png", "1").unwrap_err().to_string();
+        assert!(stale.contains("no longer active"), "{stale}");
+    }
+
+    #[test]
+    fn large_bodies_are_bounded_and_read_outside_the_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = fs::File::create(dir.path().join("big.pdf")).unwrap();
+        big.set_len(MAX_UNRANGED_BYTES + 1).unwrap();
+        fs::write(dir.path().join("mid.pdf"), vec![7u8; 3 * 1024 * 1024]).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let state = AssetState::default();
+        state.activate(&root, "1");
+        let big = state.file_path("big.pdf", "1").unwrap();
+        assert_eq!(state.respond(request(&big, None)).status(), 413);
+        let mut head = request(&big, None);
+        *head.method_mut() = tauri::http::Method::HEAD;
+        assert_eq!(state.respond(head).status(), 200);
+        let part = state.respond(request(&big, Some("bytes=0-")));
+        assert_eq!(part.status(), 206);
+        assert_eq!(part.body().len() as u64, MAX_RANGE_BYTES);
+        assert_eq!(
+            part.headers()["Content-Range"],
+            format!("bytes 0-{}/{}", MAX_RANGE_BYTES - 1, MAX_UNRANGED_BYTES + 1).as_str()
+        );
+        let mid = state.file_path("mid.pdf", "1").unwrap();
+        assert_eq!(
+            state.respond(request(&mid, None)).body().len(),
+            3 * 1024 * 1024
+        );
+        // A request authorized before activation finishes its read afterwards, and activation
+        // does not wait for it.
+        let prepared = {
+            let guard = state.0.read().unwrap();
+            prepare(guard.as_ref().unwrap(), &request(&mid, Some("bytes=0-3"))).unwrap()
+        };
+        state.activate(&root, "2");
+        assert_eq!(state.respond(request(&mid, None)).status(), 403);
+        assert_eq!(prepared.finish().unwrap().body(), &[7u8; 4]);
     }
 }

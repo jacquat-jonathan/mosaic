@@ -3390,6 +3390,7 @@ export const mockCommands: typeof commands = {
     // The mock's renames always finish.
   },
   openInDefaultApp: async () => notInMock("open_in_default_app"),
+  revealInFinder: async () => notInMock("reveal_in_finder"),
   // Nothing to drag out to outside the app.
   dragOutAttach: async () => null,
   dragOutDetach: async () => true,

@@ -47,8 +47,9 @@ export function GraphView({ note }: { note: string | null }) {
   useEffect(() => {
     let live = true;
     setProblem(null);
+    // Saves bump the revision constantly; an unchanged graph keeps its object, so nothing re-lays out.
     api.linkGraph().then(
-      (value) => live && setGraph(value),
+      (value) => live && setGraph((prev) => (prev && sameGraph(prev, value) ? prev : value)),
       (cause) => live && setProblem(errorMessage(cause)),
     );
     return () => {
@@ -71,7 +72,7 @@ export function GraphView({ note }: { note: string | null }) {
 
   const svg = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
-  const fit = useCallback(() => {
+  const fitGraph = useCallback(() => {
     const box = svg.current?.getBoundingClientRect();
     const width = box?.width || 800,
       height = box?.height || 600;
@@ -90,7 +91,14 @@ export function GraphView({ note }: { note: string | null }) {
     const k = Math.min(2, Math.max(0.05, Math.min(width / (maxX - minX + pad * 2), height / (maxY - minY + pad * 2))));
     setView({ x: width / 2 - ((minX + maxX) / 2) * k, y: height / 2 - ((minY + maxY) / 2) * k, k });
   }, [positions]);
-  useEffect(fit, [fit]);
+  // Fit when the graph first shows and when its scope changes, not when a save changes a link.
+  const scopeKey = shown ? `${root}\0${local ? `${note}\0${depth}` : ""}` : null;
+  const fittedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (scopeKey === null || fittedFor.current === scopeKey) return;
+    fittedFor.current = scopeKey;
+    fitGraph();
+  }, [fitGraph, scopeKey]);
 
   const zoomBy = useCallback(
     (factor: number, cx?: number, cy?: number) =>
@@ -147,12 +155,90 @@ export function GraphView({ note }: { note: string | null }) {
   };
 
   const needle = query.trim().toLowerCase();
-  const matches = (title: string, id: string) =>
-    !needle || title.toLowerCase().includes(needle) || id.toLowerCase().includes(needle);
   const focus = hover ?? (local ? note : null);
-  const lit = (id: string) => !focus || id === focus || !!neighbours.get(focus)?.has(id);
-  const degree = (id: string) => neighbours.get(id)?.size ?? 0;
   const noteName = note?.split("/").pop()?.replace(/\.md$/, "");
+  const k = view.k;
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  // Panning changes only the translation, so the elements below are rebuilt only when what they
+  // show changes, not on every pointer move.
+  const edges = useMemo(
+    () =>
+      shown?.edges.map((e) => {
+        const a = positions.get(e.source),
+          b = positions.get(e.target);
+        if (!a || !b) return null;
+        const on = !!focus && (e.source === focus || e.target === focus);
+        return (
+          <line
+            key={`${e.source}\n${e.target}`}
+            className={`graph-edge${on ? " lit" : ""}${focus && !on ? " dim" : ""}`}
+            x1={a.x}
+            y1={a.y}
+            x2={b.x}
+            y2={b.y}
+            strokeWidth={1 / Math.sqrt(k)}
+          />
+        );
+      }),
+    [shown, positions, focus, k],
+  );
+  const nodes = useMemo(() => {
+    const matches = (title: string, id: string) =>
+      !needle || title.toLowerCase().includes(needle) || id.toLowerCase().includes(needle);
+    const lit = (id: string) => !focus || id === focus || !!neighbours.get(focus)?.has(id);
+    const degree = (id: string) => neighbours.get(id)?.size ?? 0;
+    return shown?.nodes.map((n) => {
+      const p = positions.get(n.id);
+      if (!p) return null;
+      const r = 4 + Math.min(10, Math.sqrt(degree(n.id)) * 1.6);
+      const hit = matches(n.title, n.id);
+      const highlighted = lit(n.id) && hit;
+      const showLabel = k >= LABEL_ZOOM || (!!focus && lit(n.id)) || (!!needle && hit);
+      const classes = [
+        "graph-node",
+        n.missing && "missing",
+        n.id === note && "current",
+        n.id === hover && "hover",
+        !highlighted && "dim",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const label = n.missing ? `${n.title} (not created yet)` : n.title;
+      return (
+        <g
+          key={n.id}
+          className={classes}
+          transform={`translate(${p.x} ${p.y})`}
+          role={n.path ? "button" : "img"}
+          tabIndex={n.path ? 0 : -1}
+          aria-label={`${label}, ${degree(n.id)} linked notes`}
+          onPointerEnter={() => setHover(n.id)}
+          onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
+          onFocus={() => setHover(n.id)}
+          onBlur={() => setHover((h) => (h === n.id ? null : h))}
+          onClick={(event) => n.path && openRef.current(n.path, event.metaKey)}
+          onKeyDown={(event) => {
+            if (n.path && (event.key === "Enter" || event.key === " ")) {
+              event.preventDefault();
+              openRef.current(n.path, event.metaKey);
+            }
+          }}
+        >
+          <title>{n.path ?? label}</title>
+          {/* A larger invisible target that also reaches the label, so small dots are easy to hit. */}
+          <circle className="graph-hit" r={r + 8} />
+          <circle r={r} />
+          {showLabel && (
+            <text y={r + 13} fontSize={12 / Math.max(k, 0.6)}>
+              {n.title}
+            </text>
+          )}
+        </g>
+      );
+    });
+  }, [shown, positions, focus, neighbours, needle, note, hover, k]);
 
   return (
     <DesignSystemScope className="graph-view">
@@ -211,7 +297,7 @@ export function GraphView({ note }: { note: string | null }) {
           <IconButton label="Zoom out" onClick={() => zoomBy(0.8)}>
             <Minus size={14} />
           </IconButton>
-          <IconButton label="Fit graph" onClick={fit}>
+          <IconButton label="Fit graph" onClick={fitGraph}>
             <Maximize size={14} />
           </IconButton>
         </div>
@@ -252,74 +338,15 @@ export function GraphView({ note }: { note: string | null }) {
         onPointerLeave={onPointerUp}
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          {shown?.edges.map((e) => {
-            const a = positions.get(e.source),
-              b = positions.get(e.target);
-            if (!a || !b) return null;
-            const on = !!focus && (e.source === focus || e.target === focus);
-            return (
-              <line
-                key={`${e.source}\n${e.target}`}
-                className={`graph-edge${on ? " lit" : ""}${focus && !on ? " dim" : ""}`}
-                x1={a.x}
-                y1={a.y}
-                x2={b.x}
-                y2={b.y}
-                strokeWidth={1 / Math.sqrt(view.k)}
-              />
-            );
-          })}
-          {shown?.nodes.map((n) => {
-            const p = positions.get(n.id);
-            if (!p) return null;
-            const r = 4 + Math.min(10, Math.sqrt(degree(n.id)) * 1.6);
-            const hit = matches(n.title, n.id);
-            const highlighted = lit(n.id) && hit;
-            const showLabel = view.k >= LABEL_ZOOM || (!!focus && lit(n.id)) || (!!needle && hit);
-            const classes = [
-              "graph-node",
-              n.missing && "missing",
-              n.id === note && "current",
-              n.id === hover && "hover",
-              !highlighted && "dim",
-            ]
-              .filter(Boolean)
-              .join(" ");
-            const label = n.missing ? `${n.title} (not created yet)` : n.title;
-            return (
-              <g
-                key={n.id}
-                className={classes}
-                transform={`translate(${p.x} ${p.y})`}
-                role={n.path ? "button" : "img"}
-                tabIndex={n.path ? 0 : -1}
-                aria-label={`${label}, ${degree(n.id)} linked notes`}
-                onPointerEnter={() => setHover(n.id)}
-                onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
-                onFocus={() => setHover(n.id)}
-                onBlur={() => setHover((h) => (h === n.id ? null : h))}
-                onClick={(event) => n.path && open(n.path, event.metaKey)}
-                onKeyDown={(event) => {
-                  if (n.path && (event.key === "Enter" || event.key === " ")) {
-                    event.preventDefault();
-                    open(n.path, event.metaKey);
-                  }
-                }}
-              >
-                <title>{n.path ?? label}</title>
-                {/* A larger invisible target that also reaches the label, so small dots are easy to hit. */}
-                <circle className="graph-hit" r={r + 8} />
-                <circle r={r} />
-                {showLabel && (
-                  <text y={r + 13} fontSize={12 / Math.max(view.k, 0.6)}>
-                    {n.title}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {edges}
+          {nodes}
         </g>
       </svg>
     </DesignSystemScope>
   );
+}
+
+/** Same notes and links, so a refetch after an unrelated save needs no new layout. */
+function sameGraph(a: LinkGraph, b: LinkGraph): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }

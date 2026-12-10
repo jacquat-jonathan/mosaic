@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pdfjs } from "./pdfEngine";
+import { pdfDataOptions } from "./pdfData";
 import { fileUrl } from "../ipc/api";
 import { Button, Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
@@ -26,7 +27,8 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
         const data = url.startsWith("data:")
           ? Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0))
           : undefined;
-        task = pdfjs.getDocument(data ? { data } : { url });
+        // Without these, scans (CCITT fax, JBIG2), JPEG 2000 images and CJK text render blank.
+        task = pdfjs.getDocument({ ...(data ? { data } : { url }), ...pdfDataOptions(document.baseURI) });
         const loaded = await task.promise;
         if (live) setDoc(loaded);
       } catch (e) {
@@ -87,6 +89,9 @@ function PdfPage({ doc, number }: { doc: pdfjs.PDFDocumentProxy; number: number 
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [visible, setVisible] = useState(number <= 2);
+  const drawn = useRef(false);
+  // Height a page holds while it has no bitmap: a guess until it is first drawn, then its size.
+  const [space, setSpace] = useState(600);
 
   useEffect(() => {
     const el = holder.current;
@@ -99,13 +104,38 @@ function PdfPage({ doc, number }: { doc: pdfjs.PDFDocumentProxy; number: number 
   }, []);
   useEffect(() => {
     const el = holder.current;
-    if (!el || visible) return;
-    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setVisible(true), {
+    if (!el) return;
+    // Render a page as it comes within 600px of the viewport and drop its bitmap once it is
+    // more than 2400px away, so a long PDF holds a few canvases rather than one per page. The gap
+    // keeps a page near the edge from being redrawn on every small scroll.
+    const near = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setVisible(true), {
       rootMargin: "600px",
     });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [visible]);
+    const far = new IntersectionObserver((es) => es.every((e) => !e.isIntersecting) && setVisible(false), {
+      rootMargin: "2400px",
+    });
+    near.observe(el);
+    far.observe(el);
+    return () => {
+      near.disconnect();
+      far.disconnect();
+    };
+  }, []);
+  useEffect(() => {
+    if (visible) return;
+    const c = canvas.current;
+    if (!c || !drawn.current) return;
+    drawn.current = false;
+    // Free the backing store; the holder keeps the page's height so the scroll position stays put.
+    setSpace(c.getBoundingClientRect().height || 600);
+    c.width = 0;
+    c.height = 0;
+    setRendered(false);
+    void doc.getPage(number).then(
+      (page) => page.cleanup(),
+      () => {},
+    );
+  }, [doc, number, visible]);
 
   useEffect(() => {
     if (!visible || width < 1) return;
@@ -123,6 +153,7 @@ function PdfPage({ doc, number }: { doc: pdfjs.PDFDocumentProxy; number: number 
         const cssWidth = Math.min(width, 900);
         const scale = (cssWidth / base.width) * (window.devicePixelRatio || 1);
         const viewport = page.getViewport({ scale });
+        drawn.current = true;
         c.width = viewport.width;
         c.height = viewport.height;
         c.style.width = `${cssWidth}px`;
@@ -151,7 +182,7 @@ function PdfPage({ doc, number }: { doc: pdfjs.PDFDocumentProxy; number: number 
       ref={holder}
       className="pdf-page"
       aria-busy={(visible && !rendered && !error) || undefined}
-      style={visible ? undefined : { minHeight: 600 }}
+      style={rendered || error ? undefined : { minHeight: space }}
     >
       {error && (
         <DesignSystemScope className="document-state">

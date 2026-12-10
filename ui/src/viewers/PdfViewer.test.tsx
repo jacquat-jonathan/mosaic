@@ -43,3 +43,86 @@ test("PDF failures offer a fresh read without retaining the failed document", as
   expect(mocks.fileUrl).toHaveBeenCalledTimes(2);
   expect(destroy).toHaveBeenCalledOnce();
 });
+test("PDFs load with the bundled decoders, CMaps, fonts and colour profile", async () => {
+  useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+  mocks.fileUrl.mockResolvedValue("mosaic-asset://cap/vault/scan.pdf");
+  mocks.getDocument.mockReturnValue({ promise: new Promise(() => {}), destroy: vi.fn() });
+  render(<PdfViewer path="scan.pdf" />);
+  await act(async () => {});
+  const at = (folder: string) => new URL(`pdfjs/${folder}/`, document.baseURI).href;
+  expect(mocks.getDocument).toHaveBeenCalledWith({
+    url: "mosaic-asset://cap/vault/scan.pdf",
+    cMapUrl: at("cmaps"),
+    iccUrl: at("iccs"),
+    standardFontDataUrl: at("standard_fonts"),
+    wasmUrl: at("wasm"),
+  });
+});
+test("pages far from view give up their bitmap and keep their place", async () => {
+  useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+  type Watcher = { margin: string; notify: (hit: boolean) => void; targets: Element[] };
+  const watchers: Watcher[] = [];
+  class FakeIntersection {
+    targets: Element[] = [];
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void, options?: { rootMargin?: string }) {
+      watchers.push({
+        margin: options?.rootMargin ?? "",
+        notify: (hit) => callback([{ isIntersecting: hit }]),
+        targets: this.targets,
+      });
+    }
+    observe(el: Element) {
+      this.targets.push(el);
+    }
+    disconnect() {}
+  }
+  class FakeResize {
+    constructor(private callback: () => void) {}
+    observe() {
+      this.callback();
+    }
+    disconnect() {}
+  }
+  vi.stubGlobal("IntersectionObserver", FakeIntersection);
+  vi.stubGlobal("ResizeObserver", FakeResize);
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 800 });
+  try {
+    const cleanupPage = vi.fn(() => true);
+    const renderPage = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }));
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({ width: 100 * scale, height: 130 * scale }),
+      render: renderPage,
+      cleanup: cleanupPage,
+    };
+    const doc = { numPages: 3, getPage: vi.fn(async () => page) };
+    mocks.fileUrl.mockResolvedValue("mosaic-asset://cap/vault/long.pdf");
+    mocks.getDocument.mockReturnValue({ promise: Promise.resolve(doc), destroy: vi.fn() });
+    render(<PdfViewer path="long.pdf" />);
+    const first = await screen.findByRole("img", { name: "Page 1" });
+    await act(async () => {});
+    const canvas = first as HTMLCanvasElement;
+    expect(canvas.width).toBeGreaterThan(0);
+    expect(renderPage).toHaveBeenCalledTimes(2);
+    const holder = canvas.parentElement!;
+    const far = watchers.find((w) => w.margin === "2400px" && w.targets.includes(holder))!;
+    const near = watchers.find((w) => w.margin === "600px" && w.targets.includes(holder))!;
+    // A page that was never drawn is not loaded just to be released.
+    const third = screen.getByRole("img", { name: "Page 3" }).parentElement!;
+    act(() => watchers.find((w) => w.margin === "2400px" && w.targets.includes(third))!.notify(false));
+    await act(async () => {});
+    expect(doc.getPage).not.toHaveBeenCalledWith(3);
+    act(() => far.notify(false));
+    await act(async () => {});
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
+    expect(cleanupPage).toHaveBeenCalledOnce();
+    expect(holder.style.minHeight).toBe("600px");
+    act(() => near.notify(true));
+    await act(async () => {});
+    expect(canvas.width).toBeGreaterThan(0);
+    expect(renderPage).toHaveBeenCalledTimes(3);
+    expect(holder.style.minHeight).toBe("");
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    vi.unstubAllGlobals();
+  }
+});

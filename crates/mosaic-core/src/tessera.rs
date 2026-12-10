@@ -50,6 +50,8 @@ pub const RUN_ENV: &str = "MOSAIC_TESSERA_RUN";
 pub struct TesseraStatus {
     pub paused: bool,
     pub max_chain_depth: u8,
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub max_run_minutes: u32,
     pub agents: Vec<WorkflowAgent>,
     pub runs: Vec<AgentRun>,
 }
@@ -145,6 +147,7 @@ pub fn status(
     Ok(TesseraStatus {
         paused: cfg.paused,
         max_chain_depth: cfg.max_chain_depth,
+        max_run_minutes: cfg.max_run_minutes,
         agents,
         runs: cfg.runs,
     })
@@ -247,14 +250,44 @@ pub fn subject_record(subject: &RunSubject) -> SubjectRecord {
     }
 }
 
-/// Keeps the newest 100 records, and every waiting run however old. A `"running"` one isn't
-/// protected: if Mosaic quit during the run it stays that way, and would never go.
+/// Keeps the newest 100 records, and every waiting or running one however old, so a run in
+/// progress always finds its record. One left running when Mosaic quit is ended when the vault is
+/// next opened (`reclaim_running`).
 pub fn trim_runs(runs: &mut Vec<AgentRun>) {
     let mut newer = 0;
     runs.retain(|run| {
         newer += 1;
-        newer <= MAX_RUNS || run.status == "queued"
+        newer <= MAX_RUNS || run.status == "queued" || run.status == "running"
     });
+}
+
+/// Ends as `interrupted` the records left `running` by a run that can't still be going: not
+/// `live` in this process, and either from no other process that is still `alive`, or older than
+/// any run can last (`max_run_minutes`, with a margin). Returns whether any changed.
+pub fn reclaim_running(
+    cfg: &mut TesseraSettings,
+    now: i64,
+    own_pid: u32,
+    live: impl Fn(u64) -> bool,
+    alive: impl Fn(u32) -> bool,
+) -> bool {
+    let longest = i64::from(cfg.max_run_minutes) * 60 + 10 * 60;
+    let mut changed = false;
+    for run in cfg.runs.iter_mut().filter(|r| r.status == "running") {
+        let elsewhere = run
+            .pid
+            .is_some_and(|pid| pid != own_pid && alive(pid) && now - run.started < longest);
+        if live(run.id) || elsewhere {
+            continue;
+        }
+        run.status = "interrupted".into();
+        run.finished = Some(now);
+        run.pid = None;
+        run.error
+            .get_or_insert_with(|| "Mosaic quit or stopped during this run.".into());
+        changed = true;
+    }
+    changed
 }
 
 /// The only way a waiting record changes status, so a start and a cancel can't both win. If `run` is
@@ -1054,12 +1087,63 @@ mod tests {
         assert_eq!(runs.len(), 100);
         assert_eq!(runs[99].id, 100);
 
-        // Left "running" when Mosaic quit: it goes like a finished one.
+        // A run in progress keeps its record, however many newer ones arrive, so its result is
+        // never dropped.
         let mut runs = finished(100);
         runs.push(run_as(500, "running"));
         trim_runs(&mut runs);
-        assert_eq!(runs.len(), 100);
-        assert!(runs.iter().all(|r| r.id != 500));
+        assert_eq!(runs.len(), 101);
+        assert_eq!(runs[100].id, 500);
+    }
+
+    #[test]
+    fn runs_left_running_are_ended_unless_still_going() {
+        let now = 10_000;
+        let running = |id: u64, pid: Option<u32>, started: i64| AgentRun {
+            pid,
+            started,
+            ..run_as(id, "running")
+        };
+        let mut cfg = TesseraSettings {
+            runs: vec![
+                running(1, None, now - 60),      // an older record, no owner
+                running(2, Some(7), now - 60),   // this process, not running any more
+                running(3, Some(7), now - 60),   // this process, still running
+                running(4, Some(8), now - 60),   // another app process, alive
+                running(5, Some(9), now - 60),   // another app process, gone
+                running(6, Some(8), now - 7200), // longer than any run lasts: the pid was reused
+                run_as(7, "done"),
+            ],
+            ..TesseraSettings::default()
+        };
+        assert!(reclaim_running(
+            &mut cfg,
+            now,
+            7,
+            |id| id == 3,
+            |pid| pid == 8
+        ));
+        let status: Vec<&str> = cfg.runs.iter().map(|r| r.status.as_str()).collect();
+        assert_eq!(
+            status,
+            [
+                "interrupted",
+                "interrupted",
+                "running",
+                "running",
+                "interrupted",
+                "interrupted",
+                "done"
+            ]
+        );
+        assert!(cfg.runs[0].finished == Some(now) && cfg.runs[0].error.is_some());
+        assert!(!reclaim_running(
+            &mut cfg,
+            now,
+            7,
+            |id| id == 3,
+            |pid| pid == 8
+        ));
     }
 
     #[test]
@@ -1149,6 +1233,7 @@ mod tests {
             summary: format!("Read {path}"),
             path: Some(path.into()),
             writes,
+            mutates: writes,
         }
     }
 

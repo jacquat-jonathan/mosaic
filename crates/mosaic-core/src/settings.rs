@@ -37,8 +37,13 @@ pub struct TesseraSettings {
     pub max_chain_depth: u8,
     /// Last scheduler check, Unix seconds. Used to run one missed occurrence on startup.
     pub last_checked: i64,
+    /// A workflow run still going after this many minutes is stopped.
+    pub max_run_minutes: u32,
     pub runs: Vec<AgentRun>,
 }
+
+/// The workflow time limit unless the person chose another.
+pub const DEFAULT_RUN_MINUTES: u32 = 30;
 
 impl Default for TesseraSettings {
     fn default() -> Self {
@@ -47,6 +52,7 @@ impl Default for TesseraSettings {
             paused_agents: Vec::new(),
             max_chain_depth: 3,
             last_checked: 0,
+            max_run_minutes: DEFAULT_RUN_MINUTES,
             runs: Vec::new(),
         }
     }
@@ -79,7 +85,8 @@ pub struct AgentRun {
     #[serde(default = "one_attempt")]
     pub attempts: u8,
     /// `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
-    /// `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
+    /// `cancelled` (before it started), `stopped` (by a person while it ran), or `interrupted`
+    /// (Mosaic quit or left the vault during the run, or it was unfinished in a restored backup).
     pub status: String,
     pub answer: String,
     pub error: Option<String>,
@@ -99,6 +106,11 @@ pub struct AgentRun {
     /// The person's answer to the workflow's `ask`. Never shown to agents.
     #[serde(default)]
     pub reply: Option<String>,
+    /// The app process running it, while `running`: a record left running by a process that is gone
+    /// was interrupted.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub pid: Option<u32>,
 }
 
 /// What a run was started on, as its record keeps it: never the selected text.

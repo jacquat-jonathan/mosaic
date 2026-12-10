@@ -29,6 +29,10 @@ export function runState(run: AgentRun, needsReview = false) {
       return "Skipped";
     case "cancelled":
       return "Cancelled";
+    case "stopped":
+      return "Stopped";
+    case "interrupted":
+      return "Interrupted";
     default:
       return needsReview ? "Needs review" : "Completed";
   }
@@ -71,7 +75,9 @@ export function workflowRunState(run: AgentRun, needsReview = false): RunState {
     run.status === "paused" ||
     run.status === "failed" ||
     run.status === "skipped" ||
-    run.status === "cancelled"
+    run.status === "cancelled" ||
+    run.status === "stopped" ||
+    run.status === "interrupted"
   )
     return run.status;
   return needsReview ? "needs-review" : "completed";

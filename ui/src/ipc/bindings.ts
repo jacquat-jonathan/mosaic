@@ -93,6 +93,10 @@ export const commands = {
 	 */
 	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, root }),
 	tesseraCancelWaiting: (id: number) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id }),
+	/**  Stops a run in progress. Its record ends as `stopped` once its process has ended. */
+	tesseraStop: (id: number) => __TAURI_INVOKE<null>("tessera_stop", { id }),
+	/**  The workflow time limit, in minutes. */
+	tesseraSetMaxRunMinutes: (minutes: number) => __TAURI_INVOKE<null>("tessera_set_max_run_minutes", { minutes }),
 	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
 	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
 	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
@@ -346,7 +350,8 @@ export type AgentRun = {
 	attempts?: number,
 	/**
 	 *  `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
-	 *  `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
+	 *  `cancelled` (before it started), `stopped` (by a person while it ran), or `interrupted`
+	 *  (Mosaic quit or left the vault during the run, or it was unfinished in a restored backup).
 	 */
 	status: string,
 	answer: string,
@@ -361,6 +366,11 @@ export type AgentRun = {
 	subject?: SubjectRecord | null,
 	/**  The person's answer to the workflow's `ask`. Never shown to agents. */
 	reply?: string | null,
+	/**
+	 *  The app process running it, while `running`: a record left running by a process that is gone
+	 *  was interrupted.
+	 */
+	pid?: number | null,
 };
 
 export type AiSetupStatus = {
@@ -417,7 +427,12 @@ export type ChatEvent =
 /**  Claude uses a tool: a short line for the person, and the note it's about if any. */
 { kind: "tool"; id: string; summary: string; path: string | null;
 /**  True for tools that change the vault. */
-writes: boolean } |
+writes: boolean;
+/**
+ *  True for tools that may change the vault or app data (planner, bookmarks, preferences):
+ *  `writes`, and every Mosaic tool not known to only read. A run that used one isn't retried.
+ */
+mutates?: boolean } |
 /**  A tool's outcome: failed, or (in a reviewed folder) became a proposal. */
 { kind: "tool_done"; id: string; error: string | null; review: number | null } |
 /**  The answer is complete. */
@@ -1210,6 +1225,7 @@ export type TemplateRule = {
 export type TesseraStatus = {
 	paused: boolean,
 	max_chain_depth: number,
+	max_run_minutes?: number,
 	agents: WorkflowAgent[],
 	runs: AgentRun[],
 };

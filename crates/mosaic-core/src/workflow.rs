@@ -485,6 +485,42 @@ fn transient_failure(error: &str) -> bool {
     .any(|needle| e.contains(needle))
 }
 
+/// Why a run ended before it finished on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunStop {
+    /// A person stopped it.
+    Stopped,
+    /// It reached the workflow time limit, in minutes.
+    TimedOut(u32),
+    /// Mosaic quit or left the vault during the run; why.
+    Interrupted(String),
+}
+
+impl RunStop {
+    /// The status its record ends with.
+    pub fn status(&self) -> &'static str {
+        match self {
+            RunStop::Stopped => "stopped",
+            RunStop::TimedOut(_) => "failed",
+            RunStop::Interrupted(_) => "interrupted",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            RunStop::Stopped => "Stopped.".into(),
+            RunStop::TimedOut(minutes) => format!(
+                "Stopped after {minutes} {}: the workflow time limit (Settings › AI).",
+                if *minutes == 1 { "minute" } else { "minutes" }
+            ),
+            RunStop::Interrupted(reason) => reason.clone(),
+        }
+    }
+}
+
+/// Why an attempt failed when Mosaic's server never connected. Not a transient failure.
+pub const NO_SERVER: &str = "Mosaic's tools didn't connect for this run, so it couldn't use the vault. Check Settings › AI and try again.";
+
 #[derive(Default)]
 pub struct RunOutput {
     pub answer: String,
@@ -493,7 +529,16 @@ pub struct RunOutput {
     pub changes: Vec<String>,
     pub changed_paths: Vec<String>,
     pub proposal_ids: Vec<i64>,
+    /// Set by the host when the run was stopped, timed out or interrupted. Never retried.
+    pub stop: Option<RunStop>,
     write_tools: HashMap<String, (String, Option<String>)>,
+    /// Calls that may have changed the vault or app data and didn't report a failure: started ones
+    /// count too, since one cut off may still have made its change.
+    effects: HashSet<String>,
+    /// Claude Code said Mosaic's server didn't connect.
+    no_server: bool,
+    /// A tool call succeeded, so the tools were there after all.
+    tool_worked: bool,
 }
 
 impl RunOutput {
@@ -513,6 +558,11 @@ impl RunOutput {
                 self.answer.push_str(&text);
             }
             ChatEvent::ToolDone { id, error, review } => {
+                if error.is_some() {
+                    self.effects.remove(&id);
+                } else {
+                    self.tool_worked = true;
+                }
                 if let Some(proposal) = review {
                     self.proposals += 1;
                     if !self.proposal_ids.contains(&proposal) {
@@ -535,14 +585,33 @@ impl RunOutput {
                 id,
                 summary,
                 path,
-                writes: true,
-                ..
+                writes,
+                mutates,
             } => {
-                self.write_tools.insert(id, (summary, path));
+                if writes || mutates {
+                    self.effects.insert(id.clone());
+                }
+                if writes {
+                    self.write_tools.insert(id, (summary, path));
+                }
             }
+            ChatEvent::Started { mosaic, .. } => self.no_server = !mosaic,
             ChatEvent::Done { error: e, .. } => self.error = e,
-            _ => {}
         }
+    }
+
+    /// Ends the attempt: a run whose Mosaic server never connected (and that no tool call worked
+    /// in) failed, whatever Claude Code answered.
+    pub fn finish(&mut self) {
+        if self.no_server && !self.tool_worked && self.error.is_none() {
+            self.error = Some(NO_SERVER.into());
+        }
+    }
+
+    /// Whether the run may have changed something: a direct change, a proposal, or a call to a
+    /// tool that can change the vault or app data.
+    pub fn changed_something(&self) -> bool {
+        !self.changes.is_empty() || self.proposals > 0 || !self.effects.is_empty()
     }
 }
 
@@ -752,6 +821,10 @@ pub trait RunHost {
     fn attempt(&mut self, transcript: &mut RunTranscript) -> RunOutput;
     fn publish(&mut self, transcript: &RunTranscript);
     fn wait(&mut self, delay: Duration);
+    /// Why the run must end now (stopped, timed out, interrupted), checked after each wait.
+    fn stop(&mut self) -> Option<RunStop> {
+        None
+    }
 }
 
 pub struct CompletedRun {
@@ -765,14 +838,17 @@ impl CompletedRun {
     /// replaces the ledger, so concurrent completions and user settings survive.
     pub fn apply_to(self, run: &mut AgentRun, finished: i64) {
         run.finished = Some(finished);
-        run.status = if self.output.error.is_some() {
-            "failed"
-        } else {
-            "done"
+        run.status = match &self.output.stop {
+            Some(stop) => stop.status(),
+            None if self.output.error.is_some() => "failed",
+            None => "done",
         }
         .into();
         run.answer = self.output.answer;
-        run.error = self.output.error;
+        run.error = match &self.output.stop {
+            Some(stop) => Some(stop.message()),
+            None => self.output.error,
+        };
         run.proposals = self.output.proposals;
         run.changes = self.output.changes;
         run.changed_paths = self.output.changed_paths;
@@ -784,8 +860,8 @@ impl CompletedRun {
 
 pub fn retry_delay(attempt: u8, output: &RunOutput) -> Option<Duration> {
     (attempt < 3
-        && output.changes.is_empty()
-        && output.proposals == 0
+        && output.stop.is_none()
+        && !output.changed_something()
         && output.error.as_deref().is_some_and(transient_failure))
     .then(|| Duration::from_secs(u64::from(attempt)))
 }
@@ -799,7 +875,7 @@ pub fn run_with_retry(host: &mut impl RunHost) -> CompletedRun {
             });
         }
         host.record_attempt(attempt);
-        let output = host.attempt(&mut transcript);
+        let mut output = host.attempt(&mut transcript);
         if let Some(error) = &output.error
             && !matches!(transcript.events.last(), Some(ChatEvent::Done { error: Some(e), .. }) if e == error)
         {
@@ -811,7 +887,24 @@ pub fn run_with_retry(host: &mut impl RunHost) -> CompletedRun {
         }
         host.publish(&transcript);
         match retry_delay(attempt, &output) {
-            Some(delay) => host.wait(delay),
+            Some(delay) => {
+                host.wait(delay);
+                // Stopped while waiting to retry: the run ends with what this attempt did.
+                if let Some(stop) = host.stop() {
+                    transcript.push(ChatEvent::Done {
+                        session_id: None,
+                        cost_usd: None,
+                        error: Some(stop.message()),
+                    });
+                    host.publish(&transcript);
+                    output.stop = Some(stop);
+                    return CompletedRun {
+                        output,
+                        attempts: attempt,
+                        transcript,
+                    };
+                }
+            }
             None => {
                 return CompletedRun {
                     output,
@@ -1064,6 +1157,7 @@ mod tests {
             summary: "Read Daily".into(),
             path: Some("Daily.md".into()),
             writes: false,
+            mutates: false,
         });
         out.apply(ChatEvent::ToolDone {
             id: "read".into(),
@@ -1095,6 +1189,7 @@ mod tests {
                 summary: format!("Edited {path}"),
                 path: Some(path.into()),
                 writes: true,
+                mutates: true,
             });
             out.apply(ChatEvent::ToolDone {
                 id: id.into(),
@@ -1830,6 +1925,160 @@ mod tests {
             2
         );
     }
+    fn completed_run() -> AgentRun {
+        serde_json::from_value(serde_json::json!({
+            "id":1,"agent":"daily","title":"Daily","started":1,"finished":null,
+            "late":false,"status":"running","answer":"","error":null,"proposals":0
+        }))
+        .unwrap()
+    }
+
+    fn tool_call(id: &str, writes: bool, mutates: bool) -> ChatEvent {
+        ChatEvent::Tool {
+            id: id.into(),
+            summary: "Used create planner task".into(),
+            path: None,
+            writes,
+            mutates,
+        }
+    }
+
+    fn done(id: &str, error: Option<&str>) -> ChatEvent {
+        ChatEvent::ToolDone {
+            id: id.into(),
+            error: error.map(str::to_string),
+            review: None,
+        }
+    }
+
+    #[test]
+    fn a_run_that_changed_app_data_is_not_retried() {
+        let timeout = |events: Vec<ChatEvent>| {
+            let mut output = RunOutput::default();
+            for event in events {
+                output.apply(event);
+            }
+            output.error = Some("API overloaded".into());
+            retry_delay(1, &output)
+        };
+        // Eight Board tasks created, then the API failed: running the prompt again would
+        // create them again.
+        assert_eq!(
+            timeout(vec![tool_call("t1", false, true), done("t1", None)]),
+            None
+        );
+        // A call cut off before its result may still have made its change.
+        assert_eq!(timeout(vec![tool_call("t1", false, true)]), None);
+        // A call that failed changed nothing; reads never count.
+        assert!(
+            timeout(vec![
+                tool_call("t1", false, true),
+                done("t1", Some("refused"))
+            ])
+            .is_some()
+        );
+        assert!(timeout(vec![tool_call("t1", false, false), done("t1", None)]).is_some());
+    }
+
+    #[test]
+    fn a_stopped_run_is_never_retried_and_ends_with_its_own_status() {
+        for (stop, status) in [
+            (RunStop::Stopped, "stopped"),
+            (RunStop::TimedOut(30), "failed"),
+            (
+                RunStop::Interrupted("Mosaic quit during this run.".into()),
+                "interrupted",
+            ),
+        ] {
+            let output = RunOutput {
+                answer: "partial".into(),
+                error: Some("Claude Code exited before completing the workflow".into()),
+                stop: Some(stop.clone()),
+                ..RunOutput::default()
+            };
+            assert_eq!(retry_delay(1, &output), None);
+            let mut host = FakeHost {
+                outputs: VecDeque::from([output]),
+                ..FakeHost::default()
+            };
+            let completed = run_with_retry(&mut host);
+            assert_eq!(completed.attempts, 1);
+            let mut run = AgentRun {
+                status: "running".into(),
+                ..completed_run()
+            };
+            completed.apply_to(&mut run, 9);
+            assert_eq!(run.status, status);
+            assert_eq!(run.error, Some(stop.message()));
+            assert_eq!(run.answer, "partial");
+        }
+        assert!(RunStop::TimedOut(30).message().contains("30 minutes"));
+    }
+
+    #[test]
+    fn a_stop_during_the_retry_wait_ends_the_run() {
+        struct Stopping(FakeHost);
+        impl RunHost for Stopping {
+            fn record_attempt(&mut self, attempt: u8) {
+                self.0.record_attempt(attempt)
+            }
+            fn attempt(&mut self, t: &mut RunTranscript) -> RunOutput {
+                self.0.attempt(t)
+            }
+            fn publish(&mut self, t: &RunTranscript) {
+                self.0.publish(t)
+            }
+            fn wait(&mut self, delay: Duration) {
+                self.0.wait(delay)
+            }
+            fn stop(&mut self) -> Option<RunStop> {
+                Some(RunStop::Stopped)
+            }
+        }
+        let mut host = Stopping(FakeHost {
+            outputs: VecDeque::from([RunOutput::failed("connection reset".into())]),
+            ..FakeHost::default()
+        });
+        let completed = run_with_retry(&mut host);
+        assert_eq!(completed.attempts, 1);
+        assert_eq!(completed.output.stop, Some(RunStop::Stopped));
+        assert_eq!(
+            host.0.calls,
+            ["store:1", "process", "event", "wait:1", "event"]
+        );
+    }
+
+    #[test]
+    fn a_run_whose_server_never_connected_fails_without_a_retry() {
+        let mut output = RunOutput::default();
+        output.apply(ChatEvent::Started {
+            session_id: "s".into(),
+            mosaic: false,
+        });
+        output.apply(ChatEvent::Text {
+            text: "I can't reach the vault tools.".into(),
+        });
+        output.apply(ChatEvent::Done {
+            session_id: None,
+            cost_usd: None,
+            error: None,
+        });
+        output.finish();
+        assert_eq!(output.error.as_deref(), Some(NO_SERVER));
+        assert_eq!(retry_delay(1, &output), None);
+
+        // The tools connected after all: a call worked.
+        let mut output = RunOutput::default();
+        output.apply(ChatEvent::Started {
+            session_id: "s".into(),
+            mosaic: false,
+        });
+        output.apply(tool_call("t1", false, false));
+        output.apply(done("t1", None));
+        output.finish();
+        assert_eq!(output.error, None);
+    }
+
     #[test]
     fn schedule_uses_injected_clock_first_check_and_pause_boundaries() {
         use chrono::{Local, TimeZone};

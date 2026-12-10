@@ -975,3 +975,16 @@ fn failed_links(r: &mosaic_core::api::Renamed) -> String {
         .map(|f| format!("\ncouldn't update links in {}: {}", f.path, f.error))
         .collect()
 }
+
+#[cfg(test)]
+mod may_change_tests {
+    use super::*;
+
+    /// The app passes each workflow's `may-change` entry as `--may-change=<entry>`, so one that
+    /// starts with "-" is a value, not an unknown option that stops the server.
+    #[test]
+    fn a_may_change_entry_starting_with_a_hyphen_is_a_value() {
+        let cli = Cli::try_parse_from(["mosaic", "--may-change=-archive", "mcp"]).unwrap();
+        assert_eq!(cli.may_change, ["-archive"]);
+    }
+}

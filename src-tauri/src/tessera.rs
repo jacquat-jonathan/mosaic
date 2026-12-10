@@ -12,7 +12,7 @@ use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
-    Author, Chain, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunSubject,
+    Author, Chain, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunStop, RunSubject,
     VaultView, WorkflowQueue, creation_chain, detect_creations, question_prompt, run_with_retry,
     scheduled_runs, subject_prompt,
 };
@@ -33,6 +33,8 @@ type CmdResult<T> = Result<T, Error>;
 
 const VAULT_CHANGED: &str = "The vault changed. Try again.";
 const VAULT_LEFT: &str = "Mosaic was closed or switched vault before this could start.";
+const QUIT_DURING: &str = "Mosaic quit during this run, so it was stopped.";
+const LEFT_DURING: &str = "Mosaic switched to another vault during this run, so it was stopped.";
 
 #[derive(Default)]
 struct EventState {
@@ -43,8 +45,16 @@ struct EventState {
     pending: PendingCreations,
 }
 
+/// A run in progress in this process: its process group while an attempt runs, and why it must end.
+struct Proc {
+    root: PathBuf,
+    pgid: Option<u32>,
+    stop: Option<RunStop>,
+}
+
 /// Lock order: `running`, then `events`, then the stored state's own file lock. No lock is held
-/// while a process starts or `drain_queue` runs.
+/// while a process starts or `drain_queue` runs. `procs` is a leaf: taken alone, never held across a
+/// state-file write, an emit, a spawn or a signal.
 #[derive(Default)]
 pub struct TesseraState {
     generation: AtomicU64,
@@ -52,6 +62,8 @@ pub struct TesseraState {
     /// Workflows running or about to (`running_key`). Only a `Reservation` adds or removes one.
     running: Arc<Mutex<HashSet<String>>>,
     transcripts: Mutex<HashMap<u64, RunTranscript>>,
+    /// Runs in progress, by id, from `begin` until their record is final.
+    procs: Mutex<HashMap<u64, Proc>>,
     events: Mutex<EventState>,
     /// Pauses as last seen, to notice another process's resume (`poll_external`).
     control: Mutex<Option<(PathBuf, Control, Option<std::time::SystemTime>)>>,
@@ -265,6 +277,88 @@ pub fn tessera_approve(
     approval::approve(&ws, &store(ws.vault.root())?, &items)?;
     let _ = app.emit("tessera-changed", ());
     Ok(())
+}
+
+/// Stops a run in progress. Its record ends as `stopped` once its process has ended.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_stop(app: AppHandle, state: State<AppState>, id: u64) -> CmdResult<()> {
+    state.get()?;
+    if !app.state::<TesseraState>().stop_run(id, RunStop::Stopped) {
+        return Err(Error::Invalid(
+            "This run isn't in progress any more.".into(),
+        ));
+    }
+    let _ = app.emit("tessera-changed", ());
+    Ok(())
+}
+
+/// The workflow time limit, in minutes.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn tessera_set_max_run_minutes(state: State<AppState>, minutes: u32) -> CmdResult<()> {
+    if !(1..=MAX_RUN_MINUTES).contains(&minutes) {
+        return Err(Error::Invalid(format!(
+            "the workflow time limit must be between 1 and {MAX_RUN_MINUTES} minutes"
+        )));
+    }
+    let ws = state.get()?;
+    update(ws.vault.root(), |cfg| cfg.max_run_minutes = minutes)
+}
+
+const MAX_RUN_MINUTES: u32 = 24 * 60;
+
+/// Called as Mosaic exits: ends every run in progress and records it as interrupted, since the
+/// run's own thread won't get to.
+pub fn on_exit(app: &AppHandle) {
+    let stop = RunStop::Interrupted(QUIT_DURING.into());
+    let stopped = app.state::<TesseraState>().stop_where(|_| true, &stop);
+    let now = Local::now().timestamp();
+    for (id, root) in stopped {
+        let _ = update(&root, |cfg| {
+            if let Some(run) = cfg
+                .runs
+                .iter_mut()
+                .find(|r| r.id == id && r.status == "running")
+            {
+                run.status = stop.status().into();
+                run.error = Some(stop.message());
+                run.finished = Some(now);
+                run.pid = None;
+            }
+        });
+    }
+}
+
+/// Ends a run's process group: SIGTERM, and if `escalate`, SIGKILL 5 s later for whatever is
+/// left. `launch` makes each run's process the leader of a group of its own, so this never reaches
+/// Mosaic. A later attempt has a group of its own, with another id.
+fn end_group(pgid: u32, escalate: bool) {
+    let Ok(group) = libc::pid_t::try_from(pgid) else {
+        return;
+    };
+    if group <= 1 {
+        return;
+    }
+    // SAFETY: killpg only sends a signal.
+    unsafe { libc::killpg(group, libc::SIGTERM) };
+    if escalate {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            // SAFETY: as above; a group that is gone already makes it fail with ESRCH.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        });
+    }
+}
+
+/// Whether a process with this id exists.
+fn process_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 only checks that the process exists.
+    let found = unsafe { libc::kill(pid, 0) } == 0;
+    found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 // Only the app changes the chain-depth limit: `mosaic_core::tessera` has no setter, so another
@@ -783,6 +877,7 @@ impl TesseraState {
         let id = waiting.unwrap_or_else(|| self.run_id());
         let record = AgentRun {
             model: agent.model.clone(),
+            pid: Some(std::process::id()),
             ..run_record(
                 id,
                 &agent.name,
@@ -799,12 +894,97 @@ impl TesseraState {
         } else if !leave_queue(root, id, |run| *run = record)? {
             return Err(Error::Invalid("This run is no longer waiting.".into()));
         }
+        lock(&self.procs).insert(
+            id,
+            Proc {
+                root: root.to_path_buf(),
+                pgid: None,
+                stop: None,
+            },
+        );
         Ok(id)
     }
 
+    fn is_live(&self, id: u64) -> bool {
+        lock(&self.procs).contains_key(&id)
+    }
+
+    /// Why the run must end, if it must.
+    fn stop_of(&self, id: u64) -> Option<RunStop> {
+        lock(&self.procs).get(&id).and_then(|p| p.stop.clone())
+    }
+
+    /// Asks a run in progress to end, and signals its process group if an attempt is running.
+    /// False if it isn't running here or was asked already.
+    fn stop_run(&self, id: u64, stop: RunStop) -> bool {
+        let pgid = {
+            let mut procs = lock(&self.procs);
+            match procs.get_mut(&id) {
+                Some(proc) if proc.stop.is_none() => {
+                    proc.stop = Some(stop);
+                    proc.pgid
+                }
+                _ => return false,
+            }
+        };
+        if let Some(pgid) = pgid {
+            end_group(pgid, true);
+        }
+        true
+    }
+
+    /// Stops every run `which` accepts. Returns the ones it stopped, with their vault.
+    fn stop_where(&self, which: impl Fn(&Proc) -> bool, stop: &RunStop) -> Vec<(u64, PathBuf)> {
+        let chosen: Vec<(u64, PathBuf)> = lock(&self.procs)
+            .iter()
+            .filter(|(_, proc)| proc.stop.is_none() && which(proc))
+            .map(|(id, proc)| (*id, proc.root.clone()))
+            .collect();
+        chosen
+            .into_iter()
+            .filter(|(id, _)| self.stop_run(*id, stop.clone()))
+            .collect()
+    }
+
+    /// Keeps an attempt's process group. If the run was stopped meanwhile, it is signalled now.
+    fn attach(&self, id: u64, pgid: u32) {
+        let stopped = {
+            let mut procs = lock(&self.procs);
+            let Some(proc) = procs.get_mut(&id) else {
+                return;
+            };
+            proc.pgid = Some(pgid);
+            proc.stop.is_some()
+        };
+        if stopped {
+            end_group(pgid, true);
+        }
+    }
+
+    fn detach(&self, id: u64) {
+        if let Some(proc) = lock(&self.procs).get_mut(&id) {
+            proc.pgid = None;
+        }
+    }
+
     /// Makes `root` the vault whose events and queue count, and records as skipped the runs that
-    /// were waiting in the vault being left, or in this one when Mosaic last closed it.
+    /// were waiting in the vault being left, or in this one when Mosaic last closed it. Runs going
+    /// on in another vault are stopped, and records this vault's runs left `running` end as
+    /// interrupted.
     fn enter_vault(&self, root: &Path, known: HashSet<String>) {
+        self.stop_where(
+            |proc| proc.root != root,
+            &RunStop::Interrupted(LEFT_DURING.into()),
+        );
+        let _ = update(root, |cfg| {
+            core::reclaim_running(
+                cfg,
+                Local::now().timestamp(),
+                std::process::id(),
+                |id| self.is_live(id),
+                process_alive,
+            )
+        });
         // Before the switch, when nothing can be queued for a vault that isn't open yet.
         skip_waiting(root, |_| true);
         let (left, dropped) = {
@@ -1029,6 +1209,7 @@ fn run_record(id: u64, agent: &str, title: &str, cause: &RunCause, started: i64)
         transcript: RunTranscript::default(),
         subject,
         reply,
+        pid: None,
     }
 }
 
@@ -1107,9 +1288,13 @@ fn spawn(
     let root = ws.vault.root().to_path_buf();
     let id = app.state::<TesseraState>().begin(ws, &agent, &mut cause)?;
     let _ = app.emit("tessera-changed", ());
+    let minutes = config(&root).map_or(mosaic_core::settings::DEFAULT_RUN_MINUTES, |cfg| {
+        cfg.max_run_minutes.max(1)
+    });
 
     let handle = app.clone();
     std::thread::spawn(move || {
+        let ended = watchdog(&handle, id, minutes);
         let completed = run_with_retry(&mut DesktopRun {
             app: &handle,
             root: &root,
@@ -1120,12 +1305,16 @@ fn spawn(
             id,
         });
 
+        drop(ended);
         let _ = update(&root, |cfg| {
             if let Some(run) = cfg.runs.iter_mut().find(|r| r.id == id) {
                 completed.apply_to(run, Local::now().timestamp());
+                run.pid = None;
             }
         });
-        lock(&handle.state::<TesseraState>().transcripts).remove(&id);
+        let tessera = handle.state::<TesseraState>();
+        lock(&tessera.procs).remove(&id);
+        lock(&tessera.transcripts).remove(&id);
         drop(reservation);
         let _ = handle.emit("tessera-changed", ());
         if let Ok(ws) = handle.state::<AppState>().get()
@@ -1135,6 +1324,36 @@ fn spawn(
         }
     });
     Ok(id)
+}
+
+/// Stops the run once it has gone on for `minutes`, across all its attempts, unless the returned
+/// sender is dropped first (the run ended).
+fn watchdog(app: &AppHandle, id: u64, minutes: u32) -> std::sync::mpsc::Sender<()> {
+    let app = app.clone();
+    let limit = Duration::from_secs(u64::from(minutes) * 60);
+    time_limit(limit, move || {
+        if app
+            .state::<TesseraState>()
+            .stop_run(id, RunStop::TimedOut(minutes))
+        {
+            let _ = app.emit("tessera-changed", ());
+        }
+    })
+    .0
+}
+
+/// Calls `expired` after `limit`, unless the returned sender is dropped first.
+fn time_limit(
+    limit: Duration,
+    expired: impl FnOnce() + Send + 'static,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let (ended, wait) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        if wait.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            expired();
+        }
+    });
+    (ended, thread)
 }
 
 fn update_attempts(root: &Path, id: u64, attempts: u8) {
@@ -1159,6 +1378,18 @@ fn run_prompt(agent: &Agent, cause: &RunCause) -> String {
     prompt
 }
 
+/// The arguments of the run's `mosaic mcp` server.
+fn server_args(root: &Path, agent: &Agent) -> Vec<String> {
+    let mut args = vec!["--vault".to_string(), root.display().to_string()];
+    // Never `agents:`: a workflow run can't pause, resume or start workflows. With `=`, an entry
+    // starting with "-" is still taken as the value, not refused as an option.
+    for entry in core::workflow_may_change(agent) {
+        args.push(format!("--may-change={entry}"));
+    }
+    args.push("mcp".into());
+    args
+}
+
 fn launch(
     claude: &Path,
     mosaic: &Path,
@@ -1171,13 +1402,7 @@ fn launch(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let mut args = vec!["--vault".to_string(), root.display().to_string()];
-    // Never `agents:`: a workflow run can't pause, resume or start workflows.
-    for entry in core::workflow_may_change(agent) {
-        args.push("--may-change".into());
-        args.push(entry);
-    }
-    args.push("mcp".into());
+    let args = server_args(root, agent);
     // The run's id lets a run this agent requests (M7b) continue this run's workflow chain.
     let env = serde_json::json!({ core::RUN_ENV: run_id.to_string() });
     let mcp = serde_json::json!({"mcpServers":{"mosaic":{"command":mosaic,"args":args,"env":env}}});
@@ -1229,6 +1454,8 @@ fn collect_child(
         }
         s
     });
+    let tessera = app.state::<TesseraState>();
+    tessera.attach(run_id, child.id());
     let mut output = RunOutput::default();
     let mut published = Instant::now() - Duration::from_secs(1);
     if let Some(out) = stdout {
@@ -1244,7 +1471,14 @@ fn collect_child(
         }
     }
     let status = child.wait();
+    tessera.detach(run_id);
     let stderr = err_tail.join().unwrap_or_default();
+    output.finish();
+    if let Some(stop) = tessera.stop_of(run_id) {
+        output.error = Some(stop.message());
+        output.stop = Some(stop);
+        return output;
+    }
     if output.error.is_none() && !status.is_ok_and(|s| s.success()) {
         let tail = stderr
             .trim()
@@ -1281,6 +1515,11 @@ impl RunHost for DesktopRun<'_> {
         update_attempts(self.root, self.id, attempt);
     }
     fn attempt(&mut self, transcript: &mut RunTranscript) -> RunOutput {
+        if let Some(stop) = self.stop() {
+            let mut output = RunOutput::failed(stop.message());
+            output.stop = Some(stop);
+            return output;
+        }
         launch(
             self.claude,
             self.mosaic,
@@ -1295,8 +1534,15 @@ impl RunHost for DesktopRun<'_> {
     fn publish(&mut self, transcript: &RunTranscript) {
         publish_transcript(self.app, self.id, transcript);
     }
+    /// Waits before a retry, but no longer once the run is stopped.
     fn wait(&mut self, delay: Duration) {
-        std::thread::sleep(delay);
+        let until = Instant::now() + delay;
+        while Instant::now() < until && self.stop().is_none() {
+            std::thread::sleep(Duration::from_millis(100).min(until - Instant::now()));
+        }
+    }
+    fn stop(&mut self) -> Option<RunStop> {
+        self.app.state::<TesseraState>().stop_of(self.id)
     }
 }
 
@@ -1846,6 +2092,99 @@ mod tests {
         assert_eq!(refused.to_string(), "The vault changed. Try again.");
         assert!(v.runs().is_empty());
         assert_eq!(v.waiting(), 0);
+    }
+
+    #[test]
+    fn a_stop_ends_the_runs_process_group() {
+        let v = Open::new();
+        let id = v.queue(note("A.md")).unwrap();
+        let (job, _running) = v.take().unwrap();
+        assert_eq!(v.start(&job).unwrap(), id);
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 60 & wait"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        v.tessera.attach(id, child.id());
+        assert!(v.tessera.stop_run(id, RunStop::Stopped));
+        // Asked once: a second stop, or one from the time limit, changes nothing.
+        assert!(!v.tessera.stop_run(id, RunStop::TimedOut(30)));
+        assert!(!child.wait().unwrap().success());
+        assert_eq!(v.tessera.stop_of(id), Some(RunStop::Stopped));
+        assert!(!v.tessera.stop_run(999, RunStop::Stopped));
+
+        // Stopped between two attempts: the next process is ended as soon as it is known.
+        let mut next = Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        v.tessera.detach(id);
+        v.tessera.attach(id, next.id());
+        assert!(!next.wait().unwrap().success());
+    }
+
+    #[test]
+    fn the_time_limit_fires_only_while_the_run_goes_on() {
+        let (fired, seen) = std::sync::mpsc::channel();
+        let (_ended, thread) = time_limit(Duration::from_millis(20), move || {
+            fired.send(()).unwrap();
+        });
+        seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        thread.join().unwrap();
+
+        let (fired, seen) = std::sync::mpsc::channel::<()>();
+        let (ended, thread) = time_limit(Duration::from_secs(600), move || {
+            fired.send(()).unwrap();
+        });
+        drop(ended);
+        thread.join().unwrap();
+        assert!(seen.try_recv().is_err());
+    }
+
+    #[test]
+    fn leaving_the_vault_stops_its_runs_and_reopening_ends_stale_records() {
+        let v = Open::new();
+        let id = v.queue(note("A.md")).unwrap();
+        let (job, _running) = v.take().unwrap();
+        v.start(&job).unwrap();
+        assert_eq!(v.run(id).pid, Some(std::process::id()));
+
+        // Mosaic quit during an earlier run: its record was left running.
+        let stale = AgentRun {
+            id: 5,
+            pid: Some(std::process::id()),
+            ..v.run(id)
+        };
+        v.stored.update_tessera(|cfg| cfg.runs.push(stale)).unwrap();
+        v.tessera.enter_vault(v.root(), HashSet::new());
+        assert_eq!(v.run(5).status, "interrupted");
+        assert!(v.run(5).finished.is_some());
+        // The run going on here is left alone.
+        assert_eq!(v.run(id).status, "running");
+        assert_eq!(v.tessera.stop_of(id), None);
+
+        std::fs::create_dir(v._state.path().join("other")).unwrap();
+        v.tessera.enter_vault(Path::new("/other"), HashSet::new());
+        assert_eq!(
+            v.tessera.stop_of(id),
+            Some(RunStop::Interrupted(LEFT_DURING.into()))
+        );
+    }
+
+    #[test]
+    fn may_change_entries_starting_with_a_hyphen_stay_values() {
+        let v = Open::new();
+        let agent = Agent {
+            may_change: vec!["-archive".into()],
+            ..v.agent.clone()
+        };
+        let args = server_args(v.root(), &agent);
+        assert!(
+            args.contains(&"--may-change=-archive".to_string()),
+            "{args:?}"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("mcp"));
     }
 
     #[test]

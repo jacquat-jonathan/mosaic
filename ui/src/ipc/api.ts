@@ -122,10 +122,12 @@ export const api = {
     cmd.tesseraRunOn(name, subject, reply, root),
   /** Cancels a run that is still waiting; refused once it has started. */
   tesseraCancelWaiting: (id: number) => cmd.tesseraCancelWaiting(id),
+  tesseraStop: (id: number) => cmd.tesseraStop(id),
   tesseraTestEvent: (name: string, path: string) => cmd.tesseraTestEvent(name, path),
   tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
   tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),
   tesseraSetMaxChainDepth: (depth: number) => cmd.tesseraSetMaxChainDepth(depth),
+  tesseraSetMaxRunMinutes: (minutes: number) => cmd.tesseraSetMaxRunMinutes(minutes),
   /** Workflow definitions that can't run on their own on this Mac until the person allows them. */
   tesseraPendingApprovals: () => cmd.tesseraPendingApprovals(),
   /** Allows definitions, exactly as shown or as just saved (path and content hash), to run on their own. */

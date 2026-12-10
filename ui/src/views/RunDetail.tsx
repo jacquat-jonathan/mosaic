@@ -12,6 +12,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { CancelRun } from "./CancelRun";
+import { StopRun } from "./StopRun";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { TranscriptItem, openTranscriptLink } from "./Transcript";
 import { pendingForRun, runResult, workflowRunState } from "./workflowPresentation";
@@ -163,6 +164,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                 </details>
               )}
               {run.status === "queued" && <CancelRun run={run} focusAfter={() => log.current} />}
+              {run.status === "running" && <StopRun run={run} />}
               <Button
                 variant="secondary"
                 onClick={() => {

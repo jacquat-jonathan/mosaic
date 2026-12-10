@@ -66,6 +66,7 @@ let updateTimers: ReturnType<typeof setTimeout>[] = [];
 let agentRules: { path: string; access: string }[] = [];
 let tesseraPaused = false;
 let tesseraMaxDepth = 3;
+let tesseraMaxMinutes = 30;
 const tesseraPausedAgents: string[] = [];
 const tesseraRuns: AgentRun[] = [];
 /** Approved workflow definitions (path → content hash), as `workflow-approvals.json` keeps them. */
@@ -980,6 +981,7 @@ export function resetMock() {
   tesseraPausedAgents.length = 0;
   tesseraPaused = false;
   tesseraMaxDepth = 3;
+  tesseraMaxMinutes = 30;
   workflowApprovals.clear();
   approveExistingWorkflows = true;
   opened = false;
@@ -2391,6 +2393,7 @@ export const mockCommands: typeof commands = {
     return {
       paused: tesseraPaused,
       max_chain_depth: tesseraMaxDepth,
+      max_run_minutes: tesseraMaxMinutes,
       agents: mockAgents().map((a) => ({
         name: a.name,
         title: a.title,
@@ -2561,6 +2564,21 @@ export const mockCommands: typeof commands = {
     }
     for (const [path, h] of approve) workflowApprovals.set(path, h);
     if (approve.length) emit("tessera-changed", {});
+    return null;
+  },
+  tesseraSetMaxRunMinutes: async (minutes) => {
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
+      throw err("invalid", "the workflow time limit must be between 1 and 1440 minutes");
+    tesseraMaxMinutes = minutes;
+    return null;
+  },
+  // Like `tessera_stop`: a run in progress ends as stopped.
+  tesseraStop: async (id) => {
+    const run = tesseraRuns.find((r) => r.id === id && r.status === "running");
+    if (!run) throw err("invalid", "This run isn't in progress any more.");
+    Object.assign(run, { status: "stopped", finished: nowSeconds(), error: "Stopped." });
+    startWaiting(run.agent);
+    emit("tessera-changed", {});
     return null;
   },
   tesseraSetMaxChainDepth: async (depth) => {
@@ -3327,6 +3345,8 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   tessera_pause_all: ["tesseraPauseAll", ["paused"]],
   tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
   tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
+  tessera_set_max_run_minutes: ["tesseraSetMaxRunMinutes", ["minutes"]],
+  tessera_stop: ["tesseraStop", ["id"]],
   tessera_pending_approvals: ["tesseraPendingApprovals", []],
   tessera_approve: ["tesseraApprove", ["items", "generation"]],
   proposals: ["proposals", ["includeDecided"]],

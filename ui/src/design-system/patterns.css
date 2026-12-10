@@ -16,7 +16,8 @@
 .mosaic-ds .mds-status--queued {
   color: var(--mds-review);
 }
-.mosaic-ds .mds-status--failed {
+.mosaic-ds .mds-status--failed,
+.mosaic-ds .mds-status--interrupted {
   color: var(--mds-danger);
 }
 .mosaic-ds .mds-status--running {

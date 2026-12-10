@@ -124,6 +124,24 @@ test("chain-depth save failures preserve the saved depth and allow retry", async
   expect(write).toHaveBeenCalledWith(0);
 });
 
+test("the workflow time limit shows the saved value and saves a new one", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "tesseraStatus").mockResolvedValue({
+    paused: false,
+    max_chain_depth: 2,
+    max_run_minutes: 45,
+    agents: [],
+    runs: [],
+  });
+  const write = vi.spyOn(api, "tesseraSetMaxRunMinutes").mockResolvedValue(null);
+  render(<ConnectAiSection />);
+  const limit = screen.getByLabelText("Workflow time limit");
+  await waitFor(() => expect(limit).toHaveProperty("value", "45"));
+  await user.selectOptions(limit, "60");
+  expect(write).toHaveBeenCalledWith(60);
+  await waitFor(() => expect(limit).toHaveProperty("value", "60"));
+});
+
 test("clipboard failures are visible and copied commands retain follow-vault setup", async () => {
   const user = userEvent.setup();
   const clipboard = vi

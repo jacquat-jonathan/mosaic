@@ -368,6 +368,49 @@ describe("runs a person started on something", () => {
     expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
   });
 
+  it.each([
+    ["the list", () => <Workflows runsOnly />],
+    ["its details", () => <RunDetail id="20" />],
+  ])("stops a run in progress from %s and shows that it was stopped", async (_, view) => {
+    const user = userEvent.setup();
+    const stop = vi.spyOn(api, "tesseraStop").mockResolvedValue(null);
+    const running = { ...waiting, status: "running" };
+    const stopped = { ...running, status: "stopped", finished: waiting.started + 5, error: "Stopped." };
+    useAttention.setState({ refresh: vi.fn(async () => show(stopped)) });
+    show(running);
+    render(view());
+    await user.click(screen.getByRole("button", { name: "Stop Extract tasks: On Meeting 12 Dec" }));
+    expect(stop).toHaveBeenCalledExactlyOnceWith(20);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull());
+    expect(screen.getAllByText("Stopped").length).toBeGreaterThan(0);
+  });
+
+  it.each(["queued", "done", "failed", "stopped", "interrupted"])("offers no Stop for a %s run", (state) => {
+    show({ ...waiting, status: state });
+    const { rerender } = render(<Workflows runsOnly />);
+    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+    rerender(<RunDetail id="20" />);
+    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
+  it("names a run Mosaic ended when it quit as interrupted, not completed", () => {
+    show({ ...waiting, status: "interrupted", finished: waiting.started + 60, error: "Mosaic quit during this run." });
+    render(<RunDetail id="20" />);
+    expect(screen.getByText("Interrupted")).toBeTruthy();
+    expect(screen.queryByText("Completed")).toBeNull();
+  });
+
+  it("shows why a run can't be stopped", async () => {
+    vi.spyOn(api, "tesseraStop").mockRejectedValue(new Error("This run isn't in progress any more."));
+    useAttention.setState({ refresh: vi.fn(async () => show({ ...waiting, status: "done" })) });
+    show({ ...waiting, status: "running" });
+    render(<RunDetail id="20" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Stop / }));
+    await waitFor(() =>
+      expect(useUi.getState().message).toEqual({ text: "This run isn't in progress any more.", tone: "error" }),
+    );
+  });
+
   it("shows why a run can't be cancelled and what became of it", async () => {
     vi.spyOn(api, "tesseraCancelWaiting").mockRejectedValue(new Error("This run has already started."));
     useAttention.setState({ refresh: vi.fn(async () => show({ ...waiting, status: "running" })) });

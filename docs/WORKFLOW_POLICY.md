@@ -15,7 +15,30 @@ service container or framework is required.
 `VaultState::update_tessera` remains the persistence boundary introduced by atomic-state work.
 The adapter applies `CompletedRun` only to the matching run inside that transaction. It never
 replaces a previously read ledger. A failed process can retry at most twice, with one- and
-two-second delays, only for transient errors before any successful write or review proposal.
+two-second delays, only for transient errors, and never once the run may have changed something: a
+write, a review proposal, or a call to any Mosaic tool not on `chat::READ_ONLY_TOOLS` (planner,
+bookmarks, preferences, link repair, undo…) that didn't report a failure, even one cut off before its
+result. An attempt whose `mosaic mcp` server never connected (`Started { mosaic: false }`) and in
+which no tool call worked fails with that reason and isn't retried. Each `--may-change` entry is
+passed as `--may-change=<entry>`, so one starting with `-` stays a value.
+
+## Stopping runs
+
+Each run's Claude Code process leads a process group of its own (`process_group(0)`); the app keeps
+the group id while an attempt runs (`TesseraState::procs`, a leaf lock never held across a write,
+an emit or a signal). A run ends early, with SIGTERM to the group and SIGKILL 5 s later, when:
+
+- the person chooses **Stop** (`tessera_stop`): the record ends `stopped`;
+- it reaches the workflow time limit (`max_run_minutes`, 30 by default, Settings › AI), measured
+  from the run's start across its attempts: it ends `failed` and says so;
+- Mosaic quits (`RunEvent::Exit`, which writes the records itself) or switches to another vault:
+  it ends `interrupted`.
+
+A stopped run is never retried, and a stop during the wait before a retry ends the run at once.
+Running records carry the app's process id. Opening a vault ends as `interrupted` the records left
+`running` by a run that can't still be going (not live in this process, and either from a process
+that is gone or older than the time limit allows), and `trim_runs` never drops a `running` record,
+so a run in progress always finds its record.
 
 Unattended runs (schedule, events with `test: false`, requests) start only for a definition the
 person approved on this Mac (`mosaic_core::workflow_approval`): its path and content hash are kept in

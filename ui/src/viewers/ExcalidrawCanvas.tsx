@@ -3,6 +3,7 @@ import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { useDark } from "../theme";
 import { openExternal } from "../ipc/api";
+import { registerDraft } from "../state/drafts";
 import { saveQueue } from "./excalidrawSave";
 
 type Scene = {
@@ -12,16 +13,59 @@ type Scene = {
 };
 
 /** Loaded lazily: Excalidraw is large. Saves only when the drawing itself changes, not on selection/scroll. */
-export default function ExcalidrawCanvas({ initial, onSave }: { initial: Scene; onSave(json: string): void }) {
+export default function ExcalidrawCanvas({
+  path,
+  initial,
+  onSave,
+}: {
+  /** The drawing's file: leaving it (or quitting) writes a change that is still waiting. */
+  path: string;
+  initial: Scene;
+  onSave(json: string): void;
+}) {
   const lastVersion = useRef<number | null>(null);
   const dark = useDark();
   const save = useRef(onSave);
   save.current = onSave;
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const release = useRef<(() => void) | null>(null);
   type Parts = Parameters<typeof serializeAsJSON>;
-  // Serialised only when a stroke ends or after a short pause, not on every pointer move.
-  const [queue] = useState(() => saveQueue((p: Parts) => save.current(serializeAsJSON(p[0], p[1], p[2], "local"))));
-  // Closing the drawing writes what is still waiting.
-  useEffect(() => () => queue.flush(), [queue]);
+  // Serialised only when a stroke ends or after a short pause, not on every pointer move. While a
+  // change waits, leaving the file, switching vaults or quitting writes it first (see drafts.ts).
+  const [queue] = useState(() => {
+    const q = saveQueue((p: Parts) => save.current(serializeAsJSON(p[0], p[1], p[2], "local")), {
+      onWaiting: (waiting) => {
+        release.current?.();
+        release.current = waiting
+          ? registerDraft(pathRef.current, async () => {
+              q.flush();
+              return true;
+            })
+          : null;
+      },
+    });
+    return q;
+  });
+  useEffect(() => {
+    // The pointer can come up outside the drawing, or not at all (a cancelled touch, the window
+    // losing focus): each of these ends the stroke. A page being unloaded writes what waits.
+    const up = () => queue.pointerUp();
+    const flush = () => queue.flush();
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    window.addEventListener("blur", up);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      window.removeEventListener("blur", up);
+      window.removeEventListener("pagehide", flush);
+      // Closing the drawing writes what is still waiting.
+      queue.flush();
+      release.current?.();
+    };
+  }, [queue]);
   return (
     <div className="excalidraw-host">
       <Excalidraw
@@ -50,7 +94,6 @@ export default function ExcalidrawCanvas({ initial, onSave }: { initial: Scene; 
           queue.change([elements, appState, files, "local"]);
         }}
         onPointerDown={() => queue.pointerDown()}
-        onPointerUp={() => queue.pointerUp()}
       />
     </div>
   );

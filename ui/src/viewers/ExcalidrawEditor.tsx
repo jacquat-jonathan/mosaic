@@ -70,6 +70,7 @@ export function ExcalidrawEditor({ buffer }: { buffer: Buffer }) {
         >
           <ExcalidrawCanvas
             key={buffer.version}
+            path={buffer.path}
             initial={parsed.data}
             onSave={(json) => {
               if (json === lastWritten.current) return;

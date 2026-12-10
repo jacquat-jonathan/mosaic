@@ -120,6 +120,7 @@ test('the UI build keeps source maps out of the bundle the app embeds', t => {
   assert.throws(() => moveMaps(dist, join(dist, 'maps')), /outside the bundle/);
   assert.throws(() => moveMaps(dist, dist), /outside the bundle/);
   // The real build wires it up: hidden maps (no sourceMappingURL) that the build script moves out.
-  assert.match(readFileSync(join(root, 'ui/vite.config.ts'), 'utf8'), /sourcemap: "hidden"/);
+  // Only production builds: Vitest and the dev server need full maps for coverage instrumentation.
+  assert.match(readFileSync(join(root, 'ui/vite.config.ts'), 'utf8'), /sourcemap: command === "build" \? "hidden" : true/);
   assert.match(JSON.parse(readFileSync(join(root, 'ui/package.json'), 'utf8')).scripts.build, /check-ui-bundle\.mjs dist --move-maps dist-maps$/);
 });

@@ -38,8 +38,8 @@ private staging-directory mode; preserve that protection when copying them elsew
 | Notes, attachments, vault folders and hidden content such as `.obsidian` | Included | Included | New vault content |
 | `.mosaic/planner.sqlite3` | Consistent SQLite backup snapshot | Same | Integrity checked; supported older schemas migrate in staging |
 | Undo history and proposals (`history.db`) | Excluded | SQLite backup snapshot | New vault's independent history |
-| Agent rules, bookmarks, scheduler state/transcripts | Excluded | Known per-vault JSON files | Restored under fresh identity; workflows paused, unfinished runs marked interrupted. Without restored rules, the vault shows a banner until the person sets or keeps its folder rules for AI |
-| Vault preferences and template configuration | Excluded | Only this vault's entries | Installed for destination without changing source/global settings |
+| Agent rules, bookmarks, scheduler state/transcripts | Excluded (workflows start paused) | Known per-vault JSON files | Restored under fresh identity; workflows paused, unfinished runs marked interrupted. Without restored rules, the vault shows a banner until the person sets or keeps its folder rules for AI |
+| Vault preferences and template configuration | Excluded | Only this vault's entries | Installed for destination without changing source/global settings; HTML preview script and internet permissions are reset |
 | Calendar subscriptions | Count/reconnection notice only | Same | Re-add subscriptions explicitly; credentials and feed URLs excluded |
 | Search indexes, calendar caches, SQLite journal/SHM files | Excluded | Excluded | Derived index rebuilt in memory during validation and rebuilt normally on open |
 | Source vault ID, old planner migration backup, unknown `.mosaic` files, Git metadata | Excluded | Excluded | Fresh identity, no accidental history sharing |

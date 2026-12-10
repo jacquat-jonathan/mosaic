@@ -335,3 +335,38 @@ fn a_ruled_folder_renamed_before_any_agent_asked_still_keeps_agents_out() {
         Err(Error::Denied(_))
     ));
 }
+
+#[test]
+fn saved_searches_that_name_a_hidden_folder_are_left_out_for_agents() {
+    if in_child("saved_searches_that_name_a_hidden_folder_are_left_out_for_agents") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    app.files.create("Private/Salary.md", "s").unwrap();
+    app.files.create("Open.md", "o").unwrap();
+    let state = VaultState::open(app.vault.root()).unwrap();
+    state
+        .set_rules(vec![AgentRule {
+            path: "Private".into(),
+            access: Access::Hidden,
+            written_as: None,
+        }])
+        .unwrap();
+    for b in [
+        "Open.md",
+        "search:path:private salary",
+        "query:linked-from:Private/Salary",
+        "search:plan",
+    ] {
+        app.files.add_bookmark(b).unwrap();
+    }
+    let shown = |ws: &Workspace| -> Vec<String> {
+        ws.files.bookmarks().into_iter().map(|b| b.path).collect()
+    };
+    assert_eq!(shown(&app).len(), 4);
+    let agent = Workspace::open(dir.path())
+        .unwrap()
+        .with_source(Source::Agent);
+    assert_eq!(shown(&agent), ["Open.md", "search:plan"]);
+}

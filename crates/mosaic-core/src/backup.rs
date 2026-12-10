@@ -641,6 +641,16 @@ fn restore_staged(
         }
         return Err(e);
     }
+    if !private {
+        // Workflows wait until the person resumes them, as with a private restore.
+        let paused = crate::vault_state::VaultState::in_dir(state_parent.join(&id))
+            .and_then(|state| state.update_tessera(|t| t.paused = true));
+        if let Err(e) = paused {
+            let _ = fs::remove_dir_all(&dest);
+            let _ = fs::remove_dir_all(state_parent.join(&id));
+            return Err(e);
+        }
+    }
     if private {
         let result = Settings::try_update_in(support, |s| {
             if s.templates.contains_key(&dest) || s.vault_preferences.contains_key(&dest) {
@@ -651,7 +661,13 @@ fn restore_staged(
             if let Some(v) = portable.templates {
                 s.templates.insert(dest.clone(), v);
             }
-            if let Some(v) = portable.preferences {
+            if let Some(mut v) = portable.preferences {
+                // A restored vault never starts with its HTML previews allowed to run scripts or
+                // reach the internet: the person allows them again here.
+                if let Some(map) = v.as_object_mut() {
+                    map.remove("allow_html_scripts");
+                    map.remove("allow_html_internet");
+                }
                 s.vault_preferences.insert(dest.clone(), v);
             }
             Ok(((), true))
@@ -735,7 +751,7 @@ mod tests {
                 t.paused = false;
             })
             .unwrap();
-        Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal"}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
+        Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal","allow_html_scripts":true,"allow_html_internet":true}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
         let original_identity = read(&vault.join(crate::vault_id::FILE)).unwrap();
         let original_settings = read(&support.join("settings.json")).unwrap();
         let bundle = temp.path().join("bundle");
@@ -788,6 +804,16 @@ mod tests {
         assert!(state.tessera().unwrap().paused);
         let settings = Settings::try_load_in(&support).unwrap();
         assert_eq!(settings.vault_preferences[&dest]["daily_folder"], "Journal");
+        assert!(
+            settings.vault_preferences[&dest]
+                .get("allow_html_scripts")
+                .is_none()
+        );
+        assert!(
+            settings.vault_preferences[&dest]
+                .get("allow_html_internet")
+                .is_none()
+        );
         let before: Settings = serde_json::from_slice(&original_settings).unwrap();
         assert_eq!(settings.templates[&vault], before.templates[&vault]);
         let ws = crate::Workspace::new(
@@ -825,7 +851,15 @@ mod tests {
         .unwrap();
         let dest = temp.path().join("restored");
         let r = restore(&bundle, &dest, &support, false).unwrap();
-        assert!(!support.join("vaults").join(r.vault_id).exists());
+        // Nothing private comes back: no rules or bookmarks, only workflows paused; the person is
+        // asked for this Mac's folder rules.
+        let state_dir = support.join("vaults").join(&r.vault_id);
+        assert!(!state_dir.join("rules.json").exists());
+        assert!(!state_dir.join("bookmarks.json").exists());
+        let state = VaultState::open_in(&r.destination, &support).unwrap();
+        assert!(state.bookmarks().unwrap().is_empty());
+        assert!(state.tessera().unwrap().paused);
+        assert!(state.rules_unconfirmed());
     }
     #[test]
     fn corrupt_or_traversing_bundle_and_newer_formats_never_publish() {

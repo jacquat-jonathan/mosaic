@@ -2656,19 +2656,31 @@ impl FileService {
     /// file bookmarks at all while the folder rules can't be read).
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let rules = self.rules().ok();
+        // A saved search or query that names a hidden folder would tell its name.
+        let names_hidden = |text: &str| {
+            let text = path_key(text);
+            rules.as_ref().is_none_or(|rules| {
+                rules.iter().any(|r| {
+                    r.access == Access::Hidden
+                        && !r.path.is_empty()
+                        && text.contains(&path_key(&r.path))
+                })
+            })
+        };
         crate::vault_state::bookmarks_for(self.vault.root())
             .unwrap_or_default()
             .into_iter()
             .filter(|path| {
-                path.starts_with("search:")
-                    || path.starts_with("query:")
-                    || rules.as_ref().is_some_and(|rules| {
-                        let real = self
-                            .vault
-                            .canonical_rel(path)
-                            .unwrap_or_else(|_| path.clone());
-                        Context::visible(rules, &real)
-                    })
+                if path.starts_with("search:") || path.starts_with("query:") {
+                    return !names_hidden(path);
+                }
+                rules.as_ref().is_some_and(|rules| {
+                    let real = self
+                        .vault
+                        .canonical_rel(path)
+                        .unwrap_or_else(|_| path.clone());
+                    Context::visible(rules, &real)
+                })
             })
             .map(|path| Bookmark {
                 // Saved searches and structured queries always "exist".

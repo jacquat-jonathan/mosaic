@@ -450,3 +450,24 @@ fn move_history_restore_and_render() {
         "Home.md moved: not found"
     );
 }
+
+#[test]
+fn preferences_leave_out_paths_hidden_from_agents() {
+    let dir = fixture();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join("Private")).unwrap();
+    std::fs::write(root.join("Private/Diary.md"), "d").unwrap();
+    let settings = root.join(".test-settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let key = root.to_str().unwrap();
+    let config = serde_json::json!({
+        "vault_preferences": { key: { "startup_note": "Private/Diary.md", "new_note_folder": "Inbox" } },
+        "agent_rules": { key: [{ "path": "Private", "access": "hidden" }] },
+    });
+    std::fs::write(settings.join("settings.json"), config.to_string()).unwrap();
+    let prefs = json(&root, &["preferences"]);
+    assert_eq!(prefs["startup_note"], "");
+    assert_eq!(prefs["new_note_folder"], "Inbox");
+    let text = mosaic(&root, &["preferences"], None);
+    assert!(!text.stdout.contains("Private"), "{}", text.stdout);
+}

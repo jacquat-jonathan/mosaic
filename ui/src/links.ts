@@ -18,13 +18,22 @@ export interface WikiLink {
   alias: string | null;
 }
 
+/** A wiki link or embed: `!` in group 1, the text between the brackets in group 2. Mirrors `WIKI` in
+ * crates/mosaic-core/src/parse.rs; both are tested against fixtures/markdown.json. */
+export const WIKI_RE = /(!?)\[\[([^[\]\n]+?)\]\]/g;
+
+/** A #tag: the character before it in group 1, the tag without `#` in group 2. Mirrors `TAG` in
+ * crates/mosaic-core/src/parse.rs; both are tested against fixtures/markdown.json. */
+export const TAG_RE = /(^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
+
 export function parseWikiLink(inner: string): WikiLink {
   let rest = inner;
   let alias: string | null = null;
   const bar = rest.indexOf("|");
   if (bar >= 0) {
     alias = rest.slice(bar + 1).trim() || null;
-    rest = rest.slice(0, bar);
+    // `\|` is the pipe escaped inside a table cell; the backslash isn't part of the target.
+    rest = rest.slice(0, rest[bar - 1] === "\\" ? bar - 1 : bar);
   }
   let block: string | null = null;
   const caret = rest.indexOf("^");

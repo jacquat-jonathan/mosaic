@@ -19,7 +19,8 @@ const MAX_INDEXED_BYTES: u64 = 2 * 1024 * 1024;
 /// 2: Excalidraw text only, canvas backlink context, chart data files as embeds.
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
 /// 4: checkbox tasks (`tasks`), for task queries.
-const SCHEMA_VERSION: i64 = 4;
+/// 5: escaped-pipe aliases in tables, anchor links, fences in list items, byte order marks.
+const SCHEMA_VERSION: i64 = 5;
 
 pub struct Index {
     conn: Connection,

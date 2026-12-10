@@ -36,8 +36,8 @@ afterEach(() => {
 describe("browser mock file and query behavior", () => {
   it("validates paths and exercises create, copy, import, list, read and delete operations", async () => {
     expect(await mockCommands.currentVault()).toBeNull();
-    await invoke("open_vault", { path: "/mock/coverage" });
-    expect(await mockCommands.currentVault()).toMatchObject({ root: "/mock/coverage" });
+    await invoke("open_vault", { path: "/mock/vault" });
+    expect(await mockCommands.currentVault()).toMatchObject({ root: "/mock/vault" });
     expect(await mockCommands.lastVault()).toBeNull();
     expect(await mockCommands.recentVaults()).toHaveLength(3);
     await mockCommands.forgetVault("unused");
@@ -48,10 +48,10 @@ describe("browser mock file and query behavior", () => {
     await rejects("create_file", { path: "wrong.md", content: "", root: "/another" }, "invalid");
 
     await invoke("make_dir", { path: "Coverage/Nested" });
-    await invoke("create_file", { path: "Coverage/Nested/a.md", content: "Alpha #one", root: "/mock/coverage" });
+    await invoke("create_file", { path: "Coverage/Nested/a.md", content: "Alpha #one", root: "/mock/vault" });
     await rejects(
       "create_file",
-      { path: "Coverage/Nested/a.md", content: "duplicate", root: "/mock/coverage" },
+      { path: "Coverage/Nested/a.md", content: "duplicate", root: "/mock/vault" },
       "already_exists",
     );
     await invoke("copy_path", { from: "Coverage/Nested/a.md", to: "Coverage/copy.md" });
@@ -91,24 +91,24 @@ describe("browser mock file and query behavior", () => {
       path: "Coverage target.md",
       content: "# Coverage target\n",
       expectedHash: null,
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await invoke("write_file", {
       path: "Coverage source.md",
       content: "Coverage target is plain here.\n[[Coverage target]] and ![[Coverage target]].\n",
       expectedHash: null,
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await rejects(
       "write_file",
-      { path: "Coverage target.md", content: "stale", expectedHash: "bad", root: "/mock/coverage" },
+      { path: "Coverage target.md", content: "stale", expectedHash: "bad", root: "/mock/vault" },
       "conflict",
     );
     await invoke("write_file", {
       path: "Coverage target.md",
       content: "# Updated\n",
       expectedHash: created.hash,
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
 
     expect(await invoke<Array<unknown>>("search", { query: "", limit: 10 })).toEqual([]);
@@ -119,7 +119,7 @@ describe("browser mock file and query behavior", () => {
     await invoke("create_file", {
       path: "Coverage mention.md",
       content: "A Coverage target mention without a link.",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     const mentions = await invoke<Array<{ line: number; text: string }>>("unlinked_mentions", {
       path: "Coverage target.md",
@@ -136,7 +136,7 @@ describe("browser mock file and query behavior", () => {
     await invoke("create_file", {
       path: "Coverage alias.md",
       content: "A shorter label.",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await invoke("link_mention", {
       source: "Coverage alias.md",
@@ -178,7 +178,7 @@ describe("browser mock file and query behavior", () => {
       path: "Coverage tasks.md",
       content:
         "---\ntags: [coverage, nested/tag]\npriority: high\n---\n# Tasks\n- [ ] Open task 📅 2026-10-20\n  - [x] Child task\n- [>] Moved task\n- [-] Cancelled task\n",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     for (const query of [
       "tag:coverage show:priority sort:-title limit:2",
@@ -240,18 +240,18 @@ describe("browser mock file and query behavior", () => {
 
     await invoke("set_vault_preferences", {
       patch: { daily_format: "DD-MM-YYYY", folder_colors: { Coverage: "#fff" } },
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     expect(await invoke<Record<string, unknown>>("vault_preferences")).toMatchObject({ daily_format: "DD-MM-YYYY" });
     await rejects("set_vault_preferences", { patch: {}, root: "/wrong" }, "invalid");
-    await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/coverage" });
+    await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/vault" });
     await rejects("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" }, "invalid");
     await invoke("delete_path", { path: "Coverage/28-10-2026.md" });
     await invoke("set_vault_preferences", {
       patch: { daily_format: "YYYYMMDD" },
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
-    await invoke("create_file", { path: "Coverage/20261029.md", content: "# Daily", root: "/mock/coverage" });
+    await invoke("create_file", { path: "Coverage/20261029.md", content: "# Daily", root: "/mock/vault" });
     await invoke("days", { from: "2026-10-29", to: "2026-10-29", today: "2026-10-29" });
   });
 
@@ -279,7 +279,7 @@ describe("browser mock file and query behavior", () => {
     await invoke("create_file", {
       path: "Templates/Coverage.md",
       content: "# {{title}}\n{{date}} {{time}} {{weekday}}",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await invoke("set_template_config", {
       config: {
@@ -1059,7 +1059,7 @@ describe("browser mock integrations", () => {
     expect(await invoke("proposal_content", { id: 99999 })).toBeNull();
     expect(await invoke("proposal_base", { id: createdId })).toBeNull();
     expect(await invoke<Array<unknown>>("proposals", { includeDecided: false })).toHaveLength(3);
-    await invoke("write_file", { path: "Welcome.md", content: "changed", expectedHash: null, root: "/mock/coverage" });
+    await invoke("write_file", { path: "Welcome.md", content: "changed", expectedHash: null, root: "/mock/vault" });
     await rejects("accept_proposal", { id: editedId, force: false, content: null }, "conflict");
     await invoke("accept_proposal", { id: editedId, force: true, content: "override" });
     await invoke("accept_proposal", { id: createdId, force: false, content: "custom" });

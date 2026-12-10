@@ -1020,6 +1020,49 @@
           "error": "conflict"
         }
       ]
+    },
+    {
+      "name": "a write based on a hash fails when the file is gone",
+      "files": {
+        "Contract/Gone/Note.md": "one"
+      },
+      "steps": [
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Gone/Note.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Gone/Missing.md",
+            "content": "two",
+            "expectedHash": "$last.hash",
+            "root": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Gone/Missing.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Gone/Missing.md",
+            "content": "new",
+            "expectedHash": null,
+            "root": null
+          },
+          "expect": {
+            "path": "Contract/Gone/Missing.md"
+          }
+        }
+      ]
     }
   ]
 }

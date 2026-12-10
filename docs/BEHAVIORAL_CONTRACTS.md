@@ -29,6 +29,13 @@ scenario yet). `contract.test.ts` fails when a command is in neither, in both, o
 so a new command needs a scenario or a stated reason. The mock calls its commands by Tauri name
 through a table it reads from `bindings.ts` itself, so argument names and order can't drift.
 
+The mock also behaves like the app where the UI's races depend on it (`mock.vault.test.ts`): about
+100 ms after any change to the vault it sends one `vault-changed` naming the changed paths, as the
+watcher echoes the app's own writes; each vault root keeps its own files, history, proposals,
+bookmarks, rules, planner and workflow runs (`/mock/vault` holds the sample notes, other roots start
+empty); and paths ignore case like APFS while keeping the case they were created with. Tests that
+need the echo use fake timers or wait for it; `resetMock` drops a pending one.
+
 Add a scenario and corresponding command support to **both** runners in the same change. Never
 skip an unknown command or infer success from a missing field. Use fixed timestamps where date
 formatting matters and avoid comparing nondeterministic IDs/times across implementations.

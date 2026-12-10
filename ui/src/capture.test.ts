@@ -95,7 +95,8 @@ describe("capture", () => {
     const stop = await startVaultSync();
     try {
       await capture("daily", "seen in the editor", at);
-      expect(externalChange).toHaveBeenCalledWith(path);
+      // The watcher reports the write a moment later, like the app's own file watcher.
+      await vi.waitFor(() => expect(externalChange).toHaveBeenCalledWith(path));
     } finally {
       stop();
     }

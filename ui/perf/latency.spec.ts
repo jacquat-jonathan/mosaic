@@ -73,8 +73,18 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
     }, repetition);
     await expect(editor).toContainText(`Burst sample ${repetition}`);
     samples.push({ name: "browser.mock_burst_50_to_screen_1000", unit: "ms", value: performance.now() - start });
-    start = performance.now();
+    // Each mock vault keeps its own files, as in the app: leave for an empty vault (not timed),
+    // then time the switch back to the 1,000-note vault.
     await page.evaluate(async (repetition) => {
+      const m = (
+        window as unknown as {
+          __mosaic: { useVault: { getState(): { openVault(p: string): Promise<void> } } };
+        }
+      ).__mosaic;
+      await m.useVault.getState().openVault(`/mock/perf-${repetition}`);
+    }, repetition);
+    start = performance.now();
+    await page.evaluate(async () => {
       const m = (
         window as unknown as {
           __mosaic: {
@@ -88,12 +98,12 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
           };
         }
       ).__mosaic;
-      const root = `/mock/perf-${repetition}`;
+      const root = "/mock/vault";
       await m.useVault.getState().openVault(root);
       if (m.useVault.getState().vault?.root !== root) throw new Error("Vault switch did not commit");
       if (m.useVault.getState().entries.filter((e) => e.path.startsWith("Perf/") && !e.is_dir).length !== 1000)
         throw new Error("Fixture lost notes during switch");
-    }, repetition);
+    });
     await expect(page.getByRole("treeitem", { name: /^Welcome/ })).toBeVisible();
     samples.push({ name: "browser.mock_vault_switch_1000", unit: "ms", value: performance.now() - start });
     await page.evaluate(async () => {

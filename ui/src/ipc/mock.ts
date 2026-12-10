@@ -53,8 +53,101 @@ interface MockFile {
   unreadable?: boolean;
 }
 
-const files = new Map<string, MockFile>();
-const dirs = new Set<string>();
+/** Like APFS: a path is found whatever the case it's asked in, and keeps the case it was made with. */
+const fold = (p: string) => p.normalize("NFC").toLowerCase();
+
+/** Paths the app's own changes touched; the watcher reports them as one `vault-changed` (see `echo`). */
+const pendingEcho = new Set<string>();
+let echoTimer: ReturnType<typeof setTimeout> | null = null;
+/** Off while the mock fills or swaps its own state, which no watcher would see. */
+let echoing = true;
+/** Like the real watcher, which reports the app's own writes too: about 100 ms after a change to the
+ *  vault, one `vault-changed` names every path changed since. A vault switch drops what's pending. */
+function echo(path: string) {
+  if (!echoing) return;
+  pendingEcho.add(path);
+  if (echoTimer) return;
+  const root = mockRoot;
+  echoTimer = setTimeout(() => {
+    echoTimer = null;
+    const paths = [...pendingEcho];
+    pendingEcho.clear();
+    if (root === mockRoot && typeof window !== "undefined") emit("vault-changed", { paths, root_missing: false });
+  }, 100);
+}
+function cancelEcho() {
+  if (echoTimer) clearTimeout(echoTimer);
+  echoTimer = null;
+  pendingEcho.clear();
+}
+
+/** The vault's files by path, case-insensitive like APFS; every change is echoed like the watcher. */
+class PathMap<V> extends Map<string, V> {
+  private stored = new Map<string, string>();
+  /** The path as it is stored, in the case it was created with. */
+  storedKey(key: string) {
+    return this.stored.get(fold(key));
+  }
+  override get(key: string) {
+    const at = this.stored.get(fold(key));
+    return at === undefined ? undefined : super.get(at);
+  }
+  override has(key: string) {
+    return this.stored.has(fold(key));
+  }
+  override set(key: string, value: V) {
+    // `stored` is unset while Map's constructor runs; nothing is added then.
+    if (!this.stored) return super.set(key, value);
+    const at = this.stored.get(fold(key)) ?? key;
+    this.stored.set(fold(key), at);
+    echo(at);
+    return super.set(at, value);
+  }
+  override delete(key: string) {
+    const at = this.stored.get(fold(key));
+    if (at === undefined) return false;
+    this.stored.delete(fold(key));
+    echo(at);
+    return super.delete(at);
+  }
+  override clear() {
+    this.stored.clear();
+    super.clear();
+  }
+}
+/** The vault's folders, case-insensitive like `PathMap`. */
+class PathSet extends Set<string> {
+  private stored = new Map<string, string>();
+  storedKey(key: string) {
+    return this.stored.get(fold(key));
+  }
+  override has(key: string) {
+    return this.stored.has(fold(key));
+  }
+  override add(key: string) {
+    if (!this.stored) return super.add(key);
+    if (this.stored.has(fold(key))) return this;
+    this.stored.set(fold(key), key);
+    echo(key);
+    return super.add(key);
+  }
+  override delete(key: string) {
+    const at = this.stored.get(fold(key));
+    if (at === undefined) return false;
+    this.stored.delete(fold(key));
+    echo(at);
+    return super.delete(at);
+  }
+  override clear() {
+    this.stored.clear();
+    super.clear();
+  }
+}
+
+const files = new PathMap<MockFile>();
+const dirs = new PathSet();
+/** A path in the case the vault stores it, if it exists. */
+const storedPath = (p: string) => files.storedKey(p) ?? dirs.storedKey(p) ?? p;
 let opened = false;
 let mockRoot = "/mock/vault";
 let mockGeneration = 0;
@@ -961,7 +1054,83 @@ function seed() {
  * outside the vault, like the core does (crates/mosaic-core/src/vault.rs, `list_shown` / `read_shown`).
  */
 const hiddenFiles = new Map<string, string>();
+echoing = false;
 seed();
+echoing = true;
+
+/** The vault the mock starts with, holding the sample notes; any other root starts empty. */
+const DEFAULT_ROOT = "/mock/vault";
+/** Everything one vault owns, like the core keeps per vault: its files, history and proposals,
+ *  bookmarks and folder rules, planner database and workflow runs. App-wide state (updates, calendar
+ *  subscriptions, chat) is shared, as in the app. Templates and preferences are already kept by root. */
+function vaultState() {
+  return {
+    files: [...files],
+    dirs: [...dirs],
+    hiddenFiles: [...hiddenFiles],
+    versions: [...versions],
+    nextVersion,
+    proposals: [...proposals],
+    bookmarks: [...bookmarks],
+    agentRules: [...agentRules],
+    plannerRevision,
+    plannerWorkSessions: [...plannerWorkSessions],
+    plannerEvents: [...plannerEvents],
+    plannerEventExceptions: [...plannerEventExceptions],
+    plannerEpics: [...plannerEpics],
+    plannerTasks: [...plannerTasks],
+    plannerTodos: [...plannerTodos],
+    plannerActivities: [...plannerActivities],
+    importedIcal: [...importedIcal],
+    tesseraRuns: [...tesseraRuns],
+    waitingSubjects: [...waitingSubjects],
+    workflowApprovals: [...workflowApprovals],
+    tesseraPausedAgents: [...tesseraPausedAgents],
+    tesseraPaused,
+  };
+}
+type VaultState = ReturnType<typeof vaultState>;
+const otherVaults = new Map<string, VaultState>();
+const refill = <T>(list: T[], items: T[]) => list.splice(0, list.length, ...items);
+const refillMap = <K, V>(map: Map<K, V>, items: [K, V][]) => {
+  map.clear();
+  for (const [k, v] of items) map.set(k, v);
+};
+/** Puts the current vault's state aside and brings in `root`'s (empty the first time). */
+function switchVault(root: string) {
+  if (root === mockRoot) return;
+  cancelEcho();
+  otherVaults.set(mockRoot, vaultState());
+  const next = otherVaults.get(root);
+  otherVaults.delete(root);
+  echoing = false;
+  refillMap(files, next?.files ?? []);
+  dirs.clear();
+  for (const d of next?.dirs ?? []) dirs.add(d);
+  refillMap(hiddenFiles, next?.hiddenFiles ?? []);
+  echoing = true;
+  refill(versions, next?.versions ?? []);
+  nextVersion = next?.nextVersion ?? 1;
+  refill(proposals, next?.proposals ?? []);
+  bookmarks = next?.bookmarks ?? [];
+  agentRules = next?.agentRules ?? [];
+  plannerRevision = next?.plannerRevision ?? 0;
+  refill(plannerWorkSessions, next?.plannerWorkSessions ?? []);
+  refill(plannerEvents, next?.plannerEvents ?? []);
+  refillMap(plannerEventExceptions, next?.plannerEventExceptions ?? []);
+  refill(plannerEpics, next?.plannerEpics ?? []);
+  refill(plannerTasks, next?.plannerTasks ?? []);
+  refill(plannerTodos, next?.plannerTodos ?? []);
+  refill(plannerActivities, next?.plannerActivities ?? []);
+  importedIcal.clear();
+  for (const i of next?.importedIcal ?? []) importedIcal.add(i);
+  refill(tesseraRuns, next?.tesseraRuns ?? []);
+  refillMap(waitingSubjects, next?.waitingSubjects ?? []);
+  refillMap(workflowApprovals, next?.workflowApprovals ?? []);
+  refill(tesseraPausedAgents, next?.tesseraPausedAgents ?? []);
+  tesseraPaused = next?.tesseraPaused ?? false;
+  mockRoot = root;
+}
 
 /** Adds a hidden file to the mock vault (tests). */
 export function mockHiddenFile(path: string, content: string) {
@@ -1059,7 +1228,9 @@ export function resetMock() {
   workflowApprovals.clear();
   approveExistingWorkflows = true;
   opened = false;
-  mockRoot = "/mock/vault";
+  mockRoot = DEFAULT_ROOT;
+  otherVaults.clear();
+  cancelEcho();
   for (const timer of updateTimers) clearTimeout(timer);
   updateTimers = [];
   updateBuilt = false;
@@ -1288,7 +1459,7 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { path };
     opened = true;
     mockGeneration++;
-    mockRoot = String(a.path ?? "/mock/vault");
+    switchVault(String(a.path ?? DEFAULT_ROOT));
     return { root: mockRoot, name: "Mock vault", session: mockSession() };
   },
   queryNotes: async (query) => {
@@ -1306,10 +1477,7 @@ export const mockCommands: typeof commands = {
       if (!m || taskLabel(m[3].slice(1).trim()) !== a.text) throw err("conflict", String(a.path));
       lines[i] =
         `${m[1]}${a.done ? "x" : " "}${a.done ? m[3] : m[3].replace(/\s*<!--\s*mosaic:state=done\s*-->/g, "")}`;
-      f.content = lines.join("\n");
-      f.mtime = Date.now();
-      emit("vault-changed", { paths: [path], root_missing: false });
-      return { path, hash: hash(f.content) };
+      return write(storedPath(path), lines.join("\n"));
     }
   },
   setTaskWorkflow: async (path, line, text, expectedState, next) => {
@@ -1326,7 +1494,6 @@ export const mockCommands: typeof commands = {
       lines[i] = `${m[1]}${a.next === "done" ? "x" : " "}${m[3]}${annotatedTask(m[4], a.next as WorkflowState)}`;
       write(String(a.path), lines.join("\n"));
       track(String(a.path), "edited", lines.join("\n"));
-      emit("vault-changed", { paths: [path], root_missing: false });
       return { path, hash: hash(files.get(path)!.content) };
     }
   },
@@ -2672,7 +2839,6 @@ export const mockCommands: typeof commands = {
     if (accepted === null) files.delete(p.path);
     else write(p.path, accepted);
     track(p.path, p.action, accepted, { source: "agent", actor: p.actor });
-    emit("vault-changed", { paths: [p.path], root_missing: false });
     Object.assign(p, { status: "accepted", reason: null, decided: Date.now() });
     return p.path;
   },
@@ -2899,6 +3065,8 @@ export const mockCommands: typeof commands = {
     {
       const p = norm(a.path);
       const cur = files.get(p);
+      // Like the core: a hash says which version the edit is based on, so a missing file is gone.
+      if (a.expectedHash && !cur) throw err("not_found", `not found: ${p}`);
       if (a.expectedHash && cur && hash(cur.content) !== a.expectedHash) {
         throw { code: "conflict", message: `file changed: ${p}`, current_hash: hash(cur.content) };
       }
@@ -2916,8 +3084,6 @@ export const mockCommands: typeof commands = {
     const next = `${cur && !cur.endsWith("\n") ? `${cur}\n` : cur}${content}`;
     const out = write(p, next);
     track(p, existed ? "edited" : "created", next);
-    // The real watcher reports the write to every window, the main one included.
-    emit("vault-changed", { paths: [p], root_missing: false });
     return out;
   },
   makeDir: async (path, generation) => {
@@ -2934,7 +3100,7 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
-      const from = norm(a.from);
+      const from = storedPath(norm(a.from));
       const to = norm(a.to);
       if (!exists(from)) throw err("not_found", `not found: ${from}`);
       if (exists(to) && from.toLowerCase() !== to.toLowerCase()) throw err("already_exists", `already exists: ${to}`);
@@ -3016,7 +3182,7 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     {
-      const p = norm(a.path);
+      const p = storedPath(norm(a.path));
       if (!exists(p)) throw err("not_found", `not found: ${p}`);
       const under = (x: string) => x === p || x.startsWith(`${p}/`);
       for (const k of [...files.keys()])
@@ -3128,7 +3294,6 @@ export const mockCommands: typeof commands = {
         write(v.path, prev.content ?? "");
         track(v.path, "restored", prev.content);
       }
-      emit("vault-changed", { paths: [v.path], root_missing: false });
       return v.path;
     }
   },

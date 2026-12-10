@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **AI apps notice when you switch vaults:** an AI app connected without a fixed vault now has its first request after you switch vaults in Mosaic turned down once with an explanation, so a note or task meant for the previous vault isn't written into the new one unnoticed. Its pending proposals in the previous vault stay its own.
 - **AI calendar subscriptions stay on the public web:** an AI app can no longer subscribe to a calendar feed on your Mac or your local network, and a workflow can add or change calendar subscriptions only when it also has `web: true`.
 - **A note's name or selected text can't pass as instructions to the AI:** the name of a new note that starts a workflow, and the note, attachments and selected text you send with a chat message, now reach the AI as clearly marked data instead of being written into its instructions or into your own words.
 - **Workflows started from the chat keep their limits:** a workflow you run with `/name` in the AI chat now changes directly only the folders its `may-change` lists and proposes every other change for review, as in **Workflows**, and it gets web access only when the workflow has `web: true`. A plain chat is unchanged.

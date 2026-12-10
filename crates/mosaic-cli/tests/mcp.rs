@@ -890,8 +890,23 @@ fn without_a_vault_it_follows_the_app() {
     let (_, files) = c.call("list_files", json!({}));
     assert_eq!(files[0]["path"], "In A.md");
 
-    // The human switches vaults in the app: the next call works on the new one.
+    // The human switches vaults in the app: the next call is refused once, naming both vaults,
+    // and clients are told to relist resources and prompts.
     open_in_app(&settings, &b);
+    c.notifications.clear();
+    let (err, changed) = c.call("create_file", json!({ "path": "New.md", "content": "hi" }));
+    assert!(err, "{changed}");
+    assert_eq!(changed["code"], "vault_changed");
+    assert_eq!(changed["to"], b.display().to_string());
+    assert!(!b.join("New.md").exists() && !a.join("New.md").exists());
+    assert!(
+        c.notifications
+            .iter()
+            .any(|n| n == "notifications/resources/list_changed"),
+        "{:?}",
+        c.notifications
+    );
+    // Made again, it works on the new one.
     let (err, _) = c.call("create_file", json!({ "path": "New.md", "content": "hi" }));
     assert!(!err);
     assert!(b.join("New.md").exists());
@@ -923,8 +938,10 @@ fn following_the_app_keeps_the_may_change_restriction() {
     assert!(!err, "{before}");
     assert!(before["review"].is_number(), "{before}");
 
-    // The person switches vaults in the app.
+    // The person switches vaults in the app; the first call after it is refused once.
     open_in_app(&settings, &b);
+    let (err, changed) = c.call("list_files", json!({}));
+    assert!(err && changed["code"] == "vault_changed", "{changed}");
     let (err, after) = c.call(
         "edit_file",
         json!({ "path": "Outside.md", "content": "agent\n" }),
@@ -950,6 +967,12 @@ fn following_the_app_keeps_the_may_change_restriction() {
     let (err, planner) = c.call("create_planner_task", json!({ "title": "Sneaky" }));
     assert!(err, "{planner}");
     assert_eq!(planner["code"], "denied");
+    // Back in the first vault, the proposal made there is still this session's own.
+    open_in_app(&settings, &a);
+    let (err, changed) = c.call("list_files", json!({}));
+    assert!(err && changed["code"] == "vault_changed", "{changed}");
+    let (err, withdrawn) = c.call("withdraw_proposal", json!({ "id": before["review"] }));
+    assert!(!err, "{withdrawn}");
 }
 
 /// A restricted server started before any vault is open applies `--may-change` to the vault it

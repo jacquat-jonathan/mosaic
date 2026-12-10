@@ -56,6 +56,21 @@ fn ok<T: Serialize>(value: T) -> ToolResult {
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
 }
 
+/// The one-time refusal after the app switched vaults (see `MosaicMcp::switched`).
+fn vault_changed(from: &std::path::Path, to: &std::path::Path) -> String {
+    serde_json::json!({
+        "code": "vault_changed",
+        "from": from.display().to_string(),
+        "to": to.display().to_string(),
+        "message": format!(
+            "Not run: the person switched the Mosaic app from the vault at {} to the vault at {}, and this server now works on the new one. Paths, files and proposals you saw before belong to the old vault. If this call is meant for the new vault, make it again; otherwise tell the person.",
+            from.display(),
+            to.display()
+        ),
+    })
+    .to_string()
+}
+
 fn err(e: Error) -> String {
     serde_json::to_string(&e).unwrap_or_else(|_| e.to_string())
 }
@@ -1200,6 +1215,9 @@ pub struct MosaicMcp {
     actor: Arc<RwLock<Option<String>>>,
     /// This session's proposal token, kept across vault reopens (see `proposal_session_token`).
     proposal_session: String,
+    /// Follow mode: the vault the app switched away from and the one it switched to, until the
+    /// next tool call is refused once to tell the agent (see `call_tool`).
+    switched: Arc<Mutex<Option<(PathBuf, PathBuf)>>>,
     tool_router: ToolRouter<Self>,
     /// The app's calendar subscriptions (see `subscriptions`); `None` without an app data folder.
     feeds: Option<Arc<dyn subscriptions::Feeds>>,
@@ -1232,6 +1250,7 @@ impl MosaicMcp {
                 ws.map(|w| Arc::new(w.with_proposal_session(&proposal_session))),
             )),
             proposal_session,
+            switched: Default::default(),
             mode,
             pinned,
             may_change,
@@ -1326,6 +1345,13 @@ impl MosaicMcp {
             };
             if !unchanged {
                 return slot.clone();
+            }
+            if let Some(old) = &current {
+                // The agent's next call is refused once, and clients relist resources and prompts.
+                *self.switched.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some((old.vault.root().to_path_buf(), root.clone()));
+                self.announced
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
             }
             *slot = Some(next.clone());
             return Some(next);
@@ -3005,6 +3031,19 @@ impl ServerHandler for MosaicMcp {
         if request.name != "vault_guide" && self.open_vault(&context.peer).await.is_none() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(self.no_vault())]).into());
         }
+        // The person switched vaults in the app since the agent's last call: refuse this one call,
+        // so a change meant for the old vault isn't made in the new one without the agent knowing.
+        if request.name != "vault_guide"
+            && let Some((from, to)) = self
+                .switched
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+        {
+            return Ok(
+                CallToolResult::error(vec![ContentBlock::text(vault_changed(&from, &to))]).into(),
+            );
+        }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await
     }
@@ -3139,7 +3178,7 @@ impl ServerHandler for MosaicMcp {
             .map(|ws| ws.vault.root().display().to_string());
         let which = match (self.mode, root) {
             (VaultMode::FollowApp, Some(root)) => format!(
-                "the vault open in the Mosaic app (now {root}; it follows when the human switches vaults)"
+                "the vault open in the Mosaic app (now {root}; it follows when the human switches vaults, and the first call after a switch fails once with code vault_changed so you can check it was meant for the new vault)"
             ),
             (VaultMode::FollowApp, None) => "the vault open in the Mosaic app (none is open yet: until the human opens one, tools explain what to do)".to_string(),
             (VaultMode::Pinned, Some(root)) => format!("the Mosaic vault at {root}"),

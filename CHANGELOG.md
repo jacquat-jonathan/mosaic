@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Files restored during startup stay searchable:** a note deleted and recreated while Mosaic was scanning the vault at launch (a `git checkout` or `git stash pop`, for example) no longer drops out of search and backlinks until it changes again.
 - **Large notes and drawings keep their links:** a note or Excalidraw drawing over 2 MB, for example one with a pasted screenshot, now shows its backlinks, tags and tasks, and its links are updated when you rename the note they point to. Only search stops reading after its first 2 MB. Files over 32 MB are still not read; the AI `rebuild_index` tool reports how many.
 - **Faster search, queries and calendar in large vaults:** search builds excerpts only for the results it shows, query blocks and the calendar read only what they need from the index, and saving a note no longer indexes it a second time when the file watcher reports the same save.
 - **Fewer made-up links, tags and tasks:** an aliased link in a table (`[[Plan\|the plan]]`, as Mosaic's table editor writes it) now shows as a backlink on Plan and is updated when Plan is renamed; table-of-contents links like `[Install](#install)` no longer add tags; a code block indented inside a list item no longer adds tags, links or tasks from its code; and a note saved with a byte order mark keeps its properties, tags and title.

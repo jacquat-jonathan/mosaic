@@ -772,8 +772,18 @@ impl Index {
                 Err(error) => return Err(error),
             }
         }
+        // The plan listed these as gone, but a file can come back between the listing and this
+        // batch (a checkout, a delete-then-create save) and be indexed by the watcher meanwhile.
         for path in removed {
-            Self::delete_rows(&tx, path)?;
+            match vault.stat(path) {
+                Ok(now) if !now.is_dir => {
+                    Self::index_entry(&tx, vault, &now, true)?;
+                }
+                Ok(_) | Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
+                    Self::delete_rows(&tx, path)?
+                }
+                Err(error) => return Err(error),
+            }
         }
         tx.commit().map_err(sql_err)?;
         self.invalidate();
@@ -1525,6 +1535,20 @@ pub(crate) mod tests {
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+    }
+
+    #[test]
+    fn a_planned_removal_keeps_a_file_that_came_back() {
+        let (d, v, mut idx) = synced();
+        // Planned as removed, then recreated before the batch ran: it stays in the index.
+        idx.apply_sync(&v, &[], &["Ideas.md".to_string()]).unwrap();
+        assert!(idx.file_set().unwrap().contains("Ideas.md"));
+        // Still gone: forgotten.
+        idx.apply_sync(&v, &[], &["Nowhere.md".to_string()])
+            .unwrap();
+        fs::remove_file(d.path().join("Home.md")).unwrap();
+        idx.apply_sync(&v, &[], &["Home.md".to_string()]).unwrap();
+        assert!(!idx.file_set().unwrap().contains("Home.md"));
     }
 
     #[test]

@@ -5,7 +5,8 @@ import { Button, Notice, SegmentedControl } from "../../design-system/components
 import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDesign.css";
-import { api, inTauri, onPlannerChanged } from "../../ipc/api";
+import { api, inTauri } from "../../ipc/api";
+import { onPlannerReload } from "../../state/plannerChanges";
 import {
   errorMessage,
   type CalendarOverlayOccurrence,
@@ -244,19 +245,10 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   useEffect(() => {
     void load();
   }, [load]);
+  // Changes made elsewhere: one reload per burst, shared with the other planner views.
   useEffect(() => {
-    let off: (() => void) | undefined;
-    let active = true;
-    void onPlannerChanged((change) => {
-      if (change.root === root) void load();
-    }).then((value) => {
-      if (active) off = value;
-      else value();
-    });
-    return () => {
-      active = false;
-      off?.();
-    };
+    const subscription = onPlannerReload(root, () => void load());
+    return () => subscription.stop();
   }, [root, load]);
   const refreshSubscriptions = useCallback(
     async (force = false) => {

@@ -54,6 +54,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **To-do changes show in the planner's history:** adding, renaming, ticking, reordering, reminders and removing to-dos (including **Clear completed**) are now recorded in planner activity with who did it, so a to-do an AI app removed or rewrote can be found and its text read back. Connected AI apps can filter the activity feed to to-dos.
 - **Fewer Board and calendar reloads:** the planner no longer reloads a second time for its own changes when it notices them on disk.
 - **A faster month view:** with busy calendars subscribed, the month and week views draw faster, including while you drag something across them.
+- **Smoother planner while an AI app works:** when an AI app makes many planner changes in a row, the Board, to-do list, calendar and notifications reload once for the whole burst instead of once per change, and the Board no longer reloads again for a change it just made.
 
 ## 1.0.0 — 2026-12-09
 

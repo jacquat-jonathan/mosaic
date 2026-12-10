@@ -25,7 +25,8 @@ import {
 import "../../design-system/planning.css";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./boardView.css";
-import { api, inTauri, onPlannerChanged } from "../../ipc/api";
+import { api, inTauri } from "../../ipc/api";
+import { onPlannerReload, type PlannerReload } from "../../state/plannerChanges";
 import {
   errorMessage,
   type PlannerEpic,
@@ -116,7 +117,9 @@ function AvailableBoardView() {
     }
   };
   const mounted = useRef(true),
-    loadVersion = useRef(0);
+    loadVersion = useRef(0),
+    /** Changes made elsewhere reload the Board; its own reloads tell it which revision it shows. */
+    reloads = useRef<PlannerReload | null>(null);
   const isCurrent = useCallback(() => mounted.current && vault === useVault.getState().vault, [vault]);
   // The open task editor's unsaved edits. Leaving the Board, or opening another task, asks about them first.
   const draft = useRef<TaskDraft | null>(null),
@@ -230,10 +233,11 @@ function AvailableBoardView() {
       const valid = () => isCurrent() && version === loadVersion.current;
       setLoading(true);
       try {
+        // The revision is read first: the tasks read after it are at least that recent.
+        const nextSummary = await api.plannerSummary();
         const historical = lifecycle !== "active",
           trashed = lifecycle === "trash",
-          [nextSummary, rawEpics, rawTasks] = await Promise.all([
-            api.plannerSummary(),
+          [rawEpics, rawTasks] = await Promise.all([
             api.plannerEpics(historical, trashed),
             api.plannerTasks(historical, trashed),
           ]),
@@ -248,6 +252,7 @@ function AvailableBoardView() {
                   : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
           );
         if (!valid()) return;
+        reloads.current?.applied(nextSummary.revision);
         setSummary(nextSummary);
         setEpics(nextEpics);
         setTasks(nextTasks);
@@ -307,18 +312,9 @@ function AvailableBoardView() {
     }
   }, [request]);
   useEffect(() => {
-    let off: (() => void) | undefined;
-    let live = true;
-    void onPlannerChanged((change) => {
-      if (change.root === root) void load();
-    }).then((unsubscribe) => {
-      if (live) off = unsubscribe;
-      else unsubscribe();
-    });
-    return () => {
-      live = false;
-      off?.();
-    };
+    const subscription = onPlannerReload(root, () => void load());
+    reloads.current = subscription;
+    return () => subscription.stop();
   }, [root, load]);
   const focusTask = (id: string) =>
     requestAnimationFrame(() => {

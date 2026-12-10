@@ -20,7 +20,8 @@ import {
   type RefObject,
 } from "react";
 import { Button, Dialog, IconButton, Notice, TextField } from "../../design-system/components";
-import { api, onPlannerChanged } from "../../ipc/api";
+import { api } from "../../ipc/api";
+import { onPlannerReload } from "../../state/plannerChanges";
 import { errorMessage, type PlannerEpic, type PlannerTask, type PlannerTodo } from "../../ipc/types";
 import { openBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
@@ -119,19 +120,10 @@ export function TodoView() {
   useEffect(() => {
     void load();
   }, [load]);
+  // Changes made elsewhere: one reload per burst, shared with the other planner views.
   useEffect(() => {
-    let off: (() => void) | undefined;
-    let live = true;
-    void onPlannerChanged((change) => {
-      if (change.root === root) void load();
-    }).then((unsubscribe) => {
-      if (live) off = unsubscribe;
-      else unsubscribe();
-    });
-    return () => {
-      live = false;
-      off?.();
-    };
+    const subscription = onPlannerReload(root, () => void load());
+    return () => subscription.stop();
   }, [root, load]);
   // Reminder chips turn "due" with the clock.
   useEffect(() => {

@@ -751,8 +751,9 @@ impl Index {
             .map_err(sql_err)?;
         for e in changed {
             match vault.stat(&e.path) {
+                // Sync and full rebuilds re-extract every file they're given, unchanged or not.
                 Ok(now) if !now.is_dir => {
-                    Self::index_entry(&tx, vault, &now)?;
+                    Self::index_entry(&tx, vault, &now, true)?;
                 }
                 Ok(_) | Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
                     Self::delete_rows(&tx, &e.path)?
@@ -780,10 +781,10 @@ impl Index {
         match vault.stat(path) {
             Ok(e) if e.is_dir => {
                 for child in vault.list(path, true)?.into_iter().filter(|c| !c.is_dir) {
-                    changed |= Self::index_entry(&tx, vault, &child)?;
+                    changed |= Self::index_entry(&tx, vault, &child, false)?;
                 }
             }
-            Ok(e) => changed = Self::index_entry(&tx, vault, &e)?,
+            Ok(e) => changed = Self::index_entry(&tx, vault, &e, false)?,
             Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
                 changed = true;
                 Self::delete_rows(&tx, path)?;
@@ -825,9 +826,15 @@ impl Index {
         Ok(())
     }
 
-    /// Indexes one file; false when the index already held exactly this content (an app save
-    /// followed by its watcher event, or a folder event over unchanged files), which is left as is.
-    fn index_entry(tx: &rusqlite::Transaction, vault: &Vault, e: &Entry) -> Result<bool> {
+    /// Indexes one file. Unless `force`, a file whose content the index already holds (an app save
+    /// followed by its watcher event, or a folder event over unchanged files) is left as is and
+    /// false is returned.
+    fn index_entry(
+        tx: &rusqlite::Transaction,
+        vault: &Vault,
+        e: &Entry,
+        force: bool,
+    ) -> Result<bool> {
         let kind = e.kind.unwrap_or(FileKind::Other);
         let text = if kind.is_text() && e.size <= MAX_INDEXED_BYTES {
             // Invalid UTF-8 is a non-text file; an unreadable text file is an index failure.
@@ -856,7 +863,7 @@ impl Index {
             )
             .optional()
             .map_err(sql_err)?;
-        if let Some((k, size, mtime, h)) = stored
+        if let Some((k, size, mtime, h)) = stored.filter(|_| !force)
             && k == kind_name
             && h == hash
         {

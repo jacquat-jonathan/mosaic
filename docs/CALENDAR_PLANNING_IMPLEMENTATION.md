@@ -255,6 +255,8 @@ features. The new Plan UI never silently mixes them with planner objects.
 - Fetch in Rust, not the webview. Only user-configured HTTPS subscriptions are allowed; normalize
   `webcal://` to HTTPS.
 - Initial limits: 15-second timeout, five redirects, 10 MB response cap and a descriptive parser error.
+- Feeds are fetched only from public internet addresses: the host of the link, of every redirect and of a feed link found on a calendar web page must resolve only to public IPs (not loopback, private, link-local or shared address space), and a page may only lead to a feed on its own site. Redirects never send the feed URL as `Referer`.
+- The `security` tool receives the feed URL on stdin (`security -i`, hex-encoded with `-X`), never in its arguments.
 - Use ETag and Last-Modified validators. Refresh on vault open, every five minutes while open, when the
   app regains focus after inactivity, and on manual Refresh.
 - Keep the last successful cache on failure and show last-success time plus a non-blocking warning.

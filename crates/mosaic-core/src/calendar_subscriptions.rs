@@ -148,28 +148,60 @@ impl SecretStore for Keychain {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+const KEYCHAIN_SERVICE: &str = "com.mosaic.calendar-subscription";
+
+/// The `security -i` command line that stores `value` for `id`. It goes to the tool on stdin, never
+/// in its arguments, so the feed URL and its token don't show in the process list; the value is
+/// hex (`-X`), so nothing in it needs quoting.
+#[cfg(any(target_os = "macos", test))]
+fn keychain_add_command(id: &str, value: &str) -> Result<String> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+        return Err(Error::Invalid(
+            "calendar subscription secret id is invalid".into(),
+        ));
+    }
+    let hex = value
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(format!(
+        "add-generic-password -U -s {KEYCHAIN_SERVICE} -a {id} -X {hex}\n"
+    ))
+}
+
 #[cfg(target_os = "macos")]
 mod keychain {
+    use super::{KEYCHAIN_SERVICE as SERVICE, keychain_add_command};
     use crate::{Error, Result};
-    use std::process::Command;
-
-    const SERVICE: &str = "com.mosaic.calendar-subscription";
+    use std::io::Write;
+    use std::process::{Command, Stdio};
 
     pub(super) fn set(id: &str, value: &str) -> Result<()> {
-        let status = Command::new("/usr/bin/security")
-            .args([
-                "add-generic-password",
-                "-U",
-                "-s",
-                SERVICE,
-                "-a",
-                id,
-                "-w",
-                value,
-            ])
-            .status()
-            .map_err(|error| Error::Invalid(format!("could not access Keychain: {error}")))?;
-        if status.success() {
+        let command = keychain_add_command(id, value)?;
+        let access =
+            |error: std::io::Error| Error::Invalid(format!("could not access Keychain: {error}"));
+        let mut child = Command::new("/usr/bin/security")
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(access)?;
+        // Closing stdin after the one command ends the interactive session.
+        let written = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Invalid("could not access Keychain".into()))
+            .and_then(|mut stdin| stdin.write_all(command.as_bytes()).map_err(access));
+        let status = child.wait().map_err(access)?;
+        written?;
+        // Interactive mode doesn't report a failed command in its exit status: read it back.
+        if status.success() && get(id).is_ok_and(|stored| stored == value) {
             Ok(())
         } else {
             Err(Error::Invalid(
@@ -266,10 +298,10 @@ impl FeedFetcher for HttpFetcher {
     async fn fetch(&self, url: Url, validators: &Validators) -> Result<Option<DownloadedFeed>> {
         let client = match &self.client {
             Some(client) => client.clone(),
-            None => crate::http::client(Duration::from_secs(15))
+            None => crate::http::manual_redirect_client(Duration::from_secs(15))
                 .map_err(|_| Error::Invalid("could not initialize calendar download".into()))?,
         };
-        download_feed(&client, url, validators).await
+        download_feed(&client, url, validators, Addresses::Public).await
     }
 }
 
@@ -1086,10 +1118,128 @@ fn url_hash(url: &Url) -> String {
 }
 
 // Downloads a feed with `client`, following calendar web pages to the one feed they link to.
+/// Which addresses a feed may be fetched from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Addresses {
+    /// Only public internet addresses: a feed link (or a page or redirect it leads to) must not
+    /// make Mosaic probe the computer itself or the local network.
+    Public,
+    /// Also this computer, for tests against a local server.
+    #[cfg(test)]
+    AllowLoopback,
+}
+
+/// Whether `ip` is a public internet address (or loopback, when allowed).
+fn reachable_ip(ip: std::net::IpAddr, addresses: Addresses) -> bool {
+    use std::net::IpAddr;
+    #[cfg(test)]
+    if addresses == Addresses::AllowLoopback && ip.is_loopback() {
+        return true;
+    }
+    let _ = addresses;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || a == 0
+                // Shared address space (carrier-grade NAT) and benchmarking networks.
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 198 && (18..20).contains(&b)))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return reachable_ip(IpAddr::V4(v4), addresses);
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local (fc00::/7) and link-local (fe80::/10).
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Resolves `url`'s host (on a short-lived thread: name lookup blocks) and refuses it unless
+/// every address it has is allowed. The error never says what the host is or answered.
+async fn ensure_reachable(url: &Url, addresses: Addresses) -> Result<()> {
+    use std::future::poll_fn;
+    use std::net::ToSocketAddrs;
+    use std::sync::Mutex as StdMutex;
+    use std::task::{Poll, Waker};
+    let refused = || Error::Invalid("calendar feed address is not on the public internet".into());
+    let host = url
+        .host_str()
+        .ok_or_else(refused)?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let ips = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        vec![ip]
+    } else {
+        type Lookup = (
+            Option<std::io::Result<Vec<std::net::IpAddr>>>,
+            Option<Waker>,
+        );
+        let state = Arc::new(StdMutex::new((None, None) as Lookup));
+        let shared = state.clone();
+        std::thread::spawn(move || {
+            let result = (host.as_str(), port)
+                .to_socket_addrs()
+                .map(|addrs| addrs.map(|addr| addr.ip()).collect());
+            let mut state = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.0 = Some(result);
+            if let Some(waker) = state.1.take() {
+                waker.wake();
+            }
+        });
+        poll_fn(|context| {
+            let mut state = state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match state.0.take() {
+                Some(result) => Poll::Ready(result),
+                None => {
+                    state.1 = Some(context.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+        .map_err(|_| Error::Invalid("calendar feed could not be reached".into()))?
+    };
+    if ips.is_empty() || !ips.iter().all(|ip| reachable_ip(*ip, addresses)) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+/// Whether a calendar link found on `page` stays on its site (the same host, or one of them a
+/// subdomain of the other).
+fn same_site(link: &Url, page: &Url) -> bool {
+    let (Some(link), Some(page)) = (link.host_str(), page.host_str()) else {
+        return false;
+    };
+    let (link, page) = (link.to_ascii_lowercase(), page.to_ascii_lowercase());
+    link == page || link.ends_with(&format!(".{page}")) || page.ends_with(&format!(".{link}"))
+}
+
+// Downloads a feed with `client`, following calendar web pages to the one feed they link to.
+// Redirects are followed here rather than by the client, so every address is checked first.
 async fn download_feed(
     client: &reqwest::Client,
     mut url: Url,
     validators: &Validators,
+    addresses: Addresses,
 ) -> Result<Option<DownloadedFeed>> {
     let mut visited = HashSet::new();
     for _ in 0..4 {
@@ -1098,8 +1248,11 @@ async fn download_feed(
         }
         let hash = url_hash(&url);
         let mut compatible = false;
+        let mut target = url.clone();
+        let mut redirects = 0;
         let response = loop {
-            let mut request = client.get(url.clone()).header(
+            ensure_reachable(&target, addresses).await?;
+            let mut request = client.get(target.clone()).header(
                 ACCEPT,
                 "text/calendar, application/ics, text/html;q=0.8, */*;q=0.5",
             );
@@ -1120,6 +1273,30 @@ async fn download_feed(
                 .map_err(|_| Error::Invalid("calendar feed could not be reached".into()))?;
             if response.status() == reqwest::StatusCode::EXPECTATION_FAILED && !compatible {
                 compatible = true;
+                continue;
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            if response.status().is_redirection()
+                && let Some(location) = location
+            {
+                let next = target.join(location).map_err(|_| {
+                    Error::Invalid("calendar feed redirected to an invalid address".into())
+                })?;
+                if redirects >= 5 {
+                    return Err(Error::Invalid(
+                        "calendar feed redirected too many times".into(),
+                    ));
+                }
+                if target.scheme() == "https" && next.scheme() != "https" {
+                    return Err(Error::Invalid(
+                        "calendar feed redirected to an insecure address".into(),
+                    ));
+                }
+                redirects += 1;
+                target = next;
                 continue;
             }
             break response;
@@ -1174,7 +1351,13 @@ async fn download_feed(
                 url_hash: url_hash(&url),
             }));
         }
-        url = html_feed_url(&content, &final_url)?;
+        let link = html_feed_url(&content, &final_url)?;
+        if !same_site(&link, &final_url) {
+            return Err(Error::Invalid(
+                "This page links to a calendar on another site. Copy the calendar's own ICS or webcal link.".into(),
+            ));
+        }
+        url = link;
     }
     Err(Error::Invalid(
         "too many calendar page links; use a direct ICS subscription link".into(),

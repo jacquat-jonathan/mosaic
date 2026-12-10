@@ -1195,6 +1195,10 @@ fn launch(
     let mut child = command
         .current_dir(chat::claude_dir().map_err(|e| e.to_string())?)
         .env("PATH", chat::path_env())
+        .env(
+            mosaic_core::api::PROPOSAL_SESSION_ENV,
+            uuid::Uuid::new_v4().to_string(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

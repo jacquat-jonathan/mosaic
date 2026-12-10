@@ -59,9 +59,23 @@ pub struct Context {
     /// Direct-write paths and app-state scopes for one scheduled run (`--may-change`); other file
     /// writes become proposals and other app-state writes are refused.
     change_allowlist: Mutex<Option<ChangeAllowlist>>,
-    /// Proposals made or updated through this workspace (this MCP session or CLI command). An agent
-    /// under an allowlist may withdraw only these.
-    own_proposals: Mutex<std::collections::HashSet<i64>>,
+    /// This agent session's secret token, stored on the proposals it makes (see `PROPOSAL_SESSION_ENV`).
+    /// An agent under an allowlist may build on or withdraw only proposals carrying it.
+    proposal_session: Mutex<String>,
+}
+
+/// Environment variable carrying an agent session's proposal token across processes (see
+/// `Workspace::with_proposal_session`). Mosaic sets a fresh random one for each chat and workflow run.
+pub const PROPOSAL_SESSION_ENV: &str = "MOSAIC_AGENT_SESSION";
+
+/// The proposal token for a new agent session: `PROPOSAL_SESSION_ENV` when set (16 characters or
+/// more, see `Workspace::with_proposal_session`), else a fresh random one.
+pub fn proposal_session_token() -> String {
+    std::env::var(PROPOSAL_SESSION_ENV)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| t.len() >= 16)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
 /// App data an agent writes directly, outside the vault's files, so it can't be proposed for
@@ -430,7 +444,7 @@ impl Workspace {
             fixed_rules: Mutex::new(None),
             frozen_rules: Mutex::default(),
             change_allowlist: Mutex::new(None),
-            own_proposals: Mutex::default(),
+            proposal_session: Mutex::new(uuid::Uuid::new_v4().to_string()),
         });
         if let Some(history) = ctx.history.get() {
             ctx.close_refused_renames(&history.lock().unwrap_or_else(|p| p.into_inner()));
@@ -526,6 +540,21 @@ impl Workspace {
         self.planner.set_actor_context(None, Some(name));
     }
 
+    /// Continues an agent session across processes: proposals made with the same `token` (each
+    /// `mosaic` command of one workflow run, or an MCP server restarted by its client) count as
+    /// this session's own. Tokens shorter than 16 characters are ignored, so a guessable value
+    /// can't be used to take over another session's proposals.
+    pub fn with_proposal_session(self, token: &str) -> Self {
+        let token = token.trim();
+        if token.len() >= 16 {
+            *self
+                .proposal_session
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = token.to_string();
+        }
+        self
+    }
+
     /// The workflow run whose agent changes files through this workspace. Every version it records
     /// carries the run, so a note the run creates continues its workflow chain.
     pub fn with_run(self, run: u64) -> Self {
@@ -574,19 +603,19 @@ impl Context {
         }
     }
 
-    /// Remembers a proposal made or updated through this workspace (see `own_proposals`).
-    pub(crate) fn record_own_proposal(&self, id: i64) {
-        self.own_proposals
+    /// The token stored on this session's proposals (see `proposal_session`).
+    pub(crate) fn proposal_session(&self) -> String {
+        self.proposal_session
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(id);
+            .clone()
     }
 
+    /// Whether proposal `id` was made in this agent session (it carries this session's token).
     pub(crate) fn is_own_proposal(&self, id: i64) -> bool {
-        self.own_proposals
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .contains(&id)
+        self.hist()
+            .proposal_owner(id)
+            .is_ok_and(|o| o.as_deref() == Some(self.proposal_session().as_str()))
     }
 
     /// The agent's name, shown in the AI activity log (e.g. the MCP client "claude-code").

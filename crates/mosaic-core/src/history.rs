@@ -241,6 +241,8 @@ impl History {
             ("binary", "INTEGER NOT NULL DEFAULT 0"),
             ("to_path", "TEXT"),
             ("update_links", "INTEGER NOT NULL DEFAULT 1"),
+            // Added after 1.0: the agent session that made it (see `Context::proposal_session`).
+            ("owner", "TEXT"),
         ] {
             let has: bool = conn
                 .query_row(

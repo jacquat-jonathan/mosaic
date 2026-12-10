@@ -556,6 +556,9 @@ fn run(cli: Cli) -> Result<()> {
     if !cli.may_change.is_empty() {
         ws = ws.with_change_allowlist(cli.may_change.clone());
     }
+    // One agent session across `mosaic` commands: its proposals stay its own (see
+    // `PROPOSAL_SESSION_ENV`).
+    ws = ws.with_proposal_session(&mosaic_core::api::proposal_session_token());
     let json = cli.json;
     // The index is shared with the app (WAL); an incremental sync is fast and keeps results current.
     let needs_index = matches!(

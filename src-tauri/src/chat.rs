@@ -186,6 +186,10 @@ pub fn chat_send(
     let mut child = cmd
         .current_dir(claude_dir()?)
         .env("PATH", path_env())
+        .env(
+            mosaic_core::api::PROPOSAL_SESSION_ENV,
+            uuid::Uuid::new_v4().to_string(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

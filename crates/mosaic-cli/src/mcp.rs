@@ -1198,6 +1198,8 @@ pub struct MosaicMcp {
     announced: Arc<std::sync::atomic::AtomicBool>,
     /// The MCP client's name, recorded with every change in the file history.
     actor: Arc<RwLock<Option<String>>>,
+    /// This session's proposal token, kept across vault reopens (see `proposal_session_token`).
+    proposal_session: String,
     tool_router: ToolRouter<Self>,
     /// The app's calendar subscriptions (see `subscriptions`); `None` without an app data folder.
     feeds: Option<Arc<dyn subscriptions::Feeds>>,
@@ -1223,9 +1225,13 @@ impl MosaicMcp {
         pinned: Option<PathBuf>,
         may_change: Option<Vec<String>>,
     ) -> Self {
+        let proposal_session = mosaic_core::api::proposal_session_token();
         Self {
             announced: Arc::new(std::sync::atomic::AtomicBool::new(ws.is_some())),
-            ws: Arc::new(RwLock::new(ws.map(Arc::new))),
+            ws: Arc::new(RwLock::new(
+                ws.map(|w| Arc::new(w.with_proposal_session(&proposal_session))),
+            )),
+            proposal_session,
             mode,
             pinned,
             may_change,
@@ -1295,6 +1301,7 @@ impl MosaicMcp {
             if let Some(only) = &self.may_change {
                 next = next.with_change_allowlist(only.clone());
             }
+            next = next.with_proposal_session(&self.proposal_session);
             // A workflow run's server stamps its run on every change, so the app can continue the
             // run's workflow chain from any note it creates (with any tool).
             if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {

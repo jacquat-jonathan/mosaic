@@ -149,8 +149,8 @@ impl History {
             .ok_or_else(|| Error::NotFound(format!("proposal {id}")))
     }
 
-    /// Records a proposal, or updates the pending one for the same file (which keeps the agent
-    /// that proposed it first). Returns its id.
+    /// Records a proposal, or updates the pending one for the same file (which keeps the session
+    /// that proposed it first, and adds a different agent's name to its `actor`). Returns its id.
     #[allow(clippy::too_many_arguments)]
     fn propose(
         &self,
@@ -163,27 +163,46 @@ impl History {
         update_links: bool,
         source: &Source,
         actor: Option<&str>,
+        owner: &str,
     ) -> Result<i64> {
         let now = now_ms();
         let hash = content.map(hash_bytes);
         if let Some((p, _)) = self.pending_for(path)? {
+            // Another agent building on it shares the credit: the person sees both names.
+            let actor = match (p.actor.as_deref(), actor) {
+                (Some(first), Some(next)) if !first.split(", ").any(|a| a == next) => {
+                    Some(format!("{first}, {next}"))
+                }
+                (first, next) => first.or(next).map(str::to_string),
+            };
             self.conn
                 .execute(
                     // `updated` always moves on, even within the same millisecond: it is what
                     // the person's Accept or Reject names as the version they saw.
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
-                    params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7, actor = ?8 WHERE id = ?9",
+                    params![action_str(action), content, hash, now, binary, to_path, update_links, actor, p.id],
                 )
                 .map_err(sql_err)?;
             return Ok(p.id);
         }
         self.conn
             .execute(
-                "INSERT INTO proposals (path, action, base_hash, content, hash, source, actor, created, updated, status, binary, to_path, update_links) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 'pending', ?9, ?10, ?11)",
-                params![path, action_str(action), base_hash, content, hash, source.as_str(), actor, now, binary, to_path, update_links],
+                "INSERT INTO proposals (path, action, base_hash, content, hash, source, actor, created, updated, status, binary, to_path, update_links, owner) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 'pending', ?9, ?10, ?11, ?12)",
+                params![path, action_str(action), base_hash, content, hash, source.as_str(), actor, now, binary, to_path, update_links, owner],
             )
             .map_err(sql_err)?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// The agent session that made proposal `id` (`None` for proposals from before this was kept).
+    pub(crate) fn proposal_owner(&self, id: i64) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT owner FROM proposals WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)
+            .map(Option::flatten)
     }
 
     fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<()> {
@@ -336,13 +355,13 @@ impl Context {
             update_links,
             source,
             actor,
+            &self.proposal_session(),
         )?;
-        self.record_own_proposal(id);
         Ok(id)
     }
 
-    /// An agent restricted by `--may-change` builds on, or takes back, only the proposals it made
-    /// in this session (proposals record only the client's name, which agents share): another
+    /// An agent restricted by `--may-change` builds on, or takes back, only the proposals its
+    /// session made (the session token, not the client's name, which agents share): another
     /// agent's pending proposal for the same file stays as it is.
     fn check_proposal_owner(&self, norm: &str, p: &Proposal) -> Result<()> {
         if self.has_change_allowlist() && !self.is_own_proposal(p.id) {
@@ -1613,6 +1632,69 @@ mod tests {
             Some("# Plan\n- agent\n")
         );
         assert!(!dir.path().join("Reviewed").exists());
+    }
+
+    #[test]
+    fn proposal_ownership_survives_a_new_process_and_credits_every_agent() {
+        let (dir, app, _agent) = setup();
+        let db = dir.path().join(".history-test.db");
+        let token = "run-token-0123456789abcdef";
+        // Each CLI command (or a restarted MCP server) is a new workspace with the same token.
+        let session = |actor: &str, token: Option<&str>| {
+            let ws = Workspace::with_history_file(
+                Vault::open(dir.path()).unwrap(),
+                Index::in_memory().unwrap(),
+                &db,
+            )
+            .with_source(Source::Agent)
+            .with_change_allowlist(vec!["Elsewhere".into()]);
+            let ws = match token {
+                Some(t) => ws.with_proposal_session(t),
+                None => ws,
+            };
+            ws.set_actor(actor);
+            ws
+        };
+        let id = session("cli-agent", Some(token))
+            .files
+            .write("Free.md", "mine\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        // A later command of the same run builds on it and can withdraw it...
+        session("cli-agent", Some(token))
+            .files
+            .append("Free.md", "more\n")
+            .unwrap();
+        // ...while another session, or a short guessable token, can't.
+        assert!(matches!(
+            session("cli-agent", None).review().withdraw(id),
+            Err(Error::Denied(_))
+        ));
+        assert!(matches!(
+            session("cli-agent", Some("1")).review().withdraw(id),
+            Err(Error::Denied(_))
+        ));
+        // An unrestricted agent building on it shares the credit.
+        let other = Workspace::with_history_file(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &db,
+        )
+        .with_source(Source::Agent)
+        .with_agent_rules(vec![AgentRule {
+            path: "Free.md".into(),
+            access: Access::Review,
+            written_as: None,
+        }]);
+        other.set_actor("other-agent");
+        other.files.append("Free.md", "theirs\n").unwrap();
+        let p = app.hist().proposal(id).unwrap().unwrap();
+        assert_eq!(p.actor.as_deref(), Some("cli-agent, other-agent"));
+        session("cli-agent", Some(token))
+            .review()
+            .withdraw(id)
+            .unwrap();
     }
 
     #[test]

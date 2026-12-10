@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **AI proposals keep their author across commands:** a workflow run that proposes a change with one `mosaic` command can change or take it back with the next, and when a second AI app builds on another's proposal, the review shows both names.
 - **AI proposals follow a note you rename or move:** an agent's change waiting for review now moves with the note or its folder, so accepting it updates the note where it is now instead of recreating it at the old name.
 - **An AI's rename no longer drops its pending edit:** in a folder where you review AI changes, an agent that renames a note with an edit waiting for your review is now told to wait, instead of the edit being silently replaced by the rename. While a rename waits, the agent reads the note as it is and can't add edits to the rename.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.

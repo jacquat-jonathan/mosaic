@@ -859,7 +859,12 @@ impl History {
             .map_err(sql_err)?;
         tx.commit().map_err(sql_err)?;
         // Returns freed pages to the disk where the history allows it (see `init`).
-        let _ = self.conn.execute_batch("PRAGMA incremental_vacuum");
+        // One page per step: drained to the end.
+        if let Ok(mut stmt) = self.conn.prepare("PRAGMA incremental_vacuum")
+            && let Ok(mut rows) = stmt.query([])
+        {
+            while let Ok(Some(_)) = rows.next() {}
+        }
         Ok(())
     }
 }
@@ -1007,6 +1012,28 @@ mod tests {
             .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
             .unwrap();
         assert_eq!(mode, 2, "a new history frees pages incrementally");
+        // Pages freed by a prune go back to the disk, all of them.
+        let big = "x".repeat(200_000);
+        h.conn
+            .execute(
+                "INSERT INTO versions (path, time, source, action, hash, size, content, lineage)
+                 VALUES ('gone.md', ?1, 'app', 'edited', 'h1', 1, ?2, 1),
+                        ('gone.md', ?1, 'app', 'edited', 'h2', 1, ?2, 1)",
+                params![long_ago, big],
+            )
+            .unwrap();
+        h.conn
+            .execute(
+                "UPDATE maintenance SET value = value - ?1",
+                [PRUNE_EVERY_MS + 1],
+            )
+            .unwrap();
+        h.prune().unwrap();
+        let free: i64 = h
+            .conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(free, 0);
     }
 
     #[test]

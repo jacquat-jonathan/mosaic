@@ -764,7 +764,9 @@ impl Vault {
         // A file renamed into a structured kind (`draft.md` to `draft.canvas`) is checked like a
         // write. Renames within one kind keep content that was already checked or the person's own.
         let lower = |p: &str| p.to_lowercase().ends_with(".vl.json");
-        if src.is_file()
+        if self.validate.load(Ordering::Relaxed)
+            && Self::is_structured(&to_n)
+            && src.is_file()
             && (FileKind::of(Path::new(&from_n)) != FileKind::of(Path::new(&to_n))
                 || lower(&from_n) != lower(&to_n))
         {
@@ -774,11 +776,11 @@ impl Vault {
             fs::create_dir_all(parent).map_err(|e| folder_error(&to_n, e))?;
         }
         if case_only {
-            fs::rename(&src, &dst).map_err(|e| raw_io(&from_n, e))?;
+            fs::rename(&src, &dst).map_err(|e| Error::io(&from_n, e))?;
         } else {
             rename_noclobber(&src, &dst).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AlreadyExists => Error::AlreadyExists(to_n.clone()),
-                _ => raw_io(&from_n, e),
+                _ => Error::io(&from_n, e),
             })?;
         }
         Ok(to_n)
@@ -1771,5 +1773,19 @@ mod tests {
                 "{e}"
             );
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unchecked_rename_into_another_kind_never_reads_the_file() {
+        let (d, v) = vault();
+        // A named pipe: reading it would block, so the rename must not read it.
+        let c = std::ffi::CString::new(d.path().join("clip.mov").to_str().unwrap()).unwrap();
+        // SAFETY: a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        v.rename("clip.mov", "clip.bin").unwrap();
+        v.set_validate(true);
+        v.rename("clip.bin", "clip.md").unwrap();
+        assert!(d.path().join("clip.md").exists());
     }
 }

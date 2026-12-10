@@ -1,7 +1,7 @@
 // Static Markdown → HTML for places that aren't the editor (canvas cards, embeds). Output is always
 // sanitised: vault content may come from anywhere (including AI agents) and must never run code here.
 
-import { Marked, type RendererExtension, type TokenizerAndRendererExtension, type Tokens } from "marked";
+import { Marked, type RendererExtension, type Token, type TokenizerAndRendererExtension, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { parseWikiLink, linkLabel } from "./links";
 import { renderMath } from "./editor/render";
@@ -151,3 +151,12 @@ export function renderInlineMarkdown(src: string, resolve?: (target: string) => 
     FORBID_TAGS: ["style", "iframe", "form"],
   });
 }
+
+/** A cell's inline tokens, lexed with the same extensions as `renderInlineMarkdown`. */
+export const inlineTokens = (src: string): Token[] => marked.Lexer.lexInline(src, marked.defaults);
+/** Sanitised HTML for some of a cell's inline tokens. */
+export const renderInlineTokens = (tokens: Token[]): string =>
+  DOMPurify.sanitize(marked.Parser.parseInline(tokens, marked.defaults), {
+    ADD_ATTR: ["data-target"],
+    FORBID_TAGS: ["style", "iframe", "form"],
+  });

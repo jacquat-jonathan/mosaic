@@ -45,3 +45,41 @@ test("double brackets in a code span stay literal in a cell and through an edit"
   expect(cell.querySelector("[data-target]")).toBeNull();
   expect(cellMarkdown(cell)).toBe("`[[Note]]`");
 });
+
+/** Types `char` at the end of the cell, as a caret after its last character would. */
+function typeAtEnd(cell: HTMLElement, char: string) {
+  const last = cell.lastChild;
+  if (last?.nodeType === Node.TEXT_NODE) (last as Text).appendData(char);
+  else cell.append(char);
+}
+
+test.each([
+  "See [[Spec#Rollout]] now",
+  "[[Spec^abc123]]",
+  "[[#Local heading]]",
+  "![[pic.png|300]] and [[Notes/Plan|the plan]]",
+  "H<sub>2</sub>O and <kbd>Ctrl</kbd>",
+  "`$a$` costs $b$",
+  "note[^1]",
+  '[site](url "Title")',
+  "__strong__ _em_ ~one~ ==mark== a_b \\* x &amp; y <br> z",
+  "<span>unknown</span> tail",
+])("typing in a cell keeps the rest of its Markdown byte for byte: %s", (source) => {
+  const cell = document.createElement("td");
+  renderCellMarkdown(cell, source);
+  expect(cellMarkdown(cell)).toBe(source);
+  typeAtEnd(cell, "!");
+  expect(cellMarkdown(cell)).toBe(`${source}!`);
+});
+
+test("an edit inside formatting or a link label rewrites only that part", () => {
+  const cell = document.createElement("td");
+  renderCellMarkdown(cell, '__bold__ [site](url "Title") [[Spec#Rollout|spec]] `$a$` costs $b$');
+  (cell.querySelector("strong")!.firstChild as Text).appendData("er");
+  (cell.querySelector("a")!.firstChild as Text).insertData(0, "my ");
+  (cell.querySelector("[data-target]")!.firstChild as Text).appendData("s");
+  const costs = [...cell.childNodes].find((n) => n.textContent === " costs ") as Text;
+  costs.insertData(6, " *");
+  expect(cellMarkdown(cell)).toBe('__bolder__ [my site](url "Title") [[Spec#Rollout|specs]] `$a$` costs \\* $b$');
+  expect(cell.querySelector<HTMLElement>("[data-markdown-source]")?.dataset.markdownSource).toBe("$b$");
+});

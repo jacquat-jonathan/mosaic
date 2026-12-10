@@ -36,8 +36,26 @@ const alignOf = (c: string): Align => {
   return l && r ? "center" : r ? "right" : l ? "left" : null;
 };
 
+/**
+ * The container markup before a table row: quote markers and indentation, plus a list marker on the
+ * table's first line (`- | a | b |`). Rows keep it when they are rewritten.
+ */
+export function rowPrefix(line: string, first: boolean): string {
+  return (first ? /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*/ : /^[ \t>]*/).exec(line)![0];
+}
+
+/** The table's non-blank lines with their container prefixes split off. */
+const tableLines = (source: string) =>
+  source
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((line, i) => {
+      const prefix = rowPrefix(line, i === 0);
+      return { prefix, body: line.slice(prefix.length) };
+    });
+
 export function parseTable(source: string): TableModel {
-  const lines = source.split("\n").filter((l) => l.trim());
+  const lines = tableLines(source).map((l) => l.body);
   const header = splitRow(lines[0] ?? "");
   const width = header.length;
   const fitWidth = (cells: string[]) => [
@@ -88,15 +106,26 @@ const ruleCell = (align: Align, width: number) => {
 /**
  * Writes `next` back over the table `source` while keeping every line whose cells didn't change
  * byte for byte (moved rows included), so an edit changes only the lines it touched instead of
- * re-padding the whole table. Changed rows are padded to the column widths of the rule line when
- * they fit. A change in the number of columns rewrites the table with `formatTable`.
+ * re-padding the whole table. In a changed row only the changed cells are rewritten, keeping the
+ * column's width where its padding allows; new rows are padded to the column widths of the rule
+ * line. Each line keeps its quote or list prefix. A change in the number of columns rewrites the
+ * table with `formatTable`.
  */
 export function updateTable(source: string, next: TableModel): string {
   const trailing = /\n*$/.exec(source)?.[0] ?? "";
-  const lines = source.split("\n").filter((l) => l.trim());
+  const parts = tableLines(source);
+  const lines = parts.map((l) => l.body);
+  // New rows go inside the same quote or list as the rows above them.
+  const rest = parts.at(-1)?.prefix ?? "";
   const prev = parseTable(source);
   const cols = next.header.length;
-  if (cols !== prev.header.length || lines.length < 2) return formatTable(next) + trailing;
+  if (cols !== prev.header.length || lines.length < 2)
+    return (
+      formatTable(next)
+        .split("\n")
+        .map((line, i) => (i === 0 ? (parts[0]?.prefix ?? "") : rest) + line)
+        .join("\n") + trailing
+    );
   const ruleCells = splitRow(lines[1]);
   const widths = Array.from({ length: cols }, (_, c) => Math.max(3, (ruleCells[c] ?? "").length));
   const pad = (s: string, c: number) => {
@@ -108,20 +137,62 @@ export function updateTable(source: string, next: TableModel): string {
   };
   const write = (cells: string[]) => `| ${cells.map((s, c) => pad(cellSource(s), c)).join(" | ")} |`;
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
-  const header = same(prev.header, next.header) ? lines[0] : write(next.header);
+  /** Line `i` with only the cells that changed rewritten, or a fresh row when its cells can't be found. */
+  const edit = (i: number, before: string[], cells: string[]) => {
+    const spans = cellSpans(lines[i]);
+    if (spans.length !== cols) return parts[i].prefix + write(cells);
+    let line = lines[i];
+    for (let c = cols - 1; c >= 0; c--) {
+      if (before[c] === cells[c]) continue;
+      const { from, to } = spans[c];
+      const old = line.slice(from, to);
+      const [, lead, content, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(old)!;
+      const value = cellSource(cells[c]);
+      // Keep the column's width where its padding allows, so aligned tables stay aligned.
+      const room = old.length - lead.length - [...value].length - trail.length;
+      const right = next.align[c] === "right" && content.length > 0;
+      const fill = (space: string) =>
+        room >= 0 ? space + " ".repeat(room) : " ".repeat(Math.max(space ? 1 : 0, space.length + room));
+      line = line.slice(0, from) + (right ? fill(lead) + value + trail : lead + value + fill(trail)) + line.slice(to);
+    }
+    return parts[i].prefix + line;
+  };
+  const header = same(prev.header, next.header) ? parts[0].prefix + lines[0] : edit(0, prev.header, next.header);
   const rule =
     prev.align.every((a, c) => a === next.align[c]) && ruleCells.length === cols
-      ? lines[1]
-      : `| ${widths.map((w, c) => ruleCell(next.align[c], w)).join(" | ")} |`;
-  const original = lines.slice(2);
+      ? parts[1].prefix + lines[1]
+      : `${parts[1].prefix}| ${widths.map((w, c) => ruleCell(next.align[c], w)).join(" | ")} |`;
   const used = new Set<number>();
-  const take = (i: number) => (used.add(i), original[i]);
-  const rows = next.rows.map((cells, i) => {
+  const take = (i: number) => (used.add(i), parts[i + 2].prefix + lines[i + 2]);
+  const kept = next.rows.map((cells, i) => {
     if (i < prev.rows.length && !used.has(i) && same(prev.rows[i], cells)) return take(i);
     const match = prev.rows.findIndex((r, j) => !used.has(j) && same(r, cells));
-    return match >= 0 ? take(match) : write(cells);
+    return match >= 0 ? take(match) : null;
+  });
+  // With the same number of rows, a changed row is an edit of the line in its place.
+  const rows = kept.map((line, i) => {
+    if (line !== null) return line;
+    if (next.rows.length === prev.rows.length && !used.has(i)) return edit(i + 2, prev.rows[i], next.rows[i]);
+    return rest + write(next.rows[i]);
   });
   return [header, rule, ...rows].join("\n") + trailing;
+}
+
+/** Where each cell of a row sits between its pipes (escaped pipes stay inside a cell). */
+function cellSpans(line: string): { from: number; to: number }[] {
+  const pipes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "\\" && line[i + 1] === "|") i++;
+    else if (line[i] === "|") pipes.push(i);
+  }
+  const lead = line.trimStart().startsWith("|");
+  const tail = line.trimEnd().endsWith("|") && pipes.at(-1) === line.trimEnd().length - 1;
+  const bounds = [
+    lead ? pipes[0] : -1,
+    ...pipes.slice(lead ? 1 : 0, tail ? -1 : undefined),
+    tail ? pipes.at(-1)! : line.length,
+  ];
+  return bounds.slice(1).map((to, i) => ({ from: bounds[i] + 1, to }));
 }
 
 const clone = (t: TableModel): TableModel => ({

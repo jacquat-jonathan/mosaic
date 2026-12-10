@@ -35,15 +35,23 @@ pub struct Changes {
 /// How far back the history is searched for the moves behind a batch of changes.
 const RENAME_WINDOW_MS: i64 = 60_000;
 
-/// The recorded moves whose old and new paths both changed in this batch.
+/// The recorded moves whose old and new paths both changed in this batch. A move whose old path
+/// exists again (a new file made there since) is old news, never reported again.
 fn recent_renames(ws: &Workspace, paths: &BTreeSet<String>) -> Vec<(String, String)> {
     let since = crate::history::now_ms() - RENAME_WINDOW_MS;
     let Ok(moves) = ws.hist().renamed_since(since) else {
         return Vec::new();
     };
+    let root = ws.vault.root();
+    let same_file = |a: &std::path::Path, b: &std::path::Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
     moves
         .into_iter()
         .filter(|(from, to)| from != to && paths.contains(from) && paths.contains(to))
+        .filter(|(from, to)| {
+            let old = root.join(from);
+            // A change of case only (`a.md` to `A.md`) is the same file on a case-insensitive disk.
+            !old.exists() || same_file(&old, &root.join(to))
+        })
         .collect()
 }
 
@@ -451,11 +459,17 @@ mod tests {
         // Only one side of the move in the batch: not reported as a move.
         handle_events(&ws, changed(&all[1..]), &|| false, &record);
         let seen = seen.into_inner().unwrap();
+        let again = Mutex::new(Vec::new());
+        let record_again = |c: Changes| again.lock().unwrap().push(c);
         assert_eq!(
             seen[0].renames,
             vec![("a.md".to_string(), "b.md".to_string())]
         );
         assert!(seen[1].renames.is_empty());
+        // A new file made at the old path: the move is old news, even with both paths changed.
+        std::fs::write(root.join("a.md"), "a new note").unwrap();
+        handle_events(&ws, changed(&all), &|| false, &record_again);
+        assert!(again.into_inner().unwrap()[0].renames.is_empty());
         // Without moves the payload keeps its shape.
         let json = serde_json::to_value(&seen[1]).unwrap();
         assert!(json.get("renames").is_none());

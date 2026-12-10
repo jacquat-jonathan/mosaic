@@ -696,6 +696,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           ![...pipelines.keys()].some(under))
       )
         return;
+      // Never onto a file that is open itself: that is another file now, not this one moved.
+      const taken = new Set([...Object.keys(s0.buffers), ...s0.panes.flatMap((p) => p.tabs)].filter((p) => !under(p)));
+      if (
+        [...Object.keys(s0.buffers), ...s0.panes.flatMap((p) => p.tabs)].some(
+          (p) => under(p) && taken.has(remap(p, from, to)),
+        )
+      )
+        return;
       set((s) => {
         const buffers: Record<string, Buffer> = {};
         for (const [p, b] of Object.entries(s.buffers)) {

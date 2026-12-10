@@ -198,3 +198,14 @@ test("a move made by an agent remaps the open tab and keeps its unsaved edit", a
     stop();
   }
 });
+
+test("a move is never applied onto a file that is open itself", async () => {
+  await openWith("Untitled.md", "new note");
+  vi.spyOn(api, "read").mockResolvedValueOnce(file("Meeting.md", "renamed earlier", "h0"));
+  await ws().open("Meeting.md", { newTab: true });
+  ws().edit("Meeting.md", "unsaved typing");
+  ws().renamed("Untitled.md", "Meeting.md"); // a stale report of an earlier move
+  expect(ws().panes[0].tabs).toEqual(["Untitled.md", "Meeting.md"]);
+  expect(ws().buffers["Meeting.md"]).toMatchObject({ content: "unsaved typing", dirty: true });
+  expect(ws().buffers["Untitled.md"].content).toBe("new note");
+});

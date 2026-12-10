@@ -65,6 +65,37 @@ const offlineLoader = {
   },
 };
 
+/**
+ * Takes out what would let a spec reach outside its chart: `usermeta.embedOptions` (vega-embed merges
+ * it over Mosaic's options: the action menu, the code-generating expression engine, the loader) and
+ * every `bind.element` (Vega empties the element a CSS selector names, such as the app's root).
+ * Bindings without an element are drawn under the chart as usual.
+ */
+export function confineSpec(spec: unknown): void {
+  if (!spec || typeof spec !== "object") return;
+  if (Array.isArray(spec)) {
+    for (const item of spec) confineSpec(item);
+    return;
+  }
+  const obj = spec as Record<string, unknown>;
+  const meta = obj.usermeta;
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) delete (meta as Record<string, unknown>).embedOptions;
+  const bind = obj.bind;
+  if (bind && typeof bind === "object" && !Array.isArray(bind)) delete (bind as Record<string, unknown>).element;
+  for (const v of Object.values(obj)) confineSpec(v);
+}
+
+/** The chart drawn in each element, finalized when the element is drawn again or has left the page. */
+const views = new Map<HTMLElement, { finalize(): void }>();
+
+function releaseViews(el: HTMLElement) {
+  for (const [host, view] of views)
+    if (host === el || !host.isConnected) {
+      view.finalize();
+      views.delete(host);
+    }
+}
+
 export async function renderChart(source: string, el: HTMLElement, fromFile: string): Promise<void> {
   let spec: Record<string, unknown>;
   try {
@@ -73,11 +104,13 @@ export async function renderChart(source: string, el: HTMLElement, fromFile: str
     throw new Error(`Chart spec is not valid JSON: ${(e as Error).message}`);
   }
   await inlineData(spec, fromFile);
+  confineSpec(spec);
   const { default: embed } = await import("vega-embed");
+  releaseViews(el);
   el.innerHTML = "";
   const target = document.createElement("div");
   el.appendChild(target);
-  await embed(target, spec as never, {
+  const result = await embed(target, spec as never, {
     actions: false,
     // Use Vega's expression interpreter instead of generated functions. Tauri's CSP deliberately
     // disallows `unsafe-eval`, so the default code-generation path cannot run in the app webview.
@@ -87,6 +120,10 @@ export async function renderChart(source: string, el: HTMLElement, fromFile: str
     config: { background: "transparent", view: { continuousWidth: 520, continuousHeight: 300, step: 44 } },
     loader: offlineLoader as never,
   });
+  // Drawn again meanwhile (or gone): this chart is already off the page.
+  if (!result) return;
+  if (!el.contains(target)) result.finalize();
+  else views.set(el, result);
 }
 
 let vizInstance: Promise<import("@viz-js/viz").Viz> | null = null;

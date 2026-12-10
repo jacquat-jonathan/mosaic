@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Charts stay inside their box:** a chart spec can no longer turn on Vega's action menu or change how Mosaic draws charts (`usermeta.embedOptions`), and a slider or checkbox in a chart is always drawn under the chart instead of replacing another part of the window (`bind.element`). Charts drawn again also release the old one.
 - **Resizing canvas cards behaves:** dragging a card's left or top edge no longer makes its opposite edge jump to line up with a nearby card, and a timing diagram is laid out again at its new size as you resize it instead of being stretched until the canvas is reopened.
 - **Canvases Mosaic can't draw faithfully say why:** a canvas with two cards sharing an id, a connection to a card that isn't there (which the next save used to drop), or a connection side such as `east` (drawn invisibly before) now opens in Source with the same explanation an AI app gets when it tries to write it. AI apps can no longer write a connection side other than top, right, bottom or left.
 - **Pasted terminal output no longer breaks diagram images:** a canvas card containing a colour escape, a form feed or another control character now renders for AI apps (`render`) and exports as SVG or PNG; those invisible characters are left out of the picture. When `render` does fail, its message now says why.

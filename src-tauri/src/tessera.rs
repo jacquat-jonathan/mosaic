@@ -12,8 +12,9 @@ use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
-    Author, Chain, QueuedRun, RunCause, RunHost, RunOutput, RunSubject, WorkflowQueue,
-    creation_chain, question_prompt, run_with_retry, scheduled_runs, subject_prompt,
+    Author, Chain, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunSubject,
+    VaultView, WorkflowQueue, creation_chain, detect_creations, question_prompt, run_with_retry,
+    scheduled_runs, subject_prompt,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -37,6 +38,8 @@ struct EventState {
     root: PathBuf,
     known: HashSet<String>,
     queue: WorkflowQueue,
+    /// New notes waiting to stay unchanged before their workflows start.
+    pending: PendingCreations,
 }
 
 /// Lock order: `running`, then `events`, then the stored state's own file lock. No lock is held
@@ -407,7 +410,7 @@ fn moves_in(ws: &mosaic_core::Workspace, paths: &[String]) -> Vec<(String, Strin
 }
 
 /// Called after the vault watcher refreshed changed paths. A path not in the activation snapshot is
-/// a creation; only Markdown notes can match M26 event triggers.
+/// a creation (see `detect_creations`); only Markdown notes can match M26 event triggers.
 pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &[String]) {
     let root = ws.vault.root();
     // Looking up moves reads the history for every path, so only when a run could follow one.
@@ -419,39 +422,31 @@ pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &
             follow_move(app, ws, &from, &to);
         }
     }
-    let mut created = Vec::new();
-    let removed_known;
-    {
-        let state = app.state::<TesseraState>();
+    let state = app.state::<TesseraState>();
+    let mut events = lock(&state.events);
+    if events.root != root {
+        return;
+    }
+    let events = &mut *events;
+    let detected = detect_creations(paths, &mut events.known, &VaultFiles(ws));
+    // Started by `flush_created` once each note has stayed unchanged for `CREATED_QUIET`.
+    events.pending.observe(paths, &detected, Instant::now());
+}
+
+/// Starts the `created in` workflows of new notes that have stayed unchanged long enough and still
+/// exist. The scheduler loop calls it.
+fn flush_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
+    let root = ws.vault.root();
+    let state = app.state::<TesseraState>();
+    let due = {
         let mut events = lock(&state.events);
-        if events.root != root {
+        if events.root != root || events.pending.is_empty() {
             return;
         }
-        removed_known = paths
-            .iter()
-            .filter(|path| events.known.contains(*path) && !ws.vault.exists(path))
-            .cloned()
-            .collect::<HashSet<_>>();
-        for path in paths {
-            let exists = ws.vault.exists(path);
-            let known = events.known.contains(path);
-            if exists {
-                events.known.insert(path.clone());
-                if !known && path.to_ascii_lowercase().ends_with(".md") {
-                    created.push(path.clone());
-                }
-            } else {
-                events.known.remove(path);
-            }
-        }
-    }
-    for path in created {
-        // A move has a new destination path too, but it is not a creation trigger. Mosaic records
-        // the rename before the watcher fires. For a moved folder, map the destination child back
-        // to its source and require that source to have disappeared in the same watcher batch.
-        let moved = recent_mosaic_move_source(ws, &path)
-            .is_some_and(|(source, exact)| exact || removed_known.contains(&source));
-        if ws.files.read(&path).is_err() || moved {
+        events.pending.take_due(Instant::now())
+    };
+    for path in due {
+        if !ws.vault.exists(&path) || ws.files.read(&path).is_err() {
             continue;
         }
         // The history says who made the note: a workflow run's server stamps its run on every
@@ -460,6 +455,34 @@ pub fn vault_changed(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, paths: &
         let cfg = config(root).unwrap_or_default();
         let chain = creation_chain(&cfg, author, || new_id(app, "event"));
         dispatch_created(app, ws, &path, chain);
+    }
+}
+
+/// The vault and its history as creation detection sees them.
+struct VaultFiles<'a>(&'a mosaic_core::Workspace);
+
+impl VaultView for VaultFiles<'_> {
+    fn exists(&self, path: &str) -> bool {
+        self.0.vault.exists(path)
+    }
+    fn is_dir(&self, path: &str) -> bool {
+        self.0.vault.stat(path).is_ok_and(|entry| entry.is_dir)
+    }
+    fn files_under(&self, dir: &str) -> Vec<String> {
+        let entries = self.0.files.list(dir, true).unwrap_or_default();
+        entries
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.path)
+            .collect()
+    }
+    fn renamed_from(&self, path: &str) -> Vec<String> {
+        let versions = self.0.files.history(path, 3).unwrap_or_default();
+        versions
+            .into_iter()
+            .filter(|v| v.action == "renamed")
+            .filter_map(|v| v.from_path)
+            .collect()
     }
 }
 
@@ -512,6 +535,7 @@ pub fn start_scheduler(app: AppHandle) {
             }
             if let Ok(ws) = app.state::<AppState>().get() {
                 guarded(|| poll_external(&app, &ws));
+                guarded(|| flush_created(&app, &ws));
             }
             if last_tick.elapsed() >= Duration::from_secs(30) {
                 last_tick = Instant::now();
@@ -1670,6 +1694,36 @@ mod tests {
         // Something new at the old path: what waits there now is not what moved.
         v.ws.files.create("Archive/New.md", "# New").unwrap();
         assert!(moves_in(&v.ws, &batch).is_empty());
+    }
+
+    #[test]
+    fn moves_in_the_vault_are_not_creations_by_the_history() {
+        let v = Open::new();
+        let all = |ws: &Workspace| -> HashSet<String> {
+            VaultFiles(ws).files_under("").into_iter().collect()
+        };
+        assert!(
+            VaultFiles(&v.ws)
+                .files_under("")
+                .contains(&"Work/Plan.md".to_string())
+        );
+        let mut known = all(&v.ws);
+        v.ws.files.rename("Work", "Archive", true).unwrap();
+        let batch = ["Work".to_string(), "Archive".to_string()];
+        let found = detect_creations(&batch, &mut known, &VaultFiles(&v.ws));
+        assert!(found.created.is_empty());
+        assert_eq!(found.moved, [("Work".to_string(), "Archive".to_string())]);
+        assert_eq!(known, all(&v.ws));
+
+        v.ws.files.rename("A.md", "Archive/A.md", true).unwrap();
+        v.ws.files.create("Archive/New.md", "# New").unwrap();
+        let batch = ["A.md", "Archive/A.md", "Archive/New.md"].map(String::from);
+        let found = detect_creations(&batch, &mut known, &VaultFiles(&v.ws));
+        assert_eq!(found.created, ["Archive/New.md"]);
+        assert_eq!(
+            found.moved,
+            [("A.md".to_string(), "Archive/A.md".to_string())]
+        );
     }
 
     #[test]

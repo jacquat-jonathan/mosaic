@@ -52,11 +52,31 @@ The desktop app keeps a stored record for each of these runs while it waits, wit
 - The app's own rename reports its move at once. Undo, accepted proposals and agents' moves are
   found in the watcher's batch through the history.
 
+## `created in` events
+
+`workflow::detect_creations` decides which notes in a watcher batch are new, against `known`: every
+file the watcher has seen since the vault opened (files there at that moment never count, so there
+is no offline catch-up).
+
+- A moved or deleted folder is reported without its contents. A folder that disappears takes its
+  files out of `known`, so a note made later at one of those paths is new. A folder that appears
+  is listed: a Mosaic move (from the history) brings its files in under their new paths; otherwise
+  its files become known without counting as new when a known folder disappeared in the same batch
+  (a rename in the Finder), and so do the ones the batch doesn't name (a folder moved in from
+  outside the vault). Only notes the watcher reports one by one can be new.
+- A note is moved, not new, when the history says Mosaic moved it, or a folder above it, from a
+  path that was known. No clock is involved, and an old move never hides a new note.
+- A new note waits (`PendingCreations`) until it has stayed unchanged for `CREATED_QUIET`
+  (3 seconds) and still exists, then its workflows are queued; the scheduler loop checks every 2
+  seconds. A note moved while it waits waits at its new path. Its chain comes from its history then
+  (see above).
+
 The subject reaches the workflow as one line of JSON, described as untrusted data. Only the reply to
 the workflow's `ask` question is passed on as the person's own words.
 
 Run `cargo test -p mosaic-core workflow` for deterministic policy fixtures: no AppHandle, Claude,
-network, or real waits. Desktop tests retain adapter-specific rename behavior and generated
+network, or real waits; creation detection is tested there on the batch shapes the watcher delivers.
+Desktop tests retain adapter-specific rename behavior and generated
 IPC freshness. Command names, serialized status fields, and `tessera-changed` events are unchanged.
 Calendar Keychain/network adapters and workflow stream transport remain desktop-owned; further
 extraction should follow a concrete test need instead of moving platform effects into core.

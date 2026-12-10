@@ -610,6 +610,10 @@ fn flush_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
         }
         events.pending.take_due(Instant::now())
     };
+    // Most turns find nothing due: no record, no event, no drain.
+    if due.is_empty() {
+        return;
+    }
     let mut skips = Vec::new();
     for path in due {
         if !ws.vault.exists(&path) || ws.files.read(&path).is_err() {
@@ -944,14 +948,7 @@ impl TesseraState {
                 Local::now().timestamp(),
             )
         };
-        if waiting.is_none() {
-            update(root, |cfg| {
-                cfg.runs.insert(0, record);
-                core::trim_runs(&mut cfg.runs);
-            })?;
-        } else if !leave_queue(root, id, |run| *run = record)? {
-            return Err(Error::Invalid("This run is no longer waiting.".into()));
-        }
+        // Live before its record says running, so reopening the vault meanwhile never ends it.
         lock(&self.procs).insert(
             id,
             Proc {
@@ -960,6 +957,24 @@ impl TesseraState {
                 stop: None,
             },
         );
+        let recorded = if waiting.is_none() {
+            update(root, |cfg| {
+                cfg.runs.insert(0, record);
+                core::trim_runs(&mut cfg.runs);
+            })
+        } else {
+            leave_queue(root, id, |run| *run = record).and_then(|left| {
+                if left {
+                    Ok(())
+                } else {
+                    Err(Error::Invalid("This run is no longer waiting.".into()))
+                }
+            })
+        };
+        if let Err(error) = recorded {
+            lock(&self.procs).remove(&id);
+            return Err(error);
+        }
         Ok(id)
     }
 

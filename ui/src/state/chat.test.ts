@@ -92,3 +92,41 @@ test("a full storage says so, and the next change tries again", () => {
   expect(useChat.getState().storageError).toBeNull();
   expect(JSON.parse(localStorage.getItem(`mosaic:chat:${root}:${id}`)!).title).toBe("Saved");
 });
+
+test("a move that doesn't fit keeps the old chats, and saving later moves them", () => {
+  localStorage.setItem(`mosaic:chats:${root}`, JSON.stringify({ a: chat("a", "First"), b: chat("b", "Second") }));
+  const real = Storage.prototype.setItem;
+  let left = 1;
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (left-- <= 0) throw new DOMException("full", "QuotaExceededError");
+    real.call(this, key, value);
+  });
+  useChat.getState().restore(root);
+  // Still shown, and still stored the old way: nothing half-written is left.
+  expect(Object.keys(useChat.getState().chats)).toEqual(["a", "b"]);
+  expect(localStorage.getItem(`mosaic:chats:${root}`)).not.toBeNull();
+  expect(localStorage.getItem(`mosaic:chat:${root}:a`)).toBeNull();
+  expect(localStorage.getItem(`mosaic:chats:${root}:index`)).toBeNull();
+  full.mockRestore();
+  useChat.getState().update("a", { title: "Later" });
+  vi.advanceTimersByTime(500);
+  expect(JSON.parse(localStorage.getItem(`mosaic:chats:${root}:index`)!)).toEqual(["a", "b"]);
+  expect(JSON.parse(localStorage.getItem(`mosaic:chat:${root}:b`)!).title).toBe("Second");
+  expect(localStorage.getItem(`mosaic:chats:${root}`)).toBeNull();
+});
+
+test("one chat that can't be read hides only itself, and unreadable chats are never saved over", () => {
+  localStorage.setItem(`mosaic:chats:${root}:index`, JSON.stringify(["a", "b"]));
+  localStorage.setItem(`mosaic:chat:${root}:a`, "{broken");
+  localStorage.setItem(`mosaic:chat:${root}:b`, JSON.stringify(chat("b", "Second")));
+  useChat.getState().restore(root);
+  expect(Object.keys(useChat.getState().chats)).toEqual(["b"]);
+
+  // The list itself can't be read: nothing is written for this vault.
+  localStorage.setItem(`mosaic:chats:${root}:index`, "{broken");
+  useChat.getState().restore(root);
+  expect(useChat.getState().storageError).toBe("Saved chats could not be loaded from app storage.");
+  useChat.getState().create();
+  flushChats();
+  expect(localStorage.getItem(`mosaic:chats:${root}:index`)).toBe("{broken");
+});

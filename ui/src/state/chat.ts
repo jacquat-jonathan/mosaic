@@ -109,10 +109,23 @@ export const useChat = create<ChatState>((set, get) => ({
       }
     } catch {
       storageError = "Saved chats could not be loaded from app storage.";
+      // Saving now would write an empty list over chats that are still stored.
+      blocked = root;
     }
+    if (!storageError) blocked = null;
     written.clear();
-    for (const c of Object.values(chats)) written.set(c.id, savedForm(c));
-    writtenDrafts = draftsOf(chats);
+    writtenDrafts = "";
+    // Only chats already in keys of their own count as saved; the others are written next time.
+    let stored = false;
+    try {
+      stored = localStorage.getItem(indexKey(root)) !== null;
+    } catch {
+      // Unknown: everything is written again.
+    }
+    if (stored) {
+      for (const c of Object.values(chats)) written.set(c.id, savedForm(c));
+      writtenDrafts = draftsOf(chats);
+    }
     set({ root, chats, storageError });
   },
   create(context = []) {
@@ -226,6 +239,8 @@ const legacyKey = (root: string) => `mosaic:chats:${root}`;
 const written = new Map<string, string>();
 let writtenDrafts = "{}";
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** A vault whose saved chats couldn't be read: nothing is saved for it until they can be. */
+let blocked: string | null = null;
 
 const savedForm = ({ draft: _draft, ...chat }: Conversation) => JSON.stringify(chat);
 const draftsOf = (chats: Record<string, Conversation>) =>
@@ -238,27 +253,45 @@ function loadChats(root: string): Record<string, unknown> {
     const legacy = localStorage.getItem(legacyKey(root));
     if (legacy === null) return {};
     const saved = JSON.parse(legacy) as Record<string, Conversation>;
-    // Written in full before the old key goes, so a failure leaves the old one to read next time.
+    // Written in full, the index last, before the old key goes. If storage fills up on the way, what
+    // was written goes again and the old key stays, to be read (and moved) next time.
     const drafts: Record<string, string> = {};
-    for (const [id, chat] of Object.entries(saved)) {
-      if (!chat || typeof chat !== "object") continue;
-      localStorage.setItem(chatKey(root, id), savedForm(chat));
-      if (chat.draft) drafts[id] = chat.draft;
+    const moved: string[] = [];
+    try {
+      for (const [id, chat] of Object.entries(saved)) {
+        if (!chat || typeof chat !== "object") continue;
+        moved.push(id);
+        localStorage.setItem(chatKey(root, id), savedForm(chat));
+        if (chat.draft) drafts[id] = chat.draft;
+      }
+      localStorage.setItem(draftsKey(root), JSON.stringify(drafts));
+      localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(saved)));
+    } catch {
+      for (const id of moved) localStorage.removeItem(chatKey(root, id));
+      localStorage.removeItem(draftsKey(root));
+      return saved;
     }
-    localStorage.setItem(draftsKey(root), JSON.stringify(drafts));
-    localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(saved)));
     localStorage.removeItem(legacyKey(root));
     return saved;
   }
   const ids: unknown = JSON.parse(index);
-  const drafts: Record<string, string> = JSON.parse(localStorage.getItem(draftsKey(root)) ?? "{}");
+  let drafts: Record<string, string> = {};
+  try {
+    drafts = JSON.parse(localStorage.getItem(draftsKey(root)) ?? "{}");
+  } catch {
+    // Drafts are lost, never the chats.
+  }
   const chats: Record<string, unknown> = {};
   for (const id of Array.isArray(ids) ? ids : []) {
     if (typeof id !== "string") continue;
     const raw = localStorage.getItem(chatKey(root, id));
     if (raw === null) continue;
-    const chat = JSON.parse(raw) as Conversation;
-    chats[id] = { ...chat, draft: typeof drafts[id] === "string" ? drafts[id] : "" };
+    try {
+      const chat = JSON.parse(raw) as Conversation;
+      chats[id] = { ...chat, draft: typeof drafts[id] === "string" ? drafts[id] : "" };
+    } catch {
+      // One chat that can't be read hides only itself.
+    }
   }
   return chats;
 }
@@ -268,7 +301,7 @@ export function flushChats() {
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = null;
   const { root, chats, storageError } = useChat.getState();
-  if (!root) return;
+  if (!root || root === blocked) return;
   try {
     const gone = [...written.keys()].filter((id) => !chats[id]);
     for (const id of gone) {
@@ -283,8 +316,11 @@ export function flushChats() {
       localStorage.setItem(chatKey(root, chat.id), form);
       written.set(chat.id, form);
     }
-    if (added || localStorage.getItem(indexKey(root)) === null)
+    if (added || localStorage.getItem(indexKey(root)) === null) {
       localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(chats)));
+      // Every chat has its own key now: chats saved the old way, whose move didn't fit, can go.
+      if (localStorage.getItem(legacyKey(root)) !== null) localStorage.removeItem(legacyKey(root));
+    }
     const drafts = draftsOf(chats);
     if (drafts !== writtenDrafts) {
       localStorage.setItem(draftsKey(root), drafts);

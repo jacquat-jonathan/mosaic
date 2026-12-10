@@ -259,6 +259,27 @@ impl History {
         Ok(())
     }
 
+    /// A file or folder moved from `from` to `to`: its pending proposals (and the rename
+    /// destinations of pending proposals) follow it. Called by `History::renamed`.
+    pub(crate) fn proposals_renamed(&self, from: &str, to: &str) -> Result<()> {
+        let under = format!(
+            "{}/%",
+            from.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        // The rename proposal being accepted (this very move) keeps its own names.
+        for col in ["path", "to_path"] {
+            self.conn
+                .execute(
+                    &format!("UPDATE proposals SET {col} = ?2 || substr({col}, length(?1) + 1) WHERE status = 'pending' AND ({col} = ?1 OR {col} LIKE ?3 ESCAPE '\\') AND NOT (action = 'renamed' AND path = ?1 AND to_path = ?2)"),
+                    params![from, to, under],
+                )
+                .map_err(sql_err)?;
+        }
+        Ok(())
+    }
+
     /// Pending proposals (oldest first), then decided ones (newest first) up to `limit` in all.
     pub fn proposals(&self, include_decided: bool, limit: usize) -> Result<Vec<Proposal>> {
         let sql = if include_decided {
@@ -1562,6 +1583,36 @@ mod tests {
             disk(&dir, "Reviewed/Roadmap.md").as_deref(),
             Some("# Plan\n- one\n")
         );
+    }
+
+    #[test]
+    fn pending_proposals_follow_a_rename_by_the_person() {
+        let (dir, app, agent) = setup();
+        let edit = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- agent\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        // The person renames the folder, then the note.
+        app.files.rename("Reviewed", "Checked", false).unwrap();
+        app.files
+            .rename("Checked/Plan.md", "Checked/Roadmap.md", false)
+            .unwrap();
+        let list = app.review().list(false, 10).unwrap();
+        let p = list.iter().find(|p| p.id == edit).unwrap();
+        assert_eq!(p.path, "Checked/Roadmap.md");
+        assert!(!p.stale, "a move alone doesn't change the file");
+        assert_eq!(
+            app.review().base(edit).unwrap().as_deref(),
+            Some("# Plan\n- one\n")
+        );
+        app.review().accept(edit, false).unwrap();
+        assert_eq!(
+            disk(&dir, "Checked/Roadmap.md").as_deref(),
+            Some("# Plan\n- agent\n")
+        );
+        assert!(!dir.path().join("Reviewed").exists());
     }
 
     #[test]

@@ -437,14 +437,19 @@ impl History {
         source: &Source,
         actor: Option<&str>,
     ) -> Result<i64> {
+        let tx = self.conn.unchecked_transaction().map_err(sql_err)?;
         self.conn
             .execute(
                 "UPDATE versions SET path = ?2 || substr(path, length(?1) + 1) WHERE path = ?1 OR path LIKE ?3 ESCAPE '\\'",
                 params![from, to, format!("{}/%", from.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))],
             )
             .map_err(sql_err)?;
+        // Pending proposals follow the file, so accepting one doesn't recreate the old path.
+        self.proposals_renamed(from, to)?;
         self.insert(to, None, "", source, actor, Action::Renamed, Some(from))?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        tx.commit().map_err(sql_err)?;
+        Ok(id)
     }
 
     /// Journals a move before it happens, with the notes whose links will need rewriting.

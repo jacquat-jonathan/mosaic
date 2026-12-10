@@ -55,8 +55,6 @@ interface MockFile {
 
 /** Like APFS: a path is found whatever the case it's asked in, and keeps the case it was made with. */
 const fold = (p: string) => p.normalize("NFC").toLowerCase();
-/** Whether two paths name the same file, as APFS sees it (history and proposals compare this way). */
-const samePath = (a: string, b: string) => fold(a) === fold(b);
 
 /** Paths the app's own changes touched; the watcher reports them as one `vault-changed` (see `echo`). */
 const pendingEcho = new Set<string>();
@@ -491,7 +489,7 @@ export function mockPropose(path: string, content: string | null, actor = "claud
   const now = Date.now();
   const existing = files.get(path);
   // Like the core: a later change updates the pending proposal, and `updated` always moves on.
-  const pending = proposals.find((x) => samePath(x.path, path) && x.status === "pending");
+  const pending = proposals.find((x) => x.path === path && x.status === "pending");
   if (pending) {
     Object.assign(pending, {
       action: content === null ? "deleted" : pending.base_hash === null ? "created" : "edited",
@@ -607,7 +605,7 @@ function track(path: string, action: Version["action"], content: string | null, 
 function keepBefore(path: string) {
   const current = files.get(path);
   if (!current) return;
-  const last = versions.filter((v) => samePath(v.path, path)).pop();
+  const last = versions.filter((v) => v.path === path).pop();
   if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
 }
 
@@ -3267,7 +3265,7 @@ export const mockCommands: typeof commands = {
   fileHistory: async (path) => {
     const a: Record<string, unknown> = { path };
     return versions
-      .filter((v) => samePath(v.path, norm(a.path)))
+      .filter((v) => v.path === norm(a.path))
       .reverse()
       .map(({ content: _c, ...v }) => v);
   },
@@ -3364,7 +3362,7 @@ export const mockCommands: typeof commands = {
       else {
         if (cur && hash(cur.content) !== v.hash)
           throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };
-        const prev = versions.filter((x) => samePath(x.path, v.path) && x.id < v.id && x.content !== null).pop();
+        const prev = versions.filter((x) => x.path === v.path && x.id < v.id && x.content !== null).pop();
         if (!prev) throw err("invalid", "no earlier version");
         write(v.path, prev.content ?? "");
         track(v.path, "restored", prev.content);

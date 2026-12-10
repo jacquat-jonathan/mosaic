@@ -675,6 +675,7 @@ fn edge_svg(
     t: &Theme,
     markers: &mut BTreeMap<String, String>,
     obstacles: &[crate::route::Rect],
+    budget: &mut usize,
 ) -> String {
     let (Some(a), Some(b)) = (
         str_of(e, "fromNode").and_then(|id| nodes.get(id)),
@@ -725,8 +726,14 @@ fn edge_svg(
             ((px + qx) / 2.0, (py + qy) / 2.0),
         ),
         Some("orthogonal") => {
-            let pts =
-                crate::route::route_around((px, py), (pdx, pdy), (qx, qy), (qdx, qdy), obstacles);
+            let pts = crate::route::route_within(
+                (px, py),
+                (pdx, pdy),
+                (qx, qy),
+                (qdx, qdy),
+                obstacles,
+                budget,
+            );
             (
                 crate::route::rounded_path(&pts, 8.0),
                 crate::route::midpoint(&pts),
@@ -832,8 +839,9 @@ pub fn canvas_to_svg(canvas_json: &str, dark: bool) -> Result<String> {
         .filter(|n| !n.behind())
         .map(|n| (n.x, n.y, n.w, n.h))
         .collect();
+    let mut budget = crate::route::RENDER_BUDGET;
     for e in raw_edges {
-        parts += &edge_svg(e, &by_id, t, &mut markers, &obstacles);
+        parts += &edge_svg(e, &by_id, t, &mut markers, &obstacles, &mut budget);
     }
     for n in list.iter().filter(|n| !n.behind()) {
         match (str_of(n.v, "type"), n.shape()) {

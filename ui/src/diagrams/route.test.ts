@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import cases from "../../../crates/mosaic-core/src/route_cases.json";
 import { midpoint, roundedPath, routeAround, simplify, type Box, type Pt } from "./route";
 
 const crosses = (pts: Pt[], o: Box) =>
@@ -58,4 +59,35 @@ test("helpers: simplify, rounded corners, midpoint", () => {
       { x: 10, y: 10 },
     ]),
   ).toEqual({ x: 10, y: 0 });
+});
+
+// Shared with crates/mosaic-core/src/route.rs, so the editor and the agents' `render` draw the same path.
+test("draws the shared cases exactly like the Rust renderer, from every side", () => {
+  for (const c of cases.cases) {
+    const [fx, fy] = c.from;
+    const [tx, ty] = c.to;
+    const got = routeAround(
+      { x: fx, y: fy },
+      { x: c.fromDir[0], y: c.fromDir[1] },
+      { x: tx, y: ty },
+      { x: c.toDir[0], y: c.toDir[1] },
+      c.cards.map(([x, y, width, height]) => ({ x, y, width, height })),
+    );
+    expect(
+      got.map((p) => [p.x, p.y]),
+      c.name,
+    ).toEqual(c.path);
+  }
+});
+
+test("leaving downwards turns once into a card on the left", () => {
+  const pts = routeAround({ x: 50, y: 60 }, { x: 0, y: 1 }, { x: 300, y: 230 }, { x: -1, y: 0 }, [
+    { x: 0, y: 0, width: 100, height: 60 },
+    { x: 300, y: 200, width: 100, height: 60 },
+  ]);
+  expect(pts).toEqual([
+    { x: 50, y: 60 },
+    { x: 50, y: 230 },
+    { x: 300, y: 230 },
+  ]);
 });

@@ -19,6 +19,50 @@ const MARGIN = 12;
 const STUB = 18;
 const TURN_COST = 6;
 const MAX_VISITS = 40000;
+/** Grids up to this many cells get their blocked cells marked once per route. */
+const MAX_RASTER = 4_000_000;
+
+/** A search state: estimated total cost, cost so far, column, row, direction. */
+type Entry = [number, number, number, number, number];
+
+const before = (p: Entry, q: Entry) => {
+  for (let i = 0; i < 5; i++) if (p[i] !== q[i]) return p[i] < q[i];
+  return false;
+};
+
+/** A binary min-heap of search states, ordered by all five fields like Rust's tuple order. */
+class Heap {
+  private items: Entry[] = [];
+  push(x: Entry) {
+    const a = this.items;
+    a.push(x);
+    for (let i = a.length - 1; i > 0; ) {
+      const p = (i - 1) >> 1;
+      if (!before(a[i], a[p])) break;
+      [a[i], a[p]] = [a[p], a[i]];
+      i = p;
+    }
+  }
+  pop(): Entry | undefined {
+    const a = this.items;
+    const top = a[0];
+    const last = a.pop();
+    if (a.length && last) {
+      a[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < a.length && before(a[l], a[m])) m = l;
+        if (r < a.length && before(a[r], a[m])) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
 
 /**
  * Points of an orthogonal path from `a` (leaving in direction `da`) to `b` (arriving from `db`) that
@@ -40,12 +84,34 @@ export function routeAround(a: Pt, da: Pt, b: Pt, db: Pt, obstacles: Box[]): Pt[
   const cols = Math.ceil((Math.max(...xs) + 60 - minX) / STEP) + 1;
   const rows = Math.ceil((Math.max(...ys) + 60 - minY) / STEP) + 1;
   const cell = (p: Pt) => ({ c: Math.round((p.x - minX) / STEP), r: Math.round((p.y - minY) / STEP) });
+  const at = (c: number, r: number) => ({ x: minX + c * STEP, y: minY + r * STEP });
+  // Mark the blocked cells once (same test as below, cell by cell, only near each card).
+  let raster: Uint8Array | null = null;
+  if (cols * rows <= MAX_RASTER) {
+    const grid = new Uint8Array(cols * rows);
+    const span = (lo: number, hi: number, min: number, len: number) => [
+      Math.max(Math.floor((lo - min) / STEP), 0),
+      Math.min(Math.ceil((hi - min) / STEP), len - 1),
+    ];
+    for (const o of blocked) {
+      const [r0, r1] = span(o.y0, o.y1, minY, rows);
+      const [c0, c1] = span(o.x0, o.x1, minX, cols);
+      for (let r = r0; r <= r1; r++) {
+        const { y } = at(0, r);
+        if (!(y > o.y0 && y < o.y1)) continue;
+        for (let c = c0; c <= c1; c++) {
+          const { x } = at(c, 0);
+          if (x > o.x0 && x < o.x1) grid[r * cols + c] = 1;
+        }
+      }
+    }
+    raster = grid;
+  }
   const free = (c: number, r: number) => {
-    const x = minX + c * STEP;
-    const y = minY + r * STEP;
-    return (
-      c >= 0 && r >= 0 && c < cols && r < rows && !blocked.some((o) => x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1)
-    );
+    if (c < 0 || r < 0 || c >= cols || r >= rows) return false;
+    if (raster) return raster[r * cols + c] === 0;
+    const { x, y } = at(c, r);
+    return !blocked.some((o) => x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1);
   };
   const start = cell(s);
   const goal = cell(e);
@@ -59,37 +125,35 @@ export function routeAround(a: Pt, da: Pt, b: Pt, db: Pt, obstacles: Box[]): Pt[
   const key = (c: number, r: number, d: number) => (r * cols + c) * 4 + d;
   const best = new Map<number, number>();
   const prev = new Map<number, number>();
-  const open: { k: number; c: number; r: number; d: number; g: number; f: number }[] = [];
   const h = (c: number, r: number) => Math.abs(c - goal.c) + Math.abs(r - goal.r);
   const startDir = dirs.findIndex(([dx, dy]) => dx === Math.sign(da.x) && dy === Math.sign(da.y));
   const sd = startDir < 0 ? 0 : startDir;
   const sk = key(start.c, start.r, sd);
   best.set(sk, 0);
-  open.push({ k: sk, c: start.c, r: start.r, d: sd, g: 0, f: h(start.c, start.r) });
+  // Pops in the same order as the Rust router's heap, so both draw the same path.
+  const open = new Heap();
+  open.push([h(start.c, start.r), 0, start.c, start.r, sd]);
   let found: number | null = null;
   let visits = 0;
-  while (open.length && visits++ < MAX_VISITS) {
-    // Small open sets: a linear minimum is fast enough and keeps this dependency-free.
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
-    const cur = open.splice(bi, 1)[0];
-    if (cur.c === goal.c && cur.r === goal.r) {
-      found = cur.k;
+  for (let cur = open.pop(); cur && visits++ < MAX_VISITS; cur = open.pop()) {
+    const [, g, c, r, d] = cur;
+    if (c === goal.c && r === goal.r) {
+      found = key(c, r, d);
       break;
     }
-    if (cur.g > (best.get(cur.k) ?? Infinity)) continue;
-    dirs.forEach(([dx, dy], d) => {
-      const c = cur.c + dx;
-      const r = cur.r + dy;
-      if (!free(c, r) && !(c === goal.c && r === goal.r)) return;
-      const g = cur.g + 1 + (d === cur.d ? 0 : TURN_COST);
-      const k = key(c, r, d);
-      if (g < (best.get(k) ?? Infinity)) {
-        best.set(k, g);
-        prev.set(k, cur.k);
-        open.push({ k, c, r, d, g, f: g + h(c, r) });
+    if (g > (best.get(key(c, r, d)) ?? Infinity)) continue;
+    for (let nd = 0; nd < 4; nd++) {
+      const nc = c + dirs[nd][0];
+      const nr = r + dirs[nd][1];
+      if (!free(nc, nr) && !(nc === goal.c && nr === goal.r)) continue;
+      const ng = g + 1 + (nd === d ? 0 : TURN_COST);
+      const k = key(nc, nr, nd);
+      if (ng < (best.get(k) ?? Infinity)) {
+        best.set(k, ng);
+        prev.set(k, key(c, r, d));
+        open.push([ng + h(nc, nr), ng, nc, nr, nd]);
       }
-    });
+    }
   }
   if (found === null) return simplify([a, s, { x: e.x, y: s.y }, e, b]);
   const cells: Pt[] = [];

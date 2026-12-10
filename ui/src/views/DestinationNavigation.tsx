@@ -14,6 +14,7 @@ import {
 import { Badge, IconButton } from "../design-system/components";
 import { useUi, type Destination, type MenuItem } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
+import { showBoard } from "../state/boardViews";
 import { useSettings } from "../state/settings";
 import { graphTab, parseView } from "./specialTabs";
 import { useUpdateFlow } from "../state/updates";
@@ -64,6 +65,7 @@ const saveRail = (layout: RailLayout) => useSettings.getState().set("rail", layo
 export function openRailView(id: ViewItem) {
   if (id === "calendar") openCalendar();
   else if (id === "graph") void useWorkspace.getState().open(graphTab(), { newTab: true });
+  else if (id === "board") showBoard();
   else useUi.getState().openView(id);
 }
 

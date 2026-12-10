@@ -455,3 +455,47 @@ test("the task editor asks before its unsaved edits are lost", async ({ page }) 
   await expect(board).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Workflows", level: 1, exact: true })).toBeVisible();
 });
+
+test("saved views keep the Board's filters, and the Board's sidebar applies them", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await board(page);
+  const view = page.getByRole("main", { name: "Task board", exact: true });
+  const card = view.getByRole("article", { name: "Ship release", exact: true });
+  const save = view.getByRole("button", { name: "Save view…", exact: true });
+  await expect(save).toBeDisabled();
+  await view.getByLabel("Search planner tasks", { exact: true }).fill("Write notes");
+  await save.click();
+  const prompt = page.getByRole("dialog", { name: "Save view", exact: true });
+  await prompt.getByRole("textbox").fill("Release notes");
+  await prompt.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(view.locator(".board-current-view")).toHaveText("Release notes");
+
+  const sidebar = page.getByRole("navigation", { name: "Board views", exact: true });
+  const saved = sidebar.getByRole("button", { name: /^Release notes/ });
+  await expect(saved).toHaveAttribute("aria-current", "page");
+  await view.getByLabel("Filter by status", { exact: true }).selectOption("done");
+  await expect(card).toHaveCount(0);
+  await expect(saved).not.toHaveAttribute("aria-current", "page");
+  await sidebar.getByRole("button", { name: "All tasks", exact: true }).click();
+  await expect(view.getByLabel("Search planner tasks", { exact: true })).toHaveValue("");
+  await expect(card).toBeVisible();
+  await saved.click();
+  await expect(view.getByLabel("Search planner tasks", { exact: true })).toHaveValue("Write notes");
+  await expect(view.getByLabel("Filter by status", { exact: true })).toHaveValue("");
+  await sidebar.screenshot({ path: testInfo.outputPath("board-views-sidebar.png") });
+
+  // From another sidebar and another tab, the rail's Board button brings both back.
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await expect(sidebar).toHaveCount(0);
+  await page.getByRole("treeitem", { name: /^Welcome/ }).click();
+  await expect(view).toBeHidden();
+  await page
+    .getByRole("navigation", { name: "Destinations", exact: true })
+    .getByRole("button", { name: "Board", exact: true })
+    .click();
+  await expect(view).toBeVisible();
+  await expect(saved).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mosaic:board-views:/mock/vault") ?? "[]"))).toEqual(
+    [expect.objectContaining({ name: "Release notes", search: "Write notes", status: "", epic: "" })],
+  );
+});

@@ -20,7 +20,6 @@ export function AreaSidebar({ destination }: { destination: Destination }) {
   const tab = useUi((s) => s.sidebarTab);
   const root = useVault((s) => s.vault?.root);
   const open = useUi.getState().openView;
-  const active = useWorkspace((state) => state.panes.find((pane) => pane.id === state.focused)?.active);
   if (destination === "find")
     return (
       <>
@@ -53,33 +52,6 @@ export function AreaSidebar({ destination }: { destination: Destination }) {
           <SearchPanel key={root} />
         )}
       </>
-    );
-  if (destination === "plan")
-    return (
-      <DesignSystemScope as="nav" className="area-nav plan-navigation" aria-label="Plan views">
-        <Button
-          className="area-link"
-          aria-current={active === viewPath("board") ? "page" : undefined}
-          onClick={() => open("board")}
-        >
-          Board
-        </Button>
-        <Button
-          className="area-link"
-          aria-current={active === viewPath("todo") ? "page" : undefined}
-          onClick={() => open("todo")}
-        >
-          To-do list
-        </Button>
-        <Button
-          className="area-link"
-          aria-current={active && ["calendar", "week", "today"].includes(parseView(active).kind) ? "page" : undefined}
-          onClick={() => open("calendar")}
-        >
-          Calendar
-        </Button>
-        <p className="mds-hint">Markdown task queries remain available through Search and query blocks.</p>
-      </DesignSystemScope>
     );
   return <AiSidebar />;
 }

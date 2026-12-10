@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { RailSettings } from "./RailSettings";
 import { RotateCcw } from "lucide-react";
 import { Button, IconButton, Notice, SettingRow, SettingsGroup } from "../design-system/components";
 import { errorMessage } from "../ipc/types";
@@ -154,6 +155,7 @@ export function WorkspaceSettings() {
         <AppPreference name="contextVisible" label="Show context panel by default" />
         <AppPreference name="contextWidth" label="Default context panel width" min={180} max={600} step={10} />
       </SettingsGroup>
+      <RailSettings />
       <SettingsGroup title="Notifications" description="App-wide">
         <AppPreference
           name="nativeNotifications"
@@ -162,7 +164,15 @@ export function WorkspaceSettings() {
         />
       </SettingsGroup>
       <SectionReset
-        keys={["startup", "sidebarVisible", "sidebarWidth", "contextVisible", "contextWidth", "nativeNotifications"]}
+        keys={[
+          "startup",
+          "sidebarVisible",
+          "sidebarWidth",
+          "contextVisible",
+          "contextWidth",
+          "rail",
+          "nativeNotifications",
+        ]}
         label="Workspace"
       />
     </DesignSystemScope>

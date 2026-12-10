@@ -70,3 +70,22 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
+/* Reordering by drag: a line marks where the dragged item lands. */
+.mosaic-ds.destination-navigation [data-drop]::after {
+  content: "";
+  position: absolute;
+  left: var(--mds-space-2);
+  right: var(--mds-space-2);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--mds-accent);
+}
+.mosaic-ds.destination-navigation [data-drop="before"]::after {
+  top: -3px;
+}
+.mosaic-ds.destination-navigation [data-drop="after"]::after {
+  bottom: -3px;
+}
+.mosaic-ds.destination-navigation[data-dragging] [data-rail-item="feedback"] {
+  pointer-events: none;
+}

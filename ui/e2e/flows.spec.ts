@@ -210,9 +210,8 @@ test("reject an agent's proposal with feedback", async ({ page }) => {
 
 test("create a planner task and move it through the workflow", async ({ page }) => {
   await openVault(page);
-  await page.getByRole("tab", { name: "Plan" }).click();
   await page
-    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("navigation", { name: "Destinations", exact: true })
     .getByRole("button", { name: "Board", exact: true })
     .click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
@@ -230,9 +229,8 @@ test("create a planner task and move it through the workflow", async ({ page }) 
 
 test("calendar event titles stay inside short cards and fit after the grid grows", async ({ page }) => {
   await openVault(page);
-  await page.getByRole("tab", { name: "Plan" }).click();
   await page
-    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("navigation", { name: "Destinations", exact: true })
     .getByRole("button", { name: "Calendar", exact: true })
     .click();
   await page.getByRole("radio", { name: "Week", exact: true }).click();
@@ -464,9 +462,8 @@ test("chat with the assistant and manage the saved conversation", async ({ page 
 
 test("manage an epic lifecycle", async ({ page }) => {
   await openVault(page);
-  await page.getByRole("tab", { name: "Plan" }).click();
   await page
-    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("navigation", { name: "Destinations", exact: true })
     .getByRole("button", { name: "Board", exact: true })
     .click();
   await page.getByRole("button", { name: "New epic" }).click();
@@ -506,9 +503,8 @@ test("manage an epic lifecycle", async ({ page }) => {
 test("create calendar events, subscriptions and work sessions", async ({ page }) => {
   await freezeCalendarTime(page);
   await openVault(page);
-  await page.getByRole("tab", { name: "Plan" }).click();
   await page
-    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("navigation", { name: "Destinations", exact: true })
     .getByRole("button", { name: "Board", exact: true })
     .click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
@@ -516,7 +512,7 @@ test("create calendar events, subscriptions and work sessions", async ({ page })
   await page.getByRole("button", { name: "OK" }).click();
 
   await page
-    .getByRole("navigation", { name: "Plan views" })
+    .getByRole("navigation", { name: "Destinations", exact: true })
     .getByRole("button", { name: "Calendar", exact: true })
     .click();
   await expect(page.getByText("Design sync", { exact: true })).toBeVisible();

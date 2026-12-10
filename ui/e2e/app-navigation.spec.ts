@@ -166,15 +166,12 @@ test("destination rail preserves keyboard activation sidebar toggling and access
   const nav = page.getByRole("navigation", { name: "Destinations", exact: true });
   const files = nav.getByRole("tab", { name: "Files", exact: true });
   const find = nav.getByRole("tab", { name: "Find", exact: true });
-  const plan = nav.getByRole("tab", { name: "Plan", exact: true });
   const ai = nav.getByRole("tab", { name: "AI", exact: true });
   await expect(ai.locator(".destination-attention")).toHaveCount(0);
   await files.press("End");
   await expect(ai).toBeFocused();
   await expect(ai).toHaveAttribute("aria-selected", "true");
   await ai.press("ArrowUp");
-  await expect(plan).toBeFocused();
-  await plan.press("ArrowUp");
   await expect(find).toBeFocused();
   await expect(page.getByLabel("Search notes", { exact: true })).toBeVisible();
   await find.press("Home");
@@ -234,7 +231,7 @@ test("destination rail follows themes and remains reachable at maximum scale", a
   await expect(page.locator(".settings-workspace")).not.toHaveClass(/mosaic-ds/);
 });
 
-test("sidebar navigation returns vault-menu focus and preserves Find, Plan and AI selection", async ({ page }) => {
+test("sidebar navigation returns vault-menu focus and preserves Find and AI selection", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Open folder…", exact: true }).click();
   const header = page.getByRole("group", { name: "Vault navigation", exact: true });
@@ -248,10 +245,11 @@ test("sidebar navigation returns vault-menu focus and preserves Find, Plan and A
   await expect(find.getByRole("button", { name: "Search", exact: true })).toHaveAttribute("aria-pressed", "true");
   await find.getByRole("button", { name: "Tags", exact: true }).click();
   await expect(find.getByRole("button", { name: "Tags", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("tab", { name: "Plan", exact: true }).click();
-  const plan = page.getByRole("navigation", { name: "Plan views", exact: true });
-  await plan.getByRole("button", { name: "Board", exact: true }).click();
-  await expect(plan.getByRole("button", { name: "Board", exact: true })).toHaveAttribute("aria-current", "page");
+  const board = page
+    .getByRole("navigation", { name: "Destinations", exact: true })
+    .getByRole("button", { name: "Board", exact: true });
+  await board.click();
+  await expect(board).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("tab", { name: "AI", exact: true }).click();
   const sections = page.getByRole("radiogroup", { name: "AI sidebar section", exact: true });
   await sections.getByRole("radio", { name: "Chats", exact: true }).press("ArrowRight");
@@ -314,4 +312,37 @@ test("sidebar resizing respects scale, persists width and fits narrow windows", 
     .poll(() => page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().right))
     .toBeLessThanOrEqual(321);
   await page.screenshot({ path: testInfo.outputPath("sidebar-narrow.png") });
+});
+
+test("the left bar can be rearranged by dragging, from its menu and in Settings, and is remembered", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open folder…", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Destinations", exact: true });
+  const order = () => nav.locator("[data-rail-item]").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-rail-item")));
+  await expect.poll(order).toEqual(["notes", "find", "ai", "board", "todo", "calendar", "graph", "notifications"]);
+  // Drag the graph view above the Board.
+  await nav.getByRole("button", { name: "Graph view", exact: true }).dragTo(nav.getByRole("button", { name: "Board", exact: true }), {
+    targetPosition: { x: 10, y: 2 },
+  });
+  await expect.poll(order).toEqual(["notes", "find", "ai", "graph", "board", "todo", "calendar", "notifications"]);
+  // Right-click hides an item.
+  await nav.getByRole("button", { name: "Calendar", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide Calendar" }).click();
+  await expect(nav.getByRole("button", { name: "Calendar", exact: true })).toHaveCount(0);
+  // Settings › Workspace lists every item with its switch and brings it back.
+  await nav.getByRole("button", { name: "Board", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Customize left bar…" }).click();
+  const leftBar = page.getByRole("region", { name: "Left bar", exact: true });
+  await expect(leftBar.getByRole("switch", { name: "Show Calendar", exact: true })).toHaveAttribute("aria-checked", "false");
+  await leftBar.getByRole("switch", { name: "Show Calendar", exact: true }).click();
+  await leftBar.getByRole("button", { name: "Move To-do list up", exact: true }).click();
+  await expect.poll(order).toEqual(["notes", "find", "ai", "graph", "todo", "board", "calendar", "notifications"]);
+  // The arrangement survives a reload.
+  await page.reload();
+  await page.getByRole("button", { name: "Open folder…", exact: true }).click();
+  await expect.poll(order).toEqual(["notes", "find", "ai", "graph", "todo", "board", "calendar", "notifications"]);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("button", { name: "Workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Reset left bar", exact: true }).click();
+  await expect.poll(order).toEqual(["notes", "find", "ai", "board", "todo", "calendar", "graph", "notifications"]);
 });

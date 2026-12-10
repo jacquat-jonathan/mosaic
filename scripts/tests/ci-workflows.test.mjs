@@ -20,3 +20,10 @@ test('the required aggregate check needs every check job except the diagnostic f
   assert.equal(job.if, 'always()');
   assert.match(job.steps.at(-1).env.RESULTS, /needs\.\*\.result/);
 });
+
+test('a macOS job lints and runs the whole Rust test suite before merge', () => {
+  const mac = Object.values(check.jobs).filter(job => job['runs-on'] === 'macos-15');
+  const runs = mac.flatMap(job => job.steps.map(step => step.run ?? '')).join('\n');
+  assert.match(runs, /cargo clippy --locked --workspace --all-targets -- -D warnings/);
+  assert.match(runs, /cargo test --locked --workspace/);
+});

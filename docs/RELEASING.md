@@ -207,7 +207,8 @@ gh run list --repo "$release_repo" --workflow release.yml --branch "$release_tag
 ```
 
 Choose the new run for the expected `release_commit`. Its `rust` job runs the full
-Rust check on macOS, which main's `Check` (Linux Rust) does not. It does not repeat
+Rust check on macOS again; main's `Check` already ran the Rust tests on macOS in
+**Packaged desktop smoke**, but not fmt or coverage there. It does not repeat
 the UI checks or E2E shards: preflight already requires the main `Check` run that tested
 this exact tree. Alongside it, its `build` job builds the universal app and CLI, verifies
 the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. It also

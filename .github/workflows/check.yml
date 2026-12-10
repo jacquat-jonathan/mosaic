@@ -15,8 +15,8 @@ concurrency:
 jobs:
   rust:
     name: Rust
-    # Linux keeps the required check off the scarce macOS runners. macOS-only code still gets
-    # Clippy in Packaged desktop smoke, and release.yml runs the full macOS Rust check.
+    # Linux keeps this job off the scarce macOS runners. Packaged desktop smoke compiles, lints
+    # and tests the macOS-only code and APFS behaviour before merge.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,8 +230,8 @@ jobs:
   native-smoke:
     name: Packaged desktop smoke
     runs-on: macos-15
-    # Also lints the macOS-only Rust code, which the Linux Rust job does not compile.
-    timeout-minutes: 45
+    # Also lints and tests the macOS-only Rust code, which the Linux Rust job does not compile.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,6 +264,11 @@ jobs:
         run: |
           bash scripts/prepare-sidecar.sh debug
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      # APFS differs from Linux file systems (case-insensitive names, Unicode normalisation,
+      # FSEvents, Trash), and some tests compile only on macOS.
+      - name: Test Rust on macOS
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --workspace --no-fail-fast
       - name: Retain native evidence (never a distributable smoke bundle)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

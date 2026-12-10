@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { api } from "../../ipc/api";
 import { useVault } from "../../state/vault";
-import { EventEditor } from "./EventEditor";
+import { EventEditor, type EventDraft, recurrence, repeatFrom } from "./EventEditor";
 import type { EventOccurrence, PlannerEvent } from "../../ipc/types";
+import { useUi } from "../../state/ui";
+
+// Fields show the viewer's clock: pin it, so the tests mean the same everywhere.
+const clock = vi.hoisted(() => ({ zone: "UTC" }));
+vi.mock("./zonedTime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./zonedTime")>()),
+  viewerZone: () => clock.zone,
+}));
 const props = {
   occurrence: null,
   series: null,
@@ -17,6 +25,7 @@ const props = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  clock.zone = "UTC";
 });
 test("editing an imported series title preserves its month-day recurrence rule", async () => {
   const series: PlannerEvent = {
@@ -203,5 +212,161 @@ describe("Entire series opened from a later occurrence", () => {
         recurrence_rule: null,
       }),
     );
+  });
+});
+
+const seriesOf = (overrides: Partial<PlannerEvent> = {}): PlannerEvent => ({
+  id: "series",
+  series_id: null,
+  title: "Sync",
+  description: "",
+  location: "",
+  meeting_url: null,
+  participants: [],
+  epic_id: null,
+  color: null,
+  all_day: false,
+  start_value: "2026-11-12T09:00:00Z",
+  end_value: "2026-11-12T10:00:00Z",
+  timezone: "UTC",
+  recurrence_rule: null,
+  revision: 1,
+  created_at: "",
+  updated_at: "",
+  archived_at: null,
+  trashed_at: null,
+  ...overrides,
+});
+const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+describe("All day", () => {
+  test("ticking it on a new timed event saves a range the planner accepts", async () => {
+    const create = vi.spyOn(api, "createPlannerEvent").mockResolvedValue(seriesOf());
+    render(<EventEditor {...props} onDone={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText("Title"), "Offsite");
+    await userEvent.click(screen.getByLabelText("All day"));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ all_day: true, start_value: "2026-11-12", end_value: "2026-11-13" }),
+    );
+  });
+  test("keeps the local day of an event shortly after midnight", async () => {
+    clock.zone = "Europe/Zurich";
+    render(
+      <EventEditor
+        {...props}
+        series={seriesOf({ start_value: "2026-11-12T23:30:00Z", end_value: "2026-11-13T00:30:00Z" })}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(value("Start day")).toBe("13/11/2026");
+    await userEvent.click(screen.getByLabelText("All day"));
+    expect(value("Start day")).toBe("13/11/2026");
+    expect(value("End day")).toBe("14/11/2026");
+  });
+  test("unticking it keeps days you edited and uses 09:00 to 10:00", async () => {
+    render(
+      <EventEditor
+        {...props}
+        series={seriesOf({ all_day: true, start_value: "2026-11-12", end_value: "2026-11-13" })}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Start day"), { target: { value: "20/11/2026" } });
+    await userEvent.click(screen.getByLabelText("All day"));
+    expect(value("Start day")).toBe("20/11/2026");
+    expect(value("End day")).toBe("20/11/2026");
+    expect(value("Start time")).toBe("09:00");
+    expect(value("End time")).toBe("10:00");
+  });
+});
+
+describe("validation", () => {
+  test("an end before the start or a fractional interval can't be saved", async () => {
+    render(<EventEditor {...props} onDone={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText("Title"), "Review");
+    fireEvent.change(screen.getByLabelText("End time"), { target: { value: "08:00" } });
+    expect(screen.getByText("End must be after start.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" }).matches(":disabled")).toBe(true);
+    fireEvent.change(screen.getByLabelText("End time"), { target: { value: "11:00" } });
+    await userEvent.selectOptions(screen.getByLabelText("Repeat"), "daily");
+    fireEvent.change(screen.getByLabelText("Every"), { target: { value: "1.5" } });
+    expect(screen.getByText("Repeat every 1 to 366 periods.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" }).matches(":disabled")).toBe(true);
+  });
+});
+
+describe("repeat rules", () => {
+  test("rules the menu can't build stay as written apart from the part edited", () => {
+    expect(repeatFrom("FREQ=YEARLY")).toBe("yearly");
+    expect(repeatFrom("FREQ=WEEKLY;BYDAY=MO,WE,FR")).toBe("custom");
+    expect(repeatFrom("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")).toBe("weekdays");
+    expect(recurrence("yearly", 1, "2030-01-01", "FREQ=YEARLY", { until: true })).toBe("FREQ=YEARLY;UNTIL=20300101");
+    expect(recurrence("custom", 1, "2026-12-31", "FREQ=WEEKLY;BYDAY=MO,WE,FR;WKST=SU", { until: true })).toBe(
+      "FREQ=WEEKLY;BYDAY=MO,WE,FR;WKST=SU;UNTIL=20261231",
+    );
+    expect(recurrence("custom", 2, "", "FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=6", { interval: true })).toBe(
+      "FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=6;INTERVAL=2",
+    );
+    expect(recurrence("custom", 1, "2027-01-01", "FREQ=DAILY;COUNT=6", { until: true })).toBe(
+      "FREQ=DAILY;UNTIL=20270101",
+    );
+  });
+  test("setting an end date on a yearly birthday keeps it yearly", async () => {
+    const update = vi.spyOn(api, "updatePlannerEvent").mockResolvedValue(seriesOf());
+    render(
+      <EventEditor
+        {...props}
+        series={seriesOf({
+          all_day: true,
+          start_value: "2026-11-12",
+          end_value: "2026-11-13",
+          recurrence_rule: "FREQ=YEARLY",
+        })}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(value("Repeat")).toBe("yearly");
+    fireEvent.change(screen.getByLabelText("Repeat until"), { target: { value: "2040-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith(
+      "series",
+      expect.objectContaining({ recurrence_rule: "FREQ=YEARLY;UNTIL=20400101" }),
+    );
+  });
+});
+
+describe("unsaved changes", () => {
+  test("the draft is dirty after an edit and asks before it is dropped", async () => {
+    let draft: EventDraft | null = null;
+    const ask = vi.fn().mockResolvedValue(false),
+      original = useUi.getState().ask;
+    useUi.setState({ ask });
+    onTestFinished(() => useUi.setState({ ask: original }));
+    render(<EventEditor {...props} series={seriesOf()} onDone={vi.fn()} onDraft={(next) => (draft = next)} />);
+    expect(draft!.dirty()).toBe(false);
+    expect(await draft!.leave()).toBe(true);
+    await userEvent.type(screen.getByLabelText("Description"), "Agenda");
+    expect(draft!.dirty()).toBe(true);
+    expect(await draft!.leave()).toBe(false);
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: "Discard event changes?" }));
+  });
+  test("a series changed elsewhere offers to reload instead of overwriting it", async () => {
+    const reload = vi.fn();
+    const update = vi.spyOn(api, "updatePlannerEvent").mockResolvedValue(seriesOf());
+    render(
+      <EventEditor
+        {...props}
+        series={seriesOf()}
+        latest={seriesOf({ revision: 2, end_value: "2026-11-12T11:00:00Z" })}
+        onDone={vi.fn()}
+        onReload={reload}
+      />,
+    );
+    expect(screen.getByText(/This event changed elsewhere/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith("series", expect.objectContaining({ expected_revision: 1 }));
+    await userEvent.click(screen.getByRole("button", { name: "Reload latest" }));
+    expect(reload).toHaveBeenCalled();
   });
 });

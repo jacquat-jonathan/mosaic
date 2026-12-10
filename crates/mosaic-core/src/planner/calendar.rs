@@ -42,7 +42,9 @@ fn session_in(tx: &Transaction<'_>, id: &str) -> Result<WorkSession> {
     })
 }
 
+/// `what` names the item in errors: "work-session" or "event".
 fn normalize_range(
+    what: &str,
     all_day: bool,
     start: &str,
     end: &str,
@@ -51,9 +53,7 @@ fn normalize_range(
 ) -> Result<(String, String, String)> {
     let timezone = timezone.trim();
     if timezone.is_empty() {
-        return Err(Error::Invalid(
-            "work-session timezone cannot be empty".into(),
-        ));
+        return Err(Error::Invalid(format!("{what} timezone cannot be empty")));
     }
     // The calendar places a range on its days through this zone; an unknown one would make
     // it vanish from every week instead of failing here.
@@ -66,9 +66,9 @@ fn normalize_range(
         let end_date = NaiveDate::parse_from_str(end.trim(), "%Y-%m-%d")
             .map_err(|_| Error::Invalid(format!("{end:?} isn't an ISO all-day end date")))?;
         if end_date <= start_date {
-            return Err(Error::Invalid(
-                "work-session end must be after its start".into(),
-            ));
+            return Err(Error::Invalid(format!(
+                "{what} end must be after its start"
+            )));
         }
         Ok((
             start_date.to_string(),
@@ -81,9 +81,9 @@ fn normalize_range(
         let end_time = DateTime::parse_from_rfc3339(end)
             .map_err(|_| Error::Invalid(format!("{end:?} isn't an RFC 3339 instant")))?;
         if end_time < start_time || (!allow_zero && end_time == start_time) {
-            return Err(Error::Invalid(
-                "work-session end must be after its start".into(),
-            ));
+            return Err(Error::Invalid(format!(
+                "{what} end must be after its start"
+            )));
         }
         Ok((
             start_time
@@ -144,7 +144,7 @@ fn validate_event_range(
     end: &str,
     timezone: &str,
 ) -> Result<(String, String, String)> {
-    normalize_range(all_day, start, end, timezone, true)
+    normalize_range("event", all_day, start, end, timezone, true)
 }
 
 fn normalize_optional(value: Option<String>) -> Option<String> {
@@ -340,6 +340,7 @@ impl PlannerStore {
 
     pub fn create_work_session(&mut self, input: CreateWorkSession) -> Result<WorkSession> {
         let (start, end, timezone) = normalize_range(
+            "work-session",
             input.all_day,
             &input.start_value,
             &input.end_value,
@@ -400,6 +401,7 @@ impl PlannerStore {
         input: UpdateWorkSession,
     ) -> Result<WorkSession> {
         let (start, end, timezone) = normalize_range(
+            "work-session",
             input.all_day,
             &input.start_value,
             &input.end_value,

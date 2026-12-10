@@ -2808,6 +2808,13 @@ fn an_event_whose_repeat_rule_ends_before_it_starts_is_refused() {
             .len(),
         1
     );
+    let mut backwards = input("FREQ=DAILY");
+    backwards.end_value = "2026-03-02T08:00:00Z".into();
+    let error = store.create_event(backwards).unwrap_err();
+    assert!(
+        matches!(&error, Error::Invalid(m) if m == "event end must be after its start"),
+        "{error:?}"
+    );
 }
 
 fn update_from(event: &PlannerEvent, input: CreateEvent) -> UpdateEvent {

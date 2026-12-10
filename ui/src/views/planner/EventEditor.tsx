@@ -1,12 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, IconButton, Notice } from "../../design-system/components";
 import { X } from "lucide-react";
+import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./plannerEditor.css";
 import { api } from "../../ipc/api";
 import {
   errorMessage,
+  isCoreError,
   type CreatePlannerEvent,
   type EventOccurrence,
   type PlannerEpic,
@@ -16,13 +18,34 @@ import { formatCalendarDate, parseCalendarDate } from "./calendarModel";
 import { fromZoned, toZoned, viewerZone } from "./zonedTime";
 import { ActivityTimeline } from "./ActivityTimeline";
 
-type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
-function repeatFrom(rule: string | null): Repeat {
-  if (!rule) return "none";
-  if (rule.includes("BYDAY=MO,TU,WE,TH,FR")) return "weekdays";
-  if (rule.includes("FREQ=DAILY")) return "daily";
-  if (rule.includes("FREQ=WEEKLY")) return "weekly";
-  return "monthly";
+type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly" | "custom";
+/** A rule's parts in order, keys upper-cased. */
+export function ruleParts(rule: string | null): [string, string][] {
+  return (rule ?? "")
+    .replace(/^RRULE:/i, "")
+    .split(";")
+    .filter(Boolean)
+    .map((part) => {
+      const [key, ...value] = part.split("=");
+      return [key.toUpperCase(), value.join("=")];
+    });
+}
+const BUILT_FREQUENCIES: Record<string, Repeat> = {
+  DAILY: "daily",
+  WEEKLY: "weekly",
+  MONTHLY: "monthly",
+  YEARLY: "yearly",
+};
+/** What the Repeat menu shows for a rule: one it can build, or "custom" for anything more. */
+export function repeatFrom(rule: string | null): Repeat {
+  const parts = ruleParts(rule);
+  if (!parts.length) return "none";
+  const get = (key: string) => parts.find(([name]) => name === key)?.[1];
+  const freq = BUILT_FREQUENCIES[get("FREQ")?.toUpperCase() ?? ""];
+  const weekdays = get("FREQ") === "WEEKLY" && get("BYDAY") === "MO,TU,WE,TH,FR";
+  const other = parts.some(([key]) => !["FREQ", "INTERVAL", "UNTIL"].includes(key) && !(weekdays && key === "BYDAY"));
+  if (!freq || other) return "custom";
+  return weekdays ? "weekdays" : freq;
 }
 function untilFrom(rule: string | null) {
   const match = /UNTIL=(\d{4})(\d{2})(\d{2})/.exec(rule ?? "");
@@ -30,6 +53,54 @@ function untilFrom(rule: string | null) {
 }
 function intervalFrom(rule: string | null) {
   return Number(/INTERVAL=(\d+)/.exec(rule ?? "")?.[1] ?? 1);
+}
+/**
+ * The rule to save. A new Repeat choice builds a fresh rule; otherwise only the parts edited here
+ * (Every, Repeat until) change and everything else in the rule (BYDAY, BYMONTHDAY, WKST, ...) stays.
+ */
+export function recurrence(
+  repeat: Repeat,
+  interval: number,
+  until: string,
+  previous: string | null = null,
+  changed: { interval?: boolean; until?: boolean } = { interval: true, until: true },
+) {
+  if (repeat === "none") return null;
+  if (previous && repeatFrom(previous) === repeat) {
+    let parts = ruleParts(previous);
+    const set = (key: string, value: string | null) => {
+      parts = parts.filter(([name]) => name !== key);
+      if (value !== null) parts.push([key, value]);
+    };
+    if (changed.interval) set("INTERVAL", interval > 1 ? String(interval) : null);
+    if (changed.until) {
+      set("UNTIL", until ? until.replaceAll("-", "") : null);
+      // A rule ends by COUNT or by UNTIL, never both.
+      if (until) set("COUNT", null);
+    }
+    return parts.map(([key, value]) => `${key}=${value}`).join(";");
+  }
+  const freq = { daily: "DAILY", weekdays: "WEEKLY", weekly: "WEEKLY", monthly: "MONTHLY", yearly: "YEARLY" }[
+    repeat as Exclude<Repeat, "none" | "custom">
+  ];
+  if (!freq) return previous;
+  const parts = [`FREQ=${freq}`];
+  if (interval > 1) parts.push(`INTERVAL=${interval}`);
+  if (repeat === "weekdays") parts.push("BYDAY=MO,TU,WE,TH,FR");
+  if (until) parts.push(`UNTIL=${until.replaceAll("-", "")}`);
+  return parts.join(";");
+}
+/** Why the event can't be saved as it stands, mirroring what the planner refuses. */
+export function eventError(input: CreatePlannerEvent, repeating: boolean, interval: number): string | null {
+  if (!input.title) return "Enter a title.";
+  if (!input.start_value || !input.end_value) return "Enter a start and an end.";
+  if (
+    input.all_day ? input.end_value <= input.start_value : Date.parse(input.end_value) < Date.parse(input.start_value)
+  )
+    return input.all_day ? "The last day can't be before the first." : "End must be after start.";
+  if (repeating && !(Number.isInteger(interval) && interval >= 1 && interval <= 366))
+    return "Repeat every 1 to 366 periods.";
+  return null;
 }
 function nextDay(value: string) {
   const date = new Date(`${value}T12:00:00`);
@@ -44,15 +115,6 @@ function localParts(value: string, allDay: boolean, fallbackTime: string) {
 }
 function localInstant(day: string, time: string) {
   return day && time ? fromZoned(day, time, viewerZone()) : "";
-}
-function recurrence(repeat: Repeat, interval: number, until: string) {
-  if (repeat === "none") return null;
-  const freq = repeat === "daily" ? "DAILY" : repeat === "monthly" ? "MONTHLY" : "WEEKLY";
-  const parts = [`FREQ=${freq}`];
-  if (interval > 1) parts.push(`INTERVAL=${interval}`);
-  if (repeat === "weekdays") parts.push("BYDAY=MO,TU,WE,TH,FR");
-  if (until) parts.push(`UNTIL=${until.replaceAll("-", "")}`);
-  return parts.join(";");
 }
 
 function CalendarDateInput({ value, onChange }: { value: string; onChange(value: string): void }) {
@@ -80,6 +142,13 @@ function CalendarDateInput({ value, onChange }: { value: string; onChange(value:
   );
 }
 
+/** The editor's unsaved edits. */
+export interface EventDraft {
+  dirty(): boolean;
+  /** True when there is nothing to lose, or once the person chose to discard the edits. */
+  leave(): Promise<boolean>;
+}
+
 export function EventEditor({
   occurrence,
   series,
@@ -87,8 +156,11 @@ export function EventEditor({
   initialStart,
   initialEnd,
   initialAllDay = false,
+  latest,
   onClose,
   onDone,
+  onDraft,
+  onReload,
 }: {
   occurrence: EventOccurrence | null;
   series: PlannerEvent | null;
@@ -96,8 +168,14 @@ export function EventEditor({
   initialStart?: string;
   initialEnd?: string;
   initialAllDay?: boolean;
+  /** The series as the calendar has it now, to notice a change made elsewhere. */
+  latest?: PlannerEvent | null;
   onClose(): void;
   onDone(): void;
+  /** Receives the editor's draft while it is open, and null when it closes. */
+  onDraft?(draft: EventDraft | null): void;
+  /** Opens this event again as it is now. */
+  onReload?(): void;
 }) {
   const root = useVault((state) => state.vault?.root),
     live = useRef(true),
@@ -140,6 +218,7 @@ export function EventEditor({
     follow(color, from.color ?? "", to.color ?? "", setColor);
     // The dates and times show the chosen one's own.
     setAllDay(to.all_day);
+    showDates(to.start_value, to.end_value, to.all_day);
   };
   const initialStartValue = original?.start_value ?? initialStart ?? new Date().toISOString(),
     initialEndValue = original?.end_value ?? initialEnd ?? new Date(Date.now() + 3600000).toISOString();
@@ -149,20 +228,24 @@ export function EventEditor({
     [startTime, setStartTime] = useState(startParts.time),
     [endDay, setEndDay] = useState(endParts.day),
     [endTime, setEndTime] = useState(endParts.time);
-  useEffect(() => {
-    const nextStart = localParts(initialStartValue, allDay, "09:00"),
-      nextEnd = localParts(initialEndValue, allDay, "10:00");
+  /** Shows the dates and times of `item` (or the values the editor opened with). */
+  const showDates = (start: string, end: string, isAllDay: boolean) => {
+    const nextStart = localParts(start, isAllDay, "09:00"),
+      nextEnd = localParts(end, isAllDay, "10:00");
     setStartDay(nextStart.day);
     setStartTime(nextStart.time);
     setEndDay(nextEnd.day);
     setEndTime(nextEnd.time);
-  }, [initialStartValue, initialEndValue, allDay]);
+  };
   const [repeat, setRepeat] = useState<Repeat>(repeatFrom(series?.recurrence_rule ?? null)),
     [recurrenceChanged, setRecurrenceChanged] = useState(false),
     [interval, setInterval] = useState(intervalFrom(series?.recurrence_rule ?? null)),
+    [intervalChanged, setIntervalChanged] = useState(false),
     [until, setUntil] = useState(untilFrom(series?.recurrence_rule ?? null)),
+    [untilChanged, setUntilChanged] = useState(false),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState<string | null>(null);
+    [error, setError] = useState<string | null>(null),
+    [conflict, setConflict] = useState(false);
   const isExisting = !!series,
     recurring = !!occurrence?.recurring;
   const inheritedColor = epics.find((item) => item.id === epic)?.color ?? "#5b8def",
@@ -188,7 +271,10 @@ export function EventEditor({
           ? null
           : !recurrenceChanged && series?.recurrence_rule
             ? series.recurrence_rule
-            : recurrence(repeat, interval, until),
+            : recurrence(repeat, interval, until, series?.recurrence_rule ?? null, {
+                interval: intervalChanged,
+                until: untilChanged,
+              }),
     }),
     [
       title,
@@ -209,9 +295,44 @@ export function EventEditor({
       recurrenceChanged,
       series?.recurrence_rule,
       interval,
+      intervalChanged,
       until,
+      untilChanged,
     ],
   );
+  const validation = eventError(input, scope === "series" && repeat !== "none", interval);
+  // What the fields held when the editor opened: anything else is an unsaved edit.
+  const baseline = useRef<string | null>(null);
+  if (baseline.current === null) baseline.current = JSON.stringify(input);
+  const latestDirty = useRef<() => boolean>(() => false);
+  latestDirty.current = () => live.current && JSON.stringify(input) !== baseline.current;
+  const asking = useRef<Promise<boolean> | null>(null);
+  const [draft] = useState<EventDraft>(() => ({
+    dirty: () => latestDirty.current(),
+    leave: () => {
+      if (!latestDirty.current()) return Promise.resolve(true);
+      asking.current ??= useUi
+        .getState()
+        .ask({
+          title: "Discard event changes?",
+          body: "Your changes to this event have not been saved.",
+          confirmLabel: "Discard changes",
+          danger: true,
+        })
+        .finally(() => {
+          asking.current = null;
+        });
+      return asking.current;
+    },
+  }));
+  const latestOnDraft = useRef(onDraft);
+  latestOnDraft.current = onDraft;
+  useEffect(() => {
+    latestOnDraft.current?.(draft);
+    return () => latestOnDraft.current?.(null);
+  }, [draft]);
+  // Saving sends the revision the editor opened with, so another change is never overwritten.
+  const changedElsewhere = conflict || (!!series && !!latest && latest.revision !== series.revision);
   const run = async (action: () => Promise<unknown>) => {
     if (lock.current || !current()) return;
     lock.current = true;
@@ -221,7 +342,10 @@ export function EventEditor({
       await action();
       if (current()) onDone();
     } catch (reason) {
-      if (current()) setError(errorMessage(reason));
+      if (current()) {
+        setError(errorMessage(reason));
+        setConflict(isCoreError(reason) && reason.code === "conflict");
+      }
     } finally {
       lock.current = false;
       if (current()) setBusy(false);
@@ -242,9 +366,17 @@ export function EventEditor({
         ? api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key)
         : api.archivePlannerEvent(series.id, series.revision),
     );
+  /** Converts the fields shown now, keeping their days. */
   const toggleAllDay = (checked: boolean) => {
     setAllDay(checked);
-    if (checked && endDay <= startDay) setEndDay(nextDay(startDay));
+    if (checked) {
+      // All-day ends are exclusive: through the last day the timed event touches.
+      setEndDay(endDay > startDay ? (endTime === "00:00" ? endDay : nextDay(endDay)) : nextDay(startDay));
+    } else {
+      setStartTime("09:00");
+      setEndDay(startDay);
+      setEndTime("10:00");
+    }
   };
   return (
     <DesignSystemScope
@@ -258,7 +390,24 @@ export function EventEditor({
           <X size={16} />
         </IconButton>
       </header>
-      {error && <Notice tone="error">{error}</Notice>}
+      {changedElsewhere && (
+        <Notice tone="warning">
+          This event changed elsewhere.{" "}
+          {onReload && (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void draft.leave().then((ok) => {
+                  if (ok && live.current) onReload();
+                })
+              }
+            >
+              Reload latest
+            </Button>
+          )}
+        </Notice>
+      )}
+      {error && !conflict && <Notice tone="error">{error}</Notice>}
       <fieldset className="planner-editor-fields" disabled={busy} aria-label="Event details">
         {recurring && (
           <fieldset className="event-scope">
@@ -337,6 +486,7 @@ export function EventEditor({
           Times in {viewerZone()}
           {timezone !== viewerZone() && ` · the event's time zone is ${timezone}`}
         </p>
+        {validation && validation !== "Enter a title." && <Notice tone="error">{validation}</Notice>}
         {scope === "series" && (
           <>
             <div className="planner-editor-row">
@@ -355,6 +505,8 @@ export function EventEditor({
                   <option value="weekdays">Weekdays</option>
                   <option value="weekly">Weekly</option>
                   <option value="monthly">Monthly</option>
+                  <option value="yearly">Yearly</option>
+                  {repeat === "custom" && <option value="custom">Custom (kept as written)</option>}
                 </select>
               </label>
               {repeat !== "none" && (
@@ -366,8 +518,10 @@ export function EventEditor({
                     min="1"
                     max="366"
                     value={interval}
+                    aria-invalid={validation?.startsWith("Repeat every") ? true : undefined}
                     onChange={(event) => {
                       setRecurrenceChanged(true);
+                      setIntervalChanged(true);
                       setInterval(Number(event.target.value));
                     }}
                   />
@@ -383,6 +537,7 @@ export function EventEditor({
                   value={until}
                   onChange={(event) => {
                     setRecurrenceChanged(true);
+                    setUntilChanged(true);
                     setUntil(event.target.value);
                   }}
                 />
@@ -456,11 +611,7 @@ export function EventEditor({
         ) : (
           <span />
         )}
-        <Button
-          variant="secondary"
-          disabled={busy || !title.trim() || !startDay || !endDay || (!allDay && (!startTime || !endTime))}
-          onClick={() => void save()}
-        >
+        <Button variant="secondary" disabled={busy || !!validation} onClick={() => void save()}>
           {busy ? "Saving…" : "Save"}
         </Button>
       </footer>

@@ -22,7 +22,7 @@ import {
 import { useSettings } from "../../state/settings";
 import { useVault } from "../../state/vault";
 import { Toolbar } from "../../viewers/Toolbar";
-import { EventEditor } from "./EventEditor";
+import { EventEditor, type EventDraft } from "./EventEditor";
 import { EventArchiveDialog } from "./EventArchiveDialog";
 import { CalendarSourcesDialog } from "./CalendarSourcesDialog";
 import { IcalImportWizard } from "./IcalImportWizard";
@@ -69,6 +69,8 @@ type EditorState = {
   initialStart?: string;
   initialEnd?: string;
   initialAllDay?: boolean;
+  /** Bumped by "Reload latest" to open the same event afresh. */
+  reload?: number;
 };
 type SelectedRange = { day: string; startHour: number; endHour: number };
 /** Grid positions are hours on the viewer's clock. */
@@ -301,14 +303,26 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       : mode === "day"
         ? anchor.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
         : `${days[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${days.at(-1)!.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
-  const openEvent = (seriesId: string, key: string) => {
+  /** The open event editor's unsaved edits, asked about before the editor is replaced or closed. */
+  const editorDraft = useRef<EventDraft | null>(null);
+  const leaveEditor = () => editorDraft.current?.leave() ?? Promise.resolve(true);
+  const openEvent = async (seriesId: string, key: string) => {
+    if (!(await leaveEditor())) return;
     setSelectedRange(null);
     setSelectedSessionId(null);
     const occurrence = data?.events.find((item) => item.series_id === seriesId && item.occurrence_key === key) ?? null,
       series = events.find((item) => item.id === seriesId) ?? null;
     setEditor({ occurrence, series });
   };
-  const newEvent = (day = isoDay(anchor), startHour = 9, endHour = 10, allDay = false) => {
+  const selectSession = async (session: PlannerWorkSession) => {
+    if (!(await leaveEditor())) return;
+    setEditor(null);
+    setOverlayDetails(null);
+    setSelectedRange(null);
+    setSelectedSessionId(session.id);
+  };
+  const newEvent = async (day = isoDay(anchor), startHour = 9, endHour = 10, allDay = false) => {
+    if (!(await leaveEditor())) return;
     setSelectedSessionId(null);
     setEditor({
       occurrence: null,
@@ -543,7 +557,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         await api.replacePlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key, input);
       else await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision });
       if (!current()) return;
-      setEditor(null);
+      // A move made in the grid doesn't throw away edits typed in the editor.
+      if (!editorDraft.current?.dirty()) setEditor(null);
       await load();
     } catch (reason) {
       if (current()) setActionError(errorMessage(reason));
@@ -552,7 +567,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const deleteEvent = (occurrence: EventOccurrence) => {
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series) return;
-    setEditor(null);
+    if (!editorDraft.current?.dirty()) setEditor(null);
     void sessionAction(async () => {
       if (occurrence.recurring) {
         await api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key);
@@ -782,7 +797,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           <Button
             onClick={() => {
               setSelectedRange(null);
-              newEvent();
+              void newEvent();
             }}
           >
             New event
@@ -880,13 +895,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 setAnchor(atNoon(new Date(`${day}T12:00:00`)));
                 setMode("day");
               }}
-              onEvent={openEvent}
-              onSession={(session) => {
-                setEditor(null);
-                setOverlayDetails(null);
-                setSelectedRange(null);
-                setSelectedSessionId(session.id);
-              }}
+              onEvent={(id, key) => void openEvent(id, key)}
+              onSession={(session) => void selectSession(session)}
               onOverlay={(item) => {
                 setSelectedRange(null);
                 setSelectedSessionId(null);
@@ -909,13 +919,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 show={show}
                 selectedRange={selectedRange}
                 taskDragPreview={taskDragPreview}
-                onEvent={openEvent}
-                onSession={(session) => {
-                  setEditor(null);
-                  setOverlayDetails(null);
-                  setSelectedRange(null);
-                  setSelectedSessionId(session.id);
-                }}
+                onEvent={(id, key) => void openEvent(id, key)}
+                onSession={(session) => void selectSession(session)}
                 onOverlay={(item) => {
                   setSelectedRange(null);
                   setSelectedSessionId(null);
@@ -923,7 +928,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 }}
                 onEmptyRange={(day, start, end) => {
                   setSelectedRange({ day, startHour: start, endHour: end });
-                  newEvent(day, start, end);
+                  void newEvent(day, start, end);
                 }}
                 onTaskDrop={dropTask}
                 onSessionMove={moveSession}
@@ -955,14 +960,37 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       </DesignSystemScope>
       {editor && (
         <EventEditor
-          key={editor.series?.id ?? `new:${editor.initialStart ?? ""}:${editor.initialEnd ?? ""}`}
+          key={`${editor.series?.id ?? `new:${editor.initialStart ?? ""}:${editor.initialEnd ?? ""}`}:${editor.occurrence?.occurrence_key ?? ""}:${editor.reload ?? 0}`}
           {...editor}
+          latest={editor.series ? (events.find((item) => item.id === editor.series?.id) ?? null) : null}
           epics={epics}
-          onClose={() => {
-            setEditor(null);
-            setSelectedRange(null);
-            returnEditorFocus();
+          onDraft={(draft) => {
+            editorDraft.current = draft;
           }}
+          onReload={() =>
+            setEditor((open) =>
+              open?.series
+                ? {
+                    ...open,
+                    series: events.find((item) => item.id === open.series?.id) ?? open.series,
+                    occurrence:
+                      data?.events.find(
+                        (item) =>
+                          item.series_id === open.series?.id && item.occurrence_key === open.occurrence?.occurrence_key,
+                      ) ?? open.occurrence,
+                    reload: (open.reload ?? 0) + 1,
+                  }
+                : open,
+            )
+          }
+          onClose={() =>
+            void leaveEditor().then((ok) => {
+              if (!ok) return;
+              setEditor(null);
+              setSelectedRange(null);
+              returnEditorFocus();
+            })
+          }
           onDone={() => {
             setEditor(null);
             setSelectedRange(null);

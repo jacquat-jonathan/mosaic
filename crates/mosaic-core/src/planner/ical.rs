@@ -375,7 +375,8 @@ fn read_ical_date(
     let mut parameters = field.1.clone();
     for (key, value) in &mut parameters {
         if key.eq_ignore_ascii_case("TZID") {
-            if let Some(alias) = aliases.get(*value) {
+            let unquoted = value.trim_matches('"');
+            if let Some(alias) = aliases.get(*value).or_else(|| aliases.get(unquoted)) {
                 *value = alias;
             }
             if canonical_timezone(value).is_err() && !field.2.ends_with('Z') {
@@ -469,7 +470,13 @@ fn parse_event(
             None
         })
         .ok_or_else(|| Error::Invalid(format!("VEVENT {uid:?} is missing DTSTART")))?;
-    let start = read_ical_date(start, fallback, aliases, warnings, &title)?;
+    let utc_anchored = start.2.trim().ends_with('Z');
+    let mut start = read_ical_date(start, fallback, aliases, warnings, &title)?;
+    // A series anchored in UTC repeats at the same UTC time: re-anchoring it to the fallback
+    // zone's wall clock would move it an hour at each DST change and break its UTC EXDATEs.
+    if utc_anchored && !start.0 && get("RRULE").is_some() {
+        start.2 = "UTC".into();
+    }
     let mut excluded = Vec::new();
     for field in fields
         .iter()
@@ -501,7 +508,23 @@ fn parse_event(
             });
         end_after(&start, duration)?
     };
-    if end < start.1 || (start.0 && end == start.1) {
+    // Some producers write an all-day event's DTEND equal to (or before) its DTSTART: read it as
+    // the one day it names rather than dropping the event.
+    let end = if start.0 && end <= start.1 {
+        warnings.push(format!(
+            "{title}: all-day end is not after its start; read as one day."
+        ));
+        end_after(
+            &start,
+            IcalDuration {
+                days: 1,
+                seconds: 0,
+            },
+        )?
+    } else {
+        end
+    };
+    if end < start.1 {
         return Err(Error::Invalid(format!(
             "{title}: event end must be after its start"
         )));
@@ -509,22 +532,26 @@ fn parse_event(
     let rule = get("RRULE").map(|field| field.2.trim().to_string());
     let recurrence_rule = match super::recurrence::normalize_rule(rule).and_then(|rule| {
         if let Some(rule) = &rule {
-            let tz: rrule::Tz = start.2.parse::<Tz>().unwrap().into();
+            let zone = start.2.parse::<Tz>().unwrap();
+            let tz: rrule::Tz = zone.into();
             let date = if start.0 {
-                tz.from_local_datetime(
-                    &NaiveDate::parse_from_str(&start.1, "%Y-%m-%d")
+                super::recurrence::local_datetime(
+                    zone,
+                    NaiveDate::parse_from_str(&start.1, "%Y-%m-%d")
                         .unwrap()
                         .and_hms_opt(0, 0, 0)
                         .unwrap(),
-                )
-                .earliest()
-                .ok_or_else(|| Error::Invalid("invalid recurring start".into()))?
+                )?
+                .with_timezone(&tz)
             } else {
                 DateTime::parse_from_rfc3339(&start.1)
                     .unwrap()
                     .with_timezone(&tz)
             };
             super::recurrence::validated_rfc_rule(rule, date)?;
+            // The planner refuses a rule with no occurrence from the start, so preview says so
+            // here and keeps the event once, rather than letting the import fail.
+            super::recurrence::ensure_occurs(start.0, &start.1, &start.2, rule)?;
         }
         Ok(rule)
     }) {
@@ -672,6 +699,167 @@ fn parse_event(
     Ok(result)
 }
 
+/// `±HHMM[SS]` from TZOFFSETFROM / TZOFFSETTO, in seconds east of UTC.
+fn utc_offset(value: &str) -> Option<i32> {
+    let value = value.trim();
+    let (sign, digits) = match value.as_bytes().first()? {
+        b'+' => (1, &value[1..]),
+        b'-' => (-1, &value[1..]),
+        _ => return None,
+    };
+    if !(digits.len() == 4 || digits.len() == 6) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let part =
+        |range: std::ops::Range<usize>| digits.get(range).and_then(|v| v.parse::<i32>().ok());
+    let seconds = part(0..2)? * 3600 + part(2..4)? * 60 + part(4..6).unwrap_or(0);
+    Some(sign * seconds)
+}
+
+/// The IANA zone that keeps the same UTC offsets as a `VTIMEZONE` definition this year, for
+/// custom zones such as Outlook's "Customized Time Zone" or `tzone://Microsoft/Utc`. A fixed
+/// offset of whole hours maps to `UTC` or an `Etc/GMT±N` zone. `None` when nothing matches.
+fn vtimezone_zone(block: &[String]) -> Option<String> {
+    use chrono::{Datelike as _, Offset as _};
+    struct Observance {
+        start: NaiveDateTime,
+        from: i32,
+        to: i32,
+        rule: Option<String>,
+        dates: Vec<NaiveDateTime>,
+    }
+    let mut observances = Vec::new();
+    let mut current: Option<Vec<IcalProperty<'_>>> = None;
+    for line in block {
+        let Some(field) = property(line) else {
+            continue;
+        };
+        let (name, value) = (field.0, field.2);
+        if name.eq_ignore_ascii_case("BEGIN")
+            && (value.eq_ignore_ascii_case("STANDARD") || value.eq_ignore_ascii_case("DAYLIGHT"))
+        {
+            current = Some(Vec::new());
+        } else if name.eq_ignore_ascii_case("END") && current.is_some() {
+            let fields = current.take()?;
+            let get = |key: &str| {
+                fields
+                    .iter()
+                    .find(|f| f.0.eq_ignore_ascii_case(key))
+                    .map(|f| f.2.trim())
+            };
+            let local = |value: &str| {
+                NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()
+            };
+            observances.push(Observance {
+                start: local(get("DTSTART")?)?,
+                from: utc_offset(get("TZOFFSETFROM")?)?,
+                to: utc_offset(get("TZOFFSETTO")?)?,
+                rule: get("RRULE").map(str::to_string),
+                dates: fields
+                    .iter()
+                    .filter(|f| f.0.eq_ignore_ascii_case("RDATE"))
+                    .flat_map(|f| f.2.split(','))
+                    .filter_map(local)
+                    .collect(),
+            });
+        } else if let Some(fields) = &mut current {
+            fields.push(field);
+        }
+    }
+    let first = observances.first()?;
+    let year = Utc::now().year();
+    let window = |y: i32| {
+        NaiveDate::from_ymd_opt(y, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+    };
+    // Every onset (UTC instant, offset after it) from last year to next year.
+    let mut onsets = Vec::new();
+    for observance in &observances {
+        let mut local_onsets = observance.dates.clone();
+        local_onsets.push(observance.start);
+        if let Some(rule) = &observance.rule {
+            // Onsets are computed on the local clock, written as UTC so the library adds no zone.
+            let set = format!(
+                "DTSTART:{}Z\nRRULE:{rule}",
+                observance.start.format("%Y%m%dT%H%M%S")
+            )
+            .parse::<rrule::RRuleSet>()
+            .ok()?;
+            let utc = |at: NaiveDateTime| at.and_utc().with_timezone(&rrule::Tz::UTC);
+            let generated = set
+                .after(utc(window(year - 1)))
+                .before(utc(window(year + 2)))
+                .all(64);
+            local_onsets.extend(generated.dates.iter().map(|date| date.naive_utc()));
+        }
+        onsets.extend(local_onsets.into_iter().map(|local| {
+            (
+                local - Duration::seconds(i64::from(observance.from)),
+                observance.to,
+            )
+        }));
+    }
+    onsets.sort();
+    let offset_at = |at: NaiveDateTime| {
+        onsets
+            .iter()
+            .rev()
+            .find(|(onset, _)| *onset <= at)
+            .map_or(first.from, |(_, to)| *to)
+    };
+    let mut samples = vec![
+        NaiveDate::from_ymd_opt(year, 1, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap(),
+        NaiveDate::from_ymd_opt(year, 7, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap(),
+    ];
+    for (onset, _) in onsets.iter().filter(|(onset, _)| onset.year() == year) {
+        samples.push(*onset - Duration::seconds(1));
+        samples.push(*onset);
+    }
+    let expected = samples.iter().map(|at| offset_at(*at)).collect::<Vec<_>>();
+    if expected.iter().all(|offset| *offset == expected[0]) {
+        let offset = expected[0];
+        if offset == 0 {
+            return Some("UTC".into());
+        }
+        if offset % 3600 == 0 {
+            // Etc zones count the other way: UTC+1 is Etc/GMT-1.
+            let name = format!("Etc/GMT{:+}", -offset / 3600);
+            return name.parse::<Tz>().is_ok().then_some(name);
+        }
+    }
+    let matches = |zone: &Tz| {
+        samples.iter().zip(&expected).all(|(at, offset)| {
+            zone.offset_from_utc_datetime(at).fix().local_minus_utc() == *offset
+        })
+    };
+    // Prefer the regions most feeds come from, then the first name alphabetically.
+    let regions = [
+        "Europe/",
+        "America/",
+        "Asia/",
+        "Australia/",
+        "Pacific/",
+        "Africa/",
+        "Atlantic/",
+        "Indian/",
+    ];
+    regions.iter().find_map(|region| {
+        chrono_tz::TZ_VARIANTS
+            .iter()
+            .filter(|zone| zone.name().starts_with(region))
+            .find(|zone| matches(zone))
+            .map(|zone| zone.name().to_string())
+    })
+}
+
 fn parse(content: &str, fallback_timezone: &str) -> Result<ParsedCalendar> {
     if content.len() > 10 * 1024 * 1024 {
         return Err(Error::Invalid(
@@ -693,20 +881,31 @@ fn parse(content: &str, fallback_timezone: &str) -> Result<ParsedCalendar> {
             "input is not a complete iCalendar document".into(),
         ));
     }
-    let mut aliases = HashMap::new();
-    let mut zone_id = None;
+    let mut aliases = HashMap::<String, String>::new();
+    let mut zone_id: Option<String> = None;
     let mut inside_zone = false;
+    let mut zone_lines = Vec::new();
     for line in &lines {
         if line.eq_ignore_ascii_case("BEGIN:VTIMEZONE") {
             inside_zone = true;
             zone_id = None;
+            zone_lines.clear();
         }
         if line.eq_ignore_ascii_case("END:VTIMEZONE") {
             inside_zone = false;
+            // A custom zone with no IANA name: match its offsets and rules to one.
+            if let Some(id) = &zone_id
+                && !aliases.contains_key(id)
+                && canonical_timezone(id).is_err()
+                && let Some(zone) = vtimezone_zone(&zone_lines)
+            {
+                aliases.insert(id.clone(), zone);
+            }
         }
         if !inside_zone {
             continue;
         }
+        zone_lines.push(line.clone());
         if let Some((name, _, value)) = property(line) {
             if name.eq_ignore_ascii_case("TZID") {
                 zone_id = Some(value.to_string());
@@ -895,6 +1094,103 @@ pub fn ical_warnings(content: &str, fallback_timezone: &str) -> Result<Vec<Strin
     Ok(parse(content, fallback_timezone)?.warnings)
 }
 
+/// The key the planner gives the occurrence of `series` that an EXDATE or RECURRENCE-ID value
+/// names (its local date for daily-or-coarser rules), or the value itself when none matches.
+fn series_occurrence_key(series: &PlannerEvent, value: &str) -> String {
+    occurrence_date(value, &series.timezone)
+        .ok()
+        .and_then(|date| NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok())
+        .and_then(|date| super::recurrence::expand(series, date, date).ok())
+        .and_then(|found| {
+            found
+                .into_iter()
+                .find(|(key, start, _)| key == value || start == value)
+        })
+        .map_or_else(|| value.to_string(), |(key, _, _)| key)
+}
+
+/// Whether this event is already in the planner: imported before from the same source, an event
+/// Mosaic exported itself (`mosaic-<id>@local`) that is still here, or (for an override of one
+/// occurrence, `recurrence_key`) an occurrence its series here has already edited.
+/// Import sources are told apart: the same UID from another source counts as new.
+fn already_imported(
+    conn: &rusqlite::Connection,
+    source_kind: &str,
+    uid: &str,
+    recurrence_id: &str,
+    recurrence_key: Option<&str>,
+) -> Result<bool> {
+    let imported: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM event_imports WHERE source_kind = ?1
+             AND source_uid = ?2 AND recurrence_id = ?3)",
+            params![source_kind, uid, recurrence_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    if imported {
+        return Ok(true);
+    }
+    let own_id = uid
+        .strip_prefix("mosaic-")
+        .and_then(|rest| rest.strip_suffix("@local"));
+    if let Some(id) = own_id {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE id = ?1 AND trashed_at IS NULL)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if exists {
+            return Ok(true);
+        }
+    }
+    let (Some(key), false) = (recurrence_key, recurrence_id.is_empty()) else {
+        return Ok(false);
+    };
+    let series_id: Option<String> = match own_id {
+        Some(id) => Some(id.to_string()),
+        None => conn
+            .query_row(
+                "SELECT imported_event_id FROM event_imports WHERE source_kind = ?1
+                 AND source_uid = ?2 AND recurrence_id = '' ORDER BY imported_at DESC LIMIT 1",
+                params![source_kind, uid],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?,
+    };
+    let Some(series) = series_id
+        .map(|id| {
+            conn.query_row(
+                &format!(
+                    "SELECT {} FROM events WHERE id = ?1 AND trashed_at IS NULL",
+                    super::calendar::EVENT_COLUMNS
+                ),
+                [&id],
+                super::calendar::row_to_event,
+            )
+            .optional()
+            .map_err(sql_error)
+        })
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(false);
+    };
+    let occurrence = series_occurrence_key(&series, key);
+    conn.query_row(
+        // Only an edited occurrence: an export writes that one as this override, while a
+        // cancelled one is exported as an exclusion, so an override for it is news to keep.
+        "SELECT EXISTS(SELECT 1 FROM event_exceptions WHERE series_id = ?1
+         AND occurrence_key IN (?2, ?3) AND action = 'replaced')",
+        params![series.id, occurrence, key],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
+}
+
 fn candidate_key(uid: &str, recurrence_id: &str) -> String {
     format!("{uid}\u{0}{recurrence_id}")
 }
@@ -917,15 +1213,13 @@ impl PlannerStore {
         }
         let mut candidates = Vec::with_capacity(parsed.events.len());
         for parsed in parsed.events.into_iter().filter(|event| !event.cancelled) {
-            let duplicate: bool = self
-                .conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM event_imports WHERE source_kind = ?1
-                     AND source_uid = ?2 AND recurrence_id = ?3)",
-                    params![source_kind, parsed.uid, parsed.recurrence_id],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?;
+            let duplicate = already_imported(
+                &self.conn,
+                source_kind,
+                &parsed.uid,
+                &parsed.recurrence_id,
+                parsed.recurrence_key.as_deref(),
+            )?;
             candidates.push(IcalImportCandidate {
                 key: candidate_key(&parsed.uid, &parsed.recurrence_id),
                 source_uid: parsed.uid.clone(),
@@ -991,18 +1285,17 @@ impl PlannerStore {
             .collect::<Vec<_>>();
         ordered.sort_by_key(|candidate| candidate.recurrence_key.is_some());
         for candidate in ordered {
-            let duplicate: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM event_imports WHERE source_kind = ?1
-                     AND source_uid = ?2 AND recurrence_id = ?3)",
-                    params![
-                        preview.source_kind,
-                        candidate.source_uid,
-                        candidate.recurrence_id
-                    ],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?;
+            let duplicate = already_imported(
+                &tx,
+                &preview.source_kind,
+                &candidate.source_uid,
+                &candidate.recurrence_id,
+                // A series imported in this same run has only the exceptions this run wrote.
+                candidate
+                    .recurrence_key
+                    .as_deref()
+                    .filter(|_| !series_ids.contains_key(&candidate.source_uid)),
+            )?;
             if duplicate && !allow_duplicates {
                 skipped_duplicates.push(candidate.key.clone());
                 continue;
@@ -1010,6 +1303,7 @@ impl PlannerStore {
             let mut input = candidate.event.clone();
             let mut series_id = None;
             let link_key = candidate.recurrence_key.clone();
+            let mut exception_key = None;
             if candidate.recurrence_key.is_some() {
                 // An override replaces one occurrence of its imported series; without
                 // the series it stays a standalone event.
@@ -1047,7 +1341,9 @@ impl PlannerStore {
                                 && series.trashed_at.is_none()
                                 && series.archived_at.is_none() =>
                         {
-                            super::recurrence::expand(&series, date, date)?
+                            // A series that cannot be expanded keeps the override standalone.
+                            super::recurrence::expand(&series, date, date)
+                                .unwrap_or_default()
                                 .into_iter()
                                 .find(|(occurrence, start, _)| *occurrence == key || *start == key)
                         }
@@ -1072,8 +1368,11 @@ impl PlannerStore {
                         }
                         None => false,
                     };
-                    if occurrence.is_some() && !taken {
+                    if let Some((occurrence_key, _, _)) = occurrence.filter(|_| !taken) {
                         input.recurrence_rule = None;
+                        // Keyed like the planner's own edits (by date for daily-or-coarser
+                        // rules), so it survives a later change of the series' time or zone.
+                        exception_key = Some(occurrence_key);
                     } else {
                         series_id = None;
                     }
@@ -1085,11 +1384,12 @@ impl PlannerStore {
                     "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
                      VALUES (?1, ?2, 'replaced', ?3)
                      ON CONFLICT(series_id, occurrence_key) DO UPDATE SET action = 'replaced', replacement_event_id = ?3",
-                    params![series_id, link_key, event.id],
+                    params![series_id, exception_key, event.id],
                 )
                 .map_err(sql_error)?;
                 // The occurrence is now replaced: a second override of it can't take it over.
-                own_exceptions.remove(&(series_id.clone(), link_key.clone().unwrap_or_default()));
+                own_exceptions
+                    .remove(&(series_id.clone(), exception_key.clone().unwrap_or_default()));
                 // Like an occurrence edited in the planner: the series changed, so clients
                 // holding its old revision must reload it, and its history says why.
                 let before = super::calendar::event_in(&tx, series_id)?;
@@ -1113,7 +1413,8 @@ impl PlannerStore {
                 )?;
             } else if candidate.recurrence_key.is_none() {
                 series_ids.insert(candidate.source_uid.clone(), event.id.clone());
-                for key in &candidate.excluded_occurrences {
+                for excluded in &candidate.excluded_occurrences {
+                    let key = &series_occurrence_key(&event, excluded);
                     let inserted = tx
                         .execute(
                             "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
@@ -1182,12 +1483,37 @@ impl PlannerStore {
                 .map_err(sql_error)?
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(sql_error)?;
+            // Exceptions name occurrences, which only a repeating series has.
+            let exceptions = if event.recurrence_rule.is_some() {
+                exceptions
+            } else {
+                Vec::new()
+            };
             let exclusions = exceptions
                 .iter()
                 .filter(|(_, action, _)| action == "cancelled")
                 .map(|(key, _, _)| occurrence_property(&event, key, "EXDATE"))
                 .collect::<Result<Vec<_>>>()?;
-            let uid = format!("mosaic-{}@local", event.id);
+            // An imported series keeps the UID it came with, so the calendar it came from (or a
+            // re-import here) recognises it; Mosaic's own events get a Mosaic UID.
+            // A UID must name one event: when several events here came from the same UID (an
+            // import kept as a duplicate, or one from two sources), each gets its own.
+            let uid = self
+                .conn
+                .query_row(
+                    "SELECT i.source_uid FROM event_imports i WHERE i.imported_event_id = ?1
+                     AND i.recurrence_id = ''
+                     AND (SELECT COUNT(DISTINCT o.imported_event_id) FROM event_imports o
+                          JOIN events e ON e.id = o.imported_event_id
+                          WHERE o.source_uid = i.source_uid AND o.recurrence_id = ''
+                          AND e.trashed_at IS NULL) = 1
+                     ORDER BY i.imported_at LIMIT 1",
+                    [&event.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(sql_error)?
+                .unwrap_or_else(|| format!("mosaic-{}@local", event.id));
             write_event(&mut output, &event, &uid, None, &exclusions)?;
             for (key, action, replacement) in exceptions {
                 if action == "cancelled" {
@@ -1428,12 +1754,88 @@ pub fn overlay_occurrences(
         .map_err(|_| Error::Invalid("overlay from must be an ISO date".into()))?;
     let to_date = NaiveDate::parse_from_str(to, "%Y-%m-%d")
         .map_err(|_| Error::Invalid("overlay to must be an ISO date".into()))?;
+    if to_date < from_date || (to_date - from_date).num_days() > 370 {
+        return Err(Error::Invalid(
+            "calendar range must be ordered and at most 371 days".into(),
+        ));
+    }
     let parsed = parse(content, fallback_timezone)?;
-    let calendar_color = parsed.color.or(fallback_color);
-    let parsed_events = parsed.events;
+    Ok(overlay_from(
+        &parsed,
+        source_id,
+        source_name,
+        fallback_color,
+        from_date,
+        to_date,
+    ))
+}
+
+/// A feed parsed once, to be expanded for any number of ranges.
+pub struct ParsedFeed(ParsedCalendar);
+
+impl ParsedFeed {
+    /// Parses `content`, reading floating times in `fallback_timezone`.
+    pub fn parse(content: &str, fallback_timezone: &str) -> Result<Self> {
+        parse(content, fallback_timezone).map(Self)
+    }
+
+    /// How many events the feed has.
+    pub fn event_count(&self) -> usize {
+        self.0.events.len()
+    }
+
+    /// What was skipped or adjusted while reading the feed.
+    pub fn warnings(&self) -> &[String] {
+        &self.0.warnings
+    }
+
+    /// The color the feed gives the whole calendar, if any.
+    pub fn color(&self) -> Option<&str> {
+        self.0.color.as_deref()
+    }
+
+    /// Like [`overlay_occurrences`], without parsing the feed again.
+    pub fn overlay(
+        &self,
+        source_id: &str,
+        source_name: &str,
+        fallback_color: Option<String>,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<OverlayOccurrence>> {
+        let from_date = NaiveDate::parse_from_str(from, "%Y-%m-%d")
+            .map_err(|_| Error::Invalid("overlay from must be an ISO date".into()))?;
+        let to_date = NaiveDate::parse_from_str(to, "%Y-%m-%d")
+            .map_err(|_| Error::Invalid("overlay to must be an ISO date".into()))?;
+        if to_date < from_date || (to_date - from_date).num_days() > 370 {
+            return Err(Error::Invalid(
+                "calendar range must be ordered and at most 371 days".into(),
+            ));
+        }
+        Ok(overlay_from(
+            &self.0,
+            source_id,
+            source_name,
+            fallback_color,
+            from_date,
+            to_date,
+        ))
+    }
+}
+
+fn overlay_from(
+    parsed: &ParsedCalendar,
+    source_id: &str,
+    source_name: &str,
+    fallback_color: Option<String>,
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+) -> Vec<OverlayOccurrence> {
+    let calendar_color = parsed.color.clone().or(fallback_color);
+    let parsed_events = &parsed.events;
     let mut exclusions = HashMap::<String, HashSet<String>>::new();
     let mut explicit_exclusions = HashMap::<String, HashSet<String>>::new();
-    for event in &parsed_events {
+    for event in parsed_events {
         explicit_exclusions
             .entry(event.uid.clone())
             .or_default()
@@ -1445,7 +1847,11 @@ pub fn overlay_occurrences(
         }
     }
     let mut result = Vec::new();
-    for parsed in parsed_events.into_iter().filter(|event| !event.cancelled) {
+    for parsed in parsed_events
+        .iter()
+        .filter(|event| !event.cancelled)
+        .cloned()
+    {
         let at = now();
         let is_exception = parsed.recurrence_key.is_some();
         let is_rdate = parsed.recurrence_id.starts_with("RDATE:");
@@ -1475,7 +1881,11 @@ pub fn overlay_occurrences(
             archived_at: None,
             trashed_at: None,
         };
-        for (key, start, end) in super::recurrence::expand(&event, from_date, to_date)? {
+        // One event that cannot be expanded must not hide the rest of the feed.
+        let Ok(expanded) = super::recurrence::expand(&event, from_date, to_date) else {
+            continue;
+        };
+        for (key, start, end) in expanded {
             if is_rdate
                 && explicit_exclusions
                     .get(&parsed.uid)
@@ -1483,10 +1893,12 @@ pub fn overlay_occurrences(
             {
                 continue;
             }
+            // An exclusion names the occurrence by its start, or (a date-form EXDATE or
+            // RECURRENCE-ID on a timed series) by its local date, the occurrence key.
             if !is_exception
                 && exclusions
                     .get(&parsed.uid)
-                    .is_some_and(|excluded| excluded.contains(&start))
+                    .is_some_and(|excluded| excluded.contains(&start) || excluded.contains(&key))
             {
                 continue;
             }
@@ -1519,7 +1931,7 @@ pub fn overlay_occurrences(
             .cmp(&b.start_value)
             .then_with(|| a.title.cmp(&b.title))
     });
-    Ok(result)
+    result
 }
 
 impl PlannerService {
@@ -1562,6 +1974,152 @@ mod compatibility_tests {
 
     fn overlays(content: &str, from: &str, to: &str) -> Vec<OverlayOccurrence> {
         overlay_occurrences(content, "test", "Test", None, from, to, "UTC").unwrap()
+    }
+
+    #[test]
+    fn utc_anchored_series_keep_their_utc_time_and_exclusions_across_dst() {
+        let content = calendar(&event(
+            "UID:utc\nSUMMARY:Sync\nDTSTART:20260105T140000Z\nDTEND:20260105T143000Z\nRRULE:FREQ=WEEKLY\nEXDATE:20260406T140000Z",
+        ));
+        let found = overlay_occurrences(
+            &content,
+            "s",
+            "S",
+            None,
+            "2026-03-23",
+            "2026-04-13",
+            "Europe/Zurich",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|item| item.start_value)
+        .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            vec![
+                "2026-03-23T14:00:00.000Z",
+                "2026-03-30T14:00:00.000Z",
+                "2026-04-13T14:00:00.000Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn one_event_that_cannot_be_expanded_does_not_hide_the_feed() {
+        let content = calendar(&format!(
+            "{}\n{}",
+            event("UID:ok\nSUMMARY:Fine\nDTSTART:20260310T090000Z\nDTEND:20260310T100000Z"),
+            // Far more than the expansion limit in one day.
+            event(
+                "UID:bad\nSUMMARY:Busy\nDTSTART:20260310T000000Z\nDTEND:20260310T000001Z\nRRULE:FREQ=SECONDLY"
+            ),
+        ));
+        let found = overlays(&content, "2026-03-10", "2026-03-10");
+        assert!(found.iter().any(|item| item.uid == "ok"));
+    }
+
+    #[test]
+    fn date_form_exclusions_apply_to_timed_series_in_feeds() {
+        let content = calendar(&format!(
+            "{}\n{}",
+            event(
+                "UID:s\nSUMMARY:Daily\nDTSTART;TZID=Europe/Zurich:20260401T090000\nDTEND;TZID=Europe/Zurich:20260401T093000\nRRULE:FREQ=DAILY\nEXDATE;VALUE=DATE:20260402"
+            ),
+            event(
+                "UID:s\nSUMMARY:Moved\nRECURRENCE-ID;VALUE=DATE:20260403\nDTSTART;TZID=Europe/Zurich:20260403T150000\nDTEND;TZID=Europe/Zurich:20260403T153000"
+            ),
+        ));
+        let found = overlay_occurrences(
+            &content,
+            "s",
+            "S",
+            None,
+            "2026-04-02",
+            "2026-04-03",
+            "Europe/Zurich",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|item| (item.start_value, item.title))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            vec![("2026-04-03T13:00:00.000Z".to_string(), "Moved".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_series_with_no_occurrence_from_its_start_imports_once_with_a_warning() {
+        // Wednesday start, Mondays only, ending that Friday: the rule itself never occurs.
+        let content = calendar(&format!(
+            "{}\n{}",
+            event(
+                "UID:split\nSUMMARY:Split\nDTSTART:20260311T090000Z\nDTEND:20260311T100000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260313T235959Z"
+            ),
+            event("UID:other\nSUMMARY:Other\nDTSTART:20260312T090000Z\nDTEND:20260312T100000Z"),
+        ));
+        let mut store = PlannerStore::in_memory().unwrap();
+        let preview = store.preview_ical_import("file", &content, "UTC").unwrap();
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("Split: recurrence could not be read")),
+            "{:?}",
+            preview.warnings
+        );
+        let keys = preview
+            .candidates
+            .iter()
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>();
+        let imported = store.import_ical(&preview, &keys, false).unwrap();
+        assert_eq!(imported.imported_event_ids.len(), 2);
+        assert_eq!(
+            store
+                .calendar_range("2026-03-11", "2026-03-12")
+                .unwrap()
+                .events
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn custom_vtimezone_definitions_map_to_a_zone_with_the_same_rules() {
+        let zone =
+            |id: &str, body: &str| format!("BEGIN:VTIMEZONE\nTZID:{id}\n{body}\nEND:VTIMEZONE");
+        let central_europe = zone(
+            "Customized Time Zone",
+            "BEGIN:STANDARD\nDTSTART:16010101T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\nEND:DAYLIGHT",
+        );
+        let utc = zone(
+            "tzone://Microsoft/Utc",
+            "BEGIN:STANDARD\nDTSTART:16010101T000000\nTZOFFSETFROM:+0000\nTZOFFSETTO:+0000\nEND:STANDARD",
+        );
+        let content = calendar(&format!(
+            "{central_europe}\n{utc}\n{}\n{}",
+            event(
+                "UID:a\nSUMMARY:Winter\nDTSTART;TZID=Customized Time Zone:20260310T090000\nDTEND;TZID=Customized Time Zone:20260310T100000"
+            ),
+            event(
+                "UID:b\nSUMMARY:Summer\nDTSTART;TZID=\"tzone://Microsoft/Utc\":20260710T090000\nDTEND;TZID=\"tzone://Microsoft/Utc\":20260710T100000"
+            ),
+        ));
+        let found = overlay_occurrences(
+            &content,
+            "s",
+            "S",
+            None,
+            "2026-03-01",
+            "2026-07-31",
+            "America/New_York",
+        )
+        .unwrap();
+        assert_eq!(found[0].start_value, "2026-03-10T08:00:00.000Z");
+        assert_eq!(found[1].start_value, "2026-07-10T09:00:00.000Z");
+        assert_eq!(found[1].timezone, "UTC");
+        assert!(ical_warnings(&content, "UTC").unwrap().is_empty());
     }
 
     #[test]
@@ -1666,8 +2224,8 @@ mod compatibility_tests {
             ),
             (
                 "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=1;COUNT=2",
-                "2026-01-01",
-                "2027-03-01",
+                "2026-01-31",
+                "2027-02-05",
                 vec!["2026-02-01", "2027-02-01"],
             ),
             (

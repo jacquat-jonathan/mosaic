@@ -280,6 +280,28 @@ fn occurs(rule: &Rule, base: NaiveDate, date: NaiveDate) -> bool {
     true
 }
 
+/// The same rule with COUNT turned into the date of its last occurrence (or dropped when that
+/// falls after `to`), so testing each day of a range doesn't rescan from the series start.
+fn count_resolved(mut rule: Rule, base: NaiveDate, to: NaiveDate) -> Rule {
+    let Some(count) = rule.count.take() else {
+        return rule;
+    };
+    let mut seen = 0;
+    let mut day = base;
+    while day <= to {
+        if matches_pattern(&rule, base, day) {
+            seen += 1;
+            if seen == count {
+                rule.until = Some(day);
+                break;
+            }
+        }
+        let Some(next) = day.succ_opt() else { break };
+        day = next;
+    }
+    rule
+}
+
 fn matches_pattern(rule: &Rule, base: NaiveDate, date: NaiveDate) -> bool {
     if date < base || rule.until.is_some_and(|until| date > until) {
         return false;
@@ -339,7 +361,7 @@ fn matches_pattern(rule: &Rule, base: NaiveDate, date: NaiveDate) -> bool {
     }
 }
 
-fn local_datetime(tz: Tz, value: NaiveDateTime) -> Result<DateTime<Tz>> {
+pub(super) fn local_datetime(tz: Tz, value: NaiveDateTime) -> Result<DateTime<Tz>> {
     // Ambiguous (fall-back) times resolve to the first occurrence. A time inside a spring-forward
     // gap is shifted forward by the gap length (02:30 -> 03:30), by applying the UTC offset that
     // was in force the day before (assumes no other offset change in between).
@@ -409,7 +431,8 @@ pub(super) fn expand(
             .recurrence_rule
             .as_deref()
             .map(parse_rule)
-            .transpose()?;
+            .transpose()?
+            .map(|rule| count_resolved(rule, start, to));
         let mut result = Vec::new();
         let mut date = start.max(
             from.checked_sub_days(Days::new(duration.max(0) as u64))
@@ -463,7 +486,8 @@ pub(super) fn expand(
         .recurrence_rule
         .as_deref()
         .map(parse_rule)
-        .transpose()?;
+        .transpose()?
+        .map(|rule| count_resolved(rule, base_date, to));
     let mut result = Vec::new();
     // An occurrence that started up to its duration (plus its start time and a DST hour)
     // before `from` can still reach it.
@@ -492,42 +516,75 @@ pub(super) fn expand(
     Ok(result)
 }
 
+/// `rule` with a UTC `UNTIL` rewritten as the same moment on `zone`'s wall clock.
+fn floating_until(rule: &str, zone: Tz) -> Result<String> {
+    rule.split(';')
+        .map(|part| match part.strip_prefix("UNTIL=") {
+            Some(value) if value.ends_with('Z') => {
+                let instant =
+                    NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S")
+                        .map_err(|_| Error::Invalid("invalid recurrence UNTIL".into()))?;
+                Ok(format!(
+                    "UNTIL={}",
+                    instant
+                        .and_utc()
+                        .with_timezone(&zone)
+                        .naive_local()
+                        .format("%Y%m%dT%H%M%S")
+                ))
+            }
+            _ => Ok(part.to_string()),
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(|parts| parts.join(";"))
+}
+
 fn expand_rfc(
     event: &PlannerEvent,
     rule: &str,
     from: NaiveDate,
     to: NaiveDate,
 ) -> Result<Vec<(String, String, String)>> {
-    let tz: rrule::Tz = event
+    let zone = event
         .timezone
         .parse::<Tz>()
-        .map_err(|_| Error::Invalid("invalid recurrence timezone".into()))?
-        .into();
-    let start = if event.all_day {
-        let date = NaiveDate::parse_from_str(&event.start_value, "%Y-%m-%d")
-            .map_err(|_| Error::Invalid("invalid recurring start".into()))?;
-        tz.from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
-            .earliest()
-            .ok_or_else(|| Error::Invalid("invalid recurring start".into()))?
+        .map_err(|_| Error::Invalid("invalid recurrence timezone".into()))?;
+    // The library runs on the event's wall clock, written as UTC so it adds no zone of its own;
+    // each local time is then placed with `local_datetime`, like the hand-written engine. The
+    // library on its own drops an occurrence whose local time falls in a DST gap.
+    let wall = |local: NaiveDateTime| rrule::Tz::UTC.from_utc_datetime(&local);
+    let start_utc = if event.all_day {
+        None
     } else {
-        DateTime::parse_from_rfc3339(&event.start_value)
+        Some(
+            DateTime::parse_from_rfc3339(&event.start_value)
+                .map_err(|_| Error::Invalid("invalid recurring start".into()))?
+                .with_timezone(&Utc),
+        )
+    };
+    let start_local = match start_utc {
+        Some(start) => start.with_timezone(&zone).naive_local(),
+        None => NaiveDate::parse_from_str(&event.start_value, "%Y-%m-%d")
             .map_err(|_| Error::Invalid("invalid recurring start".into()))?
-            .with_timezone(&tz)
+            .and_hms_opt(0, 0, 0)
+            .unwrap(),
     };
     // All-day lengths are whole calendar days: adding them as 24-hour spans to local midnight
     // lands an hour short or over across a DST change.
     let all_day_days = if event.all_day {
         let end = NaiveDate::parse_from_str(&event.end_value, "%Y-%m-%d")
             .map_err(|_| Error::Invalid("invalid recurring end".into()))?;
-        Some(u64::try_from((end - start.date_naive()).num_days().max(0)).unwrap_or(0))
+        Some(u64::try_from((end - start_local.date()).num_days().max(0)).unwrap_or(0))
     } else {
         None
     };
-    let duration = match all_day_days {
-        Some(days) => chrono::Duration::days(i64::try_from(days).unwrap_or(0)),
-        None => DateTime::parse_from_rfc3339(&event.end_value)
+    let duration = match (all_day_days, start_utc) {
+        (Some(days), _) => chrono::Duration::days(i64::try_from(days).unwrap_or(0)),
+        (None, Some(start)) => DateTime::parse_from_rfc3339(&event.end_value)
             .map_err(|_| Error::Invalid("invalid recurring end".into()))?
+            .with_timezone(&Utc)
             .signed_duration_since(start),
+        (None, None) => unreachable!("timed events have a start instant"),
     };
     let precise_keys = rule.split(';').any(|part| {
         matches!(
@@ -535,7 +592,13 @@ fn expand_rfc(
             Some("BYHOUR" | "BYMINUTE" | "BYSECOND")
         ) || matches!(part, "FREQ=HOURLY" | "FREQ=MINUTELY" | "FREQ=SECONDLY")
     });
-    let rule = validated_rfc_rule(rule, start)?;
+    let parts = rule
+        .split(';')
+        .filter_map(|part| part.split_once('='))
+        .collect::<Vec<_>>();
+    let part = |name: &str| parts.iter().find(|(key, _)| *key == name).map(|(_, v)| *v);
+    let wall_rule = floating_until(rule, zone)?;
+    let validated = validated_rfc_rule(&wall_rule, wall(start_local))?;
     // Same lookback as the local expansion: an occurrence starting up to its duration (plus
     // its start time and a DST hour) before `from` can still reach it.
     let after_date = from
@@ -543,55 +606,134 @@ fn expand_rfc(
             u64::try_from(duration.num_days().max(0)).unwrap_or(0) + 2,
         ))
         .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?;
-    let after = tz
-        .from_local_datetime(&after_date.and_hms_opt(0, 0, 0).unwrap())
-        .earliest()
-        .ok_or_else(|| Error::Invalid("invalid calendar range".into()))?;
-    let before_date = to
+    let after = after_date.and_hms_opt(0, 0, 0).unwrap();
+    let before = to
         .succ_opt()
-        .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?;
-    let before = tz
-        .from_local_datetime(&before_date.and_hms_opt(0, 0, 0).unwrap())
-        .latest()
-        .ok_or_else(|| Error::Invalid("invalid calendar range".into()))?;
-    // The library bounds both expansion work and output, including hostile/impossible rules.
-    let generated = rrule::RRuleSet::new(start)
-        .rrule(rule)
-        .after(after)
-        .before(before)
-        .all(10_000);
-    if generated.limited {
-        return Err(Error::Invalid(
-            "calendar recurrence exceeds the expansion limit".into(),
+        .ok_or_else(|| Error::Invalid("calendar range overflow".into()))?
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    // The library walks every step from DTSTART, so a sub-daily rule that started years ago
+    // would take minutes. Without COUNT, the steps before the range don't matter: start the
+    // walk from the last whole step before it.
+    let step_seconds = match part("FREQ") {
+        Some("HOURLY") => Some(3600),
+        Some("MINUTELY") => Some(60),
+        Some("SECONDLY") => Some(1),
+        _ => None,
+    }
+    .map(|unit| {
+        unit * i64::from(
+            part("INTERVAL")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(1)
+                .max(1),
+        )
+    });
+    let (walk_start, validated) = match step_seconds {
+        Some(step) if part("COUNT").is_none() && after > start_local => {
+            let steps = (after - start_local).num_seconds() / step;
+            let moved = start_local + chrono::Duration::seconds(steps * step);
+            match validated_rfc_rule(&wall_rule, wall(moved)) {
+                Ok(rule) => (moved, rule),
+                // UNTIL ended before the range.
+                Err(_) => return Ok(Vec::new()),
+            }
+        }
+        _ => (start_local, validated),
+    };
+    let set = rrule::RRuleSet::new(wall(walk_start)).rrule(validated);
+    // Bound the work as well as the output: steps before the range count too.
+    const MAX_STEPS: usize = 1_000_000;
+    const MAX_OCCURRENCES: usize = 10_000;
+    let budget = std::time::Duration::from_millis(500);
+    let started = std::time::Instant::now();
+    let mut locals = Vec::new();
+    for (steps, date) in (&set).into_iter().enumerate() {
+        let local = date.naive_utc();
+        if local >= before {
+            break;
+        }
+        if local >= after {
+            locals.push(local);
+            if locals.len() > MAX_OCCURRENCES {
+                return Err(Error::Invalid(
+                    "calendar recurrence exceeds the expansion limit".into(),
+                ));
+            }
+        }
+        if steps >= MAX_STEPS || (steps % 4096 == 4095 && started.elapsed() > budget) {
+            return Err(Error::Invalid(
+                "calendar recurrence is too costly to expand".into(),
+            ));
+        }
+    }
+    let mut result: Vec<(String, String, String)> = Vec::new();
+    for local in locals {
+        let day = local.date();
+        if let Some(days) = all_day_days {
+            let Some(end) = day.checked_add_days(Days::new(days)) else {
+                continue;
+            };
+            if end > from && day <= to {
+                result.push((day.to_string(), day.to_string(), end.to_string()));
+            }
+            continue;
+        }
+        let start = local_datetime(zone, local)?.with_timezone(&Utc);
+        let Some(end) = start.checked_add_signed(duration) else {
+            continue;
+        };
+        // An occurrence ending exactly at midnight belongs to the day before only.
+        if last_local_date(start, end, zone) < from || day > to {
+            continue;
+        }
+        let start_value = start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        // A sub-daily step inside a DST gap lands on the step after it.
+        if result.last().is_some_and(|last| last.1 == start_value) {
+            continue;
+        }
+        result.push((
+            if precise_keys {
+                start_value.clone()
+            } else {
+                day.to_string()
+            },
+            start_value,
+            end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         ));
     }
-    Ok(generated
-        .dates
+    Ok(result)
+}
+
+/// Refuses a rule that gives the event no occurrence from its real start (for example an UNTIL
+/// before the start): the event would be stored but shown nowhere.
+pub(super) fn ensure_occurs(
+    all_day: bool,
+    start_value: &str,
+    timezone: &str,
+    rule: &str,
+) -> Result<()> {
+    let zone = timezone
+        .parse::<Tz>()
+        .map_err(|_| Error::Invalid(format!("unknown IANA timezone {timezone:?}")))?;
+    let tz: rrule::Tz = zone.into();
+    let start = if all_day {
+        let date = NaiveDate::parse_from_str(start_value, "%Y-%m-%d")
+            .map_err(|_| Error::Invalid("invalid recurring start".into()))?;
+        local_datetime(zone, date.and_hms_opt(0, 0, 0).unwrap())?.with_timezone(&tz)
+    } else {
+        DateTime::parse_from_rfc3339(start_value)
+            .map_err(|_| Error::Invalid("invalid recurring start".into()))?
+            .with_timezone(&tz)
+    };
+    let never =
+        || Error::Invalid("the repeat rule has no occurrence on or after the event's start".into());
+    let validated = validated_rfc_rule(rule, start).map_err(|_| never())?;
+    (&rrule::RRuleSet::new(start).rrule(validated))
         .into_iter()
-        .filter_map(|date| {
-            if let Some(days) = all_day_days {
-                let start = date.date_naive();
-                let end = start.checked_add_days(Days::new(days))?;
-                return (end > from && start <= to)
-                    .then(|| (start.to_string(), start.to_string(), end.to_string()));
-            }
-            let end = date.checked_add_signed(duration)?;
-            (end.date_naive() >= from && date.date_naive() <= to).then(|| {
-                (
-                    if precise_keys {
-                        date.with_timezone(&Utc)
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                    } else {
-                        date.date_naive().to_string()
-                    },
-                    date.with_timezone(&Utc)
-                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    end.with_timezone(&Utc)
-                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                )
-            })
-        })
-        .collect())
+        .next()
+        .map(|_| ())
+        .ok_or_else(never)
 }
 
 /// Adapt date-only and floating UNTIL values to the event's timezone before validation.
@@ -978,6 +1120,216 @@ mod tests {
                 assert_eq!(found[0].1, "2026-04-06T22:00:00.000Z");
             }
             assert!(expand(&event, d(10), d(10)).unwrap().is_empty(), "{rule}");
+        }
+    }
+
+    #[test]
+    fn rfc_ranges_bordering_a_midnight_dst_gap_still_expand() {
+        // Havana skips 00:00–01:00 on 2026-03-08, Cairo on 2026-04-24. A timed UNTIL takes the
+        // RFC path, whose range boundaries are local midnights.
+        let mut havana = daily_at("2026-03-01T15:00:00.000Z", "2026-03-01T16:00:00.000Z");
+        havana.timezone = "America/Havana".into();
+        havana.recurrence_rule = Some("FREQ=DAILY;UNTIL=20261231T235959Z".into());
+        let d = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        for day in [7, 8, 9, 10] {
+            assert_eq!(
+                expand(&havana, d(3, day), d(3, day)).unwrap().len(),
+                1,
+                "03-{day}"
+            );
+        }
+        let mut cairo = havana.clone();
+        cairo.timezone = "Africa/Cairo".into();
+        cairo.all_day = true;
+        cairo.start_value = "2026-04-24".into();
+        cairo.end_value = "2026-04-25".into();
+        cairo.recurrence_rule = Some("FREQ=WEEKLY;BYDAY=FR;UNTIL=20261231T235959Z".into());
+        assert_eq!(
+            expand(&cairo, d(4, 23), d(4, 26)).unwrap()[0].0,
+            "2026-04-24".to_string()
+        );
+    }
+
+    #[test]
+    fn sub_daily_rules_from_long_ago_start_near_the_range() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let mut event = utc_timed(
+            "1970-01-01T00:00:00.000Z",
+            "1970-01-01T00:05:00.000Z",
+            Some("FREQ=MINUTELY;INTERVAL=15"),
+        );
+        let found = expand(&event, d(2026, 3, 10), d(2026, 3, 10)).unwrap();
+        assert_eq!(found.len(), 96);
+        assert_eq!(found[0].1, "2026-03-10T00:00:00.000Z");
+        // The jump keeps the library's wall-clock stepping across DST changes.
+        event.timezone = "Europe/Zurich".into();
+        event.start_value = "2025-01-01T08:00:00.000Z".into();
+        event.end_value = "2025-01-01T08:30:00.000Z".into();
+        event.recurrence_rule = Some("FREQ=HOURLY;INTERVAL=5".into());
+        let jumped = expand(&event, d(2026, 4, 1), d(2026, 4, 2)).unwrap();
+        let tz: rrule::Tz = "Europe/Zurich".parse::<Tz>().unwrap().into();
+        let start = DateTime::parse_from_rfc3339(&event.start_value)
+            .unwrap()
+            .with_timezone(&tz);
+        let walked = rrule::RRuleSet::new(start)
+            .rrule(validated_rfc_rule("FREQ=HOURLY;INTERVAL=5", start).unwrap())
+            .after(tz.with_ymd_and_hms(2026, 4, 1, 0, 0, 0).unwrap())
+            .before(tz.with_ymd_and_hms(2026, 4, 3, 0, 0, 0).unwrap())
+            .all(100)
+            .dates
+            .into_iter()
+            .map(|date| {
+                date.with_timezone(&Utc)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(jumped.into_iter().map(|o| o.1).collect::<Vec<_>>(), walked);
+    }
+
+    #[test]
+    fn expansion_that_would_walk_millions_of_steps_is_refused() {
+        // COUNT must be counted from the start, so no jump: the step budget stops it.
+        let event = utc_timed(
+            "1970-01-01T00:00:00.000Z",
+            "1970-01-01T00:00:01.000Z",
+            Some("FREQ=SECONDLY;COUNT=2000000000"),
+        );
+        let d = NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+        let error = expand(&event, d, d).unwrap_err();
+        assert!(
+            matches!(&error, Error::Invalid(m) if m.contains("too costly")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn rfc_occurrence_ending_at_midnight_stays_on_its_start_day() {
+        let event = utc_timed(
+            "2026-03-27T22:00:00.000Z",
+            "2026-03-28T00:00:00.000Z",
+            Some("FREQ=WEEKLY;UNTIL=20261231T235959Z"),
+        );
+        assert!(days(&event, (3, 28), (3, 28)).is_empty());
+        assert_eq!(days(&event, (3, 27), (3, 27)), vec!["2026-03-27"]);
+    }
+
+    #[test]
+    fn count_rules_end_after_their_last_occurrence() {
+        let mut event = event();
+        event.all_day = true;
+        event.start_value = "2000-01-01".into();
+        event.end_value = "2000-01-02".into();
+        event.recurrence_rule = Some("FREQ=DAILY;COUNT=10000".into());
+        let found = expand(
+            &event,
+            NaiveDate::from_ymd_opt(2027, 5, 17).unwrap(),
+            NaiveDate::from_ymd_opt(2027, 5, 22).unwrap(),
+        )
+        .unwrap();
+        // 2000-01-01 plus 9,999 days.
+        assert_eq!(
+            found.into_iter().map(|o| o.0).collect::<Vec<_>>(),
+            vec!["2027-05-17", "2027-05-18"]
+        );
+    }
+
+    #[test]
+    fn a_rule_must_occur_from_the_real_start() {
+        assert!(
+            ensure_occurs(
+                false,
+                "2026-03-02T09:00:00Z",
+                "UTC",
+                "FREQ=DAILY;UNTIL=20260101"
+            )
+            .is_err()
+        );
+        assert!(
+            ensure_occurs(
+                false,
+                "2026-03-02T09:00:00Z",
+                "UTC",
+                "FREQ=MONTHLY;BYDAY=1MO;UNTIL=20200101T000000Z"
+            )
+            .is_err()
+        );
+        assert!(ensure_occurs(true, "2026-03-02", "UTC", "FREQ=DAILY;UNTIL=20260302").is_ok());
+        assert!(
+            ensure_occurs(false, "2026-03-04T09:00:00Z", "UTC", "FREQ=WEEKLY;BYDAY=MO").is_ok()
+        );
+    }
+
+    use proptest::strategy::Strategy as _;
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { cases: 400, ..Default::default() })]
+        /// The hand-written engine and the RFC library agree on the rules both accept, in zones
+        /// whose clocks jump at midnight or by half an hour as well as ordinary ones.
+        #[test]
+        fn both_recurrence_engines_agree(
+            zone in proptest::sample::select(vec![
+                "UTC", "Europe/Zurich", "America/Havana", "Africa/Cairo",
+                "America/Santiago", "Australia/Lord_Howe", "America/New_York",
+            ]),
+            all_day in proptest::bool::ANY,
+            start_day in 0u64..730,
+            minute in proptest::sample::select(vec![0u32, 30, 9 * 60, 23 * 60 + 30]),
+            length in proptest::sample::select(vec![30i64, 60, 24 * 60, 3 * 24 * 60]),
+            freq in 0usize..4,
+            interval in 1u32..4,
+            weekdays in proptest::sample::subsequence(vec!["MO", "WE", "FR", "SU"], 0..3),
+            month_day in proptest::option::of(1i32..29),
+            limit in proptest::option::of(proptest::prop_oneof![
+                (1u32..40).prop_map(|count| format!("COUNT={count}")),
+                (30u64..400).prop_map(|days| format!("UNTIL=+{days}")),
+            ]),
+            offset in 0u64..400,
+            span in 0u64..40,
+        ) {
+            use proptest::prelude::*;
+            let base = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap() + Days::new(start_day);
+            let mut parts = vec![format!("FREQ={}", ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"][freq])];
+            if interval > 1 {
+                parts.push(format!("INTERVAL={interval}"));
+            }
+            if freq == 1 && !weekdays.is_empty() {
+                parts.push(format!("BYDAY={}", weekdays.join(",")));
+            }
+            if freq == 2 && let Some(day) = month_day {
+                parts.push(format!("BYMONTHDAY={day}"));
+            }
+            if let Some(limit) = &limit {
+                parts.push(match limit.strip_prefix("UNTIL=+") {
+                    Some(days) => format!(
+                        "UNTIL={}",
+                        (base + Days::new(days.parse().unwrap())).format("%Y%m%d")
+                    ),
+                    None => limit.clone(),
+                });
+            }
+            let rule = parts.join(";");
+            prop_assume!(parse_rule(&rule).is_ok());
+            let tz: Tz = zone.parse().unwrap();
+            let mut event = event();
+            event.timezone = zone.into();
+            event.all_day = all_day;
+            event.recurrence_rule = Some(rule.clone());
+            if all_day {
+                event.start_value = base.to_string();
+                event.end_value = (base + Days::new(1 + u64::try_from(length / 1440).unwrap())).to_string();
+            } else {
+                let start = local_datetime(tz, base.and_hms_opt(minute / 60, minute % 60, 0).unwrap())
+                    .unwrap()
+                    .with_timezone(&Utc);
+                event.start_value = start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                event.end_value = (start + chrono::Duration::minutes(length))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            }
+            let from = base + Days::new(offset);
+            let to = from + Days::new(span);
+            let local = expand(&event, from, to).unwrap();
+            let library = expand_rfc(&event, &rule, from, to).unwrap();
+            prop_assert_eq!(local, library, "{} in {} from {}", rule, zone, event.start_value);
         }
     }
 

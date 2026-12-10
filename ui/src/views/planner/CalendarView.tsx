@@ -23,7 +23,7 @@ import {
 import { useSettings } from "../../state/settings";
 import { useVault } from "../../state/vault";
 import { Toolbar } from "../../viewers/Toolbar";
-import { EventEditor } from "./EventEditor";
+import { EventEditor, type EventDraft } from "./EventEditor";
 import { EventArchiveDialog } from "./EventArchiveDialog";
 import { CalendarSourcesDialog } from "./CalendarSourcesDialog";
 import { IcalImportWizard } from "./IcalImportWizard";
@@ -32,11 +32,12 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
-import { zonedInstant } from "./workSessionModel";
+import { fromZonedHour, viewerZone } from "./zonedTime";
 import {
   addDays,
   atNoon,
   isoDay,
+  itemsOnDay,
   localHour,
   resizeTimedRange,
   type ResizeEdge,
@@ -71,18 +72,12 @@ type EditorState = {
   initialStart?: string;
   initialEnd?: string;
   initialAllDay?: boolean;
+  /** Bumped by "Reload latest" to open the same event afresh. */
+  reload?: number;
 };
 type SelectedRange = { day: string; startHour: number; endHour: number };
-const localInstant = (day: string, hour: number) => {
-  const whole = Math.floor(hour),
-    minutes = Math.round((hour - whole) * 60);
-  return new Date(`${day}T${String(whole).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00`).toISOString();
-};
-const zonedHourInstant = (day: string, hour: number, timezone: string) => {
-  const whole = Math.floor(hour),
-    minutes = Math.round((hour - whole) * 60);
-  return zonedInstant(day, `${String(whole).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`, timezone);
-};
+/** Grid positions are hours on the viewer's clock. */
+const localInstant = (day: string, hour: number) => fromZonedHour(day, hour, viewerZone());
 const plusIsoDays = (day: string, count: number) => isoDay(addDays(new Date(`${day}T12:00:00`), count));
 
 export function CalendarView(props: { initialMode?: CalendarMode }) {
@@ -186,8 +181,14 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   };
   const days = useMemo(() => visibleDays(anchor, mode, sunday), [anchor, mode, sunday]),
     from = isoDay(days[0]),
-    to = isoDay(days.at(-1)!);
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    // Week and Month view end on a Friday: load that weekend too, to point at what it holds.
+    to = isoDay(mode === "day" ? days.at(-1)! : addDays(days.at(-1)!, 2));
+  /** Weekend days next to the visible weeks, which Week and Month view leave out. */
+  const weekendDays =
+    mode === "day"
+      ? []
+      : days.filter((date) => date.getDay() === 5).flatMap((friday) => [addDays(friday, 1), addDays(friday, 2)]);
+  const timezone = viewerZone();
   const loadedRoot = useRef(root);
   const load = useCallback(async () => {
     if (!root || !current()) return;
@@ -296,14 +297,26 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       : mode === "day"
         ? anchor.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
         : `${days[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${days.at(-1)!.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
-  const openEvent = (seriesId: string, key: string) => {
+  /** The open event editor's unsaved edits, asked about before the editor is replaced or closed. */
+  const editorDraft = useRef<EventDraft | null>(null);
+  const leaveEditor = () => editorDraft.current?.leave() ?? Promise.resolve(true);
+  const openEvent = async (seriesId: string, key: string) => {
+    if (!(await leaveEditor())) return;
     setSelectedRange(null);
     setSelectedSessionId(null);
     const occurrence = data?.events.find((item) => item.series_id === seriesId && item.occurrence_key === key) ?? null,
       series = events.find((item) => item.id === seriesId) ?? null;
     setEditor({ occurrence, series });
   };
-  const newEvent = (day = isoDay(anchor), startHour = 9, endHour = 10, allDay = false) => {
+  const selectSession = async (session: PlannerWorkSession) => {
+    if (!(await leaveEditor())) return;
+    setEditor(null);
+    setOverlayDetails(null);
+    setSelectedRange(null);
+    setSelectedSessionId(session.id);
+  };
+  const newEvent = async (day = isoDay(anchor), startHour = 9, endHour = 10, allDay = false) => {
+    if (!(await leaveEditor())) return;
     setSelectedSessionId(null);
     setEditor({
       occurrence: null,
@@ -418,7 +431,6 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     resizeQueue.current.set(key, (resizeQueue.current.get(key) ?? Promise.resolve()).then(step));
   };
   const scheduleTask = (task: PlannerTask, day: string, hour: number | null) => {
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
     return sessionAction(() =>
       api.createPlannerWorkSession({
         task_id: task.id,
@@ -465,11 +477,11 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       );
       return;
     }
-    // The grid shows a session at its wall-clock time in its own time zone, so place it there too.
+    // The grid shows a session at the viewer's wall-clock time, so place it there too.
     const duration = session.all_day
         ? 60
         : Math.max(15, (Date.parse(session.end_value) - Date.parse(session.start_value)) / 60000),
-      start = zonedHourInstant(day, hour, session.timezone),
+      start = localInstant(day, hour),
       end = new Date(Date.parse(start) + duration * 60000).toISOString();
     if (
       !session.all_day &&
@@ -490,7 +502,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     );
   };
   const moveSessionToDay = (session: PlannerWorkSession, day: string) =>
-    moveSession(session, day, session.all_day ? null : localHour(session.start_value, session.timezone));
+    moveSession(session, day, session.all_day ? null : localHour(session.start_value, viewerZone()));
   const resizeSession = (session: PlannerWorkSession, delta: number, edge: ResizeEdge = "end") => {
     if (session.all_day || !delta || !current()) return;
     queueResize(`session:${session.id}`, session, session.revision, delta, edge, async (range, revision) => {
@@ -564,8 +576,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       end = plusIsoDays(day, duration);
     } else {
       const duration = Math.max(15, (Date.parse(occurrence.end_value) - Date.parse(occurrence.start_value)) / 60000),
-        targetHour = hour ?? localHour(occurrence.start_value, occurrence.timezone);
-      start = zonedHourInstant(day, targetHour, occurrence.timezone);
+        targetHour = hour ?? localHour(occurrence.start_value, viewerZone());
+      start = localInstant(day, targetHour);
       end = new Date(Date.parse(start) + duration * 60000).toISOString();
     }
     const input: CreatePlannerEvent = {
@@ -588,7 +600,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         : await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision });
       if (!current()) return;
       applyEvent(written, occurrence);
-      setEditor(null);
+      // A move made in the grid doesn't throw away edits typed in the editor.
+      if (!editorDraft.current?.dirty()) setEditor(null);
       await load();
     } catch (reason) {
       if (current()) setActionError(errorMessage(reason));
@@ -597,7 +610,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const deleteEvent = (occurrence: EventOccurrence) => {
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series) return;
-    setEditor(null);
+    if (!editorDraft.current?.dirty()) setEditor(null);
     void sessionAction(async () => {
       if (occurrence.recurring) {
         await api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key);
@@ -827,7 +840,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           <Button
             onClick={() => {
               setSelectedRange(null);
-              newEvent();
+              void newEvent();
             }}
           >
             New event
@@ -871,6 +884,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             <Button onClick={() => setActionError(null)}>Dismiss</Button>
           </Notice>
         )}
+        {!!loadedData.skipped?.length && (
+          <Notice tone="warning">
+            {loadedData.skipped.length === 1 ? "1 event can't" : `${loadedData.skipped.length} events can't`} be shown
+            here: {loadedData.skipped.map((item) => `${item.title} (${item.reason})`).join("; ")}
+          </Notice>
+        )}
         {overlay.subscriptions
           .filter((item) => item.visible && item.last_error)
           .map((item) => (
@@ -879,6 +898,28 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
               <Button onClick={() => setSourcesOpen(true)}>Manage calendars</Button>
             </Notice>
           ))}
+        {weekendDays.some((date) => itemsOnDay(selectedData, overlay.occurrences, show, isoDay(date))) && (
+          <p className="calendar-weekend-items">
+            On the weekend:
+            {weekendDays.map((date) => {
+              const day = isoDay(date),
+                count = itemsOnDay(selectedData, overlay.occurrences, show, day);
+              return count ? (
+                <button
+                  type="button"
+                  key={day}
+                  onClick={() => {
+                    setAnchor(atNoon(date));
+                    setMode("day");
+                  }}
+                >
+                  {date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ·{" "}
+                  {count === 1 ? "1 item" : `${count} items`}
+                </button>
+              ) : null;
+            })}
+          </p>
+        )}
         {loading && !data && (
           <p className="mds-hint calendar-loading" role="status">
             Loading planner calendar…
@@ -897,13 +938,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 setAnchor(atNoon(new Date(`${day}T12:00:00`)));
                 setMode("day");
               }}
-              onEvent={openEvent}
-              onSession={(session) => {
-                setEditor(null);
-                setOverlayDetails(null);
-                setSelectedRange(null);
-                setSelectedSessionId(session.id);
-              }}
+              onEvent={(id, key) => void openEvent(id, key)}
+              onSession={(session) => void selectSession(session)}
               onOverlay={(item) => {
                 setSelectedRange(null);
                 setSelectedSessionId(null);
@@ -926,13 +962,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 show={show}
                 selectedRange={selectedRange}
                 taskDragPreview={taskDragPreview}
-                onEvent={openEvent}
-                onSession={(session) => {
-                  setEditor(null);
-                  setOverlayDetails(null);
-                  setSelectedRange(null);
-                  setSelectedSessionId(session.id);
-                }}
+                onEvent={(id, key) => void openEvent(id, key)}
+                onSession={(session) => void selectSession(session)}
                 onOverlay={(item) => {
                   setSelectedRange(null);
                   setSelectedSessionId(null);
@@ -940,7 +971,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 }}
                 onEmptyRange={(day, start, end) => {
                   setSelectedRange({ day, startHour: start, endHour: end });
-                  newEvent(day, start, end);
+                  void newEvent(day, start, end);
                 }}
                 onTaskDrop={dropTask}
                 onSessionMove={moveSession}
@@ -956,7 +987,14 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 designSystem
                 tasks={selectedData.unscheduled_tasks}
                 epics={epics}
-                onSchedule={(task) => void scheduleTask(task, isoDay(anchor), 9)}
+                // A weekend anchor is not in Week view: schedule on its first visible day instead.
+                onSchedule={(task) =>
+                  void scheduleTask(
+                    task,
+                    days.some((date) => isoDay(date) === isoDay(anchor)) ? isoDay(anchor) : isoDay(days[0]),
+                    9,
+                  )
+                }
                 onDragPreview={setTaskDragPreview}
               />
             </>
@@ -965,14 +1003,37 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       </DesignSystemScope>
       {editor && (
         <EventEditor
-          key={editor.series?.id ?? `new:${editor.initialStart ?? ""}:${editor.initialEnd ?? ""}`}
+          key={`${editor.series?.id ?? `new:${editor.initialStart ?? ""}:${editor.initialEnd ?? ""}`}:${editor.occurrence?.occurrence_key ?? ""}:${editor.reload ?? 0}`}
           {...editor}
+          latest={editor.series ? (events.find((item) => item.id === editor.series?.id) ?? null) : null}
           epics={epics}
-          onClose={() => {
-            setEditor(null);
-            setSelectedRange(null);
-            returnEditorFocus();
+          onDraft={(draft) => {
+            editorDraft.current = draft;
           }}
+          onReload={() =>
+            setEditor((open) =>
+              open?.series
+                ? {
+                    ...open,
+                    series: events.find((item) => item.id === open.series?.id) ?? open.series,
+                    occurrence:
+                      data?.events.find(
+                        (item) =>
+                          item.series_id === open.series?.id && item.occurrence_key === open.occurrence?.occurrence_key,
+                      ) ?? open.occurrence,
+                    reload: (open.reload ?? 0) + 1,
+                  }
+                : open,
+            )
+          }
+          onClose={() =>
+            void leaveEditor().then((ok) => {
+              if (!ok) return;
+              setEditor(null);
+              setSelectedRange(null);
+              returnEditorFocus();
+            })
+          }
           onDone={() => {
             setEditor(null);
             setSelectedRange(null);

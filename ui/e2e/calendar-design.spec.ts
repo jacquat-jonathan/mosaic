@@ -310,6 +310,10 @@ test("event editor retains dates, recurrence and focus after cancellation", asyn
   await editor.getByLabel("Every", { exact: true }).fill("2");
   await editor.getByLabel("Color", { exact: true }).fill("#2255aa");
   await editor.getByRole("button", { name: "Close event editor", exact: true }).click();
+  // Closing with unsaved changes asks first.
+  const question = page.getByRole("dialog").filter({ hasText: "Discard event changes?" });
+  await question.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect(editor).toHaveCount(0);
   await expect(create).toBeFocused();
 });
 test("event editor follows themes and fills scaled narrow panes", async ({ page }, testInfo) => {

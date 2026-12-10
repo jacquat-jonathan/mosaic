@@ -9,6 +9,12 @@ import type {
   PlannerWorkSession,
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG } from "./calendarModel";
+
+// The fixtures are in UTC: draw them on a UTC clock wherever the tests run.
+vi.mock("./zonedTime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./zonedTime")>()),
+  viewerZone: () => "UTC",
+}));
 import { MonthView } from "./MonthView";
 import { TASK_DRAG } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
@@ -169,6 +175,23 @@ describe("month calendar", () => {
     expect(item.querySelector("svg.planner-overlay-mark")?.getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("moves a timed item over several days only from its first day", () => {
+    const p = props();
+    p.data = {
+      ...range(),
+      events: [
+        event({ title: "Conference", start_value: "2026-10-28T09:00:00.000Z", end_value: "2026-10-29T17:00:00.000Z" }),
+      ],
+      work_sessions: [],
+      due_markers: [],
+    };
+    p.overlays = [];
+    render(<MonthView {...p} />);
+    const [first, later] = screen.getAllByRole("button", { name: "Conference" });
+    expect(first.getAttribute("draggable")).toBe("true");
+    expect(later.getAttribute("draggable")).toBe("false");
+  });
+
   it("renders mixed entries, workload, overflow and all activation paths", () => {
     const p = props();
     render(<MonthView {...p} />);
@@ -302,6 +325,63 @@ describe("week calendar", () => {
     const allDay = screen.getByRole("button", { name: "External all day" });
     expect(allDay.style.borderColor).toBe("rgb(255, 41, 104)");
     expect(allDay.querySelector("svg.planner-overlay-mark")).toBeTruthy();
+  });
+
+  it("points at items outside the visible hours instead of dropping them", () => {
+    const p = props();
+    p.data = {
+      ...range(),
+      events: [
+        event({
+          series_id: "flight",
+          title: "Flight",
+          start_value: "2026-10-28T04:00:00.000Z",
+          end_value: "2026-10-28T04:45:00.000Z",
+        }),
+        event({
+          series_id: "late",
+          title: "Late call",
+          start_value: "2026-10-28T23:15:00.000Z",
+          end_value: "2026-10-28T23:45:00.000Z",
+        }),
+      ],
+      work_sessions: [],
+      due_markers: [],
+    };
+    p.overlays = [];
+    render(<WeekView {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Flight at .*outside the visible hours$/ }));
+    expect(p.onEvent).toHaveBeenCalledWith("flight", "2026-10-28");
+    fireEvent.click(screen.getByRole("button", { name: /^Late call at .*outside the visible hours$/ }));
+    expect(p.onEvent).toHaveBeenCalledWith("late", "2026-10-28");
+  });
+
+  it("only moves or resizes a midnight-crossing item from its real start and end", () => {
+    const p = props();
+    p.data = {
+      ...range(),
+      events: [
+        event({
+          series_id: "night",
+          title: "Night shift",
+          start_value: "2026-10-28T20:00:00.000Z",
+          end_value: "2026-10-29T07:00:00.000Z",
+        }),
+      ],
+      work_sessions: [],
+      due_markers: [],
+    };
+    p.overlays = [];
+    render(<WeekView {...p} />);
+    const [first, second] = screen.getAllByRole("button", { name: "Night shift" });
+    expect(first.getAttribute("draggable")).toBe("true");
+    expect(second.getAttribute("draggable")).toBe("false");
+    const handles = (item: HTMLElement) =>
+      [...item.querySelectorAll(".planner-resize-handle")].map((handle) =>
+        handle.className.replace("planner-resize-handle ", ""),
+      );
+    expect(handles(first)).toEqual(["resize-start"]);
+    expect(handles(second)).toEqual(["resize-end"]);
   });
 
   it("places the current-time line across the visible week and advances it on the minute", () => {

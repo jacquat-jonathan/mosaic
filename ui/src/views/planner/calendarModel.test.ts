@@ -8,6 +8,8 @@ import {
   EXPANDED_CALENDAR_MIN_WIDTH,
   formatCalendarDate,
   isCompactCalendarWidth,
+  isoDay,
+  itemsOnDay,
   parseCalendarDate,
   timedLayout,
   resizeTimedRange,
@@ -69,17 +71,60 @@ describe("planner calendar presentation", () => {
       ],
       [] as CalendarWorkSession[],
       "2026-10-13",
+      [],
+      "UTC",
     );
     expect(items.map((item) => item.column)).toEqual([0, 1, 0]);
     expect(items.slice(0, 2).every((item) => item.columns === 2)).toBe(true);
   });
-  it("lets an item that runs past midnight end after hour 24", () => {
-    const [item] = timedLayout(
-      [event("late", "2026-10-13T22:00:00Z", "2026-10-14T01:30:00Z")],
-      [] as CalendarWorkSession[],
-      "2026-10-13",
-    );
-    expect(item).toMatchObject({ start: 22, end: 25.5 });
+  it("shows an item that runs past midnight on both days", () => {
+    const late = [event("late", "2026-10-13T22:00:00Z", "2026-10-14T01:30:00Z")],
+      on = (day: string) =>
+        timedLayout(late, [] as CalendarWorkSession[], day, [], "UTC").map((item) => [item.start, item.end]);
+    expect(on("2026-10-13")).toEqual([[22, 24]]);
+    expect(on("2026-10-14")).toEqual([[0, 1.5]]);
+    expect(on("2026-10-15")).toEqual([]);
+    const flags = (day: string) =>
+      timedLayout(late, [] as CalendarWorkSession[], day, [], "UTC").map((item) => [item.continued, item.continues]);
+    expect(flags("2026-10-13")).toEqual([[false, true]]);
+    expect(flags("2026-10-14")).toEqual([[true, false]]);
+  });
+  it("draws a timed event over several days on each of them", () => {
+    const conference = [event("conf", "2026-10-12T09:00:00Z", "2026-10-14T17:00:00Z")],
+      on = (day: string) =>
+        timedLayout(conference, [] as CalendarWorkSession[], day, [], "UTC").map((item) => [item.start, item.end]);
+    expect(["2026-10-12", "2026-10-13", "2026-10-14"].map(on)).toEqual([[[9, 24]], [[0, 24]], [[0, 17]]]);
+    // An item ending exactly at midnight stays on its own day; a zero-length one keeps its day.
+    expect(on("2026-10-15")).toEqual([]);
+    const instant = [event("ping", "2026-10-13T00:00:00Z", "2026-10-13T00:00:00Z")];
+    expect(timedLayout(instant, [], "2026-10-13", [], "UTC")).toHaveLength(1);
+    expect(timedLayout(instant, [], "2026-10-12", [], "UTC")).toHaveLength(0);
+  });
+  it("shows the coming week on a weekend and counts items on hidden days", () => {
+    expect(isoDay(visibleDays(new Date(2026, 11, 12, 12), "week")[0])).toBe("2026-12-14");
+    expect(isoDay(visibleDays(new Date(2026, 11, 13, 12), "week")[0])).toBe("2026-12-14");
+    expect(isoDay(visibleDays(new Date(2026, 11, 11, 12), "week")[0])).toBe("2026-12-07");
+    const range = {
+      from: "2026-12-07",
+      to: "2026-12-13",
+      events: [event("sat", "2026-12-12T10:00:00Z", "2026-12-12T11:00:00Z")],
+      work_sessions: [],
+      due_markers: [],
+      unscheduled_tasks: [],
+      workload: [],
+    };
+    const shown = { events: true, sessions: true, due: true };
+    expect(itemsOnDay(range, [], shown, "2026-12-12", "UTC")).toBe(1);
+    expect(itemsOnDay(range, [], { ...shown, events: false }, "2026-12-12", "UTC")).toBe(0);
+    expect(itemsOnDay(range, [], shown, "2026-12-13", "UTC")).toBe(0);
+  });
+  it("draws items at the viewer's clock, not the zone they were created in", () => {
+    const standup = { ...event("ny", "2026-12-10T14:00:00Z", "2026-12-10T14:30:00Z"), timezone: "America/New_York" },
+      evening = { ...event("late", "2026-12-11T01:00:00Z", "2026-12-11T02:00:00Z"), timezone: "America/New_York" };
+    const thursday = timedLayout([standup, evening], [], "2026-12-10", [], "Europe/Zurich"),
+      friday = timedLayout([standup, evening], [], "2026-12-11", [], "Europe/Zurich");
+    expect(thursday.map((item) => [item.event?.series_id, item.start, item.end])).toEqual([["ny", 15, 15.5]]);
+    expect(friday.map((item) => [item.event?.series_id, item.start, item.end])).toEqual([["late", 2, 3]]);
   });
 });
 

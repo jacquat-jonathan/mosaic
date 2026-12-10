@@ -1002,9 +1002,15 @@ struct UpdateWorkSessionArgs {
 struct IcalPreviewArgs {
     /// The iCalendar (.ics) text.
     content: String,
-    /// IANA timezone for floating times (no TZID and no Z), default UTC.
+    /// IANA timezone for floating times (no TZID and no Z), default this computer's zone.
     #[serde(default)]
     fallback_timezone: Option<String>,
+}
+
+/// Floating iCalendar times are read in this computer's zone unless the caller names one, as in
+/// the app and the subscription tools.
+fn ical_fallback_timezone(requested: Option<String>) -> String {
+    requested.unwrap_or_else(mosaic_core::calendar_subscriptions::local_timezone)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1012,7 +1018,7 @@ struct IcalPreviewArgs {
 struct IcalImportArgs {
     /// The same iCalendar (.ics) text you previewed.
     content: String,
-    /// The same fallback_timezone you previewed with (default UTC).
+    /// The same fallback_timezone you previewed with (default this computer's zone).
     #[serde(default)]
     fallback_timezone: Option<String>,
     /// What to import: candidate keys or source_uids from preview_ical_import. A source_uid selects
@@ -1180,6 +1186,18 @@ mod tests {
         }
         fn enter(&self, _: &tracing::span::Id) {}
         fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn ical_import_reads_floating_times_in_this_computers_zone_by_default() {
+        assert_eq!(
+            ical_fallback_timezone(None),
+            mosaic_core::calendar_subscriptions::local_timezone()
+        );
+        assert_eq!(
+            ical_fallback_timezone(Some("Asia/Tokyo".into())),
+            "Asia/Tokyo"
+        );
     }
 
     #[test]
@@ -2673,7 +2691,7 @@ impl MosaicMcp {
             .preview_ical_import(
                 ICAL_SOURCE,
                 &a.content,
-                a.fallback_timezone.as_deref().unwrap_or("UTC"),
+                &ical_fallback_timezone(a.fallback_timezone.clone()),
             )
             .map_err(err)?;
         ok(serde_json::json!({
@@ -2707,7 +2725,7 @@ impl MosaicMcp {
             .preview_ical_import(
                 ICAL_SOURCE,
                 &a.content,
-                a.fallback_timezone.as_deref().unwrap_or("UTC"),
+                &ical_fallback_timezone(a.fallback_timezone.clone()),
             )
             .map_err(err)?;
         let keys: Vec<String> = match a.select {

@@ -7,9 +7,7 @@
 //! can be replaced in tests.
 
 use crate::api::{AppScope, Context};
-use crate::planner::{
-    OverlayOccurrence, ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,
-};
+use crate::planner::{OverlayOccurrence, ParsedFeed};
 use crate::settings::Settings;
 use crate::{Error, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -22,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use reqwest::Url;
@@ -149,28 +148,60 @@ impl SecretStore for Keychain {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+const KEYCHAIN_SERVICE: &str = "com.mosaic.calendar-subscription";
+
+/// The `security -i` command line that stores `value` for `id`. It goes to the tool on stdin, never
+/// in its arguments, so the feed URL and its token don't show in the process list; the value is
+/// hex (`-X`), so nothing in it needs quoting.
+#[cfg(any(target_os = "macos", test))]
+fn keychain_add_command(id: &str, value: &str) -> Result<String> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+        return Err(Error::Invalid(
+            "calendar subscription secret id is invalid".into(),
+        ));
+    }
+    let hex = value
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(format!(
+        "add-generic-password -U -s {KEYCHAIN_SERVICE} -a {id} -X {hex}\n"
+    ))
+}
+
 #[cfg(target_os = "macos")]
 mod keychain {
+    use super::{KEYCHAIN_SERVICE as SERVICE, keychain_add_command};
     use crate::{Error, Result};
-    use std::process::Command;
-
-    const SERVICE: &str = "com.mosaic.calendar-subscription";
+    use std::io::Write;
+    use std::process::{Command, Stdio};
 
     pub(super) fn set(id: &str, value: &str) -> Result<()> {
-        let status = Command::new("/usr/bin/security")
-            .args([
-                "add-generic-password",
-                "-U",
-                "-s",
-                SERVICE,
-                "-a",
-                id,
-                "-w",
-                value,
-            ])
-            .status()
-            .map_err(|error| Error::Invalid(format!("could not access Keychain: {error}")))?;
-        if status.success() {
+        let command = keychain_add_command(id, value)?;
+        let access =
+            |error: std::io::Error| Error::Invalid(format!("could not access Keychain: {error}"));
+        let mut child = Command::new("/usr/bin/security")
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(access)?;
+        // Closing stdin after the one command ends the interactive session.
+        let written = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Invalid("could not access Keychain".into()))
+            .and_then(|mut stdin| stdin.write_all(command.as_bytes()).map_err(access));
+        let status = child.wait().map_err(access)?;
+        written?;
+        // Interactive mode doesn't report a failed command in its exit status: read it back.
+        if status.success() && get(id).is_ok_and(|stored| stored == value) {
             Ok(())
         } else {
             Err(Error::Invalid(
@@ -267,10 +298,10 @@ impl FeedFetcher for HttpFetcher {
     async fn fetch(&self, url: Url, validators: &Validators) -> Result<Option<DownloadedFeed>> {
         let client = match &self.client {
             Some(client) => client.clone(),
-            None => crate::http::client(Duration::from_secs(15))
+            None => crate::http::manual_redirect_client(Duration::from_secs(15))
                 .map_err(|_| Error::Invalid("could not initialize calendar download".into()))?,
         };
-        download_feed(&client, url, validators).await
+        download_feed(&client, url, validators, Addresses::Public).await
     }
 }
 
@@ -281,6 +312,45 @@ pub struct CalendarSubscriptions<S, F> {
     settings_dir: Option<PathBuf>,
     secrets: S,
     fetcher: F,
+    parsed: ParsedFeeds,
+}
+
+/// Cached feeds already parsed, by cache file (unique per download) and fallback time zone, so
+/// moving through the calendar doesn't re-read and re-parse every feed.
+type ParsedFeeds = Mutex<HashMap<(String, String), Arc<ParsedFeed>>>;
+
+/// At most this many warnings are kept with a subscription, each shortened, so a feed with
+/// thousands of them doesn't fill the settings file and the calendar.
+const SHOWN_WARNINGS: usize = 3;
+const WARNING_CHARS: usize = 200;
+
+/// A short note about a feed's warnings: how many, and the first few.
+fn warning_summary(warnings: &[String]) -> Option<String> {
+    if warnings.is_empty() {
+        return None;
+    }
+    let shown = warnings
+        .iter()
+        .take(SHOWN_WARNINGS)
+        .map(|warning| {
+            if warning.chars().count() > WARNING_CHARS {
+                format!(
+                    "{}…",
+                    warning.chars().take(WARNING_CHARS).collect::<String>()
+                )
+            } else {
+                warning.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(match warnings.len() {
+        1 => format!("Calendar imported with a warning: {shown}"),
+        count if count <= SHOWN_WARNINGS => {
+            format!("Calendar imported with {count} warnings: {shown}")
+        }
+        count => format!("Calendar imported with {count} warnings, including: {shown}"),
+    })
 }
 
 impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
@@ -292,6 +362,7 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
             settings_dir: None,
             secrets,
             fetcher,
+            parsed: Mutex::default(),
         }
     }
 
@@ -581,10 +652,28 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
         to: &str,
         timezone: &str,
     ) -> Result<OverlayRange> {
+        // A bad range is the caller's error, not each feed's.
+        let date = |value: &str| {
+            chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .map_err(|_| Error::Invalid(format!("{value:?} isn't an ISO date")))
+        };
+        let (start, end) = (date(from)?, date(to)?);
+        if end < start || (end - start).num_days() > 370 {
+            return Err(Error::Invalid(
+                "calendar range must be ordered and at most 371 days".into(),
+            ));
+        }
         let key = self.vault_key(vault_root)?;
         let store = self.load()?;
         let mut items = store.vault_ids.get(&key).cloned().unwrap_or_default();
-        let occurrences = cached_overlays(&mut items, &self.cache_directory()?, from, to, timezone);
+        let occurrences = cached_overlays(
+            &mut items,
+            &self.cache_directory()?,
+            &self.parsed,
+            from,
+            to,
+            timezone,
+        );
         Ok(OverlayRange {
             subscriptions: items
                 .iter()
@@ -655,36 +744,35 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
                 .unwrap_or(&subscription.id),
         )?;
         let parsed = normalized_url(&url)?;
-        let cached = fs::read_to_string(self.cache_path(subscription)?).ok();
+        // Warnings name the zone floating times are read in: this computer's, as in the calendar.
+        let zone = local_timezone();
+        // One parse of the cached copy answers validity, warnings and color.
+        let cached = fs::read_to_string(self.cache_path(subscription)?)
+            .ok()
+            .and_then(|content| ParsedFeed::parse(&content, &zone).ok());
         let mut validators = Validators {
             etag: subscription.etag.clone(),
             last_modified: subscription.last_modified.clone(),
             resource_hash: subscription.validator_resource_hash.clone(),
         };
-        if !cached
-            .as_deref()
-            .is_some_and(|content| validate_ical(content, "UTC").is_ok())
-        {
+        if cached.is_none() {
             validators.resource_hash = None;
         }
         let Some(feed) = self.fetcher.fetch(parsed, &validators).await? else {
             subscription.last_success =
                 Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-            let warnings = cached
-                .as_deref()
-                .map(|content| ical_warnings(content, "UTC"))
-                .transpose()?
-                .unwrap_or_default();
-            subscription.last_error = (!warnings.is_empty())
-                .then(|| format!("Calendar imported with warnings: {}", warnings.join(" ")));
+            subscription.last_error = cached
+                .as_ref()
+                .and_then(|cached| warning_summary(cached.warnings()));
             // Feeds cached before Mosaic read calendar colors get theirs on the next check.
             if subscription.source_color.is_none() {
-                subscription.source_color = cached.as_deref().and_then(ical_calendar_color);
+                subscription.source_color = cached
+                    .as_ref()
+                    .and_then(|cached| cached.color().map(str::to_string));
             }
             return Ok(());
         };
-        validate_ical(&feed.content, "UTC")?;
-        let warnings = ical_warnings(&feed.content, "UTC")?;
+        let downloaded = ParsedFeed::parse(&feed.content, &zone)?;
         let directory = self.cache_directory()?;
         let mut temporary = tempfile::Builder::new()
             .prefix("feed-")
@@ -700,10 +788,9 @@ impl<S: SecretStore, F: FeedFetcher> CalendarSubscriptions<S, F> {
         subscription.etag = feed.etag;
         subscription.last_modified = feed.last_modified;
         subscription.validator_resource_hash = Some(feed.url_hash);
-        subscription.source_color = ical_calendar_color(&feed.content);
+        subscription.source_color = downloaded.color().map(str::to_string);
         subscription.last_success = Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-        subscription.last_error = (!warnings.is_empty())
-            .then(|| format!("Calendar imported with warnings: {}", warnings.join(" ")));
+        subscription.last_error = warning_summary(downloaded.warnings());
         Ok(())
     }
 }
@@ -1031,10 +1118,144 @@ fn url_hash(url: &Url) -> String {
 }
 
 // Downloads a feed with `client`, following calendar web pages to the one feed they link to.
+/// Which addresses a feed may be fetched from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Addresses {
+    /// Only public internet addresses: a feed link (or a page or redirect it leads to) must not
+    /// make Mosaic probe the computer itself or the local network.
+    Public,
+    /// Also this computer, for tests against a local server.
+    #[cfg(test)]
+    AllowLoopback,
+}
+
+/// Whether `ip` is a public internet address (or loopback, when allowed).
+fn reachable_ip(ip: std::net::IpAddr, addresses: Addresses) -> bool {
+    use std::net::IpAddr;
+    #[cfg(test)]
+    if addresses == Addresses::AllowLoopback && ip.is_loopback() {
+        return true;
+    }
+    let _ = addresses;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || a == 0
+                // Shared address space (carrier-grade NAT) and benchmarking networks.
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 198 && (18..20).contains(&b)))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return reachable_ip(IpAddr::V4(v4), addresses);
+            }
+            let segments = v6.segments();
+            let embedded = |high: u16, low: u16| {
+                std::net::Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8)
+            };
+            // Addresses that carry an IPv4 one: NAT64 (64:ff9b::/96), 6to4 (2002::/16) and the
+            // old IPv4-compatible form (::a.b.c.d).
+            if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return reachable_ip(IpAddr::V4(embedded(segments[6], segments[7])), addresses);
+            }
+            if segments[0] == 0x2002 {
+                return reachable_ip(IpAddr::V4(embedded(segments[1], segments[2])), addresses);
+            }
+            if segments[..6] == [0; 6] && !v6.is_loopback() && !v6.is_unspecified() {
+                return reachable_ip(IpAddr::V4(embedded(segments[6], segments[7])), addresses);
+            }
+            let first = segments[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local (fc00::/7), link-local (fe80::/10) and site-local (fec0::/10).
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+                || (first & 0xffc0) == 0xfec0)
+        }
+    }
+}
+
+/// Resolves `url`'s host (on a short-lived thread: name lookup blocks) and refuses it unless
+/// every address it has is allowed. The error never says what the host is or answered.
+async fn ensure_reachable(url: &Url, addresses: Addresses) -> Result<()> {
+    use std::future::poll_fn;
+    use std::net::ToSocketAddrs;
+    use std::sync::Mutex as StdMutex;
+    use std::task::{Poll, Waker};
+    let refused = || Error::Invalid("calendar feed address is not on the public internet".into());
+    let host = url
+        .host_str()
+        .ok_or_else(refused)?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let ips = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        vec![ip]
+    } else {
+        type Lookup = (
+            Option<std::io::Result<Vec<std::net::IpAddr>>>,
+            Option<Waker>,
+        );
+        let state = Arc::new(StdMutex::new((None, None) as Lookup));
+        let shared = state.clone();
+        std::thread::spawn(move || {
+            let result = (host.as_str(), port)
+                .to_socket_addrs()
+                .map(|addrs| addrs.map(|addr| addr.ip()).collect());
+            let mut state = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.0 = Some(result);
+            if let Some(waker) = state.1.take() {
+                waker.wake();
+            }
+        });
+        poll_fn(|context| {
+            let mut state = state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match state.0.take() {
+                Some(result) => Poll::Ready(result),
+                None => {
+                    state.1 = Some(context.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+        .map_err(|_| Error::Invalid("calendar feed could not be reached".into()))?
+    };
+    if ips.is_empty() || !ips.iter().all(|ip| reachable_ip(*ip, addresses)) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+/// Whether a calendar link found on `page` stays on its site (the same host, or one of them a
+/// subdomain of the other).
+fn same_site(link: &Url, page: &Url) -> bool {
+    let (Some(link), Some(page)) = (link.host_str(), page.host_str()) else {
+        return false;
+    };
+    let (link, page) = (link.to_ascii_lowercase(), page.to_ascii_lowercase());
+    link == page || link.ends_with(&format!(".{page}")) || page.ends_with(&format!(".{link}"))
+}
+
+// Downloads a feed with `client`, following calendar web pages to the one feed they link to.
+// Redirects are followed here rather than by the client, so every address is checked first.
 async fn download_feed(
     client: &reqwest::Client,
     mut url: Url,
     validators: &Validators,
+    addresses: Addresses,
 ) -> Result<Option<DownloadedFeed>> {
     let mut visited = HashSet::new();
     for _ in 0..4 {
@@ -1043,8 +1264,11 @@ async fn download_feed(
         }
         let hash = url_hash(&url);
         let mut compatible = false;
+        let mut target = url.clone();
+        let mut redirects = 0;
         let response = loop {
-            let mut request = client.get(url.clone()).header(
+            ensure_reachable(&target, addresses).await?;
+            let mut request = client.get(target.clone()).header(
                 ACCEPT,
                 "text/calendar, application/ics, text/html;q=0.8, */*;q=0.5",
             );
@@ -1065,6 +1289,31 @@ async fn download_feed(
                 .map_err(|_| Error::Invalid("calendar feed could not be reached".into()))?;
             if response.status() == reqwest::StatusCode::EXPECTATION_FAILED && !compatible {
                 compatible = true;
+                continue;
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            if response.status().is_redirection()
+                && response.status() != reqwest::StatusCode::NOT_MODIFIED
+                && let Some(location) = location
+            {
+                let next = target.join(location).map_err(|_| {
+                    Error::Invalid("calendar feed redirected to an invalid address".into())
+                })?;
+                if redirects >= 5 {
+                    return Err(Error::Invalid(
+                        "calendar feed redirected too many times".into(),
+                    ));
+                }
+                if target.scheme() == "https" && next.scheme() != "https" {
+                    return Err(Error::Invalid(
+                        "calendar feed redirected to an insecure address".into(),
+                    ));
+                }
+                redirects += 1;
+                target = next;
                 continue;
             }
             break response;
@@ -1114,10 +1363,18 @@ async fn download_feed(
                 content,
                 etag,
                 last_modified,
-                url_hash: url_hash(&final_url),
+                // The URL this hop requested, which is where the next refresh sends its
+                // validators: the server may redirect it elsewhere each time.
+                url_hash: url_hash(&url),
             }));
         }
-        url = html_feed_url(&content, &final_url)?;
+        let link = html_feed_url(&content, &final_url)?;
+        if !same_site(&link, &final_url) {
+            return Err(Error::Invalid(
+                "This page links to a calendar on another site. Copy the calendar's own ICS or webcal link.".into(),
+            ));
+        }
+        url = link;
     }
     Err(Error::Invalid(
         "too many calendar page links; use a direct ICS subscription link".into(),
@@ -1127,29 +1384,47 @@ async fn download_feed(
 fn cached_overlays(
     items: &mut [Subscription],
     directory: &Path,
+    parsed: &ParsedFeeds,
     from: &str,
     to: &str,
     timezone: &str,
 ) -> Vec<OverlayOccurrence> {
     let mut occurrences = Vec::new();
+    let mut cache = parsed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Only the current downloads stay parsed.
+    let current = items
+        .iter()
+        .map(|item| item.cache_file.clone())
+        .collect::<HashSet<_>>();
+    cache.retain(|(file, _), _| current.contains(file));
     for subscription in items.iter_mut().filter(|item| item.visible) {
         let path = directory.join(&subscription.cache_file);
         if !path.is_file() {
             continue;
         }
-        let result = fs::read_to_string(&path)
-            .map_err(|error| io_error(path.display().to_string(), error))
-            .and_then(|content| {
-                overlay_occurrences(
-                    &content,
-                    &subscription.id,
-                    &subscription.name,
-                    Some(subscription.color.clone()),
-                    from,
-                    to,
-                    timezone,
-                )
-            });
+        let key = (subscription.cache_file.clone(), timezone.to_string());
+        let feed = match cache.get(&key) {
+            Some(feed) => Ok(feed.clone()),
+            None => fs::read_to_string(&path)
+                .map_err(|error| io_error(path.display().to_string(), error))
+                .and_then(|content| ParsedFeed::parse(&content, timezone))
+                .map(|feed| {
+                    let feed = Arc::new(feed);
+                    cache.insert(key, feed.clone());
+                    feed
+                }),
+        };
+        let result = feed.and_then(|feed| {
+            feed.overlay(
+                &subscription.id,
+                &subscription.name,
+                Some(subscription.color.clone()),
+                from,
+                to,
+            )
+        });
         match result {
             Ok(events) => occurrences.extend(events),
             Err(error) => subscription.last_error = Some(error.to_string()),

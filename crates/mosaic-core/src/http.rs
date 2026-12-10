@@ -19,22 +19,38 @@ pub fn streaming_client(idle: Duration) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("couldn't start a download: {e}"))
 }
 
+/// Like [`client`], but redirects come back as responses, so the caller can check each address
+/// before following it (calendar feeds).
+pub fn manual_redirect_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    base()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("couldn't start a download: {e}"))
+}
+
 fn streaming_builder(idle: Duration) -> reqwest::ClientBuilder {
     builder().read_timeout(idle)
 }
 
 fn builder() -> reqwest::ClientBuilder {
+    base().redirect(reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 || attempt.url().scheme() != "https" {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    }))
+}
+
+/// The settings every client shares.
+fn base() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(10))
         .user_agent("Mosaic")
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 || attempt.url().scheme() != "https" {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
+        // A feed URL can carry a private token: never pass it on to the next host.
+        .referer(false)
 }
 
 /// Streams a successful response's body to `sink`, refusing more than `max` bytes. `sink` sees the
@@ -169,5 +185,53 @@ mod tests {
                 .block_on(client.get("http://example.com/").send())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn redirects_never_carry_the_previous_address_as_referer() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for response in [
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ),
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = stream.read(&mut chunk).unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&chunk[..read]);
+                }
+                requests.push(String::from_utf8(bytes).unwrap().to_ascii_lowercase());
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+            requests
+        });
+        // Plain HTTP only so the test needs no certificate; the settings are the shared ones.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _runtime = runtime.enter();
+        // `base`: the redirect policy of `builder` would stop at the plain-HTTP hop.
+        let client = base()
+            .https_only(false)
+            .timeout(Duration::from_secs(5))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let url = format!("http://127.0.0.1:{port}/feed.ics?token=secret");
+        runtime.block_on(client.get(&url).send()).unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(!requests[1].contains("referer"), "{}", requests[1]);
     }
 }

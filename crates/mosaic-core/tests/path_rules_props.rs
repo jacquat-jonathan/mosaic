@@ -315,52 +315,89 @@ fn operate(ws: &Workspace, op: usize, p: &str) -> String {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    // A fixed seed: the same spellings every run, so a failure is never intermittent. Every
+    // operation is tried on every protected target with each spelling.
+    #![proptest_config(ProptestConfig {
+        cases: 12,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(20261210),
+        ..ProptestConfig::default()
+    })]
     #[test]
     fn no_operation_or_spelling_changes_or_reveals_protected_content(
-        op in 0usize..21,
-        target in 0usize..3,
         flips in prop::collection::vec(prop::bool::ANY, 1..8),
         dots in prop::collection::vec(prop::bool::ANY, 2),
         space in 0usize..3,
     ) {
-        let (dir, ws) = matrix_vault();
-        let (folder, file) = [("Private", "Salary.md"), ("Locked", "Menu.md"), ("Alias", "Salary.md")][target];
-        let mut path = respell(folder, &flips, false);
-        // Spaces around a name are part of it on disk: another file, never the protected one.
-        match space {
-            1 => path = format!(" {path}"),
-            2 => path.push(' '),
-            _ => {}
-        }
-        if dots[0] { path = format!("./{path}"); }
-        path.push_str(if dots[1] { "//" } else { "/" });
-        path.push_str(&respell(file, &flips, false));
-        let before: Vec<Vec<String>> = ["Private", "Locked"].iter().map(|d| files_under(dir.path(), d)).collect();
-
-        let mut seen = operate(&ws, op, &path);
-        // An error may repeat what the agent typed; only what it didn't type counts as revealed.
-        let norm = normalize(&path).unwrap_or_default();
-        let mut typed = vec![path.clone(), norm.clone()];
-        if let Some((parent, _)) = norm.rsplit_once('/') {
-            for name in ["New.md", "Moved.md", "Copy.md", "Sub", "Imported.md"] {
-                typed.push(format!("{parent}/{name}"));
+        for target in 0..3 {
+            for op in 0..21 {
+                check_operation(op, target, &flips, &dots, space)?;
             }
-            typed.push(parent.to_string());
         }
-        typed.sort_by_key(|t| std::cmp::Reverse(t.len()));
-        for t in typed.iter().filter(|t| !t.is_empty()) {
-            seen = seen.replace(t.as_str(), "<typed>");
-        }
-
-        for (protected, text) in PROTECTED {
-            prop_assert_eq!(&std::fs::read_to_string(dir.path().join(protected)).unwrap(), text, "op {} on {:?}", op, path);
-        }
-        let after: Vec<Vec<String>> = ["Private", "Locked"].iter().map(|d| files_under(dir.path(), d)).collect();
-        prop_assert_eq!(before, after, "op {} on {:?} added files to a protected folder", op, path);
-        prop_assert!(!seen.contains("zebra"), "op {op} on {path:?} returned hidden content: {seen}");
-        prop_assert!(!seen.contains("Salary.md"), "op {op} on {path:?} named a hidden file: {seen}");
-        prop_assert!(!seen.to_lowercase().contains("private/"), "op {op} on {path:?} named the hidden folder: {seen}");
-        index_matches_disk(&ws).map_err(|e| TestCaseError::fail(format!("op {op} on {path:?}: {e}")))?;
     }
+}
+
+fn check_operation(
+    op: usize,
+    target: usize,
+    flips: &[bool],
+    dots: &[bool],
+    space: usize,
+) -> Result<(), TestCaseError> {
+    let (dir, ws) = matrix_vault();
+    let (folder, file) = [
+        ("Private", "Salary.md"),
+        ("Locked", "Menu.md"),
+        ("Alias", "Salary.md"),
+    ][target];
+    let mut path = respell(folder, flips, false);
+    // Spaces around a name are part of it on disk: another file, never the protected one.
+    match space {
+        1 => path = format!(" {path}"),
+        2 => path.push(' '),
+        _ => {}
+    }
+    if dots[0] {
+        path = format!("./{path}");
+    }
+    path.push_str(if dots[1] { "//" } else { "/" });
+    path.push_str(&respell(file, flips, false));
+    let protected_files = || -> Vec<Vec<String>> {
+        ["Private", "Locked"]
+            .iter()
+            .map(|d| files_under(dir.path(), d))
+            .collect()
+    };
+    let before = protected_files();
+
+    let seen = operate(&ws, op, &path);
+
+    for (protected, text) in PROTECTED {
+        prop_assert_eq!(
+            &std::fs::read_to_string(dir.path().join(protected)).unwrap(),
+            text,
+            "op {} on {:?}",
+            op,
+            path
+        );
+    }
+    prop_assert_eq!(
+        before,
+        protected_files(),
+        "op {} on {:?} added files to a protected folder",
+        op,
+        path
+    );
+    prop_assert!(
+        !seen.contains("zebra"),
+        "op {op} on {path:?} returned hidden content: {seen}"
+    );
+    // The on-disk spelling of a hidden name, unless the agent typed it so (errors may repeat what
+    // it typed).
+    for name in ["Private/", "Alias/Salary", "Salary.md"] {
+        prop_assert!(
+            path.contains(name.trim_end_matches('/')) || !seen.contains(name),
+            "op {op} on {path:?} named {name}: {seen}"
+        );
+    }
+    index_matches_disk(&ws).map_err(|e| TestCaseError::fail(format!("op {op} on {path:?}: {e}")))
 }

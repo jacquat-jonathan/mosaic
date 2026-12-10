@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Unsaved changes survive a crash:** changes not yet saved are kept in Mosaic's own storage on this Mac (never in the vault) a second after you type. If Mosaic crashes, is force-quit or the Mac shuts down before they are saved, the next time the vault opens Mosaic offers them back: restored as unsaved changes, as a conflict if the note changed since, or as a draft of a note deleted meanwhile. You can also discard them. Notes over 1 MB aren't kept this way.
 - **Renaming or moving a vault folder keeps its settings:** after you rename or move a vault's folder in Finder, its preferences (agents folder, daily notes, attachments, link style, folder colors, HTML preview permissions) and template defaults come with it, so scheduled workflows in a custom agents folder keep running. Its open tabs, chats, saved Board views and notifications follow it too, once it has been opened with this version.
 - **Read-only notes stay unchanged:** in a note opened read-only because it is very large, clicking a task checkbox, sorting a query table or pasting an image no longer changes and saves the note.
 - **Typing in a long note survives changes from elsewhere:** when an AI app or a sync tool changes a long note while you type in it, Mosaic now shows the conflict bar instead of quietly replacing what you just typed. Moving or deleting several items at once lists the file tree once instead of once per item.

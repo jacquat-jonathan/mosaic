@@ -9,6 +9,7 @@ import { loadVaultPreferences, vaultPrefs } from "./vaultPreferences";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
 import { leaveWorkspace } from "./unsaved";
+import { recoverUnsavedEdits } from "./journal";
 import { isHiddenPath } from "../hidden";
 
 export function parentOf(path: string): string {
@@ -301,6 +302,8 @@ export const useVault = create<VaultState>((set, get) => {
             ) {
               await useWorkspace.getState().open(vaultPrefs().startup_note, { newTab: true });
             }
+            // Edits a crash or a force-quit left unsaved in this vault are offered back.
+            if (requested() && get().vault === vault) void recoverUnsavedEdits();
           } catch (e) {
             if (!requested()) return;
             const message = errorMessage(e);

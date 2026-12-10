@@ -39,8 +39,11 @@ test("views are renamed, reordered, removed and applied", () => {
   const done = store().save("Done")!;
   store().setFilters({ status: "new", epic: "__unassigned" });
   const fresh = store().save("New")!;
-  store().rename(done.id, "  ");
-  store().rename(done.id, "Finished");
+  expect(store().rename(done.id, "  ")).toBe(false);
+  expect(store().rename(done.id, " new ")).toBe(false);
+  expect(store().rename(done.id, "Finished")).toBe(true);
+  expect(store().rename(done.id, "FINISHED")).toBe(true);
+  expect(store().rename(done.id, "Finished")).toBe(true);
   store().move(fresh.id, -1);
   store().move(fresh.id, -1);
   expect(store().views.map((view) => view.name)).toEqual(["New", "Finished"]);
@@ -77,6 +80,8 @@ test("stored views that don't make sense are dropped or repaired", () => {
 test("a view names its epic from the Board's last load and describes itself in words", () => {
   store().use("/a");
   store().setEpicNames({ e1: "Billing" });
+  store().setEpicNames({ e2: "Archived epic" });
+  expect(store().epicNames).toEqual({ e1: "Billing", e2: "Archived epic" });
   store().setFilters({ search: "invoice", status: "in-qa", epic: "e1" });
   const view = store().save("QA")!;
   expect(view.epicTitle).toBe("Billing");

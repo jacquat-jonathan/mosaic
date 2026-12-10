@@ -79,7 +79,7 @@ interface BoardViewsState {
   root: string;
   views: BoardView[];
   filters: BoardFilters;
-  /** Epic titles by id, from the Board's last load, so a saved view can name its epic. */
+  /** Epic titles by id, from the Board's loads in this vault, so a saved view can name its epic. */
   epicNames: Record<string, string>;
   setEpicNames(names: Record<string, string>): void;
   /** Loads `root`'s views and clears the filters when the vault changes; does nothing for the same vault. */
@@ -87,7 +87,8 @@ interface BoardViewsState {
   setFilters(patch: Partial<BoardFilters>): void;
   /** Saves the filters in use as a new view and returns it, or the existing view with the same name, updated. */
   save(name: string): BoardView | null;
-  rename(id: string, name: string): void;
+  /** Renames a view; false when the name is empty or another view already has it. */
+  rename(id: string, name: string): boolean;
   remove(id: string): void;
   move(id: string, step: -1 | 1): void;
   apply(id: string | null): void;
@@ -103,7 +104,7 @@ export const useBoardViews = create<BoardViewsState>((set, get) => {
     views: [],
     filters: NO_FILTERS,
     epicNames: {},
-    setEpicNames: (epicNames) => set({ epicNames }),
+    setEpicNames: (names) => set({ epicNames: { ...get().epicNames, ...names } }),
     use: (root) => {
       if (root === get().root) return;
       set({ root, views: loadViews(root), filters: NO_FILTERS, epicNames: {} });
@@ -127,7 +128,10 @@ export const useBoardViews = create<BoardViewsState>((set, get) => {
     },
     rename: (id, raw) => {
       const name = raw.trim().slice(0, 80);
-      if (name) commit(get().views.map((view) => (view.id === id ? { ...view, name } : view)));
+      const views = get().views;
+      if (!name || views.some((view) => view.id !== id && view.name.toLowerCase() === name.toLowerCase())) return false;
+      commit(views.map((view) => (view.id === id ? { ...view, name } : view)));
+      return true;
     },
     remove: (id) => commit(get().views.filter((view) => view.id !== id)),
     move: (id, step) => {

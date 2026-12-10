@@ -860,7 +860,7 @@ describe("saved views", () => {
       epic: "__unassigned",
     });
     expect(screen.queryByRole("button", { name: "Save view…" })).toBeNull();
-    expect(screen.getByText("Unassigned done", { selector: ".board-current-view" })).toBeTruthy();
+    expect(screen.getByText("Unassigned done", { selector: ".board-current-view span" })).toBeTruthy();
     expect(useUi.getState()).toMatchObject({ destination: "board", leftSidebar: true });
     expect(useUi.getState().message?.text).toContain("Unassigned done");
     expect(JSON.parse(localStorage.getItem("mosaic:board-views:/vault")!)).toHaveLength(1);

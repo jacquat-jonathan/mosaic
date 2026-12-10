@@ -1,4 +1,5 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
+import { Filter } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -98,6 +99,7 @@ function AvailableBoardView() {
   useLayoutEffect(() => useBoardViews.getState().use(root), [root]);
   const { search, status: statusFilter, epic: epicFilter } = useBoardViews((state) => state.filters);
   const savedViews = useBoardViews((state) => state.views);
+  const epicNames = useBoardViews((state) => state.epicNames);
   const setFilters = useBoardViews.getState().setFilters;
   const currentView = activeView(savedViews, { search, status: statusFilter, epic: epicFilter });
   const saveCurrentView = async () => {
@@ -703,7 +705,11 @@ function AvailableBoardView() {
                 epicFilter &&
                 epicFilter !== "__unassigned" &&
                 !epics.some((epic) => epic.id === epicFilter) && (
-                  <option value={epicFilter}>An epic that's no longer here</option>
+                  <option value={epicFilter}>
+                    {lifecycle === "active"
+                      ? "An epic that's no longer here"
+                      : (epicNames[epicFilter] ?? "An epic that isn't in this list")}
+                  </option>
                 )}
             </Select>
             <Select
@@ -737,7 +743,8 @@ function AvailableBoardView() {
             </Select>
             {currentView ? (
               <Badge className="board-current-view" title="The filters match this saved view">
-                {currentView.name}
+                <Filter size={14} aria-hidden="true" />
+                <span>{currentView.name}</span>
               </Badge>
             ) : (
               <Button

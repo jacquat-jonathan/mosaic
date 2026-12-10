@@ -110,6 +110,11 @@ describe("the Board's sidebar", () => {
     expect(items.find((item) => item.label === "Update with the current filters")?.disabled).toBe(true);
     await act(async () => items.find((item) => item.label === "Rename…")!.action!());
     expect(screen.getByRole("button", { name: /^Stuck/ })).toBeTruthy();
+    useUi.setState({ askText: vi.fn(async () => "invoices"), message: null });
+    items = menuOf(/^Stuck/);
+    await act(async () => items.find((item) => item.label === "Rename…")!.action!());
+    expect(useUi.getState().message).toMatchObject({ tone: "error", text: expect.stringContaining("already a view") });
+    expect(screen.getByRole("button", { name: /^Stuck/ })).toBeTruthy();
     items = menuOf(/^Stuck/);
     act(() => items.find((item) => item.label === "Move down")!.action!());
     expect(useBoardViews.getState().views.map((view) => view.name)).toEqual(["Invoices", "Stuck"]);

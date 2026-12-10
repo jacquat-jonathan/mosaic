@@ -153,11 +153,10 @@
   padding: 0;
   list-style: none;
 }
-.mosaic-ds.board-nav .board-view-link {
+.mosaic-ds.board-nav .board-view-link:has(.board-view-summary) {
   align-items: flex-start;
-  min-height: 40px;
 }
-.mosaic-ds.board-nav .board-view-link svg {
+.mosaic-ds.board-nav .board-view-link:has(.board-view-summary) svg {
   margin-top: 2px;
 }
 .mosaic-ds.board-nav .board-view-text {

@@ -80,7 +80,8 @@ export function BoardSidebar() {
   const store = () => useBoardViews.getState();
   const rename = async (view: BoardView) => {
     const name = await useUi.getState().askText({ title: "Rename view", value: view.name });
-    if (name?.trim()) store().rename(view.id, name);
+    if (name?.trim() && !store().rename(view.id, name))
+      useUi.getState().showMessage({ text: `There's already a view named “${name.trim()}”.`, tone: "error" });
   };
   const saveCurrent = async () => {
     const name = await useUi.getState().askText({ title: "Save view", value: "", placeholder: "View name" });
@@ -127,7 +128,9 @@ export function BoardSidebar() {
                 <Filter size={16} aria-hidden="true" />
                 <span className="board-view-text">
                   <span className="board-view-name">{view.name}</span>
-                  <span className="board-view-summary">{describeView(view)}</span>
+                  {describeView(view).toLowerCase() !== view.name.toLowerCase() && (
+                    <span className="board-view-summary">{describeView(view)}</span>
+                  )}
                 </span>
               </Button>
             </li>

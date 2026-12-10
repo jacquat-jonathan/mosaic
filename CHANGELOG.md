@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Large CSV tables open quickly and edits change only their row:** wide or long tables show their first 100 columns and a bounded number of rows, with **Show more rows** for the rest, and editing a cell no longer removes the quotes from every other line of the file.
 - **Start a table in an empty CSV:** in a new, empty `.csv` file, **+ Row** and **+ Column** now add a first column named `column 1` instead of doing nothing.
 - **CSV files with mixed line breaks open as a table:** a CSV whose rows end in LF but with a Windows line break inside a quoted cell, or one using old Mac (CR) line breaks, no longer shows as a single row, and editing a cell no longer merges its rows.
 - **Long PDFs stay responsive:** pages you have scrolled far past now free their memory and are redrawn when you come back, so reading through a PDF of hundreds of pages no longer leaves pages blank or closes the view.

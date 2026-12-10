@@ -8,6 +8,9 @@ import { DocumentToolbar } from "./Toolbar";
 import { Button, SegmentedControl } from "../design-system/components";
 
 const MAX_ROWS_SHOWN = 2000;
+const MAX_COLUMNS_SHOWN = 100;
+/** Each cell is an editable element with handlers, so the table shows a bounded number at once. */
+const MAX_CELLS_SHOWN = 20_000;
 
 export interface CsvDoc {
   rows: string[][];
@@ -15,6 +18,10 @@ export interface CsvDoc {
   newline: "\n" | "\r\n" | "\r";
   bom: boolean;
   trailingNewline: boolean;
+  /** Each parsed row's text as written (without its line break), reused for rows an edit leaves alone. */
+  source?: WeakMap<string[], string>;
+  /** Every field in the file is quoted, so rows Mosaic writes are quoted too. */
+  quoted?: boolean;
 }
 
 /** Counts of each candidate delimiter outside quotes, per line, for the first lines. */
@@ -50,22 +57,41 @@ export function detectDelimiter(text: string): string {
 export function parseCsv(text: string, path: string): CsvDoc {
   const bom = text.startsWith("﻿");
   const body = bom ? text.slice(1) : text;
+  const rows: string[][] = [];
+  const source = new WeakMap<string[], string>();
+  let delimiter = path.toLowerCase().endsWith(".tsv") ? "\t" : detectDelimiter(body);
+  let newline: CsvDoc["newline"] = "\n";
+  let start = 0;
   // Papa detects the line break itself, ignoring breaks inside quoted cells, so a file whose rows end
   // in LF (or CR) still splits into rows when one cell holds a CRLF.
-  const res = Papa.parse<string[]>(body, {
-    delimiter: path.toLowerCase().endsWith(".tsv") ? "\t" : detectDelimiter(body),
+  Papa.parse<string[]>(body, {
+    delimiter,
     skipEmptyLines: false,
+    step: (result) => {
+      const { cursor, linebreak } = result.meta;
+      let raw = body.slice(start, cursor);
+      if (linebreak && raw.endsWith(linebreak)) raw = raw.slice(0, -linebreak.length);
+      start = cursor;
+      rows.push(result.data);
+      source.set(result.data, raw);
+      newline = linebreak as CsvDoc["newline"];
+      delimiter = result.meta.delimiter || delimiter;
+    },
   });
-  const rows = res.data;
-  const newline = (res.meta.linebreak || "\n") as CsvDoc["newline"];
   const trailingNewline = /[\r\n]$/.test(body);
   if (trailingNewline && rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === "")
     rows.pop();
-  return { rows, delimiter: res.meta.delimiter || ",", newline, bom, trailingNewline };
+  const sample = rows.filter((row) => row.some((cell) => cell !== "")).slice(0, 20);
+  const quoted =
+    sample.length > 0 && sample.every((row) => Papa.unparse([row], { delimiter, quotes: true }) === source.get(row));
+  return { rows, delimiter, newline, bom, trailingNewline, source, quoted };
 }
 
+/** Rows an edit left alone keep their exact text; changed and new rows are written in the file's style. */
 export function serializeCsv(doc: CsvDoc): string {
-  const text = Papa.unparse(doc.rows, { delimiter: doc.delimiter, newline: doc.newline });
+  const encode = (row: string[]) =>
+    doc.source?.get(row) ?? Papa.unparse([row], { delimiter: doc.delimiter, newline: doc.newline, quotes: doc.quoted });
+  const text = doc.rows.map(encode).join(doc.newline);
   return (doc.bom ? "﻿" : "") + text + (doc.trailingNewline ? doc.newline : "");
 }
 
@@ -79,17 +105,20 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     useWorkspace
       .getState()
       .edit(buffer.path, serializeCsv({ ...doc, rows, trailingNewline: doc.trailingNewline || seeded }));
+  // Only the edited row gets a new array, so every other row keeps its text exactly as written.
   const setCell = (r: number, c: number, value: string) => {
     if ((doc.rows[r]?.[c] ?? "") === value) return;
-    const rows = doc.rows.map((row) => [...row]);
-    while (rows[r].length <= c) rows[r].push("");
-    rows[r][c] = value;
+    const rows = [...doc.rows];
+    const row = [...rows[r]];
+    while (row.length <= c) row.push("");
+    row[c] = value;
+    rows[r] = row;
     commit(rows);
   };
   // An empty file has no header to extend, so the first row or column starts one.
   const addRow = (at: number) => {
     if (!doc.rows.length) return commit([["column 1"], [""]], true);
-    const rows = doc.rows.map((row) => [...row]);
+    const rows = [...doc.rows];
     rows.splice(at, 0, Array(width).fill(""));
     commit(rows);
   };
@@ -112,7 +141,10 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     ]);
   };
 
-  const shown = doc.rows.slice(0, MAX_ROWS_SHOWN);
+  const columns = Math.min(width, MAX_COLUMNS_SHOWN);
+  const batch = Math.max(1, Math.min(MAX_ROWS_SHOWN, Math.floor(MAX_CELLS_SHOWN / columns)));
+  const [batches, setBatches] = useState(1);
+  const shown = doc.rows.slice(0, batch * batches);
   return (
     <div className="viewer">
       <DocumentToolbar label="Table controls">
@@ -150,7 +182,7 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
               {shown.map((row, r) => (
                 <tr key={r} className={r === 0 ? "csv-head" : undefined}>
                   <td className="csv-rownum">{r === 0 ? "" : r}</td>
-                  {Array.from({ length: width }, (_, c) => (
+                  {Array.from({ length: columns }, (_, c) => (
                     <td
                       key={c}
                       onContextMenu={(e) => {
@@ -192,8 +224,18 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
               ))}
             </tbody>
           </table>
-          {doc.rows.length > MAX_ROWS_SHOWN && (
-            <p className="panel-meta">Showing the first {MAX_ROWS_SHOWN} rows. Use Source to see everything.</p>
+          {width > columns && (
+            <p className="panel-meta">
+              Showing the first {columns} of {width} columns. Use Source to see everything.
+            </p>
+          )}
+          {doc.rows.length > shown.length && (
+            <p className="panel-meta">
+              Showing the first {shown.length} of {doc.rows.length} rows.{" "}
+              <Button variant="secondary" onClick={() => setBatches((n) => n + 1)}>
+                Show more rows
+              </Button>
+            </p>
           )}
         </div>
       )}

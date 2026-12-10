@@ -82,3 +82,130 @@ fn agents_get_the_vaults_rules_once_per_request_and_are_refused_when_they_cant_b
     ));
     assert!(app.files.read("Private/Salary.md").is_ok());
 }
+
+/// Runs `name` again in a child process with its own settings folder.
+fn in_child(name: &str) -> bool {
+    if std::env::var_os("MOSAIC_AGENT_RULES_TEST_CHILD").is_some() {
+        return false;
+    }
+    let settings = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env("MOSAIC_AGENT_RULES_TEST_CHILD", "1")
+        .env("MOSAIC_SETTINGS_DIR", settings.path())
+        .env("MOSAIC_CACHE_DIR", settings.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
+#[test]
+fn folder_rules_follow_a_rename_or_move_in_the_app() {
+    if in_child("folder_rules_follow_a_rename_or_move_in_the_app") {
+        return;
+    }
+    let rule = |path: &str, access: Access| AgentRule {
+        path: path.into(),
+        access,
+        written_as: None,
+    };
+    let paths = |state: &VaultState| -> Vec<String> {
+        state.rules().unwrap().into_iter().map(|r| r.path).collect()
+    };
+    for access in [Access::Hidden, Access::ReadOnly, Access::Review] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Workspace::open(dir.path()).unwrap();
+        app.files.create("Private/Salary.md", "s").unwrap();
+        app.files.create("Work/Team/Plan.md", "p").unwrap();
+        app.files.create("Notes/Diary.md", "d").unwrap();
+        app.files.create("Archive/Old.md", "o").unwrap();
+        let state = VaultState::open(app.vault.root()).unwrap();
+        state
+            .set_rules(vec![
+                rule("Private", access),
+                rule("Work/Team", access),
+                rule("Notes/Diary.md", access),
+            ])
+            .unwrap();
+        let agent = Workspace::open(dir.path())
+            .unwrap()
+            .with_source(Source::Agent);
+        let protected = |path: &str| match access {
+            Access::Hidden => matches!(agent.files.read(path), Err(Error::NotFound(_))),
+            _ => {
+                agent.files.write(path, "agent", None).is_err() || {
+                    // A review rule turns the write into a proposal: the file itself is unchanged.
+                    app.files.read(path).unwrap().content.as_deref() != Some("agent")
+                }
+            }
+        };
+        assert!(protected("Private/Salary.md"));
+
+        // A rename of the ruled folder.
+        app.files.rename("Private", "Personal", true).unwrap();
+        assert_eq!(
+            paths(&state),
+            ["Personal", "Work/Team", "Notes/Diary.md"],
+            "{access:?}"
+        );
+        assert!(protected("Personal/Salary.md"), "{access:?}");
+        // A move under another folder.
+        app.files
+            .rename("Personal", "Archive/Personal", true)
+            .unwrap();
+        assert!(protected("Archive/Personal/Salary.md"), "{access:?}");
+        // A rename of a parent of a rule path.
+        app.files.rename("Work", "Job", true).unwrap();
+        assert!(protected("Job/Team/Plan.md"), "{access:?}");
+        // A rename of a single ruled note.
+        app.files
+            .rename("Notes/Diary.md", "Notes/Journal.md", true)
+            .unwrap();
+        assert!(protected("Notes/Journal.md"), "{access:?}");
+        assert_eq!(
+            paths(&state),
+            ["Archive/Personal", "Job/Team", "Notes/Journal.md"],
+            "{access:?}"
+        );
+        // A folder that later takes the old name doesn't inherit the rule.
+        app.files.create("Private/New.md", "n").unwrap();
+        assert!(agent.files.read("Private/New.md").is_ok());
+    }
+
+    // A rename that fails leaves the rules as they were, including one already on the target.
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    app.files.create("Private/Salary.md", "s").unwrap();
+    app.files.create("Taken/Other.md", "t").unwrap();
+    let state = VaultState::open(app.vault.root()).unwrap();
+    let rules = vec![
+        rule("Private", Access::Hidden),
+        rule("Taken", Access::Hidden),
+    ];
+    state.set_rules(rules.clone()).unwrap();
+    assert!(matches!(
+        app.files.rename("Private", "Taken", true),
+        Err(Error::AlreadyExists(_))
+    ));
+    assert_eq!(state.rules().unwrap(), rules);
+
+    // Rules that can't be updated stop the rename, so the folder is never left unprotected.
+    let rules_file = std::path::Path::new(&std::env::var_os("MOSAIC_SETTINGS_DIR").unwrap())
+        .join("vaults")
+        .join(
+            mosaic_core::vault_id::peek(app.vault.root())
+                .unwrap()
+                .unwrap()
+                .id,
+        )
+        .join(mosaic_core::vault_state::RULES_FILE);
+    std::fs::write(&rules_file, "[{ half written").unwrap();
+    assert!(app.files.rename("Private", "Personal", true).is_err());
+    assert!(app.files.read("Private/Salary.md").is_ok());
+}

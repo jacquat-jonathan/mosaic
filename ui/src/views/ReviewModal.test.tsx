@@ -49,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useReview.setState({ pending: [] });
   cleanup();
   vi.restoreAllMocks();
 });
@@ -81,7 +82,7 @@ test("accepts only the selected edit hunks and opens the resulting note", async 
   await user.click(acceptSome);
 
   await waitFor(() => expect(accept).toHaveBeenCalled());
-  expect(accept).toHaveBeenCalledWith(7, false, expect.any(String));
+  expect(accept).toHaveBeenCalledWith(7, false, expect.any(String), expect.any(Number));
   expect(accept.mock.calls[0][2]).toContain("old");
   expect(refresh).toHaveBeenCalled();
   expect(close).toHaveBeenCalled();
@@ -106,7 +107,7 @@ test("recovers from a stale conflict, compares the human edit, and accepts anywa
   expect(screen.getByText("kept by me")).toBeTruthy();
   await user.click(screen.getByRole("radio", { name: "What accepting does" }));
   await user.click(screen.getByRole("button", { name: "Accept anyway" }));
-  await waitFor(() => expect(accept).toHaveBeenLastCalledWith(7, true, null));
+  await waitFor(() => expect(accept).toHaveBeenLastCalledWith(7, true, null, expect.any(Number)));
 });
 
 test("rejects with trimmed feedback after displaying a recoverable error", async () => {
@@ -125,7 +126,7 @@ test("rejects with trimmed feedback after displaying a recoverable error", async
   await user.type(reason, "  Keep my examples.  ");
   await user.click(screen.getByRole("button", { name: /^Reject$/ }));
   expect(await screen.findByText("history unavailable")).toBeTruthy();
-  expect(reject).toHaveBeenLastCalledWith(7, "Keep my examples.");
+  expect(reject).toHaveBeenLastCalledWith(7, "Keep my examples.", expect.any(Number));
 
   await user.click(screen.getByRole("button", { name: "Back" }));
   await user.click(screen.getByRole("button", { name: "Reject…" }));
@@ -208,4 +209,73 @@ test("does not repeat an accepted change when opening its file fails", async () 
   expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   expect(accept).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Close" })).toHaveProperty("disabled", false);
+});
+
+test("a proposal the agent changes during review is shown again, with every hunk, before it can be accepted", async () => {
+  const user = userEvent.setup();
+  const first = proposal();
+  mockContents("one\nold\ntwo\nthree\nremove\nfour\n", "one\nnew\ntwo\nthree\nfour\nextra\n");
+  useReview.setState({ pending: [first] });
+  const accept = vi.spyOn(api, "acceptProposal").mockResolvedValue("Notes/Plan.md");
+  vi.spyOn(useReview.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue();
+  render(<ReviewModal proposal={first} onClose={vi.fn()} />);
+  const hunks = await screen.findAllByRole("checkbox", { name: /Accept change/ });
+  await user.click(hunks[0]);
+  expect(screen.getByRole("button", { name: /Accept \d+ of \d+/ })).toBeTruthy();
+
+  // The agent rewrites it: same id, a new version.
+  vi.mocked(api.proposalContent).mockResolvedValue("one\nrewritten\ntwo\nthree\nremove\nfour\nmore\n");
+  act(() => useReview.setState({ pending: [{ ...first, updated: first.updated + 5 }] }));
+  expect((await screen.findByRole("status")).textContent).toContain("changed this proposal");
+  expect(await screen.findByText("rewritten")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(accept).toHaveBeenCalledWith(7, false, null, first.updated + 5));
+});
+
+test("an edit turned into a deletion is shown as one before it can be accepted", async () => {
+  const user = userEvent.setup();
+  const first = proposal();
+  mockContents("old\n", "new\n");
+  useReview.setState({ pending: [first] });
+  const accept = vi.spyOn(api, "acceptProposal").mockResolvedValue("Notes/Plan.md");
+  vi.spyOn(useReview.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue();
+  render(<ReviewModal proposal={first} onClose={vi.fn()} />);
+  await screen.findAllByRole("checkbox", { name: /Accept change/ });
+  vi.mocked(api.proposalContent).mockResolvedValue(null);
+  act(() => useReview.setState({ pending: [{ ...first, action: "deleted", hash: null, updated: first.updated + 1 }] }));
+  expect(await screen.findByText(/Accepting moves the file to the Trash/)).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(accept).toHaveBeenCalledWith(7, false, null, first.updated + 1));
+});
+
+test("a newer proposal reported by the backend is reloaded instead of offered as a file conflict", async () => {
+  const user = userEvent.setup();
+  const first = proposal();
+  mockContents("old\n", "new\n");
+  useReview.setState({ pending: [first] });
+  const accept = vi
+    .spyOn(api, "acceptProposal")
+    .mockRejectedValueOnce({ code: "conflict", message: "changed", current_hash: "current" });
+  const reject = vi
+    .spyOn(api, "rejectProposal")
+    .mockRejectedValueOnce({ code: "conflict", message: "changed", current_hash: "current" });
+  let version = first.updated;
+  vi.spyOn(useReview.getState(), "refresh").mockImplementation(async () => {
+    version += 3;
+    useReview.setState({ pending: [{ ...first, updated: version }] });
+  });
+  render(<ReviewModal proposal={first} onClose={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "Accept" }));
+  expect(accept).toHaveBeenCalledWith(7, false, null, first.updated);
+  expect((await screen.findByRole("status")).textContent).toContain("changed this proposal");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+
+  // Rejecting a version not yet on screen is refused the same way, and not shown as an error.
+  await user.click(screen.getByRole("button", { name: "Reject…" }));
+  await user.click(screen.getByRole("button", { name: /^Reject$/ }));
+  await waitFor(() => expect(reject).toHaveBeenCalled());
+  expect(screen.queryByText("changed")).toBeNull();
 });

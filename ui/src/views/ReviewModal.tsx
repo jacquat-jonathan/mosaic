@@ -27,7 +27,9 @@ export function proposalWhat(proposal: Proposal): string {
 type Props = { proposal: Proposal; onClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
 export function ReviewModal(props: Props) {
   const root = useVault((state) => state.vault?.root);
-  return <Review key={`${root}:${props.proposal.id}`} {...props} root={root} />;
+  // The latest version: the agent may still be changing its proposal while the person reviews it.
+  const live = useReview((state) => state.pending.find((pending) => pending.id === props.proposal.id));
+  return <Review key={`${root}:${props.proposal.id}`} {...props} proposal={live ?? props.proposal} root={root} />;
 }
 function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: string }) {
   const [proposed, setProposed] = useState<string | null | undefined>();
@@ -42,7 +44,12 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
   const [loadTick, setLoadTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<"accepted" | "rejected" | null>(null);
-  const [selectedHunks, setSelectedHunks] = useState<Set<number>>(new Set());
+  // The person's choice of hunks, for the content it was made on.
+  const [picked, setPicked] = useState<{ lines: unknown; hunks: Set<number> } | null>(null);
+  // The version of the proposal on screen (its `updated`): what Accept and Reject decide on.
+  const [seen, setSeen] = useState<number>();
+  const firstVersion = useRef(proposal.updated);
+  const changed = proposal.updated !== firstVersion.current;
   const reasonField = useRef<HTMLTextAreaElement>(null);
   const rejectButton = useRef<HTMLButtonElement>(null);
   const lock = useRef(false);
@@ -56,6 +63,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
   }, []);
   useEffect(() => {
     let live = true;
+    const version = proposal.updated;
     setError(null);
     setLoadError(false);
     setProposed(undefined);
@@ -74,6 +82,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
         if (live) {
           setProposed(next);
           setCurrent(existing);
+          setSeen(version);
         }
       },
       (cause) => {
@@ -86,7 +95,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
     return () => {
       live = false;
     };
-  }, [proposal.id, proposal.path, loadTick]);
+  }, [proposal.id, proposal.path, proposal.updated, loadTick]);
   useEffect(() => {
     if (!conflict || base !== undefined) return;
     let live = true;
@@ -121,9 +130,11 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
     () => (reviewLines ? Math.max(-1, ...reviewLines.map((line) => line.hunk ?? -1)) + 1 : 0),
     [reviewLines],
   );
-  useEffect(() => {
-    setSelectedHunks(new Set(Array.from({ length: hunkCount }, (_, index) => index)));
-  }, [hunkCount]);
+  const allHunks = useMemo(() => new Set(Array.from({ length: hunkCount }, (_, index) => index)), [hunkCount]);
+  // A new version of the proposal starts with every hunk selected again.
+  const selectedHunks = picked && picked.lines === reviewLines ? picked.hunks : allHunks;
+  const setSelectedHunks = (change: (previous: Set<number>) => Set<number>) =>
+    setPicked({ lines: reviewLines, hunks: change(selectedHunks) });
   const yours = useMemo(
     () => (typeof base === "string" && typeof current === "string" ? diffLines(base, current) : null),
     [base, current],
@@ -136,6 +147,12 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
       })) ?? null,
     [showYours, yours, reviewLines, lines],
   );
+  /** After a `conflict`: whether the agent changed the proposal (the dialog then shows the new version). */
+  const proposalChanged = async () => {
+    await useReview.getState().refresh();
+    const now = useReview.getState().pending.find((pending) => pending.id === proposal.id);
+    return !!now && now.updated !== (seen ?? proposal.updated);
+  };
   const accept = async () => {
     if (!currentVault() || lock.current || decision || !lines || (selectable && selectedHunks.size === 0)) return;
     lock.current = true;
@@ -145,7 +162,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
     try {
       const partial =
         selectable && selectedHunks.size < hunkCount ? acceptHunks(current!, proposed!, selectedHunks) : null;
-      const path = await api.acceptProposal(proposal.id, conflict, partial);
+      const path = await api.acceptProposal(proposal.id, conflict, partial, seen ?? proposal.updated);
       if (!currentVault()) return;
       applied = true;
       setDecision("accepted");
@@ -157,6 +174,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
       if (!currentVault()) return;
       if (applied) setError(`The change was accepted, but the file could not be opened: ${errorMessage(cause)}`);
       else if ((cause as { code?: string }).code === "conflict") {
+        if (await proposalChanged()) return;
         setConflict(true);
         setBase(undefined);
         setLoadTick((tick) => tick + 1);
@@ -172,12 +190,14 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
     setBusy(true);
     setError(null);
     try {
-      await api.rejectProposal(proposal.id, reason.trim() || null);
+      await api.rejectProposal(proposal.id, reason.trim() || null, seen ?? proposal.updated);
       if (!currentVault()) return;
       setDecision("rejected");
       await useReview.getState().refresh();
       if (currentVault()) onClose();
     } catch (cause) {
+      if (!currentVault()) return;
+      if ((cause as { code?: string }).code === "conflict" && (await proposalChanged())) return;
       if (currentVault()) setError(errorMessage(cause));
     } finally {
       lock.current = false;
@@ -257,6 +277,12 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
             ? "Binary changes are applied after your review."
             : "Accepted changes show in AI activity, with Undo."}
         </p>
+        {changed && (
+          <Notice tone="warning" role="status">
+            <strong>The agent changed this proposal while you were reviewing it.</strong> This is its latest version;
+            review it again before you decide.
+          </Notice>
+        )}
         {conflict && (
           <Notice tone="warning" role="alert">
             <strong>The file changed after the agent proposed this.</strong>{" "}

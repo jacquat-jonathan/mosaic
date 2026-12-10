@@ -52,11 +52,13 @@ relax the required **Rust** or **UI coverage** checks, and no retries were added
 GitHub-hosted macOS runners are scarce (about five concurrent jobs per account), so **Check**
 runs on `ubuntu-24.04` except for what needs macOS: both **E2E WebKit** shards (Playwright's
 Linux WebKit is further from the app's WKWebView and fails specs that pass on macOS) and
-**Packaged desktop smoke** (a real app bundle). **Rust** runs fmt, Clippy, tests and coverage
-on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
-smoke** lints it with workspace Clippy on macOS, and the release workflow still runs the full
-Rust check on macOS before each release (its only test job: UI and E2E results come from main's
-**Check**). The Rust 70% floor is measured on the Linux build.
+**Packaged desktop smoke** (a real app bundle). Those three macOS jobs run on pull requests and
+manual runs; pushes to `main` run only the Linux jobs, so merges never wait for or hold macOS
+runners. **Rust** runs fmt, Clippy, tests and coverage on Linux, so macOS-only `cfg` code is
+neither compiled nor measured there. **Packaged desktop smoke** lints it with workspace Clippy
+on macOS. Before each release, the release workflow runs the full Rust check and both
+**E2E WebKit** shards on macOS; the UI checks, Chrome shards and coverage come from main's
+**Check**. The Rust 70% floor is measured on the Linux build.
 
 Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** shards run
 every spec without instrumentation: it slows every test, and on the scarce macOS runners it would

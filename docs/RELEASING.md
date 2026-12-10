@@ -99,8 +99,10 @@ bash scripts/check.sh
 The gate checks Rust formatting, Clippy and tests, TypeScript, Biome, Vitest, and
 Chrome/WebKit workflows. Browser workflows use the mock vault, not a packaged app.
 PR/main CI additionally enforces Rust coverage through `MOSAIC_COVERAGE=1`. UI checks
-and four E2E shards (two per browser) run in parallel; **UI coverage** merges their
-coverage maps and enforces the combined UI floors after every test job passes.
+and four E2E shards (two per browser) run in parallel on pull requests; pushes to `main`
+run only the two Chrome shards, and the release workflow runs the WebKit shards. **UI
+coverage** merges the coverage maps and enforces the combined UI floors after every test
+job passes.
 PR CI also runs the [packaged native smoke harness](NATIVE_SMOKE.md) in an isolated
 test bundle. Its test-only feature and bundle must never be included in release assets;
 it does not replace universal/minimum-OS or manual release installation checks.
@@ -168,9 +170,9 @@ Merge the release PR while it is still up to date with `main`: if anything else 
 after the branch was cut, update the branch and append a fresh `Release X.Y.Z` snapshot
 first (see [Preparation fails before a remote tag exists](#preparation-fails-before-a-remote-tag-exists)),
 folding any new `## Unreleased` entries into the release notes.
-The release workflow does not rerun the UI and E2E tests; it relies on the main `Check`
-run of the release's merge, and preflight refuses that run unless the merge's tree is
-exactly the release commit's tree.
+The release workflow reruns only the WebKit E2E shards, which main's `Check` skips; for
+the other UI and E2E tests it relies on the main `Check` run of the release's merge, and
+preflight refuses that run unless the merge's tree is exactly the release commit's tree.
 If branch protection requires the former **UI** check, replace it with **UI coverage**,
 which also requires every UI test job to succeed. When merge is authorized, use **Create a merge
 commit** to preserve the tagged release commit; do not squash or rebase the release
@@ -207,23 +209,28 @@ gh run list --repo "$release_repo" --workflow release.yml --branch "$release_tag
 ```
 
 Choose the new run for the expected `release_commit`. Its `rust` job runs the full
-Rust check on macOS, which main's `Check` (Linux Rust) does not. It does not repeat
-the UI checks or E2E shards: preflight already requires the main `Check` run that tested
-this exact tree. Alongside it, its `build` job builds the universal app and CLI, verifies
-the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. It also
+Rust check on macOS, which main's `Check` (Linux Rust) does not, and its two
+**E2E WebKit** shards run the browser workflows in WebKit, which main's `Check` skips to
+keep merges off macOS runners. It does not repeat the UI checks or Chrome shards: preflight
+already requires the main `Check` run that tested this exact tree. Alongside them, its
+`build` job builds the universal app and CLI, verifies the bundle, and packages the
+unsigned DMG, updater archive, manifest, and checksums. It also
 retains a separate **build-inputs** workflow artifact and summary containing the
 source SHA, actual tool versions, lockfile hashes and artifact digests. This is
 diagnostic metadata, not signed provenance; the five public assets are unchanged.
 
-The `rust` and `build` jobs have no release key and cannot publish; `sign` waits for both.
+The `rust`, `e2e-webkit` and `build` jobs have no release key and cannot publish; `sign`
+waits for all of them.
 The build restores a Rust dependency cache that only [release-cache.yml](../.github/workflows/release-cache.yml)
 writes, from `main` pushes that change Cargo inputs and a weekly refresh; tag runs never save it.
 A cache miss only makes the build slower. A read-only `preflight` job now runs first,
 checking the metadata above, remote tag object/peeled SHA, main reachability and the
 latest successful main `Check` run for the **earliest first-parent main commit containing
-the release**. It requires Rust, UI checks, all four E2E shards and UI coverage; an
-unsuccessful additional job also blocks. That merge's tree must equal the release
-commit's tree, so the run tested exactly the released source. This binds validation to
+the release**. It requires Rust, UI checks, both Chrome E2E shards and UI coverage; an
+unsuccessful additional job also blocks. Only **Packaged desktop smoke** may be skipped,
+because main pushes skip it (it runs on every pull request); a failed smoke still blocks.
+That merge's tree must equal the release commit's tree, so the run tested exactly the
+released source. This binds validation to
 the intended merge, not a later unrelated main commit. API errors, missing/truncated results and stale
 origin/main fail closed. Fetch before retrying; do not move a tag to satisfy the check.
 

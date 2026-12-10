@@ -49,7 +49,8 @@ def markdown(report):
     for job in report['jobs']:
         lines.append(f'| {job["name"]} | {job["conclusion"]} | {job["duration_seconds"]} | '
                      f'{job["cache"]["classification"]} | {len(job["observed_test_retry_lines"])} |')
-    failed = [job for job in report['jobs'] if job['conclusion'] != 'success']
+    # A job skipped by its `if` (Packaged desktop smoke on main pushes) didn't fail.
+    failed = [job for job in report['jobs'] if job['conclusion'] not in ('success', 'skipped')]
     if failed:
         lines += ['', '### Failure triage', '']
         for job in failed:

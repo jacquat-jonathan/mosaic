@@ -86,6 +86,12 @@ test('checks fail closed for pending/latest failures/missing shards/wrong source
   assert.throws(() => verifyChecks([...r, { ...r[0], run_number: 5, conclusion: 'failure' }], jobs(), sha));
   assert.throws(() => verifyChecks(r, jobs().slice(1), sha), /Required/);
   assert.throws(() => verifyChecks(r, jobs(), 'b'.repeat(40)), /No main/);
+  const extra = (name, conclusion) => [...jobs(), { name, status: 'completed', conclusion }];
+  verifyChecks(r, extra('Packaged desktop smoke', 'skipped'), sha);
+  verifyChecks(r, extra('Packaged desktop smoke', 'success'), sha);
+  assert.throws(() => verifyChecks(r, extra('Packaged desktop smoke', 'failure'), sha), /unsuccessful/);
+  assert.throws(() => verifyChecks(r, extra('CI feedback', 'skipped'), sha), /unsuccessful/);
+  assert.throws(() => verifyChecks(r, jobs().map((j, i) => i ? j : { ...j, conclusion: 'skipped' }), sha), /Required/);
 });
 test('preparation makes local annotated tag only and preserves complete notes', t => {
   const f = fixture(t); f.git('checkout', '-b', 'release/0.2.0');

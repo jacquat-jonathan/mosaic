@@ -137,6 +137,18 @@ class CoverageFeedbackTests(unittest.TestCase):
         self.assertFalse(summary['logs_available'])
         self.assertEqual(summary['observed_test_retry_lines'], [])
 
+    def test_skipped_jobs_are_not_failure_triage(self):
+        def job(name, conclusion):
+            return {'name': name, 'conclusion': conclusion, 'duration_seconds': 1, 'id': 1,
+                    'cache': {'classification': 'unknown'}, 'observed_test_retry_lines': [], 'steps': []}
+        report = {'run_id': '1', 'attempt': 1, 'source': 'abc', 'url': 'https://example.invalid/run',
+                  'jobs': [job('Rust', 'success'), job('Packaged desktop smoke', 'skipped')]}
+        self.assertNotIn('Failure triage', feedback.markdown(report))
+        report['jobs'].append(job('UI checks', 'failure'))
+        document = feedback.markdown(report)
+        self.assertIn('- UI checks:', document)
+        self.assertNotIn('- Packaged desktop smoke:', document)
+
     def test_report_cli_uses_actual_git_diff_and_lcov(self):
         # Use a real repository diff to verify line identity; the production parser receives exactly this format.
         with tempfile.TemporaryDirectory() as directory:

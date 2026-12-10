@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { releaseNotes } from './release-notes.mjs';
-export const requiredJobs = ['Rust', 'UI checks', 'E2E Chrome (1/2)', 'E2E Chrome (2/2)', 'E2E WebKit (1/2)', 'E2E WebKit (2/2)', 'UI coverage'];
+// Main pushes run Check's Linux jobs only: release.yml runs the WebKit shards on the release source,
+// and the packaged smoke, which only pull requests run, is skipped on main.
+export const requiredJobs = ['Rust', 'UI checks', 'E2E Chrome (1/2)', 'E2E Chrome (2/2)', 'UI coverage'];
+export const skippableJobs = ['Packaged desktop smoke'];
 const exec = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 export function verifyChecks(runs, jobs, sha) {
   const matching = runs.filter(r => r.head_sha === sha && r.head_branch === 'main' && r.event === 'push' && r.path === '.github/workflows/check.yml');
@@ -15,7 +18,8 @@ export function verifyChecks(runs, jobs, sha) {
     const found = jobs.filter(j => j.name === name);
     assert(found.length === 1 && found[0].status === 'completed' && found[0].conclusion === 'success', `Required job not successful: ${name}`);
   }
-  assert(jobs.every(j => j.status === 'completed' && j.conclusion === 'success'), 'Check run includes unsuccessful jobs');
+  assert(jobs.every(j => j.status === 'completed' && (j.conclusion === 'success' || (j.conclusion === 'skipped' && skippableJobs.includes(j.name)))),
+    'Check run includes unsuccessful jobs');
   return run;
 }
 export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jacquat-jonathan/mosaic', api } = {}) {
@@ -62,8 +66,9 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   }
   const merge = firstParent[low];
   assert(merge, 'No containing main commit');
-  // release.yml doesn't rerun the tests: the main Check below stands in for them. That holds only
-  // when the merge's tree is the release commit's tree, i.e. nothing else merged in between.
+  // Apart from the WebKit shards, release.yml doesn't rerun the tests: the main Check below stands in
+  // for them. That holds only when the merge's tree is the release commit's tree, i.e. nothing else
+  // merged in between.
   assert.equal(git('rev-parse', `${merge}^{tree}`), git('rev-parse', `${commit}^{tree}`), 'Main merge tree differs from release commit; its Check did not test this source');
   const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
   const runData = get(`repos/${repo}/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${merge}&per_page=100`);

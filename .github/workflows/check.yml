@@ -115,7 +115,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, webkit]
+        # Pushes to main run the Linux shards only, so merges never hold the scarce macOS runners.
+        # Pull requests run WebKit too, and release.yml runs it on the exact release source.
+        browser: ${{ fromJSON(github.event_name == 'push' && '["chrome"]' || '["chrome", "webkit"]') }}
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,6 +229,9 @@ jobs:
 
   native-smoke:
     name: Packaged desktop smoke
+    # Pull requests (and manual runs) only: pushes to main skip it to keep merges off macOS, and the
+    # release workflow must never enable the smoke feature (docs/NATIVE_SMOKE.md).
+    if: github.event_name != 'push'
     runs-on: macos-15
     # Also lints the macOS-only Rust code, which the Linux Rust job does not compile.
     timeout-minutes: 45

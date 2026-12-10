@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **The window reopens where you left it on a second display:** with displays of different sharpness (a MacBook and a regular monitor), Mosaic no longer reopens on the wrong display, shrunk or partly off screen. Moving and resizing the window also no longer writes to disk at every step.
 - **Quick capture keeps its shortcuts to itself:** ⌘W in the quick capture window now closes it instead of a tab in the main window behind it, and other ⌘ shortcuts (new note, Settings, the palette) no longer act on your vault unseen.
 - **Closing quick capture no longer hides Mosaic:** when you capture from another app, that app comes back to the front afterwards and Mosaic's main window stays where it was, instead of disappearing until you click the Dock icon.
 - **Clearer error codes for scripts and AI apps:** `mosaic --json` reports `no_vault` when no vault is given or open, and the app's AI features report `unavailable` when Claude Code or the `mosaic` command is missing, instead of the catch-all `invalid`.

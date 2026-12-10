@@ -1236,16 +1236,15 @@ pub fn run() {
             {
                 api.prevent_close();
             }
-            // Only the main window's place is remembered.
-            if window.label() == "main"
-                && matches!(
-                    event,
-                    tauri::WindowEvent::CloseRequested { .. }
-                        | tauri::WindowEvent::Moved(_)
-                        | tauri::WindowEvent::Resized(_)
-                )
-            {
-                window_state::save(window);
+            // Only the main window's place is remembered: written once it settles, and on close.
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { .. } => window_state::save(window),
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        window_state::changed(window)
+                    }
+                    _ => {}
+                }
             }
         })
         .setup(|app| {
@@ -1303,6 +1302,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 app.state::<AppState>().assets.clear();
                 update::clean_up_on_exit(&app.state::<update::UpdateState>());
+                window_state::flush();
             }
         });
 }

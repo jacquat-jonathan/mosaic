@@ -60,3 +60,12 @@ test("wide and long tables show a bounded number of cells", () => {
   expect(screen.getAllByRole("row")).toHaveLength(451);
   expect(screen.queryByRole("button", { name: "Show more rows" })).toBeNull();
 });
+
+test("another file in the same editor starts with one batch of rows again", () => {
+  const rows = `h\n${Array.from({ length: 2500 }, (_, i) => `r${i}`).join("\n")}\n`;
+  const view = render(<CsvEditor buffer={buffer(rows, "a.csv")} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show more rows" }));
+  expect(screen.getAllByRole("row")).toHaveLength(2501);
+  view.rerender(<CsvEditor buffer={buffer(rows, "b.csv")} />);
+  expect(screen.getAllByRole("row")).toHaveLength(2000);
+});

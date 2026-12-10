@@ -143,7 +143,9 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
 
   const columns = Math.min(width, MAX_COLUMNS_SHOWN);
   const batch = Math.max(1, Math.min(MAX_ROWS_SHOWN, Math.floor(MAX_CELLS_SHOWN / columns)));
-  const [batches, setBatches] = useState(1);
+  // Rows revealed with "Show more rows", for this file only: another file starts at one batch.
+  const [more, setMore] = useState({ path: buffer.path, batches: 1 });
+  const batches = more.path === buffer.path ? more.batches : 1;
   const shown = doc.rows.slice(0, batch * batches);
   return (
     <div className="viewer">
@@ -232,7 +234,7 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
           {doc.rows.length > shown.length && (
             <p className="panel-meta">
               Showing the first {shown.length} of {doc.rows.length} rows.{" "}
-              <Button variant="secondary" onClick={() => setBatches((n) => n + 1)}>
+              <Button variant="secondary" onClick={() => setMore({ path: buffer.path, batches: batches + 1 })}>
                 Show more rows
               </Button>
             </p>

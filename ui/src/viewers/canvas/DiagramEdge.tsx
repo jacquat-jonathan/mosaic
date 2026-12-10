@@ -16,7 +16,13 @@ import { midpoint, roundedPath, routeAround, type Box } from "../../diagrams/rou
 import { dashArray, isEnd, markerId, type EndName } from "../../diagrams/shapes";
 import type { CanvasEdge } from "./jsonCanvas";
 
-export type DiagramEdgeData = { edge: CanvasEdge; color: string; flow?: "on" | "dim" };
+export type DiagramEdgeData = {
+  edge: CanvasEdge;
+  color: string;
+  flow?: "on" | "dim";
+  /** The handles the connection was loaded with (see `commitDoc` in CanvasEditor). */
+  loaded?: { sourceHandle: string; targetHandle: string };
+};
 export type DiagramFlowEdge = Edge<DiagramEdgeData, "diagram">;
 
 /** The arrowheads an edge shows: JSON Canvas defaults to an arrow at the end and none at the start. */

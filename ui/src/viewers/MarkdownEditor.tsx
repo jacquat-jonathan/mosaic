@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { setNoteView } from "../editor/noteViews";
+import { dropNoteView, setNoteView } from "../editor/noteViews";
 import { EditorView } from "@codemirror/view";
 import { NoteToolbar } from "../editor/NoteToolbar";
 import { toolbarState, type ToolbarState } from "../editor/formatCommands";
@@ -140,9 +140,11 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
   const [toolbar, setToolbar] = useState<ToolbarState>({ block: 0, list: null });
   const extensions = useMemo(
     () => [
-      markdownExtensions(editorContextFor(path), (text) => useWorkspace.getState().edit(path, text), readOnly),
+      markdownExtensions(editorContextFor(path), (text, v) => useWorkspace.getState().edit(path, text, v), readOnly),
       // The toolbar shows the caret line's text style and list kind.
       EditorView.updateListener.of((update) => {
+        // With the note in two panes, commands act on the one used last.
+        if (update.focusChanged && update.view.hasFocus) setNoteView(path, update.view);
         if (!update.docChanged && !update.selectionSet) return;
         const next = toolbarState(update.state);
         setToolbar((current) => (current.block === next.block && current.list === next.list ? current : next));
@@ -169,12 +171,14 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
         className="md-editor"
         doc={buffer.content ?? ""}
         version={buffer.version}
+        editedBy={buffer.editedBy}
         extensions={extensions}
         onView={(v) => {
+          if (!v && view.current) dropNoteView(path, view.current);
           view.current = v;
           setToolbarView(v);
           if (v) setToolbar(toolbarState(v.state));
-          setNoteView(path, v);
+          if (v) setNoteView(path, v);
           // Start below the properties block so it opens rendered, like Obsidian.
           const fm = v && FRONTMATTER_RE.exec(v.state.doc.toString());
           if (v && fm) v.dispatch({ selection: { anchor: Math.min(fm[0].length + 1, v.state.doc.length) } });

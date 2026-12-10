@@ -2180,11 +2180,17 @@ fn changes_in_a_reviewed_folder_become_proposals() {
 fn agents_are_prompts_and_days_carry_over() {
     let dir = fixture();
     let mut c = Client::start(dir.path());
-    let (err, _) = c.call(
+    let definition = "---\ndescription: Sum up the week\nschedule: fri 17:00\n---\nRead this week's daily notes.\n";
+    // An agent's workflow definition is proposed for the person's review, never written.
+    let (err, w) = c.call(
         "create_file",
-        json!({ "path": "Agents/Weekly review.md", "content": "---\ndescription: Sum up the week\nschedule: fri 17:00\n---\nRead this week's daily notes.\n" }),
+        json!({ "path": "Agents/Weekly review.md", "content": definition }),
     );
-    assert!(!err);
+    assert!(!err && w["review"].is_i64(), "{w}");
+    assert!(!dir.path().join("Agents/Weekly review.md").exists());
+    // The person's own.
+    std::fs::create_dir_all(dir.path().join("Agents")).unwrap();
+    std::fs::write(dir.path().join("Agents/Weekly review.md"), definition).unwrap();
     let (err, list) = c.call("list_agents", json!({}));
     assert!(!err, "{list}");
     assert_eq!(list[0]["name"], "weekly-review");

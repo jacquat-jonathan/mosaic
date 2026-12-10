@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { Buffer } from "../state/workspace";
+import { useWorkspace, type Buffer } from "../state/workspace";
+import { useVault } from "../state/vault";
+import { handleRenderedLinkClick } from "../markdown";
+import { resolveLink } from "../links";
 import { useVisualTheme } from "../theme";
 import { CodeEditor } from "./CodeEditor";
 import { Notice, SegmentedControl } from "../design-system/components";
@@ -75,7 +78,19 @@ export function RenderedSourceViewer({
           aria-label={`${label} preview`}
           tabIndex={0}
         >
-          <div ref={host} className={error ? "rendered-host stale" : "rendered-host"} />
+          {/* Links drawn by the renderer (DOT `URL` attributes) open the browser or the note, never in the window. */}
+          <div
+            ref={host}
+            className={error ? "rendered-host stale" : "rendered-host"}
+            onClick={(event) =>
+              handleRenderedLinkClick(event, {
+                resolve: (target, markdown) =>
+                  resolveLink(target, useVault.getState().entries, buffer.path, [], markdown),
+                openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+                onError: (cause) => setError(errorMessage(cause)),
+              })
+            }
+          />
         </div>
       )}
     </div>

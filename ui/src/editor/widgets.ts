@@ -2,6 +2,7 @@ import { type EditorView, WidgetType } from "@codemirror/view";
 import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderMath } from "./render";
+import { handleRenderedLinkClick } from "../markdown";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
@@ -58,13 +59,14 @@ export class RenderedBlockWidget extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement("div");
     el.className = `cm-rendered-block cm-lang-${this.lang}${this.previewKey ? " cm-block-preview" : ""}`;
-    // Links drawn by a renderer (query tables): the editor ignores events inside widgets, so open them here.
+    // Links drawn by a renderer (query tables, Graphviz `URL`s): the editor ignores events inside
+    // widgets, so open them here, never in the window.
     el.addEventListener("click", (e) => {
-      const link = (e.target as HTMLElement).closest<HTMLElement>("[data-target]");
-      if (!link) return;
-      e.preventDefault();
-      e.stopPropagation();
-      this.ctx.openLink(link.dataset.target!, e.metaKey);
+      const linked = handleRenderedLinkClick(e, {
+        resolve: (target, markdown) => (markdown ? target.replace(/\.md$/i, "") : target),
+        openNote: (target, newTab) => this.ctx.openLink(target, newTab),
+      });
+      if (linked) e.stopPropagation();
     });
     const r = blockRenderers.get(this.lang);
     const key = this.previewKey;

@@ -17,6 +17,23 @@ The adapter applies `CompletedRun` only to the matching run inside that transact
 replaces a previously read ledger. A failed process can retry at most twice, with one- and
 two-second delays, only for transient errors before any successful write or review proposal.
 
+Unattended runs (schedule, events with `test: false`, requests) start only for a definition the
+person approved on this Mac (`mosaic_core::workflow_approval`): its path and content hash are kept in
+`vaults/<id>/workflow-approvals.json`, outside the vault. `spawn` checks it for every start, queued or
+not; `tick` and `dispatch_created` leave unapproved workflows out, so they make no records. A vault
+whose state folder is new starts with nothing approved; one whose state already showed scheduler use
+when the file was first made approves the definitions it has then (the upgrade). The app approves a
+definition when the person saves it in the editor or the workflow form, or allows it in Workflows;
+only the app can approve. Run now, run on an item and test events need no approval. Changes by
+agents and the CLI under the agents folder (or to the root `CLAUDE.md`) are always proposals
+(`Context::steers_agents`), whatever `may-change` allows, and accepting one doesn't approve it.
+
+Claude Code is started with `mosaic_core::chat::claude_args` from a folder of Mosaic's own
+(`<Application Support>/claude`), never the vault: only the person's own settings load
+(`--setting-sources user`), the permission mode is `default`, and `--tools` lists the only built-in
+tools that exist in the run. The vault's `.claude/` settings, hooks and skills and its `CLAUDE.md`
+don't apply; Mosaic's MCP server gets the vault with `--vault`.
+
 For automatic runs (events and requests), paused or busy jobs stay queued, the oldest eligible job
 runs, chain depth and a 20-run ceiling suppress loops, and repeated agent/event/path entries are
 suppressed for 30 minutes after chain activity.

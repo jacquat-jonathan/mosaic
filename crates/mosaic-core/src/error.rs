@@ -22,6 +22,9 @@ pub enum Error {
     /// Refused by the vault's agent permissions (a read-only or hidden folder).
     #[error("not allowed: {0}")]
     Denied(String),
+    /// The app's request was made for a vault activation that is no longer the open one.
+    #[error("The vault changed. Try again.")]
+    StaleSession,
     #[error("io error on {path}: {source}")]
     Io {
         path: String,
@@ -40,6 +43,7 @@ impl Error {
             Error::NotText(_) => "not_text",
             Error::Invalid(_) => "invalid",
             Error::Denied(_) => "denied",
+            Error::StaleSession => "stale_session",
             Error::Planner { code, .. } => code,
             Error::Io { .. } => "io",
         }

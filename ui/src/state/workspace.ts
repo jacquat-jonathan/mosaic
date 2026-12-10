@@ -8,6 +8,7 @@ import { isSpecialTab } from "../views/specialTabs";
 import { api } from "../ipc/api";
 import { errorMessage, isCoreError, type FileKind } from "../ipc/types";
 import { useVault } from "./vault";
+import { sessionGeneration } from "./vaultSession";
 import { vaultPrefs } from "./vaultPreferences";
 import { hasDraft, leaveDraft } from "./drafts";
 import { prefs } from "./settings";
@@ -30,6 +31,16 @@ export interface Buffer {
   version: number;
   /** A hidden file shown with "Show hidden files and folders": view-only, never saved. */
   readOnly?: boolean;
+  /** The file's line break when it isn't "\n". Editors work in "\n"; edits are stored with this. */
+  eol?: "\r\n" | "\r";
+  /** The editor that made the last edit; other editors showing this buffer (a split) apply it. */
+  editedBy?: unknown;
+}
+
+/** The line break a text uses, when it isn't "\n" (the first one found decides). */
+function eolOf(content: string | null): Buffer["eol"] {
+  const found = content ? /\r\n?|\n/.exec(content)?.[0] : undefined;
+  return found === "\r\n" || found === "\r" ? found : undefined;
 }
 
 /** Reads a file for a tab: hidden files through the view-only command (see hidden.ts). */
@@ -76,7 +87,8 @@ interface WorkspaceState {
   moveTab(path: string, from: string, to: string, index?: number): void;
   /** Pins or unpins a tab of a pane. */
   togglePin(paneId: string, path: string): void;
-  edit(path: string, content: string): void;
+  /** `origin` is the editor the edit comes from, so the file's other editors show it too. */
+  edit(path: string, content: string, origin?: unknown): void;
   replaceContent(path: string, content: string): void;
   save(path: string): Promise<void>;
   reload(path: string): Promise<void>;
@@ -93,6 +105,10 @@ interface WorkspaceState {
   resize(index: number, delta: number): void;
   /** Restores the tabs and splits last used with this vault. */
   restoreLayout(root: string): Promise<void>;
+  /** Saves every buffer with unsaved changes now; resolves to the paths still unsaved. */
+  flushAll(): Promise<string[]>;
+  /** Leaves this vault's tabs (switching vaults): nothing loaded or saved for it applies any more. */
+  detach(): void;
 }
 
 /** Accept the original string-tab layout and sanitize it before using it as workspace state. */
@@ -126,8 +142,26 @@ let paneSeq = 1;
 const newPaneId = () => `pane-${paneSeq++}`;
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Set<string>();
+/** Failed saves in a row, per path: the next retry waits RETRY_MS doubled that many times, at most RETRY_MAX_MS. */
+const retries = new Map<string, number>();
 let layoutRoot: string | null = null;
 export const AUTOSAVE_MS = 400;
+export const RETRY_MS = 1000;
+const RETRY_MAX_MS = 30_000;
+/** How long quitting or switching vaults waits for saves before asking about what is still unsaved. */
+export const FLUSH_MS = 5000;
+
+/** Buffers whose changes would be lost if they went now. */
+export const unsavedPaths = (buffers: Record<string, Buffer>) =>
+  Object.values(buffers)
+    .filter((b) => b.dirty && !b.readOnly)
+    .map((b) => b.path);
+
+function clearTimers() {
+  for (const timer of saveTimers.values()) clearTimeout(timer);
+  saveTimers.clear();
+  retries.clear();
+}
 
 function remap(p: string, from: string, to: string): string {
   return p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p;
@@ -192,6 +226,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             error: null,
             version: (prev?.version ?? 0) + 1,
             ...(isHiddenPath(path) ? { readOnly: true } : {}),
+            ...(eolOf(f.content) ? { eol: eolOf(f.content) } : {}),
           },
         },
       }));
@@ -266,6 +301,35 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           if (ok) get().closeTab(paneId, path);
         });
         return;
+      }
+      const b = get().buffers[path];
+      const lastTab = get().panes.every((p) => p.id === paneId || !p.tabs.includes(path));
+      if (b?.dirty && !b.readOnly && lastTab) {
+        if (b.conflict || b.error || b.deleted) {
+          // Nothing would show or save it any more: closing it means discarding it.
+          void useUi
+            .getState()
+            .ask({
+              title: `Discard unsaved changes to “${path.split("/").pop()}”?`,
+              body: b.conflict
+                ? "It changed on disk too, and the conflict isn't resolved. Your changes will be lost."
+                : b.deleted
+                  ? "It was deleted on disk. Your changes will be lost."
+                  : `It couldn't be saved (${b.error}). Your changes will be lost.`,
+              confirmLabel: "Discard changes",
+              danger: true,
+            })
+            .then((ok) => {
+              if (!ok || get().buffers[path] !== b) return;
+              clearTimeout(saveTimers.get(path));
+              saveTimers.delete(path);
+              updateBuffer(path, { dirty: false });
+              get().closeTab(paneId, path);
+            });
+          return;
+        }
+        // Saved now rather than when the autosave timer fires.
+        void get().save(path);
       }
       set((s) => ({
         panes: s.panes.map((p) => {
@@ -389,10 +453,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       }));
     },
 
-    edit(path, content) {
+    edit(path, content, origin) {
       const b = get().buffers[path];
-      if (!b || b.readOnly || b.content === content) return;
-      updateBuffer(path, { content, dirty: true });
+      if (!b || b.readOnly) return;
+      // Keep the file's own line breaks (a CRLF file stays CRLF).
+      if (b.eol) content = content.replace(/\r\n?|\n/g, b.eol);
+      if (b.content === content) return;
+      updateBuffer(path, { content, dirty: true, editedBy: origin });
       clearTimeout(saveTimers.get(path));
       saveTimers.set(
         path,
@@ -409,23 +476,42 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     async save(path) {
       const current = operation(),
         key = operationKey(path),
-        root = useVault.getState().vault?.root;
+        generation = sessionGeneration();
       clearTimeout(saveTimers.get(path));
       const b = get().buffers[path];
       if (!b?.dirty || b.readOnly || b.content === null || b.conflict || b.deleted) return;
       const content = b.content;
       saving.add(key);
       try {
-        const w = await api.write(path, content, b.baseHash || null, root);
+        const w = await api.write(path, content, b.baseHash || null, generation);
         if (!current()) return;
         const now = get().buffers[path];
+        retries.delete(path);
         if (now) updateBuffer(path, { baseHash: w.hash, dirty: now.content !== content, error: null });
-        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) mirrorAgentsSoon();
+        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
+          mirrorAgentsSoon();
+          // The person's own edit of a workflow: what they saved may run on its own. Only a save that
+          // changed the file, with the hash of what was written; the app refuses it if the file moved on.
+          if (w.hash !== b.baseHash)
+            void api.tesseraApprove([{ path: w.path, hash: w.hash }], generation).catch(() => {});
+        }
         useVault.getState().touched();
       } catch (e) {
         if (!current()) return;
         if (isCoreError(e) && e.code === "conflict") updateBuffer(path, { conflict: { diskHash: e.current_hash } });
-        else updateBuffer(path, { error: errorMessage(e) });
+        else {
+          updateBuffer(path, { error: errorMessage(e) });
+          // Keep trying (an offline disk, a full disk) until it saves; never in another activation.
+          if (!(isCoreError(e) && e.code === "stale_session")) {
+            const failed = retries.get(path) ?? 0;
+            retries.set(path, failed + 1);
+            clearTimeout(saveTimers.get(path));
+            saveTimers.set(
+              path,
+              setTimeout(() => void get().save(path), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** failed)),
+            );
+          }
+        }
       } finally {
         saving.delete(key);
       }
@@ -460,6 +546,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
               ...now,
               content: disk.content,
               kind: disk.kind,
+              eol: eolOf(disk.content),
               baseHash: disk.hash,
               conflict: null,
               deleted: false,
@@ -554,8 +641,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     async restoreLayout(root) {
       epoch++;
       const current = operation();
-      for (const timer of saveTimers.values()) clearTimeout(timer);
-      saveTimers.clear();
+      clearTimers();
       layoutRoot = root;
       let saved: Pick<WorkspaceState, "panes" | "direction" | "focused"> | null = null;
       try {
@@ -587,6 +673,22 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       if (!current()) return;
       // Drop tabs whose files are gone.
       for (const p of get().panes) for (const t of p.tabs) if (get().buffers[t]?.deleted) get().closeTab(p.id, t);
+    },
+
+    async flushAll() {
+      const paths = unsavedPaths(get().buffers);
+      for (const path of paths) retries.delete(path);
+      await Promise.all(paths.map((path) => get().save(path)));
+      return unsavedPaths(get().buffers);
+    },
+
+    detach() {
+      epoch++;
+      clearTimers();
+      // Not remembered as the left vault's layout: that was saved as it was.
+      layoutRoot = null;
+      const id = newPaneId();
+      set({ panes: [{ id, tabs: [], active: null }], focused: id, buffers: {}, direction: "row" });
     },
 
     activePath() {

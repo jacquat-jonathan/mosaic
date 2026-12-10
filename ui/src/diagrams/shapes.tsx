@@ -44,8 +44,9 @@ export const BORDERS = format.borders as Border[];
 export const LINES = format.lines as LineStyle[];
 export const ENDS = Object.entries(format.ends).map(([name, label]) => ({ name: name as EndName, label }));
 
-export const isShape = (s: unknown): s is ShapeName => typeof s === "string" && s in format.shapes;
-export const isEnd = (s: unknown): s is EndName => typeof s === "string" && s in format.ends;
+// Own keys only: a name read from a file such as "constructor" must not match an inherited property.
+export const isShape = (s: unknown): s is ShapeName => typeof s === "string" && Object.hasOwn(format.shapes, s);
+export const isEnd = (s: unknown): s is EndName => typeof s === "string" && Object.hasOwn(format.ends, s);
 
 /** Shapes drawn with CSS border-radius on the card itself (rectangles, ellipses); the others are SVG. */
 export const CSS_SHAPES: Partial<Record<ShapeName, string>> = Object.fromEntries(

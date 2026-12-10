@@ -79,10 +79,14 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             a["id"].as_i64().unwrap(),
             a["force"].as_bool().unwrap_or(false),
             s("content").as_deref(),
+            a["seen"].as_i64(),
         )?),
         "reject_proposal" => {
-            ws.review()
-                .reject(a["id"].as_i64().unwrap(), s("reason").as_deref())?;
+            ws.review().reject(
+                a["id"].as_i64().unwrap(),
+                s("reason").as_deref(),
+                a["seen"].as_i64(),
+            )?;
             Value::Null
         }
         other => panic!(

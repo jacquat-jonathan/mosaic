@@ -316,6 +316,13 @@ async fn feeds_on_this_computer_or_a_private_network_are_refused() {
         "https://[::1]/cal.ics",
         "https://[::ffff:10.0.0.1]/cal.ics",
         "https://printer.local/cal.ics",
+        // Spellings that a hand-made split would read as another host.
+        "https://127.0.0.1\\@calendar.example/cal.ics",
+        "https://%31%32%37.0.0.1/cal.ics",
+        "https://0x7f.1/cal.ics",
+        "https://[::127.0.0.1]/cal.ics",
+        "https://[64:ff9b::a00:1]/cal.ics",
+        "https://[2002:c0a8:101::1]/cal.ics",
     ] {
         let (failed, out) = f.add(url).await;
         assert!(failed, "{url}: {out}");
@@ -335,13 +342,14 @@ async fn feeds_on_this_computer_or_a_private_network_are_refused() {
 
 #[test]
 fn feed_hosts_and_local_addresses() {
+    let domain = |d: &str| Some(url::Host::Domain(d.to_string()));
     assert_eq!(
-        feed_host("WEBCAL://a@Cal.Example.:443/x?y").as_deref(),
-        Some("cal.example")
+        feed_host("WEBCAL://a@Cal.Example.:443/x?y"),
+        domain("cal.example.")
     );
     assert_eq!(
-        feed_host("https://[fe80::1]:8443/").as_deref(),
-        Some("fe80::1")
+        feed_host("https://[fe80::1]:8443/"),
+        Some(url::Host::Ipv6("fe80::1".parse().unwrap()))
     );
     assert_eq!(feed_host("http://127.0.0.1/"), None);
     for ip in [
@@ -351,10 +359,17 @@ fn feed_hosts_and_local_addresses() {
         "0.0.0.0",
         "fd00::1",
         "fe80::1",
+        "::1",
+        "::ffff:127.0.0.1",
     ] {
         assert!(is_local(ip.parse().unwrap()), "{ip}");
     }
-    for ip in ["93.184.216.34", "100.128.0.1", "2606:4700::1111"] {
+    for ip in [
+        "93.184.216.34",
+        "100.128.0.1",
+        "2606:4700::1111",
+        "64:ff9b::5db8:d822",
+    ] {
         assert!(!is_local(ip.parse().unwrap()), "{ip}");
     }
 }

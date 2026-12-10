@@ -378,7 +378,7 @@ impl Context {
     fn check_not_mixed(&self, norm: &str, p: &Proposal, renaming: bool) -> Result<()> {
         match (p.action == "renamed", renaming) {
             (true, false) => Err(Error::Invalid(format!(
-                "{norm}: your proposal {} to rename it to {} is waiting for the person's review, and a change to its content can't be added to it. Wait until they decide, or withdraw the rename first.",
+                "{norm}: proposal {} to rename it to {} is waiting for the person's review, and a change to its content can't be added to it. Wait until they decide, or withdraw the rename first.",
                 p.id,
                 p.to_path.as_deref().unwrap_or("another name")
             ))),

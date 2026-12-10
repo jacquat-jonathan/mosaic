@@ -173,26 +173,25 @@ struct OverlayArgs {
     timezone: Option<String>,
 }
 
-/// The host of an `https://` or `webcal://` URL (`None` for anything else: core refuses it).
-fn feed_host(url: &str) -> Option<String> {
+/// The host of an `https://` or `webcal://` URL, read as the download will read it (`webcal`
+/// becomes `https`, as in core). `None` for anything else: core refuses it.
+fn feed_host(url: &str) -> Option<url::Host<String>> {
     let url = url.trim();
-    let rest = ["https://", "webcal://"].iter().find_map(|scheme| {
-        url.get(..scheme.len())
-            .filter(|p| p.eq_ignore_ascii_case(scheme))
-            .map(|_| &url[scheme.len()..])
-    })?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host_port = authority.rsplit('@').next().unwrap_or_default();
-    let host = match host_port.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => host_port.split(':').next().unwrap_or_default(),
+    let url = match url.get(..9) {
+        Some(p) if p.eq_ignore_ascii_case("webcal://") => format!("https://{}", &url[9..]),
+        _ => url.to_string(),
     };
-    Some(host.trim_end_matches('.').to_ascii_lowercase())
+    let parsed = url::Url::parse(&url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    parsed.host().map(|h| h.to_owned())
 }
 
-/// Whether `ip` is on this computer or a private, link-local or shared network.
+/// Whether `ip` is on this computer or a private, link-local or shared network, directly or
+/// wrapped in an IPv6 address.
 fn is_local(ip: std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
+    use std::net::{IpAddr, Ipv4Addr};
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
@@ -203,16 +202,27 @@ fn is_local(ip: std::net::IpAddr) -> bool {
                 || v4.is_broadcast()
                 || (a == 100 && (64..128).contains(&b))
         }
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => is_local(IpAddr::V4(v4)),
-            None => {
-                let first = v6.segments()[0];
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (first & 0xfe00) == 0xfc00
-                    || (first & 0xffc0) == 0xfe80
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let embedded = |hi: u16, lo: u16| {
+                IpAddr::V4(Ipv4Addr::new(
+                    (hi >> 8) as u8,
+                    hi as u8,
+                    (lo >> 8) as u8,
+                    lo as u8,
+                ))
+            };
+            if let Some(v4) = v6.to_ipv4() {
+                // IPv4-mapped and IPv4-compatible (`::a.b.c.d`; `::1` is loopback).
+                return v6.is_loopback() || is_local(IpAddr::V4(v4));
             }
-        },
+            v6.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address.
+                || (s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4] && is_local(embedded(s[6], s[7])))
+                || (s[0] == 0x2002 && is_local(embedded(s[1], s[2])))
+        }
     }
 }
 
@@ -227,6 +237,23 @@ async fn refuse_local_feed(url: &str) -> Result<()> {
         Err(Error::Denied(
             "Refused: this feed is on this computer or a private network. Ask the person to add it in the Mosaic app if they want it.".into(),
         ))
+    };
+    let host = match host {
+        url::Host::Ipv4(ip) => {
+            return if is_local(ip.into()) {
+                refused()
+            } else {
+                Ok(())
+            };
+        }
+        url::Host::Ipv6(ip) => {
+            return if is_local(ip.into()) {
+                refused()
+            } else {
+                Ok(())
+            };
+        }
+        url::Host::Domain(d) => d.trim_end_matches('.').to_ascii_lowercase(),
     };
     if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
         return refused();

@@ -10,7 +10,11 @@ use tauri::State;
 use tauri::http::{Request, Response, StatusCode};
 
 #[derive(Default)]
-pub(crate) struct AssetState(RwLock<Option<ActiveAssets>>);
+pub(crate) struct AssetState(
+    RwLock<Option<ActiveAssets>>,
+    /// Why the latest activation failed, with its generation, for a useful viewer message.
+    Mutex<Option<(String, String)>>,
+);
 
 struct ActiveAssets {
     generation: String,
@@ -61,9 +65,12 @@ impl AssetState {
                     .tempdir()?,
                 pages: Mutex::default(),
             })
-        })()
-        .ok();
-        *self.0.write().expect("asset lock poisoned") = next;
+        })();
+        *self.1.lock().expect("asset lock poisoned") = next
+            .as_ref()
+            .err()
+            .map(|error| (generation.to_owned(), error.to_string()));
+        *self.0.write().expect("asset lock poisoned") = next.ok();
     }
 
     fn with_active<T>(
@@ -75,7 +82,14 @@ impl AssetState {
         let active = guard
             .as_ref()
             .filter(|a| a.generation == generation)
-            .ok_or_else(|| Error::Invalid("Asset session is no longer active".into()))?;
+            .ok_or_else(|| {
+                match self.1.lock().expect("asset lock poisoned").as_ref() {
+                    Some((failed, reason)) if failed == generation => Error::Invalid(format!(
+                        "Images, PDFs and HTML previews can't be shown in this vault because Mosaic couldn't open its folder: {reason}"
+                    )),
+                    _ => Error::Invalid("Asset session is no longer active".into()),
+                }
+            })?;
         f(active)
     }
 
@@ -129,13 +143,18 @@ impl AssetState {
     }
 
     pub(crate) fn respond(&self, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-        // Hold the grant through the read. Activation waits for in-flight reads to finish, then
-        // no request can use the old capability. No-store prevents a later HTTP-cache bypass.
-        let guard = self.0.read().expect("asset lock poisoned");
-        let Some(active) = guard.as_ref() else {
-            return response(StatusCode::FORBIDDEN, Vec::new());
+        // Authorize and open under the grant guard; once activation replaces the grant no request
+        // can use the old capability. The body is read after the guard is released, so a slow
+        // read (a stalled network share) never holds up opening a vault. No-store prevents a
+        // later HTTP-cache bypass.
+        let prepared = {
+            let guard = self.0.read().expect("asset lock poisoned");
+            let Some(active) = guard.as_ref() else {
+                return response(StatusCode::FORBIDDEN, Vec::new());
+            };
+            prepare(active, &request)
         };
-        match serve(active, &request) {
+        match prepared.and_then(Prepared::finish) {
             Ok(result) => result,
             Err(status) => response(status, Vec::new()),
         }
@@ -182,6 +201,19 @@ fn validate_path(path: &str) -> Result<(), StatusCode> {
     Ok(())
 }
 
+/// Opens a directory only to look names up in it. This needs search (execute) permission, not
+/// read: a vault under a folder the person can enter but not list (such as iCloud Drive's
+/// `Mobile Documents` without Full Disk Access) still opens.
+#[cfg(target_vendor = "apple")]
+const SEARCH_DIRECTORY: libc::c_int = libc::O_SEARCH;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SEARCH_DIRECTORY: libc::c_int = libc::O_PATH | libc::O_DIRECTORY;
+#[cfg(all(
+    unix,
+    not(any(target_vendor = "apple", target_os = "linux", target_os = "android"))
+))]
+const SEARCH_DIRECTORY: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY;
+
 /// Anchor the canonical vault root without following a swapped symlink in any ancestor.
 #[cfg(unix)]
 fn open_root(root: &Path) -> std::io::Result<File> {
@@ -204,7 +236,7 @@ fn open_root(root: &Path) -> std::io::Result<File> {
             libc::openat(
                 dir.as_raw_fd(),
                 name.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_DIRECTORY,
+                SEARCH_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
             )
         };
         if fd < 0 {
@@ -230,10 +262,11 @@ fn open_beneath(root: &File, path: &str) -> std::io::Result<File> {
     let parts: Vec<_> = path.split('/').collect();
     for (index, part) in parts.iter().enumerate() {
         let name = std::ffi::CString::new(*part).map_err(|_| std::io::ErrorKind::InvalidInput)?;
-        let mut flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-        if index + 1 < parts.len() {
-            flags |= libc::O_DIRECTORY;
-        }
+        let flags = if index + 1 < parts.len() {
+            SEARCH_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW
+        } else {
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK
+        };
         // SAFETY: dir and CString live through openat; the successful owned fd is wrapped once.
         let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
@@ -270,10 +303,53 @@ fn decoded_path(encoded: &str) -> Result<String, StatusCode> {
         .map_err(|_| StatusCode::BAD_REQUEST)
 }
 
+/// Longest body sent for one range request; clients ask again for the rest, as with Tauri's own
+/// asset protocol.
+const MAX_RANGE_BYTES: u64 = 1024 * 1024;
+/// Largest body sent to a request without a range. Responses are built in memory, so a larger
+/// file is refused rather than read whole; media and PDF.js read large files in ranges.
+const MAX_UNRANGED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// An authorized response whose body (if any) is read after the grant guard is released.
+struct Prepared {
+    file: File,
+    start: u64,
+    count: u64,
+    read_body: bool,
+    response: Response<Vec<u8>>,
+}
+
+impl Prepared {
+    fn finish(mut self) -> Result<Response<Vec<u8>>, StatusCode> {
+        if self.read_body {
+            let mut body = Vec::new();
+            self.file
+                .seek(SeekFrom::Start(self.start))
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            self.file
+                .take(self.count)
+                .read_to_end(&mut body)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if body.len() as u64 != self.count {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            *self.response.body_mut() = body;
+        }
+        Ok(self.response)
+    }
+}
+
+#[cfg(test)]
 fn serve(
     active: &ActiveAssets,
     request: &Request<Vec<u8>>,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
+    prepare(active, request)?.finish()
+}
+
+/// Checks the grant, opens the file and builds the headers. The open file stays readable after
+/// the grant is revoked, so the body can be read without holding the grant guard.
+fn prepare(active: &ActiveAssets, request: &Request<Vec<u8>>) -> Result<Prepared, StatusCode> {
     if request.method() != "GET" && request.method() != "HEAD" {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
     }
@@ -334,31 +410,31 @@ fn serve(
         }
         h.to_str().ok().and_then(|s| byte_range(s, len))
     });
+    let head = request.method() == "HEAD";
     if range == Some(None) {
         let mut out = response(StatusCode::RANGE_NOT_SATISFIABLE, Vec::new());
         out.headers_mut()
             .insert("Content-Range", format!("bytes */{len}").parse().unwrap());
-        return Ok(out);
+        return Ok(Prepared {
+            file,
+            start: 0,
+            count: 0,
+            read_body: false,
+            response: out,
+        });
     }
-    let (start, count) = range.flatten().unwrap_or((0, len));
-    let mut body = Vec::new();
-    if request.method() != "HEAD" {
-        file.seek(SeekFrom::Start(start))
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        file.take(count)
-            .read_to_end(&mut body)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if body.len() as u64 != count {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-    }
+    let (start, count) = match range.flatten() {
+        Some((start, count)) => (start, count.min(MAX_RANGE_BYTES)),
+        None if !head && len > MAX_UNRANGED_BYTES => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+        None => (0, len),
+    };
     let mut out = response(
         if range.is_some() {
             StatusCode::PARTIAL_CONTENT
         } else {
             StatusCode::OK
         },
-        body,
+        Vec::new(),
     );
     let headers = out.headers_mut();
     if let Some(csp) = document_csp {
@@ -395,7 +471,13 @@ fn serve(
                 .unwrap(),
         );
     }
-    Ok(out)
+    Ok(Prepared {
+        file,
+        start,
+        count,
+        read_body: !head,
+        response: out,
+    })
 }
 
 /// Single ranges suffice for PDF.js/media. Reject multipart rather than returning an incorrect body.
@@ -781,5 +863,73 @@ mod tests {
         assert_eq!(state.respond(request(&fresh, None)).status(), 200);
         state.activate(&dir.path().canonicalize().unwrap(), "2");
         assert_eq!(state.respond(request(&fresh, None)).status(), 403);
+    }
+
+    #[test]
+    fn vaults_under_folders_that_can_be_entered_but_not_listed_serve_assets() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("locked/vault");
+        fs::create_dir_all(vault.join("img")).unwrap();
+        fs::write(vault.join("img/a.png"), "png").unwrap();
+        let root = vault.canonicalize().unwrap();
+        // Search permission without read, like iCloud Drive's container without Full Disk Access.
+        fs::set_permissions(dir.path().join("locked"), fs::Permissions::from_mode(0o311)).unwrap();
+        fs::set_permissions(vault.join("img"), fs::Permissions::from_mode(0o311)).unwrap();
+        let state = AssetState::default();
+        state.activate(&root, "1");
+        let url = state.file_path("img/a.png", "1");
+        fs::set_permissions(vault.join("img"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(dir.path().join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(state.respond(request(&url.unwrap(), None)).body(), b"png");
+    }
+
+    #[test]
+    fn a_failed_activation_says_why_assets_are_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AssetState::default();
+        state.activate(&dir.path().join("missing"), "1");
+        let error = state.file_path("a.png", "1").unwrap_err().to_string();
+        assert!(error.contains("couldn't open its folder"), "{error}");
+        state.activate(&dir.path().canonicalize().unwrap(), "2");
+        let stale = state.file_path("a.png", "1").unwrap_err().to_string();
+        assert!(stale.contains("no longer active"), "{stale}");
+    }
+
+    #[test]
+    fn large_bodies_are_bounded_and_read_outside_the_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = fs::File::create(dir.path().join("big.pdf")).unwrap();
+        big.set_len(MAX_UNRANGED_BYTES + 1).unwrap();
+        fs::write(dir.path().join("mid.pdf"), vec![7u8; 3 * 1024 * 1024]).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let state = AssetState::default();
+        state.activate(&root, "1");
+        let big = state.file_path("big.pdf", "1").unwrap();
+        assert_eq!(state.respond(request(&big, None)).status(), 413);
+        let mut head = request(&big, None);
+        *head.method_mut() = tauri::http::Method::HEAD;
+        assert_eq!(state.respond(head).status(), 200);
+        let part = state.respond(request(&big, Some("bytes=0-")));
+        assert_eq!(part.status(), 206);
+        assert_eq!(part.body().len() as u64, MAX_RANGE_BYTES);
+        assert_eq!(
+            part.headers()["Content-Range"],
+            format!("bytes 0-{}/{}", MAX_RANGE_BYTES - 1, MAX_UNRANGED_BYTES + 1).as_str()
+        );
+        let mid = state.file_path("mid.pdf", "1").unwrap();
+        assert_eq!(
+            state.respond(request(&mid, None)).body().len(),
+            3 * 1024 * 1024
+        );
+        // A request authorized before activation finishes its read afterwards, and activation
+        // does not wait for it.
+        let prepared = {
+            let guard = state.0.read().unwrap();
+            prepare(guard.as_ref().unwrap(), &request(&mid, Some("bytes=0-3"))).unwrap()
+        };
+        state.activate(&root, "2");
+        assert_eq!(state.respond(request(&mid, None)).status(), 403);
+        assert_eq!(prepared.finish().unwrap().body(), &[7u8; 4]);
     }
 }

@@ -35,17 +35,25 @@ URLs do not expose the absolute vault root.
 
 Every successful and failed response is `no-store`, suppresses referrers, and
 uses `nosniff`. GET and HEAD are supported; single byte ranges support PDF.js and
-media. Invalid, unsatisfiable and multipart ranges return 416. Capability checking
-and reads hold a shared guard: activation waits for already-authorized reads to
-finish, then revokes the old grant. Bytes already rendered or copied into memory
-cannot be recalled; revocation prevents subsequent reads.
+media. Invalid, unsatisfiable and multipart ranges return 416. A range response carries
+at most 1 MiB (clients request the rest); a request without a range for a file over
+256 MiB returns 413. Capability checking and opening the file hold a shared guard:
+activation waits for those to finish, then revokes the old grant. The body is read
+from the already-open file after the guard is released, so a stalled read never
+blocks opening a vault; such a request finishes even if the grant is revoked meanwhile.
+Bytes already rendered or copied into memory cannot be recalled; revocation prevents
+subsequent requests.
 
 On macOS, the vault root and each requested component are opened relative to
-pinned directory descriptors with `O_NOFOLLOW`. This avoids canonicalize/open
+pinned directory descriptors with `O_NOFOLLOW`. Directories (the root's ancestors, the
+root and folders inside it) are opened search-only (`O_SEARCH`), so a vault under a folder
+that can be entered but not listed, such as iCloud Drive's container without Full Disk
+Access, still serves its files. If activation fails anyway, viewers say that Mosaic
+couldn't open the vault's folder. This avoids canonicalize/open
 symlink races. Traversal, empty components, backslashes, NULs, hidden components,
 malformed encoding, non-regular files and all symbolic links are rejected. This
 intentionally also rejects in-vault symlink assets; ordinary note operations keep
-their existing symlink policy. A missing root at activation fails closed. An already-open root remains pinned to
+their existing symlink policy. A missing or unopenable root at activation fails closed. An already-open root remains pinned to
 the original directory if it is renamed; it never follows a replacement directory
 or symlink at the former path. Other platforms
 fail closed until equivalent handle-relative implementations are supplied.

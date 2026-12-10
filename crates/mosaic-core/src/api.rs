@@ -2743,8 +2743,10 @@ impl FileService {
                         continue;
                     };
                     let target_moved = moved.contains_key(&target);
-                    // Relative Markdown links in a moved note break even if their target stayed put.
-                    if !target_moved && !(src_moved && markdown) {
+                    // In a moved note every link is checked: a relative Markdown link breaks even if
+                    // its target stayed put, and a wiki link can resolve to another note of the same
+                    // name in the new folder (the "still resolves" check below keeps the others).
+                    if !target_moved && !src_moved {
                         continue;
                     }
                     let new_target = map_path(&target);
@@ -3368,6 +3370,29 @@ mod tests {
         std::fs::remove_dir_all(d.path().join("daily")).unwrap();
         w.refresh("daily").unwrap();
         assert_eq!(hits(&w, "zebra"), ["Daily/b.md"]);
+    }
+
+    #[test]
+    fn moving_a_note_keeps_its_wiki_links_on_the_notes_they_meant() {
+        let (_d, w) = empty_ws();
+        for (p, c) in [
+            ("ProjA/notes.md", "See [[README]] and [[Shared]].\n"),
+            ("ProjA/README.md", "A"),
+            ("ProjB/README.md", "B"),
+            ("Shared.md", "S"),
+        ] {
+            w.files.write(p, c, None).unwrap();
+        }
+        let r = w
+            .files
+            .rename("ProjA/notes.md", "ProjB/notes.md", true)
+            .unwrap();
+        // `[[README]]` would now find ProjB's README, the one in its new folder.
+        assert_eq!(
+            text(&w, "ProjB/notes.md"),
+            "See [[ProjA/README]] and [[Shared]].\n"
+        );
+        assert_eq!(r.updated_links_in, ["ProjB/notes.md"]);
     }
 
     #[test]

@@ -641,7 +641,15 @@ export function TaskEditor({
             onClick={() =>
               // Reloading replaces unsaved edits: they are asked about first.
               void leave().then((ok) => {
-                if (ok && live.current) onReload();
+                if (!ok || !live.current) return;
+                // Unsaved fields equal to the other change ask nothing: they are its revision now.
+                base.current = {
+                  id: known.current.id,
+                  revision: known.current.revision,
+                  fields: fieldsOf(known.current),
+                };
+                setConflict(false);
+                onReload();
               })
             }
           >

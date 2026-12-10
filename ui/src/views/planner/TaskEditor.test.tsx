@@ -945,3 +945,19 @@ describe("the reminder", () => {
     expect(screen.getByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
   });
 });
+
+test("Reload after a conflict with the same text as the other change saves on the new revision", async () => {
+  const user = userEvent.setup();
+  const update = vi.spyOn(api, "updatePlannerTask").mockResolvedValue(task({ revision: 5, description: "Theirs" }));
+  const props = { epics: [epic()], tasks: [], onChanged: vi.fn(), onClose: vi.fn(), onReload: vi.fn() };
+  const view = render(<TaskEditor task={task()} {...props} />);
+  await user.clear(screen.getByLabelText("Description"));
+  await user.type(screen.getByLabelText("Description"), "Theirs");
+  view.rerender(<TaskEditor task={task({ revision: 4, description: "Theirs" })} {...props} />);
+  expect(screen.getByText("This task changed elsewhere.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(props.onReload).toHaveBeenCalledOnce());
+  expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 })));
+});

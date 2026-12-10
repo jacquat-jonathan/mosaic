@@ -26,8 +26,9 @@
   top: calc(100% + 6px);
   right: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--mds-space-2);
-  width: 300px;
+  width: 320px;
   max-width: calc(100vw - 32px);
   padding: var(--mds-space-3);
   background: var(--mds-surface);
@@ -50,12 +51,13 @@
 }
 .mosaic-ds .reminder-options {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .mosaic-ds .reminder-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--mds-space-6);
+  gap: var(--mds-space-4);
   width: 100%;
   padding: 6px var(--mds-space-4);
   border: 0;

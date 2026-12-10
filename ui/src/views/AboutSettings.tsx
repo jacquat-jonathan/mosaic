@@ -90,7 +90,7 @@ function Updates() {
     await checkForUpdates();
   };
   const update = async () => {
-    if (!status?.app_path || !check?.update_available) return;
+    if (!status?.app_path || status.location_problem || !check?.update_available) return;
     setError(null);
     await downloadUpdate();
   };
@@ -181,7 +181,20 @@ function Updates() {
         {hasNews && <Badge className="about-update-badge">Update available</Badge>}
       </SettingRow>
       {status.last_install_error && (
-        <Notice tone="warning">The last update was downloaded but not installed: {status.last_install_error}</Notice>
+        <Notice tone="warning">
+          The last update was downloaded but not installed: {status.last_install_error}{" "}
+          <Button
+            variant="secondary"
+            onClick={() =>
+              void api.dismissInstallError().then(
+                () => setStatus({ ...status, last_install_error: null }),
+                (cause) => setError(errorMessage(cause)),
+              )
+            }
+          >
+            Dismiss
+          </Button>
+        </Notice>
       )}
       <div className="about-update-box">
         <section
@@ -208,11 +221,12 @@ function Updates() {
               This is a development build (pnpm dev); it can't replace itself. Use scripts/install.sh.
             </Notice>
           )}
+          {status.location_problem && phase !== "running" && <Notice tone="warning">{status.location_problem}</Notice>}
           <div className="about-update-actions">
             {phase !== "built" && phase !== "running" && (
               <Button
                 variant={hasNews && !dev ? "primary" : "secondary"}
-                disabled={dev || !hasNews || checking || !!action}
+                disabled={dev || !!status.location_problem || !hasNews || checking || !!action}
                 aria-describedby={error ? errorId : undefined}
                 onClick={() => void update()}
               >

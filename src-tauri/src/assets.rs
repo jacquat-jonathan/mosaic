@@ -36,6 +36,11 @@ impl AssetState {
         *self.0.write().expect("asset lock poisoned") = next;
     }
 
+    /// Revokes every URL and removes the preview folder (on exit, which skips destructors).
+    pub(crate) fn clear(&self) {
+        *self.0.write().expect("asset lock poisoned") = None;
+    }
+
     fn with_active<T>(
         &self,
         generation: &str,
@@ -375,6 +380,27 @@ mod tests {
         state.activate(&b.path().canonicalize().unwrap(), "3");
         assert_eq!(state.respond(request(&new, None)).status(), 403);
         assert_ne!(new, state.file_path("image.svg", "3").unwrap());
+    }
+
+    #[test]
+    fn exit_removes_the_preview_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AssetState::default();
+        state.activate(&dir.path().canonicalize().unwrap(), "1");
+        let preview = state.preview_path("<p>x</p>", "1").unwrap();
+        let folder = state
+            .0
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .previews
+            .path()
+            .to_owned();
+        assert!(folder.is_dir());
+        state.clear();
+        assert!(!folder.exists());
+        assert_eq!(state.respond(request(&preview, None)).status(), 403);
     }
 
     #[test]

@@ -4,6 +4,13 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Old copies of Mosaic no longer pile up:** each update or `scripts/install.sh` run kept the replaced app in a hidden folder in Applications forever. Now only the newest is kept for recovery, and older ones are removed. Downloaded updates and HTML previews are also removed when Mosaic quits, and leftovers from earlier versions are cleared at launch.
+- **Updates download on slow connections:** the in-app update no longer stops after ten minutes; it only gives up when the connection stays silent for a minute.
+- **Cancel stops an update right away:** **Cancel** now also stops the update while it looks for the release, connects, waits on a stalled connection, unpacks or verifies, instead of when that step ends.
+- **A downloaded update waits safely:** a download waiting for **Restart to finish** is kept in Mosaic's cache instead of the temporary folder macOS empties after a few days. If it is gone anyway, **Restart to finish** says so and offers the download again instead of failing until you quit.
+- **"Skip this version" also stops automatic download:** with **Automatically download updates** on, a skipped version is no longer downloaded in the background; a newer one still is.
+- **A failed install's warning goes away:** "The last update was downloaded but not installed" disappears once that version or a newer one runs, however you installed it, and has a **Dismiss** button.
+- **Mosaic says to move it to Applications first:** run from the disk image or from Downloads, Mosaic says so before downloading an update, and **Install CLI** and Claude Desktop setup refuse to point at a copy that will disappear.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.
 - **Canvas saves change only what you changed:** moving a card no longer re-indents the whole file, rounds every position or adds sides to every connection, so a canvas made in Obsidian or by an agent keeps its layout and a diff shows just that card. Connections an agent placed at any point along a card stay exactly there instead of snapping to the nearest dot, and choosing **Card (no shape)**, **No icon** or a **Solid** border now removes the setting from the file too.
 - **Links never replace the Mosaic window:** clicking a web link in an AI answer, a run log, a canvas card or file preview, a Graphviz graph, a drawing or the print preview opens it in your browser, and a link to a note opens the note. Before, some of these loaded the page in place of Mosaic and you had to quit and reopen it.

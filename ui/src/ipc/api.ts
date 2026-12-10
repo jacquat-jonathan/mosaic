@@ -275,6 +275,7 @@ export const api = {
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),
+  dismissInstallError: () => cmd.dismissInstallError(),
   /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
   holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
   finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),

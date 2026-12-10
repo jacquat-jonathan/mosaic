@@ -911,6 +911,15 @@ pub(crate) fn bundled_cli() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// Refuses to point links or other apps' settings at a copy of Mosaic that will disappear (the
+/// disk image, or macOS's temporary copy of a quarantined download).
+fn check_lasting_location() -> CmdResult<()> {
+    match update::running_bundle().and_then(|b| update::location_problem(&b, false)) {
+        Some(problem) => Err(Error::Invalid(problem.into())),
+        None => Ok(()),
+    }
+}
+
 fn cli_link() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/bin/mosaic")
 }
@@ -935,6 +944,7 @@ fn cli_info() -> CliInfo {
 #[tauri::command(async)]
 #[specta::specta]
 fn install_cli() -> CmdResult<CliInfo> {
+    check_lasting_location()?;
     let src = bundled_cli()
         .ok_or_else(|| Error::Invalid("the mosaic command isn't bundled in this build".into()))?;
     let link = cli_link();
@@ -959,6 +969,7 @@ struct AiSetupStatus {
 }
 
 fn desktop_target() -> CmdResult<(PathBuf, mosaic_core::mcp_setup::ServerEntry)> {
+    check_lasting_location()?;
     let cli = bundled_cli()
         .ok_or_else(|| Error::Invalid("the mosaic command isn't bundled in this build".into()))?;
     let path = mosaic_core::mcp_setup::claude_desktop_config_path().ok_or_else(|| {
@@ -1173,6 +1184,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::start_update,
             update::cancel_update,
             update::finish_update,
+            update::dismiss_install_error,
             menu::sync_menu,
             quit::hold_quit,
             quit::finish_quit,
@@ -1230,6 +1242,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            update::clean_up_after_earlier_runs();
             #[cfg(target_os = "macos")]
             menu::install(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {
@@ -1277,8 +1290,14 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Mosaic");
+        .build(tauri::generate_context!())
+        .expect("error while running Mosaic")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().assets.clear();
+                update::clean_up_on_exit(&app.state::<update::UpdateState>());
+            }
+        });
 }
 
 #[cfg(test)]

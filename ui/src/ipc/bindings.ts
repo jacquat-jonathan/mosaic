@@ -220,6 +220,8 @@ export const commands = {
 	cancelUpdate: () => __TAURI_INVOKE<null>("cancel_update"),
 	/**  Quits, then a detached helper waits for this process to exit, swaps in the new build and reopens it. */
 	finishUpdate: () => __TAURI_INVOKE<null>("finish_update"),
+	/**  Hides the last failed install's message ("Dismiss" in Settings › About). */
+	dismissInstallError: () => __TAURI_INVOKE<null>("dismiss_install_error"),
 	/**
 	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
@@ -1280,8 +1282,16 @@ export type UpdateStatus = {
 	app_path: string | null,
 	running: boolean,
 	ready_to_install: boolean,
-	/**  Why the last "Restart to finish" couldn't install the new build (cleared by the next success). */
+	/**
+	 *  Why the last "Restart to finish" couldn't install the new build. Cleared by the next
+	 *  success, by running the version it was installing (or a newer one), or by dismissing it.
+	 */
 	last_install_error: string | null,
+	/**
+	 *  Why this copy of the app can't update itself where it is (for example, run from the disk
+	 *  image); `None` when it can, or for a development build.
+	 */
+	location_problem: string | null,
 };
 
 export type UpdateTask = {

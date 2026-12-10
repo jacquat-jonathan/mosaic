@@ -405,6 +405,7 @@ function updateStatus() {
     running: updateRunning,
     ready_to_install: updateBuilt,
     last_install_error: null,
+    location_problem: null,
   };
 }
 
@@ -3239,6 +3240,7 @@ export const mockCommands: typeof commands = {
     window.location.reload();
     return null;
   },
+  dismissInstallError: async () => null,
 };
 
 /** Parameter order of each command, to call `mockCommands` with an arguments object. */
@@ -3400,6 +3402,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   start_update: ["startUpdate", []],
   cancel_update: ["cancelUpdate", []],
   finish_update: ["finishUpdate", []],
+  dismiss_install_error: ["dismissInstallError", []],
 };
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */

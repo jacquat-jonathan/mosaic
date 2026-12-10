@@ -70,6 +70,10 @@ if ! mv "$stage/Next.app" /Applications/Mosaic.app; then
   echo "Installation failed; the previous app was restored." >&2; exit 1
 fi
 # Never remove quarantine or bypass Gatekeeper. macOS may require app-specific approval.
+# Keep only this install's retained app; older installs' copies are removed.
+for old in /Applications/.mosaic-install-*; do
+  if [[ -d "$old" && ! -L "$old" && "$old" != "$stage" ]]; then rm -rf "$old"; fi
+done
 
 mkdir -p "$HOME/.local/bin"
 ln -sf /Applications/Mosaic.app/Contents/MacOS/mosaic "$HOME/.local/bin/mosaic"

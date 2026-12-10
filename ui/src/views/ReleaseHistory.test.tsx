@@ -26,6 +26,7 @@ beforeEach(() => {
     running: false,
     ready_to_install: false,
     last_install_error: null,
+    location_problem: null,
   });
 });
 afterEach(() => {

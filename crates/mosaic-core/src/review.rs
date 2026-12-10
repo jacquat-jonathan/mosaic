@@ -726,6 +726,12 @@ impl Workspace {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Runs once between `accept_selected`'s check of the file and its write (tests).
+    static BEFORE_APPLY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
+}
+
 /// Listing and deciding proposals (`ws.review()`). Review keeps no state of its own: proposals
 /// live in `history.db` next to the file versions, and accepting one writes through the
 /// workspace's file operations, so this borrows the workspace rather than owning a store. Agents'
@@ -902,10 +908,28 @@ impl ReviewService<'_> {
                 .map(|b| String::from_utf8(b).map_err(|_| Error::NotText(format!("proposal {id}"))))
                 .transpose()?,
         };
+        #[cfg(test)]
+        BEFORE_APPLY.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
         match content {
             Some(content) => {
                 let existed = self.ws.keep_before(&p.path);
-                let w = self.ws.vault.write(&p.path, &content, None)?;
+                // Only over the file that was checked: a change made since is a conflict, not
+                // overwritten.
+                let w = match current.as_deref() {
+                    Some(checked) => self.ws.vault.write(&p.path, &content, Some(checked))?,
+                    None => self
+                        .ws
+                        .vault
+                        .create(&p.path, &content)
+                        .map_err(|e| match e {
+                            Error::AlreadyExists(_) => self.changed_since(&p),
+                            e => e,
+                        })?,
+                };
                 let action = if existed {
                     Action::Edited
                 } else {
@@ -923,6 +947,9 @@ impl ReviewService<'_> {
             }
             None => {
                 if let Some((text, hash)) = self.ws.text_of(&p.path) {
+                    if Some(&hash) != current.as_ref() {
+                        return Err(self.changed_since(&p));
+                    }
                     self.ws.keep_before(&p.path);
                     self.ws.vault.delete(&p.path)?;
                     let _ = self.ws.hist().record(
@@ -1695,6 +1722,67 @@ mod tests {
             .review()
             .withdraw(id)
             .unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_after_the_check_is_never_overwritten_by_accept() {
+        let (dir, app, agent) = setup();
+        let file = dir.path().join("Reviewed/Plan.md");
+        let set_hook = |content: &'static str| {
+            let file = file.clone();
+            BEFORE_APPLY.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move || std::fs::write(&file, content).unwrap()))
+            });
+        };
+        // An edit.
+        let edit = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- agent\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        set_hook("# Plan\n- mine, just now\n");
+        assert!(matches!(
+            app.review().accept(edit, false),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(
+            disk(&dir, "Reviewed/Plan.md").unwrap(),
+            "# Plan\n- mine, just now\n"
+        );
+        assert_eq!(
+            app.hist().proposal(edit).unwrap().unwrap().status,
+            "pending"
+        );
+        agent.review().withdraw(edit).unwrap();
+        // A deletion.
+        let delete = agent.files.delete("Reviewed/Plan.md").unwrap().unwrap();
+        set_hook("# Plan\n- mine again\n");
+        assert!(matches!(
+            app.review().accept(delete, true),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(
+            disk(&dir, "Reviewed/Plan.md").unwrap(),
+            "# Plan\n- mine again\n"
+        );
+        agent.review().withdraw(delete).unwrap();
+        // A creation, when the person creates the file first.
+        let create = agent
+            .files
+            .create("Reviewed/New.md", "agent\n")
+            .unwrap()
+            .review
+            .unwrap();
+        let new = dir.path().join("Reviewed/New.md");
+        BEFORE_APPLY.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || std::fs::write(&new, "person\n").unwrap()))
+        });
+        assert!(matches!(
+            app.review().accept(create, false),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(disk(&dir, "Reviewed/New.md").unwrap(), "person\n");
     }
 
     #[test]

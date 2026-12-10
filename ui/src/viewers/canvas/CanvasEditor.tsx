@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
@@ -80,6 +81,7 @@ import {
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { align } from "./align";
+import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
 import { ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
@@ -95,6 +97,13 @@ const DEFAULT_EDGE_COLOR = "#8a8f9c";
 // Room kept around the cards when fitting the view, per side. React Flow 13 reads a bare number as
 // pixels (12 read it as a zoom ratio p, i.e. 50·p/(1+p) % per side), so these are 12's 0.2 and 0.1.
 const FIT_PADDING = "8.333%";
+/** How far a duplicated or pasted card lands from the original. */
+const PASTE_OFFSET = 40;
+
+/** Typing in a field: the canvas leaves the keys to it. */
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 const PRESENT_PADDING = "4.545%";
 const SIDES: Side[] = ["top", "right", "bottom", "left"];
 const POS: Record<Side, Position> = {
@@ -388,7 +397,11 @@ function CanvasFlow({
 }) {
   const flow = useReactFlow<FlowNode, Edge>();
   const docRef = useRef<CanvasDoc>(initial);
+  const history = useRef(new CanvasHistory()).current;
+  /** The card the next commit's change was typed in (typing in one card is one undo step). */
+  const typingRef = useRef<string | null>(null);
   const onText = useCallback((id: string, text: string) => {
+    typingRef.current = id;
     setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, node: { ...n.data.node, text } } } : n)));
     queueMicrotask(() => commitRef.current());
   }, []);
@@ -405,13 +418,14 @@ function CanvasFlow({
     if (loaded.current === initial) return;
     loaded.current = initial;
     docRef.current = initial;
+    history.clear();
     const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
     nodesRef.current = next.nodes;
     edgesRef.current = next.edges;
     setNodes(next.nodes);
     setEdges(next.edges);
     setHoverMode(hoverModeOf(initial));
-  }, [initial, path, onText]);
+  }, [initial, path, onText, history]);
   const dark = useDark();
 
   // Presenting: full window, stepping through groups and frames; connections keep flowing.
@@ -553,12 +567,91 @@ function CanvasFlow({
 
   /** Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. */
   const commit = useCallback(() => {
-    const next = commitDoc(docRef.current, nodesRef.current, edgesRef.current);
+    const prev = docRef.current;
+    const next = commitDoc(prev, nodesRef.current, edgesRef.current);
+    const text = serializeCanvas(next, format);
+    if (text !== serializeCanvas(prev, format)) history.record(prev, typingRef.current);
+    typingRef.current = null;
     docRef.current = next;
-    useWorkspace.getState().edit(path, serializeCanvas(next, format));
-  }, [path, format]);
+    useWorkspace.getState().edit(path, text);
+  }, [path, format, history]);
   const commitRef = useRef(commit);
   commitRef.current = commit;
+
+  /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
+  const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
+    docRef.current = doc;
+    let next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(doc, path, onText));
+    if (select)
+      next = {
+        nodes: next.nodes.map((n) => (!!n.selected === select.has(n.id) ? n : { ...n, selected: select.has(n.id) })),
+        edges: next.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+      };
+    nodesRef.current = next.nodes;
+    edgesRef.current = next.edges;
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setHoverMode(hoverModeOf(doc));
+    useWorkspace.getState().edit(path, serializeCanvas(doc, format));
+  };
+
+  /** Adds a copy of `clip` (with new ids, moved by `offset`) and selects it. */
+  const addCopy = (clip: CanvasClip, offset: { x: number; y: number }) => {
+    commitRef.current();
+    const before = docRef.current;
+    const copy = copyOf(clip, offset);
+    history.record(before);
+    showDoc(
+      { ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] },
+      new Set(copy.nodes.map((n) => n.id)),
+    );
+  };
+  const selectedIds = () => new Set(nodesRef.current.filter((n) => n.selected).map((n) => n.id));
+  const duplicate = (ids: ReadonlySet<string>) => {
+    commitRef.current();
+    const clip = clipOf(docRef.current, ids);
+    if (clip) addCopy(clip, { x: PASTE_OFFSET, y: PASTE_OFFSET });
+  };
+  const pasteCount = useRef(0);
+
+  // Keys work only while the canvas has the focus (a card, a connection or the canvas itself), never
+  // while typing in a card or anywhere else in the window.
+  const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (presenting || isTyping(e.target)) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (!mod && (e.key === "Backspace" || e.key === "Delete")) {
+      const nodes = nodesRef.current.filter((n) => n.selected);
+      const edges = edgesRef.current.filter((x) => x.selected);
+      if (!nodes.length && !edges.length) return;
+      // The focused card is about to go: keep the keyboard on the canvas for ⌘Z.
+      hostRef.current?.focus({ preventScroll: true });
+      void flow.deleteElements({ nodes, edges });
+    } else if (mod && key === "z") {
+      commitRef.current();
+      const doc = e.shiftKey ? history.redo(docRef.current) : history.undo(docRef.current);
+      if (doc) showDoc(doc);
+    } else if (mod && key === "y") {
+      commitRef.current();
+      const doc = history.redo(docRef.current);
+      if (doc) showDoc(doc);
+    } else if (mod && key === "c") {
+      commitRef.current();
+      const clip = clipOf(docRef.current, selectedIds());
+      if (!clip) return;
+      canvasClipboard.set(clip);
+      pasteCount.current = 0;
+    } else if (mod && key === "v") {
+      const clip = canvasClipboard.get();
+      if (!clip) return;
+      pasteCount.current += 1;
+      addCopy(clip, { x: PASTE_OFFSET * pasteCount.current, y: PASTE_OFFSET * pasteCount.current });
+    } else if (mod && key === "d") {
+      duplicate(selectedIds());
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   // Dragging a group carries the cards inside it, like Obsidian.
   const groupDrag = useRef<{
@@ -757,6 +850,7 @@ function CanvasFlow({
       { label: "Colour", children: colorItems((c) => setNodeField(node.id, { color: c })) },
       { label: "", separator: true },
     );
+    items.push({ label: "Duplicate", shortcut: "⌘D", action: () => duplicate(new Set([node.id])) });
     items.push({
       label: "Delete",
       danger: true,
@@ -1000,6 +1094,13 @@ function CanvasFlow({
     <div
       ref={hostRef}
       className={`canvas-host ${presenting ? "presenting" : ""}`}
+      // Focusable, so a click on the empty canvas gives it the keyboard for ⌘Z, ⌘V and Delete.
+      tabIndex={-1}
+      onKeyDown={onCanvasKey}
+      onPointerDownCapture={(e) => {
+        if (!isTyping(e.target) && !hostRef.current?.contains(document.activeElement))
+          hostRef.current?.focus({ preventScroll: true });
+      }}
       onDragOver={(e) =>
         (e.dataTransfer.types.includes(TREE_DRAG) ||
           treeDragActive() ||
@@ -1131,7 +1232,9 @@ function CanvasFlow({
         onEdgeContextMenu={onEdgeContextMenu}
         connectionMode={ConnectionMode.Loose}
         zoomOnDoubleClick={false}
-        deleteKeyCode={["Backspace", "Delete"]}
+        // Deleting is handled by the canvas's own key handler, so Backspace elsewhere in the window
+        // never deletes the canvas selection.
+        deleteKeyCode={null}
         forceColorMode={dark ? "dark" : "light"}
         minZoom={0.1}
         maxZoom={4}

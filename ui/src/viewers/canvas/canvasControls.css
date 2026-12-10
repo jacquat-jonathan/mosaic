@@ -82,3 +82,7 @@
 .mosaic-ds.canvas-palette .palette-tile:hover {
   background: var(--mds-surface-hover);
 }
+/* The canvas takes the keyboard focus when clicked (for ⌘Z, ⌘V and Delete); no ring around it. */
+.canvas-host:focus {
+  outline: none;
+}

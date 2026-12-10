@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Undo, duplicate and paste in canvases:** ⌘Z undoes a change to a canvas (moving, deleting, adding, typing in a card) and ⇧⌘Z redoes it. ⌘D or **Duplicate** in a card's menu copies the selected cards with the connections between them, and ⌘C then ⌘V pastes cards into any open canvas. Backspace and Delete now remove cards only while the canvas has the keyboard, not when you press them elsewhere in the window.
 - **An open canvas keeps your place when it changes on disk:** when an AI app or another tool edits a canvas you have open, Mosaic updates it in place: the zoom, the scroll position, your selection and the card you are typing in stay. Card text is now saved as you type, so a change made elsewhere while you type asks what to keep instead of dropping your words, and an empty card no longer takes the keyboard when the canvas opens or reloads.
 - **Faster "Around cards" connections:** canvases with connections set to go around cards no longer stutter while you drag, zoom or hover, and a large canvas renders quickly for AI apps. Connections leaving a card's top, bottom or left side now look the same in the agents' rendered image as in the editor.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.

@@ -71,7 +71,9 @@ Suggested tables:
 - `planner_meta(schema_version, revision, created_at, updated_at)`
 - `epics(id, title, description, color, state, position, revision, created_at, updated_at, archived_at)`
 - `tasks(id, epic_id, parent_id, title, description, status, due_date, estimate_minutes, position,
-  revision, created_at, updated_at, completed_at, archived_at, trashed_at)`
+  revision, created_at, updated_at, completed_at, archived_at, trashed_at, remind_at)`
+- `todos(id, title, task_id, position, revision, created_at, updated_at, completed_at, remind_at)`
+  (schema v4; `remind_at` on tasks and to-dos since v5, a UTC instant that notifies once)
 - `work_sessions(id, task_id, start_utc, end_utc, timezone, state, revision, created_at, updated_at)`
 - `events(id, series_id, title, description, location, meeting_url, participants_json, epic_id,
   color, all_day, start_value, end_value, timezone, recurrence_rule, revision, created_at, updated_at,

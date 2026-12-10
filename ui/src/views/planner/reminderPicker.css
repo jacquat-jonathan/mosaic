@@ -1,0 +1,149 @@
+.mosaic-ds .reminder-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.mosaic-ds .reminder-anchor[data-variant="field"] {
+  display: flex;
+}
+.mosaic-ds .reminder-anchor .mds-icon-button[data-active] {
+  color: var(--mds-accent);
+}
+.mosaic-ds .reminder-field {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 34px;
+}
+.mosaic-ds .reminder-field[data-due] {
+  color: var(--mds-accent);
+}
+.mosaic-ds .reminder-popover,
+.mosaic-ds .reminder-popover * {
+  box-sizing: border-box;
+}
+.mosaic-ds .reminder-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mds-space-2);
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: var(--mds-space-3);
+  background: var(--mds-surface);
+  color: var(--mds-text);
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-menu);
+  box-shadow: var(--mds-shadow-floating);
+  text-align: left;
+}
+.mosaic-ds .reminder-popover[data-align="start"] {
+  right: auto;
+  left: 0;
+}
+.mosaic-ds .reminder-heading {
+  margin: 0;
+  padding: var(--mds-space-2) var(--mds-space-4) var(--mds-space-1);
+  font-size: var(--mds-text-small);
+  font-weight: var(--mds-weight-strong);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .reminder-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mosaic-ds .reminder-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mds-space-4);
+  width: 100%;
+  padding: 6px var(--mds-space-4);
+  border: 0;
+  border-radius: var(--mds-radius-item);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mosaic-ds .reminder-option:hover {
+  background: var(--mds-surface-hover);
+}
+.mosaic-ds .reminder-option:focus-visible,
+.mosaic-ds .reminder-option:focus {
+  outline: none;
+  background: var(--mds-accent);
+  color: var(--mds-on-accent);
+}
+.mosaic-ds .reminder-when {
+  font-size: var(--mds-text-small);
+  color: var(--mds-text-muted);
+  white-space: nowrap;
+}
+.mosaic-ds .reminder-option:focus .reminder-when {
+  color: inherit;
+}
+.mosaic-ds .reminder-custom {
+  display: grid;
+  gap: var(--mds-space-2);
+  margin: 0;
+  padding: var(--mds-space-3) var(--mds-space-4) var(--mds-space-2);
+  border-top: 1px solid var(--mds-border);
+}
+.mosaic-ds .reminder-custom label {
+  font-size: var(--mds-text-small);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .reminder-custom > div {
+  display: flex;
+  gap: var(--mds-space-3);
+}
+.mosaic-ds .reminder-custom .mds-input {
+  flex: 1;
+  padding: 5px var(--mds-space-4);
+}
+.mosaic-ds .reminder-custom .mds-button--primary {
+  padding: 5px var(--mds-space-6);
+}
+.mosaic-ds .reminder-remove {
+  justify-content: flex-start;
+  gap: var(--mds-space-3);
+  border-top: 1px solid var(--mds-border);
+  border-radius: 0 0 var(--mds-radius-item) var(--mds-radius-item);
+  color: var(--mds-danger);
+}
+.mosaic-ds .reminder-remove:focus {
+  background: var(--mds-danger);
+}
+.mosaic-ds .reminder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  padding: 1px var(--mds-space-3);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mds-accent) 12%, transparent);
+  color: var(--mds-accent);
+  font-size: var(--mds-text-small);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.mosaic-ds .reminder-chip[data-due] {
+  background: var(--mds-accent);
+  color: var(--mds-on-accent);
+}
+.mosaic-ds .reminder-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  .mosaic-ds .reminder-chip {
+    border: 1px solid CanvasText;
+  }
+}

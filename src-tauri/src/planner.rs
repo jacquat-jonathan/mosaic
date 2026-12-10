@@ -193,6 +193,25 @@ pub(crate) fn planner_complete_task(
     Ok(task)
 }
 
+/// Sets the task's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
+/// when it's null.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_set_task_reminder(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    remind_at: Option<String>,
+) -> CmdResult<PlannerTask> {
+    let workspace = state.get()?;
+    let task = workspace
+        .planner
+        .set_task_reminder(&id, expected_revision, remind_at.as_deref())?;
+    changed(&app, &workspace, vec![task.id.clone()])?;
+    Ok(task)
+}
+
 macro_rules! task_lifecycle {
     ($name:ident, $method:ident) => {
         #[tauri::command(async)]
@@ -245,6 +264,25 @@ pub(crate) fn planner_update_todo(
 ) -> CmdResult<Todo> {
     let workspace = state.get()?;
     let todo = workspace.planner.update_todo(&id, input)?;
+    changed(&app, &workspace, vec![todo.id.clone()])?;
+    Ok(todo)
+}
+
+/// Sets the to-do's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
+/// when it's null.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_set_todo_reminder(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    remind_at: Option<String>,
+) -> CmdResult<Todo> {
+    let workspace = state.get()?;
+    let todo = workspace
+        .planner
+        .set_todo_reminder(&id, expected_revision, remind_at.as_deref())?;
     changed(&app, &workspace, vec![todo.id.clone()])?;
     Ok(todo)
 }

@@ -2544,6 +2544,7 @@ fn a_version_3_planner_gains_an_empty_todo_list() {
     let conn = rusqlite::Connection::open(&database).unwrap();
     conn.execute_batch(
         "DROP TABLE todos; PRAGMA user_version = 3;
+         DROP INDEX tasks_remind_at; ALTER TABLE tasks DROP COLUMN remind_at;
          UPDATE planner_meta SET schema_version = 3;",
     )
     .unwrap();
@@ -2553,4 +2554,201 @@ fn a_version_3_planner_gains_an_empty_todo_list() {
     assert!(store.list_todos().unwrap().is_empty());
     free_todo(&mut store, "Works after migration");
     assert!(dir.path().join(".mosaic/planner-backup.sqlite3").exists());
+}
+
+#[test]
+fn a_version_4_planner_keeps_its_tasks_and_todos_without_reminders() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut store = PlannerStore::open(dir.path()).unwrap();
+        let kept = task(&mut store, None, None, "Kept task");
+        store
+            .create_todo(CreateTodo {
+                title: String::new(),
+                task_id: Some(kept.id),
+            })
+            .unwrap();
+        free_todo(&mut store, "Kept to-do");
+    }
+    // Turn the database back into schema 4: no reminder columns.
+    let database = dir.path().join(".mosaic/planner.sqlite3");
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    conn.execute_batch(
+        "DROP INDEX tasks_remind_at; DROP INDEX todos_remind_at;
+         ALTER TABLE tasks DROP COLUMN remind_at; ALTER TABLE todos DROP COLUMN remind_at;
+         PRAGMA user_version = 4; UPDATE planner_meta SET schema_version = 4;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut store = PlannerStore::open(dir.path()).unwrap();
+    assert_eq!(store.summary().unwrap().schema_version, SCHEMA_VERSION);
+    let tasks = store.list_tasks(false, false).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "Kept task");
+    assert_eq!(tasks[0].remind_at, None);
+    let todos = store.list_todos().unwrap();
+    assert_eq!(todos.len(), 2);
+    assert!(todos.iter().all(|todo| todo.remind_at.is_none()));
+    // The migrated database takes reminders, and the schema 4 copy is kept as the backup.
+    let set = store
+        .set_task_reminder(
+            &tasks[0].id,
+            tasks[0].revision,
+            Some("2026-12-10T08:00:00Z"),
+        )
+        .unwrap();
+    assert_eq!(set.remind_at.as_deref(), Some("2026-12-10T08:00:00Z"));
+    let backup =
+        rusqlite::Connection::open(dir.path().join(".mosaic/planner-backup.sqlite3")).unwrap();
+    assert_eq!(
+        backup
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        4
+    );
+}
+
+#[test]
+fn task_reminders_are_set_in_utc_cleared_and_recorded() {
+    let mut store = in_memory();
+    let created = task(&mut store, None, None, "Call the bank");
+    assert_eq!(created.remind_at, None);
+    let revision_before = store.summary().unwrap().revision;
+
+    let set = store
+        .set_task_reminder(
+            &created.id,
+            created.revision,
+            Some("2026-12-10T09:30:00+01:00"),
+        )
+        .unwrap();
+    assert_eq!(set.remind_at.as_deref(), Some("2026-12-10T08:30:00Z"));
+    assert_eq!(set.revision, created.revision + 1);
+    assert!(store.summary().unwrap().revision > revision_before);
+
+    // A stale revision is a conflict; a time that isn't RFC 3339 is refused before anything changes.
+    assert!(matches!(
+        store.set_task_reminder(&created.id, created.revision, Some("2026-12-11T08:00:00Z")),
+        Err(Error::Conflict { .. })
+    ));
+    for bad in ["tomorrow", "2026-12-10", "2026-12-10T08:00:00"] {
+        assert!(
+            matches!(
+                store.set_task_reminder(&created.id, set.revision, Some(bad)),
+                Err(Error::Invalid(_))
+            ),
+            "{bad}"
+        );
+    }
+    assert!(matches!(
+        store.set_task_reminder("missing", 1, None),
+        Err(Error::NotFound(_))
+    ));
+
+    let cleared = store
+        .set_task_reminder(&set.id, set.revision, None)
+        .unwrap();
+    assert_eq!(cleared.remind_at, None);
+
+    let history = store.activity("task", &created.id).unwrap();
+    let last_two: Vec<_> = history[history.len() - 2..]
+        .iter()
+        .map(|entry| (entry.action.as_str(), entry.summary.as_str()))
+        .collect();
+    assert_eq!(
+        last_two,
+        [
+            (
+                "updated",
+                "Set a reminder on task \"Call the bank\" for 2026-12-10T08:30:00Z"
+            ),
+            (
+                "updated",
+                "Removed the reminder from task \"Call the bank\""
+            ),
+        ]
+    );
+    let change = &history[history.len() - 2].changes;
+    assert_eq!(change.len(), 1);
+    assert_eq!(change[0].field, "remind_at");
+    assert_eq!(
+        change[0].to,
+        Some(serde_json::json!("2026-12-10T08:30:00Z"))
+    );
+
+    // Exports carry the reminder.
+    let set = store
+        .set_task_reminder(&cleared.id, cleared.revision, Some("2026-12-12T07:00:00Z"))
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
+    assert_eq!(json["tasks"][0]["remind_at"], "2026-12-12T07:00:00Z");
+    let csv = store.export_csv().unwrap();
+    assert!(csv.lines().next().unwrap().ends_with(",remind_at"));
+    assert!(csv.contains(&format!("\"{}\"", set.remind_at.unwrap())));
+}
+
+#[test]
+fn todo_reminders_are_set_and_cleared_with_revision_checks() {
+    let mut store = in_memory();
+    let todo = free_todo(&mut store, "Buy milk");
+    assert_eq!(todo.remind_at, None);
+    let set = store
+        .set_todo_reminder(&todo.id, todo.revision, Some("2026-12-10T18:00:00+02:00"))
+        .unwrap();
+    assert_eq!(set.remind_at.as_deref(), Some("2026-12-10T16:00:00Z"));
+    assert_eq!(set.revision, todo.revision + 1);
+    assert!(matches!(
+        store.set_todo_reminder(&todo.id, todo.revision, None),
+        Err(Error::Conflict { .. })
+    ));
+    assert!(matches!(
+        store.set_todo_reminder(&todo.id, set.revision, Some("soon")),
+        Err(Error::Invalid(_))
+    ));
+    // Ticking and renaming keep the reminder; clearing removes it.
+    let ticked = store
+        .update_todo(
+            &todo.id,
+            UpdateTodo {
+                expected_revision: set.revision,
+                title: Some("Buy oat milk".into()),
+                done: Some(true),
+            },
+        )
+        .unwrap();
+    assert_eq!(ticked.remind_at, set.remind_at);
+    let cleared = store
+        .set_todo_reminder(&todo.id, ticked.revision, None)
+        .unwrap();
+    assert_eq!(cleared.remind_at, None);
+    assert_eq!(store.list_todos().unwrap()[0].remind_at, None);
+}
+
+#[test]
+fn a_todo_can_be_added_with_its_reminder_in_one_write() {
+    let mut store = in_memory();
+    let todo = store
+        .create_todo_with_reminder(
+            CreateTodo {
+                title: "Call the bank".into(),
+                task_id: None,
+            },
+            Some("2026-12-10T17:00:00+01:00"),
+        )
+        .unwrap();
+    assert_eq!(todo.remind_at.as_deref(), Some("2026-12-10T16:00:00Z"));
+    assert_eq!(todo.revision, 1);
+    // A time that isn't one adds nothing.
+    assert!(matches!(
+        store.create_todo_with_reminder(
+            CreateTodo {
+                title: "Buy milk".into(),
+                task_id: None,
+            },
+            Some("at five"),
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(store.list_todos().unwrap().len(), 1);
 }

@@ -55,6 +55,7 @@
   background: none;
   font: inherit;
   color: inherit;
+  align-items: flex-start;
   text-align: left;
   cursor: pointer;
 }
@@ -73,4 +74,30 @@
 .mosaic-ds.notifications-view .notification-meta {
   color: var(--mds-text-muted);
   font-size: var(--mds-text-small, 0.85em);
+}
+
+.mosaic-ds.notifications-view .notification[data-kind="reminder"] .notification-icon {
+  color: var(--mds-accent);
+}
+.mosaic-ds.notifications-view .notification-snooze {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mosaic-ds.notifications-view .notification-snooze > span {
+  margin-right: var(--mds-space-1);
+  color: var(--mds-text-muted);
+  font-size: var(--mds-text-small);
+}
+.mosaic-ds.notifications-view .notification-snooze .mds-button {
+  padding: var(--mds-space-1) var(--mds-space-3);
+  font-size: var(--mds-text-small);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.notifications-view .notification-snooze .mds-button:hover:not(:disabled) {
+  color: var(--mds-text);
 }

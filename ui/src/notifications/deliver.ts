@@ -8,6 +8,8 @@ const NATIVE: Record<string, { whileFocused: boolean; freshOnly: boolean }> = {
   "task-due-soon": { whileFocused: false, freshOnly: false },
   // A reminder is only useful before the event, wherever the person is looking.
   "starting-soon": { whileFocused: true, freshOnly: false },
+  // The person asked to be reminded: always shown, and an overdue one once Mosaic opens again.
+  reminder: { whileFocused: true, freshOnly: false },
 };
 /** Runs and reviews older than this when first seen happened while Mosaic was closed: no banner. */
 export const FRESH_MS = 15 * 60_000;

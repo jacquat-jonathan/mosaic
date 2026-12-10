@@ -145,10 +145,12 @@ pub fn chat_send(
 ) -> CmdResult<u64> {
     let ws = state.get()?;
     let claude = find_claude().ok_or_else(|| {
-        Error::Invalid("Claude Code isn't installed: install it from claude.com/claude-code, run `claude` once in a terminal to log in, then try again.".into())
+        Error::Unavailable("Claude Code isn't installed: install it from claude.com/claude-code, run `claude` once in a terminal to log in, then try again.".into())
     })?;
     let mosaic = mosaic_cli().ok_or_else(|| {
-        Error::Invalid("The mosaic command wasn't found: install it in Settings › AI first.".into())
+        Error::Unavailable(
+            "The mosaic command wasn't found: install it in Settings › AI first.".into(),
+        )
     })?;
     // Kept fresh for Claude Code sessions people start in the vault; this one doesn't load them.
     let _ = ws.mirror_agents();

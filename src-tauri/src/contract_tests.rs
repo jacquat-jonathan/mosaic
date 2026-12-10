@@ -275,7 +275,7 @@ fn a_request_for_an_earlier_activation_of_the_same_root_is_stale() {
     assert!(state.get_for(&second.generation).is_ok());
     assert!(matches!(
         AppState::default().get_for("1"),
-        Err(Error::Invalid(_))
+        Err(Error::NoVault(_))
     ));
 }
 

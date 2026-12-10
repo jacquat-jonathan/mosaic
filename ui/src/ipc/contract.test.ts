@@ -3,6 +3,7 @@
 import { expect, test } from "vitest";
 import shared from "../../../fixtures/contract.json";
 import { mockInvoke, mockPropose, mockAgentInvoke, mockExternalDirectory, resetMock } from "./mock";
+import type { ErrorCode } from "./bindings";
 
 type Step = {
   cmd?: string;
@@ -66,3 +67,26 @@ for (const scenario of shared.scenarios) {
     }
   });
 }
+
+test("the error codes the UI can compare against are exactly the core's", () => {
+  // Fails to compile when the core adds or removes a code (`ErrorCode` comes from the bindings).
+  const codes: Record<ErrorCode, true> = {
+    not_found: true,
+    already_exists: true,
+    conflict: true,
+    invalid_path: true,
+    not_text: true,
+    invalid: true,
+    denied: true,
+    stale_session: true,
+    no_vault: true,
+    unavailable: true,
+    io: true,
+    planner_corrupt: true,
+    planner_newer_schema: true,
+    planner_unavailable: true,
+  };
+  expect(Object.keys(codes)).toEqual(shared.error_codes);
+  const expected = shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.error ?? []));
+  for (const code of expected) expect(shared.error_codes).toContain(code);
+});

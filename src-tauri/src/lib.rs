@@ -56,16 +56,14 @@ impl AppState {
             .expect("workspace lock poisoned")
             .as_ref()
             .map(|(ws, _)| ws.clone())
-            .ok_or_else(|| Error::Invalid("no vault is open".into()))
+            .ok_or_else(Error::no_vault)
     }
 
     /// The open workspace, if it is still the activation `generation` the request was made for.
     /// Relative paths and per-vault ids (proposals, versions, moves) mean nothing in another vault.
     pub(crate) fn get_for(&self, generation: &str) -> CmdResult<Arc<Workspace>> {
         let active = self.ws.read().expect("workspace lock poisoned");
-        let (ws, session) = active
-            .as_ref()
-            .ok_or_else(|| Error::Invalid("no vault is open".into()))?;
+        let (ws, session) = active.as_ref().ok_or_else(Error::no_vault)?;
         if session.generation != generation {
             return Err(Error::StaleSession);
         }
@@ -310,7 +308,7 @@ fn rebuild_index(state: State<AppState>, generation: String) -> CmdResult<()> {
     // Held while the rebuild is requested, so the watcher still belongs to this activation.
     let ws = state.ws.read().expect("workspace lock poisoned");
     match ws.as_ref() {
-        None => return Err(Error::Invalid("no vault is open".into())),
+        None => return Err(Error::no_vault()),
         Some((_, session)) if session.generation != generation => {
             return Err(Error::StaleSession);
         }

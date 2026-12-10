@@ -281,9 +281,11 @@ fn vault_path(flag: Option<PathBuf>) -> Result<PathBuf> {
     }
     match Settings::load().last_vault {
         Some(p) if p.is_dir() => Ok(p),
-        _ => bail!(
-            "no vault given: pass --vault <folder>, set MOSAIC_VAULT, or open a vault in the Mosaic app once"
-        ),
+        // `no_vault` in --json output, like the app and the MCP server.
+        _ => Err(Error::NoVault(
+            "no vault given: pass --vault <folder>, set MOSAIC_VAULT, or open a vault in the Mosaic app once".into(),
+        )
+        .into()),
     }
 }
 

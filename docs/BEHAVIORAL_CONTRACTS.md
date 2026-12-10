@@ -12,6 +12,10 @@ names and camelCase outer arguments. Domain input objects retain their generated
 
 - `expect` recursively matches selected fields; arrays must have exactly the expected length.
 - `result` matches the entire returned value; `error` requires the stable error code.
+- The top-level `error_codes` lists every code an error can carry (`mosaic_core::error::ErrorCode`,
+  exported to TypeScript as the `ErrorCode` union). Both runners check it against their own list:
+  `no_vault` (nothing open), `stale_session` (made for an earlier vault activation) and
+  `unavailable` (something outside Mosaic is missing, such as Claude Code) replace `invalid` there.
 - `save: name` captures an immutable successful result. `$saved.name.field` and `$last.field`
   resolve recursively in objects and arrays, with numeric array indices supported.
 - `$proposal` identifies the last `agent_proposes` result. Missing references fail the runner.

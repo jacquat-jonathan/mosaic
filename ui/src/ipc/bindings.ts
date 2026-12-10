@@ -585,10 +585,16 @@ export type Epic = {
 
 /**  The shape `Error` serializes to, for the app's TypeScript bindings. */
 export type Error = {
-	code: string,
+	code: ErrorCode,
 	message: string,
 	current_hash: string | null,
 };
+
+/**
+ *  Every `code` an [`Error`] can carry, so front ends can only compare against real codes (the
+ *  TypeScript bindings get a string-literal union). Shared with `fixtures/contract.json`.
+ */
+export type ErrorCode = "not_found" | "already_exists" | "conflict" | "invalid_path" | "not_text" | "invalid" | "denied" | "stale_session" | "no_vault" | "unavailable" | "io" | "planner_corrupt" | "planner_newer_schema" | "planner_unavailable";
 
 export type EventOccurrence = {
 	event_id: string,

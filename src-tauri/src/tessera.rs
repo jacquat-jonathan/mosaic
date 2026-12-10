@@ -176,9 +176,9 @@ fn check_subject(ws: &mosaic_core::Workspace, subject: RunSubject) -> CmdResult<
 /// Claude Code and the `mosaic` command, which every run needs.
 fn programs() -> CmdResult<(PathBuf, PathBuf)> {
     let claude = chat::find_claude()
-        .ok_or_else(|| Error::Invalid("Claude Code isn't installed or logged in".into()))?;
+        .ok_or_else(|| Error::Unavailable("Claude Code isn't installed or logged in".into()))?;
     let mosaic = chat::mosaic_cli().ok_or_else(|| {
-        Error::Invalid("The mosaic command wasn't found; install it in Settings › AI".into())
+        Error::Unavailable("The mosaic command wasn't found; install it in Settings › AI".into())
     })?;
     Ok((claude, mosaic))
 }
@@ -314,7 +314,7 @@ pub fn tessera_run_on(
 ) -> CmdResult<RunOnStarted> {
     let ws = state.get()?;
     if ws.vault.root().to_string_lossy() != root {
-        return Err(Error::Invalid(VAULT_CHANGED.into()));
+        return Err(Error::StaleSession);
     }
     let agent = ws.agent(&name)?;
     if let Some(error) = trigger_error(&agent) {

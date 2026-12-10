@@ -2447,7 +2447,7 @@ export const mockCommands: typeof commands = {
     }
   },
   tesseraRunOn: async (name, chosen, reply, root) => {
-    if (root !== mockRoot) throw err("invalid", "The vault changed. Try again.");
+    if (root !== mockRoot) throw err("stale_session", "The vault changed. Try again.");
     const agent = mockAgents().find((agent) => agent.name === name);
     if (!agent) throw err("not_found", "Agent not found");
     checkRunOn(agent, chosen);

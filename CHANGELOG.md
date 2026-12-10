@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Clearer error codes for scripts and AI apps:** `mosaic --json` reports `no_vault` when no vault is given or open, and the app's AI features report `unavailable` when Claude Code or the `mosaic` command is missing, instead of the catch-all `invalid`.
 - **More changes can't land in the wrong vault:** creating a note from a template or a form, quick capture, checking off a task, linking a mention, carrying over a day, saving vault or template settings, rebuilding the index and saving a chat now refuse with "The vault changed. Try again." when they finish after you switched vaults, also when you switched back to the same vault in between.
 - **Failures out of sight leave a trace:** Mosaic, the `mosaic` command and the AI-app server now write unexpected failures, such as a crash in background indexing or a workflow scheduler, to `~/Library/Logs/Mosaic/mosaic.log` (kept small, with your home folder shown as `~`). A tool that fails unexpectedly in a connected AI app now answers with an error instead of leaving the app waiting, and the server's connection warnings appear in the AI app's server log.
 - **Old copies of Mosaic no longer pile up:** each update or `scripts/install.sh` run kept the replaced app in a hidden folder in Applications forever. Now only the newest is kept for recovery, and older ones are removed. Downloaded updates and HTML previews are also removed when Mosaic quits, and leftovers from earlier versions are cleared at launch.

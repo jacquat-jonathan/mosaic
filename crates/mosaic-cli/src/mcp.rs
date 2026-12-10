@@ -1448,7 +1448,8 @@ impl MosaicMcp {
             ),
             _ => "No Mosaic vault is open yet. Ask the human to open (or create) a vault in the Mosaic app; this server picks it up on the next call, without restarting.".to_string(),
         };
-        serde_json::json!({ "code": "no_vault", "message": message }).to_string()
+        let code = mosaic_core::Error::NoVault(String::new()).code();
+        serde_json::json!({ "code": code, "message": message }).to_string()
     }
 
     /// A warning when a pinned vault isn't the one the human is looking at in the app.

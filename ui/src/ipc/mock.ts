@@ -40,7 +40,7 @@ import type {
 import { commands as bindingCommands } from "./bindings";
 import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
 import { kindOf } from "./kinds";
-import { linkTextFor, parseWikiLink, resolveLink } from "../links";
+import { linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
 import { parse as parseYaml } from "yaml";
 import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../views/taskBoardModel";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
@@ -55,6 +55,8 @@ interface MockFile {
 
 /** Like APFS: a path is found whatever the case it's asked in, and keeps the case it was made with. */
 const fold = (p: string) => p.normalize("NFC").toLowerCase();
+/** Whether two paths name the same file, as APFS sees it (history and proposals compare this way). */
+const samePath = (a: string, b: string) => fold(a) === fold(b);
 
 /** Paths the app's own changes touched; the watcher reports them as one `vault-changed` (see `echo`). */
 const pendingEcho = new Set<string>();
@@ -489,7 +491,7 @@ export function mockPropose(path: string, content: string | null, actor = "claud
   const now = Date.now();
   const existing = files.get(path);
   // Like the core: a later change updates the pending proposal, and `updated` always moves on.
-  const pending = proposals.find((x) => x.path === path && x.status === "pending");
+  const pending = proposals.find((x) => samePath(x.path, path) && x.status === "pending");
   if (pending) {
     Object.assign(pending, {
       action: content === null ? "deleted" : pending.base_hash === null ? "created" : "edited",
@@ -605,7 +607,7 @@ function track(path: string, action: Version["action"], content: string | null, 
 function keepBefore(path: string) {
   const current = files.get(path);
   if (!current) return;
-  const last = versions.filter((v) => v.path === path).pop();
+  const last = versions.filter((v) => samePath(v.path, path)).pop();
   if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
 }
 
@@ -3265,7 +3267,7 @@ export const mockCommands: typeof commands = {
   fileHistory: async (path) => {
     const a: Record<string, unknown> = { path };
     return versions
-      .filter((v) => v.path === norm(a.path))
+      .filter((v) => samePath(v.path, norm(a.path)))
       .reverse()
       .map(({ content: _c, ...v }) => v);
   },
@@ -3307,11 +3309,16 @@ export const mockCommands: typeof commands = {
       const f = files.get(p)!;
       const lines = f.content.split("\n");
       const text = String(a.text);
-      const title = norm(a.target).split("/").pop()!.replace(/\.md$/, "");
-      lines[Number(a.line) - 1] = lines[Number(a.line) - 1].replace(
-        text,
-        text === title ? `[[${title}]]` : `[[${title}|${text}]]`,
-      );
+      const target = norm(a.target);
+      const title = target.split("/").pop()!.replace(/\.md$/, "");
+      // Like the core: a wiki link only when the name can sit inside [[…]] and parse back,
+      // otherwise a Markdown link to the percent-encoded relative path.
+      const link = !wikiSafe(title)
+        ? `[${text}](${markdownUrlFor(target, p)})`
+        : text === title
+          ? `[[${title}]]`
+          : `[[${title}|${text}]]`;
+      lines[Number(a.line) - 1] = lines[Number(a.line) - 1].replace(text, link);
       return write(p, lines.join("\n"));
     }
   },
@@ -3357,7 +3364,7 @@ export const mockCommands: typeof commands = {
       else {
         if (cur && hash(cur.content) !== v.hash)
           throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };
-        const prev = versions.filter((x) => x.path === v.path && x.id < v.id && x.content !== null).pop();
+        const prev = versions.filter((x) => samePath(x.path, v.path) && x.id < v.id && x.content !== null).pop();
         if (!prev) throw err("invalid", "no earlier version");
         write(v.path, prev.content ?? "");
         track(v.path, "restored", prev.content);

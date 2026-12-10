@@ -2,7 +2,7 @@
 // The mock behaves like the app where the workspace's races depend on it: the watcher echoes the
 // app's own writes, each vault keeps its own state, and paths ignore case like APFS.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mockInvoke, resetMock } from "./mock";
+import { mockInvoke, mockPropose, resetMock } from "./mock";
 
 const invoke = <T>(cmd: string, args: Record<string, unknown> = {}) => mockInvoke(cmd, args) as Promise<T>;
 const rejects = (cmd: string, args: Record<string, unknown>, code: string) =>
@@ -109,4 +109,27 @@ test("paths ignore case like APFS and keep the case they were made with", async 
     "other 1.md",
     "Other.md",
   ]);
+});
+
+test("history and proposals through a differently cased path stay one file's", async () => {
+  await invoke("create_file", { path: "Notes/Plan.md", content: "one", root: null });
+  await invoke("write_file", { path: "notes/plan.md", content: "two", expectedHash: null });
+  await invoke("write_file", { path: "NOTES/PLAN.md", content: "three", expectedHash: null });
+  const history = await invoke<{ id: number; action: string }[]>("file_history", { path: "Notes/Plan.md" });
+  expect(history.map((v) => v.action)).toEqual(["edited", "edited", "before"]);
+  expect(await invoke("undo_change", { id: history[0].id })).toBe("NOTES/PLAN.md");
+  expect(await invoke("read_file", { path: "Notes/Plan.md" })).toMatchObject({ content: "two" });
+  const first = mockPropose("Notes/Plan.md", "agent one");
+  expect(mockPropose("notes/PLAN.md", "agent two")).toBe(first);
+});
+
+test("a linked mention is a wiki link only when the name fits in one", async () => {
+  await invoke("create_file", { path: "Notes/Plan.md", content: "", root: null });
+  await invoke("create_file", { path: "Notes/C# tips.md", content: "", root: null });
+  await invoke("create_file", { path: "Daily/Log.md", content: "Read Plan and C# tips today", root: null });
+  await invoke("link_mention", { source: "Daily/Log.md", line: 1, text: "Plan", target: "Notes/Plan.md" });
+  await invoke("link_mention", { source: "Daily/Log.md", line: 1, text: "C# tips", target: "Notes/C# tips.md" });
+  expect(await invoke("read_file", { path: "Daily/Log.md" })).toMatchObject({
+    content: "Read [[Plan]] and [C# tips](../Notes/C%23%20tips.md) today",
+  });
 });

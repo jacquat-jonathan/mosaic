@@ -86,13 +86,23 @@ test("every command is contracted or listed as uncovered", () => {
   const used = new Set(shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.cmd ?? [])));
   const host = Object.keys(uncovered.host_only);
   const todo = Object.keys(uncovered.not_contracted);
+  const fix = (c: string) =>
+    `${c} has no scenario in fixtures/contract.json and no entry in fixtures/contract-uncovered.json. ` +
+    `Add a scenario that calls it (and its case in crates/mosaic-core/tests/contract.rs), or add it to ` +
+    `fixtures/contract-uncovered.json under "host_only" (nothing in the core to compare) or "not_contracted" ` +
+    `(core behaviour the mock re-implements), with the reason as its value, for example ` +
+    `"${c}": "Window plumbing in src-tauri; no core behaviour to compare."`;
   const problems = [
-    ...all.filter((c) => !used.has(c) && !host.includes(c) && !todo.includes(c)).map((c) => `${c}: not contracted`),
+    ...all.filter((c) => !used.has(c) && !host.includes(c) && !todo.includes(c)).map(fix),
     ...[...used, ...host, ...todo]
       .filter((c) => !all.includes(c) && !RAW.includes(c))
-      .map((c) => `${c}: not a command`),
-    ...host.filter((c) => todo.includes(c)).map((c) => `${c}: listed twice`),
-    ...[...host, ...todo].filter((c) => used.has(c)).map((c) => `${c}: has a scenario, remove it from the list`),
+      .map((c) => `${c} is not a command in ui/src/ipc/bindings.ts any more: remove it from the fixture or the list`),
+    ...host
+      .filter((c) => todo.includes(c))
+      .map((c) => `${c} is under both "host_only" and "not_contracted" in fixtures/contract-uncovered.json: keep one`),
+    ...[...host, ...todo]
+      .filter((c) => used.has(c))
+      .map((c) => `${c} now has a scenario: remove it from fixtures/contract-uncovered.json`),
   ];
   expect(problems).toEqual([]);
 });

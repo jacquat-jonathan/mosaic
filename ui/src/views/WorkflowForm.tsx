@@ -268,7 +268,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
         const buffer = useWorkspace.getState().buffers[chosen.path];
         if (buffer?.dirty || buffer?.conflict)
           throw new Error("Save the open agent source and resolve conflicts before editing its workflow.");
-        await api.write(
+        const written = await api.write(
           chosen.path,
           workflowContent(
             source.content,
@@ -284,6 +284,8 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
           initialRoot,
         );
         if (useVault.getState().vault?.root !== initialRoot) return;
+        // Saved by the person in this form: it may run on its own as it is now.
+        await api.tesseraApprove([{ path: written.path, hash: written.hash }]);
         path = chosen.path;
         await useWorkspace.getState().externalChange(path);
       } else {
@@ -295,7 +297,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
           name,
           "md",
         );
-        await api.create(
+        const created = await api.create(
           path,
           workflowContent(
             "",
@@ -309,6 +311,8 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
           ),
           initialRoot,
         );
+        if (useVault.getState().vault?.root !== initialRoot) return;
+        await api.tesseraApprove([{ path: created.path, hash: created.hash }]);
       }
       if (useVault.getState().vault?.root !== initialRoot) return;
       await api.mirrorAgents();

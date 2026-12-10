@@ -1056,6 +1056,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tessera::tessera_pause_all,
             tessera::tessera_pause_agent,
             tessera::tessera_set_max_chain_depth,
+            tessera::tessera_pending_approvals,
+            tessera::tessera_approve,
             proposals,
             proposal_content,
             proposal_base,

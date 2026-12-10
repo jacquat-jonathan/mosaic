@@ -3,7 +3,7 @@
 
 import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject } from "./types";
 import { assetGeneration, vaultOperation, isCurrentSession, type VaultSession } from "../state/vaultSession";
-import { commands, type MenuItemSync } from "./bindings";
+import { commands, type MenuItemSync, type WorkflowApproval } from "./bindings";
 import { mockCommands, mockInvoke } from "./mock";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
@@ -115,6 +115,10 @@ export const api = {
   tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
   tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),
   tesseraSetMaxChainDepth: (depth: number) => cmd.tesseraSetMaxChainDepth(depth),
+  /** Workflow definitions that can't run on their own on this Mac until the person allows them. */
+  tesseraPendingApprovals: () => cmd.tesseraPendingApprovals(),
+  /** Allows definitions, exactly as shown or as just saved (path and content hash), to run on their own. */
+  tesseraApprove: (items: WorkflowApproval[]) => cmd.tesseraApprove(items),
   /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */
   days: (from: string, to: string, today: string) => cmd.days(from, to, today),
   /** Moves the open tasks of the last daily note before `day` into `path` (created with `newNote`). */

@@ -725,6 +725,10 @@ mod download_tests {
             "::1",
             "fd00::1",
             "fe80::1",
+            "64:ff9b::a00:1",
+            "2002:c0a8:101::1",
+            "::10.0.0.1",
+            "fec0::1",
             "::ffff:192.168.1.1",
         ] {
             assert!(
@@ -732,7 +736,12 @@ mod download_tests {
                 "{blocked}"
             );
         }
-        for allowed in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
+        for allowed in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "2606:4700:4700::1111",
+            "64:ff9b::808:808",
+        ] {
             assert!(
                 reachable_ip(allowed.parse::<IpAddr>().unwrap(), Addresses::Public),
                 "{allowed}"

@@ -3078,3 +3078,69 @@ fn calendar_ranges_with_unpadded_dates_still_show_due_dates() {
         ("2026-03-01", "2026-03-31")
     );
 }
+
+#[test]
+fn reimporting_an_export_of_an_edited_imported_series_adds_nothing() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:orig@x\r\nDTSTART:20261005T090000Z\r\nDTEND:20261005T100000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:orig@x\r\nRECURRENCE-ID:20261012T090000Z\r\nDTSTART:20261012T140000Z\r\nDTEND:20261012T150000Z\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    let preview = store
+        .preview_ical_import("ics-file", content, "UTC")
+        .unwrap();
+    assert_eq!(preview.duplicates, 0, "a fresh import has no duplicates");
+    let keys = preview
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&preview, &keys, false).unwrap();
+    // Edit another occurrence in Mosaic.
+    let series = store
+        .list_events(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.title == "Weekly")
+        .unwrap();
+    let mut edited = zurich_event("2026-10-19T11:00:00Z", "2026-10-19T12:00:00Z", None);
+    edited.title = "Edited here".into();
+    store
+        .replace_event_occurrence(&series.id, series.revision, "2026-10-19", edited)
+        .unwrap();
+    let before = titles_by_day(&store, "2026-10-05", "2026-10-30");
+    let exported = store.export_ical().unwrap();
+    let again = store
+        .preview_ical_import("ics-file", &exported, "UTC")
+        .unwrap();
+    assert_eq!(
+        again.duplicates,
+        again.candidates.len(),
+        "{:?}",
+        again.candidates
+    );
+    let keys = again
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&again, &keys, false).unwrap();
+    assert_eq!(titles_by_day(&store, "2026-10-05", "2026-10-30"), before);
+}
+
+#[test]
+fn an_export_never_gives_two_events_the_same_uid() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:twice@x\r\nDTSTART:20261013T090000Z\r\nDTEND:20261013T100000Z\r\nSUMMARY:Twice\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    for _ in 0..2 {
+        let preview = store
+            .preview_ical_import("ics-file", content, "UTC")
+            .unwrap();
+        let keys = preview
+            .candidates
+            .iter()
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>();
+        store.import_ical(&preview, &keys, true).unwrap();
+    }
+    let exported = store.export_ical().unwrap();
+    assert_eq!(exported.matches("UID:twice@x").count(), 0, "{exported}");
+    assert_eq!(exported.matches("@local").count(), 2);
+}

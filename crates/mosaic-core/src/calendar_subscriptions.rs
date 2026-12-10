@@ -1155,13 +1155,29 @@ fn reachable_ip(ip: std::net::IpAddr, addresses: Addresses) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return reachable_ip(IpAddr::V4(v4), addresses);
             }
-            let first = v6.segments()[0];
+            let segments = v6.segments();
+            let embedded = |high: u16, low: u16| {
+                std::net::Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8)
+            };
+            // Addresses that carry an IPv4 one: NAT64 (64:ff9b::/96), 6to4 (2002::/16) and the
+            // old IPv4-compatible form (::a.b.c.d).
+            if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return reachable_ip(IpAddr::V4(embedded(segments[6], segments[7])), addresses);
+            }
+            if segments[0] == 0x2002 {
+                return reachable_ip(IpAddr::V4(embedded(segments[1], segments[2])), addresses);
+            }
+            if segments[..6] == [0; 6] && !v6.is_loopback() && !v6.is_unspecified() {
+                return reachable_ip(IpAddr::V4(embedded(segments[6], segments[7])), addresses);
+            }
+            let first = segments[0];
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                // Unique local (fc00::/7) and link-local (fe80::/10).
+                // Unique local (fc00::/7), link-local (fe80::/10) and site-local (fec0::/10).
                 || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80)
+                || (first & 0xffc0) == 0xfe80
+                || (first & 0xffc0) == 0xfec0)
         }
     }
 }
@@ -1280,6 +1296,7 @@ async fn download_feed(
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok());
             if response.status().is_redirection()
+                && response.status() != reqwest::StatusCode::NOT_MODIFIED
                 && let Some(location) = location
             {
                 let next = target.join(location).map_err(|_| {

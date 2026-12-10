@@ -1109,13 +1109,16 @@ fn series_occurrence_key(series: &PlannerEvent, value: &str) -> String {
         .map_or_else(|| value.to_string(), |(key, _, _)| key)
 }
 
-/// Whether this event is already in the planner: imported before from the same source, or an
-/// event Mosaic exported itself (`mosaic-<id>@local`) that is still here.
+/// Whether this event is already in the planner: imported before from the same source, an event
+/// Mosaic exported itself (`mosaic-<id>@local`) that is still here, or (for an override of one
+/// occurrence, `recurrence_key`) an occurrence its series here has already edited.
+/// Import sources are told apart: the same UID from another source counts as new.
 fn already_imported(
     conn: &rusqlite::Connection,
     source_kind: &str,
     uid: &str,
     recurrence_id: &str,
+    recurrence_key: Option<&str>,
 ) -> Result<bool> {
     let imported: bool = conn
         .query_row(
@@ -1125,20 +1128,67 @@ fn already_imported(
             |row| row.get(0),
         )
         .map_err(sql_error)?;
-    let Some(id) = uid
+    if imported {
+        return Ok(true);
+    }
+    let own_id = uid
         .strip_prefix("mosaic-")
-        .and_then(|rest| rest.strip_suffix("@local"))
-    else {
-        return Ok(imported);
-    };
-    Ok(imported
-        || conn
+        .and_then(|rest| rest.strip_suffix("@local"));
+    if let Some(id) = own_id {
+        let exists: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM events WHERE id = ?1 AND trashed_at IS NULL)",
                 [id],
                 |row| row.get(0),
             )
-            .map_err(sql_error)?)
+            .map_err(sql_error)?;
+        if exists {
+            return Ok(true);
+        }
+    }
+    let (Some(key), false) = (recurrence_key, recurrence_id.is_empty()) else {
+        return Ok(false);
+    };
+    let series_id: Option<String> = match own_id {
+        Some(id) => Some(id.to_string()),
+        None => conn
+            .query_row(
+                "SELECT imported_event_id FROM event_imports WHERE source_kind = ?1
+                 AND source_uid = ?2 AND recurrence_id = '' ORDER BY imported_at DESC LIMIT 1",
+                params![source_kind, uid],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?,
+    };
+    let Some(series) = series_id
+        .map(|id| {
+            conn.query_row(
+                &format!(
+                    "SELECT {} FROM events WHERE id = ?1 AND trashed_at IS NULL",
+                    super::calendar::EVENT_COLUMNS
+                ),
+                [&id],
+                super::calendar::row_to_event,
+            )
+            .optional()
+            .map_err(sql_error)
+        })
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(false);
+    };
+    let occurrence = series_occurrence_key(&series, key);
+    conn.query_row(
+        // Only an edited occurrence: an export writes that one as this override, while a
+        // cancelled one is exported as an exclusion, so an override for it is news to keep.
+        "SELECT EXISTS(SELECT 1 FROM event_exceptions WHERE series_id = ?1
+         AND occurrence_key IN (?2, ?3) AND action = 'replaced')",
+        params![series.id, occurrence, key],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
 }
 
 fn candidate_key(uid: &str, recurrence_id: &str) -> String {
@@ -1163,8 +1213,13 @@ impl PlannerStore {
         }
         let mut candidates = Vec::with_capacity(parsed.events.len());
         for parsed in parsed.events.into_iter().filter(|event| !event.cancelled) {
-            let duplicate =
-                already_imported(&self.conn, source_kind, &parsed.uid, &parsed.recurrence_id)?;
+            let duplicate = already_imported(
+                &self.conn,
+                source_kind,
+                &parsed.uid,
+                &parsed.recurrence_id,
+                parsed.recurrence_key.as_deref(),
+            )?;
             candidates.push(IcalImportCandidate {
                 key: candidate_key(&parsed.uid, &parsed.recurrence_id),
                 source_uid: parsed.uid.clone(),
@@ -1235,6 +1290,11 @@ impl PlannerStore {
                 &preview.source_kind,
                 &candidate.source_uid,
                 &candidate.recurrence_id,
+                // A series imported in this same run has only the exceptions this run wrote.
+                candidate
+                    .recurrence_key
+                    .as_deref()
+                    .filter(|_| !series_ids.contains_key(&candidate.source_uid)),
             )?;
             if duplicate && !allow_duplicates {
                 skipped_duplicates.push(candidate.key.clone());
@@ -1436,11 +1496,18 @@ impl PlannerStore {
                 .collect::<Result<Vec<_>>>()?;
             // An imported series keeps the UID it came with, so the calendar it came from (or a
             // re-import here) recognises it; Mosaic's own events get a Mosaic UID.
+            // A UID must name one event: when several events here came from the same UID (an
+            // import kept as a duplicate, or one from two sources), each gets its own.
             let uid = self
                 .conn
                 .query_row(
-                    "SELECT source_uid FROM event_imports WHERE imported_event_id = ?1
-                     AND recurrence_id = '' ORDER BY imported_at LIMIT 1",
+                    "SELECT i.source_uid FROM event_imports i WHERE i.imported_event_id = ?1
+                     AND i.recurrence_id = ''
+                     AND (SELECT COUNT(DISTINCT o.imported_event_id) FROM event_imports o
+                          JOIN events e ON e.id = o.imported_event_id
+                          WHERE o.source_uid = i.source_uid AND o.recurrence_id = ''
+                          AND e.trashed_at IS NULL) = 1
+                     ORDER BY i.imported_at LIMIT 1",
                     [&event.id],
                     |row| row.get::<_, String>(0),
                 )

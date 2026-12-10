@@ -27,7 +27,7 @@ tags: [change-story]
 
 ## Architecture
 
-Green is new, orange changed, red dashed removed, grey unchanged context. In Mosaic, hover a card to light the
+Green is new, orange changed, red dashed removed, no colour unchanged. In Mosaic, hover a card to light the
 flows through it (Open Board views, Apply a view, Save a view, Name the epic).
 
 ![[Features/Board/Change stories/2026-12-10 Saved board views/Architecture.canvas]]
@@ -106,7 +106,7 @@ classDiagram
 
 ## Steps
 
-The run, left to right, with the dead end kept in grey:
+The run in two rows (the second reads right to left), with the dead end kept in grey:
 
 ![[Features/Board/Change stories/2026-12-10 Saved board views/Steps.canvas]]
 

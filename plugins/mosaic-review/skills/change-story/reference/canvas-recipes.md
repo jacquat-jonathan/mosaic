@@ -13,7 +13,7 @@ uses. Finished examples: [../examples/Architecture.canvas](../examples/Architect
   store\nfilters + saved views`). No code, no file contents. The PNG renderer drops Markdown and keeps the
   words, so the labels must read well as plain text. No `<…>` in labels: the app reads it as HTML and drops
   it (write `{vault root}`, not `<vault root>`).
-- A grid: cards 240×120 (steps 220×120), columns 380 px apart (steps 280), rows 220 px apart. That leaves
+- A grid: cards 240×120 (steps 220×120), columns 380 px apart (steps 320), rows 220 px apart (steps 420). That leaves
   ~140 px between cards for arrowheads and edge labels. Cylinders 240×120 too.
 - A title card at the top (plain text card, no `shape`): `## <Title>: architecture` and one line
   (`Base <base> → head <head>. Hover a card to light the flows through it.`), ~70 px high, as wide as the grid.
@@ -32,7 +32,7 @@ JSON Canvas presets: `"1"` red, `"2"` orange, `"3"` yellow, `"4"` green, `"5"` c
 | added | `"4"` green | |
 | changed | `"2"` orange | |
 | removed | `"1"` red | `"border": "dashed"` |
-| unchanged context | none | |
+| unchanged context | none (legend: "no colour: unchanged") | never grey: grey means a dead end on Steps |
 
 | Steps | colour | extra |
 |---|---|---|
@@ -70,18 +70,28 @@ code is after the change; the colours say what is new, changed or gone (that is 
 
 ## Steps.canvas
 
-The run as a left-to-right timeline: plan, explore, decide, edit, test, fix… One card per meaningful step
-(group small edits), numbered (`**3 · Decide**`).
+The run as a timeline: plan, explore, decide, edit, test, fix… One card per meaningful step (group small
+edits), numbered (`**3 · Decide**`). A single long row shrinks every card when the canvas is fitted to the
+screen, so the timeline **wraps in a snake of rows of at most 4 cards**:
 
-- The shipped path is one row (y = 0), cards 280 px apart, joined right → left by edges with
-  `"flows": ["Shipped path"]`.
-- A dead end goes in a second row (y = 220) under the step it branched from: an edge from that step's
-  bottom to its top (`"label": "tried"`), and an edge from its top to the step that replaced it
-  (`"label": "dropped"`), both `"line": "dashed"`, `"color": "#8a8f9c"`, `"flows": ["Dead end"]` (or a name
-  per dead end). Its text ends with `Dropped: <one-line reason>`.
+- Row 1 (y = 0) runs left to right, row 2 (y = 420) right to left.
+  Columns are 320 px apart (x = 0, 320, 640, 960); cards 220×120.
+- Steps in a row are joined by edges from one card's side to the next (`right` → `left` in row 1,
+  `left` → `right` in row 2). The last card of a row joins the first of the next straight down:
+  `fromSide` `bottom` → `toSide` `top`, both offsets `0.8` at the right end (`0.2` at the left end). All of
+  them carry `"flows": ["Shipped path"]`. (Don't join rows around the outside with `right` → `right`: the
+  curve leaves the picture.)
+- The title card says how to read it: "row 1 left to right, then row 2 right to left".
+- A dead end goes under the step it branched from, about 260×130: in the gap between the rows (y = 200)
+  for a row 1 step, below row 2 (y = 620) for a row 2 step. An edge from that step's `bottom` to the dead
+  end's `top` (`"label": "tried"`), and one from the dead
+  end's `top` to the `bottom` of the step that replaced it (`"label": "dropped"`), both `"line": "dashed"`,
+  `"color": "#8a8f9c"`, `"flows": ["Dead end"]` (or a name per dead end). Use `fromOffset`/`toOffset` so
+  they don't meet the row joint. Its text ends with `Dropped: <one-line reason>`.
 - Decision cards link to their heading in Story.md:
   `[[<story folder>/Story#D1 Views live in localStorage, per vault|D1]]`.
-- The legend goes bottom-left, under the first steps.
-- More than ~9 steps: merge neighbouring edits, or continue in `Steps 2.canvas`.
+- The legend goes in the gap under the first card of row 1 (x = 0, y = 200).
+- At most 2 rows (8 steps) per canvas, which keeps it near 12 cards with the title, legend and dead ends;
+  more: merge neighbouring edits, or continue in `Steps 2.canvas` (its row 1 again left to right).
 - Reconstructed from commits only (fresh session): one card per commit or group of commits, no dead ends
   you can't see, and say so in the title card.

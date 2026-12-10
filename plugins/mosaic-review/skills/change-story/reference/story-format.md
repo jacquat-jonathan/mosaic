@@ -19,7 +19,8 @@ repo: https://github.com/owner/repo      # `git remote get-url origin`, else the
 branch: feature/board-views
 base: 8af7e89                            # short SHAs
 head: e8a4467                            # add " (uncommitted changes)" when the tree is dirty
-pr: ""                                   # URL, or "" when there is none
+pr: https://github.com/owner/repo/pull/12  # the pull request URL, or "" when there is none
+pr_comment: https://github.com/owner/repo/pull/12#issuecomment-1   # added by `--pr` only: the posted comment
 status: open                             # open → answered, or updated after `update`
 tags: [change-story]
 ---

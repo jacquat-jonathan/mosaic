@@ -22,7 +22,7 @@ and carry on with the other sources.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `featuresRoot` | vault folder | none (whole vault) | Folder that holds one folder per feature, e.g. `Projects/Mosaic/Features`. The search for the feature folder starts here, and new feature folders are created here. |
-| `folder` | vault folder | none | A fixed feature folder for every story of this repository. Use it in the repository file when the repository is one feature or project; otherwise prefer `featuresRoot`. |
+| `folder` | vault folder | none | A fixed feature folder for every story of this repository. Repository file only (ignored in the user file): for a repository that is one feature or project; otherwise prefer `featuresRoot`. |
 | `storiesFolder` | folder name | `Change stories` | Subfolder of the feature folder that holds the stories. |
 | `createMissing` | boolean | `false` | Create the feature folder without asking when none matches. |
 | `prComment` | `"ask"` or `"never"` | `"ask"` | `"ask"`: post to the pull request only when the user asks or passes `--pr`. `"never"`: refuse to post, even when asked (say so). There is no automatic posting. |
@@ -56,7 +56,12 @@ Vault folders are vault-relative, with `/`, without a leading or trailing slash.
 ## Saving an answer
 
 When the user answered a location question (which folder, or a new one), offer once:
-"Save `<folder>` as the features root for this repository / for all repositories?". On yes, read the file
-(create it and its folder if missing), change only that key, keep the others, and write it back as
-2-space-indented JSON. Save `featuresRoot` (the parent of the chosen feature folder) unless the user wants
-every story of this repository in the same feature folder (`folder`).
+"Save `<parent folder>` as the features root for this repository / for all repositories?". On yes, read the
+chosen file (create it and its folder if missing), change only that key, keep the others, and write it back
+as 2-space-indented JSON.
+
+- `featuresRoot` (the parent of the chosen feature folder) may go in either file: the repository file for
+  "this repository", the user file for "all repositories".
+- `folder` (every story of this repository in that one feature folder) goes **only in the repository
+  file**, never in the user file, where it would send every repository's stories to one feature. Offer it
+  only when the user says the repository is a single feature or project.

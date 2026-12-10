@@ -5,9 +5,9 @@
 			"type": "text",
 			"x": 0,
 			"y": -150,
-			"width": 2180,
+			"width": 1180,
 			"height": 70,
-			"text": "## Saved Board views: steps\nThe agent's run, left to right. Grey dashed: a dead end and why it was dropped."
+			"text": "## Saved Board views: steps\nThe agent's run: row 1 left to right, then row 2 right to left. Grey dashed: a dead end and why it was dropped."
 		},
 		{
 			"id": "s1",
@@ -23,7 +23,7 @@
 		{
 			"id": "s2",
 			"type": "text",
-			"x": 280,
+			"x": 320,
 			"y": 0,
 			"width": 220,
 			"height": 120,
@@ -34,7 +34,7 @@
 		{
 			"id": "s3",
 			"type": "text",
-			"x": 560,
+			"x": 640,
 			"y": 0,
 			"width": 220,
 			"height": 120,
@@ -45,7 +45,7 @@
 		{
 			"id": "s4",
 			"type": "text",
-			"x": 840,
+			"x": 960,
 			"y": 0,
 			"width": 220,
 			"height": 120,
@@ -56,8 +56,8 @@
 		{
 			"id": "s5",
 			"type": "text",
-			"x": 1120,
-			"y": 0,
+			"x": 960,
+			"y": 420,
 			"width": 220,
 			"height": 120,
 			"text": "**5 · Edit**\nboardViews.ts store and its tests",
@@ -67,8 +67,8 @@
 		{
 			"id": "s6",
 			"type": "text",
-			"x": 1400,
-			"y": 0,
+			"x": 640,
+			"y": 420,
 			"width": 220,
 			"height": 120,
 			"text": "**6 · Edit**\nBoardSidebar; Board button and ⌘3 call showBoard()\n[[Features/Board/Change stories/2026-12-10 Saved board views/Story#D3 The Board button opens the views sidebar|D3]]",
@@ -78,8 +78,8 @@
 		{
 			"id": "s7",
 			"type": "text",
-			"x": 1680,
-			"y": 0,
+			"x": 320,
+			"y": 420,
 			"width": 220,
 			"height": 120,
 			"text": "**7 · Edit**\nBoardView: Save view…, current view badge",
@@ -89,8 +89,8 @@
 		{
 			"id": "s8",
 			"type": "text",
-			"x": 1960,
-			"y": 0,
+			"x": 0,
+			"y": 420,
 			"width": 220,
 			"height": 120,
 			"text": "**8 · Test**\nvitest: 3 files, 43 passed; E2E spec added",
@@ -100,8 +100,8 @@
 		{
 			"id": "dead",
 			"type": "text",
-			"x": 700,
-			"y": 220,
+			"x": 740,
+			"y": 200,
 			"width": 260,
 			"height": 130,
 			"text": "**Dead end**\nKeep filters in BoardView, send them by events\nDropped: the sidebar renders without the Board open",
@@ -113,7 +113,7 @@
 			"id": "legend",
 			"type": "text",
 			"x": 0,
-			"y": 220,
+			"y": 200,
 			"width": 220,
 			"height": 150,
 			"text": "**Legend**\ncyan: plan, explore\npurple: decision\ngreen: edit\norange: test, fix\ngrey dashed: dead end",
@@ -154,19 +154,21 @@
 		{
 			"id": "m4",
 			"fromNode": "s4",
-			"fromSide": "right",
+			"fromSide": "bottom",
 			"toNode": "s5",
-			"toSide": "left",
+			"toSide": "top",
 			"flows": [
 				"Shipped path"
-			]
+			],
+			"fromOffset": 0.8,
+			"toOffset": 0.8
 		},
 		{
 			"id": "m5",
 			"fromNode": "s5",
-			"fromSide": "right",
+			"fromSide": "left",
 			"toNode": "s6",
-			"toSide": "left",
+			"toSide": "right",
 			"flows": [
 				"Shipped path"
 			]
@@ -174,9 +176,9 @@
 		{
 			"id": "m6",
 			"fromNode": "s6",
-			"fromSide": "right",
+			"fromSide": "left",
 			"toNode": "s7",
-			"toSide": "left",
+			"toSide": "right",
 			"flows": [
 				"Shipped path"
 			]
@@ -184,9 +186,9 @@
 		{
 			"id": "m7",
 			"fromNode": "s7",
-			"fromSide": "right",
+			"fromSide": "left",
 			"toNode": "s8",
-			"toSide": "left",
+			"toSide": "right",
 			"flows": [
 				"Shipped path"
 			]
@@ -217,7 +219,8 @@
 			],
 			"line": "dashed",
 			"color": "#8a8f9c",
-			"fromOffset": 0.8
+			"fromOffset": 0.8,
+			"toOffset": 0.3
 		}
 	]
 }

@@ -7,7 +7,7 @@ Only when the user asked in this conversation or passed `--pr`, and never when t
 
 `gh pr view --json number,url,headRefName` in the code repository. No PR for the branch: ask for its
 number, or stop and say the story is in the vault only. `gh` missing or not logged in: write the comment to
-`PR-comment.md` (step 5) instead.
+`PR-comment.md` (step 5) instead. Keep the pull request's `url`: it goes in the story's `pr` field.
 
 ## 2. Canvas pictures
 
@@ -15,11 +15,18 @@ Find the `mosaic` CLI: `command -v mosaic`, else `/Applications/Mosaic.app/Conte
 app), else the command that `claude mcp get mosaic` shows. It works on the vault open in Mosaic, the same
 one the MCP server uses; if that registration pins `--vault "<folder>"`, pass the same `--vault`.
 
+Render into a local folder **outside the vault**, named after the story folder, and keep that path to tell
+the user:
+
 ```sh
-out="$(mktemp -d)"
+out="${TMPDIR:-/tmp}/change-story/<story folder name, e.g. 2026-12-10 Saved board views>"
+mkdir -p "$out"
 "$MOSAIC" render "<story folder>/Architecture.canvas" -o "$out/<head>-architecture.png"   # add --dark for "screenshots": "dark"
 "$MOSAIC" render "<story folder>/Steps.canvas" -o "$out/<head>-steps.png"
 ```
+
+Never point `-o` into the vault: the CLI writes that file directly, past Mosaic's read-only, reviewed and
+hidden folder rules and its file history. Only the MCP tools write into the vault.
 
 Put the short head SHA in the file names so a re-run after new commits never shows a cached old picture.
 Look at each PNG before posting. No CLI: skip the pictures (the MCP `render` tool shows you an image but
@@ -47,11 +54,8 @@ members). Tell the user the branch exists the first time; they can delete it any
 then lose their pictures).
 
 **If the push is refused** (no push rights, protected-branch rules, offline): don't retry another way.
-Post the comment without pictures and save the PNGs next to the story: render them straight into the vault
-folder when you know its absolute path (`$MOSAIC_VAULT`, or the `--vault` of the registration):
-`-o "<vault>/<story folder>/Architecture.png"`; otherwise add them with the MCP `import_file` tool
-(`path`: `<story folder>/Architecture.png`, `data`: the base64 of the file, `base64 < file | tr -d '\n'`).
-Say where they are.
+Post the comment without the two image lines, and tell the user the PNGs are in the local folder `$out`
+(give the full path) so they can drag them into the comment themselves.
 
 ## 4. The comment
 
@@ -71,7 +75,7 @@ the file list first).
 
 ![Architecture](<architecture url>)
 
-Green added, orange changed, red dashed removed, grey unchanged. Flows: <flow names>.
+Green added, orange changed, red dashed removed, no colour unchanged. Flows: <flow names>.
 
 ### Decisions
 
@@ -104,23 +108,29 @@ flows). Questions go in its Questions section as `- [ ] Q: …`.
 _Updated <date> for <head>. Written by the AI agent that made the change; review the code as well._
 ````
 
-Create or update it (`{owner}/{repo}` is filled in by `gh` from the current repository):
+Create or update it. Only a comment **you** posted (same GitHub login) is updated: a teammate's change-story
+comment is never edited, and a re-run of theirs doesn't touch yours. `{owner}/{repo}` is filled in by `gh`
+from the current repository:
 
 ```sh
+me="$(gh api user --jq .login)"
 id="$(gh api "repos/{owner}/{repo}/issues/<pr>/comments" --paginate \
-  --jq '.[] | select(.body | startswith("<!-- change-story -->")) | .id' | head -n1)"
+  --jq ".[] | select(.user.login == \"$me\" and (.body | startswith(\"<!-- change-story -->\"))) | .id" | head -n1)"
 if [ -n "$id" ]; then
   gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$id" -F "body=@$body_file" --jq .html_url
 else
-  gh pr comment <pr> --body-file "$body_file"
+  gh pr comment <pr> --body-file "$body_file"    # prints the new comment's URL
 fi
 ```
 
-Then set the story's `pr` field to the pull request URL if it was empty, and give the user the comment URL.
+Then, with `patch_file` on `Story.md`: set `pr` to the **pull request URL** (from step 1) if it was empty, and
+set `pr_comment` to the **comment URL** printed above (add the key after `pr` if it is missing). Give the
+user the comment URL.
 
 ## 5. Other hosts (GitLab, Bitbucket, Gerrit…) or no `gh`
 
-Don't call their APIs. Save the pictures next to the story (as in step 3's fallback), write the same body
-without the two image lines to `<story folder>/PR-comment.md` with `create_file` (or `edit_file` on a
-re-run), and tell the user to paste it into the review and drop the two PNGs into the comment box (most
-hosts upload images that way and render Mermaid blocks).
+Don't call their APIs. Write the same body without the two image lines to `$out/PR-comment.md` in the
+local folder of step 2 (or, since it is text, into the story folder with the MCP `create_file`, `edit_file`
+on a re-run, if the user prefers it in the vault). Tell the user the full paths of the comment and the
+PNGs, to paste the comment into the review and drop the PNGs into the comment box (most hosts upload images
+that way and render Mermaid blocks). Set `pr` to the review's URL if you know it; leave `pr_comment` empty.

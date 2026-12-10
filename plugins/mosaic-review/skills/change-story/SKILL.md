@@ -43,7 +43,8 @@ From the code repository (run in its root):
   `git status --porcelain` is not empty.
 - `git log --oneline <base>..HEAD`, `git diff --stat <base>`, and the diff itself (`git diff <base>`,
   which includes uncommitted work). Read the parts you need, not necessarily all of it.
-- A pull request, if any: `gh pr view --json number,url,title,body` (ignore failures; `pr` stays empty).
+- A pull request, if any: `gh pr view --json number,url,title,body` (ignore failures). Its URL goes in the
+  story's `pr` field; no PR: `pr: ""`.
 - Optional context the user points you to (a local review tool's notes, a ticket). Never required.
 
 From this conversation: the user's ask, your plan, what you explored, every decision with the
@@ -58,7 +59,8 @@ The story goes in `<feature folder>/<storiesFolder>/<YYYY-MM-DD> <Short title>/`
 folder in this order and stop at the first hit:
 
 1. `--folder <vault folder>` argument.
-2. A `folder` set for this repository in the settings (rare; usually only `featuresRoot` is set).
+2. `folder` in the repository settings file (rare; ignored in the user file; usually only `featuresRoot`
+   is set).
 3. Search the vault. Name the feature from the branch, the PR title, the ask and the main modules touched
    (e.g. "Board" for a change to the task board). Then:
    - `list_files` on `featuresRoot` (or the vault root when unset), non-recursive: folders whose name
@@ -71,8 +73,8 @@ folder in this order and stop at the first hit:
 4. Nothing found: propose `<featuresRoot or vault root>/<Feature name>/`. Create it after the user
    confirms, or straight away when `createMissing` is `true`.
 
-When the user answered a location question, offer once to save it (`featuresRoot`, or `folder` for this
-repository) in the repo or user settings file.
+When the user answered a location question, offer once to save it: `featuresRoot` in the repo or user
+settings file, or `folder` in the repo file only (see [reference/settings.md](reference/settings.md)).
 
 ### 3. Write the files
 
@@ -133,8 +135,8 @@ Refresh a story after more commits on the same change.
 
 1. Find the story as in `answer` mode. Read `Story.md`, both canvases, and the front matter's `head`.
 2. Gather `git log --oneline <old head>..HEAD` and `git diff <old head>`, plus this session's history.
-3. `Steps.canvas`: append the new steps to the right of the timeline, same spacing and colours; if it
-   would pass 12 cards, start `Steps 2.canvas` and link it from the last card.
+3. `Steps.canvas`: continue the snake of rows (4 cards a row, see the recipe) with the new steps, same
+   spacing and colours; if it would pass 8 steps, start `Steps 2.canvas` and link it from the last card.
 4. `Architecture.canvas`: add, recolour or remove cards so it describes the change as it is now.
 5. `Story.md`: update Outcome, Decisions (add new ones; never silently rewrite an old one: mark it
    "Superseded by D4" instead), Risks, Test evidence and Files changed; set `head`, add a line under
@@ -148,15 +150,18 @@ Only on request. If `prComment` is `"never"` in the settings, say so and stop. D
 template: [reference/pr-comment.md](reference/pr-comment.md). In short:
 
 1. Find the PR (`gh pr view --json number,url`); no PR: ask for its number or stop.
-2. Render each canvas to PNG with the `mosaic` CLI (`mosaic render "<vault path>" -o <tmp>/<name>.png`,
-   `--dark` when `screenshots` is `"dark"`). The MCP `render` tool only shows you the image; it can't be
-   saved, so without the CLI post text and Mermaid only.
+2. Render each canvas to PNG with the `mosaic` CLI into a local folder **outside the vault**,
+   `${TMPDIR:-/tmp}/change-story/<story folder name>/` (`--dark` when `screenshots` is `"dark"`), and tell
+   the user that path. Never render into the vault: the CLI's file write skips Mosaic's folder rules and
+   history. The MCP `render` tool only shows you the image; without the CLI post text and Mermaid only.
 3. GitHub: publish the PNGs with [scripts/publish-images.sh](scripts/publish-images.sh) (an orphan branch
    `change-story-assets`, files under `<pr>/`; it never touches the working tree), then create or update
-   ONE comment marked `<!-- change-story -->`. If the push is refused, post without images and say where
-   the PNGs are.
-4. Other hosts: write the comment to `PR-comment.md` in the story folder and tell the user to paste it.
-5. Put the comment's URL in the story's `pr` field if it was empty, and report the URL.
+   ONE comment marked `<!-- change-story -->` and posted by your own GitHub login (never edit a
+   teammate's). If the push is refused, post without images and give the PNGs' local path.
+4. Other hosts: write the comment to `PR-comment.md` in that local folder (or into the story folder
+   through MCP `create_file`, it is text) and tell the user to paste it.
+5. In Story.md, set `pr` to the pull request URL if it was empty and `pr_comment` to the comment URL, and
+   report the comment URL.
 
 ## Quality bar
 

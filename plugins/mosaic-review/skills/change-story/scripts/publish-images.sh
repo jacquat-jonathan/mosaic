@@ -32,13 +32,16 @@ case "$url" in
 esac
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+temp_ref="refs/change-story/$branch"
+# Always clean up, also when the push is refused: the temporary index and the temporary ref.
+trap 'rm -rf "$tmp"; git update-ref -d "$temp_ref" 2>/dev/null || true' EXIT
 export GIT_INDEX_FILE="$tmp/index"
 
 parent=""
 if git ls-remote --exit-code --heads "$remote" "$branch" >/dev/null 2>&1; then
-  git fetch --quiet "$remote" "refs/heads/$branch:refs/change-story/$branch"
-  parent="$(git rev-parse "refs/change-story/$branch")"
+  # Forced (+): the remote branch may have been deleted and recreated since a previous run.
+  git fetch --quiet "$remote" "+refs/heads/$branch:$temp_ref"
+  parent="$(git rev-parse "$temp_ref")"
   git read-tree "$parent"
 else
   git read-tree --empty
@@ -60,7 +63,6 @@ else
   commit="$(git commit-tree "$tree" -m "$message")"
 fi
 git push --quiet "$remote" "$commit:refs/heads/$branch"
-git update-ref -d "refs/change-story/$branch" 2>/dev/null || true
 
 for name in "${names[@]}"; do
   encoded="$(printf '%s' "$name" | sed 's/ /%20/g')"

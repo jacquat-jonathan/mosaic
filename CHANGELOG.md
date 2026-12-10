@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Restored vaults keep their files' dates:** notes and attachments restored with `mosaic backup restore` keep their modification times, so "recently modified" ordering survives. Backup and restore read each file fewer times, and a backup that refuses a link or an unusual file name now says which file.
 - **You can back up your notes even when Mosaic's settings are damaged:** `mosaic backup create` without `--include-private-state` no longer stops because settings.json can't be read; the bundle notes that calendar subscriptions couldn't be counted.
 - **Restoring a lost vault to its old place works:** `mosaic backup restore … --apply --include-private-state` to the folder where the vault used to be no longer copies everything and then deletes the restored vault because Mosaic still had settings for that folder; the old settings are replaced by the backup's. A settings file Mosaic can't read is reported before the restore starts.
 - **Clearer error when a file sits where a folder should be:** creating, saving, importing or moving something into `note.md/…` now says a folder on the path is a file, instead of claiming the new file already exists. Importing there no longer makes Mosaic try name after name without end.

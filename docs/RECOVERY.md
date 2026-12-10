@@ -55,11 +55,12 @@ restoring always behaves as a **copy**, even when the original no longer exists.
 Each SQLite database uses SQLite's backup API, including committed WAL data. Busy snapshots have a
 30-second deadline. Notes, planner, history and settings are not one cross-store transaction: pause
 editing, agents and external writers for a common recovery point. Symlink assets, non-UTF-8/backslash filenames, nonportable case-colliding paths and special files
-are refused rather than followed outside the chosen vault. Empty content folders are currently not
+are refused rather than followed outside the chosen vault; the error names the file. Empty content folders are currently not
 represented in the manifest and are not recreated unless they contain a file.
 
 A bundle has a versioned `manifest.json`, Mosaic version, privacy selection, planner schema, file
-sizes and SHA-256 hashes. Unknown formats, newer planner schemas, traversal paths, symlinks, duplicate
+sizes and SHA-256 hashes. Note and attachment modification times are kept in `mtimes.json` beside
+the manifest and restored with the files; a bundle without it restores with the restore time. Unknown formats, newer planner schemas, traversal paths, symlinks, duplicate
 entries, missing files and checksum mismatches are rejected. Bundle reads pin no-follow file descriptors; database validation uses only checksummed main-file bytes in private staging, never undeclared WAL sidecars. Checksums detect corruption, not the
 identity of a backup's author: restore only bundles you trust. There is no automatic execution of
 restored workflows; resume them explicitly after reviewing their agents and access rules.

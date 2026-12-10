@@ -5,15 +5,19 @@ use rusqlite::{Connection, OpenFlags, backup::Backup};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
-    io::{Read, Seek},
+    io::{Read, Seek, Write},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
 use unicode_normalization::UnicodeNormalization;
 
 const FORMAT: u32 = 1;
+/// Modification times of the content files (ms since the epoch, by bundle path). A sidecar outside
+/// the manifest, so bundles stay readable by Mosaic versions that don't know it; restore applies it
+/// best effort, only to files the manifest lists and checksums.
+const MTIMES: &str = "mtimes.json";
 const PRIVATE_FILES: &[&str] = &[
     "history.db",
     "rules.json",
@@ -155,9 +159,10 @@ fn target(path: &Path) -> Result<PathBuf> {
 fn regular(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
     if !meta.is_file() {
-        return Err(invalid(
-            "backup inputs must be regular files, not links or devices",
-        ));
+        return Err(invalid(format!(
+            "backup inputs must be regular files, not links or devices: {}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -167,16 +172,24 @@ fn hash(path: &Path) -> Result<(u64, String)> {
     hash_input(&mut file)
 }
 fn hash_input(file: &mut fs::File) -> Result<(u64, String)> {
+    copy_hashing(file, &mut std::io::sink(), Path::new("backup input"))
+}
+/// Copies `input` to `output` and returns the size and SHA-256 of what passed through, so a file is
+/// read once to be both copied and checksummed.
+fn copy_hashing(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    path: &Path,
+) -> Result<(u64, String)> {
     let mut digest = Sha256::new();
     let mut count = 0;
     let mut buf = [0u8; 65536];
     loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| io(Path::new("backup input"), e))?;
+        let n = input.read(&mut buf).map_err(|e| io(path, e))?;
         if n == 0 {
             break;
         }
+        output.write_all(&buf[..n]).map_err(|e| io(path, e))?;
         count += n as u64;
         digest.update(&buf[..n]);
     }
@@ -236,7 +249,15 @@ fn check_planner(path: &Path) -> Result<i64> {
     }
     Ok(version)
 }
-fn copy_contents(source: &Path, dest: &Path, root: &Path) -> Result<()> {
+/// Copies the vault's files into `dest`, checksumming each while copying it (the bundle's inventory
+/// of `content/`) and noting its modification time.
+fn copy_contents(
+    source: &Path,
+    dest: &Path,
+    root: &Path,
+    entries: &mut Vec<Entry>,
+    mtimes: &mut BTreeMap<String, i64>,
+) -> Result<()> {
     for item in fs::read_dir(source).map_err(|e| io(source, e))? {
         let item = item.map_err(|e| io(source, e))?;
         let path = item.path();
@@ -251,24 +272,48 @@ fn copy_contents(source: &Path, dest: &Path, root: &Path) -> Result<()> {
         let kind = item.file_type().map_err(|e| io(&path, e))?;
         if kind.is_dir() {
             fs::create_dir_all(dest.join(rel)).map_err(|e| io(&path, e))?;
-            copy_contents(&path, dest, root)?;
+            copy_contents(&path, dest, root, entries, mtimes)?;
         } else {
             regular(&path)?;
-            let mut input = open_bundle_file(
-                root,
-                rel.to_str()
-                    .ok_or_else(|| invalid("backup paths must be UTF-8"))?,
-            )?;
+            let name = rel
+                .to_str()
+                .ok_or_else(|| invalid(format!("backup paths must be UTF-8: {}", rel.display())))?;
+            if name.contains('\\') {
+                return Err(invalid(format!(
+                    "backslash filenames are not portable backup paths: {name}"
+                )));
+            }
+            let mut input = open_bundle_file(root, name)?;
+            let modified = input
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_millis()).ok());
             let mut output = fs::File::create(dest.join(rel)).map_err(|e| io(&path, e))?;
-            std::io::copy(&mut input, &mut output).map_err(|e| io(&path, e))?;
+            let (bytes, sha256) = copy_hashing(&mut input, &mut output, &path)?;
+            let path = format!("content/{name}");
+            if let Some(ms) = modified {
+                mtimes.insert(path.clone(), ms);
+            }
+            entries.push(Entry {
+                path,
+                bytes,
+                sha256,
+            });
         }
     }
     Ok(())
 }
+/// Lists and checksums the bundle's files outside `content/` (inventoried while copying) and the
+/// `mtimes.json` sidecar.
 fn inventory(root: &Path, dir: &Path, entries: &mut Vec<Entry>) -> Result<()> {
     for item in fs::read_dir(dir).map_err(|e| io(dir, e))? {
         let item = item.map_err(|e| io(dir, e))?;
         let path = item.path();
+        if dir == root && (item.file_name() == "content" || item.file_name() == MTIMES) {
+            continue;
+        }
         if item.file_type().map_err(|e| io(&path, e))?.is_dir() {
             inventory(root, &path, entries)?;
         } else {
@@ -280,7 +325,9 @@ fn inventory(root: &Path, dir: &Path, entries: &mut Vec<Entry>) -> Result<()> {
                 .ok_or_else(|| invalid("backup paths must be UTF-8"))?
                 .to_string();
             if path.contains('\\') {
-                return Err(invalid("backslash filenames are not portable backup paths"));
+                return Err(invalid(format!(
+                    "backslash filenames are not portable backup paths: {path}"
+                )));
             }
             entries.push(Entry {
                 path,
@@ -342,7 +389,9 @@ pub fn create(
         .map_err(|e| io(&destination, e))?;
     let content = stage.path().join("content");
     fs::create_dir(&content).map_err(|e| io(&content, e))?;
-    copy_contents(&root, &content, &root)?;
+    let mut content_files = Vec::new();
+    let mut mtimes = BTreeMap::new();
+    copy_contents(&root, &content, &root, &mut content_files, &mut mtimes)?;
     let mut manifest=Manifest { format:FORMAT,mosaic_version:crate::VERSION.into(),created:chrono::Utc::now().to_rfc3339(),encrypted:false,private_state:options.include_private_state,planner_schema:None,calendar_reconnect_count:0,warnings:vec!["Unencrypted: protect this bundle like the original notes. Pause writers for a common recovery point across notes and databases.".into()],files:vec![] };
     let planner = root.join(".mosaic/planner.sqlite3");
     if planner.try_exists().map_err(|e| io(&planner, e))? {
@@ -410,6 +459,8 @@ pub fn create(
         write(&private.join("settings.json"), &json(&portable)?)?;
     }
     inventory(stage.path(), stage.path(), &mut manifest.files)?;
+    manifest.files.append(&mut content_files);
+    write(&stage.path().join(MTIMES), &json(&mtimes)?)?;
     manifest.files.sort_by(|a, b| a.path.cmp(&b.path));
     write(&stage.path().join("manifest.json"), &json(&manifest)?)?;
     validate(stage.path())?;
@@ -492,12 +543,16 @@ fn validate(bundle: &Path) -> Result<Manifest> {
 pub fn preview(bundle: &Path, destination: &Path) -> Result<RestorePreview> {
     let bundle = canonical(bundle)?;
     let manifest = validate(&bundle)?;
+    preview_of(&bundle, manifest, destination)
+}
+/// `preview` for a bundle already validated.
+fn preview_of(bundle: &Path, manifest: Manifest, destination: &Path) -> Result<RestorePreview> {
     let destination = target(destination)?;
     let mut conflicts = vec![];
     if fs::symlink_metadata(&destination).is_ok() {
         conflicts.push("Destination already exists; restore never merges or overwrites.".into());
     }
-    if destination.starts_with(&bundle) {
+    if destination.starts_with(bundle) {
         conflicts.push("Destination is inside the backup bundle.".into());
     }
     Ok(RestorePreview {
@@ -510,6 +565,16 @@ pub fn preview(bundle: &Path, destination: &Path) -> Result<RestorePreview> {
         calendar_reconnect_count: manifest.calendar_reconnect_count,
         warnings: manifest.warnings,
     })
+}
+/// The bundle's recorded modification times (none for older bundles or an unreadable sidecar).
+fn bundle_mtimes(bundle: &Path) -> BTreeMap<String, i64> {
+    let mut bytes = Vec::new();
+    match open_bundle_file(bundle, MTIMES) {
+        Ok(file) if (&file).take(64 << 20).read_to_end(&mut bytes).is_ok() => {
+            serde_json::from_slice(&bytes).unwrap_or_default()
+        }
+        _ => BTreeMap::new(),
+    }
 }
 /// Validates everything before mutation and publishes a fresh identity only after staged recovery
 /// succeeds. Private data must be opted into again at restore, even if the bundle contains it.
@@ -533,7 +598,7 @@ fn restore_staged(
 ) -> Result<Restored> {
     let bundle = canonical(bundle)?;
     let manifest = validate(&bundle)?;
-    let plan = preview(&bundle, destination)?;
+    let plan = preview_of(&bundle, manifest.clone(), destination)?;
     if !plan.can_restore {
         return Err(invalid(plan.conflicts.join(" ")));
     }
@@ -561,9 +626,10 @@ fn restore_staged(
         None
     };
     let mut portable = PortableSettings::default();
+    let mtimes = bundle_mtimes(&bundle);
     for entry in &manifest.files {
-        // Recheck while copying: a modified bundle must not bypass preview validation.
-        let mut input = verified_input(&bundle, entry)?;
+        // Rechecked while copying: a modified bundle must not bypass preview validation.
+        let mut input = open_bundle_file(&bundle, &entry.path)?;
         let target = if let Some(path) = entry.path.strip_prefix("content/") {
             Some(stage.path().join(path))
         } else if entry.path == "planner.sqlite3" {
@@ -603,11 +669,20 @@ fn restore_staged(
                 .create_new(true)
                 .open(&target)
                 .map_err(|e| io(&target, e))?;
-            std::io::copy(&mut input, &mut output).map_err(|e| io(&target, e))?;
-            output.sync_all().map_err(|e| io(&target, e))?;
-            if hash(&target)? != (entry.bytes, entry.sha256.clone()) {
+            if copy_hashing(&mut input, &mut output, &target)?
+                != (entry.bytes, entry.sha256.clone())
+            {
                 return Err(invalid("bundle changed during restore"));
             }
+            let modified = mtimes
+                .get(&entry.path)
+                .filter(|_| entry.path.starts_with("content/"))
+                .and_then(|ms| u64::try_from(*ms).ok())
+                .and_then(|ms| std::time::UNIX_EPOCH.checked_add(Duration::from_millis(ms)));
+            if let Some(t) = modified {
+                let _ = output.set_modified(t);
+            }
+            output.sync_all().map_err(|e| io(&target, e))?;
         }
     }
     if let Some(state) = &state_stage {
@@ -1121,5 +1196,55 @@ mod tests {
             },
         );
         assert!(err.is_err());
+    }
+    #[test]
+    fn restore_keeps_modification_times_and_refusals_name_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        let then = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        fs::create_dir(vault.join("Old")).unwrap();
+        fs::write(vault.join("Old/Note.md"), "old").unwrap();
+        for p in ["Note.md", "Old/Note.md"] {
+            fs::File::options()
+                .write(true)
+                .open(vault.join(p))
+                .unwrap()
+                .set_modified(then)
+                .unwrap();
+        }
+        let bundle = temp.path().join("bundle");
+        create(&vault, &bundle, &support, BackupOptions::default()).unwrap();
+        let dest = temp.path().join("restored");
+        restore(&bundle, &dest, &support, false).unwrap();
+        for p in ["Note.md", "Old/Note.md"] {
+            assert_eq!(
+                fs::metadata(dest.join(p)).unwrap().modified().unwrap(),
+                then,
+                "{p}"
+            );
+        }
+        // A bundle from before modification times were kept still restores.
+        fs::remove_file(bundle.join(MTIMES)).unwrap();
+        restore(&bundle, &temp.path().join("older"), &support, false).unwrap();
+
+        std::os::unix::fs::symlink("Note.md", vault.join("Old/link.md")).unwrap();
+        let err = create(
+            &vault,
+            &temp.path().join("b2"),
+            &support,
+            BackupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Old/link.md"), "{err}");
+        fs::remove_file(vault.join("Old/link.md")).unwrap();
+        fs::write(vault.join("a\\b.md"), "x").unwrap();
+        let err = create(
+            &vault,
+            &temp.path().join("b3"),
+            &support,
+            BackupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("a\\b.md"), "{err}");
     }
 }

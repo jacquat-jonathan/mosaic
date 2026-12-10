@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **CSV cells keep their line breaks:** editing a cell in a CSV file with Windows line breaks no longer changes the line breaks inside other quoted cells.
 - **Lighter autosaves and faster vault opening:** saving a note while you type no longer lists the whole vault again or refreshes search results twice. Search results stay in place, scroll position included, while they update. The menu bar isn't recomputed on every keystroke, and opening or switching to a large vault no longer waits for workflows to list every file first.
 - **Shortcuts wait for open dialogs:** while a dialog or confirmation is open, ⌘W, ⌘O, ⌘P and the other Mosaic shortcuts no longer act on the window behind it, and switching vaults can no longer get stuck after a second question popped up over the first. Settings › Shortcuts refuses ⌘C, ⌘V, ⌘X, ⌘A, ⌘Z, ⇧⌘Z, ⌘Q, ⌘H and ⌘M, which macOS needs for copying, pasting, undo and quitting, and a shortcut you record shows the key as your keyboard labels it (⌘Ö on a Swiss keyboard rather than ⌘;).
 - **Failures you can see:** when Mosaic can't reopen your last vault at launch (for example after macOS removed its access to the folder), the Welcome screen now says why. Tabs of notes deleted while Mosaic was closed are no longer restored, and a tab whose file is gone says so with a **Close tab** button instead of "no viewer for this file type". **Today's note** shows an error when it can't be opened instead of doing nothing.

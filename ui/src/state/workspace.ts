@@ -588,7 +588,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const b = get().buffers[path];
       if (!b || b.readOnly) return;
       // Keep the file's own line breaks (a CRLF file stays CRLF).
-      if (b.eol) content = content.replace(/\r\n?|\n/g, b.eol);
+      // Text editors work in "\n": the file's own line break is put back. The CSV table writes its own
+      // bytes (rows kept as they were, the file's row break for changed rows), where a "\n" inside a
+      // quoted cell is data and must stay as it is.
+      const ownBytes = b.kind === "csv" && origin === undefined;
+      if (b.eol && !ownBytes) content = content.replace(/\r\n?|\n/g, b.eol);
       if (b.content === content) return;
       updateBuffer(path, { content, dirty: true, editedBy: origin });
       schedule(pipelineFor(path), AUTOSAVE_MS);

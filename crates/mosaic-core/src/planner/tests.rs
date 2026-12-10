@@ -653,10 +653,38 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
     let task = task(&mut store, Some(epic.id.clone()), None, "Review \"copy\"");
     let task = store.archive_task(&task.id, task.revision).unwrap();
     store.trash_task(&task.id, task.revision).unwrap();
+    let todo = free_todo(&mut store, "Call the bank");
+    let series = store
+        .create_event(CreateEvent {
+            title: "Daily sync".into(),
+            description: String::new(),
+            location: String::new(),
+            meeting_url: None,
+            participants: Vec::new(),
+            epic_id: None,
+            color: None,
+            all_day: false,
+            start_value: "2026-03-27T08:00:00Z".into(),
+            end_value: "2026-03-27T09:00:00Z".into(),
+            timezone: "Europe/Zurich".into(),
+            recurrence_rule: Some("FREQ=DAILY;UNTIL=20260331".into()),
+        })
+        .unwrap();
+    store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-03-29")
+        .unwrap();
 
     let json = store.export_json().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(parsed["format_version"], 1);
+    assert_eq!(parsed["format_version"], 2);
+    assert_eq!(parsed["todos"][0]["id"], todo.id);
+    assert_eq!(parsed["todos"][0]["title"], "Call the bank");
+    assert_eq!(parsed["event_exceptions"][0]["series_id"], series.id);
+    assert_eq!(
+        parsed["event_exceptions"][0]["occurrence_key"],
+        "2026-03-29"
+    );
+    assert_eq!(parsed["event_exceptions"][0]["action"], "cancelled");
     assert_eq!(parsed["tasks"][0]["title"], "Review \"copy\"");
     assert!(parsed["tasks"][0]["trashed_at"].is_string());
     assert!(parsed["activity"].as_array().unwrap().len() >= 4);
@@ -667,6 +695,14 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
     assert!(csv.contains("\"Export, launch\""));
     assert!(csv.contains("\"Review \"\"copy\"\"\""));
     assert!(csv.contains("\"task\""));
+    assert!(csv.contains(&format!(
+        "\"todo\",\"{}\",\"\",\"\",\"open\",\"Call the bank\"",
+        todo.id
+    )));
+    assert!(csv.contains(&format!(
+        "\"event_exception\",\"\",\"{}\",\"\",\"cancelled\",\"\",\"2026-03-29\"",
+        series.id
+    )));
 }
 
 #[test]
@@ -1161,6 +1197,61 @@ fn recovery_from_the_last_valid_backup_is_explicit() {
     drop(notes);
     let corrupt = PlannerStore::restore_last_backup(dir.path()).unwrap();
     assert!(corrupt.is_file());
+    let restored = PlannerStore::open(dir.path()).unwrap();
+    assert_eq!(restored.summary().unwrap().epics, 1);
+}
+
+#[test]
+fn daily_backups_make_restore_return_to_the_latest_day_not_the_last_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let hidden = dir.path().join(".mosaic");
+    let daily = hidden.join("planner-backups");
+    let today = daily.join(format!(
+        "planner-{}.sqlite3",
+        chrono::Local::now().date_naive()
+    ));
+    // A planner created on the current schema gets a backup on its first open.
+    drop(PlannerStore::open(dir.path()).unwrap());
+    assert!(today.is_file());
+    // An old migration backup of the empty planner, from long ago.
+    let database = hidden.join("planner.sqlite3");
+    fs::copy(&database, hidden.join("planner-backup.sqlite3")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(hidden.join("planner-backup.sqlite3"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60 * 86_400))
+        .unwrap();
+
+    let mut store = PlannerStore::open(dir.path()).unwrap();
+    epic(&mut store, "Weeks of work");
+    drop(store);
+    // The next day: older daily copies beyond the newest seven are dropped.
+    fs::remove_file(&today).unwrap();
+    for day in 1..=8 {
+        fs::write(
+            daily.join(format!("planner-2020-01-0{day}.sqlite3")),
+            b"old",
+        )
+        .unwrap();
+    }
+    drop(PlannerStore::open(dir.path()).unwrap());
+    assert!(today.is_file());
+    assert_eq!(fs::read_dir(&daily).unwrap().count(), 7);
+    assert!(!daily.join("planner-2020-01-02.sqlite3").exists());
+    assert!(daily.join("planner-2020-01-03.sqlite3").exists());
+
+    fs::write(&database, b"not a sqlite database").unwrap();
+    let failure = Workspace::open(dir.path())
+        .unwrap()
+        .planner
+        .unavailable()
+        .unwrap();
+    assert!(failure.can_restore);
+    let backup_at =
+        chrono::DateTime::parse_from_rfc3339(failure.backup_at.as_deref().unwrap()).unwrap();
+    assert!(chrono::Utc::now().signed_duration_since(backup_at) < chrono::Duration::hours(1));
+    PlannerStore::restore_last_backup(dir.path()).unwrap();
     let restored = PlannerStore::open(dir.path()).unwrap();
     assert_eq!(restored.summary().unwrap().epics, 1);
 }

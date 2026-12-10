@@ -886,6 +886,8 @@ export type PlannerUnavailable = {
 	code: string,
 	message: string,
 	can_restore: boolean,
+	/**  When the backup that "Restore planner backup" would use was written (RFC 3339, UTC). */
+	backup_at?: string | null,
 };
 
 /**  What a test connection found. */

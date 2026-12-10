@@ -15,6 +15,9 @@ pub struct PlannerUnavailable {
     pub code: String,
     pub message: String,
     pub can_restore: bool,
+    /// When the backup that "Restore planner backup" would use was written (RFC 3339, UTC).
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub backup_at: Option<String>,
 }
 
 pub struct PlannerService {
@@ -93,19 +96,24 @@ impl PlannerService {
                 None => PlannerStore::in_memory(),
             }
             .map(Mutex::new)
-            .map_err(|e| PlannerUnavailable {
-                code: match e.code() {
-                    "planner_corrupt" => "planner_corrupt",
-                    "planner_newer_schema" => "planner_newer_schema",
-                    _ => "planner_unavailable",
+            .map_err(|e| {
+                let backup = (e.code() == "planner_corrupt")
+                    .then(|| self.root.as_deref().and_then(super::schema::latest_backup))
+                    .flatten();
+                PlannerUnavailable {
+                    code: match e.code() {
+                        "planner_corrupt" => "planner_corrupt",
+                        "planner_newer_schema" => "planner_newer_schema",
+                        _ => "planner_unavailable",
+                    }
+                    .into(),
+                    message: e.to_string(),
+                    can_restore: backup.is_some(),
+                    backup_at: backup.map(|(_, at)| {
+                        chrono::DateTime::<chrono::Utc>::from(at)
+                            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                    }),
                 }
-                .into(),
-                message: e.to_string(),
-                can_restore: e.code() == "planner_corrupt"
-                    && self
-                        .root
-                        .as_ref()
-                        .is_some_and(|root| super::schema::backup_available(root)),
             })
         });
         match store {

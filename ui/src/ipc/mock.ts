@@ -2237,13 +2237,20 @@ export const mockCommands: typeof commands = {
     if (a.format === "json")
       return `${JSON.stringify(
         {
-          format_version: 1,
+          format_version: 2,
           exported_at: plannerNow(),
           summary: await mockInvoke("planner_summary", {}),
           epics: plannerEpics,
           tasks: plannerTasks,
           work_sessions: plannerWorkSessions,
           events: plannerEvents.filter((item) => !item.series_id),
+          event_exceptions: [...plannerEventExceptions].map(([key, exception]) => ({
+            series_id: key.slice(0, key.indexOf(":")),
+            occurrence_key: key.slice(key.indexOf(":") + 1),
+            action: exception.action,
+            replacement_event_id: exception.replacement,
+          })),
+          todos: plannerTodos,
           activity: plannerActivities,
         },
         null,

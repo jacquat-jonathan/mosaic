@@ -8,6 +8,9 @@ use std::time::Duration;
 const DIRECTORY: &str = ".mosaic";
 const DATABASE: &str = "planner.sqlite3";
 const BACKUP: &str = "planner-backup.sqlite3";
+/// Daily copies taken when the planner opens, `planner-YYYY-MM-DD.sqlite3`; the newest few are kept.
+const DAILY_BACKUPS: &str = "planner-backups";
+const DAILY_BACKUPS_KEPT: usize = 7;
 
 pub(super) fn open(vault_root: &Path) -> Result<(Connection, PathBuf)> {
     let directory = vault_root.join(DIRECTORY);
@@ -18,7 +21,47 @@ pub(super) fn open(vault_root: &Path) -> Result<(Connection, PathBuf)> {
     configure(&conn)?;
     ensure_integrity(&conn, &path)?;
     migrate(&mut conn, existed, &directory.join(BACKUP))?;
+    // A missed daily copy must not keep the planner closed: the next open tries again.
+    let _ = daily_backup(&conn, &directory);
     Ok((conn, path))
+}
+
+/// Copies the database, which just passed its integrity check, once per day, so "Restore planner
+/// backup" goes back at most to the last day the planner was opened rather than to its last schema
+/// migration.
+fn daily_backup(conn: &Connection, directory: &Path) -> Result<()> {
+    let folder = directory.join(DAILY_BACKUPS);
+    let today = chrono::Local::now().date_naive();
+    let path = folder.join(format!("planner-{today}.sqlite3"));
+    if path.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&folder).map_err(|e| Error::io(folder.display().to_string(), e))?;
+    backup(conn, &path)?;
+    let mut daily: Vec<PathBuf> = daily_backups(&folder);
+    daily.sort();
+    let excess = daily.len().saturating_sub(DAILY_BACKUPS_KEPT);
+    for old in &daily[..excess] {
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
+}
+
+fn daily_backups(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name.starts_with("planner-") && name.ends_with(".sqlite3")
+                        })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub(super) fn in_memory() -> Result<Connection> {
@@ -515,9 +558,8 @@ fn migrate_v2(conn: &mut Connection) -> Result<()> {
     tx.commit().map_err(sql_error)
 }
 
-pub(super) fn backup_available(vault_root: &Path) -> bool {
-    let path = vault_root.join(DIRECTORY).join(BACKUP);
-    Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+fn valid_backup(path: &Path) -> bool {
+    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|conn| {
             let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let integrity: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
@@ -526,12 +568,29 @@ pub(super) fn backup_available(vault_root: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// The newest valid backup, daily or taken before a migration, and when it was written.
+pub(super) fn latest_backup(vault_root: &Path) -> Option<(PathBuf, std::time::SystemTime)> {
+    let directory = vault_root.join(DIRECTORY);
+    let mut candidates: Vec<(PathBuf, std::time::SystemTime)> =
+        daily_backups(&directory.join(DAILY_BACKUPS))
+            .into_iter()
+            .chain([directory.join(BACKUP)])
+            .filter_map(|path| {
+                let modified = path.metadata().ok()?.modified().ok()?;
+                path.is_file().then_some((path, modified))
+            })
+            .collect();
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.1));
+    candidates.into_iter().find(|(path, _)| valid_backup(path))
+}
+
 pub(super) fn restore_last_backup(vault_root: &Path) -> Result<PathBuf> {
     let directory = vault_root.join(DIRECTORY);
-    let backup_path = directory.join(BACKUP);
-    if !backup_path.is_file() {
-        return Err(Error::NotFound(backup_path.display().to_string()));
-    }
+    let Some((backup_path, _)) = latest_backup(vault_root) else {
+        return Err(Error::NotFound(
+            directory.join(BACKUP).display().to_string(),
+        ));
+    };
     let backup_conn =
         Connection::open_with_flags(&backup_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(sql_error)?;
@@ -546,13 +605,28 @@ pub(super) fn restore_last_backup(vault_root: &Path) -> Result<PathBuf> {
         "planner-corrupt-{}.sqlite3",
         chrono::Utc::now().timestamp_millis()
     ));
-    if database_path.exists() {
-        fs::rename(&database_path, &replaced_path)
-            .map_err(|e| Error::io(database_path.display().to_string(), e))?;
+    // A rollback journal left by the damaged database belongs to it: SQLite would otherwise replay
+    // it into the restored copy.
+    let journal_path = directory.join(format!("{DATABASE}-journal"));
+    let replaced_journal = PathBuf::from(format!("{}-journal", replaced_path.display()));
+    if journal_path.exists() {
+        fs::rename(&journal_path, &replaced_journal)
+            .map_err(|e| Error::io(journal_path.display().to_string(), e))?;
+    }
+    if database_path.exists()
+        && let Err(error) = fs::rename(&database_path, &replaced_path)
+    {
+        if replaced_journal.exists() {
+            let _ = fs::rename(&replaced_journal, &journal_path);
+        }
+        return Err(Error::io(database_path.display().to_string(), error));
     }
     if let Err(error) = fs::rename(&temporary_path, &database_path) {
         if replaced_path.exists() {
             let _ = fs::rename(&replaced_path, &database_path);
+        }
+        if replaced_journal.exists() {
+            let _ = fs::rename(&replaced_journal, &journal_path);
         }
         return Err(Error::io(database_path.display().to_string(), error));
     }
@@ -583,7 +657,7 @@ mod tests {
             SCHEMA_VERSION
         );
         assert!(
-            backup_available(dir.path()),
+            latest_backup(dir.path()).is_some(),
             "pre-v1 migration backups remain recoverable"
         );
         let backup = Connection::open(hidden.join(BACKUP)).unwrap();

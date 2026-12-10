@@ -14,7 +14,18 @@ struct PlannerExport {
     tasks: Vec<super::PlannerTask>,
     work_sessions: Vec<super::WorkSession>,
     events: Vec<super::PlannerEvent>,
+    event_exceptions: Vec<EventException>,
+    todos: Vec<super::Todo>,
     activity: Vec<ActivityEntry>,
+}
+
+/// A cancelled or replaced occurrence of a recurring event.
+#[derive(Debug, Serialize)]
+struct EventException {
+    series_id: String,
+    occurrence_key: String,
+    action: String,
+    replacement_event_id: Option<String>,
 }
 
 /// One export and the state it was taken at.
@@ -38,6 +49,28 @@ impl PlannerStore {
             .map_err(sql_error)
     }
 
+    fn all_event_exceptions(&self) -> Result<Vec<EventException>> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT series_id, occurrence_key, action, replacement_event_id
+                 FROM event_exceptions ORDER BY series_id, occurrence_key",
+            )
+            .map_err(sql_error)?;
+        statement
+            .query_map([], |row| {
+                Ok(EventException {
+                    series_id: row.get(0)?,
+                    occurrence_key: row.get(1)?,
+                    action: row.get(2)?,
+                    replacement_event_id: row.get(3)?,
+                })
+            })
+            .map_err(sql_error)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_error)
+    }
+
     pub fn export_json(&self) -> Result<String> {
         self.export_json_at(&now())
     }
@@ -46,13 +79,15 @@ impl PlannerStore {
     /// bytes (MCP pages one export over several calls).
     pub fn export_json_at(&self, exported_at: &str) -> Result<String> {
         let export = PlannerExport {
-            format_version: 1,
+            format_version: 2,
             exported_at: exported_at.to_string(),
             summary: self.summary()?,
             epics: self.list_epics(true, true)?,
             tasks: self.list_tasks(true, true)?,
             work_sessions: self.list_work_sessions(None, true)?,
             events: self.list_events(true, true)?,
+            event_exceptions: self.all_event_exceptions()?,
+            todos: self.list_todos()?,
             activity: self.all_activity()?,
         };
         serde_json::to_string_pretty(&export)
@@ -133,6 +168,47 @@ impl PlannerStore {
                 event.archived_at.as_deref().unwrap_or(""),
                 event.trashed_at.as_deref().unwrap_or(""),
                 "",
+            ]));
+        }
+        // `parent_id` is the series, `status` cancelled or replaced, `start` the occurrence and
+        // `id` the replacement event, if any.
+        for exception in self.all_event_exceptions()? {
+            output.push(csv_row(&[
+                "event_exception",
+                exception.replacement_event_id.as_deref().unwrap_or(""),
+                &exception.series_id,
+                "",
+                &exception.action,
+                "",
+                &exception.occurrence_key,
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+            ]));
+        }
+        // `parent_id` is the linked task, `status` done or open, `end` when it was ticked.
+        for todo in self.list_todos()? {
+            output.push(csv_row(&[
+                "todo",
+                &todo.id,
+                todo.task_id.as_deref().unwrap_or(""),
+                "",
+                if todo.completed_at.is_some() {
+                    "done"
+                } else {
+                    "open"
+                },
+                &todo.title,
+                "",
+                todo.completed_at.as_deref().unwrap_or(""),
+                "",
+                "",
+                "",
+                "",
+                todo.remind_at.as_deref().unwrap_or(""),
             ]));
         }
         Ok(format!("{}\r\n", output.join("\r\n")))

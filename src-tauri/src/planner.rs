@@ -602,9 +602,69 @@ pub(crate) fn planner_export_file(
 
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn planner_restore_backup(path: String) -> CmdResult<String> {
-    PlannerStore::restore_last_backup(std::path::Path::new(&path))
-        .map(|restored| restored.display().to_string())
+pub(crate) fn planner_restore_backup(state: State<AppState>, path: String) -> CmdResult<String> {
+    restore_backup(&*state.get()?, &path)
+}
+
+/// Replaces the planner of the open vault, and only when it failed to open as damaged: a working
+/// planner still has a live connection that would keep writing to the file moved aside.
+fn restore_backup(workspace: &Workspace, path: &str) -> CmdResult<String> {
+    let root = workspace.vault.root();
+    if std::path::Path::new(path) != root {
+        return Err(Error::Invalid(
+            "only the open vault's planner can be restored".into(),
+        ));
+    }
+    match workspace.planner.unavailable() {
+        Some(failure) if failure.code == "planner_corrupt" => {}
+        _ => {
+            return Err(Error::Invalid(
+                "the planner isn't damaged, so there is no backup to restore".into(),
+            ));
+        }
+    }
+    PlannerStore::restore_last_backup(root).map(|restored| restored.display().to_string())
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[test]
+    fn restore_needs_the_open_vault_and_a_damaged_planner() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(PlannerStore::open(dir.path()).unwrap());
+        let database = dir.path().join(".mosaic/planner.sqlite3");
+        let healthy = Workspace::open(dir.path()).unwrap();
+        let root = healthy.vault.root().display().to_string();
+        assert!(restore_backup(&healthy, &root).is_err());
+        assert!(database.is_file());
+        drop(healthy);
+
+        std::fs::write(&database, "damaged database").unwrap();
+        std::fs::write(dir.path().join(".mosaic/planner.sqlite3-journal"), "stale").unwrap();
+        let damaged = Workspace::open(dir.path()).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        assert!(restore_backup(&damaged, &other.path().display().to_string()).is_err());
+        let preserved = restore_backup(&damaged, &root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&preserved).unwrap(),
+            "damaged database"
+        );
+        assert_eq!(
+            std::fs::read_to_string(format!("{preserved}-journal")).unwrap(),
+            "stale"
+        );
+        assert!(!dir.path().join(".mosaic/planner.sqlite3-journal").exists());
+        drop(damaged);
+        assert!(
+            Workspace::open(dir.path())
+                .unwrap()
+                .planner
+                .unavailable()
+                .is_none()
+        );
+    }
 }
 
 #[cfg(test)]

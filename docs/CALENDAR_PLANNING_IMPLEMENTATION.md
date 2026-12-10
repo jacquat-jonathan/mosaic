@@ -57,7 +57,10 @@ Store planner content in `<vault>/.mosaic/planner.sqlite3`.
 - Use `rusqlite`, schema migrations, foreign keys, full synchronous transactions and rollback-journal
   mode. Avoid WAL for this store so an idle copied vault has one authoritative database file.
 - Run an integrity check when opening. Before every schema migration, create
-  `.mosaic/planner-backup.sqlite3` using SQLite's backup API and keep the last valid backup.
+  `.mosaic/planner-backup.sqlite3` using SQLite's backup API. After the check passes, the first open
+  of each day also copies the database to `.mosaic/planner-backups/planner-YYYY-MM-DD.sqlite3`,
+  keeping the newest seven. Restoring uses the newest valid copy of either kind, shows its date, and
+  moves the damaged database and its rollback journal aside as `planner-corrupt-<ms>.sqlite3`.
 - Every mutation is one transaction that updates the object, appends activity rows and increments a
   monotonic store revision. Mutating APIs take the expected object revision and return `Conflict` when
   stale.

@@ -2008,7 +2008,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Export the whole planner as the app's backup export, returned as the tool result: format json (epics, tasks, work sessions, events and all activity, archived and trashed included) or csv (one row per epic, task, work session and event). Mosaic writes no file; save it with create_file if the person wants one in the vault. Large exports come in pages ending at a line break: `content` is this page, and next_cursor (null on the last page) fetches the next with the same format; the pages joined are one export. A cursor is refused with code conflict once the planner changed; start again without one."
+        description = "Export the whole planner as the app's backup export, returned as the tool result: format json (epics, tasks, work sessions, events with their cancelled or replaced occurrences, to-dos and all activity, archived and trashed included) or csv (one row per epic, task, work session, event, event exception and to-do). Mosaic writes no file; save it with create_file if the person wants one in the vault. Large exports come in pages ending at a line break: `content` is this page, and next_cursor (null on the last page) fetches the next with the same format; the pages joined are one export. A cursor is refused with code conflict once the planner changed; start again without one."
     )]
     async fn export_planner(&self, Parameters(a): Parameters<ExportPlannerArgs>) -> ToolResult {
         let format = a.format.as_str();

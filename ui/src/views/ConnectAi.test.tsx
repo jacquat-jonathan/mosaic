@@ -126,14 +126,18 @@ test("chain-depth save failures preserve the saved depth and allow retry", async
 
 test("the workflow time limit shows the saved value and saves a new one", async () => {
   const user = userEvent.setup();
-  vi.spyOn(api, "tesseraStatus").mockResolvedValue({
+  let saved = 45;
+  vi.spyOn(api, "tesseraStatus").mockImplementation(async () => ({
     paused: false,
     max_chain_depth: 2,
-    max_run_minutes: 45,
+    max_run_minutes: saved,
     agents: [],
     runs: [],
+  }));
+  const write = vi.spyOn(api, "tesseraSetMaxRunMinutes").mockImplementation(async (minutes) => {
+    saved = minutes;
+    return null;
   });
-  const write = vi.spyOn(api, "tesseraSetMaxRunMinutes").mockResolvedValue(null);
   render(<ConnectAiSection />);
   const limit = screen.getByLabelText("Workflow time limit");
   await waitFor(() => expect(limit).toHaveProperty("value", "45"));

@@ -696,9 +696,10 @@ impl Vault {
         })
     }
 
-    /// Absolute path of a vault file that may be handed to its default macOS app. Folders (which
-    /// includes `.app` bundles), launchable types such as `.command` or `.pkg`, and extensionless
-    /// executables (which macOS runs in Terminal) are refused: opening a document must never run code.
+    /// Absolute path of a vault file that may be handed to its default macOS app. Only document,
+    /// image and media types in `OPENABLE_EXTENSIONS` are allowed; folders (which includes `.app`
+    /// bundles), programs, installers, disk images, scripts, location files and anything without
+    /// a known document extension are refused: opening a document must never run code.
     pub fn openable(&self, rel: &str) -> Result<PathBuf> {
         let norm = normalize(rel)?;
         let abs = self.resolve(&norm)?;
@@ -715,12 +716,8 @@ impl Vault {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if LAUNCHABLE_EXTENSIONS.contains(&ext.as_str()) {
-            return refuse("it is a program or launches one");
-        }
-        use std::os::unix::fs::PermissionsExt;
-        if ext.is_empty() && meta.permissions().mode() & 0o111 != 0 {
-            return refuse("it is an executable");
+        if !OPENABLE_EXTENSIONS.contains(&ext.as_str()) {
+            return refuse("only documents, images, audio and video open in another app");
         }
         Ok(abs)
     }
@@ -732,38 +729,18 @@ fn icloud_placeholder(abs: &Path) -> Option<PathBuf> {
     Some(abs.with_file_name(format!(".{name}.icloud")))
 }
 
-/// Types that run code, install software or point Finder at another file when opened.
-const LAUNCHABLE_EXTENSIONS: &[&str] = &[
-    "app",
-    "command",
-    "tool",
-    "terminal",
-    "sh",
-    "bash",
-    "zsh",
-    "csh",
-    "ksh",
-    "fish",
-    "pkg",
-    "mpkg",
-    "scpt",
-    "scptd",
-    "applescript",
-    "workflow",
-    "action",
-    "jar",
-    "webloc",
-    "inetloc",
-    "fileloc",
-    "url",
-    "prefpane",
-    "kext",
-    "plugin",
-    "bundle",
-    "osax",
-    "appex",
-    "shortcut",
-    "dylib",
+/// Document, image and media types whose default macOS apps show them rather than run them.
+/// Anything else (programs, installers, disk images, scripts, location and configuration
+/// profiles, archives that may hold apps) stays in Mosaic.
+const OPENABLE_EXTENSIONS: &[&str] = &[
+    // Documents and text
+    "pdf", "txt", "md", "markdown", "rtf", "rtfd", "doc", "docx", "odt", "pages", "epub", "csv",
+    "tsv", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "json", "xml", "yaml",
+    "yml", "log", "html", "htm", "ics", "vcf", "eml", // Images
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "ico", "psd",
+    "ai", "eps", "avif", // Audio and video
+    "mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "ogg", "opus", "mp4", "m4v", "mov", "webm",
+    "mkv", "avi",
 ];
 
 /// True when both paths exist and refer to the same underlying file.
@@ -1174,7 +1151,28 @@ mod tests {
 
         assert!(v.openable("Report.PDF").unwrap().ends_with("Report.PDF"));
         assert!(v.openable("synced.docx").is_ok());
-        for refused in ["run.command", "Setup.pkg", "Tool.app", "script"] {
+        for name in [
+            "Mosaic.dmg",
+            "run.py",
+            "Server.vncloc",
+            "Share.afploc",
+            "Profile.mobileconfig",
+            "notes",
+        ] {
+            fs::write(d.path().join(name), "x").unwrap();
+        }
+        for refused in [
+            "run.command",
+            "Setup.pkg",
+            "Tool.app",
+            "script",
+            "Mosaic.dmg",
+            "run.py",
+            "Server.vncloc",
+            "Share.afploc",
+            "Profile.mobileconfig",
+            "notes",
+        ] {
             assert!(
                 matches!(v.openable(refused), Err(Error::Denied(_))),
                 "{refused}"

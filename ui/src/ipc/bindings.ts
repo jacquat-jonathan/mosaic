@@ -170,6 +170,11 @@ export const commands = {
 	 *  "open path" permission: programs, installers and folders are refused (`Vault::openable`).
 	 */
 	openInDefaultApp: (path: string) => __TAURI_INVOKE<null>("open_in_default_app", { path }),
+	/**
+	 *  Shows a file or folder of the open vault (or the vault itself, with `""`) in Finder. The
+	 *  webview has no general reveal permission, so it can't point Finder outside the vault.
+	 */
+	revealInFinder: (path: string) => __TAURI_INVOKE<null>("reveal_in_finder", { path }),
 	/**  Adds the dragged items' files to the drag that just left the window. */
 	dragOutAttach: (paths: string[]) => __TAURI_INVOKE<null>("drag_out_attach", { paths }),
 	/**

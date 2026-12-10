@@ -421,8 +421,7 @@ export async function openInDefaultApp(path: string): Promise<void> {
 /** Shows a vault file (or the vault itself, with `""`) in Finder. */
 export async function revealInFinder(path: string): Promise<void> {
   if (!inTauri) return;
-  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-  await revealItemInDir(await api.absolutePath(path));
+  await cmd.revealInFinder(path);
 }
 
 /** Subscribes to backend events (or the mock's window events in the browser). */

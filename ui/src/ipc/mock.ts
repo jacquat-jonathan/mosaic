@@ -3063,6 +3063,7 @@ export const mockCommands: typeof commands = {
     // The mock's renames always finish.
   },
   openInDefaultApp: async () => notInMock("open_in_default_app"),
+  revealInFinder: async () => notInMock("reveal_in_finder"),
   // Nothing to drag out to outside the app.
   dragOutAttach: async () => null,
   dragOutDetach: async () => true,
@@ -3377,6 +3378,7 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   undo_change: ["undoChange", ["id", "generation"]],
   absolute_path: ["absolutePath", ["path"]],
   open_in_default_app: ["openInDefaultApp", ["path"]],
+  reveal_in_finder: ["revealInFinder", ["path"]],
   drag_out_attach: ["dragOutAttach", ["paths"]],
   drag_out_detach: ["dragOutDetach", []],
   drag_out_end: ["dragOutEnd", []],

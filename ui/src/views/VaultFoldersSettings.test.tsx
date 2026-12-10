@@ -69,7 +69,7 @@ test("folder saves serialize controls and refresh agent mirrors", async () => {
   expect(api.setVaultPreferences).toHaveBeenCalledTimes(1);
   await act(async () => finish());
   await waitFor(() => expect(screen.getByRole("button", { name: "Agents folder" })).toHaveProperty("disabled", false));
-  expect(api.setVaultPreferences).toHaveBeenCalledWith("/vault", { agents_folder: "Projects" });
+  expect(api.setVaultPreferences).toHaveBeenCalledWith({ agents_folder: "Projects" }, expect.any(String));
   expect(api.mirrorAgents).toHaveBeenCalledTimes(1);
 });
 
@@ -260,7 +260,7 @@ test("the hidden files switch saves the vault preference, and its reset turns it
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await user.click(toggle);
   await waitFor(() => expect(saved.show_hidden_files).toBe(true));
-  expect(vi.mocked(api.setVaultPreferences)).toHaveBeenLastCalledWith("/vault", { show_hidden_files: true });
+  expect(vi.mocked(api.setVaultPreferences)).toHaveBeenLastCalledWith({ show_hidden_files: true }, expect.any(String));
   await waitFor(() =>
     expect(screen.getByRole("switch", { name: "Show hidden files and folders" }).getAttribute("aria-checked")).toBe(
       "true",

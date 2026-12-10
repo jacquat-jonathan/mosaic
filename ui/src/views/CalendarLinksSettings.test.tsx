@@ -28,7 +28,7 @@ test("vault choices serialize writes and keep the saved value after a failure", 
   render(<CalendarLinksSettings />);
   const format = screen.getByLabelText("New link syntax");
   await user.selectOptions(format, "markdown");
-  expect(save).toHaveBeenCalledWith("/vault", { link_style: "markdown" });
+  expect(save).toHaveBeenCalledWith({ link_style: "markdown" }, expect.any(String));
   expect(format).toHaveProperty("disabled", true);
   expect(screen.getByLabelText("New link syntax")).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "Reset New link syntax" })).toHaveProperty("disabled", true);

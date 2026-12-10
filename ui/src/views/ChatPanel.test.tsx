@@ -120,7 +120,7 @@ test("pins serialized saved-note writes and ignores navigation after a vault swi
   expect(api.create).toHaveBeenCalledWith(
     expect.stringContaining("/Chats/"),
     expect.stringContaining("Answer"),
-    "/vault",
+    expect.any(String),
   );
   fireEvent.click(save);
   expect(api.create).toHaveBeenCalledTimes(1);

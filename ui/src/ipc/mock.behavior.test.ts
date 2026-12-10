@@ -45,7 +45,7 @@ describe("browser mock file and query behavior", () => {
     await rejects("create_file", { path: "/absolute.md", content: "", root: null }, "invalid_path");
     await rejects("create_file", { path: "a/../escape.md", content: "", root: null }, "invalid_path");
     await rejects("create_file", { path: ".hidden/note.md", content: "", root: null }, "invalid_path");
-    await rejects("create_file", { path: "wrong.md", content: "", root: "/another" }, "invalid");
+    await rejects("create_file", { path: "wrong.md", content: "", generation: "999" }, "stale_session");
 
     await invoke("make_dir", { path: "Coverage/Nested" });
     await invoke("create_file", { path: "Coverage/Nested/a.md", content: "Alpha #one", root: "/mock/coverage" });
@@ -243,7 +243,7 @@ describe("browser mock file and query behavior", () => {
       root: "/mock/coverage",
     });
     expect(await invoke<Record<string, unknown>>("vault_preferences")).toMatchObject({ daily_format: "DD-MM-YYYY" });
-    await rejects("set_vault_preferences", { patch: {}, root: "/wrong" }, "invalid");
+    await rejects("set_vault_preferences", { patch: {}, generation: "999" }, "stale_session");
     await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/coverage" });
     await rejects("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" }, "invalid");
     await invoke("delete_path", { path: "Coverage/28-10-2026.md" });

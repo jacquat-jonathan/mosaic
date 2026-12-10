@@ -945,6 +945,20 @@ impl Index {
             }
         }
         let text_query = fts_query(&terms.join(" "));
+        let tagged: Option<HashSet<String>> = match &tag_filter {
+            Some(t) => Some(self.paths_with_tag(t)?.into_iter().collect()),
+            None => None,
+        };
+        // Filters run as rows arrive in rank order, so a filtered search reads past the top
+        // matches until it has `limit` hits instead of filtering a cut that may hold none.
+        let keep = |path: &str| {
+            let in_path = path_filter.as_ref().is_none_or(|p| {
+                let lower = path.to_lowercase();
+                lower == *p || lower.starts_with(&format!("{p}/"))
+            });
+            in_path && tagged.as_ref().is_none_or(|t| t.contains(path))
+        };
+        let filtered = tagged.is_some() || path_filter.is_some();
         let mut hits = Vec::new();
         if let Some(q) = text_query {
             let mut stmt = self
@@ -955,8 +969,9 @@ impl Index {
                      WHERE fts MATCH ?1 ORDER BY bm25(fts, 4.0, 8.0, 1.0) LIMIT ?2",
                 )
                 .map_err(sql_err)?;
+            let sql_limit = if filtered { -1 } else { limit as i64 };
             let rows = stmt
-                .query_map(params![q, (limit * 4).max(50) as i64], |r| {
+                .query_map(params![q, sql_limit], |r| {
                     Ok(SearchHit {
                         path: r.get(0)?,
                         title: r.get(1)?,
@@ -966,9 +981,15 @@ impl Index {
                 })
                 .map_err(sql_err)?;
             for h in rows {
-                hits.push(h.map_err(sql_err)?);
+                if hits.len() >= limit {
+                    break;
+                }
+                let h = h.map_err(sql_err)?;
+                if keep(&h.path) {
+                    hits.push(h);
+                }
             }
-        } else if tag_filter.is_some() || path_filter.is_some() {
+        } else if filtered {
             let mut stmt = self
                 .conn
                 .prepare_cached("SELECT path, title FROM files ORDER BY path")
@@ -984,20 +1005,15 @@ impl Index {
                 })
                 .map_err(sql_err)?;
             for h in rows {
-                hits.push(h.map_err(sql_err)?);
+                if hits.len() >= limit {
+                    break;
+                }
+                let h = h.map_err(sql_err)?;
+                if keep(&h.path) {
+                    hits.push(h);
+                }
             }
         }
-        if let Some(p) = &path_filter {
-            hits.retain(|h| {
-                let lower = h.path.to_lowercase();
-                lower == *p || lower.starts_with(&format!("{p}/"))
-            });
-        }
-        if let Some(t) = &tag_filter {
-            let tagged: HashSet<String> = self.paths_with_tag(t)?.into_iter().collect();
-            hits.retain(|h| tagged.contains(&h.path));
-        }
-        hits.truncate(limit);
         Ok(hits)
     }
 
@@ -1398,6 +1414,29 @@ pub(crate) mod tests {
         );
         assert!(idx.search("hello path:Daily", 10).unwrap().is_empty());
         assert!(idx.search("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_filters_apply_before_the_result_limit() {
+        let (_d, v, mut idx) = synced();
+        // Sixty notes outrank the one tagged note for "meeting"; a filter applied after a
+        // top-N cut would drop it.
+        for i in 0..60 {
+            let path = format!("Notes/M{i}.md");
+            v.write(&path, "meeting meeting meeting\n", None).unwrap();
+            idx.update_path(&v, &path).unwrap();
+        }
+        let long = format!("meeting #acme {}\n", "filler ".repeat(400));
+        v.write("Clients/Acme.md", &long, None).unwrap();
+        idx.update_path(&v, "Clients/Acme.md").unwrap();
+        let hits = idx.search("meeting tag:acme", 1).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "Clients/Acme.md");
+        let hits = idx.search("meeting path:clients", 1).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "Clients/Acme.md");
+        assert_eq!(idx.search("meeting", 5).unwrap().len(), 5);
+        assert_eq!(idx.search("tag:acme", 5).unwrap().len(), 1);
     }
 
     #[test]

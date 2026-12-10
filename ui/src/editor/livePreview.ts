@@ -272,8 +272,31 @@ function editableTable(state: EditorState, table: SyntaxNode): boolean {
   return prefixes.length === lines && prefixes.length >= 2 && prefixes.every((p, i) => i === 0 || p === prefixes[1]);
 }
 
+type Resolve = EditorContext["resolve"];
+
+/** `ctx.resolve` remembered for one decoration rebuild: a note often links the same target many times. */
+function memoResolve(ctx: EditorContext): Resolve {
+  const seen = new Map<string, string | null>();
+  return (target, markdown = false) => {
+    const key = `${markdown ? "m" : "w"}${target}`;
+    let hit = seen.get(key);
+    if (hit === undefined) {
+      hit = ctx.resolve(target, markdown);
+      seen.set(key, hit);
+    }
+    return hit;
+  };
+}
+
 /** Inline decorations for one visible range: syntax hiding, marks, links, tags, inline math. */
-function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rangeTo: number, out: Range<Decoration>[]) {
+function buildInline(
+  state: EditorState,
+  blocks: Blocks,
+  rangeFrom: number,
+  rangeTo: number,
+  out: Range<Decoration>[],
+  resolve: Resolve,
+) {
   const ctx = state.facet(editorContext);
   const doc = state.doc;
   const from0 = doc.lineAt(Math.max(rangeFrom, blocks.bodyStart)).from;
@@ -362,7 +385,7 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
           return false;
         case "Image":
           if (inside(wikiSpans, from, to)) return false;
-          decorateImage(state, ctx, node, out, code);
+          decorateImage(state, ctx, node, out, code, resolve);
           return false;
         case "URL":
         case "Autolink":
@@ -488,7 +511,7 @@ function buildInline(state: EditorState, blocks: Blocks, rangeFrom: number, rang
     if (skip(from, to)) continue;
     const link = parseWikiLink(m[2]);
     const embed = m[1] === "!";
-    const resolved = ctx.resolve(link.target);
+    const resolved = resolve(link.target);
     code.push({ from, to });
     if (selectionTouches(state, from, to)) {
       out.push(mark("cm-wikilink-src").range(from, to));
@@ -563,6 +586,7 @@ function decorateImage(
   node: SyntaxNode,
   out: Range<Decoration>[],
   code: Span[],
+  resolve: Resolve,
 ) {
   const doc = state.doc;
   code.push({ from: node.from, to: node.to });
@@ -577,7 +601,7 @@ function decorateImage(
         to: node.to,
         text: doc.sliceString(node.from, node.to),
       })
-    : new ImageWidget(ctx.resolve(src, true), alt || src, embedWidth(alt.includes("|") ? alt : null), ctx, null, {
+    : new ImageWidget(resolve(src, true), alt || src, embedWidth(alt.includes("|") ? alt : null), ctx, null, {
         from: node.from,
         to: node.to,
         text: doc.sliceString(node.from, node.to),
@@ -614,7 +638,8 @@ const inlinePlugin = ViewPlugin.fromClass(
     build(view: EditorView): DecorationSet {
       const blocks = view.state.field(blockField);
       const out: Range<Decoration>[] = [];
-      for (const r of view.visibleRanges) buildInline(view.state, blocks, r.from, r.to, out);
+      const resolve = memoResolve(view.state.facet(editorContext));
+      for (const r of view.visibleRanges) buildInline(view.state, blocks, r.from, r.to, out, resolve);
       return Decoration.set(out, true);
     }
   },

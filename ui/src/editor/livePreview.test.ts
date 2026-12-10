@@ -369,3 +369,17 @@ test("a table whose rows sit in different containers stays as Markdown", () => {
     view.destroy();
   }
 });
+
+test("each decoration rebuild resolves a repeated link target once", () => {
+  const doc = "[[A]] and [[A]], [[A|again]] and [[B]]\n\nMore text\n";
+  const view = tableView(doc);
+  try {
+    const resolve = view.state.facet(editorContext).resolve as ReturnType<typeof vi.fn>;
+    resolve.mockClear();
+    view.dispatch({ selection: { anchor: doc.indexOf("More") } });
+    expect(resolve.mock.calls.filter(([t]) => t === "A")).toHaveLength(1);
+    expect(resolve.mock.calls.filter(([t]) => t === "B")).toHaveLength(1);
+  } finally {
+    view.destroy();
+  }
+});

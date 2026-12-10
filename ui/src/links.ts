@@ -88,15 +88,44 @@ const codePointOrder = (a: string, b: string) => {
   }
 };
 
+/** Lookup tables for one file list, built once per `entries` array (like Rust's `FileSet`). */
+interface FileIndex {
+  /** Lower-cased vault path → the first file with that path. */
+  exact: Map<string, string>;
+  /** Lower-cased file name → files with that name, shortest path first (ties in code point order). */
+  byName: Map<string, string[]>;
+}
+
+const indexes = new WeakMap<Entry[], FileIndex>();
+
+/** The index for `entries`, cached while the array is unchanged (the vault replaces it on every change). */
+function indexFor(entries: Entry[]): FileIndex {
+  let index = indexes.get(entries);
+  if (index) return index;
+  index = { exact: new Map(), byName: new Map() };
+  for (const e of entries) {
+    if (e.is_dir) continue;
+    const lower = e.path.toLowerCase();
+    if (!index.exact.has(lower)) index.exact.set(lower, e.path);
+    const name = fileName(lower);
+    const bucket = index.byName.get(name);
+    if (bucket) bucket.push(e.path);
+    else index.byName.set(name, [e.path]);
+  }
+  for (const bucket of index.byName.values())
+    bucket.sort((a, b) => scalarLength(a) - scalarLength(b) || codePointOrder(a, b));
+  indexes.set(entries, index);
+  return index;
+}
+
 /** An exact vault path, else a file whose path ends with `/name`: in `fromDir` first, then the shortest. */
-function lookup(name: string, files: Entry[], fromDir: string): string | null {
-  const exact = files.find((e) => e.path.toLowerCase() === name);
-  if (exact) return exact.path;
-  const matches = files
-    .filter((e) => e.path.toLowerCase().endsWith(`/${name}`))
-    .map((e) => e.path)
-    .sort((a, b) => scalarLength(a) - scalarLength(b) || codePointOrder(a, b));
-  return matches.find((p) => parentOf(p).toLowerCase() === fromDir.toLowerCase()) ?? matches[0] ?? null;
+function lookup(name: string, index: FileIndex, fromDir: string): string | null {
+  const exact = index.exact.get(name);
+  if (exact !== undefined) return exact;
+  const suffix = `/${name}`;
+  const matches = (index.byName.get(fileName(name)) ?? []).filter((p) => p.toLowerCase().endsWith(suffix));
+  const dir = fromDir.toLowerCase();
+  return matches.find((p) => parentOf(p).toLowerCase() === dir) ?? matches[0] ?? null;
 }
 
 /**
@@ -116,22 +145,22 @@ export function resolveLink(
   let t = target.trim().replace(/\\/g, "/");
   if (!t) return fromPath;
   if (t.startsWith("./")) t = t.slice(2);
-  const files = entries.filter((e) => !e.is_dir);
+  const index = indexFor(entries);
   if (t.startsWith("/")) {
     t = t.replace(/^\/+/, "");
   } else if (markdown || t.startsWith("../")) {
     const rel = joinRelative(fromDir, t);
     if (rel !== null) {
       for (const name of candidates(rel.toLowerCase())) {
-        const exact = files.find((e) => e.path.toLowerCase() === name);
-        if (exact) return exact.path;
+        const exact = index.exact.get(name);
+        if (exact !== undefined) return exact;
       }
     }
     if (t.startsWith("../")) return null;
   }
   const lower = t.toLowerCase();
   for (const name of candidates(lower)) {
-    const found = lookup(name, files, fromDir);
+    const found = lookup(name, index, fromDir);
     if (found) return found;
   }
   if (!lower.includes("/")) {

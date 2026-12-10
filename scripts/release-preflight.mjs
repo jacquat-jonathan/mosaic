@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { releaseNotes } from './release-notes.mjs';
 // Every job of check.yml except the diagnostic CI feedback; scripts/tests/ci-workflows.test.mjs
 // derives the names from check.yml and fails when this list drifts.
-export const requiredJobs = ['Rust', 'UI checks', 'E2E Chrome (1/2)', 'E2E Chrome (2/2)', 'E2E WebKit (1/2)', 'E2E WebKit (2/2)', 'UI coverage', 'Packaged desktop smoke', 'Required checks'];
+export const requiredJobs = ['Rust', 'UI checks', 'E2E Chrome (1/2)', 'E2E Chrome (2/2)', 'E2E WebKit (1/1)', 'UI coverage', 'Packaged desktop smoke', 'Required checks'];
 const exec = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 export function verifyChecks(runs, jobs, sha) {
   const matching = runs.filter(r => r.head_sha === sha && r.head_branch === 'main' && r.event === 'push' && r.path === '.github/workflows/check.yml');

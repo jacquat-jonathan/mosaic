@@ -98,3 +98,40 @@ test('diagnostics never fail a run, and lockfile checks skip jobs that never che
     for (const step of steps) assert.equal(step.if, "always() && hashFiles('Cargo.lock') != ''", file);
   }
 });
+
+test('unacquired runners are re-run, real failures are not', async () => {
+  const { unacquiredJobs, gateJobs, maxAttempts } = await import('../rerun-unacquired.mjs');
+  const gates = Object.values(check.jobs).filter(job => job.needs).map(job => job.name);
+  assert.deepEqual([...gateJobs].sort(), gates.sort(), 'gateJobs must be the Check jobs that need others');
+  const ok = name => ({ name, status: 'completed', conclusion: 'success', steps: [{}] });
+  const run = { conclusion: 'failure', run_attempt: 1 };
+  const noRunner = { name: 'E2E WebKit (1/1)', status: 'completed', conclusion: 'cancelled', steps: [] };
+  const gate = { name: 'UI coverage', status: 'completed', conclusion: 'failure', steps: [{ conclusion: 'failure' }] };
+  assert.deepEqual(unacquiredJobs(run, [ok('Rust'), noRunner, gate]), [noRunner]);
+  // A real test failure alongside it, a third attempt, or a cancelled or green run: no re-run.
+  assert.deepEqual(unacquiredJobs(run, [{ ...ok('Rust'), conclusion: 'failure' }, noRunner, gate]), []);
+  assert.deepEqual(unacquiredJobs({ ...run, run_attempt: maxAttempts }, [noRunner, gate]), []);
+  assert.deepEqual(unacquiredJobs({ ...run, conclusion: 'cancelled' }, [noRunner]), []);
+  assert.deepEqual(unacquiredJobs({ ...run, conclusion: 'success' }, [ok('Rust')]), []);
+  assert.deepEqual(unacquiredJobs(run, [gate]), []);
+  const rerun = workflow('rerun-unacquired.yml');
+  assert.deepEqual(rerun.on.workflow_run.workflows, [check.name]);
+  assert.deepEqual(rerun.permissions, {});
+  assert.deepEqual(rerun.jobs.rerun.permissions, { contents: 'read', actions: 'write' });
+  assert(!rerun.jobs.rerun.steps.some(step => step.with?.ref), 'must not check out the run\'s own source');
+});
+
+test('a performance report that keeps failing raises an alert from a Linux job', async () => {
+  const { daysSinceSuccess, maxAgeDays } = await import('../performance/freshness.mjs');
+  const now = new Date('2026-12-07T06:00:00Z');
+  assert.equal(daysSinceSuccess([], now), Infinity);
+  assert.equal(daysSinceSuccess([{ conclusion: 'success', updated_at: '2026-11-30T06:00:00Z' }, { conclusion: 'failure', updated_at: '2026-12-06T06:00:00Z' }], now), 7);
+  // Last success 16 Nov: the 23 Nov miss is tolerated, the 30 Nov miss alerts.
+  const last = [{ conclusion: 'success', updated_at: '2026-11-16T06:10:00Z' }];
+  assert(daysSinceSuccess(last, new Date('2026-11-23T05:40:00Z')) <= maxAgeDays);
+  assert(daysSinceSuccess(last, new Date('2026-11-30T05:40:00Z')) > maxAgeDays);
+  const perf = workflow('performance.yml'), job = perf.jobs.freshness;
+  assert.equal(job['runs-on'], 'ubuntu-24.04');
+  assert.deepEqual(job.needs, 'measure');
+  assert.match(job.if, /always\(\)/);
+});

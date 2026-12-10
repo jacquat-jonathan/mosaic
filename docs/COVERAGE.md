@@ -45,13 +45,16 @@ or empty data fails reporting rather than producing a misleading percentage.
 Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain per-shard
 screenshot artifacts, plus the trace and video recorded on the CI retry of each failing test. The final **CI feedback** summary links failed
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
-relax the required checks, and no retries were added. **Required checks** is the one check the
+relax the required checks. Tests are never retried by CI beyond Playwright's own retry, but a
+failed Check run whose only problem is a job that never got a hosted runner (cancelled with zero
+steps) is re-run automatically, up to its third attempt, by
+[rerun-unacquired.yml](../.github/workflows/rerun-unacquired.yml). **Required checks** is the one check the
 main ruleset needs: it passes only when every Check job except **CI feedback** passed.
 
 ## Runner layout
 
 GitHub-hosted macOS runners are scarce (about five concurrent jobs per account), so **Check**
-runs on `ubuntu-24.04` except for what needs macOS: both **E2E WebKit** shards (Playwright's
+runs on `ubuntu-24.04` except for what needs macOS: the **E2E WebKit** job (one job, not shards, to need fewer runners; Playwright's
 Linux WebKit is further from the app's WKWebView and fails specs that pass on macOS) and
 **Packaged desktop smoke** (a real app bundle). **Rust** runs fmt, Clippy, tests and coverage
 on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
@@ -59,7 +62,7 @@ smoke** lints it with workspace Clippy and runs the whole Rust test suite on mac
 request, and the release workflow still runs the full Rust check on macOS before each release (its only test job: UI and E2E results come from main's
 **Check**). The Rust 70% floor is measured on the Linux build.
 
-Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** shards run
+Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** job runs
 every spec without instrumentation: it slows every test, and on the scarce macOS runners it would
 mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
 on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
@@ -85,7 +88,7 @@ python3 scripts/ci-feedback.py --repo jacquat-jonathan/mosaic \
   --run RUN_ID --output coverage/ci-feedback
 ```
 
-The repository already split fast UI checks and four E2E shards before this implementation.
+The repository already split fast UI checks and four E2E shards (WebKit has since become one job) before this implementation.
 There is no measured before/after speedup from this reporting change, so no new execution split
 or speed claim is made. Collect comparable warm and cold distributions before changing worker
 counts or adding lanes. Diagnose trace evidence before increasing retries.

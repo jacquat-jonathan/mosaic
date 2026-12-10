@@ -98,8 +98,8 @@ bash scripts/check.sh
 
 The gate checks Rust formatting, Clippy and tests, TypeScript, Biome, Vitest, and
 Chrome/WebKit workflows. Browser workflows use the mock vault, not a packaged app.
-PR/main CI additionally enforces Rust coverage through `MOSAIC_COVERAGE=1`. UI checks
-and four E2E shards (two per browser) run in parallel; **UI coverage** merges their
+PR/main CI additionally enforces Rust coverage through `MOSAIC_COVERAGE=1`. UI checks,
+two E2E Chrome shards and one E2E WebKit job run in parallel; **UI coverage** merges their
 coverage maps and enforces the combined UI floors after every test job passes.
 PR CI also runs the [packaged native smoke harness](NATIVE_SMOKE.md) in an isolated
 test bundle. Its test-only feature and bundle must never be included in release assets;
@@ -163,7 +163,7 @@ Write that PR body file first with the final release scope and actual validation
 If a PR already exists, update it rather than creating another one. The handoff must
 include the PR URL, release commit SHA, tag target, checks, and remaining steps.
 
-Wait for **Rust**, **UI checks**, all four **E2E** shards, **UI coverage**, and **Packaged desktop smoke** to pass.
+Wait for **Required checks** to pass: it passes only when **Rust**, **UI checks**, every **E2E** job, **UI coverage** and **Packaged desktop smoke** did.
 Merge the release PR while it is still up to date with `main`: if anything else merged
 after the branch was cut, update the branch and append a fresh `Release X.Y.Z` snapshot
 first (see [Preparation fails before a remote tag exists](#preparation-fails-before-a-remote-tag-exists)),

@@ -1,6 +1,6 @@
 # Performance measurements
 
-The `Performance report` workflow runs weekly or manually on macOS 15. It does not run in the release workflow or gate merges. Correctness failures fail the reporting job; noisy timing regressions are signals in its summary, not permission to skip correctness checks. It retains raw samples, logs, browser failure traces, source identity, tools, runner details and production chunk sizes for 90 days.
+The `Performance report` workflow runs weekly or manually on macOS 15. It does not run in the release workflow or gate merges. Correctness failures fail the reporting job; noisy timing regressions are signals in its summary, not permission to skip correctness checks. When a scheduled run fails and no report has succeeded for 13 days (two missed weeks, typically because no hosted macOS runner was acquired), its Linux **Recent successful report** job fails too, so the failed scheduled run sends GitHub's failure notification; re-run the workflow. It retains raw samples, logs, browser failure traces, source identity, tools, runner details and production chunk sizes for 90 days.
 
 Run from the repository root with the documented development tools and installed Chrome:
 

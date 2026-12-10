@@ -1075,6 +1075,21 @@ pub fn ical_warnings(content: &str, fallback_timezone: &str) -> Result<Vec<Strin
     Ok(parse(content, fallback_timezone)?.warnings)
 }
 
+/// The key the planner gives the occurrence of `series` that an EXDATE or RECURRENCE-ID value
+/// names (its local date for daily-or-coarser rules), or the value itself when none matches.
+fn series_occurrence_key(series: &PlannerEvent, value: &str) -> String {
+    occurrence_date(value, &series.timezone)
+        .ok()
+        .and_then(|date| NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok())
+        .and_then(|date| super::recurrence::expand(series, date, date).ok())
+        .and_then(|found| {
+            found
+                .into_iter()
+                .find(|(key, start, _)| key == value || start == value)
+        })
+        .map_or_else(|| value.to_string(), |(key, _, _)| key)
+}
+
 fn candidate_key(uid: &str, recurrence_id: &str) -> String {
     format!("{uid}\u{0}{recurrence_id}")
 }
@@ -1190,6 +1205,7 @@ impl PlannerStore {
             let mut input = candidate.event.clone();
             let mut series_id = None;
             let link_key = candidate.recurrence_key.clone();
+            let mut exception_key = None;
             if candidate.recurrence_key.is_some() {
                 // An override replaces one occurrence of its imported series; without
                 // the series it stays a standalone event.
@@ -1254,8 +1270,11 @@ impl PlannerStore {
                         }
                         None => false,
                     };
-                    if occurrence.is_some() && !taken {
+                    if let Some((occurrence_key, _, _)) = occurrence.filter(|_| !taken) {
                         input.recurrence_rule = None;
+                        // Keyed like the planner's own edits (by date for daily-or-coarser
+                        // rules), so it survives a later change of the series' time or zone.
+                        exception_key = Some(occurrence_key);
                     } else {
                         series_id = None;
                     }
@@ -1267,11 +1286,12 @@ impl PlannerStore {
                     "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
                      VALUES (?1, ?2, 'replaced', ?3)
                      ON CONFLICT(series_id, occurrence_key) DO UPDATE SET action = 'replaced', replacement_event_id = ?3",
-                    params![series_id, link_key, event.id],
+                    params![series_id, exception_key, event.id],
                 )
                 .map_err(sql_error)?;
                 // The occurrence is now replaced: a second override of it can't take it over.
-                own_exceptions.remove(&(series_id.clone(), link_key.clone().unwrap_or_default()));
+                own_exceptions
+                    .remove(&(series_id.clone(), exception_key.clone().unwrap_or_default()));
                 // Like an occurrence edited in the planner: the series changed, so clients
                 // holding its old revision must reload it, and its history says why.
                 let before = super::calendar::event_in(&tx, series_id)?;
@@ -1295,7 +1315,8 @@ impl PlannerStore {
                 )?;
             } else if candidate.recurrence_key.is_none() {
                 series_ids.insert(candidate.source_uid.clone(), event.id.clone());
-                for key in &candidate.excluded_occurrences {
+                for excluded in &candidate.excluded_occurrences {
+                    let key = &series_occurrence_key(&event, excluded);
                     let inserted = tx
                         .execute(
                             "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
@@ -1364,6 +1385,12 @@ impl PlannerStore {
                 .map_err(sql_error)?
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(sql_error)?;
+            // Exceptions name occurrences, which only a repeating series has.
+            let exceptions = if event.recurrence_rule.is_some() {
+                exceptions
+            } else {
+                Vec::new()
+            };
             let exclusions = exceptions
                 .iter()
                 .filter(|(_, action, _)| action == "cancelled")
@@ -1674,10 +1701,12 @@ pub fn overlay_occurrences(
             {
                 continue;
             }
+            // An exclusion names the occurrence by its start, or (a date-form EXDATE or
+            // RECURRENCE-ID on a timed series) by its local date, the occurrence key.
             if !is_exception
                 && exclusions
                     .get(&parsed.uid)
-                    .is_some_and(|excluded| excluded.contains(&start))
+                    .is_some_and(|excluded| excluded.contains(&start) || excluded.contains(&key))
             {
                 continue;
             }
@@ -1795,6 +1824,36 @@ mod compatibility_tests {
         ));
         let found = overlays(&content, "2026-03-10", "2026-03-10");
         assert!(found.iter().any(|item| item.uid == "ok"));
+    }
+
+    #[test]
+    fn date_form_exclusions_apply_to_timed_series_in_feeds() {
+        let content = calendar(&format!(
+            "{}\n{}",
+            event(
+                "UID:s\nSUMMARY:Daily\nDTSTART;TZID=Europe/Zurich:20260401T090000\nDTEND;TZID=Europe/Zurich:20260401T093000\nRRULE:FREQ=DAILY\nEXDATE;VALUE=DATE:20260402"
+            ),
+            event(
+                "UID:s\nSUMMARY:Moved\nRECURRENCE-ID;VALUE=DATE:20260403\nDTSTART;TZID=Europe/Zurich:20260403T150000\nDTEND;TZID=Europe/Zurich:20260403T153000"
+            ),
+        ));
+        let found = overlay_occurrences(
+            &content,
+            "s",
+            "S",
+            None,
+            "2026-04-02",
+            "2026-04-03",
+            "Europe/Zurich",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|item| (item.start_value, item.title))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            vec![("2026-04-03T13:00:00.000Z".to_string(), "Moved".to_string())]
+        );
     }
 
     #[test]

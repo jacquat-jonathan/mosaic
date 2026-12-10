@@ -379,6 +379,17 @@ pub struct CalendarRange {
     pub due_markers: Vec<DueMarker>,
     pub unscheduled_tasks: Vec<PlannerTask>,
     pub workload: Vec<DayWorkload>,
+    /// Events that exist but could not be shown in this range, and why.
+    #[serde(default)]
+    pub skipped: Vec<SkippedEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SkippedEvent {
+    pub event_id: String,
+    pub title: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

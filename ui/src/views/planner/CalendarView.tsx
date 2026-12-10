@@ -819,6 +819,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             <Button onClick={() => setActionError(null)}>Dismiss</Button>
           </Notice>
         )}
+        {!!loadedData.skipped?.length && (
+          <Notice tone="warning">
+            {loadedData.skipped.length === 1 ? "1 event can't" : `${loadedData.skipped.length} events can't`} be shown
+            here: {loadedData.skipped.map((item) => `${item.title} (${item.reason})`).join("; ")}
+          </Notice>
+        )}
         {overlay.subscriptions
           .filter((item) => item.visible && item.last_error)
           .map((item) => (

@@ -1,9 +1,9 @@
 use super::service::PlannerService;
 use super::{
     CalendarRange, CalendarWorkSession, CreateEvent, CreateWorkSession, DayWorkload, DueMarker,
-    EventOccurrence, PlannerEvent, PlannerStore, TaskStatus, UpdateEvent, UpdateWorkSession,
-    WorkSession, bump_store_revision, expect_revision, now, record_activity, required_title,
-    sql_error,
+    EventOccurrence, PlannerEvent, PlannerStore, SkippedEvent, TaskStatus, UpdateEvent,
+    UpdateWorkSession, WorkSession, bump_store_revision, expect_revision, now, record_activity,
+    required_title, sql_error,
 };
 use crate::error::{Error, Result};
 use crate::planner::tasks::{hidden_from_planning, task_in};
@@ -154,12 +154,21 @@ fn normalize_optional(value: Option<String>) -> Option<String> {
     })
 }
 
-pub(super) fn insert_event(
+/// An event's validated columns, shared by every write.
+struct EventRow {
+    title: String,
+    start: String,
+    end: String,
+    timezone: String,
+    recurrence_rule: Option<String>,
+    participants_json: String,
+}
+
+fn validated_event(
     tx: &Transaction<'_>,
-    input: CreateEvent,
+    input: &CreateEvent,
     series_id: Option<&str>,
-    at: &str,
-) -> Result<PlannerEvent> {
+) -> Result<EventRow> {
     let title = required_title(&input.title, "event")?;
     let (start, end, timezone) = validate_event_range(
         input.all_day,
@@ -167,7 +176,7 @@ pub(super) fn insert_event(
         &input.end_value,
         &input.timezone,
     )?;
-    let recurrence_rule = super::recurrence::normalize_rule(input.recurrence_rule)?;
+    let recurrence_rule = super::recurrence::normalize_rule(input.recurrence_rule.clone())?;
     if let Some(rule) = &recurrence_rule {
         super::recurrence::ensure_occurs(input.all_day, &start, &timezone, rule)?;
     }
@@ -190,12 +199,29 @@ pub(super) fn insert_event(
     }
     let participants = input
         .participants
-        .into_iter()
+        .iter()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>();
     let participants_json =
         serde_json::to_string(&participants).map_err(|error| Error::Invalid(error.to_string()))?;
+    Ok(EventRow {
+        title,
+        start,
+        end,
+        timezone,
+        recurrence_rule,
+        participants_json,
+    })
+}
+
+pub(super) fn insert_event(
+    tx: &Transaction<'_>,
+    input: CreateEvent,
+    series_id: Option<&str>,
+    at: &str,
+) -> Result<PlannerEvent> {
+    let row = validated_event(tx, &input, series_id)?;
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO events(id, series_id, title, description, location, meeting_url,
@@ -205,23 +231,90 @@ pub(super) fn insert_event(
         params![
             id,
             series_id,
-            title,
+            row.title,
             input.description,
             input.location,
             normalize_optional(input.meeting_url),
-            participants_json,
+            row.participants_json,
             input.epic_id,
             normalize_optional(input.color),
             input.all_day,
-            start,
-            end,
-            timezone,
-            recurrence_rule,
+            row.start,
+            row.end,
+            row.timezone,
+            row.recurrence_rule,
             at
         ],
     )
     .map_err(sql_error)?;
     event_in(tx, &id)
+}
+
+/// Rewrites an occurrence's existing replacement, so editing one occurrence again doesn't leave
+/// the previous replacement behind.
+fn overwrite_replacement(
+    tx: &Transaction<'_>,
+    id: &str,
+    series_id: &str,
+    input: CreateEvent,
+    at: &str,
+) -> Result<PlannerEvent> {
+    let row = validated_event(tx, &input, Some(series_id))?;
+    tx.execute(
+        "UPDATE events SET title = ?2, description = ?3, location = ?4, meeting_url = ?5,
+          participants_json = ?6, epic_id = ?7, color = ?8, all_day = ?9,
+          start_value = ?10, end_value = ?11, timezone = ?12, recurrence_rule = NULL,
+          archived_at = NULL, trashed_at = NULL, revision = revision + 1, updated_at = ?13
+         WHERE id = ?1",
+        params![
+            id,
+            row.title,
+            input.description,
+            input.location,
+            normalize_optional(input.meeting_url),
+            row.participants_json,
+            input.epic_id,
+            normalize_optional(input.color),
+            input.all_day,
+            row.start,
+            row.end,
+            row.timezone,
+            at
+        ],
+    )
+    .map_err(sql_error)?;
+    event_in(tx, id)
+}
+
+/// The replacement an exception of `series_id` points at, if it still exists.
+fn current_replacement(
+    tx: &Transaction<'_>,
+    series_id: &str,
+    occurrence_key: &str,
+) -> Result<Option<String>> {
+    tx.query_row(
+        "SELECT e.id FROM event_exceptions x JOIN events e ON e.id = x.replacement_event_id
+         WHERE x.series_id = ?1 AND x.occurrence_key = ?2 AND e.series_id = ?1",
+        params![series_id, occurrence_key],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
+/// Replacements nothing points at any more are kept (imports and history refer to them) but
+/// put in Trash, out of every listing.
+fn retire_replacements(tx: &Transaction<'_>, series_id: &str, at: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE events SET archived_at = COALESCE(archived_at, ?2),
+          trashed_at = COALESCE(trashed_at, ?2), updated_at = ?2
+         WHERE series_id = ?1 AND trashed_at IS NULL AND id NOT IN (
+           SELECT replacement_event_id FROM event_exceptions
+           WHERE series_id = ?1 AND replacement_event_id IS NOT NULL)",
+        params![series_id, at],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 impl PlannerStore {
@@ -493,6 +586,13 @@ impl PlannerStore {
             ],
         )
         .map_err(sql_error)?;
+        // A series that stops repeating has no occurrences to cancel or replace: its old
+        // exceptions would otherwise hide or replace the single event.
+        if recurrence_rule.is_none() {
+            tx.execute("DELETE FROM event_exceptions WHERE series_id = ?1", [id])
+                .map_err(sql_error)?;
+            retire_replacements(&tx, id, &at)?;
+        }
         let after = event_in(&tx, id)?;
         record_activity(
             &tx,
@@ -517,6 +617,11 @@ impl PlannerStore {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", id, expected_revision)?;
         let before = event_in(&tx, id)?;
+        if before.series_id.is_some() {
+            return Err(Error::Invalid(
+                "this is one occurrence of a series: cancel or edit it through the series".into(),
+            ));
+        }
         let at = now();
         match action {
             "archived" => {
@@ -599,6 +704,7 @@ impl PlannerStore {
             params![series_id, occurrence_key],
         )
         .map_err(sql_error)?;
+        retire_replacements(&tx, series_id, &at)?;
         tx.execute(
             "UPDATE events SET revision = revision + 1, updated_at = ?2 WHERE id = ?1",
             params![series_id, at],
@@ -611,6 +717,49 @@ impl PlannerStore {
             &at,
             "occurrence-cancelled",
             &format!("Cancelled occurrence {occurrence_key}"),
+            Some(serde_json::to_value(&before).unwrap()),
+            Some(serde_json::to_value(&after).unwrap()),
+        )?;
+        bump_store_revision(&tx, &at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(after)
+    }
+
+    /// Brings back an occurrence that was cancelled or replaced, as the series has it.
+    pub fn restore_event_occurrence(
+        &mut self,
+        series_id: &str,
+        expected_revision: i64,
+        occurrence_key: &str,
+    ) -> Result<PlannerEvent> {
+        let tx = super::write_transaction(&mut self.conn)?;
+        expect_revision(&tx, "events", series_id, expected_revision)?;
+        let before = event_in(&tx, series_id)?;
+        let removed = tx
+            .execute(
+                "DELETE FROM event_exceptions WHERE series_id = ?1 AND occurrence_key = ?2",
+                params![series_id, occurrence_key],
+            )
+            .map_err(sql_error)?;
+        if removed == 0 {
+            return Err(Error::NotFound(format!(
+                "no cancelled or edited occurrence {occurrence_key} in planner event/{series_id}"
+            )));
+        }
+        let at = now();
+        retire_replacements(&tx, series_id, &at)?;
+        tx.execute(
+            "UPDATE events SET revision = revision + 1, updated_at = ?2 WHERE id = ?1",
+            params![series_id, at],
+        )
+        .map_err(sql_error)?;
+        let after = event_in(&tx, series_id)?;
+        record_activity(
+            &tx,
+            ("event", series_id),
+            &at,
+            "occurrence-restored",
+            &format!("Restored occurrence {occurrence_key}"),
             Some(serde_json::to_value(&before).unwrap()),
             Some(serde_json::to_value(&after).unwrap()),
         )?;
@@ -635,7 +784,10 @@ impl PlannerStore {
             ));
         }
         let at = now();
-        let replacement = insert_event(&tx, input, Some(series_id), &at)?;
+        let replacement = match current_replacement(&tx, series_id, occurrence_key)? {
+            Some(existing) => overwrite_replacement(&tx, &existing, series_id, input, &at)?,
+            None => insert_event(&tx, input, Some(series_id), &at)?,
+        };
         tx.execute(
             "INSERT INTO event_exceptions(series_id, occurrence_key, action, replacement_event_id)
              VALUES (?1, ?2, 'replaced', ?3)
@@ -643,6 +795,7 @@ impl PlannerStore {
             params![series_id, occurrence_key, replacement.id],
         )
         .map_err(sql_error)?;
+        retire_replacements(&tx, series_id, &at)?;
         tx.execute(
             "UPDATE events SET revision = revision + 1, updated_at = ?2 WHERE id = ?1",
             params![series_id, at],
@@ -675,11 +828,26 @@ impl PlannerStore {
 
         let events = self.list_events(false, false)?;
         let mut event_occurrences = Vec::new();
+        let mut skipped = Vec::new();
         for event in events {
-            let exceptions = series_exceptions(&self.conn, &event.id)?;
-            // One event that cannot be expanded must not fail the whole range.
-            let Ok(expanded_keys) = super::recurrence::expand(&event, from_date, to_date) else {
-                continue;
+            // Only a repeating series has occurrences an exception can name.
+            let exceptions = if event.recurrence_rule.is_some() {
+                series_exceptions(&self.conn, &event.id)?
+            } else {
+                Exceptions::new()
+            };
+            // One event that cannot be expanded must not fail the whole range, but it is
+            // reported rather than silently missing.
+            let expanded_keys = match super::recurrence::expand(&event, from_date, to_date) {
+                Ok(expanded) => expanded,
+                Err(error) => {
+                    skipped.push(SkippedEvent {
+                        event_id: event.id.clone(),
+                        title: event.title.clone(),
+                        reason: error.to_string(),
+                    });
+                    continue;
+                }
             };
             for (key, start, end) in expanded_keys {
                 if let Some((action, replacement_id)) =
@@ -825,6 +993,7 @@ impl PlannerStore {
                 .into_iter()
                 .map(|(date, minutes)| DayWorkload { date, minutes })
                 .collect(),
+            skipped,
         })
     }
 }
@@ -1035,6 +1204,16 @@ impl PlannerService {
     ) -> Result<PlannerEvent> {
         self.write_store()?
             .replace_event_occurrence(series_id, revision, occurrence_key, input)
+    }
+
+    pub fn restore_event_occurrence(
+        &self,
+        series_id: &str,
+        revision: i64,
+        occurrence_key: &str,
+    ) -> Result<PlannerEvent> {
+        self.write_store()?
+            .restore_event_occurrence(series_id, revision, occurrence_key)
     }
 
     pub fn calendar_range(&self, from: &str, to: &str) -> Result<CalendarRange> {

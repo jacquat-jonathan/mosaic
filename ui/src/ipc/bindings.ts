@@ -388,6 +388,8 @@ export type CalendarRange = {
 	due_markers: DueMarker[],
 	unscheduled_tasks: PlannerTask[],
 	workload: DayWorkload[],
+	/**  Events that exist but could not be shown in this range, and why. */
+	skipped?: SkippedEvent[],
 };
 
 export type CalendarWorkSession = {
@@ -1104,6 +1106,12 @@ export type SearchHit = {
 export type ServerEntry = {
 	command: string,
 	args: string[],
+};
+
+export type SkippedEvent = {
+	event_id: string,
+	title: string,
+	reason: string,
 };
 
 /**  What a person can start a workflow on: a note, text selected in one, or a Board task. */

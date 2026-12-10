@@ -453,6 +453,17 @@ describe("planner calendar container", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh calendar" }));
     expect(await screen.findByText("refresh failed")).toBeTruthy();
   });
+  it("says which events can't be shown instead of hiding them silently", async () => {
+    vi.mocked(api.plannerCalendarRange).mockResolvedValue({
+      ...calendarRange,
+      skipped: [{ event_id: "busy", title: "Busy", reason: "calendar recurrence is too costly to expand" }],
+    });
+    render(<CalendarView initialMode="week" />);
+    expect(
+      await screen.findByText(/1 event can't be shown here: Busy \(calendar recurrence is too costly to expand\)/),
+    ).toBeTruthy();
+  });
+
   it("day failures remain explicit and can be retried", async () => {
     vi.mocked(api.plannerCalendarRange).mockRejectedValue(new Error("calendar offline"));
     render(<CalendarView initialMode="day" />);

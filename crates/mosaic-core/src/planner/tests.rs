@@ -2809,3 +2809,189 @@ fn an_event_whose_repeat_rule_ends_before_it_starts_is_refused() {
         1
     );
 }
+
+fn update_from(event: &PlannerEvent, input: CreateEvent) -> UpdateEvent {
+    UpdateEvent {
+        expected_revision: event.revision,
+        title: input.title,
+        description: input.description,
+        location: input.location,
+        meeting_url: input.meeting_url,
+        participants: input.participants,
+        epic_id: input.epic_id,
+        color: input.color,
+        all_day: input.all_day,
+        start_value: input.start_value,
+        end_value: input.end_value,
+        timezone: input.timezone,
+        recurrence_rule: input.recurrence_rule,
+    }
+}
+
+fn titles_by_day(store: &PlannerStore, from: &str, to: &str) -> Vec<(String, String)> {
+    store
+        .calendar_range(from, to)
+        .unwrap()
+        .events
+        .into_iter()
+        .map(|item| (item.start_value[..10].to_string(), item.title))
+        .collect()
+}
+
+#[test]
+fn imported_exceptions_survive_a_change_of_the_series_time() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:weekly@example.test\r\nDTSTART;TZID=Europe/Zurich:20261005T090000\r\nDTEND;TZID=Europe/Zurich:20261005T100000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE;TZID=Europe/Zurich:20261012T090000\r\nSUMMARY:Weekly\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:weekly@example.test\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261019T090000\r\nDTSTART;TZID=Europe/Zurich:20261020T140000\r\nDTEND;TZID=Europe/Zurich:20261020T150000\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    let preview = store
+        .preview_ical_import("file:test.ics", content, "Europe/Zurich")
+        .unwrap();
+    let keys = preview
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&preview, &keys, false).unwrap();
+    let expected = vec![
+        ("2026-10-05".to_string(), "Weekly".to_string()),
+        ("2026-10-20".to_string(), "Moved".to_string()),
+        ("2026-10-26".to_string(), "Weekly".to_string()),
+    ];
+    assert_eq!(titles_by_day(&store, "2026-10-05", "2026-10-30"), expected);
+    // Move the series from 09:00 to 10:00.
+    let series = store
+        .list_events(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.title == "Weekly")
+        .unwrap();
+    let mut moved = zurich_event(
+        "2026-10-05T08:00:00Z",
+        "2026-10-05T09:00:00Z",
+        Some("FREQ=WEEKLY"),
+    );
+    moved.title = "Weekly".into();
+    store
+        .update_event(&series.id, update_from(&series, moved))
+        .unwrap();
+    assert_eq!(titles_by_day(&store, "2026-10-05", "2026-10-30"), expected);
+}
+
+#[test]
+fn a_series_that_stops_repeating_drops_its_exceptions() {
+    let mut store = in_memory();
+    let daily = zurich_event(
+        "2026-03-02T08:00:00Z",
+        "2026-03-02T09:00:00Z",
+        Some("FREQ=DAILY"),
+    );
+    let series = store.create_event(daily.clone()).unwrap();
+    let series = store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-03-02")
+        .unwrap();
+    let once = CreateEvent {
+        recurrence_rule: None,
+        ..daily
+    };
+    store
+        .update_event(&series.id, update_from(&series, once))
+        .unwrap();
+    assert_eq!(
+        titles_by_day(&store, "2026-03-01", "2026-03-05"),
+        vec![("2026-03-02".to_string(), "Standup".to_string())]
+    );
+    assert!(!store.export_ical().unwrap().contains("EXDATE"));
+}
+
+#[test]
+fn replacements_are_reused_and_refuse_lifecycle_calls() {
+    let mut store = in_memory();
+    let series = store
+        .create_event(zurich_event(
+            "2026-03-02T08:00:00Z",
+            "2026-03-02T09:00:00Z",
+            Some("FREQ=DAILY"),
+        ))
+        .unwrap();
+    let edit = |start: &str, end: &str| zurich_event(start, end, None);
+    let first = store
+        .replace_event_occurrence(
+            &series.id,
+            series.revision,
+            "2026-03-03",
+            edit("2026-03-03T10:00:00Z", "2026-03-03T11:00:00Z"),
+        )
+        .unwrap();
+    let revision = store.list_events(false, false).unwrap()[0].revision;
+    let second = store
+        .replace_event_occurrence(
+            &series.id,
+            revision,
+            "2026-03-03",
+            edit("2026-03-03T12:00:00Z", "2026-03-03T13:00:00Z"),
+        )
+        .unwrap();
+    assert_eq!(
+        first.id, second.id,
+        "editing an occurrence again reuses its replacement"
+    );
+    let error = store
+        .archive_event(&second.id, second.revision)
+        .unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)), "{error:?}");
+    let shown = store
+        .calendar_range("2026-03-03", "2026-03-03")
+        .unwrap()
+        .events;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].start_value, "2026-03-03T12:00:00.000Z");
+}
+
+#[test]
+fn a_cancelled_occurrence_can_be_restored_and_broken_events_are_reported() {
+    let mut store = in_memory();
+    let series = store
+        .create_event(zurich_event(
+            "2026-03-02T08:00:00Z",
+            "2026-03-02T09:00:00Z",
+            Some("FREQ=DAILY"),
+        ))
+        .unwrap();
+    let series = store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-03-03")
+        .unwrap();
+    assert!(
+        store
+            .calendar_range("2026-03-03", "2026-03-03")
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let series = store
+        .restore_event_occurrence(&series.id, series.revision, "2026-03-03")
+        .unwrap();
+    assert_eq!(
+        store
+            .calendar_range("2026-03-03", "2026-03-03")
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .restore_event_occurrence(&series.id, series.revision, "2026-03-03")
+            .is_err()
+    );
+
+    // Far too many steps to reach the range: shown nowhere, but reported.
+    let mut busy = zurich_event(
+        "1970-01-01T00:00:00Z",
+        "1970-01-01T00:00:01Z",
+        Some("FREQ=SECONDLY;COUNT=2000000000"),
+    );
+    busy.title = "Busy".into();
+    let busy = store.create_event(busy).unwrap();
+    let range = store.calendar_range("2026-03-03", "2026-03-03").unwrap();
+    assert_eq!(range.skipped.len(), 1);
+    assert_eq!(range.skipped[0].event_id, busy.id);
+}

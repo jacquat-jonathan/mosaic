@@ -8,7 +8,7 @@ import { useWorkspace } from "./workspace";
 import { loadVaultPreferences, vaultPrefs } from "./vaultPreferences";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
-import { leaveAllDrafts } from "./drafts";
+import { leaveWorkspace } from "./unsaved";
 import { isHiddenPath } from "../hidden";
 
 export function parentOf(path: string): string {
@@ -188,8 +188,16 @@ export const useVault = create<VaultState>((set, get) => {
           if (preserve && previous?.root !== path) return;
           const request = ++activationRequest;
           const requested = () => request === activationRequest;
+          let detached = false;
           try {
-            if (!preserve && !(await leaveAllDrafts())) return;
+            if (!preserve) {
+              if (!(await leaveWorkspace("switch"))) return;
+              if (!requested()) return;
+              // Everything is saved (or knowingly discarded): the old tabs go before the host
+              // switches, so no autosave can reach the new vault with an old note's path.
+              useWorkspace.getState().detach();
+              detached = true;
+            }
             const vault = await api.openVault(path);
             if (!requested()) return;
             if (preserve) {
@@ -208,8 +216,12 @@ export const useVault = create<VaultState>((set, get) => {
                   .filter((p) => !p.startsWith("mosaic:"))
                   .map((p) => useWorkspace.getState().externalChange(p)),
               );
+              // Retries saves that failed while the vault was away.
+              if (requested() && get().vault === vault) await useWorkspace.getState().flushAll();
               return;
             }
+            // Anything opened from the old tree while the host was switching is dropped too.
+            useWorkspace.getState().detach();
             set({
               vault,
               entries: [],
@@ -250,6 +262,12 @@ export const useVault = create<VaultState>((set, get) => {
             if (!requested()) return;
             const message = errorMessage(e);
             if (requested()) set({ error: message });
+            // The open failed: the host stayed on the last vault, so its tabs come back.
+            const last = get().vault;
+            if (detached && last) {
+              useWorkspace.getState().detach();
+              await useWorkspace.getState().restoreLayout(last.root);
+            }
           }
         });
       activationQueue = pending;

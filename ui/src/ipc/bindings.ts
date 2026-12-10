@@ -216,6 +216,10 @@ export const commands = {
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
+	/**  The main window heard a quit or close request and is saving its notes. */
+	holdQuit: () => __TAURI_INVOKE<void>("hold_quit"),
+	/**  The main window's answer to a quit or close request: go ahead, or stay open. */
+	finishQuit: (proceed: boolean) => __TAURI_INVOKE<void>("finish_quit", { proceed }),
 	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
 	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
 	/**  Opens the quick capture window (the menu item and the command palette). */

@@ -1155,7 +1155,11 @@ let mockDesktopState: DesktopState = { state: "not-configured" };
 export const mockCommands: typeof commands = {
   indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null }),
   rebuildIndex: async () => {
-    emit("index-health", { root: mockRoot, health: { status: "healthy", watching: true, diagnostic: null } });
+    emit("index-health", {
+      session: mockSession(),
+      root: mockRoot,
+      health: { status: "healthy", watching: true, diagnostic: null },
+    });
     return null;
   },
   openVault: async (path) => {
@@ -2907,6 +2911,9 @@ export const mockCommands: typeof commands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
+  // The browser has no app to quit (api.ts answers quit requests only inside Tauri).
+  holdQuit: async () => {},
+  finishQuit: async () => {},
   // No global shortcuts or second window in the browser: `?window=capture` shows the form instead.
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
@@ -3277,6 +3284,8 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   unlinked_mentions: ["unlinkedMentions", ["path"]],
   print_window: ["printWindow", []],
   sync_menu: ["syncMenu", ["items"]],
+  hold_quit: ["holdQuit", []],
+  finish_quit: ["finishQuit", ["proceed"]],
   set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
   show_capture: ["showCapture", []],
   hide_capture: ["hideCapture", []],

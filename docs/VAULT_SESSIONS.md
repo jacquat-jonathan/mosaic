@@ -22,7 +22,14 @@ restoration, so a later failed open leaves both sides on the last successful vau
 `vaultOperation`, then checks it after awaits before applying results or launching
 follow-up work. Root equality alone is insufficient: A → B → A and same-root
 reconnects must discard old results. Workspace saves retain their captured root and
-expected hash; reconnects preserve dirty buffers while invalidating old acknowledgements.
+expected hash.
+
+Switching vaults first saves every dirty buffer (asking before dropping one that can't
+be saved), then detaches the workspace before native activation starts and again in
+the same tick as `set({ vault })`, so no buffer or autosave outlives its activation; a
+failed open restores the last vault's layout. Reconnects preserve dirty buffers while
+invalidating old acknowledgements, then save them again. Quitting and closing the main
+window go through the same flush (`src-tauri/src/quit.rs`).
 
 The browser mock emits the same session fields as the native host. Legacy test
 fixtures without a token are accepted only while their active fixture has no token.

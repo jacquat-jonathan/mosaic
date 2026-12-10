@@ -14,6 +14,7 @@ mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
 mod planner;
+mod quit;
 mod tessera;
 mod update;
 mod window_state;
@@ -1122,6 +1123,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::cancel_update,
             update::finish_update,
             menu::sync_menu,
+            quit::hold_quit,
+            quit::finish_quit,
             capture::set_capture_shortcut,
             capture::show_capture,
             capture::hide_capture,
@@ -1151,9 +1154,17 @@ pub fn run() {
         .manage(chat::ChatState::default())
         .manage(tessera::TesseraState::default())
         .manage(menu::MenuState::default())
+        .manage(quit::QuitState::default())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             capture::on_window_event(window, event);
+            // Quitting by closing the main window: its notes are saved (or knowingly discarded) first.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && !quit::allow(window.app_handle(), quit::Kind::Close)
+            {
+                api.prevent_close();
+            }
             // Only the main window's place is remembered.
             if window.label() == "main"
                 && matches!(

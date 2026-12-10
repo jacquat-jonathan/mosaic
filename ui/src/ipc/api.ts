@@ -250,6 +250,9 @@ export const api = {
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),
+  /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
+  holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
+  finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),
 };
 
 /** Asks the user for a folder with the native dialog (or a prompt-free mock in the browser). */
@@ -402,5 +405,7 @@ async function listenTo<T>(name: string, cb: (payload: T) => void): Promise<() =
 
 /** A native menu item was chosen; the payload is the command id (see src-tauri/src/menu.rs). */
 export const onMenuCommand = (cb: (id: string) => void) => listenTo<string>("menu-command", cb);
+/** ⌘Q, or closing the main window: save what can be saved, then answer with `api.finishQuit`. */
+export const onQuitRequested = (cb: () => void) => listenTo<void>("quit-requested", cb);
 export const onUpdateLog = (cb: (line: string) => void) => listenTo<string>("update-log", cb);
 export const onUpdateDone = (cb: (d: UpdateDone) => void) => listenTo<UpdateDone>("update-done", cb);

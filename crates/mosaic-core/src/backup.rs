@@ -350,7 +350,17 @@ pub fn create(
         snapshot(&planner, &dest)?;
         manifest.planner_schema = Some(check_planner(&dest)?);
     }
-    let settings = Settings::try_load_in(support).map_err(|e| io(support, e))?;
+    // A notes-only bundle uses the settings just to count calendars: it goes ahead without them.
+    let settings = match Settings::try_load_in(support) {
+        Ok(settings) => settings,
+        Err(e) if options.include_private_state => return Err(io(support, e)),
+        Err(e) => {
+            manifest.warnings.push(format!(
+                "Mosaic's settings can't be read ({e}), so calendar subscriptions that need reconnecting are unknown."
+            ));
+            Settings::default()
+        }
+    };
     let identity = crate::vault_id::peek(&root)?;
     let subscriptions = settings.other.get("calendar_subscriptions");
     let calendars = identity
@@ -1084,5 +1094,32 @@ mod tests {
             })
             .collect();
         assert!(leftovers.is_empty());
+    }
+    #[test]
+    fn a_notes_only_backup_goes_ahead_when_the_settings_cant_be_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        fs::write(support.join("settings.json"), "{ half").unwrap();
+        let bundle = temp.path().join("bundle");
+        let manifest = create(&vault, &bundle, &support, BackupOptions::default()).unwrap();
+        assert!(
+            manifest
+                .warnings
+                .iter()
+                .any(|w| w.contains("settings can't be read")),
+            "{:?}",
+            manifest.warnings
+        );
+        assert!(bundle.join("content/Note.md").is_file());
+        // Private state needs them: refused.
+        let err = create(
+            &vault,
+            &temp.path().join("full"),
+            &support,
+            BackupOptions {
+                include_private_state: true,
+            },
+        );
+        assert!(err.is_err());
     }
 }

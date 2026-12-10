@@ -37,3 +37,11 @@ test("native placeholder breaks and whitespace at formatting boundaries stay val
   cell.innerHTML = "<b></b>";
   expect(cellMarkdown(cell)).toBe("");
 });
+
+test("double brackets in a code span stay literal in a cell and through an edit", () => {
+  const cell = document.createElement("td");
+  renderCellMarkdown(cell, "`[[Note]]`");
+  expect(cell.querySelector("code")?.textContent).toBe("[[Note]]");
+  expect(cell.querySelector("[data-target]")).toBeNull();
+  expect(cellMarkdown(cell)).toBe("`[[Note]]`");
+});

@@ -180,6 +180,33 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("a reminder on a card", () => {
+  const at = "2099-01-05T08:00:00Z";
+  const chip = (name: string) => screen.getByRole("article", { name }).querySelector(".reminder-chip");
+
+  it("shows a bell with the time on open tasks, not on done or archived ones", async () => {
+    vi.mocked(api.plannerTasks).mockImplementation(async (historical) =>
+      historical
+        ? [task("archived-task", "new", { epic_id: "archived", archived_at: "2026-10-02", remind_at: at })]
+        : [
+            task("t1", "new", { remind_at: at }),
+            task("t2", "in-progress", { epic_id: "e2" }),
+            task("t3", "done", { remind_at: at }),
+          ],
+    );
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    expect(chip("Task t1")?.textContent).toMatch(/^Reminder /);
+    expect(chip("Task t1")?.getAttribute("title")).toMatch(/^Reminder /);
+    expect(chip("Task t2")).toBeNull();
+    expect(chip("Task t3")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    await screen.findByText("Task archived-task");
+    expect(chip("Task archived-task")).toBeNull();
+  });
+});
+
 describe("a task opened from elsewhere", () => {
   const request = (id: string) => act(async () => openBoardTask(id));
   const editor = () => screen.queryByTestId("task-editor")?.textContent ?? null;

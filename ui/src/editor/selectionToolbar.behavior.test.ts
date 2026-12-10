@@ -9,7 +9,7 @@ import * as watch from "../state/runOnWatch";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { type EditorContext, editorContext } from "./context";
-import { addWebLink, selectionFormatting } from "./selectionToolbar";
+import { addNoteLink, addWebLink, selectionFormatting } from "./selectionToolbar";
 
 // jsdom has no layout; CodeMirror measures text ranges after each update.
 beforeAll(() => {
@@ -226,4 +226,25 @@ test.each([
   loaded([]);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(useUi.getState().menu).toBeNull();
+});
+
+test("linking text to a note whose name a wikilink can't hold writes a Markdown link", () => {
+  const view = editor();
+  view.state = EditorState.create({
+    doc: "Chosen",
+    selection: { anchor: 0, head: 6 },
+    extensions: [editorContext.of({ path: "Lessons/Intro.md" } as EditorContext)],
+  });
+  const entry = (path: string) => ({ path, name: path, is_dir: false, kind: "markdown", size: 0, mtime: 0 }) as const;
+  useVault.setState({ entries: [entry("Lessons/Intro.md"), entry("C# Basics.md"), entry("Plain.md")] });
+  expect(addNoteLink(view as unknown as EditorView)).toBe(true);
+  useUi.getState().picker!.onPick({ id: "C# Basics.md", label: "C# Basics" });
+  expect(view.dispatch).toHaveBeenLastCalledWith(
+    expect.objectContaining({ changes: { from: 0, to: 6, insert: "[Chosen](../C%23%20Basics.md)" } }),
+  );
+  addNoteLink(view as unknown as EditorView);
+  useUi.getState().picker!.onPick({ id: "Plain.md", label: "Plain" });
+  expect(view.dispatch).toHaveBeenLastCalledWith(
+    expect.objectContaining({ changes: { from: 0, to: 6, insert: "[[Plain|Chosen]]" } }),
+  );
 });

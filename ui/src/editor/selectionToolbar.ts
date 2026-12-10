@@ -4,7 +4,7 @@ import { useAttention } from "../state/attention";
 import { runWorkflowItem, workflowsFor } from "../state/runOn";
 import { showMenuWhenReady, useUi } from "../state/ui";
 import { useVault } from "../state/vault";
-import { linkTextFor } from "../links";
+import { linkTextFor, markdownLinkFor, wikiSafe } from "../links";
 import { editorContext } from "./context";
 import { APP_THEME_TOKENS } from "../design-system/appTheme";
 import { useSettings } from "../state/settings";
@@ -123,7 +123,11 @@ export function addNoteLink(view: EditorView): boolean {
       if (!view.dom.isConnected || useVault.getState().vault?.root !== vault.vault?.root) return;
       const target = linkTextFor(item.id, vault.entries, fromPath);
       const natural = target.split("/").pop() ?? target;
-      const replacement = capture.text === natural ? `[[${target}]]` : `[[${target}|${capture.text}]]`;
+      const replacement = !wikiSafe(target)
+        ? markdownLinkFor(capture.text, item.id, fromPath)
+        : capture.text === natural
+          ? `[[${target}]]`
+          : `[[${target}|${capture.text}]]`;
       replaceCaptured(view, capture, replacement);
     },
   });

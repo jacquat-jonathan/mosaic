@@ -52,7 +52,7 @@ export function linkLabel(l: WikiLink): string {
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** Joins `rel` (which may contain `..` and `.`) onto `dir`; null if it climbs above the vault root. */
-function joinRelative(dir: string, rel: string): string | null {
+export function joinRelative(dir: string, rel: string): string | null {
   const parts = dir.split("/").filter(Boolean);
   for (const seg of rel.split("/")) {
     if (seg === "" || seg === ".") continue;
@@ -203,3 +203,7 @@ export function markdownUrlFor(path: string, fromPath: string): string {
   const segs = [...Array<string>(fromParts.length - common).fill(".."), ...toParts.slice(common)];
   return segs.map(encodeUrlText).join("/");
 }
+
+/** A Markdown link to `path` from `fromPath`, for names `[[…]]` can't hold. Brackets in the label are escaped. */
+export const markdownLinkFor = (label: string, path: string, fromPath: string) =>
+  `[${label.replace(/[\\[\]]/g, "\\$&")}](${markdownUrlFor(path, fromPath)})`;

@@ -13,6 +13,7 @@ import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
 import { CALENDAR_TAB } from "./views/specialTabs";
+import { markdownLinkFor, wikiSafe } from "./links";
 
 /** Folder for a new note, per Settings › "New notes go in". */
 export function newNoteDir(): string {
@@ -143,23 +144,12 @@ export async function duplicatePath(path: string) {
   }
 }
 
-/** The shortest `[[link]]` that resolves to `path`: the bare name unless another file shares it. */
+/**
+ * The shortest `[[link]]` that resolves to `path`: the bare name unless another file shares it. A name
+ * `[[…]]` can't hold (`#`, `^`, `|`, brackets) and the Markdown link style get a relative Markdown link.
+ */
 export function wikilinkFor(path: string, from = useWorkspace.getState().activePath() ?? ""): string {
-  if (vaultPrefs().link_style === "markdown") {
-    const parts = parentOf(from).split("/").filter(Boolean);
-    const target = path.split("/");
-    while (parts.length && target.length && parts[0] === target[0]) {
-      parts.shift();
-      target.shift();
-    }
-    const relative = [...parts.map(() => ".."), ...target]
-      .map((segment) => encodeURIComponent(segment).replaceAll("(", "%28").replaceAll(")", "%29"))
-      .join("/");
-    const label = baseName(path)
-      .replace(/\.md$/i, "")
-      .replace(/[\\[\]]/g, "\\$&");
-    return `[${label}](${relative})`;
-  }
+  if (vaultPrefs().link_style === "markdown") return markdownLinkFor(baseName(path).replace(/\.md$/i, ""), path, from);
   const name = baseName(path);
   const md = kindOf(path) === "markdown";
   const bare = md ? name.replace(/\.(md|markdown)$/i, "") : name;
@@ -167,7 +157,7 @@ export function wikilinkFor(path: string, from = useWorkspace.getState().activeP
     .getState()
     .entries.some((e) => !e.is_dir && e.path !== path && e.name.toLowerCase() === name.toLowerCase());
   const target = clash ? (md ? path.replace(/\.(md|markdown)$/i, "") : path) : bare;
-  return `[[${target}]]`;
+  return wikiSafe(target) ? `[[${target}]]` : markdownLinkFor(bare, path, from);
 }
 
 export async function copyText(text: string) {

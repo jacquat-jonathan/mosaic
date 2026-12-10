@@ -700,7 +700,7 @@ const linkClicks = EditorView.domEventHandlers({
     else if (el.dataset.href) {
       const href = el.dataset.href;
       if (isExternal(href)) ctx.openExternal(href);
-      else ctx.openLink(markdownLinkPath(href).replace(/\.md$/i, ""), e.metaKey);
+      else ctx.openLink(markdownLinkPath(href), e.metaKey, true);
     }
     return true;
   },

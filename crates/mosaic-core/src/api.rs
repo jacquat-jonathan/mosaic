@@ -2095,8 +2095,13 @@ impl LinkService {
             )));
         };
         let files = self.reading().file_set()?;
-        let link_text = wiki_text_for(&files, &normalize(target)?, Some(&file.path));
-        let link = if link_text == matched {
+        let target = normalize(target)?;
+        let link_text = wiki_text_for(&files, &target, Some(&file.path));
+        let link = if !wiki_safe(&link_text) {
+            // `#`, `^`, `|` or brackets in the name can't be written in `[[...]]`.
+            let label = matched.replace(['[', ']'], "");
+            format!("[{label}]({})", markdown_url_for(&target, &file.path))
+        } else if link_text == matched {
             format!("[[{matched}]]")
         } else {
             format!("[[{link_text}|{matched}]]")
@@ -3407,6 +3412,24 @@ mod tests {
             .link_mention("Notes.md", 1, "roadmap", "Roadmap.md")
             .unwrap();
         assert!(text(&w, "Notes.md").starts_with("Talked about the [[Roadmap|roadmap]] today."));
+
+        // A name `[[...]]` can't hold becomes a Markdown link that resolves back to the note.
+        w.files.create("C# Basics.md", "# C#").unwrap();
+        w.files
+            .create("Lessons/Intro.md", "Read C# Basics first.")
+            .unwrap();
+        w.links
+            .link_mention("Lessons/Intro.md", 1, "C# Basics", "C# Basics.md")
+            .unwrap();
+        assert_eq!(
+            text(&w, "Lessons/Intro.md"),
+            "Read [C# Basics](../C%23%20Basics.md) first."
+        );
+        assert_eq!(
+            w.links.backlinks("C# Basics.md").unwrap().len(),
+            1,
+            "the new link counts as a backlink"
+        );
         assert!(
             w.links
                 .unlinked_mentions("Roadmap.md", 10)

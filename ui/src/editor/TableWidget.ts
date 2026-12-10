@@ -33,6 +33,7 @@ import { cellMarkdown, renderCellMarkdown } from "./tableCell";
 import { editTableSource } from "./tableSource";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
+import { markdownLinkPath } from "../markdownSource";
 
 /**
  * A cell to focus once its table is drawn again. `from`–`to` is where the table's widget may now
@@ -237,7 +238,7 @@ export class TableWidget extends WidgetType {
       else {
         const href = link.getAttribute("href") ?? "";
         if (/^(https?:|mailto:)/i.test(href)) ctx.openExternal(href);
-        else if (!/^[a-z]+:/i.test(href)) ctx.openLink(href.replace(/\.md$/i, ""), true);
+        else if (!/^[a-z]+:/i.test(href)) ctx.openLink(markdownLinkPath(href), true, true);
       }
     });
     table.addEventListener("input", (e) => {

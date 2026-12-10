@@ -481,3 +481,16 @@ test("a hidden task state marker moves as one unit and Backspace after it delete
     view.destroy();
   }
 });
+
+test("clicking a rendered Markdown link opens its decoded path as a Markdown link", () => {
+  const doc = "See [tips](C%23%20tips.md#Intro) here\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const link = view.dom.querySelector<HTMLElement>(".cm-link")!;
+    link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true);
+  } finally {
+    view.destroy();
+  }
+});

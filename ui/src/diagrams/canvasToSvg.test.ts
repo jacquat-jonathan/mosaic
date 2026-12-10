@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { canvasToSvg, plainLines } from "./canvasToSvg";
-import { ENDS, SHAPES } from "./shapes";
+import { ENDS, SHAPES, isEnd, isShape } from "./shapes";
 import type { CanvasEdge, CanvasNode } from "../viewers/canvas/jsonCanvas";
 
 test("labels lose Markdown but keep their words", () => {
@@ -139,4 +139,19 @@ test("plain text conversion covers aliases, bare links, HTML, blank lines and ha
     edges: [],
   });
   expect(svg.match(/<text /g)?.length).toBe(1);
+});
+
+test("shape, end and icon names that are inherited object keys are ignored, not drawn", () => {
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    expect(isShape(name), name).toBe(false);
+    expect(isEnd(name), name).toBe(false);
+  }
+  const nodes: CanvasNode[] = [
+    { id: "a", type: "text", x: 0, y: 0, width: 100, height: 60, text: "A", shape: "constructor", icon: "constructor" },
+    { id: "b", type: "text", x: 200, y: 0, width: 100, height: 60, text: "B", shape: "toString" },
+  ];
+  const edges: CanvasEdge[] = [{ id: "e", fromNode: "a", toNode: "b", toEnd: "constructor", fromEnd: "valueOf" }];
+  const svg = canvasToSvg({ nodes, edges }, false);
+  expect(svg).not.toContain("function");
+  expect(svg).not.toContain("[native code]");
 });

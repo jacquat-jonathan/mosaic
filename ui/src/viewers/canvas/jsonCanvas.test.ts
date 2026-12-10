@@ -50,3 +50,19 @@ test("node geometry is always a finite number", () => {
   expect(doc.nodes[0]).toMatchObject({ x: 0, y: 12, width: 0, height: 0 });
   expect(doc.nodes[1]).toEqual({ id: "b", type: "text", x: 5, y: 6 });
 });
+
+test("cards and connections that would throw while drawing are refused, so the canvas opens in Source", () => {
+  const node = { id: "a", type: "text", x: 0, y: 0, width: 10, height: 10 };
+  for (const bad of [
+    { nodes: [{ ...node, text: 5 }] },
+    { nodes: [{ ...node, type: "file", file: ["x"] }] },
+    { nodes: [{ ...node, type: "link", url: {} }] },
+    { nodes: [{ ...node, type: "group", label: 1 }] },
+    { nodes: [node], edges: [null] },
+    { nodes: [node], edges: ["a"] },
+    { nodes: [node], edges: [{ id: "e", fromNode: "a" }] },
+    { nodes: [node], edges: [{ id: "e", fromNode: "a", toNode: "a", label: 2 }] },
+  ])
+    expect(() => parseCanvas(JSON.stringify(bad)), JSON.stringify(bad)).toThrow(CanvasParseError);
+  expect(parseCanvas(JSON.stringify({ nodes: [{ ...node, text: "ok" }], edges: [] })).nodes).toHaveLength(1);
+});

@@ -79,7 +79,7 @@ import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMod
 import { align } from "./align";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
-import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
+import { ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
 import { canvasToMermaid } from "../../diagrams/canvasToMermaid";
 import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
@@ -1174,7 +1174,7 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
         handleClassName="canvas-resize-handle"
       />
       <Handles node={n} />
-      {n.type === "text" && n.icon && ICONS[n.icon] && <CardIcon name={n.icon} color={color} />}
+      {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {n.type === "text" && (
         <TextCard id={n.id} text={n.text ?? ""} onText={data.onText} canvasPath={data.canvasPath} />
       )}
@@ -1193,7 +1193,7 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
 });
 
 function CardIcon({ name, color }: { name: string; color: string | undefined }) {
-  const Icon = ICONS[name];
+  const Icon = iconOf(name)!;
   return (
     <div className="card-icon" aria-hidden>
       <Icon size={34} strokeWidth={1.75} color={color ?? "currentColor"} />
@@ -1234,7 +1234,7 @@ function ShapeCard({
       />
       <Handles node={n} />
       {!css && <ShapeOutline shape={shape} style={style} />}
-      {n.icon && ICONS[n.icon] && <CardIcon name={n.icon} color={color} />}
+      {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {shape === "timing" ? (
         <TimingCard
           id={n.id}

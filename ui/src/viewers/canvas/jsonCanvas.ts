@@ -79,6 +79,25 @@ export function parseCanvas(text: string): CanvasDoc {
     for (const key of ["x", "y", "width", "height"] as const) {
       if (key in n && !Number.isFinite(n[key])) n[key] = Number.isFinite(Number(n[key])) ? Number(n[key]) : 0;
     }
+    // Card text, paths and labels are rendered as strings: anything else would throw while drawing.
+    for (const key of ["text", "file", "subpath", "url", "label"] as const) {
+      if (n[key] !== undefined && typeof n[key] !== "string")
+        throw new CanvasParseError(`Invalid node "${n.id}": "${key}" must be text.`);
+    }
+  }
+  for (const e of edges as unknown[]) {
+    const edge = e as Partial<CanvasEdge> | null;
+    if (
+      !edge ||
+      typeof edge !== "object" ||
+      Array.isArray(edge) ||
+      typeof edge.id !== "string" ||
+      typeof edge.fromNode !== "string" ||
+      typeof edge.toNode !== "string" ||
+      (edge.label !== undefined && typeof edge.label !== "string")
+    ) {
+      throw new CanvasParseError(`Invalid edge: ${String(JSON.stringify(e)).slice(0, 120)}`);
+    }
   }
   return { ...doc, nodes, edges } as CanvasDoc;
 }

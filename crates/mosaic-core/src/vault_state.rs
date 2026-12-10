@@ -29,6 +29,8 @@ pub const APPROVALS_FILE: &str = "workflow-approvals.json";
 /// Present while this Mac has no folder rules of its own for a vault it didn't make the id of (see
 /// `rules_unconfirmed`).
 pub const UNCONFIRMED_FILE: &str = "rules-unconfirmed";
+/// The rule paths (`path_key`) whose folder agents' checks have seen exist (see `vanished_rule`).
+pub const SEEN_FILE: &str = "rule-folders-seen.json";
 
 /// Workflow definitions the person allowed to run without them on this Mac (see `workflow_approval`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -190,6 +192,13 @@ impl VaultState {
             r.path = r.path.nfc().collect();
         }
         self.write(RULES_FILE, &rules)?;
+        // Only folders of current rules are remembered: a rule removed and made again later for a
+        // folder that doesn't exist yet isn't taken for a vanished one.
+        if let Some(seen) = self.read::<Vec<String>>(SEEN_FILE)? {
+            let keys: Vec<String> = rules.iter().map(|r| path_key(&r.path)).collect();
+            let kept: Vec<String> = seen.into_iter().filter(|k| keys.contains(k)).collect();
+            self.write(SEEN_FILE, &kept)?;
+        }
         // The person has set the rules for this vault here.
         match std::fs::remove_file(self.dir.join(UNCONFIRMED_FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(
@@ -198,6 +207,41 @@ impl VaultState {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// Whether a rule's folder that existed is gone now (renamed, moved or deleted outside
+    /// Mosaic): its content may be unprotected wherever it went. `exists` tells whether a rule's
+    /// path is on disk; one seen for the first time is remembered. A rule whose folder was never
+    /// seen (made before its folder) doesn't count.
+    pub fn vanished_rule(
+        &self,
+        rules: &[AgentRule],
+        exists: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        let seen: Vec<String> = self.read(SEEN_FILE)?.unwrap_or_default();
+        let mut found = Vec::new();
+        for rule in rules {
+            let key = path_key(&rule.path);
+            if exists(&rule.path) {
+                if !seen.contains(&key) {
+                    found.push(key);
+                }
+            } else if seen.contains(&key) {
+                return Ok(true);
+            }
+        }
+        if !found.is_empty() {
+            self.locked(|| {
+                let mut seen: Vec<String> = self.read(SEEN_FILE)?.unwrap_or_default();
+                for key in found {
+                    if !seen.contains(&key) {
+                        seen.push(key);
+                    }
+                }
+                self.write(SEEN_FILE, &seen)
+            })?;
+        }
+        Ok(false)
     }
 
     /// Whether the rules were never set on this Mac for a vault that already existed: it may have
@@ -806,6 +850,29 @@ mod tests {
                 .unwrap()
                 .rules_unconfirmed()
         );
+    }
+
+    #[test]
+    fn only_a_ruled_folder_that_was_seen_counts_as_vanished() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, root) = (folder(d.path(), "support"), folder(d.path(), "Vault"));
+        let state = VaultState::open_in(&root, &support).unwrap();
+        let rules = vec![
+            rule("Private", Access::Hidden),
+            rule("Reports", Access::Review),
+        ];
+        let on_disk = |present: &'static [&'static str]| {
+            move |p: &str| present.iter().any(|q| path_key(q) == path_key(p))
+        };
+        // `Reports` was ruled before it was made: never seen, so missing is fine.
+        assert!(!state.vanished_rule(&rules, on_disk(&["Private"])).unwrap());
+        assert!(state.vanished_rule(&rules, on_disk(&[])).unwrap());
+        // Removing the rule forgets the folder; ruled again before it exists, it doesn't count.
+        state
+            .set_rules(vec![rule("Reports", Access::Review)])
+            .unwrap();
+        state.set_rules(rules.clone()).unwrap();
+        assert!(!state.vanished_rule(&rules, on_disk(&[])).unwrap());
     }
 
     #[test]

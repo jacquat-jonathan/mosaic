@@ -684,7 +684,12 @@ impl Context {
         // A ruled folder renamed or moved outside Mosaic leaves its content unprotected wherever it
         // went, so agents are kept out until the person points the rule at it again or removes
         // it. The message names nothing: the folder may be hidden.
-        if rules.iter().any(|r| !self.rule_target_exists(&r.path)) {
+        let vanished = match crate::vault_state::VaultState::peek(self.vault.root()) {
+            Ok(Some(state)) => state.vanished_rule(&rules, |p| self.rule_target_exists(p)),
+            Ok(None) => Ok(false),
+            Err(e) => Err(e),
+        };
+        if vanished.unwrap_or(true) {
             return Err(Error::Denied(
                 "A folder with a rule for AI is missing (renamed, moved or deleted outside Mosaic), so agent access is paused; ask the person to check Settings › AI".into(),
             ));

@@ -128,8 +128,9 @@ export function WorkspaceNotices() {
         <Notice tone="warning" role="alert">
           <span>
             {missingRules.length === 1 ? "A folder" : "Folders"} with a rule for AI{" "}
-            {missingRules.length === 1 ? "is" : "are"} missing: {missingRules.join(", ")}. AI apps are paused until you
-            choose where {missingRules.length === 1 ? "it" : "they"} went or remove the{" "}
+            {missingRules.length === 1 ? "is" : "are"} missing: {missingRules.join(", ")}. If{" "}
+            {missingRules.length === 1 ? "it was" : "they were"} renamed, moved or deleted outside Mosaic, AI apps are
+            paused until you choose where {missingRules.length === 1 ? "it" : "they"} went or remove the{" "}
             {missingRules.length === 1 ? "rule" : "rules"}.
           </span>
           <Button disabled={!!pending} onClick={() => useUi.getState().openSettings("ai")}>

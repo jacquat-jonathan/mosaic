@@ -160,6 +160,7 @@ const task: PlannerTask = {
   completed_at: null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
 };
 
 const external: CalendarOverlayOccurrence = {

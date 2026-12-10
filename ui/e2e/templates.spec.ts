@@ -42,15 +42,29 @@ const render = (page: Page, path: string) =>
   mock<TemplatePreview>(page, "render_template", {
     request: { path, blank: false, template: null, timestamp: "2026-10-28T10:30:00Z", expected_template_hash: null },
   });
-async function save(page: Page) {
-  const button = settings(page).getByRole("button", { name: "Save template settings", exact: true });
-  await button.focus();
-  await page.keyboard.press("Space");
-  await expect(button).toBeDisabled();
+/** Changes save on their own; this waits for the confirmation. */
+async function saved(page: Page) {
   await expect(settings(page).getByText("Template settings saved for this vault.", { exact: true })).toBeVisible();
+  await expect(settings(page).getByText("Unsaved changes", { exact: true })).toHaveCount(0);
 }
 
-test("folder defaults stay staged until saved and preserve inheritance and Blank", async ({ page }) => {
+test("the Templates folder is kept after leaving Settings right away", async ({ page }) => {
+  await openVault(page);
+  await openTemplates(page);
+  const folder = page.getByLabel("Templates folder", { exact: true });
+  await folder.fill("Meta/Templates");
+  // Close Settings before the typing pause ends: the change is saved, not dropped.
+  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await expect.poll(async () => (await config(page)).folder).toBe("Meta/Templates");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections", exact: true })
+    .getByRole("button", { name: "Templates", exact: true })
+    .click();
+  await expect(page.getByLabel("Templates folder", { exact: true })).toHaveValue("Meta/Templates");
+});
+
+test("folder defaults save as you change them and preserve inheritance and Blank", async ({ page }) => {
   await openVault(page);
   const source = "# {{title}}\n\nMeeting template\nDate: {{date}}";
   await seed(page, "Templates/Meeting.md", source);
@@ -59,19 +73,20 @@ test("folder defaults stay staged until saved and preserve inheritance and Blank
   await expect(templates.getByText("No folder defaults yet.", { exact: true })).toBeVisible();
   await templates.getByRole("button", { name: "Add folder default", exact: true }).click();
   await templates.getByLabel("Default template", { exact: true }).selectOption("Templates/Meeting.md");
-  expect((await config(page)).rules).toEqual([]);
-  await expect(templates.getByRole("button", { name: "Preview starter templates", exact: true })).toBeDisabled();
-  await save(page);
+  await saved(page);
   expect((await render(page, "Result.md")).content).toContain("Meeting template");
   await templates.getByRole("button", { name: "Add folder default", exact: true }).click();
+  // Two defaults for the vault root can't be saved: it waits with a hint until the folder is chosen.
+  await expect(templates.getByText(/Not saved yet: choose a different destination folder/)).toBeVisible();
+  expect((await config(page)).rules).toHaveLength(1);
   const rule = templates.getByRole("group", { name: "Default 2", exact: true });
   await rule.getByLabel("Destination folder", { exact: true }).selectOption("Projects");
-  await save(page);
+  await saved(page);
   expect((await render(page, "Projects/Sub/Result.md")).content).toBe("");
   expect((await render(page, "Elsewhere/Result.md")).content).toContain("Meeting template");
   await templates.getByRole("button", { name: "Remove default for Projects", exact: true }).click();
-  expect((await config(page)).rules).toHaveLength(2);
-  await save(page);
+  await saved(page);
+  expect((await config(page)).rules).toHaveLength(1);
   expect((await render(page, "Projects/Sub/Result.md")).content).toContain("Meeting template");
   expect((await mock<{ content: string }>(page, "read_file", { path: "Templates/Meeting.md" })).content).toBe(source);
 });

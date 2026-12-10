@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
 import { useAttention } from "../../state/attention";
+import { NO_FILTERS, useBoardViews } from "../../state/boardViews";
 import { openBoardTask } from "../../state/boardTask";
 import * as watch from "../../state/runOnWatch";
 import { useUi } from "../../state/ui";
@@ -119,6 +120,7 @@ const task = (id: string, status: PlannerTask["status"], overrides: Partial<Plan
   completed_at: status === "done" ? "2026-10-02T00:00:00Z" : null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
   ...overrides,
 });
 
@@ -168,6 +170,7 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+  useBoardViews.setState({ root: "", views: [], filters: NO_FILTERS, epicNames: {} });
   useUi.setState({ confirm: null, prompt: null });
   editorDraft.dirty = false;
   stubLoads();
@@ -177,6 +180,33 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("a reminder on a card", () => {
+  const at = "2099-01-05T08:00:00Z";
+  const chip = (name: string) => screen.getByRole("article", { name }).querySelector(".reminder-chip");
+
+  it("shows a bell with the time on open tasks, not on done or archived ones", async () => {
+    vi.mocked(api.plannerTasks).mockImplementation(async (historical) =>
+      historical
+        ? [task("archived-task", "new", { epic_id: "archived", archived_at: "2026-10-02", remind_at: at })]
+        : [
+            task("t1", "new", { remind_at: at }),
+            task("t2", "in-progress", { epic_id: "e2" }),
+            task("t3", "done", { remind_at: at }),
+          ],
+    );
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    expect(chip("Task t1")?.textContent).toMatch(/^Reminder /);
+    expect(chip("Task t1")?.getAttribute("title")).toMatch(/^Reminder /);
+    expect(chip("Task t2")).toBeNull();
+    expect(chip("Task t3")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    await screen.findByText("Task archived-task");
+    expect(chip("Task archived-task")).toBeNull();
+  });
 });
 
 describe("a task opened from elsewhere", () => {
@@ -702,6 +732,7 @@ describe("planner board", () => {
         created_at: "x",
         updated_at: "x",
         completed_at: null,
+        remind_at: null,
       },
     ]);
     const create = vi.spyOn(api, "createPlannerTodo").mockImplementation(async (input) => ({
@@ -713,6 +744,7 @@ describe("planner board", () => {
       created_at: "x",
       updated_at: "x",
       completed_at: null,
+      remind_at: null,
     }));
     const archiveTask = vi.spyOn(api, "archivePlannerTask");
     const openView = vi.fn();
@@ -836,6 +868,58 @@ describe("planner board", () => {
     useVault.setState({ vault: { root: "/other", name: "Other" } });
     finish("Late task");
     await waitFor(() => expect(create).not.toHaveBeenCalled());
+  });
+});
+
+describe("saved views", () => {
+  it("saves the search and filters under a name and then shows that name instead of Save view…", async () => {
+    const askText = vi.fn(async () => "Unassigned done");
+    useUi.setState({ askText, destination: "notes", leftSidebar: false, message: null });
+    render(<BoardView />);
+    await screen.findByText("Task t1");
+    const save = screen.getByRole("button", { name: "Save view…" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "done" } });
+    fireEvent.change(screen.getByLabelText("Filter by epic"), { target: { value: "__unassigned" } });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    await waitFor(() => expect(useBoardViews.getState().views).toHaveLength(1));
+    expect(useBoardViews.getState().views[0]).toMatchObject({
+      name: "Unassigned done",
+      status: "done",
+      epic: "__unassigned",
+    });
+    expect(screen.queryByRole("button", { name: "Save view…" })).toBeNull();
+    expect(screen.getByText("Unassigned done", { selector: ".board-current-view span" })).toBeTruthy();
+    expect(useUi.getState()).toMatchObject({ destination: "board", leftSidebar: true });
+    expect(useUi.getState().message?.text).toContain("Unassigned done");
+    expect(JSON.parse(localStorage.getItem("mosaic:board-views:/vault")!)).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save view…" })).toBeTruthy();
+    act(() => useBoardViews.getState().apply(useBoardViews.getState().views[0].id));
+    expect((screen.getByLabelText("Filter by status") as HTMLSelectElement).value).toBe("done");
+    expect(screen.getByText("Task t3")).toBeTruthy();
+    expect(screen.queryByText("Task t1")).toBeNull();
+  });
+
+  it("names the epic a view filters, and says so when that epic is gone", async () => {
+    useUi.setState({ askText: vi.fn(async () => "Epic one") });
+    const first = render(<BoardView />);
+    await screen.findByText("Task t1");
+    fireEvent.change(screen.getByLabelText("Filter by epic"), { target: { value: "e1" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save view…" }));
+    await waitFor(() => expect(useBoardViews.getState().views[0]?.epicTitle).toBe("Epic e1"));
+    first.unmount();
+    act(() => useBoardViews.getState().apply(useBoardViews.getState().views[0].id));
+    vi.mocked(api.plannerEpics).mockImplementation(async (historical) => (historical ? [] : [activeEpics[1]]));
+    render(<BoardView />);
+    await waitFor(() =>
+      expect((screen.getByLabelText("Filter by epic") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+        "An epic that's no longer here",
+      ),
+    );
+    expect(screen.queryByText("Task t2")).toBeNull();
   });
 });
 

@@ -1,6 +1,10 @@
-import { AlertTriangle, Bell, CheckCheck, CircleAlert, CircleCheck, Eye, X } from "lucide-react";
+import { AlarmClock, AlertTriangle, Bell, CheckCheck, CircleAlert, CircleCheck, Eye, X } from "lucide-react";
+import { useState } from "react";
 import { Button, IconButton, Notice } from "../design-system/components";
+import { errorMessage } from "../ipc/types";
 import { notificationLabel, type Notification } from "../notifications/registry";
+import type { ReminderSubject } from "../notifications/reminders";
+import { openBoardTask } from "../state/boardTask";
 import { useNotifications } from "../state/notifications";
 import { useUi } from "../state/ui";
 import { ago } from "../time";
@@ -8,6 +12,10 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import "./notificationsView.css";
 
 const icons = { info: CircleCheck, warning: AlertTriangle, error: CircleAlert };
+const SNOOZES = [
+  { minutes: 10, label: "10 min", spoken: "10 minutes" },
+  { minutes: 60, label: "1 hour", spoken: "1 hour" },
+];
 
 export function NotificationsView() {
   const all = useNotifications((s) => s.all);
@@ -15,9 +23,24 @@ export function NotificationsView() {
   const dismissed = useNotifications((s) => s.dismissed);
   const items = all.filter((n) => !dismissed.has(n.id));
   const unread = items.filter((n) => !read.has(n.id)).length;
+  const [snoozing, setSnoozing] = useState<string | null>(null),
+    [error, setError] = useState<string | null>(null);
   const open = (n: Notification) => {
     useNotifications.getState().markRead([n.id]);
-    useUi.getState().openView(n.target.view, n.target.id);
+    // A Board task opens in the Board's editor; other targets are views.
+    if (n.target.view === "board" && n.target.id) openBoardTask(n.target.id);
+    else useUi.getState().openView(n.target.view, n.target.id);
+  };
+  const snooze = async (n: Notification, subject: ReminderSubject, minutes: number) => {
+    setSnoozing(n.id);
+    setError(null);
+    try {
+      await useNotifications.getState().snooze(subject, minutes);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSnoozing(null);
+    }
   };
   return (
     <DesignSystemScope className="workspace-page notifications-view" role="region" aria-label="Notifications">
@@ -34,12 +57,15 @@ export function NotificationsView() {
           </Button>
         </div>
       </header>
+      {error && <Notice tone="error">{error}</Notice>}
       {items.length === 0 ? (
-        <Notice>You're all caught up. Reviews, workflow results and approaching deadlines show up here.</Notice>
+        <Notice>
+          You're all caught up. Reviews, workflow results, reminders and approaching deadlines show up here.
+        </Notice>
       ) : (
         <ul className="notifications-list" aria-label={`${items.length} notifications, ${unread} unread`}>
           {items.map((n) => {
-            const Icon = icons[n.severity];
+            const Icon = n.kind === "reminder" ? AlarmClock : icons[n.severity];
             const isUnread = !read.has(n.id);
             return (
               <li
@@ -61,6 +87,22 @@ export function NotificationsView() {
                     {n.kind !== "task-due-soon" && ` · ${ago(n.at)}`}
                   </span>
                 </button>
+                {n.reminder && (
+                  <fieldset className="notification-snooze" aria-label={`Snooze ${n.title}`}>
+                    <span aria-hidden="true">Snooze</span>
+                    {SNOOZES.map(({ minutes, label, spoken }) => (
+                      <Button
+                        key={minutes}
+                        disabled={snoozing !== null}
+                        aria-label={`Snooze ${spoken}`}
+                        title={`Remind me again in ${spoken}`}
+                        onClick={() => void snooze(n, n.reminder as ReminderSubject, minutes)}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </fieldset>
+                )}
                 {isUnread && (
                   <IconButton label="Mark as read" onClick={() => useNotifications.getState().markRead([n.id])}>
                     <Eye aria-hidden="true" />

@@ -62,7 +62,7 @@ impl PlannerStore {
 
     pub fn export_csv(&self) -> Result<String> {
         let mut output = vec![
-            "entity_type,id,parent_id,epic_id,status,title,start,end,due_date,estimate_minutes,archived_at,trashed_at".to_string(),
+            "entity_type,id,parent_id,epic_id,status,title,start,end,due_date,estimate_minutes,archived_at,trashed_at,remind_at".to_string(),
         ];
         for epic in self.list_epics(true, true)? {
             output.push(csv_row(&[
@@ -78,6 +78,7 @@ impl PlannerStore {
                 "",
                 epic.archived_at.as_deref().unwrap_or(""),
                 epic.trashed_at.as_deref().unwrap_or(""),
+                "",
             ]));
         }
         for task in self.list_tasks(true, true)? {
@@ -97,6 +98,7 @@ impl PlannerStore {
                     .unwrap_or_default(),
                 task.archived_at.as_deref().unwrap_or(""),
                 task.trashed_at.as_deref().unwrap_or(""),
+                task.remind_at.as_deref().unwrap_or(""),
             ]));
         }
         for session in self.list_work_sessions(None, true)? {
@@ -109,6 +111,7 @@ impl PlannerStore {
                 "",
                 &session.start_value,
                 &session.end_value,
+                "",
                 "",
                 "",
                 "",
@@ -129,6 +132,7 @@ impl PlannerStore {
                 "",
                 event.archived_at.as_deref().unwrap_or(""),
                 event.trashed_at.as_deref().unwrap_or(""),
+                "",
             ]));
         }
         Ok(format!("{}\r\n", output.join("\r\n")))

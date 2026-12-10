@@ -107,6 +107,9 @@ fn migrate(conn: &mut Connection, existed: bool, backup_path: &Path) -> Result<(
     if version < 4 {
         migrate_v4(conn)?;
     }
+    if version < 5 {
+        migrate_v5(conn)?;
+    }
     Ok(())
 }
 
@@ -316,6 +319,27 @@ fn migrate_v4(conn: &mut Connection) -> Result<()> {
     )
     .map_err(sql_error)?;
     tx.pragma_update(None, "user_version", 4)
+        .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)
+}
+
+/// Reminders: Board tasks and to-dos gain an optional `remind_at` (a UTC RFC 3339 instant). Adding
+/// nullable columns keeps every existing row as it was, without a reminder.
+fn migrate_v5(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction().map_err(sql_error)?;
+    tx.execute_batch(
+        "ALTER TABLE tasks ADD COLUMN remind_at TEXT;
+         ALTER TABLE todos ADD COLUMN remind_at TEXT;
+         CREATE INDEX tasks_remind_at ON tasks(remind_at) WHERE remind_at IS NOT NULL;
+         CREATE INDEX todos_remind_at ON todos(remind_at) WHERE remind_at IS NOT NULL;",
+    )
+    .map_err(sql_error)?;
+    tx.execute(
+        "UPDATE planner_meta SET schema_version = 5, updated_at = ?1 WHERE id = 1",
+        [now()],
+    )
+    .map_err(sql_error)?;
+    tx.pragma_update(None, "user_version", 5)
         .map_err(sql_error)?;
     tx.commit().map_err(sql_error)
 }

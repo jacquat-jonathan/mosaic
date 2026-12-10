@@ -1,15 +1,6 @@
 import { type RefObject, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  Button,
-  Dialog,
-  Notice,
-  SegmentedControl,
-  SettingRow,
-  Switch,
-  TextArea,
-  TextField,
-} from "../design-system/components";
+import { Button, Dialog, Notice, SegmentedControl, Switch, TextArea, TextField } from "../design-system/components";
 import { buildIssueUrl, describeOs, type FeedbackKind, MAX_TITLE_LENGTH } from "../feedback/issueUrl";
 import { useFeedback } from "../feedback/store";
 import { openExternal } from "../ipc/api";
@@ -77,7 +68,8 @@ export function FeedbackDialog({
       <Dialog
         open
         title="Send feedback"
-        description="Report a bug or suggest an idea. Mosaic opens a prefilled GitHub issue in your browser for you to review and submit."
+        description="Opens a prefilled GitHub issue in your browser to review and submit. Issues are public, so leave out private notes."
+        size="wide"
         initialFocusRef={titleInput}
         returnFocusRef={returnFocusRef}
         onClose={onClose}
@@ -111,13 +103,12 @@ export function FeedbackDialog({
           <TextArea
             label="Message"
             value={message}
-            rows={6}
+            rows={10}
             placeholder={
               kind === "bug"
                 ? "What did you do, what did you expect, and what happened instead?"
                 : "Describe the idea and the problem it solves."
             }
-            hint="Don't paste private notes: issues can be read by everyone with access to the repository."
             onChange={(event) => setMessage(event.target.value)}
           />
           {error && <Notice tone="error">{error}</Notice>}
@@ -126,12 +117,7 @@ export function FeedbackDialog({
               This message is too long for a link. It will be shortened; paste the rest in a comment on GitHub.
             </Notice>
           )}
-          <SettingRow
-            label="Include app version and OS"
-            hint={`Adds “Mosaic ${version ? `v${version}` : "(unknown version)"} · ${os}”. Nothing else about your vault or files is sent.`}
-            controlId={switchId}
-            hintId={`${switchId}-hint`}
-          >
+          <div className="feedback-footer">
             <Switch
               id={switchId}
               label="Include app version and OS"
@@ -139,10 +125,13 @@ export function FeedbackDialog({
               onCheckedChange={setIncludeEnvironment}
               aria-describedby={`${switchId}-hint`}
             />
-          </SettingRow>
-          <p className="mds-hint feedback-access">
-            You need a GitHub account with access to the Mosaic repository to submit the issue.
-          </p>
+            <label htmlFor={switchId}>
+              Include app version and OS{" "}
+              <span className="mds-hint" id={`${switchId}-hint`}>
+                (Mosaic {version ? `v${version}` : "(unknown version)"} · {os})
+              </span>
+            </label>
+          </div>
         </form>
       </Dialog>
     </DesignSystemScope>

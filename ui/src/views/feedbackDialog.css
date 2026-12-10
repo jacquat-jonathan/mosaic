@@ -11,6 +11,11 @@
   resize: vertical;
   min-height: 96px;
 }
-.mosaic-ds .feedback-form .feedback-access {
-  margin: 0;
+.mosaic-ds .feedback-form .feedback-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-4);
+}
+.mosaic-ds .feedback-form .feedback-footer label {
+  cursor: pointer;
 }

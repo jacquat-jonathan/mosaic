@@ -35,6 +35,7 @@ const task = (
   completed_at: null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
 });
 
 test("epic swimlanes keep nested tasks inside their parent and Unassigned last", () => {

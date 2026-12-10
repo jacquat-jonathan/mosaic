@@ -28,7 +28,7 @@ pub use ical::{
 };
 pub use service::{PlannerService, PlannerUnavailable};
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 #[derive(Debug)]
 pub struct PlannerStore {
@@ -147,6 +147,10 @@ pub struct PlannerTask {
     pub completed_at: Option<String>,
     pub archived_at: Option<String>,
     pub trashed_at: Option<String>,
+    /// When to remind the person about this task: a UTC RFC 3339 instant such as
+    /// `2026-12-10T08:00:00Z`, or `None`. The app notifies once when it passes, unless the task is
+    /// done, archived or trashed by then.
+    pub remind_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -206,6 +210,8 @@ pub struct Todo {
     pub created_at: String,
     pub updated_at: String,
     pub completed_at: Option<String>,
+    /// When to remind the person about this to-do (UTC RFC 3339), or `None`. Not fired once ticked.
+    pub remind_at: Option<String>,
 }
 
 /// Exactly one of a non-empty `title` (a free to-do) or a `task_id` (a Board task).
@@ -825,6 +831,22 @@ pub(super) fn expect_revision(
         }),
         Some(_) => Ok(()),
     }
+}
+
+/// A reminder time as stored: any RFC 3339 instant (with an offset) becomes UTC to the second,
+/// e.g. `2026-12-10T09:00:00+01:00` is stored as `2026-12-10T08:00:00Z`.
+pub(super) fn normalize_remind_at(value: &str) -> Result<String> {
+    chrono::DateTime::parse_from_rfc3339(value.trim())
+        .map(|instant| {
+            instant
+                .with_timezone(&Utc)
+                .to_rfc3339_opts(SecondsFormat::Secs, true)
+        })
+        .map_err(|_| {
+            Error::Invalid(format!(
+                "{value:?} isn't a reminder time like 2026-12-10T08:00:00Z"
+            ))
+        })
 }
 
 pub(super) fn required_title(title: &str, kind: &str) -> Result<String> {

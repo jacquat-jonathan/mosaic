@@ -38,6 +38,7 @@ const task = (
   completed_at: null,
   archived_at: null,
   trashed_at: null,
+  remind_at: null,
 });
 const tasks = [
   task("mobile-api-gateway", 100, "Backend"),

@@ -303,6 +303,7 @@ impl Context {
         let pending = self.hist().pending_for(path)?;
         if let Some((p, _)) = &pending {
             self.check_proposal_owner(path, p)?;
+            self.check_not_mixed(path, p, action == Action::Renamed)?;
         }
         let id = self.hist().propose(
             path,
@@ -330,6 +331,23 @@ impl Context {
             )));
         }
         Ok(())
+    }
+
+    /// One pending proposal per file holds either a rename or content changes, never both:
+    /// merging them would drop one. Refuses the change that would mix them.
+    fn check_not_mixed(&self, norm: &str, p: &Proposal, renaming: bool) -> Result<()> {
+        match (p.action == "renamed", renaming) {
+            (true, false) => Err(Error::Invalid(format!(
+                "{norm}: your proposal {} to rename it to {} is waiting for the person's review, and a change to its content can't be added to it. Wait until they decide, or withdraw the rename first.",
+                p.id,
+                p.to_path.as_deref().unwrap_or("another name")
+            ))),
+            (false, true) => Err(Error::Invalid(format!(
+                "{norm} has a pending proposal ({}) that changes it, and a rename can't be added to it. Wait until the person accepts or rejects it, then propose the rename.",
+                p.id
+            ))),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -379,6 +397,10 @@ impl Context {
     /// `None` when it doesn't exist (or its deletion is proposed).
     pub(crate) fn effective(&self, norm: &str) -> Result<Option<(String, String, Option<i64>)>> {
         if let Some((p, content)) = self.hist().pending_for(norm)? {
+            // A rename proposal holds no content: the file reads as it is on disk until then.
+            if p.action == "renamed" {
+                return Ok(self.text_of(norm).map(|(t, h)| (t, h, None)));
+            }
             return Ok(content.map(|c| {
                 let h = hash_bytes(c.as_bytes());
                 (c, h, Some(p.id))
@@ -392,6 +414,10 @@ impl Context {
         let Some((p, content)) = self.hist().pending_for(norm)? else {
             return Ok(None);
         };
+        // Renaming changes no content: read the file as it is on disk.
+        if p.action == "renamed" {
+            return Ok(None);
+        }
         if p.binary {
             let bytes = self
                 .hist()
@@ -449,6 +475,9 @@ impl Context {
         let disk = self.text_of(norm);
         let hash = hash_bytes(content.as_bytes());
         let pending = self.hist().pending_for(norm)?;
+        if let Some((p, _)) = &pending {
+            self.check_not_mixed(norm, p, false)?;
+        }
         // Back to what's on disk: nothing left to review.
         if disk.as_ref().is_some_and(|(_, h)| *h == hash) {
             if let Some((p, _)) = pending {
@@ -530,6 +559,7 @@ impl Context {
         let pending = self.hist().pending_for(from)?;
         if let Some((p, _)) = &pending {
             self.check_proposal_owner(from, p)?;
+            self.check_not_mixed(from, p, true)?;
         }
         Ok(())
     }
@@ -1474,6 +1504,64 @@ mod tests {
         other.files.append("Free.md", "more\n").unwrap();
         other.files.delete("Reviewed/New.md").unwrap();
         assert_eq!(app.review().list(false, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_rename_and_a_content_change_never_overwrite_each_other() {
+        let (dir, app, agent) = setup();
+        let invalid = |r: Result<()>| assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
+
+        // Edit, then rename: the rename is refused and the edit is kept.
+        let edit = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- edited\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        invalid(
+            agent
+                .files
+                .rename("Reviewed/Plan.md", "Reviewed/Roadmap.md", false)
+                .map(|_| ()),
+        );
+        let p = app.hist().proposal(edit).unwrap().unwrap();
+        assert_eq!((p.action.as_str(), p.to_path), ("edited", None));
+        assert_eq!(
+            app.review().content(edit).unwrap().as_deref(),
+            Some("# Plan\n- edited\n")
+        );
+        agent.review().withdraw(edit).unwrap();
+
+        // Rename, then read: the file reads as it is on disk.
+        let rename = agent
+            .files
+            .rename("Reviewed/Plan.md", "Reviewed/Roadmap.md", false)
+            .unwrap()
+            .review
+            .unwrap();
+        let read = agent.files.read("Reviewed/Plan.md").unwrap();
+        assert_eq!(read.content.as_deref(), Some("# Plan\n- one\n"));
+
+        // Rename, then append, write or delete: refused, and the rename stays as it was.
+        invalid(agent.files.append("Reviewed/Plan.md", "- x").map(|_| ()));
+        invalid(
+            agent
+                .files
+                .write("Reviewed/Plan.md", "# Plan\n- one\n", None)
+                .map(|_| ()),
+        );
+        invalid(agent.files.delete("Reviewed/Plan.md").map(|_| ()));
+        let p = app.hist().proposal(rename).unwrap().unwrap();
+        assert_eq!(
+            (p.action.as_str(), p.status.as_str(), p.to_path.as_deref()),
+            ("renamed", "pending", Some("Reviewed/Roadmap.md"))
+        );
+        assert_eq!(app.review().content(rename).unwrap(), None);
+        app.review().accept(rename, false).unwrap();
+        assert_eq!(
+            disk(&dir, "Reviewed/Roadmap.md").as_deref(),
+            Some("# Plan\n- one\n")
+        );
     }
 
     #[test]

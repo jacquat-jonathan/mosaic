@@ -178,3 +178,13 @@ test('plugins declare no fixed version, so updates follow the commit', () => {
     assert.equal(manifest.version, undefined, `${entry.name}: plugin.json pins a version`);
   }
 });
+
+test('a repository settings file cannot loosen the user\'s change-story safety settings', () => {
+  const skill = join(root, 'plugins/mosaic-review/skills/change-story');
+  const settings = readFileSync(join(skill, 'reference/settings.md'), 'utf8'), main = readFileSync(join(skill, 'SKILL.md'), 'utf8');
+  assert.match(settings, /`prComment`: `"never"` from any source wins/);
+  assert.match(settings, /`createMissing`: `false` from any source wins/);
+  assert.match(settings, /`true` that comes only from the repository file counts\s+only after you asked the user/);
+  assert.match(settings, /`folder` from the repository file: before the first write, ask once/);
+  for (const text of [/`prComment: "never"` and `createMissing: false` win from any source/, /`folder` in the repository settings file, once the user agreed/]) assert.match(main, text);
+});

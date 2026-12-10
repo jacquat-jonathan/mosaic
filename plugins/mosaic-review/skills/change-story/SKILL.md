@@ -26,7 +26,10 @@ conversation or passed `--pr`. Writing into the vault is the job; publishing is 
    open their vault in Mosaic.
 2. Read the settings (see [reference/settings.md](reference/settings.md)): skill arguments, then
    `.mosaic/change-story.json` at the root of the code repository, then
-   `~/.config/mosaic/change-story.json`. The first one that sets a key wins.
+   `~/.config/mosaic/change-story.json`. The first one that sets a key wins, except the safety keys:
+   `prComment: "never"` and `createMissing: false` win from any source, and `folder` or
+   `createMissing: true` from the repository file count only once the user agreed (see
+   [Safety keys](reference/settings.md#safety-keys-the-restrictive-value-wins)).
 3. Pick the mode from the arguments: `answer`, `update`, or the default (write a new story). `--pr`
    combines with any of them.
 
@@ -59,8 +62,8 @@ The story goes in `<feature folder>/<storiesFolder>/<YYYY-MM-DD> <Short title>/`
 folder in this order and stop at the first hit:
 
 1. `--folder <vault folder>` argument.
-2. `folder` in the repository settings file (rare; ignored in the user file; usually only `featuresRoot`
-   is set).
+2. `folder` in the repository settings file, once the user agreed to it (rare; ignored in the user file;
+   usually only `featuresRoot` is set).
 3. Search the vault. Name the feature from the branch, the PR title, the ask and the main modules touched
    (e.g. "Board" for a change to the task board). Then:
    - `list_files` on `featuresRoot` (or the vault root when unset), non-recursive: folders whose name
@@ -71,7 +74,7 @@ folder in this order and stop at the first hit:
    - Exactly one clear candidate: use it and say which in your final message. Several: ask with
      `AskUserQuestion` (up to three candidates plus "Create a new folder"). Never guess between two.
 4. Nothing found: propose `<featuresRoot or vault root>/<Feature name>/`. Create it after the user
-   confirms, or straight away when `createMissing` is `true`.
+   confirms, or straight away when `createMissing` is `true` under the safety rules.
 
 When the user answered a location question, offer once to save it: `featuresRoot` in the repo or user
 settings file, or `folder` in the repo file only (see [reference/settings.md](reference/settings.md)).

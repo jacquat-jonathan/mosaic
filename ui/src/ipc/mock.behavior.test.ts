@@ -1067,6 +1067,13 @@ describe("browser mock integrations", () => {
     await rejects("accept_proposal", { id: createdId, force: true, content: null }, "invalid");
     await rejects("reject_proposal", { id: 999999, reason: null }, "not_found");
     const rejectedId = mockPropose("Rejected.md", "no", "tester");
+    // Like the core, a later change updates the same proposal; a decision on the older version is refused.
+    const [{ updated }] = (await invoke<Array<{ id: number; updated: number }>>("proposals", {})).filter(
+      (p) => p.id === rejectedId,
+    );
+    expect(mockPropose("Rejected.md", "still no", "tester")).toBe(rejectedId);
+    await rejects("reject_proposal", { id: rejectedId, reason: null, seen: updated }, "conflict");
+    await rejects("accept_proposal", { id: rejectedId, force: true, content: null, seen: updated }, "conflict");
     await invoke("reject_proposal", { id: rejectedId, reason: undefined });
     expect(await invoke<Array<unknown>>("proposals", { includeDecided: true })).toHaveLength(4);
 

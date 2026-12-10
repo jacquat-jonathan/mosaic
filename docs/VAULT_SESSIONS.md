@@ -34,7 +34,8 @@ Commands that change a vault by relative path or by per-vault id take the activa
 `generation` and are refused with `stale_session` in any other activation
 (`AppState::get_for`): `write_file`, `make_dir`, `rename_path`, `delete_path`,
 `copy_path`, `import_file` (`x-generation` header), `set_bookmarks`, `set_agent_rules`,
-`fix_links`, `restore_version`, `undo_change`, `accept_proposal` and `reject_proposal`.
+`fix_links`, `restore_version`, `undo_change`, `accept_proposal`, `reject_proposal` and
+`tessera_approve`.
 `ui/src/ipc/api.ts` fills it from `sessionGeneration()` unless the caller captured it
 when the person acted. Still unguarded: `create_file`, `append_file` and
 `set_vault_preferences` (root string check only), `index_health` and `rebuild_index`

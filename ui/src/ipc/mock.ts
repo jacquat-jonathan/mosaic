@@ -37,7 +37,7 @@ import type {
   GraphEdge,
   GraphNode,
 } from "./types";
-import type { commands, Day, DayTask, DesktopState } from "./bindings";
+import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
 import { kindOf } from "./kinds";
 import { linkTextFor, parseWikiLink, resolveLink } from "../links";
 import { parse as parseYaml } from "yaml";
@@ -68,6 +68,10 @@ let tesseraPaused = false;
 let tesseraMaxDepth = 3;
 const tesseraPausedAgents: string[] = [];
 const tesseraRuns: AgentRun[] = [];
+/** Approved workflow definitions (path → content hash), as `workflow-approvals.json` keeps them. */
+const workflowApprovals = new Map<string, string>();
+/** Like a vault already used here before the upgrade: what's there at first look is approved. */
+let approveExistingWorkflows = true;
 /** The subjects of waiting runs, by run id: a record doesn't keep the selected text. */
 const waitingSubjects = new Map<number, RunSubject>();
 const proposals: (Proposal & { content: string | null })[] = [];
@@ -347,6 +351,18 @@ function mockOverlayRange(from: string, to: string): CalendarOverlayOccurrence[]
 export function mockPropose(path: string, content: string | null, actor = "claude-code"): number {
   const now = Date.now();
   const existing = files.get(path);
+  // Like the core: a later change updates the pending proposal, and `updated` always moves on.
+  const pending = proposals.find((x) => x.path === path && x.status === "pending");
+  if (pending) {
+    Object.assign(pending, {
+      action: content === null ? "deleted" : pending.base_hash === null ? "created" : "edited",
+      content,
+      hash: content === null ? null : hash(content),
+      updated: Math.max(now, pending.updated + 1),
+    });
+    emit("history-changed", mockSession());
+    return pending.id;
+  }
   const p = {
     id: proposals.length + 1,
     path,
@@ -523,6 +539,20 @@ function mockDays(from: string, to: string, today: string) {
     }
   }
   return { days, overdue };
+}
+
+function pendingWorkflows(): PendingWorkflow[] {
+  const agents = mockAgents();
+  if (approveExistingWorkflows) {
+    for (const a of agents) workflowApprovals.set(a.path, hash(files.get(a.path)?.content ?? ""));
+    approveExistingWorkflows = false;
+  }
+  return agents.flatMap((a) => {
+    const f = files.get(a.path);
+    if (!f || workflowApprovals.get(a.path) === hash(f.content)) return [];
+    const { name, title, path, schedule, on, web, may_change } = a;
+    return [{ name, title, path, hash: hash(f.content), schedule, on, web, may_change }];
+  });
 }
 
 function mockAgents(): Agent[] {
@@ -950,6 +980,8 @@ export function resetMock() {
   tesseraPausedAgents.length = 0;
   tesseraPaused = false;
   tesseraMaxDepth = 3;
+  workflowApprovals.clear();
+  approveExistingWorkflows = true;
   opened = false;
   mockRoot = "/mock/vault";
   for (const timer of updateTimers) clearTimeout(timer);
@@ -1131,6 +1163,13 @@ function pendingProposal(id: number) {
   const p = proposals.find((x) => x.id === id);
   if (!p) throw err("not_found", `proposal ${id}`);
   if (p.status !== "pending") throw err("invalid", `proposal ${id} is already ${p.status}`);
+  return p;
+}
+
+/** Like the core: deciding on a version of the proposal the person didn't see is a conflict. */
+function seenProposal(id: number, seen: number | null | undefined) {
+  const p = pendingProposal(id);
+  if (seen != null && seen !== p.updated) throw err("conflict", `proposal ${id} changed since it was reviewed`);
   return p;
 }
 
@@ -2504,6 +2543,26 @@ export const mockCommands: typeof commands = {
       return null;
     }
   },
+  tesseraPendingApprovals: async () => pendingWorkflows(),
+  tesseraApprove: async (items, generation) => {
+    checkGeneration(generation);
+    pendingWorkflows();
+    const agents = mockAgents();
+    const approve: [string, string][] = [];
+    for (const item of items) {
+      const agent = agents.find((a) => a.path === item.path);
+      if (!agent) continue;
+      if (hash(files.get(agent.path)?.content ?? "") !== item.hash)
+        throw {
+          code: "invalid",
+          message: `${agent.title} changed since it was shown. Check it again before allowing it.`,
+        };
+      approve.push([item.path, item.hash]);
+    }
+    for (const [path, h] of approve) workflowApprovals.set(path, h);
+    if (approve.length) emit("tessera-changed", {});
+    return null;
+  },
   tesseraSetMaxChainDepth: async (depth) => {
     const a: Record<string, unknown> = { depth };
     tesseraMaxDepth = Number(a.depth);
@@ -2530,9 +2589,9 @@ export const mockCommands: typeof commands = {
   proposalBase: async (_id) => {
     return null;
   },
-  acceptProposal: async (id, force, content, generation) => {
+  acceptProposal: async (id, force, content, seen, generation) => {
     checkGeneration(generation);
-    const p = pendingProposal(id);
+    const p = seenProposal(id, seen);
     const current = files.has(p.path) ? hash(files.get(p.path)!.content) : null;
     if (current !== p.base_hash && !force) throw err("conflict", `file changed since it was read: ${p.path}`);
     const accepted = typeof content === "string" ? content : p.content;
@@ -2543,9 +2602,9 @@ export const mockCommands: typeof commands = {
     Object.assign(p, { status: "accepted", reason: null, decided: Date.now() });
     return p.path;
   },
-  rejectProposal: async (id, reason, generation) => {
+  rejectProposal: async (id, reason, seen, generation) => {
     checkGeneration(generation);
-    const p = pendingProposal(id);
+    const p = seenProposal(id, seen);
     Object.assign(p, { status: "rejected", reason: reason ?? null, decided: Date.now() });
     return null;
   },
@@ -3268,11 +3327,13 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
   tessera_pause_all: ["tesseraPauseAll", ["paused"]],
   tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
   tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
+  tessera_pending_approvals: ["tesseraPendingApprovals", []],
+  tessera_approve: ["tesseraApprove", ["items", "generation"]],
   proposals: ["proposals", ["includeDecided"]],
   proposal_content: ["proposalContent", ["id"]],
   proposal_base: ["proposalBase", ["id"]],
-  accept_proposal: ["acceptProposal", ["id", "force", "content", "generation"]],
-  reject_proposal: ["rejectProposal", ["id", "reason", "generation"]],
+  accept_proposal: ["acceptProposal", ["id", "force", "content", "seen", "generation"]],
+  reject_proposal: ["rejectProposal", ["id", "reason", "seen", "generation"]],
   create_vault: ["createVault", ["parent", "name"]],
   recent_vaults: ["recentVaults", []],
   forget_vault: ["forgetVault", ["path"]],

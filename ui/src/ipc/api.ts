@@ -9,7 +9,7 @@ import {
   sessionGeneration,
   type VaultSession,
 } from "../state/vaultSession";
-import { commands, type MenuItemSync } from "./bindings";
+import { commands, type MenuItemSync, type WorkflowApproval } from "./bindings";
 import { mockCommands, mockInvoke } from "./mock";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
@@ -126,6 +126,11 @@ export const api = {
   tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
   tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),
   tesseraSetMaxChainDepth: (depth: number) => cmd.tesseraSetMaxChainDepth(depth),
+  /** Workflow definitions that can't run on their own on this Mac until the person allows them. */
+  tesseraPendingApprovals: () => cmd.tesseraPendingApprovals(),
+  /** Allows definitions, exactly as shown or as just saved (path and content hash), to run on their own. */
+  tesseraApprove: (items: WorkflowApproval[], generation = sessionGeneration()) =>
+    cmd.tesseraApprove(items, generation),
   /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */
   days: (from: string, to: string, today: string) => cmd.days(from, to, today),
   /** Moves the open tasks of the last daily note before `day` into `path` (created with `newNote`). */
@@ -228,10 +233,16 @@ export const api = {
   proposalContent: (id: number) => cmd.proposalContent(id),
   /** The file as it was when the agent proposed (to show what the person changed since). */
   proposalBase: (id: number) => cmd.proposalBase(id),
-  acceptProposal: (id: number, force = false, content: string | null = null, generation = sessionGeneration()) =>
-    cmd.acceptProposal(id, force, content, generation),
-  rejectProposal: (id: number, reason: string | null, generation = sessionGeneration()) =>
-    cmd.rejectProposal(id, reason, generation),
+  /** `seen`: the proposal's `updated` the person reviewed; a newer version is refused with `conflict`. */
+  acceptProposal: (
+    id: number,
+    force = false,
+    content: string | null = null,
+    seen: number | null = null,
+    generation = sessionGeneration(),
+  ) => cmd.acceptProposal(id, force, content, seen, generation),
+  rejectProposal: (id: number, reason: string | null, seen: number | null = null, generation = sessionGeneration()) =>
+    cmd.rejectProposal(id, reason, seen, generation),
   backlinks: (path: string) => cmd.backlinks(path),
   /** Every note and the links between notes, for the graph view. */
   linkGraph: () => cmd.linkGraph(),

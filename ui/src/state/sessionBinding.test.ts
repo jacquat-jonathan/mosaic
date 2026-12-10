@@ -25,7 +25,7 @@ test("commands carry the activation they were made in", async () => {
   await api.acceptProposal(12);
   await api.undoChange(7);
   expect(remove).toHaveBeenCalledWith("Note.md", "1");
-  expect(accept).toHaveBeenCalledWith(12, false, null, "1");
+  expect(accept).toHaveBeenCalledWith(12, false, null, null, "1");
   expect(undo).toHaveBeenCalledWith(7, "1");
 });
 
@@ -39,6 +39,9 @@ test("the mock host refuses a change meant for another activation, like the app"
     code: "stale_session",
   });
   await expect(mockCommands.setBookmarks(["Kept.md"], stale)).rejects.toMatchObject({ code: "stale_session" });
+  await expect(mockCommands.tesseraApprove([{ path: "Kept.md", hash: "h" }], stale)).rejects.toMatchObject({
+    code: "stale_session",
+  });
   expect((await mockCommands.readFile("Kept.md")).content).toBe("kept");
   await mockCommands.deletePath("Kept.md", current);
 });

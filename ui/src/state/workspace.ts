@@ -31,6 +31,16 @@ export interface Buffer {
   version: number;
   /** A hidden file shown with "Show hidden files and folders": view-only, never saved. */
   readOnly?: boolean;
+  /** The file's line break when it isn't "\n". Editors work in "\n"; edits are stored with this. */
+  eol?: "\r\n" | "\r";
+  /** The editor that made the last edit; other editors showing this buffer (a split) apply it. */
+  editedBy?: unknown;
+}
+
+/** The line break a text uses, when it isn't "\n" (the first one found decides). */
+function eolOf(content: string | null): Buffer["eol"] {
+  const found = content ? /\r\n?|\n/.exec(content)?.[0] : undefined;
+  return found === "\r\n" || found === "\r" ? found : undefined;
 }
 
 /** Reads a file for a tab: hidden files through the view-only command (see hidden.ts). */
@@ -77,7 +87,8 @@ interface WorkspaceState {
   moveTab(path: string, from: string, to: string, index?: number): void;
   /** Pins or unpins a tab of a pane. */
   togglePin(paneId: string, path: string): void;
-  edit(path: string, content: string): void;
+  /** `origin` is the editor the edit comes from, so the file's other editors show it too. */
+  edit(path: string, content: string, origin?: unknown): void;
   replaceContent(path: string, content: string): void;
   save(path: string): Promise<void>;
   reload(path: string): Promise<void>;
@@ -215,6 +226,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             error: null,
             version: (prev?.version ?? 0) + 1,
             ...(isHiddenPath(path) ? { readOnly: true } : {}),
+            ...(eolOf(f.content) ? { eol: eolOf(f.content) } : {}),
           },
         },
       }));
@@ -441,10 +453,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       }));
     },
 
-    edit(path, content) {
+    edit(path, content, origin) {
       const b = get().buffers[path];
-      if (!b || b.readOnly || b.content === content) return;
-      updateBuffer(path, { content, dirty: true });
+      if (!b || b.readOnly) return;
+      // Keep the file's own line breaks (a CRLF file stays CRLF).
+      if (b.eol) content = content.replace(/\r\n?|\n/g, b.eol);
+      if (b.content === content) return;
+      updateBuffer(path, { content, dirty: true, editedBy: origin });
       clearTimeout(saveTimers.get(path));
       saveTimers.set(
         path,
@@ -473,7 +488,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         const now = get().buffers[path];
         retries.delete(path);
         if (now) updateBuffer(path, { baseHash: w.hash, dirty: now.content !== content, error: null });
-        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) mirrorAgentsSoon();
+        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
+          mirrorAgentsSoon();
+          // The person's own edit of a workflow: what they saved may run on its own. Only a save that
+          // changed the file, with the hash of what was written; the app refuses it if the file moved on.
+          if (w.hash !== b.baseHash)
+            void api.tesseraApprove([{ path: w.path, hash: w.hash }], generation).catch(() => {});
+        }
         useVault.getState().touched();
       } catch (e) {
         if (!current()) return;
@@ -525,6 +546,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
               ...now,
               content: disk.content,
               kind: disk.kind,
+              eol: eolOf(disk.content),
               baseHash: disk.hash,
               conflict: null,
               deleted: false,

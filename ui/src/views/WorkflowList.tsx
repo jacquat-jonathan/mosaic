@@ -13,6 +13,7 @@ import { vaultOperation } from "../state/vaultSession";
 import { useWorkspace } from "../state/workspace";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { RunsLedger } from "./RunsLedger";
+import { WorkflowApprovals } from "./WorkflowApprovals";
 import {
   allowedFolders,
   canChangePlanner,
@@ -210,6 +211,7 @@ function WorkflowCatalog({
             All automatic workflows are paused. Manual runs and test triggers are available.
           </Notice>
         )}
+        {!agentsOnly && <WorkflowApprovals name={name} />}
         {!root ? (
           <Notice>Open a vault to configure workflows.</Notice>
         ) : !shown.length ? (

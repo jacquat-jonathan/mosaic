@@ -485,12 +485,13 @@ fn fts_query(q: &str) -> Option<String> {
             rest = stripped.get(end + 1..).unwrap_or("").trim_start();
         } else {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let term: String = rest[..end]
-                .chars()
-                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c > '\u{7f}')
-                .collect();
-            for piece in term.split('-').filter(|s| !s.is_empty()) {
-                parts.push(format!("\"{piece}\"*"));
+            // Quoted whole, FTS5 splits the term the way it split the note: `report.pdf` is the
+            // phrase `report pdf`. A term with nothing to match (only punctuation) is left out, and
+            // one ending in punctuation (`C++`, `C#`) is a whole word, not a prefix.
+            let term = rest[..end].replace('"', "");
+            if term.chars().any(char::is_alphanumeric) {
+                let prefix = term.ends_with(char::is_alphanumeric);
+                parts.push(format!("\"{term}\"{}", if prefix { "*" } else { "" }));
             }
             rest = rest[end..].trim_start();
         }
@@ -1397,6 +1398,56 @@ pub(crate) mod tests {
         );
         assert!(idx.search("hello path:Daily", 10).unwrap().is_empty());
         assert!(idx.search("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_finds_terms_with_punctuation_as_they_were_written() {
+        let (_d, v, mut idx) = synced();
+        let text = "See report.pdf and l'école est fermée. Don't ship v1.2 to user@example.com; \
+                    we use C++ and C# at Café-Bar, under Projects/Mosaic.\n";
+        v.write("Punct.md", text, None).unwrap();
+        v.write("Other.md", "Cobalt and cats only.\n", None)
+            .unwrap();
+        idx.update_path(&v, "Punct.md").unwrap();
+        idx.update_path(&v, "Other.md").unwrap();
+        let finds = |q: &str| {
+            idx.search(q, 50)
+                .unwrap_or_else(|e| panic!("{q}: {e}"))
+                .iter()
+                .any(|h| h.path == "Punct.md")
+        };
+        for q in [
+            "report.pdf",
+            "l'école",
+            "don't",
+            "v1.2",
+            "user@example.com",
+            "Projects/Mosaic",
+            "C++",
+            "C#",
+            "café-bar",
+            "repo",
+        ] {
+            assert!(finds(q), "{q}");
+        }
+        // Every word of the note finds it, punctuation and all.
+        for word in text.split_whitespace() {
+            assert!(finds(word), "{word}");
+        }
+        // `C++` is the word c, not every word starting with c.
+        assert!(
+            !idx.search("C++", 50)
+                .unwrap()
+                .iter()
+                .any(|h| h.path == "Other.md")
+        );
+        // Nothing to match is no error and no hits; it doesn't widen the other terms either.
+        for q in ["...", "+", "\"\"", "#", "report ..."] {
+            assert!(idx.search(q, 50).is_ok(), "{q}");
+        }
+        assert!(idx.search("...", 50).unwrap().is_empty());
+        assert!(finds("report ..."));
+        assert!(!finds("report.doc"));
     }
 
     #[test]

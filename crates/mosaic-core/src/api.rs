@@ -1792,6 +1792,12 @@ impl FileService {
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         self.check_write(path)?;
+        // An empty folder can't be proposed; it appears when a proposed file in it is accepted.
+        if self.in_review(&normalize(path)?) {
+            return Err(Error::Denied(format!(
+                "{path} is where the person reviews your changes, or outside the folders you may change, and an empty folder can't be proposed; create a file in it instead, and the folder appears when the person accepts it"
+            )));
+        }
         self.vault.mkdir(path)
     }
 
@@ -1866,8 +1872,13 @@ impl FileService {
             self.check_rename(&from, &to)?;
             moves.push((from, to));
         }
-        if !folder.is_empty() && self.vault.stat(&folder).is_err() {
-            self.mkdir(&folder)?;
+        // Made only for a move that is applied now: a proposed move makes it when accepted.
+        let direct = moves
+            .iter()
+            .any(|(from, to)| !self.in_review(from) && !self.in_review(to));
+        if direct && !folder.is_empty() && self.vault.stat(&folder).is_err() {
+            self.check_write(&folder)?;
+            self.vault.mkdir(&folder)?;
         }
         moves
             .into_iter()
@@ -4080,6 +4091,33 @@ mod tests {
 
     const B0: &str = "See [A](../Daily/A.md) and [E](../Daily/Sub/E.md).";
     const B_A2: &str = "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md).";
+
+    #[test]
+    fn folders_are_made_only_where_the_agent_may_change_files_directly() {
+        let (d, _person, agent) = daily_vault(Some(&["Daily"]));
+        let agent = agent.with_agent_rules(vec![rule("Projects", Access::Review)]);
+        agent.files.mkdir("Daily/New").unwrap();
+        assert!(d.path().join("Daily/New").is_dir());
+        for path in ["Projects/New", "Elsewhere/Deep"] {
+            let e = agent.files.mkdir(path).unwrap_err();
+            assert_eq!(e.code(), "denied", "{path}: {e}");
+            assert!(!d.path().join(path).exists());
+        }
+        // A move that is only proposed leaves no folder behind.
+        let moved = agent
+            .files
+            .move_into(&["Projects/B.md".to_string()], "Projects/Archive")
+            .unwrap();
+        assert!(moved[0].review.is_some());
+        assert!(!d.path().join("Projects/Archive").exists());
+        // A direct one makes it.
+        agent.files.create("Daily/Z.md", "z").unwrap();
+        agent
+            .files
+            .move_into(&["Daily/Z.md".to_string()], "Daily/Old")
+            .unwrap();
+        assert!(d.path().join("Daily/Old/Z.md").is_file());
+    }
 
     /// `Projects/B.md` links into `Daily` from outside it; `Daily/C.md` and `Daily/Sub/D.md` link
     /// from inside. Returns the person's workspace and an agent's, restricted to `may_change`.

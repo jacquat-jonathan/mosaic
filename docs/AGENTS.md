@@ -54,7 +54,9 @@ write shows up in the app within a second.
   the `revision` you read; folder colors use the presets red, orange, green, blue, purple). Template
   defaults work the same way with `get_template_config` and `set_template_config`;
   `list_template_starters` shows the starter templates. The agents folder, HTML preview permissions
-  and the folder rules (`get_agent_rules`, read only) stay the person's. The daily, new-note and
+  and the folder rules (`get_agent_rules`, read only) stay the person's. While a folder with a rule
+  is missing (renamed or moved outside Mosaic), every request is refused until the person fixes the
+  rule in Settings › AI. The daily, new-note and
   attachment folders can only point where you could change files directly (not the agents folder,
   a read-only folder, one under review or outside your `may-change`). A workflow limited to
   certain folders may change these settings only with `settings:` in its `may-change`. Settings may change the agents folder, daily-note

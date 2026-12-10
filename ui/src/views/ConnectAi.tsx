@@ -67,6 +67,8 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
+/** Sent after the folder rules for AI change here, so notices about them update. */
+export const RULES_CHANGED = "mosaic-agent-rules-changed";
 /** Rules set here are this Mac's rules for the vault: the banner asking for them goes away. */
 export function rulesConfirmed(root: string) {
   const vault = useVault.getState().vault;
@@ -79,6 +81,7 @@ const RULES = {
     const root = useVault.getState().vault?.root;
     await api.setAgentRules(next);
     if (root) rulesConfirmed(root);
+    window.dispatchEvent(new Event(RULES_CHANGED));
   },
 };
 const DEPTH = {

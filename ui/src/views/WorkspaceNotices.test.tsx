@@ -51,3 +51,31 @@ test("asks for this Mac's folder rules for AI until they are kept or set", async
   expect(useVault.getState().vault?.rules_unconfirmed).toBeNull();
   expect(screen.queryByRole("region")).toBeNull();
 });
+
+test("says AI apps are paused while a ruled folder is missing", async () => {
+  const { api } = await import("../ipc/api");
+  const { useUi } = await import("../state/ui");
+  const entry = (path: string) => ({ path, name: path, is_dir: true, kind: null, size: 0, mtime: 1 });
+  useVault.setState({
+    vault: { root: "/vault", name: "Vault" },
+    offline: false,
+    unfinishedRenames: [],
+    entries: [entry("Notes"), entry("Secret")],
+    hiddenEntries: [],
+  });
+  const rules = vi.spyOn(api, "agentRules").mockResolvedValue([
+    { path: "private", access: "hidden" },
+    { path: "notes", access: "read-only" },
+  ]);
+  const settings = vi.spyOn(useUi.getState(), "openSettings").mockImplementation(() => {});
+  render(<WorkspaceNotices />);
+  expect((await screen.findByRole("alert")).textContent).toContain("A folder with a rule for AI is missing: private");
+  fireEvent.click(screen.getByRole("button", { name: "Fix folder rules…" }));
+  expect(settings).toHaveBeenCalledWith("ai");
+  // Pointed at where it went: the notice goes away.
+  rules.mockResolvedValue([{ path: "Secret", access: "hidden" }]);
+  await act(async () => {
+    window.dispatchEvent(new Event("mosaic-agent-rules-changed"));
+  });
+  expect(screen.queryByRole("region")).toBeNull();
+});

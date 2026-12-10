@@ -681,10 +681,39 @@ impl Context {
                 "Mosaic's folder rules can't be read, so agent access is paused; ask the person to check Settings › AI".into(),
             )
         })?;
+        // A ruled folder renamed or moved outside Mosaic leaves its content unprotected wherever it
+        // went, so agents are kept out until the person points the rule at it again or removes
+        // it. The message names nothing: the folder may be hidden.
+        if rules.iter().any(|r| !self.rule_target_exists(&r.path)) {
+            return Err(Error::Denied(
+                "A folder with a rule for AI is missing (renamed, moved or deleted outside Mosaic), so agent access is paused; ask the person to check Settings › AI".into(),
+            ));
+        }
         if frozen.depth > 0 {
             frozen.rules = Some(rules.clone());
         }
         Ok(rules)
+    }
+}
+
+impl Context {
+    /// Whether the file or folder a rule names exists, matched as rules are (ignoring letter case
+    /// and Unicode form), so a rule written `private` for `Private` counts on any disk.
+    fn rule_target_exists(&self, path: &str) -> bool {
+        let mut dir = self.vault.root().to_path_buf();
+        for segment in path.split('/').filter(|s| !s.is_empty()) {
+            let want = path_key(segment);
+            let found = std::fs::read_dir(&dir).ok().and_then(|entries| {
+                entries
+                    .flatten()
+                    .find(|e| e.file_name().to_str().is_some_and(|n| path_key(n) == want))
+            });
+            match found {
+                Some(entry) => dir = entry.path(),
+                None => return false,
+            }
+        }
+        true
     }
 }
 

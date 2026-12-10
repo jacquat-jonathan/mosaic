@@ -209,3 +209,67 @@ fn folder_rules_follow_a_rename_or_move_in_the_app() {
     assert!(app.files.rename("Private", "Personal", true).is_err());
     assert!(app.files.read("Private/Salary.md").is_ok());
 }
+
+#[test]
+fn agents_are_kept_out_while_a_ruled_folder_is_missing() {
+    if in_child("agents_are_kept_out_while_a_ruled_folder_is_missing") {
+        return;
+    }
+    let rule = |path: &str| AgentRule {
+        path: path.into(),
+        access: Access::Hidden,
+        written_as: None,
+    };
+    // Renamed in Finder, moved to another parent, deleted.
+    let outside: [(&str, Option<&str>); 3] = [
+        ("Private", Some("Secret")),
+        ("Private", Some("Archive/Private")),
+        ("Private", None),
+    ];
+    for (from, to) in outside {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Workspace::open(dir.path()).unwrap();
+        app.files.create("Private/Salary.md", "s").unwrap();
+        app.files.create("Archive/Old.md", "o").unwrap();
+        app.files.create("Open.md", "o").unwrap();
+        let state = VaultState::open(app.vault.root()).unwrap();
+        // Rules match whatever the letter case.
+        state.set_rules(vec![rule("private")]).unwrap();
+        let agent = || {
+            Workspace::open(dir.path())
+                .unwrap()
+                .with_source(Source::Agent)
+        };
+        assert!(agent().files.read("Open.md").is_ok());
+        match to {
+            Some(to) => std::fs::rename(dir.path().join(from), dir.path().join(to)).unwrap(),
+            None => std::fs::remove_dir_all(dir.path().join(from)).unwrap(),
+        }
+        // Agents get nothing, and the message names no folder; the person keeps everything.
+        for denied in [
+            agent().files.read("Open.md").unwrap_err(),
+            agent().files.list("", true).unwrap_err(),
+            agent().search("s", 10).unwrap_err(),
+        ] {
+            assert!(
+                matches!(&denied, Error::Denied(m) if !m.contains("Private")),
+                "{denied}"
+            );
+        }
+        assert!(app.files.list("", true).is_ok());
+        if let Some(to) = to {
+            assert!(app.files.read(&format!("{to}/Salary.md")).is_ok());
+            // Pointing the rule at where the folder went lets agents back in, still kept out of it.
+            state.set_rules(vec![rule(to)]).unwrap();
+            assert!(agent().files.read("Open.md").is_ok());
+            assert!(matches!(
+                agent().files.read(&format!("{to}/Salary.md")),
+                Err(Error::NotFound(_))
+            ));
+        } else {
+            // Removing the rule of a deleted folder does too.
+            state.set_rules(vec![]).unwrap();
+            assert!(agent().files.read("Open.md").is_ok());
+        }
+    }
+}

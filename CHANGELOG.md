@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **A second note named after a date no longer breaks the calendar:** with `Daily/2024-03-01.md` and `Meetings/2024-03-01.md` in the vault, the calendar, **Open today's note** and carry-over keep working. The note in your daily-notes folder is that day's note and the day lists the tasks of both; only carrying tasks out of or into that one day asks you to rename one.
 - **Queries no longer crash on mixed values or far dates, and `today` can be a value:** `sort:` on a field holding both numbers and text (`9`, `10`, `2.1.0`) sorts numbers first instead of crashing, `due<today+99999999` is an error instead of a crash, and `tag:today`, `status=today` or a quoted `"today"` match the word instead of today's date. `due<today` and other unquoted date comparisons work as before.
 - **Search filters find every match:** `tag:` and `path:` in a search no longer miss notes that rank below the first few hundred text matches, so `meeting tag:acme` lists every tagged meeting note.
 - **Mosaic starts on macOS 12 and early macOS 13:** on macOS 12.0 to 13.2 the window could stay blank at launch, because the app used text patterns those versions' WebKit can't read. Inline `$math$` and `==highlights==` work exactly as before.

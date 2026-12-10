@@ -2,7 +2,10 @@
 //!
 //! A *daily note* is any Markdown note named after its date (`2026-10-04.md`, in any folder). A day's
 //! tasks are its daily note's checkboxes, plus tasks in other notes with a `📅 2026-10-04` due date.
-//! Dated tasks still open after their day are *overdue*.
+//! Dated tasks still open after their day are *overdue*. When several notes are named after the
+//! same date, the one in the daily folder (else the shortest path) is the day's note and the day
+//! lists the tasks of all of them; carry-over refuses only when the day it moves from or into is one
+//! of those.
 //!
 //! *Carry-over* moves the open tasks of the most recent daily note before a day into that day's note
 //! (created if needed): each open task moves with its open subtasks, the old note keeps it as
@@ -110,22 +113,26 @@ fn day_task(t: TaskMeta, daily: bool) -> DayTask {
 }
 
 impl Workspace {
-    /// Daily notes the caller may see; ambiguous dates are never silently overwritten.
-    fn daily_notes(&self) -> Result<BTreeMap<NaiveDate, String>> {
+    /// Daily notes the caller may see, by date. A date with several notes lists them all, the
+    /// preferred one first: the one in the daily folder, else the shortest path.
+    fn daily_notes(&self) -> Result<BTreeMap<NaiveDate, Vec<String>>> {
         let rules = self.rules()?;
-        let mut out = BTreeMap::new();
+        let mut out: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();
         let preferences = self.vault_preferences()?;
         for n in self.reading().notes_meta()? {
             if n.kind == "markdown"
                 && Context::visible(&rules, &n.path)
                 && let Some(d) = preferences.daily_date(&n.path)
-                && let Some(previous) = out.insert(d, n.path.clone())
             {
-                return Err(Error::Invalid(format!(
-                    "Two daily notes represent {d}: {previous} and {}. Rename one before continuing.",
-                    n.path
-                )));
+                out.entry(d).or_default().push(n.path);
             }
+        }
+        let folder = preferences.daily_folder.trim_matches('/');
+        for paths in out.values_mut() {
+            paths.sort_by_cached_key(|p| {
+                let parent = p.rsplit_once('/').map_or("", |(f, _)| f);
+                (parent != folder, p.len(), p.clone())
+            });
         }
         Ok(out)
     }
@@ -149,7 +156,7 @@ impl Workspace {
                 d,
                 Day {
                     date: d.to_string(),
-                    note: notes.get(&d).cloned(),
+                    note: notes.get(&d).and_then(|n| n.first()).cloned(),
                     tasks: Vec::new(),
                 },
             );
@@ -200,8 +207,26 @@ impl Workspace {
     ) -> Result<CarryOver> {
         let day = date(day)?;
         let notes = self.daily_notes()?;
-        let prev = notes.range(..day).next_back().map(|(_, p)| p.clone());
-        if let (Some(requested), Some(existing)) = (path, notes.get(&day))
+        // Tasks move out of one note and into another, so neither may be a guess.
+        let one = |d: &NaiveDate, paths: &[String]| match paths {
+            [only] => Ok(only.clone()),
+            [first, second, ..] => Err(Error::Invalid(format!(
+                "Two daily notes represent {d}: {first} and {second}. Rename one before continuing."
+            ))),
+            [] => unreachable!("dates are listed with their notes"),
+        };
+        let prev = match notes.range(..day).next_back() {
+            Some((d, paths)) => Some(one(d, paths)?),
+            None => None,
+        };
+        let existing = match (notes.get(&day), path) {
+            (Some(paths), Some(requested)) if paths.iter().any(|p| p == requested) => {
+                Some(requested.to_string())
+            }
+            (Some(paths), _) => Some(one(&day, paths)?),
+            (None, _) => None,
+        };
+        if let (Some(requested), Some(existing)) = (path, &existing)
             && requested != existing
         {
             return Err(Error::Invalid(format!(
@@ -210,9 +235,9 @@ impl Workspace {
         }
         let preferences = self.vault_preferences()?;
         let filename = format!("{}.md", day.format(preferences.date_format()));
-        let to = match (path, notes.get(&day), &prev) {
+        let to = match (path, existing, &prev) {
             (Some(p), ..) => crate::vault::normalize(p)?,
-            (None, Some(existing), _) => existing.clone(),
+            (None, Some(existing), _) => existing,
             (None, None, _) => {
                 if preferences.daily_folder.is_empty() {
                     filename
@@ -470,5 +495,51 @@ mod tests {
             disk(&d2, "Days/2026-10-03.md"),
             "# {date} from template\n- [ ] Report\n"
         );
+    }
+
+    #[test]
+    fn a_second_note_for_a_date_does_not_block_other_days() {
+        let (d, w) = ws(&[
+            ("Daily/2024-03-01.md", "- [ ] Daily task\n"),
+            ("Meetings/2024-03-01.md", "- [ ] Meeting task\n"),
+            ("Archive/Old/2024-03-01.md", "Old copy.\n"),
+            ("Daily/2024-03-02.md", "- [ ] Next\n"),
+        ]);
+        // The note in the daily folder is the day's note; the day lists tasks from both.
+        let r = w.days("2024-03-01", "2024-03-03", "2024-03-03").unwrap();
+        assert_eq!(r.days[0].note.as_deref(), Some("Daily/2024-03-01.md"));
+        let texts: Vec<&str> = r.days[0].tasks.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["Daily task", "Meeting task"]);
+        // Other days are unaffected, and so is carrying over from an unambiguous day.
+        let c = w.carry_over("2024-03-03", None, None).unwrap();
+        assert_eq!(
+            (c.from.as_deref(), c.moved),
+            (Some("Daily/2024-03-02.md"), 1)
+        );
+        assert!(disk(&d, "Daily/2024-03-03.md").contains("- [ ] Next"));
+        // Moving tasks out of the ambiguous day is refused, naming both notes.
+        let (_d2, w2) = ws(&[
+            ("Daily/2024-03-01.md", "- [ ] A\n"),
+            ("Meetings/2024-03-01.md", "- [ ] B\n"),
+        ]);
+        let err = w2
+            .carry_over("2024-03-02", None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("Daily/2024-03-01.md") && err.contains("Meetings/2024-03-01.md"),
+            "{err}"
+        );
+        // Moving into it works when the caller names which note.
+        let (_d3, w3) = ws(&[
+            ("Daily/2024-02-29.md", "- [ ] A\n"),
+            ("Daily/2024-03-01.md", "x\n"),
+            ("Meetings/2024-03-01.md", "y\n"),
+        ]);
+        assert!(w3.carry_over("2024-03-01", None, None).is_err());
+        let c = w3
+            .carry_over("2024-03-01", Some("Daily/2024-03-01.md"), None)
+            .unwrap();
+        assert_eq!((c.to.as_str(), c.moved), ("Daily/2024-03-01.md", 1));
     }
 }

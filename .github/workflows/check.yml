@@ -112,15 +112,20 @@ jobs:
           retention-days: 1
 
   e2e:
-    name: E2E ${{ matrix.browser == 'chrome' && 'Chrome' || 'WebKit' }} (${{ matrix.shard }}/2)
+    # Job names must stay plain matrix substitutions: scripts/tests/ci-workflows.test.mjs derives
+    # them to check the release preflight's list of required jobs.
+    name: E2E ${{ matrix.label }} (${{ matrix.shard }}/${{ matrix.shards }})
     # Chrome runs the mock vault on Linux. WebKit stays on macOS: Playwright's Linux WebKit
     # differs from the app's WKWebView and fails specs that pass on macOS.
     runs-on: ${{ matrix.browser == 'webkit' && 'macos-15' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, webkit]
-        shard: [1, 2]
+        include:
+          - { browser: chrome, label: Chrome, shard: 1, shards: 2 }
+          - { browser: chrome, label: Chrome, shard: 2, shards: 2 }
+          - { browser: webkit, label: WebKit, shard: 1, shards: 2 }
+          - { browser: webkit, label: WebKit, shard: 2, shards: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,11 +157,12 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           if [[ "$BROWSER" == chrome ]]; then
-            pnpm --dir ui coverage e2e --project=chrome --shard="$SHARD/2" --workers=1
+            pnpm --dir ui coverage e2e --project=chrome --shard="$SHARD/$SHARDS" --workers=1
           else
-            pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/2" --workers=1
+            pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/$SHARDS" --workers=1
           fi
       - name: Verify lockfiles unchanged
         if: always()

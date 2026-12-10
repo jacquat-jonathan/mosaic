@@ -222,7 +222,9 @@ writes, from `main` pushes that change Cargo inputs and a weekly refresh; tag ru
 A cache miss only makes the build slower. A read-only `preflight` job now runs first,
 checking the metadata above, remote tag object/peeled SHA, main reachability and the
 latest successful main `Check` run for the **earliest first-parent main commit containing
-the release**. It requires Rust, UI checks, all four E2E shards and UI coverage; an
+the release**. It requires every Check job except **CI feedback** by name (`requiredJobs` in
+`scripts/release-preflight.mjs`; `scripts/tests/ci-workflows.test.mjs` derives the names
+from `check.yml`, so a renamed job or changed shard count fails CI before a release); an
 unsuccessful additional job also blocks. That merge's tree must equal the release
 commit's tree, so the run tested exactly the released source. This binds validation to
 the intended merge, not a later unrelated main commit. API errors, missing/truncated results and stale

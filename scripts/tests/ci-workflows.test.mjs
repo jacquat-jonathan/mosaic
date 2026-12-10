@@ -34,3 +34,57 @@ test('main Check runs are never cancelled by a later push', () => {
   assert.equal(check.concurrency.group, "check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}");
   assert.equal(check.concurrency['cancel-in-progress'], "${{ github.ref != 'refs/heads/main' }}");
 });
+
+/** Every matrix combination of a job: the cross product of its axes, then its `include` entries. */
+export function matrixCombinations(matrix) {
+  if (!matrix) return [{}];
+  assert(!matrix.exclude, 'matrix.exclude is not supported here');
+  const axes = Object.entries(matrix).filter(([key]) => key !== 'include');
+  let combos = axes.length ? [{}] : [];
+  for (const [key, values] of axes) combos = combos.flatMap(c => values.map(v => ({ ...c, [key]: v })));
+  for (const extra of matrix.include ?? []) {
+    const extended = combos.filter(c => Object.keys(extra).every(k => !(k in c) || c[k] === extra[k] || !axes.some(([a]) => a === k)));
+    if (axes.length && extended.length) extended.forEach(c => Object.assign(c, extra));
+    else combos.push({ ...extra });
+  }
+  return combos;
+}
+/** The job names GitHub shows for a workflow, with `${{ matrix.x }}` substituted. */
+export function jobNames(jobs) {
+  return Object.entries(jobs).flatMap(([id, job]) => matrixCombinations(job.strategy?.matrix).map(combo => {
+    const name = (job.name ?? id).replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => {
+      assert(key in combo, `${id}: matrix.${key} is not set`);
+      return String(combo[key]);
+    });
+    assert(!name.includes('${{'), `${id}: job name must use only matrix substitutions: ${name}`);
+    return name;
+  }));
+}
+
+test('matrix expansion follows GitHub for axes and include', () => {
+  assert.deepEqual(matrixCombinations({ a: [1, 2], b: ['x'] }), [{ a: 1, b: 'x' }, { a: 2, b: 'x' }]);
+  assert.deepEqual(matrixCombinations({ include: [{ a: 1 }, { a: 2 }] }), [{ a: 1 }, { a: 2 }]);
+  assert.deepEqual(matrixCombinations({ a: [1, 2], include: [{ a: 1, c: 'y' }, { a: 3 }] }), [{ a: 1, c: 'y' }, { a: 2 }, { a: 3 }]);
+  assert.deepEqual(jobNames({ e: { name: 'E ${{ matrix.a }}', strategy: { matrix: { a: [1, 2] } } }, f: {} }), ['E 1', 'E 2', 'f']);
+  assert.throws(() => jobNames({ e: { name: "E ${{ matrix.a == 1 && 'x' || 'y' }}", strategy: { matrix: { a: [1] } } } }), /only matrix/);
+});
+
+test('the release preflight requires exactly the jobs check.yml runs', async () => {
+  const { requiredJobs } = await import('../release-preflight.mjs');
+  const names = jobNames(check.jobs).filter(name => name !== 'CI feedback');
+  assert.equal(new Set(names).size, names.length, 'job names must be unique');
+  assert.deepEqual([...requiredJobs].sort(), names.sort());
+});
+
+test('E2E shards are complete and each job runs its own share', () => {
+  const e2e = check.jobs.e2e, combos = matrixCombinations(e2e.strategy.matrix);
+  for (const label of new Set(combos.map(c => c.label))) {
+    const own = combos.filter(c => c.label === label), shards = own[0].shards;
+    assert(own.every(c => c.shards === shards), `${label}: one shard count`);
+    assert.deepEqual(own.map(c => c.shard).sort(), Array.from({ length: shards }, (_, i) => i + 1));
+  }
+  const step = e2e.steps.find(s => s.name === 'Run E2E shard');
+  assert.equal(step.env.SHARDS, '${{ matrix.shards }}');
+  const shardArgs = step.run.match(/--shard=\S+/g);
+  assert(shardArgs.length >= 2 && shardArgs.every(arg => arg === '--shard="$SHARD/$SHARDS"'), shardArgs.join(' '));
+});

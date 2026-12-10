@@ -1,6 +1,14 @@
 import { expect, test } from "vitest";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
-import { descendants, reorderEpics, reorderTasks, subtaskProgress, swimlanes, taskLifecycles } from "./plannerModel";
+import {
+  descendants,
+  openSubtaskCount,
+  reorderEpics,
+  reorderTasks,
+  subtaskProgress,
+  swimlanes,
+  taskLifecycles,
+} from "./plannerModel";
 
 const epic = (id: string, position: number): PlannerEpic => ({
   id,
@@ -106,4 +114,17 @@ test("task sibling reordering uses a gap or normalizes dense positions without c
   const spaced = siblings.map((item, i) => ({ ...item, position: (i + 1) * 1024 }));
   expect(reorderTasks(spaced, "c", "b").map((item) => item.position)).toEqual([1024, 1536, 2048]);
   expect(reorderTasks(spaced, "a", null).map((item) => item.id)).toEqual(["b", "c", "a"]);
+});
+
+test("counts open subtasks at any depth and skips those under an archived or trashed subtask", () => {
+  const tasks = [
+    task("a", null, null),
+    task("b", null, "a", "done"),
+    task("c", null, "b"),
+    { ...task("d", null, "a", "done"), archived_at: "2026-01-01" },
+    task("e", null, "d"),
+    { ...task("f", null, "a"), trashed_at: "2026-01-01", archived_at: "2026-01-01" },
+  ];
+  expect(openSubtaskCount(tasks, "a")).toBe(1);
+  expect(openSubtaskCount(tasks, "c")).toBe(0);
 });

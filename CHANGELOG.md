@@ -37,6 +37,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Fixed: one odd workflow schedule stopping every workflow:** a schedule such as `every 30м` (with a non-Latin letter) or an interval longer than a year is now shown as an error on that workflow. It used to stop all schedules and run requests until Mosaic restarted, and could stop Mosaic from noticing notes changed by other apps.
 - **Fixed: workflows triggering themselves without end:** a note a workflow adds to or writes into being (for example by appending to tomorrow's daily note) now counts as part of that workflow's chain, so the chain-depth limit stops a workflow that keeps creating notes its own trigger watches. Only notes made with the "create" tools used to count.
 - **Fixed: renamed folders starting "created in" workflows:** after you renamed or moved a folder, in Mosaic or the Finder, editing each note in it could start the folder's **created in** workflows as if the note were new, until Mosaic restarted. Moved notes no longer count as new, and a note made where a deleted folder used to be does. A new note's workflows now start once it has stayed unchanged for 3 seconds, so they read the finished note instead of an empty one or its template.
+- **Completing a task with unfinished nested subtasks asks first:** marking a task Done when a subtask of one of its subtasks is still open now asks to confirm, instead of failing with "task has 1 incomplete subtasks". Subtasks under an archived subtask no longer count.
 
 ## 1.0.0 — 2026-12-09
 

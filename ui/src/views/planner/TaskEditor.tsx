@@ -16,7 +16,7 @@ import {
 } from "../../ipc/types";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
-import { PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
+import { openSubtaskCount, PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 import { ReminderPicker } from "./ReminderPicker";
@@ -330,7 +330,7 @@ export function TaskEditor({
   const status = async (next: PlannerTaskStatus) => {
     if (next === task.status) return;
     if (next === "done") {
-      const open = tasks.some((item) => item.parent_id === task.id && item.status !== "done" && !item.archived_at);
+      const open = openSubtaskCount(tasks, task.id) > 0;
       if (
         open &&
         !(await useUi.getState().ask({

@@ -49,6 +49,7 @@ import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
 import { isoDay } from "./calendarModel";
 import {
   descendantsFrom,
+  openSubtaskCount,
   PLANNER_STATUSES,
   reorderEpics,
   reorderTasks,
@@ -452,7 +453,7 @@ function AvailableBoardView() {
         });
       if (!mounted.current || root !== useVault.getState().vault?.root) return;
       if (status === "done" && current.status !== "done") {
-        const open = tasks.some((item) => item.parent_id === current.id && item.status !== "done" && !item.archived_at);
+        const open = openSubtaskCount(tasks, current.id) > 0;
         if (
           open &&
           !(await useUi.getState().ask({

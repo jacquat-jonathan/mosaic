@@ -171,6 +171,42 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
     );
 }
 
+fn fresh_task(store: &PlannerStore, id: &str) -> PlannerTask {
+    store
+        .list_tasks(true, true)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap()
+}
+
+#[test]
+fn completing_counts_open_grandchildren_but_not_those_under_an_archived_subtask() {
+    let mut store = in_memory();
+    let a = task(&mut store, None, None, "A");
+    let b = task(&mut store, None, Some(a.id.clone()), "B");
+    let c = task(&mut store, None, Some(b.id.clone()), "C");
+    // B is done but its own subtask C is not: completing A still needs a confirmation.
+    store
+        .complete_task(&b.id, b.revision, true, FutureSessionPolicy::Keep)
+        .unwrap();
+    let a = fresh_task(&store, &a.id);
+    let refused = store
+        .complete_task(&a.id, a.revision, false, FutureSessionPolicy::Keep)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("1 incomplete subtasks"), "{refused}");
+
+    // Archiving B hides C from the Board, so C no longer blocks completing A.
+    let b = fresh_task(&store, &b.id);
+    store.archive_task(&b.id, b.revision).unwrap();
+    assert!(fresh_task(&store, &c.id).archived_at.is_none());
+    let done = store
+        .complete_task(&a.id, a.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    assert_eq!(done.status, TaskStatus::Done);
+}
+
 #[test]
 fn calendar_expands_recurrence_sessions_due_dates_and_exceptions() {
     let mut store = in_memory();

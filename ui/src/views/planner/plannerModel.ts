@@ -73,6 +73,23 @@ export function descendantsFrom(children: Map<string, PlannerTask[]>, parentId: 
   return out;
 }
 
+/**
+ * Count the unfinished tasks under `parentId`, at any depth, as the core does before completing it:
+ * an archived or trashed subtask is skipped together with everything under it.
+ */
+export function openSubtaskCount(tasks: PlannerTask[], parentId: string): number {
+  const children = taskChildren(tasks);
+  let open = 0;
+  const pending = [...(children.get(parentId) ?? [])];
+  while (pending.length) {
+    const task = pending.pop()!;
+    if (task.archived_at || task.trashed_at) continue;
+    if (task.status !== "done") open++;
+    pending.push(...(children.get(task.id) ?? []));
+  }
+  return open;
+}
+
 export function descendants(tasks: PlannerTask[], parentId: string): PlannerTask[] {
   return descendantsFrom(taskChildren(tasks), parentId);
 }

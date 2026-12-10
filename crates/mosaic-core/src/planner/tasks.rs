@@ -522,11 +522,14 @@ impl PlannerStore {
         if !allow_incomplete_subtasks {
             let incomplete: i64 = tx
                 .query_row(
-                    "WITH RECURSIVE descendants(id) AS (
-                        SELECT id FROM tasks WHERE parent_id = ?1
-                        UNION ALL SELECT tasks.id FROM tasks JOIN descendants ON tasks.parent_id = descendants.id
-                     ) SELECT COUNT(*) FROM tasks WHERE id IN (SELECT id FROM descendants)
-                       AND status != 'done' AND archived_at IS NULL AND trashed_at IS NULL",
+                    // An archived or trashed subtask hides everything under it, as on the Board.
+                    "WITH RECURSIVE visible(id) AS (
+                        SELECT id FROM tasks
+                        WHERE parent_id = ?1 AND archived_at IS NULL AND trashed_at IS NULL
+                        UNION ALL SELECT tasks.id FROM tasks JOIN visible ON tasks.parent_id = visible.id
+                        WHERE tasks.archived_at IS NULL AND tasks.trashed_at IS NULL
+                     ) SELECT COUNT(*) FROM tasks WHERE id IN (SELECT id FROM visible)
+                       AND status != 'done'",
                     [id],
                     |row| row.get(0),
                 )

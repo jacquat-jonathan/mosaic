@@ -149,6 +149,31 @@ test("confirms unfinished subtasks and keeps future work sessions when completin
   ]);
 });
 
+test("asks before completing a task whose only unfinished subtask is a grandchild", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "plannerWorkSessions").mockResolvedValue([]);
+  const complete = vi.spyOn(api, "completePlannerTask").mockResolvedValue(task({ status: "done", revision: 4 }));
+  const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
+  render(
+    <TaskEditor
+      task={task()}
+      epics={[epic()]}
+      tasks={[
+        task(),
+        task({ id: "child", parent_id: "task-1", status: "done" }),
+        task({ id: "grandchild", parent_id: "child", status: "new" }),
+      ]}
+      onChanged={vi.fn()}
+      onClose={vi.fn()}
+      onReload={vi.fn()}
+    />,
+  );
+
+  await user.selectOptions(screen.getByLabelText("Status"), "done");
+  await waitFor(() => expect(complete).toHaveBeenCalledWith("task-1", 3, true, "cancel"));
+  expect(ask.mock.calls.map(([request]) => request.title)).toEqual(["Complete task with unfinished subtasks?"]);
+});
+
 test("creates and promotes subtasks, reorders them, and archives the task", async () => {
   const user = userEvent.setup();
   const child = task({ parent_id: "parent", position: 2048 });

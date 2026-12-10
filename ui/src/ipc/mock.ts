@@ -45,6 +45,7 @@ import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from ".
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
 import { fillTemplate } from "../daily";
+import { openSubtaskCount } from "../views/planner/plannerModel";
 
 interface MockFile {
   content: string;
@@ -1563,10 +1564,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
-      if (
-        !a.allowIncompleteSubtasks &&
-        plannerTasks.some((item) => item.parent_id === task.id && item.status !== "done" && !item.archived_at)
-      )
+      if (!a.allowIncompleteSubtasks && openSubtaskCount(plannerTasks, task.id) > 0)
         throw err("invalid", "Task has incomplete subtasks; confirm before completing it");
       const at = plannerNow();
       task.status = "done";

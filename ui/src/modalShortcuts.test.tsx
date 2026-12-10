@@ -57,8 +57,8 @@ test("a question asked over another answers the first, so nothing waits forever"
   useUi.getState().answer(true);
   expect(await second).toBe(true);
 
-  const name = useUi.getState().askText({ title: "Name" });
-  const other = useUi.getState().askText({ title: "Other name" });
+  const name = useUi.getState().askText({ title: "Name", value: "" });
+  const other = useUi.getState().askText({ title: "Other name", value: "" });
   expect(await name).toBeNull();
   useUi.getState().answerText("x");
   expect(await other).toBe("x");

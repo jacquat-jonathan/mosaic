@@ -639,7 +639,8 @@ test("edit a table with visible row, column and alignment controls", async ({ pa
   await expect(table.locator("th")).toHaveCount(2);
   await page.locator(".cm-line").last().click();
   await expect.poll(() => readMockFile(page, "Table editing.md")).toContain("**Pear**");
-  expect(await readMockFile(page, "Table editing.md")).not.toContain("pasted");
+  // The deleted column is saved after the bold text was: wait for it rather than reading once.
+  await expect.poll(() => readMockFile(page, "Table editing.md")).not.toContain("pasted");
 });
 
 test("Focused separates chat history from automation navigation and compacts run metadata", async ({ page }) => {

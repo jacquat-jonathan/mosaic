@@ -895,7 +895,19 @@ impl Workspace {
             (health.generation, index.freshness_token())
         };
         let result = (|| {
-            let token = token?;
+            let mut token = token?;
+            if full {
+                // A rebuild also repairs a damaged index file, which every sync fails on.
+                let mut index = self.index();
+                if index.recover()? {
+                    if let Some(reader) = &self.reader
+                        && let Some(fresh) = index.open_reader()
+                    {
+                        *reader.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
+                    }
+                    token = index.freshness_token()?;
+                }
+            }
             let mut known = self.index().known_files()?;
             if full {
                 known

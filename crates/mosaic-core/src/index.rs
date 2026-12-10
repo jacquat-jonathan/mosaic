@@ -245,6 +245,31 @@ pub(crate) fn retry_busy<T>(mut f: impl FnMut() -> rusqlite::Result<T>) -> rusql
     }
 }
 
+/// Whether SQLite finds the database file damaged (not a busy or locked one).
+fn damaged(conn: &Connection) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)) {
+        Ok(result) => result != "ok",
+        Err(rusqlite::Error::SqliteFailure(f, _)) => {
+            matches!(f.code, DatabaseCorrupt | NotADatabase)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Removes an index database and its WAL and shared-memory files.
+fn remove_db(db: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let path = PathBuf::from(format!("{}{suffix}", db.display()));
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::io(path.display().to_string(), e)),
+        }
+    }
+    Ok(())
+}
+
 fn sql_err(e: rusqlite::Error) -> Error {
     Error::Io {
         path: "index".into(),
@@ -523,10 +548,38 @@ impl Index {
         if let Some(dir) = db.parent() {
             std::fs::create_dir_all(dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
         }
-        let conn = Connection::open(db).map_err(sql_err)?;
-        let mut index = Self::init(conn)?;
+        let (mut index, reset) = match Self::init(Connection::open(db).map_err(sql_err)?) {
+            Ok(opened) => opened,
+            // A damaged database (a full disk, a cleaner that removed the WAL) is only a cache
+            // of the vault: start a new one instead of failing on every open.
+            Err(e) => {
+                if !damaged(&Connection::open(db).map_err(sql_err)?) {
+                    return Err(e);
+                }
+                remove_db(db)?;
+                Self::init(Connection::open(db).map_err(sql_err)?)?
+            }
+        };
         index.path = Some(db.to_path_buf());
+        if reset {
+            // Other processes' freshness leases describe tables that are gone.
+            index.invalidate_watch();
+        }
         Ok(index)
+    }
+
+    /// Starts a new database file when this one is damaged; true when it did. Reopen readers.
+    pub(crate) fn recover(&mut self) -> Result<bool> {
+        let Some(db) = self.path.clone() else {
+            return Ok(false);
+        };
+        if !damaged(&self.conn) {
+            return Ok(false);
+        }
+        self.conn = Connection::open_in_memory().map_err(sql_err)?;
+        remove_db(&db)?;
+        *self = Self::open_at(&db)?;
+        Ok(true)
     }
 
     /// A second, read-only connection to the same database. With WAL it reads the last committed
@@ -620,10 +673,11 @@ impl Index {
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory().map_err(sql_err)?)
+        Ok(Self::init(Connection::open_in_memory().map_err(sql_err)?)?.0)
     }
 
-    fn init(mut conn: Connection) -> Result<Self> {
+    /// Opens the schema; true when the tables were (re)created.
+    fn init(mut conn: Connection) -> Result<(Self, bool)> {
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(sql_err)?;
         // Switching to WAL needs the file to itself for a moment: wait while another process has it.
@@ -639,7 +693,14 @@ impl Index {
         let version: i64 = tx
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(sql_err)?;
-        if version != SCHEMA_VERSION {
+        if version > SCHEMA_VERSION {
+            // Dropping it would empty the index under the newer Mosaic that uses it.
+            return Err(Error::Invalid(format!(
+                "the search index was made by a newer Mosaic (version {version}); update this one"
+            )));
+        }
+        let reset = version != SCHEMA_VERSION;
+        if reset {
             tx.execute_batch(
                 "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks;",
             )
@@ -668,11 +729,14 @@ impl Index {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(sql_err)?;
         tx.commit().map_err(sql_err)?;
-        Ok(Index {
-            conn,
-            files: RwLock::new(None),
-            path: None,
-        })
+        Ok((
+            Index {
+                conn,
+                files: RwLock::new(None),
+                path: None,
+            },
+            reset,
+        ))
     }
 
     fn invalidate(&self) {
@@ -1535,6 +1599,72 @@ pub(crate) mod tests {
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+    }
+
+    #[test]
+    fn a_damaged_or_foreign_index_file_is_handled() {
+        let (_d, v) = fixture();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        // Not a database at all: replaced by a new one.
+        fs::write(
+            &db,
+            b"this is not an SQLite database, just junk bytes......",
+        )
+        .unwrap();
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        assert!(!idx.search("graph view", 5).unwrap().is_empty());
+        assert!(!idx.recover().unwrap());
+        // A leaseholder's token stops being current when the schema is reset.
+        idx.invalidate_watch();
+        let token = idx.freshness_token().unwrap();
+        drop(idx);
+        let raw = Connection::open(&db).unwrap();
+        raw.pragma_update(None, "user_version", SCHEMA_VERSION - 1)
+            .unwrap();
+        drop(raw);
+        let idx = Index::open_at(&db).unwrap();
+        assert_ne!(idx.freshness_token().unwrap(), token);
+        drop(idx);
+        // A newer Mosaic's index is refused, not emptied.
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        drop(idx);
+        let raw = Connection::open(&db).unwrap();
+        raw.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(raw);
+        assert!(matches!(Index::open_at(&db), Err(Error::Invalid(_))));
+        let raw = Connection::open(&db).unwrap();
+        let files: i64 = raw
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(files, 7);
+    }
+
+    #[test]
+    fn a_rebuild_replaces_an_index_file_with_damaged_pages() {
+        let (_d, v) = fixture();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        idx.conn
+            .pragma_update(None, "wal_checkpoint", "TRUNCATE")
+            .unwrap();
+        drop(idx);
+        // The first page (header and schema) survives, the tables' pages don't: it opens, but
+        // reading it fails until a rebuild starts a new file.
+        let mut bytes = fs::read(&db).unwrap();
+        let page: usize = u16::from_be_bytes([bytes[16], bytes[17]]).into();
+        bytes[page..].fill(0x5a);
+        fs::write(&db, &bytes).unwrap();
+        let mut idx = Index::open_at(&db).unwrap();
+        assert!(idx.recover().unwrap());
+        idx.sync(&v, |_, _| {}).unwrap();
+        assert!(!idx.search("graph view", 5).unwrap().is_empty());
+        assert!(!idx.recover().unwrap());
     }
 
     #[test]

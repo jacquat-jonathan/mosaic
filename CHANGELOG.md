@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **A damaged search index repairs itself:** if the index file is damaged (a full disk, a cleaner that removed part of it), Mosaic starts a new one when it opens, and **Rebuild search index** now replaces a damaged file instead of failing on it again. An older Mosaic or `mosaic` command no longer empties the index of a newer one sharing the same cache.
 - **Files restored during startup stay searchable:** a note deleted and recreated while Mosaic was scanning the vault at launch (a `git checkout` or `git stash pop`, for example) no longer drops out of search and backlinks until it changes again.
 - **Large notes and drawings keep their links:** a note or Excalidraw drawing over 2 MB, for example one with a pasted screenshot, now shows its backlinks, tags and tasks, and its links are updated when you rename the note they point to. Only search stops reading after its first 2 MB. Files over 32 MB are still not read; the AI `rebuild_index` tool reports how many.
 - **Faster search, queries and calendar in large vaults:** search builds excerpts only for the results it shows, query blocks and the calendar read only what they need from the index, and saving a note no longer indexes it a second time when the file watcher reports the same save.

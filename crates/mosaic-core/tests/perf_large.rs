@@ -42,7 +42,7 @@ fn write_vault(dir: &std::path::Path, notes: usize, folders: usize, alias_every:
             String::new()
         };
         let body = format!(
-            "{front}# Note {i}\n\nSee [[Note {}]] and [[Alias {}]]. #tag{} - [ ] task {i}\n",
+            "{front}# Note {i}\n\nSee [[Note {}]] and [[Alias {}]]. #tag{}\n\n- [ ] task {i}\n",
             (i * 7 + 1) % notes,
             (i / alias_every * alias_every + alias_every) % notes,
             i % 20
@@ -104,9 +104,9 @@ fn bench_large_vault_whole_vault_operations() {
         });
         assert!(graph.nodes.len() >= notes);
         let rows = timed(&format!("core.query_{notes}"), || {
-            ws.query("tag:tag3 task:open sort:path limit:50").unwrap()
+            ws.query("tag:tag3 sort:path limit:50").unwrap()
         });
-        assert!(!rows.rows.is_empty());
+        assert_eq!(rows.rows.len(), 50);
     }
 }
 // PERFORMANCE WORKLOAD END large

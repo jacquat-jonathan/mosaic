@@ -1,5 +1,10 @@
-import type { CalendarOverlayOccurrence, CalendarWorkSession, EventOccurrence } from "../../ipc/types";
-import { toZoned, viewerZone } from "./zonedTime";
+import type {
+  CalendarOverlayOccurrence,
+  CalendarWorkSession,
+  EventOccurrence,
+  PlannerCalendarRange,
+} from "../../ipc/types";
+import { fromZoned, toZoned, viewerZone } from "./zonedTime";
 
 export type CalendarMode = "month" | "week" | "day";
 export type ResizeEdge = "start" | "end";
@@ -31,10 +36,14 @@ export const addDays = (date: Date, days: number) => {
   return next;
 };
 export const startOfWeek = (date: Date, sunday = false) => addDays(date, -((date.getDay() + (sunday ? 0 : 6)) % 7));
+/** True on Saturday and Sunday, which Week and Month view leave out. */
+export const isWeekend = (date: Date) => date.getDay() === 0 || date.getDay() === 6;
 export function visibleDays(anchor: Date, mode: CalendarMode, sunday = false): Date[] {
   if (mode === "day") return [atNoon(anchor)];
   void sunday;
-  const start = startOfWeek(mode === "week" ? anchor : new Date(anchor.getFullYear(), anchor.getMonth(), 1));
+  // The grid shows Monday to Friday: on a weekend, Week view shows the coming week.
+  const weekAnchor = isWeekend(anchor) ? addDays(anchor, anchor.getDay() === 6 ? 2 : 1) : anchor;
+  const start = startOfWeek(mode === "week" ? weekAnchor : new Date(anchor.getFullYear(), anchor.getMonth(), 1));
   const count = mode === "week" ? 5 : 30;
   return Array.from({ length: count }, (_, index) => addDays(start, Math.floor(index / 5) * 7 + (index % 5)));
 }
@@ -42,6 +51,9 @@ export function visibleDays(anchor: Date, mode: CalendarMode, sunday = false): D
 export const localDate = (value: string, timezone: string) => toZoned(value, timezone).day;
 /** Hours since midnight of an instant in a zone. */
 export const localHour = (value: string, timezone: string) => toZoned(value, timezone).hour;
+/** Whether a timed item touches `day` on the viewer's clock, including days it runs through. */
+export const touchesDay = (startValue: string, endValue: string, day: string, zone: string = viewerZone()) =>
+  daySpan(startValue, endValue, day, zone) !== null;
 export type TimedCalendarItem = {
   id: string;
   start: number;
@@ -53,11 +65,24 @@ export type TimedCalendarItem = {
   column: number;
   columns: number;
 };
-/** Start and end hour on the start's day; an item that runs past midnight ends after hour 24. */
-const hourSpan = (startValue: string, endValue: string, timezone: string) => {
-  const start = localHour(startValue, timezone),
-    end = localHour(endValue, timezone);
-  return { start, end: end < start ? end + 24 : end };
+/**
+ * The part of an item on `day`, as hours since that day's midnight on the viewer's clock: an item
+ * that started the day before starts at 0, one that runs into the next day ends at 24.
+ */
+const daySpan = (startValue: string, endValue: string, day: string, zone: string) => {
+  const dayStart = Date.parse(fromZoned(day, "00:00", zone)),
+    next = new Date(`${day}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const dayEnd = Date.parse(fromZoned(next.toISOString().slice(0, 10), "00:00", zone)),
+    start = Date.parse(startValue),
+    end = Math.max(start, Date.parse(endValue));
+  // The end is exclusive, but a zero-length item still belongs to its own day.
+  const touches = start < dayEnd && (end > dayStart || (end === start && start >= dayStart));
+  if (!touches) return null;
+  return {
+    start: start <= dayStart ? 0 : localHour(startValue, zone),
+    end: end >= dayEnd ? 24 : localHour(new Date(end).toISOString(), zone),
+  };
 };
 
 export function timedLayout(
@@ -68,31 +93,31 @@ export function timedLayout(
   /** Items are placed at their wall-clock time here, whatever zone they were created in. */
   displayZone: string = viewerZone(),
 ): TimedCalendarItem[] {
+  const span = (start: string, end: string) => daySpan(start, end, day, displayZone);
   const raw: Omit<TimedCalendarItem, "column" | "columns">[] = [
-    ...events
-      .filter((item) => !item.all_day && localDate(item.start_value, displayZone) === day)
-      .map((event) => ({
-        id: `event:${event.series_id}:${event.occurrence_key}`,
-        ...hourSpan(event.start_value, event.end_value, displayZone),
-        kind: "event" as const,
-        event,
-      })),
-    ...sessions
-      .filter((item) => !item.session.all_day && localDate(item.session.start_value, displayZone) === day)
-      .map((session) => ({
-        id: `session:${session.session.id}`,
-        ...hourSpan(session.session.start_value, session.session.end_value, displayZone),
-        kind: "session" as const,
-        session,
-      })),
-    ...overlays
-      .filter((item) => !item.all_day && localDate(item.start_value, displayZone) === day)
-      .map((overlay) => ({
-        id: `overlay:${overlay.source_id}:${overlay.uid}:${overlay.occurrence_key}`,
-        ...hourSpan(overlay.start_value, overlay.end_value, displayZone),
-        kind: "overlay" as const,
-        overlay,
-      })),
+    ...events.flatMap((event) => {
+      const part = !event.all_day && span(event.start_value, event.end_value);
+      return part
+        ? [{ id: `event:${event.series_id}:${event.occurrence_key}`, ...part, kind: "event" as const, event }]
+        : [];
+    }),
+    ...sessions.flatMap((session) => {
+      const part = !session.session.all_day && span(session.session.start_value, session.session.end_value);
+      return part ? [{ id: `session:${session.session.id}`, ...part, kind: "session" as const, session }] : [];
+    }),
+    ...overlays.flatMap((overlay) => {
+      const part = !overlay.all_day && span(overlay.start_value, overlay.end_value);
+      return part
+        ? [
+            {
+              id: `overlay:${overlay.source_id}:${overlay.uid}:${overlay.occurrence_key}`,
+              ...part,
+              kind: "overlay" as const,
+              overlay,
+            },
+          ]
+        : [];
+    }),
   ].sort((a, b) => a.start - b.start || b.end - a.end);
   const result: TimedCalendarItem[] = [];
   let group: typeof raw = [];
@@ -132,3 +157,22 @@ export const parseCalendarDate = (value: string) => {
     date = new Date(`${iso}T12:00:00`);
   return isoDay(date) === iso ? iso : null;
 };
+/** How many items the calendar would show on `day`, with the same filters as the views. */
+export function itemsOnDay(
+  data: PlannerCalendarRange,
+  overlays: CalendarOverlayOccurrence[],
+  show: { events: boolean; sessions: boolean; due: boolean },
+  day: string,
+  zone: string = viewerZone(),
+) {
+  const on = (item: { all_day: boolean; start_value: string; end_value: string }) =>
+    item.all_day
+      ? item.start_value <= day && item.end_value > day
+      : touchesDay(item.start_value, item.end_value, day, zone);
+  return (
+    (show.events ? data.events.filter(on).length : 0) +
+    overlays.filter(on).length +
+    (show.sessions ? data.work_sessions.filter((item) => on(item.session)).length : 0) +
+    (show.due ? data.due_markers.filter((item) => item.date === day).length : 0)
+  );
+}

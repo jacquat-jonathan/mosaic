@@ -36,6 +36,7 @@ import {
   addDays,
   atNoon,
   isoDay,
+  itemsOnDay,
   localHour,
   resizeTimedRange,
   type ResizeEdge,
@@ -175,7 +176,13 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   };
   const days = useMemo(() => visibleDays(anchor, mode, sunday), [anchor, mode, sunday]),
     from = isoDay(days[0]),
-    to = isoDay(days.at(-1)!);
+    // Week and Month view end on a Friday: load that weekend too, to point at what it holds.
+    to = isoDay(mode === "day" ? days.at(-1)! : addDays(days.at(-1)!, 2));
+  /** Weekend days next to the visible weeks, which Week and Month view leave out. */
+  const weekendDays =
+    mode === "day"
+      ? []
+      : days.filter((date) => date.getDay() === 5).flatMap((friday) => [addDays(friday, 1), addDays(friday, 2)]);
   const timezone = viewerZone();
   const loadedRoot = useRef(root);
   const load = useCallback(async () => {
@@ -833,6 +840,28 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
               <Button onClick={() => setSourcesOpen(true)}>Manage calendars</Button>
             </Notice>
           ))}
+        {weekendDays.some((date) => itemsOnDay(selectedData, overlay.occurrences, show, isoDay(date))) && (
+          <p className="calendar-weekend-items">
+            On the weekend:
+            {weekendDays.map((date) => {
+              const day = isoDay(date),
+                count = itemsOnDay(selectedData, overlay.occurrences, show, day);
+              return count ? (
+                <button
+                  type="button"
+                  key={day}
+                  onClick={() => {
+                    setAnchor(atNoon(date));
+                    setMode("day");
+                  }}
+                >
+                  {date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ·{" "}
+                  {count === 1 ? "1 item" : `${count} items`}
+                </button>
+              ) : null;
+            })}
+          </p>
+        )}
         {loading && !data && (
           <p className="mds-hint calendar-loading" role="status">
             Loading planner calendar…
@@ -910,7 +939,14 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 designSystem
                 tasks={selectedData.unscheduled_tasks}
                 epics={epics}
-                onSchedule={(task) => void scheduleTask(task, isoDay(anchor), 9)}
+                // A weekend anchor is not in Week view: schedule on its first visible day instead.
+                onSchedule={(task) =>
+                  void scheduleTask(
+                    task,
+                    days.some((date) => isoDay(date) === isoDay(anchor)) ? isoDay(anchor) : isoDay(days[0]),
+                    9,
+                  )
+                }
                 onDragPreview={setTaskDragPreview}
               />
             </>

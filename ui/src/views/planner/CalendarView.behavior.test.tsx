@@ -453,6 +453,27 @@ describe("planner calendar container", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh calendar" }));
     expect(await screen.findByText("refresh failed")).toBeTruthy();
   });
+  it("loads the weekend after the visible week and points at what it holds", async () => {
+    vi.mocked(api.plannerCalendarRange).mockImplementation(async (from, to) => {
+      const saturday = new Date(`${to}T12:00:00`);
+      saturday.setDate(saturday.getDate() - 1);
+      const day = saturday.toISOString().slice(0, 10);
+      return {
+        ...calendarRange,
+        from,
+        to,
+        events: [event({ all_day: true, occurrence_key: day, start_value: day, end_value: to })],
+      };
+    });
+    render(<CalendarView initialMode="week" />);
+    const chip = await screen.findByRole("button", { name: /· 1 item$/ });
+    const [from, to] = vi.mocked(api.plannerCalendarRange).mock.calls[0];
+    expect(new Date(`${from}T12:00:00`).getDay()).toBe(1);
+    expect(new Date(`${to}T12:00:00`).getDay()).toBe(0);
+    fireEvent.click(chip);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/^(Saturday|Sat)/);
+  });
+
   it("says which events can't be shown instead of hiding them silently", async () => {
     vi.mocked(api.plannerCalendarRange).mockResolvedValue({
       ...calendarRange,

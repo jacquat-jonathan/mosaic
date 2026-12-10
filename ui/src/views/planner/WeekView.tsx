@@ -235,6 +235,13 @@ export function WeekView({
       Math.min(CALENDAR_END_HOUR - Math.min(duration, HOURS.length), Math.round(raw * 4) / 4),
     );
   };
+  const offHoursTitle = (item: ReturnType<typeof timedLayout>[number]) =>
+    item.event?.title ?? item.overlay?.title ?? (item.session ? `◷ ${item.session.task_title}` : "");
+  const openOffHours = (item: ReturnType<typeof timedLayout>[number]) => {
+    if (item.event) onEvent(item.event.series_id, item.event.occurrence_key);
+    else if (item.overlay) onOverlay(item.overlay);
+    else if (item.session) onSession(item.session.session);
+  };
   const currentDay = isoDay(now),
     currentHour = now.getHours() + now.getMinutes() / 60,
     showNow =
@@ -378,12 +385,11 @@ export function WeekView({
         </div>
         {days.map((date) => {
           const day = isoDay(date),
-            items = timedLayout(
-              show.events ? data.events : [],
-              show.sessions ? data.work_sessions : [],
-              day,
-              overlays,
-            ).filter((item) => item.end > CALENDAR_START_HOUR && item.start < CALENDAR_END_HOUR),
+            all = timedLayout(show.events ? data.events : [], show.sessions ? data.work_sessions : [], day, overlays),
+            items = all.filter((item) => item.end > CALENDAR_START_HOUR && item.start < CALENDAR_END_HOUR),
+            // Items wholly outside the visible hours get a chip at the top or bottom instead.
+            earlier = all.filter((item) => item.end <= CALENDAR_START_HOUR && item.start < CALENDAR_START_HOUR),
+            later = all.filter((item) => item.start >= CALENDAR_END_HOUR),
             active =
               selecting?.day === day
                 ? {
@@ -441,6 +447,25 @@ export function WeekView({
                   <strong>{dropPreview.label}</strong>
                   <span>{hourLabel(dropPreview.targetHour)}</span>
                 </div>
+              )}
+              {[
+                ["earlier", earlier],
+                ["later", later],
+              ].map(([edge, hidden]) =>
+                (hidden as typeof all).length ? (
+                  <div className={`planner-off-hours ${edge}`} key={edge as string}>
+                    {(hidden as typeof all).map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        aria-label={`${offHoursTitle(item)} at ${hourLabel(item.start)}, outside the visible hours`}
+                        onClick={() => openOffHours(item)}
+                      >
+                        {edge === "earlier" ? "↑" : "↓"} {hourLabel(item.start)} {offHoursTitle(item)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null,
               )}
               {items.map((item) => (
                 <TimedItem

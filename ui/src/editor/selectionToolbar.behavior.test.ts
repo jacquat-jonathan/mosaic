@@ -191,7 +191,7 @@ test("the text sent is the text at the click, whatever is selected or typed late
       "translate",
       { kind: "selection", path, text: "First" },
       "French",
-      "/first",
+      "",
     ),
   );
 });

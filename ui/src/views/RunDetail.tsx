@@ -11,6 +11,7 @@ import { useReview } from "../state/review";
 import { appendTranscriptEvent } from "../state/transcript";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
+import { sessionGeneration } from "../state/vaultSession";
 import { useWorkspace } from "../state/workspace";
 import { CancelRun } from "./CancelRun";
 import { StopRun } from "./StopRun";
@@ -27,6 +28,8 @@ import "./runDetail.css";
  */
 function useRunTranscript(id: number | undefined, version: string) {
   const [transcript, setTranscript] = useState<RunTranscript | null>(null);
+  // The activation this view opened in (it is remade for another vault).
+  const [generation] = useState(sessionGeneration);
   useEffect(() => {
     if (id === undefined) return;
     let live = true;
@@ -41,7 +44,7 @@ function useRunTranscript(id: number | undefined, version: string) {
       try {
         do {
           again = false;
-          const next = await api.tesseraTranscript(id);
+          const next = await api.tesseraTranscript(id, generation);
           if (live) setTranscript(next);
         } while (again && live);
       } catch {
@@ -59,7 +62,7 @@ function useRunTranscript(id: number | undefined, version: string) {
       live = false;
       off?.();
     };
-  }, [id, version]);
+  }, [id, version, generation]);
   return transcript;
 }
 

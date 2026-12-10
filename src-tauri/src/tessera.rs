@@ -201,8 +201,9 @@ fn programs() -> CmdResult<(PathBuf, PathBuf)> {
 pub fn tessera_status(
     state: State<AppState>,
     tessera: State<TesseraState>,
+    generation: String,
 ) -> CmdResult<TesseraStatus> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     let root = ws.vault.root();
     let cfg = {
         let transcripts = lock(&tessera.transcripts);
@@ -240,8 +241,9 @@ pub fn tessera_transcript(
     state: State<AppState>,
     tessera: State<TesseraState>,
     id: u64,
+    generation: String,
 ) -> CmdResult<RunTranscript> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     let live = lock(&tessera.transcripts).get(&id).cloned();
     core::transcript_of(&config(ws.vault.root())?, id, live)
 }
@@ -255,8 +257,13 @@ struct TranscriptChanged {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_pause_all(app: AppHandle, state: State<AppState>, paused: bool) -> CmdResult<()> {
-    let ws = state.get()?;
+pub fn tessera_pause_all(
+    app: AppHandle,
+    state: State<AppState>,
+    paused: bool,
+    generation: String,
+) -> CmdResult<()> {
+    let ws = state.get_for(&generation)?;
     core::pause_all(&ws, &store(ws.vault.root())?, paused)?;
     if !paused {
         drain_queue(&app, &ws);
@@ -271,8 +278,9 @@ pub fn tessera_pause_agent(
     state: State<AppState>,
     name: String,
     paused: bool,
+    generation: String,
 ) -> CmdResult<()> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     core::pause_agent(&ws, &store(ws.vault.root())?, &name, paused)?;
     if !paused {
         drain_queue(&app, &ws);
@@ -283,8 +291,11 @@ pub fn tessera_pause_agent(
 /// Workflow definitions that can't run on their own on this Mac until the person allows them.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_pending_approvals(state: State<AppState>) -> CmdResult<Vec<PendingWorkflow>> {
-    let ws = state.get()?;
+pub fn tessera_pending_approvals(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<Vec<PendingWorkflow>> {
+    let ws = state.get_for(&generation)?;
     approval::pending(&ws, &store(ws.vault.root())?)
 }
 
@@ -306,8 +317,13 @@ pub fn tessera_approve(
 /// Stops a run in progress. Its record ends as `stopped` once its process has ended.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_stop(app: AppHandle, state: State<AppState>, id: u64) -> CmdResult<()> {
-    state.get()?;
+pub fn tessera_stop(
+    app: AppHandle,
+    state: State<AppState>,
+    id: u64,
+    generation: String,
+) -> CmdResult<()> {
+    state.get_for(&generation)?;
     if !app.state::<TesseraState>().stop_run(id, RunStop::Stopped) {
         return Err(Error::Invalid(
             "This run isn't in progress any more.".into(),
@@ -320,8 +336,12 @@ pub fn tessera_stop(app: AppHandle, state: State<AppState>, id: u64) -> CmdResul
 /// Clears the notice about the workflow state (a file that was set aside) once the person saw it.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_dismiss_notice(app: AppHandle, state: State<AppState>) -> CmdResult<()> {
-    let ws = state.get()?;
+pub fn tessera_dismiss_notice(
+    app: AppHandle,
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<()> {
+    let ws = state.get_for(&generation)?;
     core::dismiss_notice(&store(ws.vault.root())?)?;
     let _ = app.emit("tessera-changed", ());
     Ok(())
@@ -330,13 +350,17 @@ pub fn tessera_dismiss_notice(app: AppHandle, state: State<AppState>) -> CmdResu
 /// The workflow time limit, in minutes.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_set_max_run_minutes(state: State<AppState>, minutes: u32) -> CmdResult<()> {
+pub fn tessera_set_max_run_minutes(
+    state: State<AppState>,
+    minutes: u32,
+    generation: String,
+) -> CmdResult<()> {
     if !(1..=MAX_RUN_MINUTES).contains(&minutes) {
         return Err(Error::Invalid(format!(
             "the workflow time limit must be between 1 and {MAX_RUN_MINUTES} minutes"
         )));
     }
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     update(ws.vault.root(), |cfg| cfg.max_run_minutes = minutes)
 }
 
@@ -399,13 +423,17 @@ fn process_alive(pid: u32) -> bool {
 // process (an MCP client) can't raise its own limit.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_set_max_chain_depth(state: State<AppState>, depth: u8) -> CmdResult<()> {
+pub fn tessera_set_max_chain_depth(
+    state: State<AppState>,
+    depth: u8,
+    generation: String,
+) -> CmdResult<()> {
     if depth > 10 {
         return Err(Error::Invalid(
             "workflow chain depth must be between 0 and 10".into(),
         ));
     }
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     update(ws.vault.root(), |cfg| cfg.max_chain_depth = depth)
 }
 
@@ -416,8 +444,9 @@ pub fn tessera_run(
     state: State<AppState>,
     name: String,
     reply: Option<String>,
+    generation: String,
 ) -> CmdResult<u64> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     start_agent(&app, &ws, &name, RunCause::Manual { reply })
 }
 
@@ -429,7 +458,7 @@ pub struct RunOnStarted {
 }
 
 /// Runs a workflow on one note, text selection or Board task, as soon as the workflow is free.
-/// `root` is the vault the person chose the item in; `reply` answers the workflow's `ask`.
+/// `generation` is the activation the person chose the item in; `reply` answers the workflow's `ask`.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn tessera_run_on(
@@ -438,12 +467,10 @@ pub fn tessera_run_on(
     name: String,
     subject: RunSubject,
     reply: Option<String>,
-    root: String,
+    generation: String,
 ) -> CmdResult<RunOnStarted> {
-    let ws = state.get()?;
-    if ws.vault.root().to_string_lossy() != root {
-        return Err(Error::Invalid(VAULT_CHANGED.into()));
-    }
+    // The activation the person chose the item in: refused (`stale_session`) after a switch.
+    let ws = state.get_for(&generation)?;
     let agent = ws.agent(&name)?;
     if let Some(error) = trigger_error(&agent) {
         return Err(Error::Invalid(error));
@@ -477,8 +504,13 @@ fn normalized(mut subject: RunSubject) -> RunSubject {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn tessera_cancel_waiting(app: AppHandle, state: State<AppState>, id: u64) -> CmdResult<()> {
-    let ws = state.get()?;
+pub fn tessera_cancel_waiting(
+    app: AppHandle,
+    state: State<AppState>,
+    id: u64,
+    generation: String,
+) -> CmdResult<()> {
+    let ws = state.get_for(&generation)?;
     app.state::<TesseraState>()
         .cancel_waiting(ws.vault.root(), id)?;
     let _ = app.emit("tessera-changed", ());
@@ -492,8 +524,9 @@ pub fn tessera_test_event(
     state: State<AppState>,
     name: String,
     path: String,
+    generation: String,
 ) -> CmdResult<u64> {
-    let ws = state.get()?;
+    let ws = state.get_for(&generation)?;
     let agent = ws.agent(&name)?;
     ws.files.read(&path)?;
     let trigger = agent
@@ -2400,6 +2433,38 @@ mod tests {
         assert_eq!(dropped.len(), 2);
         assert_eq!(v.waiting(), 0);
         assert!(v.tessera.enter_vault(v.root(), HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn every_workflow_command_is_bound_to_its_activation() {
+        let source = include_str!("tessera.rs");
+        let source = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let commands: Vec<&str> = source
+            .split("#[tauri::command(async)]")
+            .skip(1)
+            .map(|rest| rest.split("\n}\n").next().unwrap())
+            .collect();
+        assert!(commands.len() >= 14, "{}", commands.len());
+        for command in commands {
+            let name = command
+                .split("pub fn ")
+                .nth(1)
+                .and_then(|r| r.split('(').next())
+                .unwrap();
+            let (signature, body) = command.split_once(") -> CmdResult").unwrap();
+            assert!(
+                signature.contains("generation: String"),
+                "{name} takes no generation"
+            );
+            assert!(
+                body.contains("state.get_for(&generation)?"),
+                "{name} doesn't check it"
+            );
+            assert!(
+                !body.contains("state.get()"),
+                "{name} also uses the active vault"
+            );
+        }
     }
 
     #[test]

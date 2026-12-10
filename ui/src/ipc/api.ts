@@ -114,25 +114,30 @@ export const api = {
   agents: () => cmd.agents(),
   /** Mirrors the agents into the vault's .claude/skills/ for Claude Code. */
   mirrorAgents: () => cmd.mirrorAgents(),
-  tesseraStatus: () => cmd.tesseraStatus(),
+  // Every workflow command is bound to the activation it is meant for, like the vault writes above.
+  tesseraStatus: (generation = sessionGeneration()) => cmd.tesseraStatus(generation),
   /** Run now. `reply` answers the workflow's question: null if it wasn't asked, "" if left blank. */
-  tesseraRun: (name: string, reply: string | null = null) => cmd.tesseraRun(name, reply),
-  /** Runs a workflow on one item of the vault at `root`; it waits while the workflow is busy. */
-  tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) =>
-    cmd.tesseraRunOn(name, subject, reply, root),
+  tesseraRun: (name: string, reply: string | null = null, generation = sessionGeneration()) =>
+    cmd.tesseraRun(name, reply, generation),
+  /** Runs a workflow on one item of the activation the person chose it in; it waits while the workflow is busy. */
+  tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, generation = sessionGeneration()) =>
+    cmd.tesseraRunOn(name, subject, reply, generation),
   /** Cancels a run that is still waiting; refused once it has started. */
-  tesseraCancelWaiting: (id: number) => cmd.tesseraCancelWaiting(id),
-  tesseraStop: (id: number) => cmd.tesseraStop(id),
-  tesseraTranscript: (id: number) => cmd.tesseraTranscript(id),
-  tesseraDismissNotice: () => cmd.tesseraDismissNotice(),
-  tesseraTestEvent: (name: string, path: string) => cmd.tesseraTestEvent(name, path),
-  tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
-  tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),
-  tesseraSetMaxChainDepth: (depth: number) => cmd.tesseraSetMaxChainDepth(depth),
-  tesseraSetMaxRunMinutes: (minutes: number) => cmd.tesseraSetMaxRunMinutes(minutes),
+  tesseraCancelWaiting: (id: number, generation = sessionGeneration()) => cmd.tesseraCancelWaiting(id, generation),
+  tesseraStop: (id: number, generation = sessionGeneration()) => cmd.tesseraStop(id, generation),
+  tesseraTranscript: (id: number, generation = sessionGeneration()) => cmd.tesseraTranscript(id, generation),
+  tesseraDismissNotice: (generation = sessionGeneration()) => cmd.tesseraDismissNotice(generation),
+  tesseraTestEvent: (name: string, path: string, generation = sessionGeneration()) =>
+    cmd.tesseraTestEvent(name, path, generation),
+  tesseraPauseAll: (paused: boolean, generation = sessionGeneration()) => cmd.tesseraPauseAll(paused, generation),
+  tesseraPauseAgent: (name: string, paused: boolean, generation = sessionGeneration()) =>
+    cmd.tesseraPauseAgent(name, paused, generation),
+  tesseraSetMaxChainDepth: (depth: number, generation = sessionGeneration()) =>
+    cmd.tesseraSetMaxChainDepth(depth, generation),
+  tesseraSetMaxRunMinutes: (minutes: number, generation = sessionGeneration()) =>
+    cmd.tesseraSetMaxRunMinutes(minutes, generation),
   /** Workflow definitions that can't run on their own on this Mac until the person allows them. */
-  tesseraPendingApprovals: () => cmd.tesseraPendingApprovals(),
-  /** Allows definitions, exactly as shown or as just saved (path and content hash), to run on their own. */
+  tesseraPendingApprovals: (generation = sessionGeneration()) => cmd.tesseraPendingApprovals(generation),
   tesseraApprove: (items: WorkflowApproval[], generation = sessionGeneration()) =>
     cmd.tesseraApprove(items, generation),
   /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */

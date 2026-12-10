@@ -85,31 +85,31 @@ export const commands = {
 	chatSend: (message: string, session: string | null, context: string[], active: string | null, agent: string | null, selectionPath: string | null, selectionText: string | null, model: string | null) => __TAURI_INVOKE<number>("chat_send", { message, session, context, active, agent, selectionPath, selectionText, model }),
 	/**  Stops an answer: kills Claude Code's whole process group. */
 	chatStop: (run: number) => __TAURI_INVOKE<null>("chat_stop", { run }),
-	tesseraStatus: () => __TAURI_INVOKE<TesseraStatus>("tessera_status"),
-	tesseraRun: (name: string, reply: string | null) => __TAURI_INVOKE<number>("tessera_run", { name, reply }),
+	tesseraStatus: (generation: string) => __TAURI_INVOKE<TesseraStatus>("tessera_status", { generation }),
+	tesseraRun: (name: string, reply: string | null, generation: string) => __TAURI_INVOKE<number>("tessera_run", { name, reply, generation }),
 	/**
 	 *  Runs a workflow on one note, text selection or Board task, as soon as the workflow is free.
-	 *  `root` is the vault the person chose the item in; `reply` answers the workflow's `ask`.
+	 *  `generation` is the activation the person chose the item in; `reply` answers the workflow's `ask`.
 	 */
-	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, root }),
-	tesseraCancelWaiting: (id: number) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id }),
+	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, generation: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, generation }),
+	tesseraCancelWaiting: (id: number, generation: string) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id, generation }),
 	/**  Stops a run in progress. Its record ends as `stopped` once its process has ended. */
-	tesseraStop: (id: number) => __TAURI_INVOKE<null>("tessera_stop", { id }),
+	tesseraStop: (id: number, generation: string) => __TAURI_INVOKE<null>("tessera_stop", { id, generation }),
 	/**  The workflow time limit, in minutes. */
-	tesseraSetMaxRunMinutes: (minutes: number) => __TAURI_INVOKE<null>("tessera_set_max_run_minutes", { minutes }),
+	tesseraSetMaxRunMinutes: (minutes: number, generation: string) => __TAURI_INVOKE<null>("tessera_set_max_run_minutes", { minutes, generation }),
 	/**  Clears the notice about the workflow state (a file that was set aside) once the person saw it. */
-	tesseraDismissNotice: () => __TAURI_INVOKE<null>("tessera_dismiss_notice"),
+	tesseraDismissNotice: (generation: string) => __TAURI_INVOKE<null>("tessera_dismiss_notice", { generation }),
 	/**
 	 *  One run's transcript: live while it runs. The status leaves transcripts out; the run log asks
 	 *  for its own when it opens and on each `tessera-transcript` event naming its run.
 	 */
-	tesseraTranscript: (id: number) => __TAURI_INVOKE<RunTranscript>("tessera_transcript", { id }),
-	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
-	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
-	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
-	tesseraSetMaxChainDepth: (depth: number) => __TAURI_INVOKE<null>("tessera_set_max_chain_depth", { depth }),
+	tesseraTranscript: (id: number, generation: string) => __TAURI_INVOKE<RunTranscript>("tessera_transcript", { id, generation }),
+	tesseraTestEvent: (name: string, path: string, generation: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path, generation }),
+	tesseraPauseAll: (paused: boolean, generation: string) => __TAURI_INVOKE<null>("tessera_pause_all", { paused, generation }),
+	tesseraPauseAgent: (name: string, paused: boolean, generation: string) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused, generation }),
+	tesseraSetMaxChainDepth: (depth: number, generation: string) => __TAURI_INVOKE<null>("tessera_set_max_chain_depth", { depth, generation }),
 	/**  Workflow definitions that can't run on their own on this Mac until the person allows them. */
-	tesseraPendingApprovals: () => __TAURI_INVOKE<PendingWorkflow[]>("tessera_pending_approvals"),
+	tesseraPendingApprovals: (generation: string) => __TAURI_INVOKE<PendingWorkflow[]>("tessera_pending_approvals", { generation }),
 	/**  Allows workflow definitions, as shown or as just saved, to run on their own on this Mac. */
 	tesseraApprove: (items: WorkflowApproval[], generation: string) => __TAURI_INVOKE<null>("tessera_approve", { items, generation }),
 	proposals: (includeDecided: boolean | null) => __TAURI_INVOKE<Proposal[]>("proposals", { includeDecided }),

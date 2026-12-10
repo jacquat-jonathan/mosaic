@@ -1162,6 +1162,11 @@ function checkGeneration(generation: unknown) {
     throw err("stale_session", "The vault changed. Try again.");
 }
 
+/** Like `get_for` for the workflow commands: once a vault is open, only its own activation is served. */
+function checkWorkflowGeneration(generation: unknown) {
+  if (opened && generation !== String(mockGeneration)) throw err("stale_session", "The vault changed. Try again.");
+}
+
 /** Like the core: an unknown proposal is not found, a decided one can't be decided again. */
 function pendingProposal(id: number) {
   const p = proposals.find((x) => x.id === id);
@@ -2391,7 +2396,8 @@ export const mockCommands: typeof commands = {
   chatStop: async (_run) => {
     return null;
   },
-  tesseraStatus: async () => {
+  tesseraStatus: async (generation) => {
+    checkWorkflowGeneration(generation);
     return {
       paused: tesseraPaused,
       max_chain_depth: tesseraMaxDepth,
@@ -2417,7 +2423,8 @@ export const mockCommands: typeof commands = {
       })),
     };
   },
-  tesseraRun: async (name, reply) => {
+  tesseraRun: async (name, reply, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { name };
     {
       const agent = mockAgents().find((agent) => agent.name === a.name);
@@ -2453,8 +2460,8 @@ export const mockCommands: typeof commands = {
       return id;
     }
   },
-  tesseraRunOn: async (name, chosen, reply, root) => {
-    if (root !== mockRoot) throw err("invalid", "The vault changed. Try again.");
+  tesseraRunOn: async (name, chosen, reply, generation) => {
+    checkWorkflowGeneration(generation);
     const agent = mockAgents().find((agent) => agent.name === name);
     if (!agent) throw err("not_found", "Agent not found");
     checkRunOn(agent, chosen);
@@ -2501,14 +2508,16 @@ export const mockCommands: typeof commands = {
     emit("tessera-changed", {});
     return { id, waiting: tesseraRuns.some((r) => r.id === id && r.status === "queued") };
   },
-  tesseraCancelWaiting: async (id) => {
+  tesseraCancelWaiting: async (id, generation) => {
+    checkWorkflowGeneration(generation);
     const run = tesseraRuns.find((r) => r.id === id && r.status === "queued");
     if (!run) throw err("invalid", "This run has already started.");
     leaveQueue(run, { status: "cancelled", finished: nowSeconds() });
     emit("tessera-changed", {});
     return null;
   },
-  tesseraTestEvent: async (name, path) => {
+  tesseraTestEvent: async (name, path, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { name, path };
     {
       const agent = mockAgents().find((agent) => agent.name === a.name);
@@ -2539,12 +2548,14 @@ export const mockCommands: typeof commands = {
       return id;
     }
   },
-  tesseraPauseAll: async (paused) => {
+  tesseraPauseAll: async (paused, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { paused };
     tesseraPaused = Boolean(a.paused);
     return null;
   },
-  tesseraPauseAgent: async (name, paused) => {
+  tesseraPauseAgent: async (name, paused, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { name, paused };
     {
       const name = String(a.name);
@@ -2554,7 +2565,10 @@ export const mockCommands: typeof commands = {
       return null;
     }
   },
-  tesseraPendingApprovals: async () => pendingWorkflows(),
+  tesseraPendingApprovals: async (generation) => {
+    checkWorkflowGeneration(generation);
+    return pendingWorkflows();
+  },
   tesseraApprove: async (items, generation) => {
     checkGeneration(generation);
     pendingWorkflows();
@@ -2574,24 +2588,28 @@ export const mockCommands: typeof commands = {
     if (approve.length) emit("tessera-changed", {});
     return null;
   },
-  tesseraSetMaxRunMinutes: async (minutes) => {
+  tesseraSetMaxRunMinutes: async (minutes, generation) => {
+    checkWorkflowGeneration(generation);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
       throw err("invalid", "the workflow time limit must be between 1 and 1440 minutes");
     tesseraMaxMinutes = minutes;
     return null;
   },
   // Like `tessera_stop`: a run in progress ends as stopped.
-  tesseraTranscript: async (id) => {
+  tesseraTranscript: async (id, generation) => {
+    checkWorkflowGeneration(generation);
     const run = tesseraRuns.find((r) => r.id === id);
     if (!run) throw err("invalid", "This run is unavailable.");
     return structuredClone(run.transcript ?? { events: [], truncated: false });
   },
-  tesseraDismissNotice: async () => {
+  tesseraDismissNotice: async (generation) => {
+    checkWorkflowGeneration(generation);
     tesseraNotice = null;
     emit("tessera-changed", {});
     return null;
   },
-  tesseraStop: async (id) => {
+  tesseraStop: async (id, generation) => {
+    checkWorkflowGeneration(generation);
     const run = tesseraRuns.find((r) => r.id === id && r.status === "running");
     if (!run) throw err("invalid", "This run isn't in progress any more.");
     Object.assign(run, { status: "stopped", finished: nowSeconds(), error: "Stopped." });
@@ -2599,7 +2617,8 @@ export const mockCommands: typeof commands = {
     emit("tessera-changed", {});
     return null;
   },
-  tesseraSetMaxChainDepth: async (depth) => {
+  tesseraSetMaxChainDepth: async (depth, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { depth };
     tesseraMaxDepth = Number(a.depth);
     return null;
@@ -3355,19 +3374,19 @@ const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
     ["message", "session", "context", "active", "agent", "selectionPath", "selectionText", "model"],
   ],
   chat_stop: ["chatStop", ["run"]],
-  tessera_status: ["tesseraStatus", []],
-  tessera_run: ["tesseraRun", ["name", "reply"]],
-  tessera_run_on: ["tesseraRunOn", ["name", "subject", "reply", "root"]],
-  tessera_cancel_waiting: ["tesseraCancelWaiting", ["id"]],
-  tessera_test_event: ["tesseraTestEvent", ["name", "path"]],
-  tessera_pause_all: ["tesseraPauseAll", ["paused"]],
-  tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
-  tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
-  tessera_set_max_run_minutes: ["tesseraSetMaxRunMinutes", ["minutes"]],
-  tessera_stop: ["tesseraStop", ["id"]],
-  tessera_transcript: ["tesseraTranscript", ["id"]],
-  tessera_dismiss_notice: ["tesseraDismissNotice", []],
-  tessera_pending_approvals: ["tesseraPendingApprovals", []],
+  tessera_status: ["tesseraStatus", ["generation"]],
+  tessera_run: ["tesseraRun", ["name", "reply", "generation"]],
+  tessera_run_on: ["tesseraRunOn", ["name", "subject", "reply", "generation"]],
+  tessera_cancel_waiting: ["tesseraCancelWaiting", ["id", "generation"]],
+  tessera_test_event: ["tesseraTestEvent", ["name", "path", "generation"]],
+  tessera_pause_all: ["tesseraPauseAll", ["paused", "generation"]],
+  tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused", "generation"]],
+  tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth", "generation"]],
+  tessera_set_max_run_minutes: ["tesseraSetMaxRunMinutes", ["minutes", "generation"]],
+  tessera_stop: ["tesseraStop", ["id", "generation"]],
+  tessera_transcript: ["tesseraTranscript", ["id", "generation"]],
+  tessera_dismiss_notice: ["tesseraDismissNotice", ["generation"]],
+  tessera_pending_approvals: ["tesseraPendingApprovals", ["generation"]],
   tessera_approve: ["tesseraApprove", ["items", "generation"]],
   proposals: ["proposals", ["includeDecided"]],
   proposal_content: ["proposalContent", ["id"]],

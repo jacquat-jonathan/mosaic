@@ -172,7 +172,7 @@ describe("run-workflow-selection", () => {
         "explain",
         { kind: "selection", path: "Idea.md", text: "One" },
         null,
-        "/a",
+        "",
       ),
     );
     setNoteView("Idea.md", null);

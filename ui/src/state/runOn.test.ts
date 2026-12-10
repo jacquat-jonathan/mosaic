@@ -31,7 +31,9 @@ const path = "Work/Meeting 12 Dec.md";
 const note: RunSubject = { kind: "note", path };
 const unsaved = 'Save "Meeting 12 Dec" first: it has changes Mosaic couldn\'t save.';
 
-const activate = (root: string) => useVault.setState({ vault: { root, name: root } });
+// Each vault an activation of its own, named like the vault so calls show which one they were for.
+const activate = (root: string) =>
+  useVault.setState({ vault: { root, name: root, session: { root, generation: root, vault_id: root } } });
 const open = (patch: Partial<Buffer> = {}) =>
   useWorkspace.setState({
     buffers: {
@@ -231,7 +233,7 @@ test.each<RunSubject>([note, { kind: "selection", path, text: "new" }])(
   async (subject) => {
     open();
     await startRunOn(extract, subject);
-    expect(api.write).toHaveBeenCalledExactlyOnceWith(path, "new", "h1", "");
+    expect(api.write).toHaveBeenCalledExactlyOnceWith(path, "new", "h1", "/a");
     expect(vi.mocked(api.write).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(api.tesseraRunOn).mock.invocationCallOrder[0],
     );

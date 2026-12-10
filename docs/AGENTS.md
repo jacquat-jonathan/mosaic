@@ -312,7 +312,8 @@ Tessera runs the person's workflows (agents with a `schedule` or `on` events) in
 A workflow runs on its own (schedule, event or `run_agent` request) only after the person allowed its
 definition in the app on this Mac; until then, and after any change made outside their own edits in
 Mosaic, those runs are skipped, while the person can still start it by hand.
-`get_tessera_status` shows whether everything is paused, the workflow-chain depth limit, each
+`get_tessera_status` needs the `mosaic` command at the app's version to see the run history (an
+older one shows no runs). It shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
 requests and the waiting runs a person started on a note, selected text or a Board task. The person's
 replies to a workflow's question are never included. A run is listed without its details (trigger,

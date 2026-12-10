@@ -93,7 +93,9 @@ Gatekeeper or run quarantine-removal commands. Mosaic does neither automatically
 
 For command-line use, **AI › Connections › Install** optionally links the bundled CLI into
 `~/.local/bin/mosaic`. Add `~/.local/bin` to your shell's PATH if necessary. The app and AI setup work
-without that shortcut; MCP instructions use the absolute bundled executable.
+without that shortcut; MCP instructions use the absolute bundled executable. Keep a linked or
+separately installed `mosaic` at the app's version: workflow run history is stored in a format a
+`mosaic` older than the app doesn't read, so an older one shows no runs.
 
 ### Build it yourself (developers)
 

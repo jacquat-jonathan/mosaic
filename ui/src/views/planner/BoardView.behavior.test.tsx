@@ -381,7 +381,7 @@ describe("the menu of a task", () => {
         "plan",
         { kind: "task", id: "t1", title: "Task t1" },
         null,
-        "/vault",
+        "",
       ),
     );
     expect(screen.queryByRole("menu")).toBeNull();
@@ -404,7 +404,7 @@ describe("the menu of a task", () => {
         "plan",
         { kind: "task", id: "t4", title: "Child open" },
         null,
-        "/vault",
+        "",
       ),
     );
     expect(editor()).toBeNull();

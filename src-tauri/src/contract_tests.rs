@@ -29,7 +29,13 @@ impl Host {
         state.install(Arc::new(ws));
         let app = mock_builder()
             .manage(state)
+            .manage(tessera::TesseraState::default())
             .invoke_handler(tauri::generate_handler![
+                tessera::tessera_status,
+                tessera::tessera_transcript,
+                tessera::tessera_pending_approvals,
+                tessera::tessera_set_max_run_minutes,
+                tessera::tessera_set_max_chain_depth,
                 read_file,
                 write_file,
                 import_file,
@@ -294,4 +300,40 @@ fn event_payloads_serialize_through_tauri_emitter() {
         assert_eq!(payload, &fixture[name]);
     }
     assert_eq!(received.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn workflow_commands_from_an_earlier_activation_are_refused() {
+    let host = Host::new();
+    let state = host._app.state::<AppState>();
+    // A → B → A: the same vault again is another activation.
+    let first = state.get().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    state.install(Arc::new(Workspace::new(
+        Vault::open(other.path()).unwrap(),
+        Index::in_memory().unwrap(),
+    )));
+    state.install(first);
+    let current = state.session_for(&state.get().unwrap()).unwrap().generation;
+    assert_eq!(current, "3");
+    // The commands that take no `AppHandle`, which the mock runtime can't provide; the others are
+    // checked in `tessera::tests::every_workflow_command_is_bound_to_its_activation`.
+    let commands: [(&str, Value); 5] = [
+        ("tessera_status", json!({})),
+        ("tessera_transcript", json!({"id": 1})),
+        ("tessera_pending_approvals", json!({})),
+        ("tessera_set_max_run_minutes", json!({"minutes": 10})),
+        ("tessera_set_max_chain_depth", json!({"depth": 2})),
+    ];
+    for (cmd, args) in commands {
+        for generation in ["1", "2", ""] {
+            let mut args = args.clone();
+            args["generation"] = json!(generation);
+            assert_eq!(
+                host.json(cmd, args).unwrap_err()["code"],
+                "stale_session",
+                "{cmd} with generation {generation:?}"
+            );
+        }
+    }
 }

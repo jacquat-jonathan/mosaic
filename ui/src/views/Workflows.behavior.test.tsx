@@ -793,7 +793,7 @@ describe("workflow list actions", () => {
     expect(fetch.mock.calls.length).toBe(before);
     await transcriptGrew(77);
     expect(fetch.mock.calls.length).toBe(before + 1);
-    expect(fetch).toHaveBeenLastCalledWith(77);
+    expect(fetch).toHaveBeenLastCalledWith(77, "");
   });
 
   it("follows new run output only while the reader remains near the bottom", async () => {

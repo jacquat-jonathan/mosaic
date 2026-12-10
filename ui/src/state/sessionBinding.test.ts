@@ -111,3 +111,37 @@ test("a deletion, move, bookmark or link fix keeps the vault it was started in",
   expect(fix).toHaveBeenCalledWith(4, "1");
   expect(bookmarks).toHaveBeenCalledWith(["B.md"], "1");
 });
+
+test("workflow commands from an earlier activation, or with none, are refused after A → B → A", async () => {
+  const a = (await mockCommands.openVault("/mock/vault")).session!.generation;
+  const b = (await mockCommands.openVault("/mock/other")).session!.generation;
+  const current = (await mockCommands.openVault("/mock/vault")).session!.generation;
+  const note = { kind: "note", path: "Note.md" } as const;
+  const calls = (generation: string) => [
+    mockCommands.tesseraStatus(generation),
+    mockCommands.tesseraRun("digest", null, generation),
+    mockCommands.tesseraRunOn("digest", note, null, generation),
+    mockCommands.tesseraCancelWaiting(1, generation),
+    mockCommands.tesseraStop(1, generation),
+    mockCommands.tesseraTranscript(1, generation),
+    mockCommands.tesseraDismissNotice(generation),
+    mockCommands.tesseraTestEvent("digest", "Note.md", generation),
+    mockCommands.tesseraPauseAll(true, generation),
+    mockCommands.tesseraPauseAgent("digest", true, generation),
+    mockCommands.tesseraSetMaxChainDepth(2, generation),
+    mockCommands.tesseraSetMaxRunMinutes(10, generation),
+    mockCommands.tesseraPendingApprovals(generation),
+  ];
+  for (const stale of [a, b, ""])
+    for (const call of calls(stale)) await expect(call).rejects.toMatchObject({ code: "stale_session" });
+  expect((await mockCommands.tesseraStatus(current)).paused).toBe(false);
+});
+
+test("workflow commands carry the activation, and a run on an item the one it was chosen in", async () => {
+  const status = vi.spyOn(mockCommands, "tesseraStatus").mockResolvedValue({} as never);
+  const stop = vi.spyOn(mockCommands, "tesseraStop").mockResolvedValue(null);
+  await api.tesseraStatus();
+  await api.tesseraStop(4);
+  expect(status).toHaveBeenCalledWith("1");
+  expect(stop).toHaveBeenCalledWith(4, "1");
+});

@@ -173,6 +173,26 @@ fn check_subject(ws: &mosaic_core::Workspace, subject: RunSubject) -> CmdResult<
     core::check_subject(ws, &rules, subject)
 }
 
+/// Refuses a note hidden from AI (by the vault's stored rules, read now) as the trigger of an event
+/// run, whose prompts would name it. Rules that can't be read are refused, never taken for "no
+/// rules". Like `check_subject`, the message never names the note.
+fn check_event_note(ws: &mosaic_core::Workspace, path: &str) -> CmdResult<()> {
+    let rules = store(ws.vault.root())
+        .and_then(|state| state.rules())
+        .map_err(|_| {
+            Error::Invalid(
+                "Mosaic can't read which folders are hidden from AI, so this can't run. Check Settings › AI."
+                    .into(),
+            )
+        })?;
+    if chat::hidden_from_ai(ws, Some(&rules), path) {
+        return Err(Error::Invalid(
+            "This is hidden from AI, so workflows can't use it.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Claude Code and the `mosaic` command, which every run needs.
 fn programs() -> CmdResult<(PathBuf, PathBuf)> {
     let claude = chat::find_claude()
@@ -368,6 +388,7 @@ pub fn tessera_test_event(
     let ws = state.get()?;
     let agent = ws.agent(&name)?;
     ws.files.read(&path)?;
+    check_event_note(&ws, &path)?;
     let trigger = agent
         .on
         .iter()
@@ -778,6 +799,11 @@ impl TesseraState {
                 *subject = check_subject(ws, subject.clone())?;
                 Some(*run)
             }
+            // The folder rules may have changed while the run waited.
+            RunCause::Event { path, .. } => {
+                check_event_note(ws, path)?;
+                None
+            }
             _ => None,
         };
         let id = waiting.unwrap_or_else(|| self.run_id());
@@ -888,6 +914,10 @@ fn dispatch_created(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>, path: &st
     let Ok(state) = store(ws.vault.root()) else {
         return;
     };
+    // A note hidden from AI starts nothing: the run would be told its path.
+    if check_event_note(ws, path).is_err() {
+        return;
+    }
     let mut matching = Vec::new();
     for agent in approval::approved_only(ws, &state, ws.agents().unwrap_or_default()) {
         if cfg.paused_agents.contains(&agent.name) {
@@ -1834,6 +1864,42 @@ mod tests {
         skipped(
             &|v| std::fs::write(v._state.path().join("rules.json"), "{").unwrap(),
             "Mosaic can't read which folders are hidden from AI",
+        );
+    }
+
+    #[test]
+    fn an_event_run_never_starts_for_a_note_hidden_from_ai() {
+        let v = Open::new();
+        let event = |path: &str| RunCause::Event {
+            trigger: "created in /".into(),
+            path: path.into(),
+            chain: Chain {
+                id: "event-1".into(),
+                depth: 0,
+            },
+            test: false,
+        };
+        let begin = |path: &str| v.tessera.begin(&v.ws, &v.agent, &mut event(path));
+        assert!(begin("A.md").is_ok());
+        let rule = AgentRule {
+            path: "Work".into(),
+            access: Access::Hidden,
+            written_as: None,
+        };
+        v.stored.set_rules(vec![rule]).unwrap();
+        // Any spelling of the hidden folder, and the message never names the note.
+        for path in ["Work/Plan.md", "work/Plan.md"] {
+            let error = begin(path).unwrap_err().to_string();
+            assert!(error.starts_with("This is hidden from AI"), "{error}");
+            assert!(!error.contains("Plan"), "{error}");
+        }
+        assert!(check_event_note(&v.ws, "B.md").is_ok());
+        // Rules that can't be read are never taken for "no rules".
+        std::fs::write(v._state.path().join("rules.json"), "{").unwrap();
+        let error = check_event_note(&v.ws, "B.md").unwrap_err().to_string();
+        assert!(
+            error.starts_with("Mosaic can't read which folders"),
+            "{error}"
         );
     }
 

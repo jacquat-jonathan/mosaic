@@ -144,3 +144,25 @@ test("shows retryable connection errors and context file failures", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Ideas.md" }));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("File unavailable"));
 });
+
+test("leaves notes hidden from AI out of the chat's context, picker and selection", async () => {
+  vi.spyOn(api, "agentRules").mockResolvedValue([{ path: "private", access: "hidden" }]);
+  useVault.setState({
+    entries: [
+      { path: "Ideas.md", name: "Ideas.md", is_dir: false, kind: "markdown", size: 10, mtime: 1 },
+      { path: "Private/Diagnosis.md", name: "Diagnosis.md", is_dir: false, kind: "markdown", size: 10, mtime: 1 },
+    ],
+  });
+  useWorkspace.setState({ panes: [{ id: "main", active: "Private/Diagnosis.md", tabs: [] }], focused: "main" });
+  render(<ChatPanel id={id} />);
+  const input = await screen.findByLabelText("Message to Claude");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Detach Diagnosis" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Attach a note" }));
+  expect(useUi.getState().picker!.items.map((item) => item.id)).toEqual(["Ideas.md"]);
+  act(() => useUi.getState().closePicker());
+  fireEvent.click(screen.getByRole("button", { name: "Attach selected text from the open note" }));
+  expect(screen.getByRole("alert").textContent).toContain("hidden from AI");
+  fireEvent.change(input, { target: { value: "Hello" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(useChat.getState().send).toHaveBeenCalledWith(id, "Hello", [], null, null, null, null);
+});

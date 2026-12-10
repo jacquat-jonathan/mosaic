@@ -37,6 +37,7 @@ import type {
   GraphEdge,
   GraphNode,
 } from "./types";
+import { commands as bindingCommands } from "./bindings";
 import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
 import { kindOf } from "./kinds";
 import { linkTextFor, parseWikiLink, resolveLink } from "../links";
@@ -44,7 +45,7 @@ import { parse as parseYaml } from "yaml";
 import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../views/taskBoardModel";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
-import { fillTemplate } from "../daily";
+import { dailyPath, fillTemplate } from "../daily";
 
 interface MockFile {
   content: string;
@@ -463,6 +464,14 @@ function track(path: string, action: Version["action"], content: string | null, 
     ...extra,
   });
 }
+/** Like `History::keep_before`: before a file's first tracked change, or a change made outside
+ *  history, its current text is kept so the change can be undone. */
+function keepBefore(path: string) {
+  const current = files.get(path);
+  if (!current) return;
+  const last = versions.filter((v) => v.path === path).pop();
+  if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
+}
 
 let chatRuns = 0;
 const mockDay = (d: Date) =>
@@ -508,18 +517,85 @@ const mockWorkflow = (text: string, mark: string): WorkflowState => {
 const taskStatus = (mark: string) =>
   mark === "x" || mark === "X" ? "done" : mark === ">" ? "moved" : mark === "-" ? "cancelled" : "open";
 
-function mockDays(from: string, to: string, today: string) {
-  const dailyOf = (p: string) => {
-    const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
-    if (iso) return iso;
-    const format = vaultPreferences.get(mockRoot)?.daily_format;
-    const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
-    let date: string | null = null;
-    if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
-    if (format === "YYYYMMDD" && /^\d{8}$/.test(stem))
-      date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
-    return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+/** Like `VaultPreferences::daily_date`: the day a note's file name stands for, if any. */
+function dailyOf(p: string) {
+  const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
+  if (iso) return iso;
+  const format = vaultPreferences.get(mockRoot)?.daily_format;
+  const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
+  let date: string | null = null;
+  if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
+  if (format === "YYYYMMDD" && /^\d{8}$/.test(stem)) date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
+  return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+}
+
+/** Like core's `carry_over` (days.rs): open tasks of the latest earlier daily note move to the day's
+ *  note (created if missing), keeping their nesting under moved tasks, and are marked `[>]` there. */
+function mockCarryOver(day: string, path: string | null, newNote: string | null) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || mockDay(new Date(`${day}T12:00`)) !== day)
+    throw err("invalid", `${day} isn't a date like 2026-03-02`);
+  const notes = new Map<string, string>();
+  for (const p of files.keys()) {
+    const date = p.endsWith(".md") ? dailyOf(p) : null;
+    if (!date) continue;
+    if (notes.has(date)) throw err("invalid", `Two daily notes represent ${date}: ${notes.get(date)} and ${p}.`);
+    notes.set(date, p);
+  }
+  const prevDay = [...notes.keys()]
+    .filter((d) => d < day)
+    .sort()
+    .pop();
+  const from = prevDay ? notes.get(prevDay)! : null;
+  const existing = notes.get(day);
+  if (path && existing && path !== existing)
+    throw err("invalid", `The daily note for ${day} already exists at ${existing}`);
+  const prefs = { daily_folder: "Daily", daily_format: "YYYY-MM-DD", ...vaultPreferences.get(mockRoot) } as {
+    daily_folder: string;
+    daily_format: string;
   };
+  const to = path
+    ? norm(path)
+    : (existing ?? dailyPath(prefs.daily_folder, new Date(`${day}T12:00`), prefs.daily_format));
+  const nothing = { from, to, moved: 0, created: false };
+  if (!from || from === to) return nothing;
+  const oldText = files.get(from)!.content;
+  const tasks = mockTasks(from, oldText);
+  const moving = new Set(tasks.filter((t) => taskStatus(t.mark) === "open").map((t) => t.line));
+  if (!moving.size) return nothing;
+  const parentOf = new Map(tasks.map((t) => [t.line, t.parent]));
+  const oldLines = oldText.split("\n");
+  const unit = tasks.some((t) => oldLines[t.line - 1]?.startsWith("\t")) ? "\t" : "    ";
+  const block = tasks
+    .filter((t) => moving.has(t.line))
+    .map((t) => {
+      let depth = 0;
+      for (let up = t.parent; up !== null; up = parentOf.get(up) ?? null) if (moving.has(up)) depth++;
+      return `${unit.repeat(depth)}- [${t.mark}]${t.text ? ` ${t.text}` : ""}`;
+    })
+    .join("\n");
+  const target = files.get(to);
+  let text: string;
+  if (target) {
+    text = target.content;
+    if (text && !text.endsWith("\n")) text += "\n";
+    if (text && !text.endsWith("\n\n")) text += "\n";
+  } else {
+    text = newNote ?? `# ${day}\n\n`;
+    if (text && !text.endsWith("\n")) text += "\n";
+  }
+  text += `${block}\n`;
+  if (target) keepBefore(to);
+  write(to, text);
+  track(to, target ? "edited" : "created", text);
+  for (const t of tasks)
+    if (moving.has(t.line)) oldLines[t.line - 1] = oldLines[t.line - 1].replace(/^(\s*[-*+] \[)(.)\]/, "$1>]");
+  keepBefore(from);
+  write(from, oldLines.join("\n"));
+  track(from, "edited", oldLines.join("\n"));
+  return { from, to, moved: moving.size, created: !target };
+}
+
+function mockDays(from: string, to: string, today: string) {
   const days: Day[] = [];
   for (let d = new Date(`${from}T12:00`); mockDay(d) <= to; d.setDate(d.getDate() + 1)) {
     const date = mockDay(d);
@@ -1258,9 +1334,7 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { from, to, today };
     return mockDays(a.from as string, a.to as string, a.today as string);
   },
-  carryOver: async (day, path, _newNote) => {
-    return { from: null, to: path ?? `${day}.md`, moved: 0, created: false };
-  },
+  carryOver: async (day, path, newNote) => mockCarryOver(day, path, newNote),
   plannerSummary: async () => {
     return {
       schema_version: 1,
@@ -2828,6 +2902,7 @@ export const mockCommands: typeof commands = {
       if (a.expectedHash && cur && hash(cur.content) !== a.expectedHash) {
         throw { code: "conflict", message: `file changed: ${p}`, current_hash: hash(cur.content) };
       }
+      keepBefore(p);
       const out = write(p, String(a.content ?? ""));
       track(p, cur ? "edited" : "created", String(a.content ?? ""));
       return out;
@@ -3241,170 +3316,55 @@ export const mockCommands: typeof commands = {
   },
 };
 
-/** Parameter order of each command, to call `mockCommands` with an arguments object. */
-const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
-  open_vault: ["openVault", ["path"]],
-  index_health: ["indexHealth", ["root"]],
-  rebuild_index: ["rebuildIndex", ["root"]],
-  query_notes: ["queryNotes", ["query"]],
-  set_task: ["setTask", ["path", "line", "text", "done"]],
-  set_task_workflow: ["setTaskWorkflow", ["path", "line", "text", "expectedState", "next"]],
-  days: ["days", ["from", "to", "today"]],
-  carry_over: ["carryOver", ["day", "path", "newNote"]],
-  planner_summary: ["plannerSummary", []],
-  planner_activity: ["plannerActivity", ["entityKind", "entityId"]],
-  planner_epics: ["plannerEpics", ["includeArchived", "includeTrashed"]],
-  planner_tasks: ["plannerTasks", ["includeArchived", "includeTrashed"]],
-  planner_create_epic: ["plannerCreateEpic", ["input"]],
-  planner_update_epic: ["plannerUpdateEpic", ["id", "input"]],
-  planner_archive_epic: ["plannerArchiveEpic", ["id", "expectedRevision"]],
-  planner_restore_epic: ["plannerRestoreEpic", ["id", "expectedRevision"]],
-  planner_trash_epic: ["plannerTrashEpic", ["id", "expectedRevision"]],
-  planner_create_task: ["plannerCreateTask", ["input"]],
-  planner_update_task: ["plannerUpdateTask", ["id", "input"]],
-  planner_move_task: ["plannerMoveTask", ["id", "input"]],
-  planner_complete_task: [
-    "plannerCompleteTask",
-    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
-  ],
-  planner_reopen_task: ["plannerReopenTask", ["id", "expectedRevision"]],
-  planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision"]],
-  planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision"]],
-  planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision"]],
-  planner_set_task_reminder: ["plannerSetTaskReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_set_todo_reminder: ["plannerSetTodoReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_todos: ["plannerTodos", []],
-  planner_create_todo: ["plannerCreateTodo", ["input"]],
-  planner_update_todo: ["plannerUpdateTodo", ["id", "input"]],
-  planner_move_todo: ["plannerMoveTodo", ["id", "expectedRevision", "beforeId"]],
-  planner_delete_todo: ["plannerDeleteTodo", ["id", "expectedRevision"]],
-  planner_clear_completed_todos: ["plannerClearCompletedTodos", []],
-  planner_work_sessions: ["plannerWorkSessions", ["taskId", "includeCancelled"]],
-  planner_create_work_session: ["plannerCreateWorkSession", ["input"]],
-  planner_update_work_session: ["plannerUpdateWorkSession", ["id", "input"]],
-  planner_cancel_work_session: ["plannerCancelWorkSession", ["id", "expectedRevision"]],
-  planner_calendar_range: ["plannerCalendarRange", ["from", "to"]],
-  planner_events: ["plannerEvents", ["includeArchived", "includeTrashed"]],
-  planner_create_event: ["plannerCreateEvent", ["input"]],
-  planner_update_event: ["plannerUpdateEvent", ["id", "input"]],
-  planner_archive_event: ["plannerArchiveEvent", ["id", "expectedRevision"]],
-  planner_restore_event: ["plannerRestoreEvent", ["id", "expectedRevision"]],
-  planner_trash_event: ["plannerTrashEvent", ["id", "expectedRevision"]],
-  planner_cancel_event_occurrence: ["plannerCancelEventOccurrence", ["seriesId", "expectedRevision", "occurrenceKey"]],
-  planner_replace_event_occurrence: [
-    "plannerReplaceEventOccurrence",
-    ["seriesId", "expectedRevision", "occurrenceKey", "input"],
-  ],
-  planner_ical_preview: ["plannerIcalPreview", ["sourceKind", "content", "fallbackTimezone"]],
-  planner_ical_import: ["plannerIcalImport", ["preview", "selectedKeys", "allowDuplicates"]],
-  planner_ical_export: ["plannerIcalExport", []],
-  planner_ical_export_file: ["plannerIcalExportFile", ["path"]],
-  planner_export: ["plannerExport", ["format"]],
-  planner_export_file: ["plannerExportFile", ["format", "path"]],
-  planner_restore_backup: ["plannerRestoreBackup", ["path"]],
-  calendar_subscriptions: ["calendarSubscriptions", []],
-  add_calendar_subscription: ["addCalendarSubscription", ["name", "url", "color", "refreshMinutes"]],
-  update_calendar_subscription: [
-    "updateCalendarSubscription",
-    ["id", "name", "color", "visible", "refreshMinutes", "url"],
-  ],
-  remove_calendar_subscription: ["removeCalendarSubscription", ["id"]],
-  refresh_calendar_subscriptions: ["refreshCalendarSubscriptions", ["force"]],
-  calendar_overlay_range: ["calendarOverlayRange", ["from", "to", "timezone"]],
-  agents: ["agents", []],
-  mirror_agents: ["mirrorAgents", []],
-  chat_check: ["chatCheck", []],
-  chat_send: [
-    "chatSend",
-    ["message", "session", "context", "active", "agent", "selectionPath", "selectionText", "model"],
-  ],
-  chat_stop: ["chatStop", ["run"]],
-  tessera_status: ["tesseraStatus", []],
-  tessera_run: ["tesseraRun", ["name", "reply"]],
-  tessera_run_on: ["tesseraRunOn", ["name", "subject", "reply", "root"]],
-  tessera_cancel_waiting: ["tesseraCancelWaiting", ["id"]],
-  tessera_test_event: ["tesseraTestEvent", ["name", "path"]],
-  tessera_pause_all: ["tesseraPauseAll", ["paused"]],
-  tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
-  tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
-  tessera_pending_approvals: ["tesseraPendingApprovals", []],
-  tessera_approve: ["tesseraApprove", ["items", "generation"]],
-  proposals: ["proposals", ["includeDecided"]],
-  proposal_content: ["proposalContent", ["id"]],
-  proposal_base: ["proposalBase", ["id"]],
-  accept_proposal: ["acceptProposal", ["id", "force", "content", "seen", "generation"]],
-  reject_proposal: ["rejectProposal", ["id", "reason", "seen", "generation"]],
-  create_vault: ["createVault", ["parent", "name"]],
-  recent_vaults: ["recentVaults", []],
-  forget_vault: ["forgetVault", ["path"]],
-  get_bookmarks: ["getBookmarks", []],
-  set_bookmarks: ["setBookmarks", ["paths", "generation"]],
-  copy_path: ["copyPath", ["from", "to", "generation"]],
-  current_vault: ["currentVault", []],
-  last_vault: ["lastVault", []],
-  list_dir: ["listDir", ["dir", "recursive", "includeHidden"]],
-  read_file: ["readFile", ["path"]],
-  read_hidden_file: ["readHiddenFile", ["path"]],
-  create_file: ["createFile", ["path", "content", "root"]],
-  template_config: ["templateConfig", []],
-  vault_preferences: ["vaultPreferences", []],
-  set_vault_preferences: ["setVaultPreferences", ["patch", "root"]],
-  set_template_config: ["setTemplateConfig", ["config"]],
-  list_templates: ["listTemplates", ["path"]],
-  render_template: ["renderTemplate", ["request"]],
-  create_note: ["createNote", ["request"]],
-  template_starters: ["templateStarters", []],
-  write_file: ["writeFile", ["path", "content", "expectedHash", "generation"]],
-  append_file: ["appendFile", ["path", "content", "root"]],
-  make_dir: ["makeDir", ["path", "generation"]],
-  rename_path: ["renamePath", ["from", "to", "generation"]],
-  delete_path: ["deletePath", ["path", "generation"]],
-  file_history: ["fileHistory", ["path"]],
-  unlinked_mentions: ["unlinkedMentions", ["path"]],
-  print_window: ["printWindow", []],
-  sync_menu: ["syncMenu", ["items"]],
-  hold_quit: ["holdQuit", []],
-  finish_quit: ["finishQuit", ["proceed"]],
-  set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
-  show_capture: ["showCapture", []],
-  hide_capture: ["hideCapture", []],
-  link_mention: ["linkMention", ["source", "line", "text", "target"]],
-  get_agent_rules: ["getAgentRules", []],
-  set_agent_rules: ["setAgentRules", ["rules", "generation"]],
-  version_content: ["versionContent", ["id"]],
-  restore_version: ["restoreVersion", ["path", "id", "expectedHash", "generation"]],
-  ai_activity: ["aiActivity", ["limit"]],
-  undo_change: ["undoChange", ["id", "generation"]],
-  absolute_path: ["absolutePath", ["path"]],
-  open_in_default_app: ["openInDefaultApp", ["path"]],
-  drag_out_attach: ["dragOutAttach", ["paths"]],
-  drag_out_detach: ["dragOutDetach", []],
-  drag_out_end: ["dragOutEnd", []],
-  unfinished_renames: ["unfinishedRenames", []],
-  fix_links: ["fixLinks", ["id", "generation"]],
-  asset_path: ["assetPath", ["path", "generation"]],
-  html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
-  search: ["search", ["query", "limit"]],
-  backlinks: ["backlinks", ["path"]],
-  link_graph: ["linkGraph", []],
-  tags: ["tags", []],
-  aliases: ["aliases", []],
-  outline: ["outline", ["path"]],
-  cli_info: ["cliInfo", []],
-  install_cli: ["installCli", []],
-  ai_setup_status: ["aiSetupStatus", []],
-  write_claude_desktop_config: ["writeClaudeDesktopConfig", []],
-  test_mcp_connection: ["testMcpConnection", []],
-  update_status: ["updateStatus", []],
-  check_updates: ["checkUpdates", []],
-  start_update: ["startUpdate", []],
-  cancel_update: ["cancelUpdate", []],
-  finish_update: ["finishUpdate", []],
-};
+/** How a binding in ./bindings.ts calls its command: the Tauri name and, for each argument the
+ *  command takes, which parameter of the binding carries it. Read from the binding's own source,
+ *  so it can't drift from the generated file (minified sources keep the payload keys). */
+export function bindingCall(binding: (...args: never[]) => unknown): { cmd: string; params: string[] } {
+  const source = binding.toString().replace(/\s+/g, " ");
+  const arrow = source.indexOf("=>");
+  const head = source.slice(0, arrow).trim();
+  const names = (head.startsWith("(") ? head.slice(1, head.lastIndexOf(")")) : head)
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const body = source.slice(arrow + 2);
+  // The whole body is one call: `invoke("name", { … })`, `(0, m.invoke)("name", { … })` or minified.
+  const call =
+    /^\s*(?:\(\s*0\s*,\s*[\w$.]+\s*\)|[\w$.]+)\s*\(\s*(["'])([a-z][a-z0-9_]*)\1\s*(?:,\s*\{([^}]*)\})?\s*\)\s*;?\s*$/.exec(
+      body,
+    );
+  if (!call || names.some((n) => !/^[\w$]+$/.test(n)))
+    throw new Error(`mock: can't read the command a binding calls: ${source.slice(0, 120)}`);
+  const params = names.map(() => "");
+  for (const field of (call[3] ?? "").split(",")) {
+    const [rawKey, rawValue] = field.split(":").map((x) => x.trim());
+    if (!rawKey) continue;
+    const key = rawKey.replace(/^(["'])(.*)\1$/, "$2");
+    const at = names.indexOf(rawValue ?? key);
+    if (at < 0) throw new Error(`mock: ${call[2]} passes ${key} from no parameter`);
+    params[at] = key;
+  }
+  if (params.some((p) => !p)) throw new Error(`mock: ${call[2]} has a parameter it doesn't pass`);
+  return { cmd: call[2], params };
+}
+
+let commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
+/** Each command's binding name and argument order, by its Tauri name, from ./bindings.ts. */
+export function mockCommandTable(): Map<string, [keyof typeof commands, string[]]> {
+  if (!commandTable) {
+    const table = new Map<string, [keyof typeof commands, string[]]>();
+    for (const [name, binding] of Object.entries(bindingCommands)) {
+      const { cmd, params } = bindingCall(binding as (...args: never[]) => unknown);
+      table.set(cmd, [name as keyof typeof commands, params]);
+    }
+    commandTable = table;
+  }
+  return commandTable;
+}
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */
 export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promise<unknown> {
-  const typed = PARAMS[cmd];
+  const typed = mockCommandTable().get(cmd);
   if (typed) {
     const [name, params] = typed;
     return (mockCommands[name] as (...args: unknown[]) => Promise<unknown>)(...params.map((p) => a[p]));

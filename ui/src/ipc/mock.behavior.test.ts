@@ -232,7 +232,7 @@ describe("browser mock file and query behavior", () => {
       ).days,
     ).toHaveLength(3);
     expect(await invoke("carry_over", { day: "2026-10-20", path: null, newNote: true })).toMatchObject({
-      to: "2026-10-20.md",
+      to: "Daily/2026-10-20.md",
     });
     expect(await invoke("carry_over", { day: "2026-10-20", path: "Daily/today.md", newNote: false })).toMatchObject({
       to: "Daily/today.md",

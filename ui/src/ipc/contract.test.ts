@@ -2,7 +2,17 @@
 // Both runners consume every scenario, including errors and post-failure state assertions.
 import { expect, test } from "vitest";
 import shared from "../../../fixtures/contract.json";
-import { mockInvoke, mockPropose, mockAgentInvoke, mockExternalDirectory, resetMock } from "./mock";
+import uncovered from "../../../fixtures/contract-uncovered.json";
+import { commands } from "./bindings";
+import {
+  bindingCall,
+  mockCommandTable,
+  mockInvoke,
+  mockPropose,
+  mockAgentInvoke,
+  mockExternalDirectory,
+  resetMock,
+} from "./mock";
 
 type Step = {
   cmd?: string;
@@ -66,3 +76,58 @@ for (const scenario of shared.scenarios) {
     }
   });
 }
+
+// Every command the app has is either checked against the core by a scenario above or listed in
+// fixtures/contract-uncovered.json with the reason it isn't, so a new command can't skip the question.
+/** Commands the UI invokes directly with a raw body, outside bindings.ts. */
+const RAW = ["import_file"];
+test("every command is contracted or listed as uncovered", () => {
+  const all = [...mockCommandTable().keys()].sort();
+  const used = new Set(shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.cmd ?? [])));
+  const host = Object.keys(uncovered.host_only);
+  const todo = Object.keys(uncovered.not_contracted);
+  const problems = [
+    ...all.filter((c) => !used.has(c) && !host.includes(c) && !todo.includes(c)).map((c) => `${c}: not contracted`),
+    ...[...used, ...host, ...todo]
+      .filter((c) => !all.includes(c) && !RAW.includes(c))
+      .map((c) => `${c}: not a command`),
+    ...host.filter((c) => todo.includes(c)).map((c) => `${c}: listed twice`),
+    ...[...host, ...todo].filter((c) => used.has(c)).map((c) => `${c}: has a scenario, remove it from the list`),
+  ];
+  expect(problems).toEqual([]);
+});
+
+test("the mock reads every binding's command name and argument order from bindings.ts", () => {
+  const table = mockCommandTable();
+  expect(table.size).toBe(Object.keys(commands).length);
+  for (const [cmd, [name, params]] of table) {
+    expect(cmd).toMatch(/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/);
+    expect(commands[name].length, cmd).toBe(params.length);
+  }
+  expect(table.get("planner_complete_task")).toEqual([
+    "plannerCompleteTask",
+    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
+  ]);
+  expect(table.get("carry_over")).toEqual(["carryOver", ["day", "path", "newNote"]]);
+  expect(table.get("planner_summary")).toEqual(["plannerSummary", []]);
+});
+
+test("bindings are read as written and as a minifier writes them", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: stand-ins for generated bindings
+  const invoke = (..._: any[]) => null;
+  expect(bindingCall((path: string, line: number) => invoke("set_task", { path, line }))).toEqual({
+    cmd: "set_task",
+    params: ["path", "line"],
+  });
+  expect(bindingCall(new Function("i", 'return (a,b)=>i("move_todo",{beforeId:b,id:a})')(invoke))).toEqual({
+    cmd: "move_todo",
+    params: ["id", "beforeId"],
+  });
+  expect(bindingCall(new Function("i", 'return a=>i("read_file",{path:a})')(invoke))).toEqual({
+    cmd: "read_file",
+    params: ["path"],
+  });
+  // A generator change (e.g. Result-wrapped bindings) must fail here, not in the dev server.
+  expect(() => bindingCall(async () => ({ status: "ok", data: await invoke("x") }))).toThrow();
+  expect(() => bindingCall((path: string, extra: number) => invoke("read_file", { path, extra: extra + 1 }))).toThrow();
+});

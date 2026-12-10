@@ -3,13 +3,15 @@
 
 import {
   type EditorState,
+  Prec,
   StateEffect,
   StateField,
   type Extension,
   type Range,
   type Transaction,
 } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { deleteCharBackward, deleteCharForward } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { editorContext, type EditorContext } from "./context";
@@ -45,6 +47,8 @@ import { rowPrefix } from "./tableEdit";
 import { CALLOUT_KINDS, parseCalloutHeader } from "../callouts";
 
 const hide = Decoration.replace({});
+/** Hides a task's `<!-- mosaic:state=… -->` marker, which the caret skips as a unit (see `hiddenMarkers`). */
+const hideMarker = Decoration.replace({});
 const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ class: cls, attributes: attrs });
 const line = (cls: string) => Decoration.line({ class: cls });
 
@@ -127,6 +131,8 @@ interface Blocks {
   /** Frontmatter, code, math and tables: no wikilink/tag/math parsing inside. */
   code: Span[];
   bodyStart: number;
+  /** Rendered tables (with their widths line): the caret never rests inside their source. */
+  atomic: DecorationSet;
 }
 
 /**
@@ -269,7 +275,11 @@ function buildBlocks(state: EditorState): Blocks {
       }
     }),
   });
-  return { decorations: Decoration.set(out, true), blocked, code, bodyStart };
+  const decorations = Decoration.set(out, true);
+  const tables: Range<Decoration>[] = [];
+  for (const iter = decorations.iter(); iter.value; iter.next())
+    if (iter.value.spec.widget instanceof TableWidget) tables.push(iter.value.range(iter.from, iter.to));
+  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(tables) };
 }
 
 /**
@@ -511,7 +521,7 @@ function buildInline(
             /^<!--\s*mosaic:state=(new|blocked|in-progress|in-qa|done)\s*-->$/.test(doc.sliceString(from, to)) &&
             !markerTouched(state, from, to)
           )
-            out.push(hide.range(from, to));
+            out.push(hideMarker.range(from, to));
           code.push({ from, to });
           return false;
         case "HTMLBlock":
@@ -651,6 +661,8 @@ const blockField = StateField.define<Blocks>({
 const inlinePlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    /** Hidden state markers on screen. */
+    markers: DecorationSet = Decoration.none;
     constructor(view: EditorView) {
       this.decorations = this.build(view);
     }
@@ -662,6 +674,7 @@ const inlinePlugin = ViewPlugin.fromClass(
       const out: Range<Decoration>[] = [];
       const resolve = memoResolve(view.state.facet(editorContext));
       for (const r of view.visibleRanges) buildInline(view.state, blocks, r.from, r.to, out, resolve);
+      this.markers = Decoration.set(out.filter((r) => r.value === hideMarker));
       return Decoration.set(out, true);
     }
   },
@@ -717,11 +730,60 @@ const tableKeyboardFocus = ViewPlugin.define((view) => {
     },
   };
 });
+/**
+ * Source that never shows while the caret is next to it moves as a unit: rendered tables (entered
+ * through `focusTableAtSelection`) and hidden task state markers. Otherwise the caret could rest
+ * inside it and typing or deleting would change text nobody can see.
+ */
+const hiddenSource = EditorView.atomicRanges.of((view) => view.state.field(blockField).atomic);
+const hiddenMarkers = EditorView.atomicRanges.of((view) => view.plugin(inlinePlugin)?.markers ?? Decoration.none);
+
+/** The hidden state marker that ends (`side` -1) or starts (`side` 1) at the caret, if any. */
+function markerAtCaret(view: EditorView, side: -1 | 1): Span | null {
+  const range = view.state.selection.main;
+  if (!range.empty || view.state.selection.ranges.length > 1) return null;
+  let found: Span | null = null;
+  view.plugin(inlinePlugin)?.markers.between(range.head, range.head, (from, to) => {
+    if ((side < 0 ? to : from) === range.head) found = { from, to };
+  });
+  return found;
+}
+
+/**
+ * Backspace just after a hidden state marker deletes the visible character before it, and Delete just
+ * before one deletes the character after it, as the person sees the line. The marker stays intact.
+ */
+const markerKeys = Prec.high(
+  keymap.of([
+    {
+      key: "Backspace",
+      run: (view) => {
+        const marker = markerAtCaret(view, -1);
+        if (!marker || marker.from === 0) return false;
+        view.dispatch({ selection: { anchor: marker.from } });
+        return deleteCharBackward(view);
+      },
+    },
+    {
+      key: "Delete",
+      run: (view) => {
+        const marker = markerAtCaret(view, 1);
+        if (!marker || marker.to === view.state.doc.length) return false;
+        view.dispatch({ selection: { anchor: marker.to } });
+        return deleteCharForward(view);
+      },
+    },
+  ]),
+);
+
 export function livePreview(): Extension {
   return [
     tableSource,
     blockField,
     inlinePlugin,
+    hiddenSource,
+    hiddenMarkers,
+    markerKeys,
     linkClicks,
     themeRedraw,
     tableKeyboardFocus,

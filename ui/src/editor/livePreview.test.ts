@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
 import { livePreview, refreshPreview, selectionTouches } from "./livePreview";
@@ -420,6 +420,63 @@ test("a node whose decoration throws stays as source and the rest of the note st
     view.dispatch({ selection: { anchor: view.state.doc.length } });
     expect([...view.dom.querySelectorAll(".cm-strong")].map((e) => e.textContent)).toContain("more");
     expect(warn).toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("the caret at the very end of a table enters its last row, and Escape there leaves a line below", async () => {
+  const doc = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |";
+  const view = tableView(doc);
+  Object.defineProperty(view, "hasFocus", { get: () => true });
+  try {
+    const tableFrom = doc.indexOf("| a");
+    const atoms = view.state.facet(EditorView.atomicRanges).map((f) => f(view));
+    const spans: [number, number][] = [];
+    for (const set of atoms) set.between(0, doc.length, (from, to) => void spans.push([from, to]));
+    expect(spans).toContainEqual([tableFrom, doc.length]);
+
+    // jsdom can't focus a contenteditable cell, so record which element the table focuses first
+    // (with the cell not really focused, jsdom then moves the caret again).
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    view.dispatch({ selection: { anchor: doc.length } });
+    await vi.waitFor(() => expect(focus).toHaveBeenCalled());
+    const cell = focus.mock.contexts[0] as HTMLElement;
+    expect(cell.matches("td")).toBe(true);
+    expect(cell.dataset.row).toBe("0");
+
+    focus.mockRestore();
+    cell.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toBe(`${doc}\n`);
+    expect(view.state.selection.main.head).toBe(doc.length + 1);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a hidden task state marker moves as one unit and Backspace after it deletes the visible text", () => {
+  const marker = "<!-- mosaic:state=in-progress -->";
+  const doc = `- [ ] Ship it ${marker}\n\nMore\n`;
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("More") } });
+    const end = doc.indexOf(marker) + marker.length;
+    // ArrowLeft from the end of the line skips the hidden marker.
+    expect(view.moveByChar(EditorSelection.cursor(end), false).head).toBe(doc.indexOf(marker));
+    view.dispatch({ selection: { anchor: end } });
+    const press = (key: string) =>
+      runScopeHandlers(
+        view,
+        new KeyboardEvent("keydown", { key, keyCode: key === "Delete" ? 46 : 8, bubbles: true, cancelable: true }),
+        "editor",
+      );
+    expect(press("Backspace")).toBe(true);
+    expect(view.state.doc.toString()).toBe(`- [ ] Ship it${marker}\n\nMore\n`);
+    expect(view.state.selection.main.head).toBe(doc.indexOf(marker) - 1);
+    // Delete just before the marker removes the line break after it, not the marker.
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf(marker) } });
+    expect(press("Delete")).toBe(true);
+    expect(view.state.doc.toString()).toBe(`- [ ] Ship it${marker}\nMore\n`);
   } finally {
     view.destroy();
   }

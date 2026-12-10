@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Task states survive editing the end of a task:** pressing Backspace at the end of a task line that has a Board status now deletes the last character you see, instead of breaking the hidden status marker and sending the task back to New. The arrow keys move past the marker in one step.
+- **Nothing you type below a table disappears:** with the caret just under a table, ArrowLeft or Backspace now moves into the table's last row instead of leaving the caret where typed text went unseen into the table's source. Escape in a table at the very end of a note adds a line below it to type on, and text already stuck after a row's last `|` is kept when you edit that row.
 - **Images and links with `%` in their address work:** an image like `![chart](50%.png)` no longer stops headings, bold text, links and checkboxes from rendering in the whole note, and it no longer breaks HTML export or printing. Links Mosaic writes for names with `&`, `,` or `+` (such as `Q%26A.md`) now open the right note and show their image.
 - **Export and print work after removing the last property:** a note whose properties block is empty exports as HTML and prints again, and when an export or print fails Mosaic now says why instead of doing nothing.
 - **One broken link or image no longer turns off live preview:** if Mosaic can't draw one element of a note, that element shows as Markdown and the rest of the note stays rendered.

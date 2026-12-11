@@ -97,6 +97,13 @@ python3 scripts/ci-feedback.py --repo jacquat-jonathan/mosaic \
   --run RUN_ID --output coverage/ci-feedback
 ```
 
+It downloads each job's log from the API itself, with `GH_TOKEN`, `GITHUB_TOKEN` or `gh`'s login,
+because newer `gh` versions refuse to print logs that contain colour codes. The token goes only to
+the API, not to the download address it redirects to, and colour codes are removed before the log
+is read. A log that cannot be fetched is recorded as `logs_available: false` without a retry. Only
+the two run and job-list calls retry transient API errors, with at most 30 seconds of pauses per
+run, so the step takes seconds.
+
 The repository already split fast UI checks and four E2E shards before this implementation.
 There is no measured before/after speedup from this reporting change, so no new execution split
 or speed claim is made. Collect comparable warm and cold distributions before changing worker

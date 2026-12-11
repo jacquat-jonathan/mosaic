@@ -100,11 +100,16 @@ test('diagnostics never fail a run, and lockfile checks skip jobs that never che
 });
 
 test('unacquired runners are re-run, real failures are not', async () => {
-  const { unacquiredJobs, gateJobs, maxAttempts } = await import('../rerun-unacquired.mjs');
-  const gates = Object.values(check.jobs).filter(job => job.needs).map(job => job.name);
-  assert.deepEqual([...gateJobs].sort(), gates.sort(), 'gateJobs must be the Check jobs that need others');
+  const { unacquiredJobs, gateJobsByWorkflow, maxAttempts } = await import('../rerun-unacquired.mjs');
+  const rerun = workflow('rerun-unacquired.yml');
+  // Each handled workflow's gates are the jobs that need others, and the re-run listens to exactly those workflows.
+  for (const [file, gateJobs] of Object.entries(gateJobsByWorkflow)) {
+    const gates = Object.values(workflow(file).jobs).filter(job => job.needs).map(job => job.name);
+    assert.deepEqual([...gateJobs].sort(), gates.sort(), `gate jobs of ${file} must be its jobs that need others`);
+  }
+  assert.deepEqual([...rerun.on.workflow_run.workflows].sort(), Object.keys(gateJobsByWorkflow).map(file => workflow(file).name).sort());
   const ok = name => ({ name, status: 'completed', conclusion: 'success', steps: [{}] });
-  const run = { conclusion: 'failure', run_attempt: 1 };
+  const run = { path: '.github/workflows/check.yml', conclusion: 'failure', run_attempt: 1 };
   const noRunner = { name: 'E2E WebKit (1/2)', status: 'completed', conclusion: 'cancelled', steps: [] };
   const gate = { name: 'UI coverage', status: 'completed', conclusion: 'failure', steps: [{ conclusion: 'failure' }] };
   assert.deepEqual(unacquiredJobs(run, [ok('Rust'), noRunner, gate]), [noRunner]);
@@ -114,10 +119,21 @@ test('unacquired runners are re-run, real failures are not', async () => {
   assert.deepEqual(unacquiredJobs({ ...run, conclusion: 'cancelled' }, [noRunner]), []);
   assert.deepEqual(unacquiredJobs({ ...run, conclusion: 'success' }, [ok('Rust')]), []);
   assert.deepEqual(unacquiredJobs(run, [gate]), []);
-  const rerun = workflow('rerun-unacquired.yml');
-  assert.deepEqual(rerun.on.workflow_run.workflows, [check.name]);
+  // A workflow without a gate list is never re-run.
+  assert.deepEqual(unacquiredJobs({ ...run, path: '.github/workflows/release.yml' }, [noRunner]), []);
+  // Performance report: the measurement was not acquired; the freshness gate passed, failed (stale) or was skipped (manual run).
+  const perf = { path: '.github/workflows/performance.yml', conclusion: 'failure', run_attempt: 1 };
+  const measure = { name: 'Reference performance report', status: 'completed', conclusion: 'cancelled', steps: [] };
+  const fresh = conclusion => ({ name: 'Recent successful report', status: 'completed', conclusion, steps: conclusion === 'skipped' ? [] : [{}] });
+  for (const conclusion of ['success', 'failure', 'skipped']) assert.deepEqual(unacquiredJobs(perf, [measure, fresh(conclusion)]), [measure], conclusion);
+  assert.deepEqual(unacquiredJobs({ ...perf, run_attempt: 2 }, [measure, fresh('failure')]), [measure]);
+  assert.deepEqual(unacquiredJobs({ ...perf, run_attempt: maxAttempts }, [measure, fresh('failure')]), []);
+  // A measurement that really ran and failed is not retried, and Check's gates are not gates here.
+  assert.deepEqual(unacquiredJobs(perf, [{ ...measure, conclusion: 'failure', steps: [{}] }, fresh('failure')]), []);
+  assert.deepEqual(unacquiredJobs(perf, [measure, gate]), []);
   assert.deepEqual(rerun.permissions, {});
   assert.deepEqual(rerun.jobs.rerun.permissions, { contents: 'read', actions: 'write' });
+  assert.equal(rerun.jobs.rerun.if, "github.event.workflow_run.conclusion == 'failure'");
   assert(!rerun.jobs.rerun.steps.some(step => step.with?.ref), 'must not check out the run\'s own source');
 });
 
@@ -126,14 +142,27 @@ test('a performance report that keeps failing raises an alert from a Linux job',
   const now = new Date('2026-12-07T06:00:00Z');
   assert.equal(daysSinceSuccess([], now), Infinity);
   assert.equal(daysSinceSuccess([{ conclusion: 'success', updated_at: '2026-11-30T06:00:00Z' }, { conclusion: 'failure', updated_at: '2026-12-06T06:00:00Z' }], now), 7);
-  // Last success 16 Nov: the 23 Nov miss is tolerated, the 30 Nov miss alerts.
+  // Last success 16 Nov: the 23 Nov miss was tolerated, the 30 Nov miss alerts.
   const last = [{ conclusion: 'success', updated_at: '2026-11-16T06:10:00Z' }];
   assert(daysSinceSuccess(last, new Date('2026-11-23T05:40:00Z')) <= maxAgeDays);
   assert(daysSinceSuccess(last, new Date('2026-11-30T05:40:00Z')) > maxAgeDays);
+  // Saturday 03:17 UTC schedule, started up to 12 h late, and up to three attempts of about
+  // 15 min each before a runner is acquired or the run gives up. Worst cases either way:
+  const hour = 3_600_000, scheduled = Date.parse('2027-01-02T03:17:00Z'), week = 7 * 24 * hour;
+  // one missed week is tolerated, whether the last success landed late and the next run is on time...
+  const lateSuccess = [{ conclusion: 'success', updated_at: new Date(scheduled + 12 * hour + 1.5 * hour).toISOString() }];
+  assert(daysSinceSuccess(lateSuccess, new Date(scheduled + week + 0.25 * hour)) <= maxAgeDays);
+  // ...or the last success was on time and the next run is late, at its last attempt...
+  const earlySuccess = [{ conclusion: 'success', updated_at: new Date(scheduled + 0.25 * hour).toISOString() }];
+  assert(daysSinceSuccess(earlySuccess, new Date(scheduled + week + 13 * hour)) <= maxAgeDays);
+  // ...and two missed weeks alert at the first attempt, however late the last success landed.
+  assert(daysSinceSuccess(lateSuccess, new Date(scheduled + 2 * week + 0.25 * hour)) > maxAgeDays);
   const perf = workflow('performance.yml'), job = perf.jobs.freshness;
   assert.equal(job['runs-on'], 'ubuntu-24.04');
   assert.deepEqual(job.needs, 'measure');
   assert.match(job.if, /always\(\)/);
+  assert.match(job.if, /needs\.measure\.result != 'success'/);
+  assert.deepEqual(perf.on.schedule, [{ cron: '17 3 * * 6' }]);
 });
 
 test('the release build launches its own universal app before upload, and checks both slices', async () => {

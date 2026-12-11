@@ -1,7 +1,13 @@
 name: Performance report
 on:
   schedule:
-    - cron: '23 5 * * 1'
+    # Saturday 03:17 UTC. GitHub started the Monday 05:23 runs 8 to 12 hours late (13:44 to 17:09
+    # UTC), when hosted macOS runners are busiest, and the job was not acquired. On time this lands
+    # in the early-UTC hours when macOS jobs were observed to start at once; with that lag it still
+    # lands on Saturday, away from weekday CI load and the Sunday release-cache macOS run. The lag
+    # and the quiet hours are observations, not guarantees: rerun-unacquired.yml re-runs a run
+    # whose runner was never acquired, and the freshness job alerts after 13 days without a report.
+    - cron: '17 3 * * 6'
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +17,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   # Runs on Linux after the measurement, so it reports even when no macOS runner was acquired.
+  # rerun-unacquired.yml treats it as a gate: re-running the unacquired measurement re-runs this job
+  # too, so every attempt checks again and the alert is raised on the first stale attempt.
   freshness:
     name: Recent successful report
     needs: measure

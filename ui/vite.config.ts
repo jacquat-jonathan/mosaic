@@ -127,6 +127,12 @@ export default defineConfig(({ command }) => ({
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./test/coverage.ts"],
+    // Vitest caches transformed modules by file and config, not by environment variables, so an
+    // instrumented run (VITE_COVERAGE) would reuse code a plain run cached and miss its coverage.
+    // Each mode keeps its own cache.
+    ...(process.env.VITE_COVERAGE === "true" && {
+      fsModuleCachePath: path.resolve(import.meta.dirname, "../node_modules/.vitest-cache-coverage"),
+    }),
     coverage: {
       // Istanbul is shared with instrumented browser journeys so both suites merge against the
       // same statement, branch and function map instead of double-counting incompatible maps.

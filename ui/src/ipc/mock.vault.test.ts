@@ -122,3 +122,13 @@ test("a linked mention is a wiki link only when the name fits in one", async () 
     content: "Read [[Plan]] and [C# tips](../Notes/C%23%20tips.md) today",
   });
 });
+
+test("toggling bookmarks changes the stored list, keeping one added meanwhile", async () => {
+  for (const path of ["A.md", "B.md"]) await invoke("create_file", { path, content: "", root: null });
+  expect(await invoke("toggle_bookmarks", { paths: ["A.md"] })).toEqual(["A.md"]);
+  await invoke("set_bookmarks", { paths: ["A.md", "B.md"] });
+  expect(await invoke("toggle_bookmarks", { paths: ["a.md"] })).toEqual(["B.md"]);
+  expect(await invoke("toggle_bookmarks", { paths: ["search:  plans "] })).toEqual(["B.md", "search:plans"]);
+  await rejects("toggle_bookmarks", { paths: ["Missing.md"] }, "not_found");
+  expect(await invoke("toggle_bookmarks", { paths: ["B.md", "search:plans"] })).toEqual([]);
+});

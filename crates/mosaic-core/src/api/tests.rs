@@ -539,6 +539,74 @@ fn moving_a_note_keeps_its_wiki_links_on_the_notes_they_meant() {
 }
 
 #[test]
+fn toggling_bookmarks_keeps_one_added_meanwhile() {
+    let (_d, w) = empty_ws();
+    for p in ["A.md", "B.md", "C.md"] {
+        w.files.create(p, "").unwrap();
+    }
+    assert_eq!(
+        w.files.toggle_bookmarks(&["A.md".into()]).unwrap(),
+        ["A.md"]
+    );
+    // An agent bookmarks B while the app still shows only A; the app's next toggle keeps it.
+    w.files.add_bookmark("B.md").unwrap();
+    assert_eq!(
+        w.files.toggle_bookmarks(&["C.md".into()]).unwrap(),
+        ["A.md", "B.md", "C.md"]
+    );
+    assert_eq!(
+        w.files.toggle_bookmarks(&["A.md".into()]).unwrap(),
+        ["B.md", "C.md"]
+    );
+    // Several at once: added together unless every one is bookmarked, then removed together.
+    assert_eq!(
+        w.files
+            .toggle_bookmarks(&["A.md".into(), "B.md".into()])
+            .unwrap(),
+        ["B.md", "C.md", "A.md"]
+    );
+    assert_eq!(
+        w.files
+            .toggle_bookmarks(&["A.md".into(), "B.md".into()])
+            .unwrap(),
+        ["C.md"]
+    );
+}
+
+#[test]
+fn toggling_bookmarks_checks_what_it_adds_but_not_what_it_removes() {
+    let (_d, w) = empty_ws();
+    w.files.create("Gone.md", "").unwrap();
+    w.files.toggle_bookmarks(&["Gone.md".into()]).unwrap();
+    std::fs::remove_file(w.vault.root().join("Gone.md")).unwrap();
+    // A bookmark whose file was deleted can still be removed.
+    assert!(
+        w.files
+            .toggle_bookmarks(&["Gone.md".into()])
+            .unwrap()
+            .is_empty()
+    );
+    let missing = w
+        .files
+        .toggle_bookmarks(&["Missing.md".into()])
+        .unwrap_err();
+    assert_eq!(missing.code(), "not_found");
+    assert_eq!(
+        w.files
+            .toggle_bookmarks(&["query:limit:many".into()])
+            .map_err(|e| e.code()),
+        Err("invalid")
+    );
+    assert_eq!(
+        w.files
+            .toggle_bookmarks(&["search:  plans ".into()])
+            .unwrap(),
+        ["search:plans"]
+    );
+    assert!(w.files.toggle_bookmarks(&["".into()]).is_err());
+}
+
+#[test]
 fn saved_searches_with_slashes_or_dots_can_be_removed() {
     let (_d, w) = empty_ws();
     let saved = [

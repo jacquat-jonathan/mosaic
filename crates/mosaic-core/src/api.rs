@@ -2450,6 +2450,60 @@ impl FileService {
         Ok(self.bookmarks())
     }
 
+    /// Bookmarks every one of `paths`, or removes them all when each is already bookmarked, in one
+    /// update of the stored list, and returns that list. Entries are kept the way `add_bookmark`
+    /// keeps them; a file is checked to exist only when it is added. The app's bookmark toggles use
+    /// this rather than saving its own copy of the list, which dropped a bookmark an agent added
+    /// meanwhile.
+    pub fn toggle_bookmarks(&self, paths: &[String]) -> Result<Vec<String>> {
+        self.check_app_write(AppScope::Bookmarks)?;
+        let key = |path: &str| -> Result<String> {
+            if let Some(q) = path.strip_prefix("search:") {
+                Ok(format!("search:{}", q.trim()))
+            } else if let Some(q) = path.strip_prefix("query:") {
+                Ok(format!("query:{}", q.trim()))
+            } else {
+                self.check_read(path)?;
+                // The stored spelling of an existing file; a removed file's bookmark as written.
+                let spelled = self.vault.spelled(path)?;
+                Ok(self.vault.stat(&spelled).map(|e| e.path).unwrap_or(spelled))
+            }
+        };
+        let keys = paths.iter().map(|p| key(p)).collect::<Result<Vec<_>>>()?;
+        let current = crate::vault_state::bookmarks_for(self.vault.root())?;
+        if !keys.iter().all(|k| current.contains(k)) {
+            // Adding: what isn't bookmarked yet must be something `add_bookmark` accepts.
+            for (path, key) in paths.iter().zip(&keys) {
+                if current.contains(key) {
+                    continue;
+                }
+                if key.is_empty() || key == "search:" || key == "query:" {
+                    return Err(Error::InvalidPath(format!("cannot bookmark {path:?}")));
+                }
+                if let Some(q) = key.strip_prefix("query:") {
+                    crate::query::parse(q)?;
+                } else if !key.starts_with("search:") {
+                    self.vault.stat(key)?;
+                }
+            }
+        }
+        let mut stored = Vec::new();
+        crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
+            if keys.iter().all(|k| list.contains(k)) {
+                list.retain(|p| !keys.contains(p));
+            } else {
+                for k in &keys {
+                    if !list.contains(k) {
+                        list.push(k.clone());
+                    }
+                }
+            }
+            stored = list.clone();
+            true
+        })?;
+        Ok(stored)
+    }
+
     /// Rewrites links in each source note (by its path before the move). A note that can't be
     /// rewritten is reported and the others still are: the move has already happened.
     #[allow(clippy::too_many_arguments)]

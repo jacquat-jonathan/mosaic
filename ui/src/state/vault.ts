@@ -567,16 +567,18 @@ export const useVault = create<VaultState>((set, get) => {
       }
     },
     async toggleBookmark(path) {
-      const b = get().bookmarks;
-      await get().setBookmarks(b.includes(path) ? b.filter((p) => p !== path) : [...b, path]);
+      await get().toggleBookmarks([path]);
     },
-    /** Bookmarks all of `paths`, or removes them all when every one is already bookmarked. */
+    /** Bookmarks all of `paths`, or removes them all when every one is already bookmarked. The core
+     *  changes the stored list, so a bookmark an agent added meanwhile is kept. */
     async toggleBookmarks(paths) {
-      const b = get().bookmarks;
-      const all = paths.every((p) => b.includes(p));
-      await get().setBookmarks(
-        all ? b.filter((p) => !paths.includes(p)) : [...b, ...paths.filter((p) => !b.includes(p))],
-      );
+      const current = vaultOperation();
+      try {
+        const bookmarks = await api.toggleBookmarks(paths, sessionGeneration());
+        if (current()) set({ bookmarks });
+      } catch (e) {
+        if (current()) fail(e);
+      }
     },
   };
 });

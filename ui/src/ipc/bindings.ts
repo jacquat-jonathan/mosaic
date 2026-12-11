@@ -128,6 +128,11 @@ export const commands = {
 	forgetVault: (path: string) => __TAURI_INVOKE<null>("forget_vault", { path }),
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
 	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
+	/**
+	 *  Bookmarks all of `paths`, or removes them all when each is already bookmarked, in one update
+	 *  of the stored list, and returns it (`FileService::toggle_bookmarks`).
+	 */
+	toggleBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<string[]>("toggle_bookmarks", { paths, generation }),
 	copyPath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("copy_path", { from, to, generation }),
 	currentVault: () => __TAURI_INVOKE<{
 	session?: VaultSession | null,

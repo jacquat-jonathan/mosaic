@@ -128,6 +128,7 @@
     "planner_ical_preview": "Planner commands that no scenario checks yet.",
     "planner_ical_import": "Planner commands that no scenario checks yet.",
     "planner_ical_export": "Planner commands that no scenario checks yet.",
-    "planner_export": "Planner commands that no scenario checks yet."
+    "planner_export": "Planner commands that no scenario checks yet.",
+    "toggle_bookmarks": "Writes the vault's bookmark list in Application Support, outside the temporary vault the core runner uses; core and mock unit tests cover it."
   }
 }

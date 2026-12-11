@@ -372,6 +372,7 @@ names in Notes are proposals for the slice, not commitments.
 | `forget_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `get_bookmarks` | `list_bookmarks` | |
 | `set_bookmarks` | `add_bookmark`, `remove_bookmark` | no reorder tool yet |
+| `toggle_bookmarks` | `add_bookmark`, `remove_bookmark` | |
 | `copy_path` | `copy_file` | |
 | `current_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `last_vault` | excluded (vault scope: the server is bound to one vault) | |
@@ -457,9 +458,10 @@ file):
 The `mosaic` subcommands are a third surface over the same core, with no guard test like the
 inventory above. As of 1.0 they have no planner or calendar commands, and nothing for `set_task`,
 `fix_links` or index health; agents reach those through MCP. Known differences between the
-surfaces: the app saves bookmarks as a whole list while the CLI and MCP add or remove one; the 20 MB
-import limit is enforced only by the MCP tool; "no vault open" is `invalid` in the app, `error` in
-the CLI and `no_vault` in MCP. Changing these touches the core, the CLI and the MCP server together.
+surfaces: the app toggles bookmarks through the core like the CLI and MCP, but still saves the whole
+list to reorder it or follow a rename; the 20 MB import limit belongs to the MCP tool only, because
+it bounds one JSON-RPC message (the app imports larger attachments as raw bytes). "No vault open" is
+`no_vault` on every surface.
 
 ## Open questions
 

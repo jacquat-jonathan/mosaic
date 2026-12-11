@@ -841,7 +841,10 @@ impl MosaicMcp {
             VaultMode::FollowApp => app_vault(),
             VaultMode::Pinned if current.is_none() => self.pinned.clone(),
             VaultMode::Pinned => None,
-        };
+        }
+        // Compared with the open vault's root, which is canonical: a folder reached through a
+        // symlink (`/var` is `/private/var` on macOS) is the same vault, not a switch.
+        .map(|root| std::fs::canonicalize(&root).unwrap_or(root));
         if let Some(root) = wanted
             && current.as_ref().is_none_or(|c| root != c.vault.root())
             && let Ok(next) = open_for_agent(&root, self.may_change.as_deref())

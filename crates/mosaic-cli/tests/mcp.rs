@@ -876,6 +876,40 @@ fn open_in_app(settings: &std::path::Path, vault: &std::path::Path) {
     .unwrap();
 }
 
+/// A vault the app names through a symlink (`/var` is `/private/var` on macOS) is the vault
+/// already open, not a switch: no call is refused, and a real switch is still told once.
+#[test]
+fn a_vault_reached_through_a_symlink_is_not_a_switch() {
+    let real = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let home = outside.path().join("home");
+    std::os::unix::fs::symlink(real.path(), &home).unwrap();
+    let (a, b) = (home.join("A"), home.join("B"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join("In A.md"), "# A").unwrap();
+    let settings = real.path().join("settings");
+    open_in_app(&settings, &a);
+    let mut c = Client::start_with(None, &settings, &real.path().join("cache"));
+    for _ in 0..3 {
+        let (err, files) = c.call("list_files", json!({}));
+        assert!(!err, "{files}");
+        assert_eq!(files[0]["path"], "In A.md");
+    }
+    open_in_app(&settings, &b);
+    let (err, changed) = c.call("list_files", json!({}));
+    assert!(err, "{changed}");
+    assert_eq!(changed["code"], "vault_changed");
+    assert_eq!(
+        changed["to"],
+        std::fs::canonicalize(&b).unwrap().display().to_string()
+    );
+    for _ in 0..2 {
+        let (err, files) = c.call("list_files", json!({}));
+        assert!(!err, "{files}");
+    }
+}
+
 #[test]
 fn without_a_vault_it_follows_the_app() {
     let home = tempfile::tempdir().unwrap();
@@ -897,7 +931,11 @@ fn without_a_vault_it_follows_the_app() {
     let (err, changed) = c.call("create_file", json!({ "path": "New.md", "content": "hi" }));
     assert!(err, "{changed}");
     assert_eq!(changed["code"], "vault_changed");
-    assert_eq!(changed["to"], b.display().to_string());
+    // Named as the vault's own (canonical) root, like `from`.
+    assert_eq!(
+        changed["to"],
+        std::fs::canonicalize(&b).unwrap().display().to_string()
+    );
     assert!(!b.join("New.md").exists() && !a.join("New.md").exists());
     assert!(
         c.notifications

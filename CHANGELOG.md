@@ -4,6 +4,11 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-11
+
+- **Organise your to-do list into custom sections:** create, rename, collapse, reorder and remove sections in your to-do list, and drag any task row to reorder it or move it into another section. Removing a section moves its tasks back to the unsectioned list instead of deleting them.
+- **Wider, grouped "Add from Board" dialog:** adding board tasks to your to-do list now opens a wider dialog grouped by epic with one-click epic selection, search and status/epic filters, status and due-date pills, and a picker for which to-do section receives the tasks.
+- **Custom sections and drag-and-drop for the left bar:** group any left-bar buttons into custom divider-separated sections in Settings › Workspace › Left bar or by dragging buttons directly on the left bar. Existing left-bar layouts migrate automatically.
 - **Bookmarks added by an AI app stay:** bookmarking or un-bookmarking something in the app, or starring a search, no longer drops a bookmark an AI app added since the list was last shown.
 - **An AI app's request stays in one vault:** when you switch vaults while an AI app's request is running, the whole request now works on the vault it started in, instead of possibly reading from one and writing to the other.
 - **Change stories respect your safety settings:** in a repository whose `.mosaic/change-story.json` sets a folder or lets the plugin create folders, the change-story skill asks you first, and your own `"prComment": "never"` or `"createMissing": false` can no longer be overridden by a repository file.

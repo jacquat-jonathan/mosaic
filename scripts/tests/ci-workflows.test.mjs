@@ -105,7 +105,7 @@ test('unacquired runners are re-run, real failures are not', async () => {
   assert.deepEqual([...gateJobs].sort(), gates.sort(), 'gateJobs must be the Check jobs that need others');
   const ok = name => ({ name, status: 'completed', conclusion: 'success', steps: [{}] });
   const run = { conclusion: 'failure', run_attempt: 1 };
-  const noRunner = { name: 'E2E WebKit (1/1)', status: 'completed', conclusion: 'cancelled', steps: [] };
+  const noRunner = { name: 'E2E WebKit (1/2)', status: 'completed', conclusion: 'cancelled', steps: [] };
   const gate = { name: 'UI coverage', status: 'completed', conclusion: 'failure', steps: [{ conclusion: 'failure' }] };
   assert.deepEqual(unacquiredJobs(run, [ok('Rust'), noRunner, gate]), [noRunner]);
   // A real test failure alongside it, a third attempt, or a cancelled or green run: no re-run.

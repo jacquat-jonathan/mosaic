@@ -60,15 +60,16 @@ main ruleset needs: it passes only when every Check job except **CI feedback** p
 ## Runner layout
 
 GitHub-hosted macOS runners are scarce (about five concurrent jobs per account), so **Check**
-runs on `ubuntu-24.04` except for what needs macOS: the **E2E WebKit** job (one job, not shards, to need fewer runners; Playwright's
-Linux WebKit is further from the app's WKWebView and fails specs that pass on macOS) and
-**Packaged desktop smoke** (a real app bundle). **Rust** runs fmt, Clippy, tests and coverage
+runs on `ubuntu-24.04` except for what needs macOS: the two **E2E WebKit** shards (Playwright's
+Linux WebKit is further from the app's WKWebView and fails specs that pass on macOS; WebKit is
+the slowest job, so it is split) and **Packaged desktop smoke** (a real app bundle), three macOS
+runners per Check run. **Rust** runs fmt, Clippy, tests and coverage
 on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
 smoke** lints it with workspace Clippy and runs the whole Rust test suite on macOS on every pull
 request, and the release workflow still runs the full Rust check on macOS before each release (its only test job: UI and E2E results come from main's
 **Check**). The Rust 75% floor is measured on the Linux build.
 
-Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** job runs
+Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** shards run
 every spec without instrumentation: it slows every test, and on the scarce macOS runners it would
 mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
 on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
@@ -94,7 +95,7 @@ python3 scripts/ci-feedback.py --repo jacquat-jonathan/mosaic \
   --run RUN_ID --output coverage/ci-feedback
 ```
 
-The repository already split fast UI checks and four E2E shards (WebKit has since become one job) before this implementation.
+The repository already split fast UI checks and four E2E shards before this implementation.
 There is no measured before/after speedup from this reporting change, so no new execution split
 or speed claim is made. Collect comparable warm and cold distributions before changing worker
 counts or adding lanes. Diagnose trace evidence before increasing retries.

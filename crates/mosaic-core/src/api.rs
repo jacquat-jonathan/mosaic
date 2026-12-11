@@ -2470,29 +2470,32 @@ impl FileService {
             }
         };
         let keys = paths.iter().map(|p| key(p)).collect::<Result<Vec<_>>>()?;
-        let current = crate::vault_state::bookmarks_for(self.vault.root())?;
-        if !keys.iter().all(|k| current.contains(k)) {
-            // Adding: what isn't bookmarked yet must be something `add_bookmark` accepts.
-            for (path, key) in paths.iter().zip(&keys) {
-                if current.contains(key) {
-                    continue;
-                }
-                if key.is_empty() || key == "search:" || key == "query:" {
-                    return Err(Error::InvalidPath(format!("cannot bookmark {path:?}")));
-                }
-                if let Some(q) = key.strip_prefix("query:") {
-                    crate::query::parse(q)?;
-                } else if !key.starts_with("search:") {
-                    self.vault.stat(key)?;
-                }
+        // Decided and checked inside the locked update, so a list changed by another writer
+        // meanwhile can't let an unchecked entry in.
+        let check = |path: &String, key: &String| -> Result<()> {
+            if key.is_empty() || key == "search:" || key == "query:" {
+                return Err(Error::InvalidPath(format!("cannot bookmark {path:?}")));
             }
-        }
+            if let Some(q) = key.strip_prefix("query:") {
+                crate::query::parse(q)?;
+            } else if !key.starts_with("search:") {
+                self.vault.stat(key)?;
+            }
+            Ok(())
+        };
         let mut stored = Vec::new();
+        let mut refused = None;
         crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
             if keys.iter().all(|k| list.contains(k)) {
                 list.retain(|p| !keys.contains(p));
             } else {
-                for k in &keys {
+                // Adding: what isn't bookmarked yet must be something `add_bookmark` accepts.
+                let new = paths.iter().zip(&keys).filter(|(_, k)| !list.contains(k));
+                if let Some(e) = new.clone().find_map(|(p, k)| check(p, k).err()) {
+                    refused = Some(e);
+                    return false;
+                }
+                for (_, k) in new.collect::<Vec<_>>() {
                     if !list.contains(k) {
                         list.push(k.clone());
                     }
@@ -2501,6 +2504,9 @@ impl FileService {
             stored = list.clone();
             true
         })?;
+        if let Some(e) = refused {
+            return Err(e);
+        }
         Ok(stored)
     }
 

@@ -458,8 +458,8 @@ mod tests {
         assert_eq!(resource_path("file:///x"), None);
     }
 
-    /// The server answers the handshake before walking the vault: opening it doesn't index, and
-    /// the first index-backed call does.
+    /// Every `ws()` in a call uses the vault `call_tool` resolved for it, even if the app switches
+    /// vaults meanwhile.
     #[tokio::test]
     async fn a_call_keeps_the_vault_it_started_with_when_the_app_switches() {
         let a = tempfile::tempdir().unwrap();
@@ -492,6 +492,8 @@ mod tests {
         assert!(read(mcp).await.is_err());
     }
 
+    /// The server answers the handshake before walking the vault: opening it doesn't index, and
+    /// the first index-backed call does.
     #[tokio::test]
     async fn opening_doesnt_index_and_the_first_search_does() {
         let dir = tempfile::tempdir().unwrap();
@@ -830,7 +832,6 @@ impl MosaicMcp {
         Workspace::frozen(ws)
     }
 
-    /// To-dos as the person sees them, with their Board tasks' titles and statuses.
     /// The current workspace, if any. In follow mode, switches first if the app opened another
     /// vault (or opens the app's vault when none was open yet). A pinned server only ever retries
     /// its own folder.

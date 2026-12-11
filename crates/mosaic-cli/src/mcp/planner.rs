@@ -749,6 +749,7 @@ fn merged(given: Option<String>, current: Option<String>) -> Option<String> {
 }
 
 impl MosaicMcp {
+    /// To-dos as the person sees them, with their Board tasks' titles and statuses.
     fn todo_result(&self, todos: Vec<Todo>) -> ToolResult {
         let ws = self.ws();
         let tasks = ws.planner.tasks(true, true).map_err(err)?;

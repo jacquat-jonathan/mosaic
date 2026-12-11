@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+## 1.1.1 — 2026-12-11
+
 - **Organise your to-do list into custom sections:** create, rename, collapse, reorder and remove sections in your to-do list, and drag any task row to reorder it or move it into another section. Removing a section moves its tasks back to the unsectioned list instead of deleting them.
 - **Wider, grouped "Add from Board" dialog:** adding board tasks to your to-do list now opens a wider dialog grouped by epic with one-click epic selection, search and status/epic filters, status and due-date pills, and a picker for which to-do section receives the tasks.
 - **Custom sections and drag-and-drop for the left bar:** group any left-bar buttons into custom divider-separated sections in Settings › Workspace › Left bar or by dragging buttons directly on the left bar. Existing left-bar layouts migrate automatically.

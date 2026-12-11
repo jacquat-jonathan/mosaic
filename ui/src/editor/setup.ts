@@ -46,7 +46,7 @@ import { pendingEditorReports } from "../state/pendingEdits";
 import { livePreview } from "./livePreview";
 import "./blocks"; // registers the diagram renderers used by code blocks
 import { prefs, useSettings } from "../state/settings";
-import { slashCompletion, slashHint, slashIcon } from "./slashMenu";
+import { slashAt, slashCompletion, slashHint, slashIcon } from "./slashMenu";
 import { blockHandles } from "./blockHandles";
 import { formatKeymap } from "./formatCommands";
 import { lineMarkers } from "./lineMarkers";
@@ -300,8 +300,7 @@ export function markdownExtensions(
     autocompletion({
       override: [wikiCompletion, slashCompletion],
       icons: false,
-      tooltipClass: (state) =>
-        /^\s*\/[\w -]*$/.test(state.doc.lineAt(state.selection.main.head).text) ? "cm-slash-menu" : "",
+      tooltipClass: (state) => (slashAt(state, state.selection.main.head) ? "cm-slash-menu" : ""),
       optionClass: (completion) => (completion.type?.startsWith("mosaic-slash:") ? "cm-slash-option" : ""),
       addToOptions: [
         { position: 20, render: (completion) => slashIcon(completion.type) },

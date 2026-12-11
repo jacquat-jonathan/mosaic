@@ -63,6 +63,8 @@ export const api = {
   forgetVault: (path: string) => cmd.forgetVault(path),
   bookmarks: () => cmd.getBookmarks(),
   setBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.setBookmarks(paths, generation),
+  /** Bookmarks all of `paths`, or removes them all when each is bookmarked; returns the stored list. */
+  toggleBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.toggleBookmarks(paths, generation),
   copy: (from: string, to: string, generation = sessionGeneration()) => cmd.copyPath(from, to, generation),
   importFile,
   list: (dir = "", recursive = false, includeHidden = false) => cmd.listDir(dir, recursive, includeHidden),

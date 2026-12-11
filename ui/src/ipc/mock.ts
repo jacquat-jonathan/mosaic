@@ -3103,6 +3103,30 @@ export const mockCommands: typeof commands = {
     bookmarks = [...(a.paths as string[])];
     return null;
   },
+  toggleBookmarks: async (paths, generation) => {
+    checkGeneration(generation);
+    // Like core's `toggle_bookmarks`: one update of the stored list, entries kept as
+    // `add_bookmark` keeps them, and only what is added must exist.
+    const key = (p: string) =>
+      p.startsWith("search:")
+        ? `search:${p.slice(7).trim()}`
+        : p.startsWith("query:")
+          ? `query:${p.slice(6).trim()}`
+          : storedPath(norm(p));
+    const keys = paths.map(key);
+    const all = keys.every((k) => bookmarks.includes(k));
+    if (!all)
+      for (const [i, k] of keys.entries()) {
+        if (bookmarks.includes(k)) continue;
+        if (!k || k === "search:" || k === "query:") throw err("invalid_path", `cannot bookmark "${paths[i]}"`);
+        if (!k.startsWith("search:") && !k.startsWith("query:") && !exists(k))
+          throw err("not_found", `not found: ${k}`);
+      }
+    bookmarks = all
+      ? bookmarks.filter((b) => !keys.includes(b))
+      : [...bookmarks, ...keys.filter((k) => !bookmarks.includes(k))];
+    return [...bookmarks];
+  },
   copyPath: async (from, to, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };

@@ -406,6 +406,18 @@ fn set_bookmarks(state: State<AppState>, paths: Vec<String>, generation: String)
     })
 }
 
+/// Bookmarks all of `paths`, or removes them all when each is already bookmarked, in one update
+/// of the stored list, and returns it (`FileService::toggle_bookmarks`).
+#[tauri::command(async)]
+#[specta::specta]
+fn toggle_bookmarks(
+    state: State<AppState>,
+    paths: Vec<String>,
+    generation: String,
+) -> CmdResult<Vec<String>> {
+    state.get_for(&generation)?.files.toggle_bookmarks(&paths)
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 fn copy_path(
@@ -1172,6 +1184,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             forget_vault,
             get_bookmarks,
             set_bookmarks,
+            toggle_bookmarks,
             copy_path,
             current_vault,
             last_vault,

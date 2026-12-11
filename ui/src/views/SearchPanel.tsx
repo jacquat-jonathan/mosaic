@@ -183,10 +183,8 @@ function BookmarkSearch({ query, root }: { query: string; root: string | undefin
     lock.current = true;
     setBusy(true);
     setProblem(null);
-    const paths = useVault.getState().bookmarks;
-    const next = saved ? paths.filter((path) => path !== key) : [...paths, key];
     try {
-      await api.setBookmarks(next);
+      const next = await api.toggleBookmarks([key]);
       if (useVault.getState().vault?.root === root) useVault.setState({ bookmarks: next });
     } catch (cause) {
       if (mounted.current && useVault.getState().vault?.root === root)

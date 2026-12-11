@@ -53,6 +53,7 @@ const todo = (o: Partial<PlannerTodo>): PlannerTodo => ({
   updated_at: "",
   completed_at: null,
   remind_at: null,
+  section_id: null,
   ...o,
 });
 

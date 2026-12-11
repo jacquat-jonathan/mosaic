@@ -1,22 +1,27 @@
-// The left bar's items, their order and which are hidden. The bar has two groups: destinations that
-// open a sidebar (Files, Find, AI) and views that open in the workspace (Board, To-do, …). Items move
-// within their group, so the sidebar destinations stay one tab list. Settings is always shown.
+// The left bar's items, their customizable sections, order and visibility. Any movable item (sidebar
+// destinations and workspace views) can live in any section and be dragged freely between sections.
+// Settings is always shown; Send feedback stays pinned to the bottom.
 
 export const SIDEBAR_ITEMS = ["notes", "find", "ai"] as const;
 export const VIEW_ITEMS = ["board", "todo", "calendar", "graph", "notifications"] as const;
+export const MOVABLE_ITEMS = [...SIDEBAR_ITEMS, ...VIEW_ITEMS] as const;
 /** Shown or hidden, never moved: pinned to the bottom of the bar. */
 export const PINNED_ITEMS = ["feedback"] as const;
 
 export type SidebarItem = (typeof SIDEBAR_ITEMS)[number];
 export type ViewItem = (typeof VIEW_ITEMS)[number];
-export type RailItem = SidebarItem | ViewItem | (typeof PINNED_ITEMS)[number];
-export type RailGroup = "sidebar" | "view";
+export type MovableRailItem = (typeof MOVABLE_ITEMS)[number];
+export type RailItem = MovableRailItem | (typeof PINNED_ITEMS)[number];
+
+export interface RailSection {
+  id: string;
+  title: string;
+  items: MovableRailItem[];
+}
 
 export interface RailLayout {
-  /** Order of the sidebar destinations. */
-  sidebar: SidebarItem[];
-  /** Order of the views. */
-  views: ViewItem[];
+  /** Ordered sections shown in the bar (each non-empty section gets a divider above it except the first). */
+  sections: RailSection[];
   hidden: RailItem[];
 }
 
@@ -32,13 +37,23 @@ export const RAIL_LABELS: Record<RailItem, string> = {
   feedback: "Send feedback",
 };
 
-export const DEFAULT_RAIL: RailLayout = { sidebar: [...SIDEBAR_ITEMS], views: [...VIEW_ITEMS], hidden: [] };
+export const DEFAULT_RAIL: RailLayout = {
+  sections: [
+    { id: "sidebars", title: "Sidebars", items: [...SIDEBAR_ITEMS] },
+    { id: "views", title: "Views", items: [...VIEW_ITEMS] },
+  ],
+  hidden: [],
+};
 
-const ALL: readonly string[] = [...SIDEBAR_ITEMS, ...VIEW_ITEMS, ...PINNED_ITEMS];
+const ALL: readonly string[] = [...MOVABLE_ITEMS, ...PINNED_ITEMS];
+
+export const isSidebarItem = (id: RailItem): id is SidebarItem => (SIDEBAR_ITEMS as readonly string[]).includes(id);
+export const isViewItem = (id: RailItem): id is ViewItem => (VIEW_ITEMS as readonly string[]).includes(id);
+export const isMovable = (id: RailItem): id is MovableRailItem => (MOVABLE_ITEMS as readonly string[]).includes(id);
 
 /** Keeps a saved order's known items, drops unknown ones and puts items it doesn't list yet (added by a
  *  newer version) at their default place, after the items that come before them by default. */
-function order<T extends string>(saved: unknown, defaults: readonly T[]): T[] {
+function orderGroup<T extends string>(saved: unknown, defaults: readonly T[]): T[] {
   const kept = (Array.isArray(saved) ? saved : []).filter(
     (id, at, all): id is T => defaults.includes(id as T) && all.indexOf(id) === at,
   );
@@ -51,50 +66,194 @@ function order<T extends string>(saved: unknown, defaults: readonly T[]): T[] {
   return kept;
 }
 
+/** Inserts any newly introduced movable items that weren't in a saved custom-sections layout. */
+function insertMissingItems(sections: RailSection[]): RailSection[] {
+  const present = new Set<MovableRailItem>(sections.flatMap((section) => section.items));
+  const next = sections.map((section) => ({ ...section, items: [...section.items] }));
+  const insertInOrder = (defaults: readonly MovableRailItem[], preferredSectionId: string) => {
+    for (const [at, id] of defaults.entries()) {
+      if (present.has(id)) continue;
+      // Place right after the closest default predecessor that is already present.
+      const prev = defaults
+        .slice(0, at)
+        .reverse()
+        .find((other) => present.has(other));
+      if (prev) {
+        const host = next.find((section) => section.items.includes(prev));
+        if (host) {
+          host.items.splice(host.items.indexOf(prev) + 1, 0, id);
+          present.add(id);
+          continue;
+        }
+      }
+      const preferred = next.find((section) => section.id === preferredSectionId) ?? next[next.length - 1];
+      preferred.items.push(id);
+      present.add(id);
+    }
+  };
+  insertInOrder(SIDEBAR_ITEMS, "sidebars");
+  insertInOrder(VIEW_ITEMS, "views");
+  return next;
+}
+
 export function sanitizeRail(raw: unknown): RailLayout {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const hidden = (Array.isArray(r.hidden) ? r.hidden : []).filter(
     (id, at, all): id is RailItem => typeof id === "string" && ALL.includes(id) && all.indexOf(id) === at,
   );
-  return { sidebar: order(r.sidebar, SIDEBAR_ITEMS), views: order(r.views, VIEW_ITEMS), hidden };
+
+  // New format: ordered customizable sections.
+  if (Array.isArray(r.sections)) {
+    const seenIds = new Set<string>();
+    const seenItems = new Set<MovableRailItem>();
+    const sections: RailSection[] = [];
+    for (const [index, entry] of r.sections.entries()) {
+      if (!entry || typeof entry !== "object") continue;
+      const obj = entry as Record<string, unknown>;
+      const rawId = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : `section-${index + 1}`;
+      let id = rawId;
+      for (let suffix = 2; seenIds.has(id); suffix++) id = `${rawId}-${suffix}`;
+      seenIds.add(id);
+      const title = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : `Section ${index + 1}`;
+      const items: MovableRailItem[] = [];
+      if (Array.isArray(obj.items)) {
+        for (const item of obj.items) {
+          if (typeof item === "string" && isMovable(item as RailItem) && !seenItems.has(item as MovableRailItem)) {
+            seenItems.add(item as MovableRailItem);
+            items.push(item as MovableRailItem);
+          }
+        }
+      }
+      sections.push({ id, title, items });
+    }
+    if (!sections.length) {
+      return {
+        sections: DEFAULT_RAIL.sections.map((section) => ({ ...section, items: [...section.items] })),
+        hidden,
+      };
+    }
+    return { sections: insertMissingItems(sections), hidden };
+  }
+
+  // Legacy format (`{ sidebar, views, hidden }`): migrate seamlessly into the two default sections.
+  if (Array.isArray(r.sidebar) || Array.isArray(r.views)) {
+    return {
+      sections: [
+        { id: "sidebars", title: "Sidebars", items: orderGroup(r.sidebar, SIDEBAR_ITEMS) },
+        { id: "views", title: "Views", items: orderGroup(r.views, VIEW_ITEMS) },
+      ],
+      hidden,
+    };
+  }
+
+  return {
+    sections: DEFAULT_RAIL.sections.map((section) => ({ ...section, items: [...section.items] })),
+    hidden,
+  };
 }
 
-export const groupOf = (id: RailItem): RailGroup | null =>
-  (SIDEBAR_ITEMS as readonly string[]).includes(id)
-    ? "sidebar"
-    : (VIEW_ITEMS as readonly string[]).includes(id)
-      ? "view"
-      : null;
-
-const listOf = (layout: RailLayout, group: RailGroup): RailItem[] =>
-  group === "sidebar" ? layout.sidebar : layout.views;
-
-function withList(layout: RailLayout, group: RailGroup, list: RailItem[]): RailLayout {
-  return group === "sidebar" ? { ...layout, sidebar: list as SidebarItem[] } : { ...layout, views: list as ViewItem[] };
+export function sectionOf(layout: RailLayout, id: RailItem): RailSection | null {
+  if (!isMovable(id)) return null;
+  return layout.sections.find((section) => section.items.includes(id)) ?? null;
 }
 
-/** Moves `id` to index `to` within its group (clamped). */
-export function moveTo(layout: RailLayout, id: RailItem, to: number): RailLayout {
-  const group = groupOf(id);
-  if (!group) return layout;
-  const list = listOf(layout, group).filter((other) => other !== id);
-  list.splice(Math.max(0, Math.min(list.length, to)), 0, id);
-  return withList(layout, group, list);
+/** Moves `id` into `targetSectionId` at `index` (clamped; defaults to the end of that section). */
+export function moveToSection(layout: RailLayout, id: RailItem, targetSectionId: string, index?: number): RailLayout {
+  if (!isMovable(id)) return layout;
+  const targetExists = layout.sections.some((section) => section.id === targetSectionId);
+  if (!targetExists) return layout;
+  const sections = layout.sections.map((section) => {
+    const without = section.items.filter((other) => other !== id);
+    if (section.id !== targetSectionId) return { ...section, items: without };
+    const at = index === undefined ? without.length : Math.max(0, Math.min(without.length, index));
+    without.splice(at, 0, id);
+    return { ...section, items: without };
+  });
+  return { ...layout, sections };
 }
 
-/** Moves `id` one step up (-1) or down (+1) among the *shown* items of its group, so a move is never
- *  spent passing a hidden item. */
+/** Moves `id` directly before or after `targetId` (into `targetId`'s section). */
+export function moveRelativeTo(layout: RailLayout, id: RailItem, targetId: RailItem, after: boolean): RailLayout {
+  if (!isMovable(id) || !isMovable(targetId) || id === targetId) return layout;
+  const targetSection = sectionOf(layout, targetId);
+  if (!targetSection) return layout;
+  const without = targetSection.items.filter((other) => other !== id);
+  const at = without.indexOf(targetId);
+  if (at < 0) return layout;
+  return moveToSection(layout, id, targetSection.id, at + (after ? 1 : 0));
+}
+
+/** Moves `id` one step up (-1) or down (+1) across the bar (crossing section boundaries at section edges),
+ *  skipping hidden items when moving within a section so a click is never wasted. */
 export function moveBy(layout: RailLayout, id: RailItem, step: -1 | 1): RailLayout {
-  const group = groupOf(id);
-  if (!group) return layout;
-  const list = listOf(layout, group);
-  const shown = list.filter((other) => other === id || !layout.hidden.includes(other));
-  const target = shown[shown.indexOf(id) + step];
-  return target ? moveTo(layout, id, list.indexOf(target)) : layout;
+  if (!isMovable(id)) return layout;
+  const sectionIndex = layout.sections.findIndex((section) => section.items.includes(id));
+  if (sectionIndex < 0) return layout;
+  const section = layout.sections[sectionIndex];
+  const shown = section.items.filter((other) => other === id || !layout.hidden.includes(other));
+  const shownAt = shown.indexOf(id);
+  const neighbor = shown[shownAt + step];
+  if (neighbor) {
+    return moveToSection(layout, id, section.id, section.items.indexOf(neighbor));
+  }
+  const nextSection = layout.sections[sectionIndex + step];
+  if (!nextSection) return layout;
+  // Moving up out of a section lands at the end of the previous section; moving down lands at the start of the next.
+  return moveToSection(layout, id, nextSection.id, step === -1 ? nextSection.items.length : 0);
 }
 
 export function canMove(layout: RailLayout, id: RailItem, step: -1 | 1): boolean {
-  return moveBy(layout, id, step) !== layout;
+  if (!isMovable(id)) return false;
+  const next = moveBy(layout, id, step);
+  return JSON.stringify(next.sections) !== JSON.stringify(layout.sections);
+}
+
+export function addSection(layout: RailLayout, title: string): RailLayout {
+  const trimmed = title.trim();
+  if (!trimmed) return layout;
+  const base =
+    trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "section";
+  const existing = new Set(layout.sections.map((section) => section.id));
+  let id = base;
+  for (let suffix = 2; existing.has(id); suffix++) id = `${base}-${suffix}`;
+  return { ...layout, sections: [...layout.sections, { id, title: trimmed, items: [] }] };
+}
+
+export function renameSection(layout: RailLayout, sectionId: string, title: string): RailLayout {
+  const trimmed = title.trim();
+  if (!trimmed) return layout;
+  return {
+    ...layout,
+    sections: layout.sections.map((section) => (section.id === sectionId ? { ...section, title: trimmed } : section)),
+  };
+}
+
+export function moveSection(layout: RailLayout, sectionId: string, toIndex: number): RailLayout {
+  const from = layout.sections.findIndex((section) => section.id === sectionId);
+  if (from < 0) return layout;
+  const clamped = Math.max(0, Math.min(layout.sections.length - 1, toIndex));
+  if (from === clamped) return layout;
+  const sections = [...layout.sections];
+  const [moved] = sections.splice(from, 1);
+  sections.splice(clamped, 0, moved);
+  return { ...layout, sections };
+}
+
+/** Removes a section, moving its items into the neighboring section so no rail item is ever lost. */
+export function deleteSection(layout: RailLayout, sectionId: string): RailLayout {
+  if (layout.sections.length <= 1) return layout;
+  const index = layout.sections.findIndex((section) => section.id === sectionId);
+  if (index < 0) return layout;
+  const removed = layout.sections[index];
+  const remaining = layout.sections.filter((section) => section.id !== sectionId);
+  const receiverIndex = Math.max(0, index - 1);
+  const sections = remaining.map((section, at) =>
+    at === receiverIndex ? { ...section, items: [...section.items, ...removed.items] } : section,
+  );
+  return { ...layout, sections };
 }
 
 export function setHidden(layout: RailLayout, id: RailItem, hidden: boolean): RailLayout {

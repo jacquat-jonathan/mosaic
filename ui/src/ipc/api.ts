@@ -211,11 +211,29 @@ export const api = {
     cmd.plannerCreateTodo(input, generation),
   updatePlannerTodo: (id: string, input: UpdatePlannerTodo, generation = sessionGeneration()) =>
     cmd.plannerUpdateTodo(id, input, generation),
-  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null, generation = sessionGeneration()) =>
-    cmd.plannerMoveTodo(id, expectedRevision, beforeId, generation),
+  movePlannerTodo: (
+    id: string,
+    expectedRevision: number,
+    beforeId: string | null,
+    sectionId: string | null = null,
+    generation = sessionGeneration(),
+  ) => cmd.plannerMoveTodo(id, expectedRevision, beforeId, sectionId, generation),
   deletePlannerTodo: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
     cmd.plannerDeleteTodo(id, expectedRevision, generation),
   clearCompletedPlannerTodos: (generation = sessionGeneration()) => cmd.plannerClearCompletedTodos(generation),
+  plannerTodoSections: (generation = sessionGeneration()) => cmd.plannerTodoSections(generation),
+  createPlannerTodoSection: (title: string, generation = sessionGeneration()) =>
+    cmd.plannerCreateTodoSection(title, generation),
+  updatePlannerTodoSection: (id: string, expectedRevision: number, title: string, generation = sessionGeneration()) =>
+    cmd.plannerUpdateTodoSection(id, expectedRevision, title, generation),
+  movePlannerTodoSection: (
+    id: string,
+    expectedRevision: number,
+    beforeId: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.plannerMoveTodoSection(id, expectedRevision, beforeId, generation),
+  deletePlannerTodoSection: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerDeleteTodoSection(id, expectedRevision, generation),
   /** Sets a to-do's reminder (an RFC 3339 instant), or clears it with null. */
   setPlannerTodoReminder: (
     id: string,

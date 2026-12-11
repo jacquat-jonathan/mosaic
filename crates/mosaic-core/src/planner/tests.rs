@@ -2665,6 +2665,7 @@ fn every_planner_write_goes_through_write_store() {
         "tasks",
         "epics",
         "todos",
+        "todo_sections",
         "work_sessions",
         "events",
         "calendar_range",
@@ -3107,6 +3108,7 @@ fn free_todo(store: &mut PlannerStore, title: &str) -> Todo {
         .create_todo(CreateTodo {
             title: title.into(),
             task_id: None,
+            section_id: None,
         })
         .unwrap()
 }
@@ -3121,6 +3123,7 @@ fn todos_hold_free_text_and_board_tasks_in_order() {
         .create_todo(CreateTodo {
             title: String::new(),
             task_id: Some(board_task.id.clone()),
+            section_id: None,
         })
         .unwrap();
     assert_eq!(linked.title, "");
@@ -3128,13 +3131,15 @@ fn todos_hold_free_text_and_board_tasks_in_order() {
     let duplicate = store.create_todo(CreateTodo {
         title: String::new(),
         task_id: Some(board_task.id.clone()),
+        section_id: None,
     });
     assert!(duplicate.unwrap_err().to_string().contains("already"));
     assert!(
         store
             .create_todo(CreateTodo {
                 title: "  ".into(),
-                task_id: None
+                task_id: None,
+                section_id: None,
             })
             .is_err()
     );
@@ -3142,7 +3147,8 @@ fn todos_hold_free_text_and_board_tasks_in_order() {
         store
             .create_todo(CreateTodo {
                 title: "Both".into(),
-                task_id: Some(board_task.id.clone())
+                task_id: Some(board_task.id.clone()),
+                section_id: None,
             })
             .is_err()
     );
@@ -3150,7 +3156,8 @@ fn todos_hold_free_text_and_board_tasks_in_order() {
         store
             .create_todo(CreateTodo {
                 title: String::new(),
-                task_id: Some("missing".into())
+                task_id: Some("missing".into()),
+                section_id: None,
             })
             .is_err()
     );
@@ -3240,6 +3247,7 @@ fn hidden_tasks_cannot_be_added_and_removed_tasks_take_their_todo_along() {
     let refused = store.create_todo(CreateTodo {
         title: String::new(),
         task_id: Some(archived.id.clone()),
+        section_id: None,
     });
     assert!(refused.unwrap_err().to_string().contains("restore"));
 
@@ -3248,6 +3256,7 @@ fn hidden_tasks_cannot_be_added_and_removed_tasks_take_their_todo_along() {
         .create_todo(CreateTodo {
             title: String::new(),
             task_id: Some(kept.id.clone()),
+            section_id: None,
         })
         .unwrap();
     // Foreign keys are on, so a task row that is removed (as the v2 migration does) takes its
@@ -3266,7 +3275,7 @@ fn a_version_3_planner_gains_an_empty_todo_list() {
     let database = dir.path().join(".mosaic/planner.sqlite3");
     let conn = rusqlite::Connection::open(&database).unwrap();
     conn.execute_batch(
-        "DROP TABLE todos; PRAGMA user_version = 3;
+        "DROP TABLE todos; DROP TABLE todo_sections; PRAGMA user_version = 3;
          DROP INDEX tasks_remind_at; ALTER TABLE tasks DROP COLUMN remind_at;
          UPDATE planner_meta SET schema_version = 3;",
     )
@@ -3289,15 +3298,18 @@ fn a_version_4_planner_keeps_its_tasks_and_todos_without_reminders() {
             .create_todo(CreateTodo {
                 title: String::new(),
                 task_id: Some(kept.id),
+                section_id: None,
             })
             .unwrap();
         free_todo(&mut store, "Kept to-do");
     }
-    // Turn the database back into schema 4: no reminder columns.
+    // Turn the database back into schema 4: no reminder columns or todo sections.
     let database = dir.path().join(".mosaic/planner.sqlite3");
     let conn = rusqlite::Connection::open(&database).unwrap();
     conn.execute_batch(
-        "DROP INDEX tasks_remind_at; DROP INDEX todos_remind_at;
+        "DROP INDEX todos_section; ALTER TABLE todos DROP COLUMN section_id;
+         DROP TABLE todo_sections;
+         DROP INDEX tasks_remind_at; DROP INDEX todos_remind_at;
          ALTER TABLE tasks DROP COLUMN remind_at; ALTER TABLE todos DROP COLUMN remind_at;
          PRAGMA user_version = 4; UPDATE planner_meta SET schema_version = 4;",
     )
@@ -3456,6 +3468,7 @@ fn a_todo_can_be_added_with_its_reminder_in_one_write() {
             CreateTodo {
                 title: "Call the bank".into(),
                 task_id: None,
+                section_id: None,
             },
             Some("2026-12-10T17:00:00+01:00"),
         )
@@ -3468,12 +3481,93 @@ fn a_todo_can_be_added_with_its_reminder_in_one_write() {
             CreateTodo {
                 title: "Buy milk".into(),
                 task_id: None,
+                section_id: None,
             },
             Some("at five"),
         ),
         Err(Error::Invalid(_))
     ));
     assert_eq!(store.list_todos().unwrap().len(), 1);
+}
+
+#[test]
+fn todo_sections_organize_reorder_and_preserve_todos_on_delete() {
+    let mut store = in_memory();
+    let today = store.create_todo_section("  Today ").unwrap();
+    assert_eq!(today.title, "Today");
+    let later = store.create_todo_section("Later").unwrap();
+    assert!(later.position > today.position);
+    assert!(store.create_todo_section("   ").is_err());
+
+    let renamed = store
+        .update_todo_section(&today.id, today.revision, "Today · Smoke")
+        .unwrap();
+    assert_eq!(renamed.title, "Today · Smoke");
+    assert!(matches!(
+        store.update_todo_section(&today.id, today.revision, "Stale"),
+        Err(Error::Conflict { .. })
+    ));
+
+    let reordered = store
+        .move_todo_section(&later.id, later.revision, Some(&renamed.id))
+        .unwrap();
+    assert_eq!(
+        reordered.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        vec![later.id.as_str(), renamed.id.as_str()]
+    );
+
+    let in_section = store
+        .create_todo(CreateTodo {
+            title: "In Today".into(),
+            task_id: None,
+            section_id: Some(renamed.id.clone()),
+        })
+        .unwrap();
+    assert_eq!(in_section.section_id.as_deref(), Some(renamed.id.as_str()));
+    assert!(matches!(
+        store.create_todo(CreateTodo {
+            title: "Bad section".into(),
+            task_id: None,
+            section_id: Some("missing".into()),
+        }),
+        Err(Error::NotFound(_))
+    ));
+
+    let inbox = free_todo(&mut store, "Inbox item");
+    assert_eq!(inbox.section_id, None);
+    let moved = store
+        .move_todo_to(
+            &inbox.id,
+            inbox.revision,
+            Some(&renamed.id),
+            Some(&in_section.id),
+        )
+        .unwrap();
+    let moved_inbox = moved.iter().find(|t| t.id == inbox.id).unwrap();
+    assert_eq!(moved_inbox.section_id.as_deref(), Some(renamed.id.as_str()));
+    assert!(
+        moved_inbox.position
+            < moved
+                .iter()
+                .find(|t| t.id == in_section.id)
+                .unwrap()
+                .position
+    );
+
+    // Deleting a section keeps its to-dos unsectioned instead of losing them.
+    let latest_renamed = store
+        .list_todo_sections()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == renamed.id)
+        .unwrap();
+    store
+        .delete_todo_section(&latest_renamed.id, latest_renamed.revision)
+        .unwrap();
+    assert_eq!(store.list_todo_sections().unwrap().len(), 1);
+    let remaining = store.list_todos().unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.iter().all(|t| t.section_id.is_none()));
 }
 
 #[test]

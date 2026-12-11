@@ -45,10 +45,18 @@ export const commands = {
 	 *  when it's null.
 	 */
 	plannerSetTodoReminder: (id: string, expectedRevision: number, remindAt: string | null, generation: string) => __TAURI_INVOKE<Todo>("planner_set_todo_reminder", { id, expectedRevision, remindAt, generation }),
-	/**  Moves a to-do before `before_id`, or to the end of the list when it's null. */
-	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null, generation: string) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId, generation }),
+	/**
+	 *  Moves a to-do into `section_id` (`None` for the default unsectioned group) and before
+	 *  `before_id` (or to the end when it's null).
+	 */
+	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null, sectionId: string | null, generation: string) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId, sectionId, generation }),
 	plannerDeleteTodo: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision, generation }),
 	plannerClearCompletedTodos: (generation: string) => __TAURI_INVOKE<number>("planner_clear_completed_todos", { generation }),
+	plannerTodoSections: (generation: string) => __TAURI_INVOKE<TodoSection[]>("planner_todo_sections", { generation }),
+	plannerCreateTodoSection: (title: string, generation: string) => __TAURI_INVOKE<TodoSection>("planner_create_todo_section", { title, generation }),
+	plannerUpdateTodoSection: (id: string, expectedRevision: number, title: string, generation: string) => __TAURI_INVOKE<TodoSection>("planner_update_todo_section", { id, expectedRevision, title, generation }),
+	plannerMoveTodoSection: (id: string, expectedRevision: number, beforeId: string | null, generation: string) => __TAURI_INVOKE<TodoSection[]>("planner_move_todo_section", { id, expectedRevision, beforeId, generation }),
+	plannerDeleteTodoSection: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<null>("planner_delete_todo_section", { id, expectedRevision, generation }),
 	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean, generation: string) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled, generation }),
 	plannerCreateWorkSession: (input: CreateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input, generation }),
 	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input, generation }),
@@ -526,6 +534,7 @@ export type CreateTask = {
 export type CreateTodo = {
 	title?: string,
 	task_id?: string | null,
+	section_id?: string | null,
 };
 
 export type CreateWorkSession = {
@@ -1313,6 +1322,18 @@ export type Todo = {
 	completed_at: string | null,
 	/**  When to remind the person about this to-do (UTC RFC 3339), or `None`. Not fired once ticked. */
 	remind_at: string | null,
+	/**  Custom section this to-do belongs to, or `None` for the default unsectioned "To do" group. */
+	section_id: string | null,
+};
+
+/**  A custom section in the to-do list. Deleting a section leaves its to-dos unsectioned. */
+export type TodoSection = {
+	id: string,
+	title: string,
+	position: number,
+	revision: number,
+	created_at: string,
+	updated_at: string,
 };
 
 /**

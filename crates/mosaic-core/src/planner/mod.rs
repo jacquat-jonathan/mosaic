@@ -28,7 +28,7 @@ pub use ical::{
 };
 pub use service::{PlannerService, PlannerUnavailable};
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 #[derive(Debug)]
 pub struct PlannerStore {
@@ -207,6 +207,18 @@ pub struct MoveTask {
     pub before_id: Option<String>,
 }
 
+/// A custom section in the to-do list. Deleting a section leaves its to-dos unsectioned.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TodoSection {
+    pub id: String,
+    pub title: String,
+    pub position: i64,
+    pub revision: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 /// One line of the to-do list: free text, or a Board task shown with its live title and status.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -222,6 +234,8 @@ pub struct Todo {
     pub completed_at: Option<String>,
     /// When to remind the person about this to-do (UTC RFC 3339), or `None`. Not fired once ticked.
     pub remind_at: Option<String>,
+    /// Custom section this to-do belongs to, or `None` for the default unsectioned "To do" group.
+    pub section_id: Option<String>,
 }
 
 /// Exactly one of a non-empty `title` (a free to-do) or a `task_id` (a Board task).
@@ -232,6 +246,8 @@ pub struct CreateTodo {
     pub title: String,
     #[serde(default)]
     pub task_id: Option<String>,
+    #[serde(default)]
+    pub section_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -841,6 +857,7 @@ pub(super) fn current_revision(tx: &Transaction<'_>, table: &str, id: &str) -> R
         "work_sessions" => "SELECT revision FROM work_sessions WHERE id = ?1",
         "events" => "SELECT revision FROM events WHERE id = ?1",
         "todos" => "SELECT revision FROM todos WHERE id = ?1",
+        "todo_sections" => "SELECT revision FROM todo_sections WHERE id = ?1",
         _ => return Err(Error::Invalid(format!("unknown planner table {table}"))),
     };
     tx.query_row(sql, [id], |row| row.get(0))

@@ -317,6 +317,11 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_move_todo` | `move_planner_todo` | returns the whole list in its new order |
 | `planner_delete_todo` | `remove_planner_todo` | the Board task of a task's to-do stays |
 | `planner_clear_completed_todos` | excluded (removes every ticked-off to-do at once without a revision check; agents remove them one by one with `remove_planner_todo`) | |
+| `planner_todo_sections` | excluded (personal UI grouping of the to-do list; agents still list and manage all to-dos) | |
+| `planner_create_todo_section` | excluded (personal UI grouping of the to-do list) | |
+| `planner_update_todo_section` | excluded (personal UI grouping of the to-do list) | |
+| `planner_move_todo_section` | excluded (personal UI grouping of the to-do list) | |
+| `planner_delete_todo_section` | excluded (personal UI grouping of the to-do list) | |
 | `planner_work_sessions` | `list_planner_work_sessions` |  |
 | `planner_create_work_session` | `create_planner_work_session` |  |
 | `planner_update_work_session` | `update_planner_work_session` |  |

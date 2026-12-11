@@ -23,6 +23,7 @@ import type {
   PlannerEvent,
   PlannerTask,
   PlannerTodo,
+  PlannerTodoSection,
   PlannerWorkSession,
   Proposal,
   QueryResult,
@@ -180,6 +181,7 @@ const plannerEventExceptions = new Map<string, { action: "cancelled" | "replaced
 const plannerEpics: PlannerEpic[] = [];
 const plannerTasks: PlannerTask[] = [];
 const plannerTodos: PlannerTodo[] = [];
+const plannerTodoSections: PlannerTodoSection[] = [];
 const importedIcal = new Set<string>();
 const mockCalendarSubscriptions: CalendarSubscription[] = [
   {
@@ -1153,6 +1155,7 @@ function vaultState() {
     plannerEpics: [...plannerEpics],
     plannerTasks: [...plannerTasks],
     plannerTodos: [...plannerTodos],
+    plannerTodoSections: [...plannerTodoSections],
     plannerActivities: [...plannerActivities],
     importedIcal: [...importedIcal],
     tesseraRuns: [...tesseraRuns],
@@ -1196,6 +1199,7 @@ function switchVault(root: string) {
   refill(plannerEpics, next?.plannerEpics ?? []);
   refill(plannerTasks, next?.plannerTasks ?? []);
   refill(plannerTodos, next?.plannerTodos ?? []);
+  refill(plannerTodoSections, next?.plannerTodoSections ?? []);
   refill(plannerActivities, next?.plannerActivities ?? []);
   importedIcal.clear();
   for (const i of next?.importedIcal ?? []) importedIcal.add(i);
@@ -1282,6 +1286,7 @@ export function resetMock() {
   proposals.length = 0;
   plannerTasks.length = 0;
   plannerTodos.length = 0;
+  plannerTodoSections.length = 0;
   plannerEpics.length = 0;
   plannerEvents.length = 0;
   plannerWorkSessions.length = 0;
@@ -2102,6 +2107,9 @@ export const mockCommands: typeof commands = {
       if (plannerTodos.some((todo) => todo.task_id === taskId))
         throw err("invalid", "This task is already in the to-do list");
     }
+    const sectionId = input.section_id ?? null;
+    if (sectionId && !plannerTodoSections.some((section) => section.id === sectionId))
+      throw err("not_found", `planner todo_section/${sectionId}`);
     const at = plannerNow(),
       todo: PlannerTodo = {
         id: nextPlannerId("todo"),
@@ -2113,6 +2121,7 @@ export const mockCommands: typeof commands = {
         updated_at: at,
         completed_at: null,
         remind_at: null,
+        section_id: sectionId,
       };
     plannerTodos.push(todo);
     plannerChanged([todo.id]);
@@ -2136,24 +2145,112 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerMoveTodo: async (id, expectedRevision, beforeId, generation) => {
+  plannerMoveTodo: async (id, expectedRevision, beforeId, sectionId, generation) => {
     checkGeneration(generation);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
     plannerConflict(todo, expectedRevision);
+    if (sectionId && !plannerTodoSections.some((section) => section.id === sectionId))
+      throw err("not_found", `planner todo_section/${sectionId}`);
+    const sectionChanged = todo.section_id !== sectionId;
     const list = (await mockCommands.plannerTodos(generation)).filter((item) => item.id !== id),
-      index = beforeId === null ? list.length : list.findIndex((item) => item.id === beforeId);
+      index =
+        beforeId === null
+          ? list.length
+          : beforeId === id
+            ? plannerTodos.findIndex((item) => item.id === id)
+            : list.findIndex((item) => item.id === beforeId);
     if (index < 0) throw err("not_found", "Planner to-do not found");
-    list.splice(index, 0, todo);
-    list.forEach((item, at) => {
+    todo.section_id = sectionId;
+    list.splice(Math.min(index, list.length), 0, todo);
+    const at = plannerNow();
+    list.forEach((item, pos) => {
       const stored = plannerTodos.find((entry) => entry.id === item.id)!;
-      if (stored.position !== (at + 1) * 1024) {
-        stored.position = (at + 1) * 1024;
+      const nextPos = (pos + 1) * 1024;
+      if (stored.position !== nextPos || (stored.id === id && sectionChanged)) {
+        stored.position = nextPos;
         stored.revision++;
+        stored.updated_at = at;
       }
     });
     plannerChanged([id]);
     return mockCommands.plannerTodos(generation);
+  },
+  plannerTodoSections: async (generation) => {
+    checkGeneration(generation);
+    return [...plannerTodoSections]
+      .sort((x, y) => x.position - y.position || x.created_at.localeCompare(y.created_at))
+      .map((section) => ({ ...section }));
+  },
+  plannerCreateTodoSection: async (title, generation) => {
+    checkGeneration(generation);
+    const trimmed = title.trim();
+    if (!trimmed) throw err("invalid", "To-do section title cannot be empty");
+    const at = plannerNow(),
+      section: PlannerTodoSection = {
+        id: nextPlannerId("todo_section"),
+        title: trimmed,
+        position: Math.max(0, ...plannerTodoSections.map((item) => item.position)) + 1024,
+        revision: 1,
+        created_at: at,
+        updated_at: at,
+      };
+    plannerTodoSections.push(section);
+    plannerChanged([section.id]);
+    return { ...section };
+  },
+  plannerUpdateTodoSection: async (id, expectedRevision, title, generation) => {
+    checkGeneration(generation);
+    const section = plannerTodoSections.find((item) => item.id === id);
+    if (!section) throw err("not_found", `planner todo_section/${id}`);
+    plannerConflict(section, expectedRevision);
+    const trimmed = title.trim();
+    if (!trimmed) throw err("invalid", "To-do section title cannot be empty");
+    section.title = trimmed;
+    section.revision++;
+    section.updated_at = plannerNow();
+    plannerChanged([id]);
+    return { ...section };
+  },
+  plannerMoveTodoSection: async (id, expectedRevision, beforeId, generation) => {
+    checkGeneration(generation);
+    const section = plannerTodoSections.find((item) => item.id === id);
+    if (!section) throw err("not_found", `planner todo_section/${id}`);
+    plannerConflict(section, expectedRevision);
+    if (beforeId === id) return mockCommands.plannerTodoSections(generation);
+    const list = (await mockCommands.plannerTodoSections(generation)).filter((item) => item.id !== id),
+      index = beforeId === null ? list.length : list.findIndex((item) => item.id === beforeId);
+    if (index < 0) throw err("not_found", `planner todo_section/${beforeId}`);
+    list.splice(index, 0, section);
+    const at = plannerNow();
+    list.forEach((item, pos) => {
+      const stored = plannerTodoSections.find((entry) => entry.id === item.id)!;
+      const nextPos = (pos + 1) * 1024;
+      if (stored.position !== nextPos) {
+        stored.position = nextPos;
+        stored.revision++;
+        stored.updated_at = at;
+      }
+    });
+    plannerChanged([id]);
+    return mockCommands.plannerTodoSections(generation);
+  },
+  plannerDeleteTodoSection: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
+    const index = plannerTodoSections.findIndex((item) => item.id === id);
+    if (index < 0) throw err("not_found", `planner todo_section/${id}`);
+    plannerConflict(plannerTodoSections[index], expectedRevision);
+    const at = plannerNow();
+    for (const todo of plannerTodos) {
+      if (todo.section_id === id) {
+        todo.section_id = null;
+        todo.revision++;
+        todo.updated_at = at;
+      }
+    }
+    plannerTodoSections.splice(index, 1);
+    plannerChanged([id]);
+    return null;
   },
   plannerDeleteTodo: async (id, expectedRevision, generation) => {
     checkGeneration(generation);
@@ -2669,6 +2766,7 @@ export const mockCommands: typeof commands = {
             replacement_event_id: exception.replacement,
           })),
           todos: plannerTodos,
+          todo_sections: plannerTodoSections,
           activity: plannerActivities,
         },
         null,

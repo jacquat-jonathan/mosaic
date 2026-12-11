@@ -4,8 +4,8 @@ use mosaic_core::Workspace;
 use mosaic_core::planner::{
     ActivityEntry, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateTodo,
     CreateWorkSession, Epic, FutureSessionPolicy, IcalImportPreview, IcalImportResult, MoveTask,
-    PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, Todo, UpdateEpic, UpdateEvent,
-    UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
+    PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, Todo, TodoSection, UpdateEpic,
+    UpdateEvent, UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -346,7 +346,8 @@ pub(crate) fn planner_set_todo_reminder(
     Ok(todo)
 }
 
-/// Moves a to-do before `before_id`, or to the end of the list when it's null.
+/// Moves a to-do into `section_id` (`None` for the default unsectioned group) and before
+/// `before_id` (or to the end when it's null).
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn planner_move_todo(
@@ -355,14 +356,95 @@ pub(crate) fn planner_move_todo(
     id: String,
     expected_revision: i64,
     before_id: Option<String>,
+    section_id: Option<String>,
     generation: String,
 ) -> CmdResult<Vec<Todo>> {
     let workspace = state.get_for(&generation)?;
-    let todos = workspace
-        .planner
-        .move_todo(&id, expected_revision, before_id.as_deref())?;
+    let todos = workspace.planner.move_todo_to(
+        &id,
+        expected_revision,
+        section_id.as_deref(),
+        before_id.as_deref(),
+    )?;
     changed(&app, &workspace, vec![id])?;
     Ok(todos)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_todo_sections(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<Vec<TodoSection>> {
+    state.get_for(&generation)?.planner.todo_sections()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_create_todo_section(
+    app: AppHandle,
+    state: State<AppState>,
+    title: String,
+    generation: String,
+) -> CmdResult<TodoSection> {
+    let workspace = state.get_for(&generation)?;
+    let section = workspace.planner.create_todo_section(&title)?;
+    changed(&app, &workspace, vec![section.id.clone()])?;
+    Ok(section)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_update_todo_section(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    title: String,
+    generation: String,
+) -> CmdResult<TodoSection> {
+    let workspace = state.get_for(&generation)?;
+    let section = workspace
+        .planner
+        .update_todo_section(&id, expected_revision, &title)?;
+    changed(&app, &workspace, vec![section.id.clone()])?;
+    Ok(section)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_move_todo_section(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    before_id: Option<String>,
+    generation: String,
+) -> CmdResult<Vec<TodoSection>> {
+    let workspace = state.get_for(&generation)?;
+    let sections =
+        workspace
+            .planner
+            .move_todo_section(&id, expected_revision, before_id.as_deref())?;
+    changed(&app, &workspace, vec![id])?;
+    Ok(sections)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_delete_todo_section(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    generation: String,
+) -> CmdResult<()> {
+    let workspace = state.get_for(&generation)?;
+    workspace
+        .planner
+        .delete_todo_section(&id, expected_revision)?;
+    changed(&app, &workspace, vec![id])?;
+    Ok(())
 }
 
 #[tauri::command(async)]

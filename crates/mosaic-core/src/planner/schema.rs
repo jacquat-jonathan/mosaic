@@ -153,6 +153,9 @@ fn migrate(conn: &mut Connection, existed: bool, backup_path: &Path) -> Result<(
     if version < 5 {
         migrate_v5(conn)?;
     }
+    if version < 6 {
+        migrate_v6(conn)?;
+    }
     Ok(())
 }
 
@@ -408,6 +411,37 @@ fn migrate_v5(conn: &mut Connection) -> Result<()> {
     )
     .map_err(sql_error)?;
     tx.pragma_update(None, "user_version", 5)
+        .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)
+}
+
+/// Custom sections for the to-do list: `todo_sections` holds user-created sections in display
+/// order, and `todos.section_id` optionally points to one (existing to-dos stay NULL in the
+/// default "To do" group). Deleting a section clears `section_id` on its to-dos.
+fn migrate_v6(conn: &mut Connection) -> Result<()> {
+    let Some(tx) = begin_migration(conn, 6)? else {
+        return Ok(());
+    };
+    tx.execute_batch(
+        "CREATE TABLE todo_sections (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            revision INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+         );
+         CREATE INDEX todo_sections_order ON todo_sections(position, created_at, id);
+         ALTER TABLE todos ADD COLUMN section_id TEXT REFERENCES todo_sections(id) ON DELETE SET NULL;
+         CREATE INDEX todos_section ON todos(section_id, position, created_at, id);",
+    )
+    .map_err(sql_error)?;
+    tx.execute(
+        "UPDATE planner_meta SET schema_version = 6, updated_at = ?1 WHERE id = 1",
+        [now()],
+    )
+    .map_err(sql_error)?;
+    tx.pragma_update(None, "user_version", 6)
         .map_err(sql_error)?;
     tx.commit().map_err(sql_error)
 }
@@ -671,16 +705,16 @@ mod tests {
         let db = dir.path().join(DIRECTORY).join(DATABASE);
         let old = Connection::open(&db).unwrap();
         old.execute_batch(
-            "DROP INDEX tasks_remind_at; ALTER TABLE tasks DROP COLUMN remind_at;
-             DROP INDEX todos_remind_at; ALTER TABLE todos DROP COLUMN remind_at;
-             PRAGMA user_version = 4;",
+            "DROP INDEX todos_section; ALTER TABLE todos DROP COLUMN section_id;
+             DROP TABLE todo_sections;
+             PRAGMA user_version = 5;",
         )
         .unwrap();
         drop(old);
-        // Both read version 4; the app migrates first, then `mosaic mcp` gets the lock.
+        // Both read version 5; the app migrates first, then `mosaic mcp` gets the lock.
         let mut late = Connection::open(&db).unwrap();
         let (app, _) = open(dir.path()).unwrap();
-        migrate_v5(&mut late).unwrap();
+        migrate_v6(&mut late).unwrap();
         assert_eq!(
             app.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),

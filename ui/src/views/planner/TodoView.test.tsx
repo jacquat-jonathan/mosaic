@@ -161,7 +161,7 @@ describe("mock to-do commands", () => {
     await expect(mockCommands.plannerDeleteTodo(linked.id, linked.revision + 1, "")).rejects.toMatchObject({
       code: "conflict",
     });
-    await expect(mockCommands.plannerMoveTodo(linked.id, linked.revision, "missing", "")).rejects.toMatchObject({
+    await expect(mockCommands.plannerMoveTodo(linked.id, linked.revision, "missing", null, "")).rejects.toMatchObject({
       code: "not_found",
     });
   });
@@ -297,5 +297,98 @@ describe("mock reminder commands", () => {
     await expect(mockCommands.plannerSetTaskReminder("missing", 1, null, "")).rejects.toMatchObject({
       code: "not_found",
     });
+  });
+});
+
+describe("to-do sections and redesigned Board task picker", () => {
+  it("groups open Board tasks by epic, filters by epic/status, selects by group, and adds into a chosen section", async () => {
+    const epicA = await mockCommands.plannerCreateEpic({ title: "Data safety", description: "", color: "#e07a3d" }, "");
+    const epicB = await mockCommands.plannerCreateEpic({ title: "Security", description: "", color: "#5b8def" }, "");
+    await newTask("P0 · Keep CRLF intact", epicA.id, "new");
+    await newTask("P1 · Prompt on quit", epicA.id, "in-progress");
+    await newTask("P0 · Gate workflows", epicB.id, "blocked");
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Today/ });
+    fireEvent.click(screen.getByRole("button", { name: "Add from Board…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.className).toContain("mds-dialog--wide");
+
+    // Both epic groups appear with their own Select all button.
+    const safetyGroup = within(dialog).getByRole("region", { name: "Data safety" });
+    expect(within(safetyGroup).getByText("P0 · Keep CRLF intact")).toBeTruthy();
+    expect(within(safetyGroup).getByText("P1 · Prompt on quit")).toBeTruthy();
+
+    // Filter by status chip.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Blocked/ }));
+    expect(within(dialog).queryByText("P0 · Keep CRLF intact")).toBeNull();
+    expect(within(dialog).getByText("P0 · Gate workflows")).toBeTruthy();
+
+    // Reset to All open, filter by epic dropdown, select all in Data safety, target Today section.
+    fireEvent.click(within(dialog).getByRole("button", { name: /All open/ }));
+    fireEvent.change(within(dialog).getByLabelText("Filter by epic"), { target: { value: epicA.id } });
+    expect(within(dialog).queryByText("P0 · Gate workflows")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Select all" }));
+    fireEvent.change(within(dialog).getByLabelText("Target section"), { target: { value: today.id } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add 2 tasks" }));
+
+    const todayList = await screen.findByRole("list", { name: "Today" });
+    expect(titles(todayList)).toEqual(["P0 · Keep CRLF intact", "P1 · Prompt on quit"]);
+  });
+
+  it("creates sections, moves items across sections by drag-and-drop and dropdown, reorders sections, and keeps items on delete", async () => {
+    useUi.setState({ askText: vi.fn().mockResolvedValue("Smoke tests") } as never);
+    await mockCommands.plannerCreateTodo({ title: "Inbox task", task_id: null }, "");
+
+    render(<TodoView />);
+    await screen.findByText("Inbox task");
+
+    // Create two sections.
+    fireEvent.click(screen.getByRole("button", { name: "New section" }));
+    fireEvent.change(screen.getByLabelText("New section name"), { target: { value: "Today" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create section" }));
+    await screen.findByRole("heading", { name: /^Today/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "New section" }));
+    fireEvent.change(screen.getByLabelText("New section name"), { target: { value: "Waiting" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create section" }));
+    await screen.findByRole("heading", { name: /^Waiting/ });
+
+    // Drag the whole row from "To do" into the empty "Today" section.
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      types: ["application/x-mosaic-todo"],
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    const todaySection = document.querySelector(
+      `[data-section-id="${(await mockCommands.plannerTodoSections(""))[0].id}"]`,
+    ) as HTMLElement;
+    fireEvent.dragStart(rowOf("Inbox task"), { dataTransfer });
+    fireEvent.dragOver(todaySection, { dataTransfer });
+    fireEvent.drop(todaySection, { dataTransfer });
+
+    const todayList = await screen.findByRole("list", { name: "Today" });
+    expect(titles(todayList)).toEqual(["Inbox task"]);
+
+    // Rename "Today" → "Smoke tests".
+    fireEvent.click(screen.getByRole("button", { name: "Rename section Today" }));
+    await screen.findByRole("list", { name: "Smoke tests" });
+
+    // Reorder sections with keyboard on the section handle.
+    fireEvent.keyDown(screen.getByLabelText("Reorder section Waiting"), { key: "ArrowUp" });
+    await waitFor(async () =>
+      expect((await mockCommands.plannerTodoSections("")).map((s) => s.title)).toEqual(["Waiting", "Smoke tests"]),
+    );
+
+    // Delete "Smoke tests": its to-do returns safely to the default "To do" list.
+    fireEvent.click(screen.getByRole("button", { name: "Delete section Smoke tests" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Rename section Smoke tests" })).toBeNull());
+    const inboxList = await screen.findByRole("list", { name: "To do" });
+    expect(titles(inboxList)).toEqual(["Inbox task"]);
   });
 });

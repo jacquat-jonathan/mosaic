@@ -754,6 +754,7 @@ describe("planner board", () => {
         updated_at: "x",
         completed_at: null,
         remind_at: null,
+        section_id: null,
       },
     ]);
     const create = vi.spyOn(api, "createPlannerTodo").mockImplementation(async (input) => ({
@@ -766,6 +767,7 @@ describe("planner board", () => {
       updated_at: "x",
       completed_at: null,
       remind_at: null,
+      section_id: input.section_id ?? null,
     }));
     const archiveTask = vi.spyOn(api, "archivePlannerTask");
     const openView = vi.fn();

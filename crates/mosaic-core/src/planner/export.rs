@@ -16,6 +16,7 @@ struct PlannerExport {
     events: Vec<super::PlannerEvent>,
     event_exceptions: Vec<EventException>,
     todos: Vec<super::Todo>,
+    todo_sections: Vec<super::TodoSection>,
     activity: Vec<ActivityEntry>,
 }
 
@@ -108,6 +109,7 @@ impl PlannerStore {
             events: self.all_events()?,
             event_exceptions: self.all_event_exceptions()?,
             todos: self.list_todos()?,
+            todo_sections: self.list_todo_sections()?,
             activity: self.all_activity()?,
         };
         serde_json::to_string_pretty(&export)

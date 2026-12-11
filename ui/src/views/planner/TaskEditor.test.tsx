@@ -819,6 +819,7 @@ test("adds an active task to the to-do list once", async () => {
     updated_at: "x",
     completed_at: null,
     remind_at: null,
+    section_id: null,
   });
   render(
     <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />,

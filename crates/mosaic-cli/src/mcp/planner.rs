@@ -1063,6 +1063,7 @@ impl MosaicMcp {
                 CreateTodo {
                     title: a.title.unwrap_or_default(),
                     task_id: a.task_id,
+                    section_id: None,
                 },
                 a.remind_at.as_deref(),
             )

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
 
 // An agent writes to a canvas that is open: the editor takes the change in place instead of starting
@@ -42,6 +42,10 @@ const agentWrites = (page: Page, text: string) =>
     await m.useWorkspace.getState().externalChange("Live.canvas");
   }, text);
 
+/** Puts the caret at the end of a text box. Not with End: on macOS End scrolls instead of moving it. */
+const caretAtEnd = (box: Locator) =>
+  box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
+
 test("a change on disk keeps the view, the typing and the focus in an open canvas", async ({ page }) => {
   await page.goto("/");
   await openMockVault(page);
@@ -69,7 +73,7 @@ test("a change on disk keeps the view, the typing and the focus in an open canva
   await page.locator('[data-id="a"] .canvas-text').dblclick();
   const box = page.locator('[data-id="a"] textarea');
   await expect(box).toBeFocused();
-  await box.press("End");
+  await caretAtEnd(box);
   await box.pressSequentially(" and more");
   await expect.poll(() => read(page)).toContain("Mine and more");
   await agentWrites(page, "Changed again");
@@ -88,7 +92,7 @@ test("a change on disk keeps the view, the typing and the focus in an open canva
   await expect(other).toHaveValue("Changed again");
   await agentWrites(page, "Third change");
   await expect(other).toHaveValue("Third change");
-  await other.press("End");
+  await caretAtEnd(other);
   await other.pressSequentially("!");
   await expect.poll(() => read(page)).toContain("Third change!");
 });

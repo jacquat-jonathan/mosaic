@@ -42,6 +42,14 @@ test("delete, undo, redo, duplicate and paste cards; Backspace elsewhere leaves 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("Backspace");
   await expect(cards).toHaveCount(2);
+  // Nor does it take the window back in its history, as WebKit on macOS does by default.
+  expect(
+    await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+  ).toBe(true);
 
   // Delete a card (its connection goes with it), then undo and redo.
   await page.locator('[data-id="a"]').click();

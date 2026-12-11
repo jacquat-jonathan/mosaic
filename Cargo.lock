@@ -2747,7 +2747,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-app"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2778,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2797,7 +2797,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",

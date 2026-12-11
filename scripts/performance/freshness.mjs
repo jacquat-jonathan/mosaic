@@ -1,5 +1,7 @@
-// Fails when the weekly performance report has not succeeded recently. A macOS job that never
-// gets a runner is cancelled, and a cancelled scheduled run sends no failure notification.
+// Fails when the weekly performance report has not succeeded recently. A macOS job that never gets
+// a runner is cancelled with zero steps; the run then concludes `failure` (as the 23 Nov to 7 Dec
+// 2026 runs did) and rerun-unacquired.yml re-runs it, but a failure caused only by runners says
+// nothing about how long reports have been missing. This job says so once none succeeded for 13 days.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';

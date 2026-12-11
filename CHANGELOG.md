@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Bookmarks added by an AI app stay:** bookmarking or un-bookmarking something in the app, or starring a search, no longer drops a bookmark an AI app added since the list was last shown.
+- **An AI app's request stays in one vault:** when you switch vaults while an AI app's request is running, the whole request now works on the vault it started in, instead of possibly reading from one and writing to the other.
 - **Change stories respect your safety settings:** in a repository whose `.mosaic/change-story.json` sets a folder or lets the plugin create folders, the change-story skill asks you first, and your own `"prComment": "never"` or `"createMissing": false` can no longer be overridden by a repository file.
 - **Change story plugin updates arrive:** `/plugin update` in Claude Code now picks up every change to the `mosaic-review` plugin; before, its fixed version number kept the first installed copy.
 - **Safer updates:** a newer release that can't be verified no longer blocks updating to the newest one that can, and **Restart to finish** refuses a downloaded update that changed on disk after it was verified.

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
 import { Plus } from "lucide-react";
 import { useWorkspace, type Buffer } from "../state/workspace";
@@ -141,6 +141,20 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     ]);
   };
 
+  // Rows get stable handlers that call the latest ones, so a row re-renders only when its own cells
+  // change: "Show more rows" draws the new rows without redrawing the ones already shown.
+  const latest = useRef({ setCell, rowMenu });
+  useLayoutEffect(() => {
+    latest.current = { setCell, rowMenu };
+  });
+  const actions = useMemo<RowActions>(
+    () => ({
+      setCell: (r, c, value) => latest.current.setCell(r, c, value),
+      rowMenu: (x, y, r, c) => latest.current.rowMenu(x, y, r, c),
+    }),
+    [],
+  );
+
   const columns = Math.min(width, MAX_COLUMNS_SHOWN);
   const batch = Math.max(1, Math.min(MAX_ROWS_SHOWN, Math.floor(MAX_CELLS_SHOWN / columns)));
   // Rows revealed with "Show more rows", for this file only: another file starts at one batch.
@@ -182,47 +196,7 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
           <table className="csv">
             <tbody>
               {shown.map((row, r) => (
-                <tr key={r} className={r === 0 ? "csv-head" : undefined}>
-                  <td className="csv-rownum">{r === 0 ? "" : r}</td>
-                  {Array.from({ length: columns }, (_, c) => (
-                    <td
-                      key={c}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        rowMenu(e.clientX, e.clientY, r, c);
-                      }}
-                    >
-                      <div
-                        className="csv-cell"
-                        role="textbox"
-                        aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
-                        aria-multiline="true"
-                        contentEditable
-                        suppressContentEditableWarning
-                        spellCheck={false}
-                        onBlur={(e) => setCell(r, c, e.currentTarget.innerText.replace(/\n$/, ""))}
-                        onKeyDown={(e) => {
-                          if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-                            e.preventDefault();
-                            const box = e.currentTarget.getBoundingClientRect();
-                            rowMenu(box.left, box.bottom, r, c);
-                            return;
-                          }
-                          if (e.key === "Enter" && !e.shiftKey) {
-                            e.preventDefault();
-                            (e.currentTarget as HTMLElement).blur();
-                          }
-                          if (e.key === "Escape") {
-                            e.currentTarget.innerText = row[c] ?? "";
-                            (e.currentTarget as HTMLElement).blur();
-                          }
-                        }}
-                      >
-                        {row[c] ?? ""}
-                      </div>
-                    </td>
-                  ))}
-                </tr>
+                <CsvRow key={r} row={row} r={r} columns={columns} actions={actions} />
               ))}
             </tbody>
           </table>
@@ -244,3 +218,66 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     </div>
   );
 }
+
+interface RowActions {
+  setCell: (r: number, c: number, value: string) => void;
+  rowMenu: (x: number, y: number, r: number, c: number) => void;
+}
+
+/** One table row of editable cells; `row` is the parsed row, unchanged until the file changes. */
+const CsvRow = memo(function CsvRow({
+  row,
+  r,
+  columns,
+  actions,
+}: {
+  row: string[];
+  r: number;
+  columns: number;
+  actions: RowActions;
+}) {
+  const { setCell, rowMenu } = actions;
+  return (
+    <tr className={r === 0 ? "csv-head" : undefined}>
+      <td className="csv-rownum">{r === 0 ? "" : r}</td>
+      {Array.from({ length: columns }, (_, c) => (
+        <td
+          key={c}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            rowMenu(e.clientX, e.clientY, r, c);
+          }}
+        >
+          <div
+            className="csv-cell"
+            role="textbox"
+            aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
+            aria-multiline="true"
+            contentEditable
+            suppressContentEditableWarning
+            spellCheck={false}
+            onBlur={(e) => setCell(r, c, e.currentTarget.innerText.replace(/\n$/, ""))}
+            onKeyDown={(e) => {
+              if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                e.preventDefault();
+                const box = e.currentTarget.getBoundingClientRect();
+                rowMenu(box.left, box.bottom, r, c);
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                (e.currentTarget as HTMLElement).blur();
+              }
+              if (e.key === "Escape") {
+                e.currentTarget.innerText = row[c] ?? "";
+                (e.currentTarget as HTMLElement).blur();
+              }
+            }}
+          >
+            {row[c] ?? ""}
+          </div>
+        </td>
+      ))}
+    </tr>
+  );
+});

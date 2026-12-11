@@ -36,7 +36,7 @@
     "@xyflow/react": "^13.0.3",
     "dompurify": "^3.5.1",
     "katex": "^0.19.1",
-    "lucide-react": "^1.87.0",
+    "lucide-react": "^1.88.0",
     "marked": "^18.4.0",
     "mermaid": "^12.4.1",
     "papaparse": "^5.7.1",

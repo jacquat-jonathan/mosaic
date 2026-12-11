@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useWorkspace, type Buffer } from "../state/workspace";
-import { CsvEditor } from "./CsvEditor";
+import { CSV_LIMITS, CsvEditor } from "./CsvEditor";
 
 const original = useWorkspace.getState().edit;
 afterEach(() => {
@@ -44,11 +44,14 @@ test("a cell edit leaves the other rows as written", () => {
   expect(edit).toHaveBeenCalledWith("data.csv", '"a","b"\n"1","2"\n"3","40"\n');
 });
 
-test("wide and long tables show a bounded number of cells", () => {
+const wide = (rows: number) => {
   const header = Array.from({ length: 150 }, (_, c) => `h${c}`).join(",");
   const row = Array.from({ length: 150 }, () => "x").join(",");
-  const text = `${header}\n${Array.from({ length: 250 }, () => row).join("\n")}\n`;
-  const { container } = render(<CsvEditor buffer={buffer(text)} />);
+  return `${header}\n${Array.from({ length: rows }, () => row).join("\n")}\n`;
+};
+
+test("wide and long tables show a bounded number of cells", () => {
+  const { container } = render(<CsvEditor buffer={buffer(wide(250))} />);
   expect(screen.getByText(/Showing the first 100 of 150 columns/)).toBeTruthy();
   // A selector, not a role query: computing every cell's accessible name is slow in jsdom.
   expect(container.querySelector('[aria-label="Row 1, column 100"]')).not.toBeNull();
@@ -56,9 +59,24 @@ test("wide and long tables show a bounded number of cells", () => {
   // 100 columns × 200 rows reaches the cell budget.
   expect(screen.getAllByRole("row")).toHaveLength(200);
   expect(screen.getByText(/Showing the first 200 of 251 rows/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Show more rows" }));
-  expect(screen.getAllByRole("row")).toHaveLength(251);
-  expect(screen.queryByRole("button", { name: "Show more rows" })).toBeNull();
+});
+
+test("every further batch of a wide table fills the cell budget again", () => {
+  // A smaller budget, so that three batches don't draw 45,000 cells: 100 columns × 10 rows.
+  const cells = CSV_LIMITS.cells;
+  CSV_LIMITS.cells = 1_000;
+  try {
+    render(<CsvEditor buffer={buffer(wide(25))} />);
+    expect(screen.getAllByRole("row")).toHaveLength(10);
+    fireEvent.click(screen.getByRole("button", { name: "Show more rows" }));
+    expect(screen.getAllByRole("row")).toHaveLength(20);
+    expect(screen.getByText(/Showing the first 20 of 26 rows/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show more rows" }));
+    expect(screen.getAllByRole("row")).toHaveLength(26);
+    expect(screen.queryByRole("button", { name: "Show more rows" })).toBeNull();
+  } finally {
+    CSV_LIMITS.cells = cells;
+  }
 });
 
 test("long tables show more rows a batch at a time", () => {

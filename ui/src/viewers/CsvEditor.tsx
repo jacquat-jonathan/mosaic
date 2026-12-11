@@ -7,10 +7,12 @@ import { CodeEditor } from "./CodeEditor";
 import { DocumentToolbar } from "./Toolbar";
 import { Button, SegmentedControl } from "../design-system/components";
 
-const MAX_ROWS_SHOWN = 2000;
-const MAX_COLUMNS_SHOWN = 100;
-/** Each cell is an editable element with handlers, so the table shows a bounded number at once. */
-const MAX_CELLS_SHOWN = 20_000;
+/**
+ * How much of a table is drawn at once. Each cell is an editable element with handlers, so a batch
+ * of rows holds at most `cells` cells (and at most `rows` rows), and only the first `columns`
+ * columns are shown. Tests lower `cells` to check the batching without drawing thousands of cells.
+ */
+export const CSV_LIMITS = { rows: 2000, columns: 100, cells: 20_000 };
 
 export interface CsvDoc {
   rows: string[][];
@@ -155,8 +157,8 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     [],
   );
 
-  const columns = Math.min(width, MAX_COLUMNS_SHOWN);
-  const batch = Math.max(1, Math.min(MAX_ROWS_SHOWN, Math.floor(MAX_CELLS_SHOWN / columns)));
+  const columns = Math.min(width, CSV_LIMITS.columns);
+  const batch = Math.max(1, Math.min(CSV_LIMITS.rows, Math.floor(CSV_LIMITS.cells / columns)));
   // Rows revealed with "Show more rows", for this file only: another file starts at one batch.
   const [more, setMore] = useState({ path: buffer.path, batches: 1 });
   const batches = more.path === buffer.path ? more.batches : 1;

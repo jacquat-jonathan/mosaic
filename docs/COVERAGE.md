@@ -52,9 +52,11 @@ Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain per
 screenshot artifacts, plus the trace and video recorded on the CI retry of each failing test. The final **CI feedback** summary links failed
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
 relax the required checks. Tests are never retried by CI beyond Playwright's own retry, but a
-failed Check run whose only problem is a job that never got a hosted runner (cancelled with zero
-steps) is re-run automatically, up to its third attempt, by
-[rerun-unacquired.yml](../.github/workflows/rerun-unacquired.yml). **Required checks** is the one check the
+failed Check or Performance report run whose only problem is a job that never got a hosted runner
+(cancelled with zero steps) is re-run automatically, up to its third attempt, by
+[rerun-unacquired.yml](../.github/workflows/rerun-unacquired.yml). Failed gate jobs that only
+report on the jobs they need (listed per workflow in `scripts/rerun-unacquired.mjs`) do not block
+the re-run; any other failed job does. **Required checks** is the one check the
 main ruleset needs: it passes only when every Check job except **CI feedback** passed.
 
 ## Runner layout

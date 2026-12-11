@@ -22,6 +22,9 @@ goes online only in these cases:
   Scheduled and event-triggered workflows do this in the background when they run. A workflow can use
   the web only when you tick **Can use the web**.
 
+- **HTML previews:** a page you preview loads resources from internet origins only after you allow
+  them for that page (or turn on internet access for HTML previews in the vault's settings).
+
 Links you click open in your browser.
 
 ## Getting started
@@ -93,7 +96,9 @@ Gatekeeper or run quarantine-removal commands. Mosaic does neither automatically
 
 For command-line use, **AI › Connections › Install** optionally links the bundled CLI into
 `~/.local/bin/mosaic`. Add `~/.local/bin` to your shell's PATH if necessary. The app and AI setup work
-without that shortcut; MCP instructions use the absolute bundled executable.
+without that shortcut; MCP instructions use the absolute bundled executable. Keep a linked or
+separately installed `mosaic` at the app's version: workflow run history is stored in a format a
+`mosaic` older than the app doesn't read, so an older one shows no runs.
 
 ### Build it yourself (developers)
 
@@ -156,8 +161,11 @@ uses the older entry. Connections lists these registrations. To remove one, run 
 ### Claude Desktop
 
 In **AI › Connections**, quit Claude Desktop, choose **Add Mosaic to Claude Desktop**, then open
-Claude Desktop again. Mosaic keeps your other servers, and the previous file is saved as
-`claude_desktop_config.json.bak`.
+Claude Desktop again. Mosaic changes only its own entry, keeping your other servers and settings
+as written (a linked file stays a link). The previous file is saved as
+`claude_desktop_config.json.bak`, and the file from before Mosaic first changed it as
+`claude_desktop_config.json.before-mosaic.bak`. **Remove Mosaic from Claude Desktop** takes only Mosaic's entry
+out again, for example after you uninstall or move the app.
 
 To set it up by hand, open Claude Desktop's settings › Developer › **Edit Config**, or edit
 `~/Library/Application Support/Claude/claude_desktop_config.json`. Add `mosaic` inside
@@ -209,7 +217,7 @@ be opened until you update the registration.
 
 ### Tools
 
-The server has 109 tools (this list is checked against the server by a test):
+The server's tools (a test checks this list against the server):
 
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder
@@ -310,15 +318,21 @@ You can also open **Settings › About & updates** (⌘,).
 
 1. **Check for updates** reads public GitHub Releases metadata over HTTPS. Only complete, stable
    universal releases with a valid signed manifest are offered; drafts and prereleases are ignored.
-2. **Download update** stages the package with progress and Cancel. An embedded Ed25519 public key
-   verifies the release manifest, then Mosaic checks the signed checksum, bundle ID, version,
-   universal app/CLI architectures and code signature. This free release signature is separate from Apple signing.
+2. **Download update** stages the package in `~/Library/Caches/mosaic/updates` with progress and
+   Cancel; a slow connection can take as long as it needs. An embedded Ed25519 public key
+   verifies the release manifest, and the download must match its signed size and checksum: that
+   signature is what proves the update is genuine. Mosaic then checks the bundle ID, version,
+   universal app/CLI architectures and code signature for consistency; the app is ad-hoc signed,
+   not with an Apple Developer ID, so these checks alone prove nothing about who built it. At
+   restart, the copy being installed must match the verified download file for file. If the newest
+   release can't be verified, the newest one that can is offered instead.
 3. **Restart to finish** saves your notes, replaces only the installed app, and reopens it. Failed
    swaps roll back; the previous app is retained under a unique hidden `.mosaic-install-*` directory
-   beside the installed bundle for recovery. Your vault, settings, history and CLI/MCP path are preserved.
+   beside the installed bundle for recovery. Only the newest such directory is kept; older ones
+   are removed at the next launch or install. Your vault, settings, history and CLI/MCP path are preserved.
 
-Install into `/Applications` or your own `~/Applications` first. A read-only DMG cannot update
-itself, and an unwritable Applications folder requires a manual install or your own Applications folder.
+Install into `/Applications` or your own `~/Applications` first; Mosaic says so before downloading
+when it runs from elsewhere. A read-only DMG cannot update itself, and an unwritable Applications folder requires a manual install or your own Applications folder.
 macOS may still request app-specific approval; the updater doesn't remove quarantine. Restart
 connected MCP clients afterward to load the new executable.
 
@@ -329,6 +343,8 @@ manually (or rebuild once); those older apps don't acquire the new updater just 
 `git pull` and `scripts/install.sh`.
 
 **If an update fails:** inspect the update log in Settings and `~/Library/Logs/Mosaic/update.log`.
+Other unexpected failures (Mosaic, the CLI and the MCP server) are logged to
+`~/Library/Logs/Mosaic/mosaic.log`, one JSON line each; attach it when you report a problem.
 Corrupt packages or signature failures never replace the app. An interrupted download is safe to retry.
 For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after quitting Mosaic.
 
@@ -375,8 +391,8 @@ Install coverage support with `cargo install cargo-llvm-cov --locked --version 0
 written to `coverage/rust.lcov` and `ui/coverage/`. The [coverage policy](docs/COVERAGE.md)
 defines unit-only versus merged floors, domain/changed-line reports and CI timing evidence.
 
-PR/main CI runs **UI checks** (TypeScript, Biome and unit/component tests) alongside four
-**E2E** jobs: two shards each for Chrome and WebKit. **UI coverage** waits for all of them,
+PR/main CI runs **UI checks** (TypeScript, Biome and unit/component tests) alongside three
+**E2E** jobs: two Chrome shards on Linux and one WebKit job on macOS. **UI coverage** waits for all of them,
 merges their Istanbul coverage maps and enforces the combined coverage floors. Each shard has
 its own status, duration and failure diagnostics in GitHub Actions. Local `pnpm --dir ui coverage`
 still runs the complete unit/browser suite and coverage gate in one command.
@@ -391,6 +407,7 @@ Layout:
 | `ui` | React + TypeScript UI (CodeMirror 6, React Flow, Excalidraw, Mermaid, Vega-Lite, Graphviz, pdf.js) |
 | `docs/AGENTS.md` | Guide for AI agents, also served by the MCP server |
 | `docs/MCP_COVERAGE.md` | Which app features MCP covers, plans or excludes (checked by a test) |
+| `docs/STATE_OWNERSHIP.md` | Where each kind of state lives, its key, and what survives a move, copy, sync or backup |
 | `docs/PLAN.md` | Implementation plan and milestones |
 
 **Releasing.** Follow the [release runbook](docs/RELEASING.md) for normal releases and failed-release
@@ -403,7 +420,8 @@ For a portable recovery bundle, use `mosaic --vault /path/to/vault backup create
 `mosaic backup restore /backup/new-bundle /new/vault` validates and previews without writing;
 add `--apply` to restore. Private history/settings require `--include-private-state` on both commands.
 Bundles are unencrypted; calendars require reconnection. See the [recovery guide](docs/RECOVERY.md)
-for the persistence matrix, privacy choices and a restore drill.
+for the persistence matrix, privacy choices and a restore drill, and [state ownership](docs/STATE_OWNERSHIP.md)
+for where every store lives and what a move, copy or synced folder does to it.
 
 The search index lives in `~/Library/Caches/mosaic/` and is rebuilt automatically. Undo history and
 pending AI proposals live in `~/Library/Application Support/dev.jona.mosaic/vaults/<vault-id>/`, keyed

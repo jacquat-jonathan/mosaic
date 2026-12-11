@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import events from "../../../fixtures/events.json";
 import { mockInvoke, mockPropose, resetMock } from "./mock";
 import type { IndexProgress } from "./types";
 
 test("mock emits the same vault, history and planner envelopes as Tauri", async () => {
   resetMock();
+  // The mock echoes its own writes the way the watcher does, a moment later.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const received: Record<string, unknown> = {};
   const names = ["vault-changed", "history-changed", "planner-changed"] as const;
   const listeners = names.map((name) => {
@@ -30,11 +32,14 @@ test("mock emits the same vault, history and planner envelopes as Tauri", async 
         estimate_minutes: null,
       },
     });
+    expect(received["vault-changed"]).toBeUndefined();
+    vi.advanceTimersByTime(100);
     for (const name of names) expect(received[name]).toEqual(events[name]);
     // Index progress is produced by the host, not simulated by the in-memory backend.
     const progress: IndexProgress = events["index-progress"];
     expect(progress.finished).toBe(false);
   } finally {
+    vi.useRealTimers();
     for (const remove of listeners) remove();
   }
 });

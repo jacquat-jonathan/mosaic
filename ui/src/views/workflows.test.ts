@@ -46,7 +46,7 @@ test("existing custom schedules, events, models and exact instruction whitespace
   const edited = workflowContent(source, "0 9 * * 1", ["tagged #ready", "created in Retro/"], "custom-model", [
     "Retro",
   ]);
-  expect(edited).toContain("retry: { future: true }");
+  expect(edited).toContain("retry: {future: true}");
   expect(edited).toContain("# retain this comment");
   expect(edited).toContain("name: identity");
   expect(edited).toContain("custom-model");
@@ -83,7 +83,8 @@ test("a manual workflow whose frontmatter is empty or null saves without a YAML 
   // Hand-made manual workflows often start as `---` fences with nothing (or only `~`) between them.
   for (const source of ["---\n~\n---\nBody\n", "---\nnull\n---\nBody\n", "---\n---\nBody\n", "---\n\n---\nBody\n"]) {
     const saved = workflowContent(source, null, [], null, []);
-    expect(saved, JSON.stringify(source)).toBe("---\nmay-change: []\n---\nBody\n");
+    // Nothing to write: no `may-change: []` added, and no `{}`.
+    expect(saved, JSON.stringify(source)).toBe("---\n---\nBody\n");
   }
 });
 test("frontmatter that is not a mapping is rejected with a readable message", () => {
@@ -195,4 +196,28 @@ test.each<[string, [id: number, status: string][], number | undefined]>([
 test("the higher id is the latest of two runs that started together", () => {
   const run = (id: number) => ({ id, agent: "a", status: "done", started: 100 }) as AgentRun;
   expect(latestRun([run(1), run(2)], "a")?.id).toBe(2);
+});
+test("saving only the schedule rewrites nothing else in the frontmatter", () => {
+  const description = `Sums up the week, ${"what happened, what was decided and what is still open ".repeat(3).trim()}`;
+  const source = [
+    "---",
+    "name: weekly-review",
+    `description: ${description}`,
+    "allowed-tools: [Read, Grep]",
+    "schedule: daily 08:00",
+    "---",
+    "",
+    "Sum up the week.",
+    "",
+  ].join("\r\n");
+  const saved = workflowContent(source, "fri 17:00", [], null, []);
+  expect(saved).toContain(`description: ${description}\r\n`);
+  expect(saved).toContain("allowed-tools: [Read, Grep]\r\n");
+  expect(saved).toContain("schedule: fri 17:00\r\n");
+  expect(saved).not.toContain("may-change");
+  // The line endings the file had, everywhere.
+  expect(saved.replace(/\r\n/g, "")).not.toContain("\n");
+  expect(saved.endsWith("\r\nSum up the week.\r\n")).toBe(true);
+  // Saved again with nothing changed: the file stays exactly as it is.
+  expect(workflowContent(saved, "fri 17:00", [], null, [])).toBe(saved);
 });

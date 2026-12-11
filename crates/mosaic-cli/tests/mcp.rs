@@ -876,6 +876,40 @@ fn open_in_app(settings: &std::path::Path, vault: &std::path::Path) {
     .unwrap();
 }
 
+/// A vault the app names through a symlink (`/var` is `/private/var` on macOS) is the vault
+/// already open, not a switch: no call is refused, and a real switch is still told once.
+#[test]
+fn a_vault_reached_through_a_symlink_is_not_a_switch() {
+    let real = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let home = outside.path().join("home");
+    std::os::unix::fs::symlink(real.path(), &home).unwrap();
+    let (a, b) = (home.join("A"), home.join("B"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join("In A.md"), "# A").unwrap();
+    let settings = real.path().join("settings");
+    open_in_app(&settings, &a);
+    let mut c = Client::start_with(None, &settings, &real.path().join("cache"));
+    for _ in 0..3 {
+        let (err, files) = c.call("list_files", json!({}));
+        assert!(!err, "{files}");
+        assert_eq!(files[0]["path"], "In A.md");
+    }
+    open_in_app(&settings, &b);
+    let (err, changed) = c.call("list_files", json!({}));
+    assert!(err, "{changed}");
+    assert_eq!(changed["code"], "vault_changed");
+    assert_eq!(
+        changed["to"],
+        std::fs::canonicalize(&b).unwrap().display().to_string()
+    );
+    for _ in 0..2 {
+        let (err, files) = c.call("list_files", json!({}));
+        assert!(!err, "{files}");
+    }
+}
+
 #[test]
 fn without_a_vault_it_follows_the_app() {
     let home = tempfile::tempdir().unwrap();
@@ -890,8 +924,27 @@ fn without_a_vault_it_follows_the_app() {
     let (_, files) = c.call("list_files", json!({}));
     assert_eq!(files[0]["path"], "In A.md");
 
-    // The human switches vaults in the app: the next call works on the new one.
+    // The human switches vaults in the app: the next call is refused once, naming both vaults,
+    // and clients are told to relist resources and prompts.
     open_in_app(&settings, &b);
+    c.notifications.clear();
+    let (err, changed) = c.call("create_file", json!({ "path": "New.md", "content": "hi" }));
+    assert!(err, "{changed}");
+    assert_eq!(changed["code"], "vault_changed");
+    // Named as the vault's own (canonical) root, like `from`.
+    assert_eq!(
+        changed["to"],
+        std::fs::canonicalize(&b).unwrap().display().to_string()
+    );
+    assert!(!b.join("New.md").exists() && !a.join("New.md").exists());
+    assert!(
+        c.notifications
+            .iter()
+            .any(|n| n == "notifications/resources/list_changed"),
+        "{:?}",
+        c.notifications
+    );
+    // Made again, it works on the new one.
     let (err, _) = c.call("create_file", json!({ "path": "New.md", "content": "hi" }));
     assert!(!err);
     assert!(b.join("New.md").exists());
@@ -923,8 +976,10 @@ fn following_the_app_keeps_the_may_change_restriction() {
     assert!(!err, "{before}");
     assert!(before["review"].is_number(), "{before}");
 
-    // The person switches vaults in the app.
+    // The person switches vaults in the app; the first call after it is refused once.
     open_in_app(&settings, &b);
+    let (err, changed) = c.call("list_files", json!({}));
+    assert!(err && changed["code"] == "vault_changed", "{changed}");
     let (err, after) = c.call(
         "edit_file",
         json!({ "path": "Outside.md", "content": "agent\n" }),
@@ -950,6 +1005,12 @@ fn following_the_app_keeps_the_may_change_restriction() {
     let (err, planner) = c.call("create_planner_task", json!({ "title": "Sneaky" }));
     assert!(err, "{planner}");
     assert_eq!(planner["code"], "denied");
+    // Back in the first vault, the proposal made there is still this session's own.
+    open_in_app(&settings, &a);
+    let (err, changed) = c.call("list_files", json!({}));
+    assert!(err && changed["code"] == "vault_changed", "{changed}");
+    let (err, withdrawn) = c.call("withdraw_proposal", json!({ "id": before["review"] }));
+    assert!(!err, "{withdrawn}");
 }
 
 /// A restricted server started before any vault is open applies `--may-change` to the vault it
@@ -1684,7 +1745,10 @@ fn without_any_vault_it_connects_and_picks_up_the_first_one_opened() {
     // Never opened a vault in the app (no settings.json): the handshake still succeeds.
     let mut c = Client::start_with(None, &settings, &home.path().join("cache"));
     let tools = c.request("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 109);
+    assert_eq!(
+        tools["result"]["tools"].as_array().unwrap().len(),
+        readme_tools().len()
+    );
     let resources = c.request("resources/list", json!({}));
     assert_eq!(resources["result"]["resources"], json!([]));
     let (err, msg) = c.call("list_files", json!({}));
@@ -1841,6 +1905,31 @@ fn render_returns_a_picture_of_a_canvas() {
         json!({ "name": "render", "arguments": { "path": "Logo.svg" } }),
     );
     assert_eq!(res["result"]["content"][0]["type"], "image", "{res}");
+
+    // Pasted terminal output (a colour escape, a form feed) in a card still draws.
+    let pasted = json!({ "nodes": [
+        { "id": "a", "type": "text", "text": "\u{1b}[31mFAIL\u{1b}[0m\u{c}next", "x": 0, "y": 0, "width": 200, "height": 80 }
+    ] });
+    std::fs::write(dir.path().join("Log.canvas"), pasted.to_string()).unwrap();
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "render", "arguments": { "path": "Log.canvas" } }),
+    );
+    assert_eq!(res["result"]["content"][0]["type"], "image", "{res}");
+
+    // A broken SVG says why, not only that it isn't valid.
+    std::fs::write(
+        dir.path().join("Broken.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect></svg>"#,
+    )
+    .unwrap();
+    let (err, payload) = c.call("render", json!({ "path": "Broken.svg" }));
+    assert!(err);
+    let message = payload["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("the drawing isn't valid SVG: "),
+        "{payload}"
+    );
 }
 
 #[test]
@@ -2160,6 +2249,14 @@ fn changes_in_a_reviewed_folder_become_proposals() {
     let (err, d) = c.call("delete_file", json!({ "path": "Drafts/Plan.md" }));
     assert!(!err && d["review"].is_i64(), "{d}");
     assert!(root.join("Drafts/Plan.md").exists());
+    // A rename can't be stacked on the pending deletion (one would replace the other).
+    let (err, m) = c.call(
+        "rename",
+        json!({ "from": "Drafts/Plan.md", "to": "Plan.md" }),
+    );
+    assert!(err, "{m}");
+    let (err, _) = c.call("withdraw_proposal", json!({ "id": d["review"] }));
+    assert!(!err);
     let (err, m) = c.call(
         "rename",
         json!({ "from": "Drafts/Plan.md", "to": "Plan.md" }),
@@ -2173,6 +2270,10 @@ fn changes_in_a_reviewed_folder_become_proposals() {
     );
     assert!(!err, "{image}");
     assert!(image["review"].is_i64());
+    assert!(
+        image["note"].as_str().unwrap().contains("Proposed"),
+        "{image}"
+    );
     assert!(!root.join("Drafts/pic.png").exists());
 }
 
@@ -2269,7 +2370,7 @@ fn the_connection_test_reports_a_working_server_with_and_without_a_vault() {
 
     let r = probe(bin, &["mcp".into()], &env, timeout);
     assert!(r.ok, "{r:?}");
-    assert_eq!(r.tools, 109);
+    assert_eq!(r.tools as usize, readme_tools().len());
     assert_eq!(r.server_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(r.no_vault.unwrap().contains("No Mosaic vault is open"));
 
@@ -2509,14 +2610,19 @@ fn tauri_commands_are_covered_by_mcp() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The tools README.md lists. `readme_lists_every_mcp_tool` keeps it equal to the server's, so
+/// tests that need the tool count read it here instead of repeating a number.
+fn readme_tools() -> std::collections::BTreeSet<String> {
+    let readme = repo_file("README.md");
+    code_spans(marked(&readme, "mcp-tools", "README.md"))
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
 #[test]
 fn readme_lists_every_mcp_tool() {
-    let readme = repo_file("README.md");
-    let listed: std::collections::BTreeSet<String> =
-        code_spans(marked(&readme, "mcp-tools", "README.md"))
-            .into_iter()
-            .map(String::from)
-            .collect();
+    let listed = readme_tools();
     let tools = tool_names();
     let missing: Vec<_> = tools.difference(&listed).collect();
     let stale: Vec<_> = listed.difference(&tools).collect();
@@ -3763,4 +3869,218 @@ fn a_restricted_agents_moves_propose_link_changes_outside_may_change() {
         "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md)."
     );
     assert_eq!(read(&root, "Daily/Sub/D.md"), "Up: [A](../A2.md)");
+}
+
+/// A file near the 20 MB import limit fits in one message, so the call always gets an answer;
+/// base64 with line breaks or without padding is accepted.
+#[test]
+fn large_imports_are_answered_and_base64_is_lenient() {
+    use base64::Engine;
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    // Over the limit (its base64 is about 28 MB): refused with the real size, not dropped.
+    let big = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 21 * 1024 * 1024]);
+    let (err, out) = c.call("import_file", json!({ "path": "big.bin", "data": big }));
+    assert!(err, "{out}");
+    assert!(
+        out["message"].as_str().unwrap().contains("21.0 MB"),
+        "{out}"
+    );
+    // Wrapped lines and no padding ("png" and "pn").
+    let (err, out) = c.call("import_file", json!({ "path": "a.png", "data": "cG\n5n" }));
+    assert!(!err, "{out}");
+    let (err, out) = c.call("import_file", json!({ "path": "b.png", "data": "cG4" }));
+    assert!(!err, "{out}");
+    assert_eq!(std::fs::read(dir.path().join("b.png")).unwrap(), b"pn");
+}
+
+/// A misspelled argument (here the conflict check's hash) is refused, not silently ignored.
+#[test]
+fn unknown_arguments_are_refused() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, created) = c.call("create_file", json!({ "path": "T.md", "content": "one\n" }));
+    assert!(!err, "{created}");
+    for (tool, args) in [
+        (
+            "edit_file",
+            json!({ "path": "T.md", "content": "two\n", "expectedHash": "stale" }),
+        ),
+        (
+            "patch_file",
+            json!({ "path": "T.md", "find": "one", "replace": "two", "hash": "stale" }),
+        ),
+    ] {
+        let res = c.request("tools/call", json!({ "name": tool, "arguments": args }));
+        let refused = res["error"]["message"]
+            .as_str()
+            .or_else(|| res["result"]["content"][0]["text"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            res["error"].is_object() || res["result"]["isError"] == true,
+            "{tool}: {res}"
+        );
+        assert!(refused.contains("unknown field"), "{tool}: {res}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("T.md")).unwrap(),
+        "one\n"
+    );
+    // The schemas say so too.
+    let tools = c.request("tools/list", json!({}));
+    let edit = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "edit_file")
+        .unwrap();
+    assert_eq!(edit["inputSchema"]["additionalProperties"], false);
+}
+
+/// A client on the stateless lifecycle sends no `initialize`: its name comes with each request,
+/// and the history records it.
+#[test]
+fn a_client_without_initialize_is_still_named_in_the_history() {
+    let dir = fixture();
+    let cache = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mosaic"))
+        .env_remove("MOSAIC_TESSERA_RUN")
+        .env_remove("MOSAIC_VAULT")
+        .env("MOSAIC_CACHE_DIR", cache.path())
+        .env("MOSAIC_SETTINGS_DIR", cache.path())
+        .args(["--vault", dir.path().to_str().unwrap(), "mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut c = Client {
+        stdin: child.stdin.take().unwrap(),
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        child,
+        next_id: 1,
+        notifications: vec![],
+    };
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "stateless-client", "version": "1" }
+    });
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "create_file", "arguments": { "path": "S.md", "content": "s\n" }, "_meta": meta }),
+    );
+    assert_ne!(res["result"]["isError"], true, "{res}");
+    assert!(dir.path().join("S.md").exists(), "{res}");
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "file_history", "arguments": { "path": "S.md" }, "_meta": meta }),
+    );
+    let text = res["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("stateless-client"), "{res}");
+}
+
+/// Big listings come in pages, and results are compact JSON.
+#[test]
+fn large_listings_are_paged() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..5 {
+        std::fs::write(dir.path().join(format!("N{i}.md")), "x").unwrap();
+    }
+    let mut c = Client::start(dir.path());
+    let res = c.request(
+        "tools/call",
+        json!({ "name": "list_files", "arguments": {} }),
+    );
+    let text = res["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!text.contains('\n'), "compact: {text}");
+    let all: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 5);
+    let (err, first) = c.call("list_files", json!({ "limit": 2 }));
+    assert!(!err, "{first}");
+    assert_eq!(
+        (
+            first["truncated"].clone(),
+            first["total"].clone(),
+            first["next_offset"].clone()
+        ),
+        (json!(true), json!(5), json!(2))
+    );
+    let (_, last) = c.call("list_files", json!({ "limit": 2, "offset": 4 }));
+    assert_eq!(last["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(last["truncated"], false);
+    assert!(last["next_offset"].is_null());
+    let mut paths: Vec<Value> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let (_, page) = c.call("list_files", json!({ "limit": 2, "offset": offset }));
+        paths.extend(
+            page["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["path"].clone()),
+        );
+        match page["next_offset"].as_u64() {
+            Some(next) => offset = next,
+            None => break,
+        }
+    }
+    assert_eq!(
+        paths,
+        all.as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// More notes than one resources page holds: the list continues with `nextCursor`.
+#[test]
+fn resources_list_continues_with_a_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..5_003 {
+        std::fs::write(dir.path().join(format!("N{i}.md")), "").unwrap();
+    }
+    let mut c = Client::start(dir.path());
+    let first = c.request("resources/list", json!({}));
+    assert_eq!(
+        first["result"]["resources"].as_array().unwrap().len(),
+        5_000
+    );
+    let cursor = first["result"]["nextCursor"]
+        .as_str()
+        .expect("a cursor")
+        .to_string();
+    let rest = c.request("resources/list", json!({ "cursor": cursor }));
+    assert_eq!(rest["result"]["resources"].as_array().unwrap().len(), 3);
+    assert!(rest["result"]["nextCursor"].is_null());
+}
+
+#[test]
+fn a_todos_task_hidden_by_its_archived_epic_reads_as_archived() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (_, epic) = c.call("create_planner_epic", json!({ "title": "Old plan" }));
+    let (_, task) = c.call(
+        "create_planner_task",
+        json!({ "title": "Kept task", "epic_id": epic["id"] }),
+    );
+    let (err, todo) = c.call("add_planner_todo", json!({ "task_id": task["id"] }));
+    assert!(!err, "{todo}");
+    assert_eq!(todo["task"]["archived"], false);
+    let (err, archived) = c.call(
+        "archive_planner_epic",
+        json!({ "id": epic["id"], "expected_revision": epic["revision"] }),
+    );
+    assert!(!err, "{archived}");
+    // The task itself isn't archived, but the Board no longer shows it.
+    let (err, list) = c.call("list_planner_todos", json!({}));
+    assert!(!err, "{list}");
+    assert_eq!(list[0]["task"]["archived"], true, "{list}");
+    assert_eq!(list[0]["task"]["trashed"], false, "{list}");
 }

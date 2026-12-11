@@ -11,7 +11,9 @@
 //! - `field=value`, `!=`, `>`, `>=`, `<`, `<=`, `~` (contains). Fields are frontmatter properties
 //!   plus `title`, `name`, `path`, `folder`, `kind`, `tags` and `modified`. `a|b` matches either value;
 //!   a list property matches when any item does. Numbers compare as numbers, dates (`2026-10-02`,
-//!   `today`, `today-7`) by day, other text alphabetically and ignoring case.
+//!   `today`, `today-7`) by day, other text alphabetically and ignoring case. `today±N` is a date
+//!   only in an unquoted comparison other than `~`; `=` and `!=` also match the word `today`.
+//!   Sorting puts numbers before text.
 //! - `sort:field` (or `sort:-field`, descending), `limit:N`, `show:a,b` (columns to display).
 //! - Other words are full-text search terms, as in `search`. Uppercase `OR` separates groups;
 //!   terms inside a group are ANDed, so `tag:work status=active OR tag:idea priority>2` matches
@@ -205,30 +207,55 @@ fn unquote(s: &str) -> String {
     s.replace('"', "")
 }
 
-/// `today`, `today+3`, `today-7` → a local date; anything else unchanged.
-fn resolve_value(v: &str) -> String {
-    match RELATIVE_DAY.captures(v) {
-        Some(c) => {
-            let n: i64 = c.get(2).map_or(0, |m| m.as_str().parse().unwrap_or(0));
-            let days = if c.get(1).map(|m| m.as_str()) == Some("-") {
-                -n
-            } else {
-                n
-            };
-            (Local::now().date_naive() + chrono::Duration::days(days))
-                .format("%Y-%m-%d")
-                .to_string()
-        }
-        None => v.to_string(),
-    }
+/// `today`, `today+3`, `today-7` → a local date; `None` for anything else.
+fn relative_day(v: &str) -> Result<Option<String>> {
+    let Some(c) = RELATIVE_DAY.captures(v) else {
+        return Ok(None);
+    };
+    let out_of_range = || Error::Invalid(format!("{v}: date out of range"));
+    let n: i64 = match c.get(2) {
+        Some(m) => m.as_str().parse().map_err(|_| out_of_range())?,
+        None => 0,
+    };
+    let days = if c.get(1).map(|m| m.as_str()) == Some("-") {
+        -n
+    } else {
+        n
+    };
+    let date = chrono::Duration::try_days(days)
+        .and_then(|d| Local::now().date_naive().checked_add_signed(d))
+        .ok_or_else(out_of_range)?;
+    Ok(Some(date.format("%Y-%m-%d").to_string()))
 }
 
 fn values(v: &str) -> Vec<String> {
     unquote(v)
         .split('|')
-        .map(|s| resolve_value(s.trim()))
+        .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// The values of a comparison. An unquoted `today±N` compares as a date; `=` and `!=` also
+/// match the word itself (`status=today`), and `~` and quoted values are always literal.
+fn compare_values(raw: &str, op: Op) -> Result<Vec<String>> {
+    let vals = values(raw);
+    if raw.contains('"') || op == Op::Contains {
+        return Ok(vals);
+    }
+    let mut out = Vec::new();
+    for v in vals {
+        match relative_day(&v)? {
+            Some(date) => {
+                out.push(date);
+                if matches!(op, Op::Eq | Op::Ne) {
+                    out.push(v);
+                }
+            }
+            None => out.push(v),
+        }
+    }
+    Ok(out)
 }
 
 pub fn parse(q: &str) -> Result<Query> {
@@ -335,7 +362,7 @@ pub fn parse(q: &str) -> Result<Query> {
                 "<=" => Op::Le,
                 _ => Op::Contains,
             };
-            let vals = values(&c[3]);
+            let vals = compare_values(&c[3], op)?;
             if vals.is_empty() {
                 return Err(Error::Invalid(format!(
                     "{tok}: needs a value after {}",
@@ -516,9 +543,12 @@ fn sort_key_cmp(a: &[Scalar], b: &[Scalar]) -> Ordering {
         // Notes without the field go last.
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
+        // Numbers before text, so mixed values (`9`, `10`, `2.1.0`) still form a total order.
         (Some(x), Some(y)) => match (number(x), number(y)) {
-            (Some(p), Some(q)) => p.partial_cmp(&q).unwrap_or(Ordering::Equal),
-            _ => x.text().to_lowercase().cmp(&y.text().to_lowercase()),
+            (Some(p), Some(q)) => p.total_cmp(&q),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => x.text().to_lowercase().cmp(&y.text().to_lowercase()),
         },
     }
 }
@@ -555,8 +585,10 @@ impl Query {
             .collect();
         let files = index.file_set()?;
         let resolve = |target: &str| -> Result<String> {
+            // A note the caller may not see reads as missing, so its existence and links stay hidden.
             files
                 .resolve(&unquote(target), None, false)
+                .filter(|p| visible(p))
                 .ok_or_else(|| Error::NotFound(format!("no note named {target:?}")))
         };
         // Each filter checks a note, or a task in it (task queries).
@@ -642,10 +674,10 @@ impl Query {
                 } else {
                     Ok(Some(
                         index
-                            .search(&g.text.join(" "), 100_000)?
+                            .search_paths(&g.text.join(" "))?
                             .into_iter()
                             .enumerate()
-                            .map(|(i, h)| (h.path, i))
+                            .map(|(i, p)| (p, i))
                             .collect(),
                     ))
                 }
@@ -1032,13 +1064,97 @@ mod tests {
     #[test]
     fn relative_days() {
         let today = Local::now().date_naive();
-        assert_eq!(resolve_value("today"), today.format("%Y-%m-%d").to_string());
+        let day = |v: &str| relative_day(v).unwrap();
+        assert_eq!(day("today"), Some(today.format("%Y-%m-%d").to_string()));
         assert_eq!(
-            resolve_value("today-7"),
-            (today - chrono::Duration::days(7))
-                .format("%Y-%m-%d")
-                .to_string()
+            day("today-7"),
+            Some(
+                (today - chrono::Duration::days(7))
+                    .format("%Y-%m-%d")
+                    .to_string()
+            )
         );
-        assert_eq!(resolve_value("tomorrow"), "tomorrow");
+        assert_eq!(day("tomorrow"), None);
+        // A date past chrono's range, or a number past i64, is an error, not a panic.
+        for q in ["due<today+99999999", "due<today-99999999999999999999999"] {
+            assert!(matches!(parse(q), Err(Error::Invalid(_))), "{q}");
+        }
+    }
+
+    #[test]
+    fn the_word_today_is_a_value_outside_date_comparisons() {
+        let date = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let (_d, idx) = vault(&[
+            ("Now.md", "---\nstatus: today\n---\n#today [[Today]]\n"),
+            ("Dated.md", &format!("---\nstatus: {date}\n---\nDated.\n")),
+            ("Today.md", "Today's note.\n"),
+        ]);
+        assert_eq!(paths("tag:today", &idx), ["Now.md"]);
+        assert_eq!(paths("status~today", &idx), ["Now.md"]);
+        assert_eq!(paths("status=\"today\"", &idx), ["Now.md"]);
+        assert_eq!(paths("links-to:Today", &idx), ["Now.md"]);
+        // Unquoted `=` matches both the word and today's date; `>=` only the date.
+        assert_eq!(paths("status=today", &idx), ["Dated.md", "Now.md"]);
+        assert_eq!(paths("status>=today", &idx), ["Dated.md"]);
+    }
+
+    fn scalar() -> impl proptest::strategy::Strategy<Value = Scalar> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (-1000.0f64..1000.0).prop_map(Scalar::Num),
+            "[0-9]{1,3}(\\.[0-9]{1,2}){0,2}".prop_map(Scalar::Text),
+            "[0-9a-zA-Z .-]{0,6}".prop_map(Scalar::Text),
+        ]
+    }
+
+    proptest::proptest! {
+        /// The `sort:` comparator is a total order, so sorting never panics.
+        #[test]
+        fn sort_comparator_is_a_total_order(a in scalar(), b in scalar(), c in scalar()) {
+            let cmp = |x: &Scalar, y: &Scalar| sort_key_cmp(std::slice::from_ref(x), std::slice::from_ref(y));
+            proptest::prop_assert_eq!(cmp(&a, &b), cmp(&b, &a).reverse());
+            if cmp(&a, &b) != Ordering::Greater && cmp(&b, &c) != Ordering::Greater {
+                proptest::prop_assert_ne!(cmp(&a, &c), Ordering::Greater);
+            }
+        }
+
+        #[test]
+        fn sorting_any_values_never_panics(values in proptest::collection::vec(scalar(), 0..80)) {
+            let mut keys: Vec<Vec<Scalar>> = values.into_iter().map(|v| vec![v]).collect();
+            keys.sort_by(|x, y| sort_key_cmp(x, y));
+        }
+    }
+
+    #[test]
+    fn sorting_mixed_numbers_and_text_is_a_total_order() {
+        // 9 < 10 numerically, but as text "10" < "2.1.0" < "9": comparing mixed pairs as text
+        // made a cycle that the standard sort can reject with a panic.
+        let mut files = Vec::new();
+        for i in 0..60 {
+            let v = ["9", "10", "2.1.0", "12", "3 ideas", "7"][i % 6];
+            files.push((
+                format!("N{i:02}.md"),
+                format!("---\nversion: {v}\n---\nx\n"),
+            ));
+        }
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (_d, idx) = vault(&refs);
+        let rows = parse("sort:version")
+            .unwrap()
+            .run(&idx, |_| true)
+            .unwrap()
+            .rows;
+        let versions: Vec<String> = rows
+            .iter()
+            .map(|r| match &r.props["version"] {
+                Value::String(s) => s.clone(),
+                v => v.to_string(),
+            })
+            .collect();
+        let firsts: Vec<&str> = versions.iter().map(String::as_str).step_by(10).collect();
+        assert_eq!(firsts, ["7", "9", "10", "12", "2.1.0", "3 ideas"]);
     }
 }

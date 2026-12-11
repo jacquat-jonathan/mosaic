@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 
 def seconds(start, end):
@@ -36,8 +37,15 @@ def summarize_job(job, log):
                       for step in job.get('steps', [])]}
 
 
-def gh(*args):
-    return subprocess.check_output(['gh', 'api', *args], text=True)
+def gh(*args, attempts=3):
+    """Calls the GitHub API, retrying transient failures with a growing pause."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return subprocess.check_output(['gh', 'api', *args], text=True)
+        except subprocess.CalledProcessError:
+            if attempt == attempts:
+                raise
+            time.sleep(5 * attempt)
 
 
 def markdown(report):

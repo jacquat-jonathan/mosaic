@@ -3,10 +3,12 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
@@ -79,6 +81,8 @@ import {
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { align } from "./align";
+import { useFollowText } from "./cardText";
+import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
 import { ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
@@ -94,6 +98,13 @@ const DEFAULT_EDGE_COLOR = "#8a8f9c";
 // Room kept around the cards when fitting the view, per side. React Flow 13 reads a bare number as
 // pixels (12 read it as a zoom ratio p, i.e. 50·p/(1+p) % per side), so these are 12's 0.2 and 0.1.
 const FIT_PADDING = "8.333%";
+/** How far a duplicated or pasted card lands from the original. */
+const PASTE_OFFSET = 40;
+
+/** Typing in a field: the canvas leaves the keys to it. */
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 const PRESENT_PADDING = "4.545%";
 const SIDES: Side[] = ["top", "right", "bottom", "left"];
 const POS: Record<Side, Position> = {
@@ -109,6 +120,8 @@ type CardData = {
   onText(id: string, text: string): void;
   /** Handles at stored connection points that aren't among the card's usual ones (see `portsOf`). */
   extraHandles?: string[];
+  /** Added in this session: an empty text card opens for typing. */
+  fresh?: boolean;
 };
 type FlowNode = Node<CardData>;
 
@@ -232,6 +245,49 @@ export function toFlow(
   };
 }
 
+/**
+ * The flow for a canvas changed on disk, built into the open editor instead of starting over: cards
+ * and connections keep their selection, unchanged cards keep their objects (so nothing re-renders),
+ * and cards keep the size React Flow measured while their size in the file is the same.
+ */
+export function reconcileFlow(
+  prev: { nodes: FlowNode[]; edges: Edge[] },
+  next: { nodes: FlowNode[]; edges: Edge[] },
+): { nodes: FlowNode[]; edges: Edge[] } {
+  const oldNodes = new Map(prev.nodes.map((n) => [n.id, n]));
+  const oldEdges = new Map(prev.edges.map((e) => [e.id, e]));
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const nodes = next.nodes.map((n) => {
+    const o = oldNodes.get(n.id);
+    if (!o) return n;
+    if (
+      same(o.data.node, n.data.node) &&
+      same(o.data.extraHandles, n.data.extraHandles) &&
+      o.data.canvasPath === n.data.canvasPath &&
+      o.position.x === n.position.x &&
+      o.position.y === n.position.y
+    )
+      return o;
+    const sized = o.data.node.width === n.data.node.width && o.data.node.height === n.data.node.height;
+    return {
+      ...n,
+      selected: o.selected,
+      measured: sized ? o.measured : { width: n.data.node.width, height: n.data.node.height },
+    };
+  });
+  const edges = next.edges.map((e) => {
+    const o = oldEdges.get(e.id);
+    if (!o) return e;
+    return same({ ...o, selected: undefined }, { ...e, selected: undefined }) ? o : { ...e, selected: o.selected };
+  });
+  return { nodes, edges };
+}
+
+/** The one card being dragged by this change, to snap to the others; null for a resize or a group move. */
+export function draggedMove<T extends { position?: unknown; dragging?: boolean }>(moves: T[]): T | null {
+  return moves.length === 1 && moves[0].position && typeof moves[0].dragging === "boolean" ? moves[0] : null;
+}
+
 /** A stored coordinate or size is kept unless it really changed, so untouched cards save byte for byte. */
 const keep = (stored: unknown, now: number) =>
   typeof stored === "number" && Math.abs(now - stored) < 0.5 ? stored : Math.round(now);
@@ -326,13 +382,7 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
         <CodeEditor buffer={buffer} />
       ) : (
         <ReactFlowProvider>
-          <CanvasFlow
-            key={buffer.version}
-            path={buffer.path}
-            doc={parsed.doc!}
-            format={parsed.format}
-            toolsHost={toolsHost}
-          />
+          <CanvasFlow path={buffer.path} doc={parsed.doc!} format={parsed.format} toolsHost={toolsHost} />
         </ReactFlowProvider>
       )}
     </div>
@@ -353,17 +403,35 @@ function CanvasFlow({
 }) {
   const flow = useReactFlow<FlowNode, Edge>();
   const docRef = useRef<CanvasDoc>(initial);
+  const history = useRef(new CanvasHistory()).current;
+  /** The card the next commit's change was typed in (typing in one card is one undo step). */
+  const typingRef = useRef<string | null>(null);
   const onText = useCallback((id: string, text: string) => {
+    typingRef.current = id;
     setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, node: { ...n.data.node, text } } } : n)));
     queueMicrotask(() => commitRef.current());
   }, []);
-  const start = useMemo(() => toFlow(initial, path, onText), [initial, path, onText]);
-  const [nodes, setNodes] = useState<FlowNode[]>(start.nodes);
-  const [edges, setEdges] = useState<Edge[]>(start.edges);
+  const [nodes, setNodes] = useState<FlowNode[]>(() => toFlow(initial, path, onText).nodes);
+  const [edges, setEdges] = useState<Edge[]>(() => toFlow(initial, path, onText).edges);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   nodesRef.current = nodes;
   edgesRef.current = edges;
+  // The file changed on disk (another app, an agent, Reload): take it into the open canvas, keeping
+  // the view, the selection and any card being edited, instead of starting the editor over.
+  const loaded = useRef(initial);
+  useLayoutEffect(() => {
+    if (loaded.current === initial) return;
+    loaded.current = initial;
+    docRef.current = initial;
+    history.clear();
+    const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
+    nodesRef.current = next.nodes;
+    edgesRef.current = next.edges;
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setHoverMode(hoverModeOf(initial));
+  }, [initial, path, onText, history]);
   const dark = useDark();
 
   // Presenting: full window, stepping through groups and frames; connections keep flowing.
@@ -505,12 +573,91 @@ function CanvasFlow({
 
   /** Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. */
   const commit = useCallback(() => {
-    const next = commitDoc(docRef.current, nodesRef.current, edgesRef.current);
+    const prev = docRef.current;
+    const next = commitDoc(prev, nodesRef.current, edgesRef.current);
+    const text = serializeCanvas(next, format);
+    if (text !== serializeCanvas(prev, format)) history.record(prev, typingRef.current);
+    typingRef.current = null;
     docRef.current = next;
-    useWorkspace.getState().edit(path, serializeCanvas(next, format));
-  }, [path, format]);
+    useWorkspace.getState().edit(path, text);
+  }, [path, format, history]);
   const commitRef = useRef(commit);
   commitRef.current = commit;
+
+  /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
+  const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
+    docRef.current = doc;
+    let next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(doc, path, onText));
+    if (select)
+      next = {
+        nodes: next.nodes.map((n) => (!!n.selected === select.has(n.id) ? n : { ...n, selected: select.has(n.id) })),
+        edges: next.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+      };
+    nodesRef.current = next.nodes;
+    edgesRef.current = next.edges;
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setHoverMode(hoverModeOf(doc));
+    useWorkspace.getState().edit(path, serializeCanvas(doc, format));
+  };
+
+  /** Adds a copy of `clip` (with new ids, moved by `offset`) and selects it. */
+  const addCopy = (clip: CanvasClip, offset: { x: number; y: number }) => {
+    commitRef.current();
+    const before = docRef.current;
+    const copy = copyOf(clip, offset);
+    history.record(before);
+    showDoc(
+      { ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] },
+      new Set(copy.nodes.map((n) => n.id)),
+    );
+  };
+  const selectedIds = () => new Set(nodesRef.current.filter((n) => n.selected).map((n) => n.id));
+  const duplicate = (ids: ReadonlySet<string>) => {
+    commitRef.current();
+    const clip = clipOf(docRef.current, ids);
+    if (clip) addCopy(clip, { x: PASTE_OFFSET, y: PASTE_OFFSET });
+  };
+  const pasteCount = useRef(0);
+
+  // Keys work only while the canvas has the focus (a card, a connection or the canvas itself), never
+  // while typing in a card or anywhere else in the window.
+  const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (presenting || isTyping(e.target)) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (!mod && (e.key === "Backspace" || e.key === "Delete")) {
+      const nodes = nodesRef.current.filter((n) => n.selected);
+      const edges = edgesRef.current.filter((x) => x.selected);
+      if (!nodes.length && !edges.length) return;
+      // The focused card is about to go: keep the keyboard on the canvas for ⌘Z.
+      hostRef.current?.focus({ preventScroll: true });
+      void flow.deleteElements({ nodes, edges });
+    } else if (mod && key === "z") {
+      commitRef.current();
+      const doc = e.shiftKey ? history.redo(docRef.current) : history.undo(docRef.current);
+      if (doc) showDoc(doc);
+    } else if (mod && key === "y") {
+      commitRef.current();
+      const doc = history.redo(docRef.current);
+      if (doc) showDoc(doc);
+    } else if (mod && key === "c") {
+      commitRef.current();
+      const clip = clipOf(docRef.current, selectedIds());
+      if (!clip) return;
+      canvasClipboard.set(clip);
+      pasteCount.current = 0;
+    } else if (mod && key === "v") {
+      const clip = canvasClipboard.get();
+      if (!clip) return;
+      pasteCount.current += 1;
+      addCopy(clip, { x: PASTE_OFFSET * pasteCount.current, y: PASTE_OFFSET * pasteCount.current });
+    } else if (mod && key === "d") {
+      duplicate(selectedIds());
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   // Dragging a group carries the cards inside it, like Obsidian.
   const groupDrag = useRef<{
@@ -527,7 +674,9 @@ function CanvasFlow({
     // changes what applyTo() applies.
     const moves = changes.getByType("position");
     // The drag's last change (dragging: false) carries a position too: snap it as well, or it undoes the snap.
-    const drag = moves.length === 1 && moves[0].position ? moves[0] : null;
+    // Resizing from the left or top edge moves the card too, without `dragging`: that isn't snapped,
+    // or the edge that should stay put would jump.
+    const drag = draggedMove(moves);
     if (drag?.position && !groupDrag.current) {
       const size = (n: FlowNode) => ({
         width: n.measured?.width ?? n.data.node.width,
@@ -617,7 +766,7 @@ function CanvasFlow({
         height,
         zIndex: node.type === "group" || (isShape(node.shape) && BACKGROUND.has(node.shape)) ? -1 : 0,
         selected: true,
-        data: { node, canvasPath: path, onText },
+        data: { node, canvasPath: path, onText, fresh: true },
       };
       // Updated by hand too: when called outside a React event (e.g. after an async import), the
       // commit below would otherwise run before the re-render and save the old nodes.
@@ -709,6 +858,7 @@ function CanvasFlow({
       { label: "Colour", children: colorItems((c) => setNodeField(node.id, { color: c })) },
       { label: "", separator: true },
     );
+    items.push({ label: "Duplicate", shortcut: "⌘D", action: () => duplicate(new Set([node.id])) });
     items.push({
       label: "Delete",
       danger: true,
@@ -952,6 +1102,13 @@ function CanvasFlow({
     <div
       ref={hostRef}
       className={`canvas-host ${presenting ? "presenting" : ""}`}
+      // Focusable, so a click on the empty canvas gives it the keyboard for ⌘Z, ⌘V and Delete.
+      tabIndex={-1}
+      onKeyDown={onCanvasKey}
+      onPointerDownCapture={(e) => {
+        if (!isTyping(e.target) && !hostRef.current?.contains(document.activeElement))
+          hostRef.current?.focus({ preventScroll: true });
+      }}
       onDragOver={(e) =>
         (e.dataTransfer.types.includes(TREE_DRAG) ||
           treeDragActive() ||
@@ -1083,7 +1240,9 @@ function CanvasFlow({
         onEdgeContextMenu={onEdgeContextMenu}
         connectionMode={ConnectionMode.Loose}
         zoomOnDoubleClick={false}
-        deleteKeyCode={["Backspace", "Delete"]}
+        // Deleting is handled by the canvas's own key handler, so Backspace elsewhere in the window
+        // never deletes the canvas selection.
+        deleteKeyCode={null}
         forceColorMode={dark ? "dark" : "light"}
         minZoom={0.1}
         maxZoom={4}
@@ -1219,11 +1378,21 @@ function Handles({ node, extra = [] }: { node: CanvasNode; extra?: string[] }) {
   );
 }
 
-const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
+const Card = memo(function Card({ data, selected, width, height }: NodeProps<FlowNode>) {
   const n = data.node;
   const color = colorOf(n.color);
   if (n.type === "text" && isShape(n.shape))
-    return <ShapeCard data={data} selected={selected} shape={n.shape} color={color} />;
+    return (
+      <ShapeCard
+        data={data}
+        selected={selected}
+        shape={n.shape}
+        color={color}
+        // The live size: a card being resized is laid out at its new size, not the one it was loaded with.
+        width={width ?? n.width}
+        height={height ?? n.height}
+      />
+    );
   return (
     <div
       className={`canvas-card ${selected ? "selected" : ""}`}
@@ -1239,7 +1408,13 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
       <Handles node={n} extra={data.extraHandles} />
       {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {n.type === "text" && (
-        <TextCard id={n.id} text={n.text ?? ""} onText={data.onText} canvasPath={data.canvasPath} />
+        <TextCard
+          id={n.id}
+          text={n.text ?? ""}
+          onText={data.onText}
+          canvasPath={data.canvasPath}
+          startEditing={data.fresh}
+        />
       )}
       {n.type === "file" && <FileCard file={n.file ?? ""} subpath={n.subpath} />}
       {n.type === "link" && <LinkCard url={n.url ?? ""} />}
@@ -1270,11 +1445,15 @@ function ShapeCard({
   selected,
   shape,
   color,
+  width,
+  height,
 }: {
   data: CardData;
   selected: boolean;
   shape: ShapeName;
   color: string | undefined;
+  width: number;
+  height: number;
 }) {
   const n = data.node;
   const style = {
@@ -1299,14 +1478,7 @@ function ShapeCard({
       {!css && <ShapeOutline shape={shape} style={style} />}
       {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
       {shape === "timing" ? (
-        <TimingCard
-          id={n.id}
-          text={n.text ?? ""}
-          width={n.width}
-          height={n.height}
-          stroke={color}
-          onText={data.onText}
-        />
+        <TimingCard id={n.id} text={n.text ?? ""} width={width} height={height} stroke={color} onText={data.onText} />
       ) : (
         !LABELLESS.has(shape) && (
           <div className="shape-text">
@@ -1317,6 +1489,7 @@ function ShapeCard({
               canvasPath={data.canvasPath}
               compartments={shape === "class"}
               lineBreaks
+              startEditing={data.fresh}
             />
           </div>
         )
@@ -1382,6 +1555,7 @@ function TextCard({
   canvasPath,
   compartments = false,
   lineBreaks = false,
+  startEditing = false,
 }: {
   id: string;
   text: string;
@@ -1391,23 +1565,29 @@ function TextCard({
   compartments?: boolean;
   /** Shape labels keep every line break, like a label rather than a paragraph. */
   lineBreaks?: boolean;
+  /** A card just added: open it for typing when it has no text yet. */
+  startEditing?: boolean;
 }) {
-  const [editing, setEditing] = useState(text === "");
+  // Only a card added in this session opens for typing: an empty card loaded from the file (or
+  // reloaded after a change on disk) must not take the keyboard from wherever the user is typing.
+  const [editing, setEditing] = useState(startEditing && text === "");
   const ref = useRef<HTMLTextAreaElement>(null);
   const entries = useVault((s) => s.entries);
   const html = useMemo(() => {
+    if (editing) return "";
     const render = (t: string) => renderMarkdown(t, (target) => resolveLink(target, entries, canvasPath), lineBreaks);
     if (!compartments) return render(text);
     return text
       .split(/^[ \t]*-{3,}[ \t]*$/m)
       .map((part) => `<div class="compartment">${render(part.trim())}</div>`)
       .join("");
-  }, [text, entries, canvasPath, compartments, lineBreaks]);
+  }, [editing, text, entries, canvasPath, compartments, lineBreaks]);
   const onClick = useLinkClicks(canvasPath);
   const body = useRenderedBlocks(html, canvasPath);
   useEffect(() => {
     if (editing) ref.current?.focus();
   }, [editing]);
+  useFollowText(ref, text);
   if (editing) {
     return (
       <textarea
@@ -1415,10 +1595,10 @@ function TextCard({
         className="canvas-text-edit nodrag nowheel"
         defaultValue={text}
         placeholder="Write Markdown…"
-        onBlur={(e) => {
-          setEditing(false);
-          if (e.target.value !== text) onText(id, e.target.value);
-        }}
+        // Every keystroke goes to the file's buffer, so it autosaves and a change on disk meanwhile
+        // asks what to keep instead of replacing what was typed.
+        onInput={(e) => onText(id, e.currentTarget.value)}
+        onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
@@ -1459,6 +1639,8 @@ function TimingCard({
   onText(id: string, t: string): void;
 }) {
   const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useFollowText(box, text);
   const svg = useMemo(
     () =>
       timingSvg(text, 0, 0, width, height, {
@@ -1472,14 +1654,13 @@ function TimingCard({
   if (editing) {
     return (
       <textarea
+        ref={box}
         autoFocus
         className="canvas-text-edit timing-edit nodrag nowheel"
         defaultValue={text}
         placeholder={"Title\nDoor: Closed@0 Open@5 Closed@12\ntime: 0..20 s"}
-        onBlur={(e) => {
-          setEditing(false);
-          if (e.target.value !== text) onText(id, e.target.value);
-        }}
+        onInput={(e) => onText(id, e.currentTarget.value)}
+        onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
@@ -1498,10 +1679,18 @@ function TimingCard({
   );
 }
 
+/** What changes when a file card's file does: its time and size, or null when it isn't in the vault. */
+export function fileStamp(entries: readonly { path: string; mtime: number; size: number }[], file: string) {
+  const entry = entries.find((e) => e.path === file);
+  return entry ? `${entry.mtime}:${entry.size}` : null;
+}
+
 function FileCard({ file, subpath }: { file: string; subpath?: string }) {
   const kind = kindOf(file);
-  const exists = useVault((s) => s.entries.some((e) => e.path === file));
-  const revision = useVault((s) => s.revision);
+  // Read again only when this file changes (its time or size), not on every change in the vault,
+  // such as the canvas's own autosave.
+  const stamp = useVault((s) => fileStamp(s.entries, file));
+  const exists = stamp !== null;
   const [preview, setPreview] = useState<{ html?: string; img?: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -1518,13 +1707,14 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
     return () => {
       live = false;
     };
-  }, [file, kind, exists, revision]);
+  }, [file, kind, exists, stamp]);
   const name = file.split("/").pop()!.replace(/\.md$/, "");
   const body = useRenderedBlocks(preview?.html ?? "", file);
   const onClick = useLinkClicks(file);
   return (
     <div className="canvas-file">
       <button
+        type="button"
         className="canvas-file-title nodrag"
         onClick={(e) => void useWorkspace.getState().open(file, { newTab: e.metaKey })}
         title={file}
@@ -1556,7 +1746,7 @@ function LinkCard({ url }: { url: string }) {
   return (
     <div className="canvas-link">
       <ExternalLink size={16} />
-      <button className="nodrag" onClick={() => void openExternal(url)} title="Open in browser">
+      <button type="button" className="nodrag" onClick={() => void openExternal(url)} title="Open in browser">
         {url}
       </button>
     </div>

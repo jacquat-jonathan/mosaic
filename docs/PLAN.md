@@ -2,14 +2,15 @@
 
 Roadmap source of truth: the Mosaic vault's `Ideation/Next steps.md`; shipped work and decisions are in
 `Ideation/Done.md`, with individual milestone notes alongside them. This file is the repository's ordered,
-checkable implementation record through M33 and the planned M34-M38 calendar work. Current release:
-**0.18.1** (`v0.18.1`, 2026-10-08).
+checkable implementation record through M33 and the planned M34-M38 calendar work. It is not kept
+up to date per release: see [CHANGELOG.md](../CHANGELOG.md) for the current version and what shipped.
 
 ## Fixed decisions
 
 - Product **Mosaic**, bundle id `dev.jona.mosaic`, binary `mosaic` (`mosaic mcp` = stdio MCP server), core crate `mosaic-core`. Repo folder is `mosaic`.
 - Tauri 2 · Rust (stable) · React 19 + TypeScript + Vite · pnpm · CodeMirror 6.
-- Index: SQLite FTS5 via `rusqlite` (bundled), in `~/Library/Caches/mosaic/<vault-hash>/index.db`, WAL mode. Never write inside the vault except user content.
+- Index: SQLite FTS5 via `rusqlite` (bundled), in `~/Library/Caches/mosaic/<vault-hash>/index.db`, WAL mode. Inside the vault Mosaic writes user content plus its own
+  per-vault files under `.mosaic/` (vault id, planner database); see [STATE_OWNERSHIP.md](STATE_OWNERSHIP.md).
 - Ad-hoc signing only. macOS 12+. Universal2 at release.
 - Local-first: CSP `default-src 'self'`, no telemetry, every renderer bundled. M31 permits public GitHub Releases HTTPS metadata/package downloads only on explicit Check / Download clicks; no automatic installs or vault uploads. Other network paths (subscribed calendars, Claude Code) are listed in the README's privacy paragraph. The pull/rebuild source updater was removed in 0.21 (M39). Release authenticity uses a free Ed25519 key independent of ad-hoc Apple signing.
 
@@ -345,6 +346,6 @@ then the release is cut before the next batch starts. The planner stays core (no
 - `scripts/check.sh` green before each milestone commit.
 - Core logic gets Rust tests; UI logic gets Vitest; don't test third-party renderers beyond a smoke test.
 - Keep the Tauri layer thin: no business logic outside `mosaic-core`.
-- `main` is the release branch and `dev` is the integration branch. Start batches from updated `dev` on
-  `codex/<topic>`, merge tested batches into `dev`, and merge `dev` into `main` only for an explicitly
-  requested update. Do not create or push release tags without an explicit request.
+- Work on a topic branch (`claude/<topic>` for Claude Code sessions, see `CLAUDE.md`) and open a pull
+  request to `main`, which needs the `Rust` and `UI coverage` checks. Do not create or push release
+  tags without an explicit request.

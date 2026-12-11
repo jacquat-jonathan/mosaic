@@ -37,8 +37,16 @@ pub struct TesseraSettings {
     pub max_chain_depth: u8,
     /// Last scheduler check, Unix seconds. Used to run one missed occurrence on startup.
     pub last_checked: i64,
+    /// A workflow run still going after this many minutes is stopped.
+    pub max_run_minutes: u32,
+    /// Something the person should know about this state, such as a file that couldn't be read
+    /// and was set aside. Shown until they dismiss it.
+    pub notice: Option<String>,
     pub runs: Vec<AgentRun>,
 }
+
+/// The workflow time limit unless the person chose another.
+pub const DEFAULT_RUN_MINUTES: u32 = 30;
 
 impl Default for TesseraSettings {
     fn default() -> Self {
@@ -47,6 +55,8 @@ impl Default for TesseraSettings {
             paused_agents: Vec::new(),
             max_chain_depth: 3,
             last_checked: 0,
+            max_run_minutes: DEFAULT_RUN_MINUTES,
+            notice: None,
             runs: Vec::new(),
         }
     }
@@ -79,7 +89,8 @@ pub struct AgentRun {
     #[serde(default = "one_attempt")]
     pub attempts: u8,
     /// `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
-    /// `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
+    /// `cancelled` (before it started), `stopped` (by a person while it ran), or `interrupted`
+    /// (Mosaic quit or left the vault during the run, or it was unfinished in a restored backup).
     pub status: String,
     pub answer: String,
     pub error: Option<String>,
@@ -99,6 +110,16 @@ pub struct AgentRun {
     /// The person's answer to the workflow's `ask`. Never shown to agents.
     #[serde(default)]
     pub reply: Option<String>,
+    /// The app process running it, while `running`: a record left running by a process that is gone
+    /// was interrupted.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub pid: Option<u32>,
+    /// Failed tool calls, in the app's status, which leaves out the transcript. Never set in the
+    /// stored records.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub warnings: Option<u32>,
 }
 
 /// What a run was started on, as its record keeps it: never the selected text.
@@ -235,7 +256,7 @@ impl Settings {
 
     /// `try_load` from the settings.json in `dir`.
     pub fn try_load_in(dir: &Path) -> std::io::Result<Self> {
-        match std::fs::read(dir.join(SETTINGS_FILE)) {
+        match read_or_backup(&dir.join(SETTINGS_FILE)) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
@@ -260,8 +281,7 @@ impl Settings {
         // load as defaults and lose every setting on the next save.
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         std::io::Write::write_all(&mut tmp, &json)?;
-        tmp.persist(dir.join(SETTINGS_FILE)).map_err(|e| e.error)?;
-        Ok(())
+        persist_durably(tmp, &dir.join(SETTINGS_FILE))
     }
 
     /// Loads, applies `change`, and saves only if something changed.
@@ -314,6 +334,29 @@ impl Settings {
         }
     }
 
+    /// A vault whose folder was moved or renamed keeps its preferences and template defaults: they
+    /// are copied to `root` from the newest of its `previous` folders (oldest first) that has them.
+    /// Entries `root` already has win, and the old entries stay, so moving the folder back works.
+    /// Whether anything changed.
+    pub fn adopt_moved_vault(&mut self, root: &Path, previous: &[PathBuf]) -> bool {
+        let mut changed = false;
+        for map in [&mut self.vault_preferences, &mut self.templates] {
+            if map.contains_key(root) {
+                continue;
+            }
+            if let Some(value) = previous
+                .iter()
+                .rev()
+                .filter(|old| old.as_path() != root)
+                .find_map(|old| map.get(old).cloned())
+            {
+                map.insert(root.to_path_buf(), value);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn agent_rules(&self, root: &Path) -> Vec<AgentRule> {
         self.agent_rules.get(root).cloned().unwrap_or_default()
     }
@@ -356,8 +399,88 @@ impl Settings {
     }
 }
 
+/// Where `path`'s previous good version is kept (`settings.json.bak`).
+fn backup_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    PathBuf::from(name)
+}
+
+/// Replaces `path` with `tmp` so that a power cut can't leave it empty: the new bytes reach the disk
+/// before the rename, the replaced file is kept as `<path>.bak`, and the rename itself is synced.
+pub(crate) fn persist_durably(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    tmp.as_file().sync_all()?;
+    keep_backup(path);
+    tmp.persist(path).map_err(|e| e.error)?;
+    sync_parent(path);
+    Ok(())
+}
+
+/// Keeps the current, non-empty `path` as `<path>.bak` (a hard link, so nothing is copied: the
+/// rename that follows gives `path` a new file and leaves this one to the backup).
+pub(crate) fn keep_backup(path: &Path) {
+    if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        let bak = backup_of(path);
+        let _ = std::fs::remove_file(&bak);
+        if std::fs::hard_link(path, &bak).is_err() {
+            let _ = std::fs::copy(path, &bak);
+        }
+    }
+}
+
+/// Makes a rename in `path`'s folder durable (best effort).
+pub(crate) fn sync_parent(path: &Path) {
+    if let Some(dir) = path.parent()
+        && let Ok(dir) = std::fs::File::open(dir)
+    {
+        let _ = dir.sync_all();
+    }
+}
+
+/// Reads `path`, or its `.bak` when `path` is empty: what a power cut during an unsynced save
+/// leaves behind. Any other unreadable content is reported, never silently replaced.
+pub(crate) fn read_or_backup(path: &Path) -> std::io::Result<Vec<u8>> {
+    let bytes = std::fs::read(path)?;
+    if bytes.is_empty()
+        && let Ok(bak) = std::fs::read(backup_of(path))
+        && !bak.is_empty()
+    {
+        return Ok(bak);
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_moved_vault_adopts_its_newest_previous_preferences_and_templates() {
+        let (oldest, old, new) = (
+            PathBuf::from("/a/Notes"),
+            PathBuf::from("/b/Notes"),
+            PathBuf::from("/c/Vault"),
+        );
+        let mut s = super::Settings::default();
+        s.vault_preferences.insert(
+            oldest.clone(),
+            serde_json::json!({ "agents_folder": "Oldest" }),
+        );
+        s.vault_preferences
+            .insert(old.clone(), serde_json::json!({ "agents_folder": "Bots" }));
+        s.templates
+            .insert(oldest.clone(), serde_json::json!({ "folder": "Tpl" }));
+        assert!(s.adopt_moved_vault(&new, &[oldest.clone(), old.clone()]));
+        assert_eq!(s.vault_preferences[&new]["agents_folder"], "Bots");
+        assert_eq!(s.templates[&new]["folder"], "Tpl");
+        // The old entries stay; what the new folder has is never replaced.
+        assert_eq!(s.vault_preferences[&old]["agents_folder"], "Bots");
+        s.vault_preferences
+            .insert(new.clone(), serde_json::json!({ "agents_folder": "Mine" }));
+        assert!(!s.adopt_moved_vault(&new, std::slice::from_ref(&old)));
+        assert_eq!(s.vault_preferences[&new]["agents_folder"], "Mine");
+        // A vault that never moved adopts nothing.
+        assert!(!s.adopt_moved_vault(Path::new("/d/Other"), &[]));
+    }
+
     #[test]
     fn fallible_mutation_preserves_unreadable_and_rejected_state() {
         let dir = tempfile::tempdir().unwrap();
@@ -469,5 +592,23 @@ mod tests {
         assert!(s.bookmarks(Path::new("/b")).is_empty());
         s.set_bookmarks(a, vec![]);
         assert!(!s.bookmarks.contains_key(a));
+    }
+
+    #[test]
+    fn a_settings_file_emptied_by_a_power_cut_comes_back_from_its_backup() {
+        let d = tempfile::tempdir().unwrap();
+        for daily in ["One", "Two"] {
+            Settings::try_update_in(d.path(), |s| {
+                s.other.insert("daily".into(), serde_json::json!(daily));
+                Ok(((), true))
+            })
+            .unwrap();
+        }
+        std::fs::write(d.path().join(SETTINGS_FILE), "").unwrap();
+        let s = Settings::try_load_in(d.path()).unwrap();
+        assert_eq!(s.other["daily"], "One");
+        // Anything else that can't be read is still reported, not replaced.
+        std::fs::write(d.path().join(SETTINGS_FILE), "{ half").unwrap();
+        assert!(Settings::try_load_in(d.path()).is_err());
     }
 }

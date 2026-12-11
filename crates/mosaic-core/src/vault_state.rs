@@ -1,6 +1,7 @@
 //! Per-vault state Mosaic keeps outside the vault, next to its history in Application Support,
 //! under the vault's id (see `vault_id`): `vaults/<id>/rules.json` (agents' folder rules),
-//! `bookmarks.json`, `tessera-state.json` (the scheduler's bookkeeping, rewritten every 30 s) and
+//! `bookmarks.json`, `tessera-state.json` (the scheduler's pauses and settings, and its heartbeat,
+//! rewritten every 30 s), `tessera-runs.json` (the run history, written only when a run changes),
 //! `tessera-requests.json` (runs other processes asked the app to start; see `tessera`) and
 //! `workflow-approvals.json` (the workflow definitions the person allowed to run on their own here;
 //! see `workflow_approval`).
@@ -24,8 +25,16 @@ use unicode_normalization::UnicodeNormalization;
 pub const RULES_FILE: &str = "rules.json";
 pub const BOOKMARKS_FILE: &str = "bookmarks.json";
 pub const TESSERA_FILE: &str = "tessera-state.json";
+/// The run history, kept apart so the scheduler's heartbeat doesn't rewrite it. Older versions kept
+/// the runs in `TESSERA_FILE`: they are read from there until this file exists.
+pub const TESSERA_RUNS_FILE: &str = "tessera-runs.json";
 pub const REQUESTS_FILE: &str = "tessera-requests.json";
 pub const APPROVALS_FILE: &str = "workflow-approvals.json";
+/// Present while this Mac has no folder rules of its own for a vault it didn't make the id of (see
+/// `rules_unconfirmed`).
+pub const UNCONFIRMED_FILE: &str = "rules-unconfirmed";
+/// The rule paths (`path_key`) whose folder agents' checks have seen exist (see `vanished_rule`).
+pub const SEEN_FILE: &str = "rule-folders-seen.json";
 
 /// Workflow definitions the person allowed to run without them on this Mac (see `workflow_approval`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -57,23 +66,21 @@ impl VaultState {
 
     /// `open` with the Application Support folder given (tests).
     pub fn open_in(root: &Path, support: &Path) -> Result<Self> {
-        let vault = vault_id::identify(root)?;
-        Self::at(support, root, &vault.id, vault.moved_from.as_deref())
+        let vault = vault_id::identify_with(root, Some(support))?;
+        Self::at(support, root, &vault)
     }
 
     /// `peek` with the Application Support folder given (tests).
     pub fn peek_in(root: &Path, support: &Path) -> Result<Option<Self>> {
         match vault_id::peek(root)? {
-            Some(vault) => {
-                Self::at(support, root, &vault.id, vault.moved_from.as_deref()).map(Some)
-            }
+            Some(vault) => Self::at(support, root, &vault).map(Some),
             None => Ok(None),
         }
     }
 
-    fn at(support: &Path, root: &Path, id: &str, moved_from: Option<&Path>) -> Result<Self> {
-        let state = Self::in_dir(support.join("vaults").join(id))?;
-        state.migrate(support, root, moved_from)?;
+    fn at(support: &Path, root: &Path, vault: &vault_id::VaultIdentity) -> Result<Self> {
+        let state = Self::in_dir(support.join("vaults").join(&vault.id))?;
+        state.migrate(support, root, vault)?;
         Ok(state)
     }
 
@@ -100,7 +107,8 @@ impl VaultState {
                 .read::<TesseraSettings>(TESSERA_FILE)
                 .ok()
                 .flatten()
-                .is_some_and(|t| t.last_checked != 0 || !t.runs.is_empty());
+                .is_some_and(|t| t.last_checked != 0 || !t.runs.is_empty())
+                || self.dir.join(TESSERA_RUNS_FILE).exists();
             self.write(
                 APPROVALS_FILE,
                 &WorkflowApprovals {
@@ -131,7 +139,11 @@ impl VaultState {
 
     /// Copies this vault's entries out of settings.json once. If settings.json can't be read, nothing
     /// is copied and the error is returned, so agents are refused rather than run without rules.
-    fn migrate(&self, support: &Path, root: &Path, moved_from: Option<&Path>) -> Result<()> {
+    /// A copy (or a vault that lost its id file) starts with the folder rules of the vault it came
+    /// from. A vault that already had an id but has no rules on this Mac (opened on another Mac,
+    /// restored, copied from a vault whose state isn't here) is marked `rules_unconfirmed`.
+    fn migrate(&self, support: &Path, root: &Path, vault: &vault_id::VaultIdentity) -> Result<()> {
+        let moved_from = vault.moved_from.as_deref();
         if self.dir.join(RULES_FILE).exists() {
             return Ok(());
         }
@@ -153,9 +165,19 @@ impl VaultState {
                 .map(|r| settings.bookmarks[&r].clone())
                 .unwrap_or_default();
             self.write(BOOKMARKS_FILE, &bookmarks)?;
-            let rules = pick(&|r| settings.agent_rules.contains_key(r))
-                .map(|r| settings.agent_rules[&r].clone())
-                .unwrap_or_default();
+            let inherited = match &vault.copied_from {
+                Some(id) => Self {
+                    dir: support.join("vaults").join(id),
+                }
+                .read::<Vec<AgentRule>>(RULES_FILE)?,
+                None => None,
+            };
+            let legacy = pick(&|r| settings.agent_rules.contains_key(r))
+                .map(|r| settings.agent_rules[&r].clone());
+            if inherited.is_none() && legacy.is_none() && !vault.new {
+                self.write(UNCONFIRMED_FILE, &())?;
+            }
+            let rules = inherited.or(legacy).unwrap_or_default();
             self.write(RULES_FILE, &rules)
         })
     }
@@ -174,7 +196,65 @@ impl VaultState {
         for r in &mut rules {
             r.path = r.path.nfc().collect();
         }
-        self.write(RULES_FILE, &rules)
+        self.write(RULES_FILE, &rules)?;
+        // Only folders of current rules are remembered: a rule removed and made again later for a
+        // folder that doesn't exist yet isn't taken for a vanished one.
+        if let Some(seen) = self.read::<Vec<String>>(SEEN_FILE)? {
+            let keys: Vec<String> = rules.iter().map(|r| path_key(&r.path)).collect();
+            let kept: Vec<String> = seen.into_iter().filter(|k| keys.contains(k)).collect();
+            self.write(SEEN_FILE, &kept)?;
+        }
+        // The person has set the rules for this vault here.
+        match std::fs::remove_file(self.dir.join(UNCONFIRMED_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(
+                self.dir.join(UNCONFIRMED_FILE).display().to_string(),
+                e,
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a rule's folder that existed is gone now (renamed, moved or deleted outside
+    /// Mosaic): its content may be unprotected wherever it went. `exists` tells whether a rule's
+    /// path is on disk; one seen for the first time is remembered. A rule whose folder was never
+    /// seen (made before its folder) doesn't count.
+    pub fn vanished_rule(
+        &self,
+        rules: &[AgentRule],
+        exists: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        let seen: Vec<String> = self.read(SEEN_FILE)?.unwrap_or_default();
+        let mut found = Vec::new();
+        let mut vanished = false;
+        for rule in rules {
+            let key = path_key(&rule.path);
+            if exists(&rule.path) {
+                if !seen.contains(&key) {
+                    found.push(key);
+                }
+            } else if seen.contains(&key) {
+                vanished = true;
+            }
+        }
+        if !found.is_empty() {
+            self.locked(|| {
+                let mut seen: Vec<String> = self.read(SEEN_FILE)?.unwrap_or_default();
+                for key in found {
+                    if !seen.contains(&key) {
+                        seen.push(key);
+                    }
+                }
+                self.write(SEEN_FILE, &seen)
+            })?;
+        }
+        Ok(vanished)
+    }
+
+    /// Whether the rules were never set on this Mac for a vault that already existed: it may have
+    /// had hidden folders elsewhere (another Mac, a copy whose original's state isn't here, a
+    /// restore), which agents would now see. Cleared by setting the rules, even to none.
+    pub fn rules_unconfirmed(&self) -> bool {
+        self.dir.join(UNCONFIRMED_FILE).exists()
     }
 
     pub fn bookmarks(&self) -> Result<Vec<String>> {
@@ -194,19 +274,151 @@ impl VaultState {
         })
     }
 
-    /// The scheduler's state; only a missing file starts from the defaults.
+    /// The scheduler's state: its control file and its run history. A missing file starts from the
+    /// defaults. One that can't be read is set aside (`<name>.broken-<unix time>`) and replaced by the
+    /// defaults, with a `notice` saying so; broken pauses come back as "everything paused".
     pub fn tessera(&self) -> Result<TesseraSettings> {
-        Ok(self.read(TESSERA_FILE)?.unwrap_or_default())
+        match self.load_tessera(false) {
+            Ok((cfg, _)) => Ok(cfg),
+            Err(Broken::Io(e)) => Err(e),
+            Err(Broken::Parse) => self.locked(|| {
+                let (cfg, recovered) = self.recover_tessera()?;
+                if recovered {
+                    self.save_tessera(&cfg, None)?;
+                }
+                Ok(cfg)
+            }),
+        }
     }
 
     /// Read, mutate and persist under the same cross-process lock. Never replace a stale snapshot.
+    /// Only the files whose part changed are written: the runs first, then the control file.
     pub fn update_tessera<T>(&self, change: impl FnOnce(&mut TesseraSettings) -> T) -> Result<T> {
         self.locked(|| {
-            let mut state = self.tessera()?;
+            let (mut state, recovered) = self.recover_tessera()?;
+            let before = (!recovered).then(|| Saved::of(&state));
             let result = change(&mut state);
-            self.write(TESSERA_FILE, &state)?;
+            self.save_tessera(&state, before.as_ref())?;
             Ok(result)
         })
+    }
+
+    /// Like `update_tessera`, for a change to the control part only (pauses, limits, the
+    /// heartbeat): the run history is neither read nor written. `change` sees no runs.
+    pub fn update_tessera_control<T>(
+        &self,
+        change: impl FnOnce(&mut TesseraSettings) -> T,
+    ) -> Result<T> {
+        self.locked(|| {
+            let control = match self.parse::<TesseraSettings>(TESSERA_FILE) {
+                Ok(Some(state)) if self.dir.join(TESSERA_RUNS_FILE).exists() => state,
+                // Still to be split, missing or broken: the whole state, which migrates or
+                // recovers it.
+                _ => {
+                    let (mut state, recovered) = self.recover_tessera()?;
+                    let before = (!recovered).then(|| Saved::of(&state));
+                    let runs = std::mem::take(&mut state.runs);
+                    let result = change(&mut state);
+                    state.runs = runs;
+                    self.save_tessera(&state, before.as_ref())?;
+                    return Ok(result);
+                }
+            };
+            let mut state = TesseraSettings {
+                runs: Vec::new(),
+                ..control
+            };
+            let before = control_json(&state)?;
+            let result = change(&mut state);
+            let after = control_json(&state)?;
+            if after != before {
+                self.write_raw(TESSERA_FILE, &after)?;
+            }
+            Ok(result)
+        })
+    }
+
+    /// The state as stored, or why it can't be read. `recover` sets broken files aside (the lock
+    /// must be held).
+    fn load_tessera(&self, recover: bool) -> std::result::Result<(TesseraSettings, bool), Broken> {
+        let mut recovered = false;
+        let mut notices = Vec::new();
+        let mut cfg = match self.parse::<TesseraSettings>(TESSERA_FILE) {
+            Ok(cfg) => cfg.unwrap_or_default(),
+            Err(Broken::Parse) if recover => {
+                let aside = self.set_aside(TESSERA_FILE).map_err(Broken::Io)?;
+                recovered = true;
+                notices.push(format!(
+                    "Mosaic couldn't read its workflow settings and set them aside as {aside}. Automatic workflows are paused until you resume them."
+                ));
+                TesseraSettings {
+                    paused: true,
+                    ..TesseraSettings::default()
+                }
+            }
+            Err(e) => return Err(e),
+        };
+        match self.parse::<Vec<crate::settings::AgentRun>>(TESSERA_RUNS_FILE) {
+            Ok(Some(runs)) => cfg.runs = runs,
+            // Not split yet: the runs are still in the control file.
+            Ok(None) => {}
+            Err(Broken::Parse) if recover => {
+                let aside = self.set_aside(TESSERA_RUNS_FILE).map_err(Broken::Io)?;
+                recovered = true;
+                cfg.runs = Vec::new();
+                notices.push(format!(
+                    "Mosaic couldn't read the workflow run history and set it aside as {aside}. New runs start a new history."
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+        if !notices.is_empty() {
+            cfg.notice = Some(notices.join(" "));
+        }
+        Ok((cfg, recovered))
+    }
+
+    /// `load_tessera`, setting broken files aside. Holds the lock.
+    fn recover_tessera(&self) -> Result<(TesseraSettings, bool)> {
+        self.load_tessera(true).map_err(|e| match e {
+            Broken::Io(e) => e,
+            Broken::Parse => Error::Invalid("the workflow state can't be read".into()),
+        })
+    }
+
+    /// Writes what changed since `before` (everything without it): the runs first and synced, so a
+    /// crash before the control file is written never loses them, then the control file without
+    /// the runs.
+    fn save_tessera(&self, state: &TesseraSettings, before: Option<&Saved>) -> Result<()> {
+        let now = Saved::of(state);
+        let split = self.dir.join(TESSERA_RUNS_FILE).exists();
+        if !split || before.is_none_or(|b| b.runs != now.runs) {
+            self.write_raw(TESSERA_RUNS_FILE, &now.runs)?;
+        }
+        if !split || before.is_none_or(|b| b.control != now.control) {
+            self.write_raw(TESSERA_FILE, &now.control)?;
+        }
+        Ok(())
+    }
+
+    /// Renames a file that can't be read out of the way; returns its new name.
+    fn set_aside(&self, name: &str) -> Result<String> {
+        let aside = format!("{name}.broken-{}", chrono::Utc::now().timestamp());
+        std::fs::rename(self.dir.join(name), self.dir.join(&aside))
+            .map_err(|e| Error::io(self.dir.join(name).display().to_string(), e))?;
+        Ok(aside)
+    }
+
+    /// Reads a JSON file: `None` if missing, `Broken::Parse` if it isn't what it should be.
+    fn parse<T: DeserializeOwned>(&self, name: &str) -> std::result::Result<Option<T>, Broken> {
+        let path = self.dir.join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| Broken::Parse),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Broken::Io(Error::io(path.display().to_string(), e))),
+        }
     }
 
     /// When the scheduler's state was last written: lets the app notice another process's change
@@ -241,7 +453,7 @@ impl VaultState {
 
     fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
         let path = self.dir.join(name);
-        match std::fs::read(&path) {
+        match crate::settings::read_or_backup(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(|e| Error::Invalid(format!("{} can't be read: {e}", path.display()))),
@@ -252,12 +464,17 @@ impl VaultState {
 
     /// Written whole, then renamed over the old file: a half-written file is never seen.
     fn write<T: Serialize + ?Sized>(&self, name: &str, value: &T) -> Result<()> {
-        let io = |e: std::io::Error| Error::io(self.dir.join(name).display().to_string(), e);
         let json = serde_json::to_vec_pretty(value).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.write_raw(name, &json)
+    }
+
+    /// Written whole and synced to disk, then renamed over the old file: neither a half-written
+    /// file nor (after a power loss) an empty one is ever seen.
+    fn write_raw(&self, name: &str, json: &[u8]) -> Result<()> {
+        let io = |e: std::io::Error| Error::io(self.dir.join(name).display().to_string(), e);
         let mut tmp = tempfile::NamedTempFile::new_in(&self.dir).map_err(io)?;
-        std::io::Write::write_all(&mut tmp, &json).map_err(io)?;
-        tmp.persist(self.dir.join(name)).map_err(|e| io(e.error))?;
-        Ok(())
+        std::io::Write::write_all(&mut tmp, json).map_err(io)?;
+        crate::settings::persist_durably(tmp, &self.dir.join(name)).map_err(io)
     }
 
     /// Serializes read-modify-write between the app, the CLI and MCP servers.
@@ -276,6 +493,37 @@ impl VaultState {
     }
 }
 
+/// Why a state file couldn't be read.
+enum Broken {
+    Io(Error),
+    /// It isn't valid: set aside when recovering.
+    Parse,
+}
+
+/// The scheduler's state as its two files hold it.
+struct Saved {
+    control: Vec<u8>,
+    runs: Vec<u8>,
+}
+
+impl Saved {
+    fn of(state: &TesseraSettings) -> Self {
+        Saved {
+            control: control_json(state).unwrap_or_default(),
+            runs: serde_json::to_vec(&state.runs).unwrap_or_default(),
+        }
+    }
+}
+
+/// The control file: the state without its runs.
+fn control_json(state: &TesseraSettings) -> Result<Vec<u8>> {
+    let mut value = serde_json::to_value(state).map_err(|e| Error::Invalid(e.to_string()))?;
+    if let Some(map) = value.as_object_mut() {
+        map.remove("runs");
+    }
+    serde_json::to_vec_pretty(&value).map_err(|e| Error::Invalid(e.to_string()))
+}
+
 fn support() -> Result<PathBuf> {
     app_support_dir().ok_or_else(|| Error::Invalid("HOME is not set".into()))
 }
@@ -287,12 +535,26 @@ fn unreadable_settings(e: &std::io::Error) -> Error {
 /// The folder rules agents get for the vault at `root`: from its state, or from settings.json while
 /// the vault has no id yet. Never writes into the vault.
 pub fn rules_for(root: &Path) -> Result<Vec<AgentRule>> {
-    match VaultState::peek(root)? {
-        Some(state) => state.rules(),
-        None => Settings::try_load()
-            .map(|s| s.agent_rules(root))
-            .map_err(|e| unreadable_settings(&e)),
+    rules_in(root, &support()?)
+}
+
+/// `rules_for` with the Application Support folder given (tests). A copy the app hasn't opened
+/// yet, or a vault whose id file went missing, gets the rules of the vault it came from.
+pub fn rules_in(root: &Path, support: &Path) -> Result<Vec<AgentRule>> {
+    if let Some(state) = VaultState::peek_in(root, support)? {
+        return state.rules();
     }
+    if let Some(id) = vault_id::fallback_id(root, support)? {
+        let from = VaultState {
+            dir: support.join("vaults").join(id),
+        };
+        if let Some(rules) = from.read(RULES_FILE)? {
+            return Ok(rules);
+        }
+    }
+    Settings::try_load_in(support)
+        .map(|s| s.agent_rules(root))
+        .map_err(|e| unreadable_settings(&e))
 }
 
 /// The vault's bookmarks, read the same way as `rules_for`.
@@ -548,14 +810,87 @@ mod tests {
     }
 
     #[test]
-    fn malformed_scheduler_state_is_preserved() {
+    fn a_broken_control_file_is_set_aside_and_workflows_pause() {
         let dir = tempfile::tempdir().unwrap();
         let state = VaultState::in_dir(dir.path().into()).unwrap();
-        let path = dir.path().join(TESSERA_FILE);
-        std::fs::write(&path, "{broken").unwrap();
-        assert!(state.tessera().is_err());
-        assert!(state.update_tessera(|s| s.paused = true).is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "{broken");
+        state.update_tessera(|s| s.runs = vec![run(1)]).unwrap();
+        // A crash or a full disk left the file truncated.
+        std::fs::write(dir.path().join(TESSERA_FILE), "{broken").unwrap();
+        let cfg = state.tessera().unwrap();
+        assert!(cfg.paused);
+        assert_eq!(cfg.runs.len(), 1);
+        let notice = cfg.notice.unwrap();
+        assert!(notice.contains("paused"), "{notice}");
+        let aside: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("tessera-state.json.broken-"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(&aside[0])).unwrap(),
+            "{broken"
+        );
+        // From then on it works as before, and remembers the notice until it is dismissed.
+        state.update_tessera(|s| s.last_checked = 5).unwrap();
+        let cfg = state.tessera().unwrap();
+        assert!(cfg.paused && cfg.notice.is_some() && cfg.last_checked == 5);
+        state.update_tessera_control(|s| s.notice = None).unwrap();
+        assert!(state.tessera().unwrap().notice.is_none());
+    }
+
+    #[test]
+    fn a_broken_run_history_is_set_aside_and_the_pauses_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = VaultState::in_dir(dir.path().into()).unwrap();
+        state
+            .update_tessera(|s| {
+                s.paused_agents = vec!["digest".into()];
+                s.runs = vec![run(1)];
+            })
+            .unwrap();
+        std::fs::write(dir.path().join(TESSERA_RUNS_FILE), "[{").unwrap();
+        let changed = state.update_tessera(|s| s.runs.len()).unwrap();
+        assert_eq!(changed, 0);
+        let cfg = state.tessera().unwrap();
+        assert!(!cfg.paused);
+        assert_eq!(cfg.paused_agents, ["digest"]);
+        assert!(cfg.notice.unwrap().contains("run history"));
+    }
+
+    #[test]
+    fn runs_move_to_their_own_file_and_the_heartbeat_leaves_them_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written by an older Mosaic: the runs are in the control file.
+        let old = serde_json::json!({"paused": true, "last_checked": 7, "runs": [run(1)]});
+        std::fs::write(dir.path().join(TESSERA_FILE), old.to_string()).unwrap();
+        let state = VaultState::in_dir(dir.path().into()).unwrap();
+        assert_eq!(state.tessera().unwrap().runs.len(), 1);
+
+        state
+            .update_tessera_control(|s| s.last_checked = 8)
+            .unwrap();
+        let control = std::fs::read_to_string(dir.path().join(TESSERA_FILE)).unwrap();
+        assert!(!control.contains("\"runs\""), "{control}");
+        let cfg = state.tessera().unwrap();
+        assert_eq!((cfg.runs.len(), cfg.last_checked, cfg.paused), (1, 8, true));
+
+        // The heartbeat writes the small file only.
+        let runs = dir.path().join(TESSERA_RUNS_FILE);
+        std::fs::write(
+            &runs,
+            format!("{}\n", std::fs::read_to_string(&runs).unwrap()),
+        )
+        .unwrap();
+        let before = std::fs::read(&runs).unwrap();
+        state
+            .update_tessera_control(|s| s.last_checked = 9)
+            .unwrap();
+        state.update_tessera(|s| s.paused = false).unwrap();
+        assert_eq!(std::fs::read(&runs).unwrap(), before);
+        state.update_tessera(|s| s.runs.clear()).unwrap();
+        assert_ne!(std::fs::read(&runs).unwrap(), before);
+        assert_eq!(state.tessera().unwrap().last_checked, 9);
     }
 
     #[test]
@@ -650,6 +985,143 @@ mod tests {
         );
     }
 
+    /// A Finder duplicate of the vault at `root`: a new folder holding the same `vault.json`.
+    fn duplicate(root: &Path, to: &Path) -> PathBuf {
+        let copy = folder(
+            to.parent().unwrap(),
+            &to.file_name().unwrap().to_string_lossy(),
+        );
+        std::fs::create_dir_all(copy.join(".mosaic")).unwrap();
+        std::fs::copy(
+            root.join(crate::vault_id::FILE),
+            copy.join(crate::vault_id::FILE),
+        )
+        .unwrap();
+        copy
+    }
+
+    #[test]
+    fn a_copy_of_a_vault_keeps_its_folder_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, root) = (folder(d.path(), "support"), folder(d.path(), "Vault"));
+        let hidden = vec![rule("Private", Access::Hidden)];
+        let original = VaultState::open_in(&root, &support).unwrap();
+        original.set_rules(hidden.clone()).unwrap();
+        let copy = duplicate(&root, &d.path().join("Vault copy"));
+        // An agent reaching the copy before the app does gets the original's rules.
+        assert_eq!(rules_in(&copy, &support).unwrap(), hidden);
+        let copied = VaultState::open_in(&copy, &support).unwrap();
+        assert_eq!(copied.rules().unwrap(), hidden);
+        assert!(!copied.rules_unconfirmed());
+        assert_ne!(
+            crate::vault_id::peek(&copy).unwrap().unwrap().id,
+            crate::vault_id::peek(&root).unwrap().unwrap().id
+        );
+        // Each changes its own rules from then on.
+        copied.set_rules(vec![]).unwrap();
+        assert_eq!(original.rules().unwrap(), hidden);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_is_a_copy_even_when_the_original_moved_too() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, root) = (folder(d.path(), "support"), folder(d.path(), "Notes"));
+        let hidden = vec![rule("Private", Access::Hidden)];
+        VaultState::open_in(&root, &support)
+            .unwrap()
+            .set_rules(hidden.clone())
+            .unwrap();
+        let id = crate::vault_id::peek(&root).unwrap().unwrap().id;
+        let copy = duplicate(&root, &d.path().join("Notes copy"));
+        std::fs::rename(&root, d.path().join("Notes old")).unwrap();
+        std::fs::rename(&copy, d.path().join("Notes new")).unwrap();
+        let (old, new) = (
+            std::fs::canonicalize(d.path().join("Notes old")).unwrap(),
+            std::fs::canonicalize(d.path().join("Notes new")).unwrap(),
+        );
+        assert!(VaultState::peek_in(&new, &support).unwrap().is_none());
+        assert_eq!(rules_in(&new, &support).unwrap(), hidden);
+        let copied = VaultState::open_in(&new, &support).unwrap();
+        let moved = VaultState::open_in(&old, &support).unwrap();
+        assert_eq!(crate::vault_id::peek(&old).unwrap().unwrap().id, id);
+        assert_ne!(crate::vault_id::peek(&new).unwrap().unwrap().id, id);
+        assert_eq!(copied.rules().unwrap(), hidden);
+        assert_eq!(moved.rules().unwrap(), hidden);
+    }
+
+    #[test]
+    fn a_vault_that_lost_its_id_file_keeps_its_folder_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, root) = (folder(d.path(), "support"), folder(d.path(), "Vault"));
+        let hidden = vec![rule("Private", Access::Hidden)];
+        VaultState::open_in(&root, &support)
+            .unwrap()
+            .set_rules(hidden.clone())
+            .unwrap();
+        let id = crate::vault_id::peek(&root).unwrap().unwrap().id;
+        // A sync that drops dot-folders.
+        std::fs::remove_dir_all(root.join(".mosaic")).unwrap();
+        assert_eq!(rules_in(&root, &support).unwrap(), hidden);
+        let state = VaultState::open_in(&root, &support).unwrap();
+        assert_eq!(state.rules().unwrap(), hidden);
+        assert!(!state.rules_unconfirmed());
+        assert_ne!(crate::vault_id::peek(&root).unwrap().unwrap().id, id);
+    }
+
+    #[test]
+    fn a_known_vault_without_rules_on_this_mac_is_marked_until_they_are_set() {
+        let d = tempfile::tempdir().unwrap();
+        let (here, elsewhere) = (folder(d.path(), "here"), folder(d.path(), "elsewhere"));
+        let root = folder(d.path(), "Vault");
+        // Opened first on another Mac (another Application Support folder).
+        VaultState::open_in(&root, &elsewhere)
+            .unwrap()
+            .set_rules(vec![rule("Private", Access::Hidden)])
+            .unwrap();
+        assert!(
+            !VaultState::open_in(&root, &elsewhere)
+                .unwrap()
+                .rules_unconfirmed()
+        );
+        let state = VaultState::open_in(&root, &here).unwrap();
+        assert!(state.rules().unwrap().is_empty());
+        assert!(state.rules_unconfirmed());
+        // Setting the rules here, even to none, confirms them.
+        state.set_rules(vec![]).unwrap();
+        assert!(!state.rules_unconfirmed());
+        // A vault Mosaic has never seen starts without the mark.
+        let fresh = folder(d.path(), "Fresh");
+        assert!(
+            !VaultState::open_in(&fresh, &here)
+                .unwrap()
+                .rules_unconfirmed()
+        );
+    }
+
+    #[test]
+    fn only_a_ruled_folder_that_was_seen_counts_as_vanished() {
+        let d = tempfile::tempdir().unwrap();
+        let (support, root) = (folder(d.path(), "support"), folder(d.path(), "Vault"));
+        let state = VaultState::open_in(&root, &support).unwrap();
+        let rules = vec![
+            rule("Private", Access::Hidden),
+            rule("Reports", Access::Review),
+        ];
+        let on_disk = |present: &'static [&'static str]| {
+            move |p: &str| present.iter().any(|q| path_key(q) == path_key(p))
+        };
+        // `Reports` was ruled before it was made: never seen, so missing is fine.
+        assert!(!state.vanished_rule(&rules, on_disk(&["Private"])).unwrap());
+        assert!(state.vanished_rule(&rules, on_disk(&[])).unwrap());
+        // Removing the rule forgets the folder; ruled again before it exists, it doesn't count.
+        state
+            .set_rules(vec![rule("Reports", Access::Review)])
+            .unwrap();
+        state.set_rules(rules.clone()).unwrap();
+        assert!(!state.vanished_rule(&rules, on_disk(&[])).unwrap());
+    }
+
     #[test]
     fn a_vault_without_an_id_is_left_alone() {
         let d = tempfile::tempdir().unwrap();
@@ -711,6 +1183,8 @@ mod tests {
             },
             subject: None,
             reply: None,
+            pid: None,
+            warnings: None,
         });
         state.update_tessera(|state| *state = t.clone()).unwrap();
         assert_eq!(state.tessera().unwrap().last_checked, 99);
@@ -808,5 +1282,23 @@ mod tests {
         assert!(copy_moved_rules(&mut list, "", "X").is_empty());
         assert!(!forget_moved_rules(&mut list, "", "X"));
         assert!(copy_moved_rules(&mut list, "A/deeper", "Z").is_empty());
+    }
+
+    #[test]
+    fn a_state_file_emptied_by_a_power_cut_comes_back_from_its_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let root = folder(d.path(), "Vault");
+        let support = folder(d.path(), "support");
+        let state = VaultState::open_in(&root, &support).unwrap();
+        for note in ["A.md", "B.md"] {
+            state
+                .update_bookmarks(|b| {
+                    b.push(note.into());
+                    true
+                })
+                .unwrap();
+        }
+        std::fs::write(state.dir.join(BOOKMARKS_FILE), "").unwrap();
+        assert_eq!(state.bookmarks().unwrap(), vec!["A.md"]);
     }
 }

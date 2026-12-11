@@ -239,23 +239,11 @@ fn warn_unknown_scopes(may_change: &[String]) {
 /// connect". Its tools then explain what to do, and the vault opens as soon as it can.
 fn serve_mcp(vault: Option<PathBuf>, mode: mcp::VaultMode, may_change: Vec<String>) -> Result<()> {
     let root = vault.clone().or_else(|| Settings::load().last_vault);
-    let ws = match root.as_deref().map(Workspace::open) {
-        Some(Ok(ws)) => {
-            let mut ws = ws.validating().with_source(Source::Agent);
-            if !may_change.is_empty() {
-                ws = ws.with_change_allowlist(may_change.clone());
-            }
-            // As `mcp` does for each vault it opens later: a workflow run's changes carry its run.
-            if let Ok(Some(run)) = mosaic_core::tessera::parent_run_from_env() {
-                ws = ws.with_run(run);
-            }
-            // The index is shared with the app (WAL); an incremental sync keeps results current.
-            // A failure here is retried before index-backed calls, so it must not stop the server.
-            if let Err(e) = ws.sync(|_, _| {}) {
-                eprintln!("mosaic: indexing the vault failed, retrying on use: {e}");
-            }
-            Some(ws)
-        }
+    let restricted = (!may_change.is_empty()).then_some(may_change.as_slice());
+    // Not indexed before serving: the client gets its handshake answer at once (see
+    // `mcp::open_for_agent`).
+    let ws = match root.as_deref().map(|r| mcp::open_for_agent(r, restricted)) {
+        Some(Ok(ws)) => Some(ws),
         Some(Err(e)) => {
             eprintln!(
                 "mosaic: can't open vault {}: {e}",
@@ -281,9 +269,11 @@ fn vault_path(flag: Option<PathBuf>) -> Result<PathBuf> {
     }
     match Settings::load().last_vault {
         Some(p) if p.is_dir() => Ok(p),
-        _ => bail!(
-            "no vault given: pass --vault <folder>, set MOSAIC_VAULT, or open a vault in the Mosaic app once"
-        ),
+        // `no_vault` in --json output, like the app and the MCP server.
+        _ => Err(Error::NoVault(
+            "no vault given: pass --vault <folder>, set MOSAIC_VAULT, or open a vault in the Mosaic app once".into(),
+        )
+        .into()),
     }
 }
 
@@ -443,6 +433,15 @@ enum BackupCmd {
 fn main() {
     let cli = Cli::parse();
     let json = cli.json;
+    mosaic_core::diag::set_process(if matches!(cli.cmd, Cmd::Mcp) {
+        "mcp"
+    } else {
+        "cli"
+    });
+    mosaic_core::diag::install_panic_hook(None);
+    if matches!(cli.cmd, Cmd::Mcp) {
+        mcp::log_warnings_to_stderr();
+    }
     if let Err(e) = run(cli) {
         if json {
             let body = match e.downcast_ref::<Error>() {
@@ -544,18 +543,17 @@ fn run(cli: Cli) -> Result<()> {
         return serve_mcp(cli.vault, mode, cli.may_change);
     }
     let root = vault_path(cli.vault)?;
-    let source = if matches!(cli.cmd, Cmd::Mcp) {
-        Source::Agent
-    } else {
-        Source::Cli
-    };
+    // `mcp` returned above, so everything below runs as the command line.
     let mut ws = Workspace::open(&root)
         .with_context(|| format!("opening vault {}", root.display()))?
         .validating()
-        .with_source(source);
+        .with_source(Source::Cli);
     if !cli.may_change.is_empty() {
         ws = ws.with_change_allowlist(cli.may_change.clone());
     }
+    // One agent session across `mosaic` commands: its proposals stay its own (see
+    // `PROPOSAL_SESSION_ENV`).
+    ws = ws.with_proposal_session(&mosaic_core::api::proposal_session_token());
     let json = cli.json;
     // The index is shared with the app (WAL); an incremental sync is fast and keeps results current.
     let needs_index = matches!(
@@ -569,6 +567,8 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Outline { .. }
             | Cmd::Rename { .. }
             | Cmd::Move { .. }
+            // Undoing a rename renames back, rewriting links found through the index.
+            | Cmd::Undo { .. }
     );
     if needs_index {
         ws.sync(|_, _| {})?;
@@ -617,12 +617,14 @@ fn run(cli: Cli) -> Result<()> {
                 ),
             })
         }
-        Cmd::Search { query, limit } => print(json, &ws.search(&query.join(" "), limit)?, |hits| {
-            hits.iter()
-                .map(|h| format!("{}\n    {}", h.path, h.snippet.replace('\n', " ")))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }),
+        Cmd::Search { query, limit } => {
+            print(json, &marked(ws.search(&query.join(" "), limit)?), |hits| {
+                hits.iter()
+                    .map(|h| format!("{}\n    {}", h.path, h.snippet.replace('\n', " ")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        }
         Cmd::Query { query } => print(json, &ws.query(&query.join(" "))?, |r| {
             let mut lines: Vec<String> = r
                 .rows
@@ -958,7 +960,8 @@ fn run(cli: Cli) -> Result<()> {
                 None => format!("undone: {}", u.path),
             })
         }
-        Cmd::Preferences => print(json, &ws.vault_preferences()?, |p| {
+        // As agents see them: paths in folders hidden from agents are left out.
+        Cmd::Preferences => print(json, &ws.revised_vault_preferences()?.value, |p| {
             serde_json::to_string_pretty(p).expect("preferences")
         }),
         Cmd::Guide => unreachable!(),
@@ -974,4 +977,25 @@ fn failed_links(r: &mosaic_core::api::Renamed) -> String {
         .iter()
         .map(|f| format!("\ncouldn't update links in {}: {}", f.path, f.error))
         .collect()
+}
+
+/// Search hits with their matches in `**`, as a terminal or a script reads them.
+fn marked(mut hits: Vec<mosaic_core::index::SearchHit>) -> Vec<mosaic_core::index::SearchHit> {
+    for h in &mut hits {
+        h.snippet = h.snippet_marked("**", "**");
+    }
+    hits
+}
+
+#[cfg(test)]
+mod may_change_tests {
+    use super::*;
+
+    /// The app passes each workflow's `may-change` entry as `--may-change=<entry>`, so one that
+    /// starts with "-" is a value, not an unknown option that stops the server.
+    #[test]
+    fn a_may_change_entry_starting_with_a_hyphen_is_a_value() {
+        let cli = Cli::try_parse_from(["mosaic", "--may-change=-archive", "mcp"]).unwrap();
+        assert_eq!(cli.may_change, ["-archive"]);
+    }
 }

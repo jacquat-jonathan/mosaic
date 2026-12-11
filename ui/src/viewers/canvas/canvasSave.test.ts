@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { commitDoc, toFlow } from "./CanvasEditor";
+import { commitDoc, draggedMove, fileStamp, reconcileFlow, toFlow } from "./CanvasEditor";
 import { detectCanvasFormat, parseCanvas, serializeCanvas } from "./jsonCanvas";
 
 // Opens a canvas, lets `change` act on the flow as the editor would, and saves it like the editor does.
@@ -121,4 +121,66 @@ test("removing a card's shape, icon or border removes the field from the file", 
   expect(node).not.toHaveProperty("icon");
   expect(node).not.toHaveProperty("border");
   expect(node.custom).toBe("kept");
+});
+
+test("a canvas changed on disk is taken into the open flow, keeping selection and untouched cards", () => {
+  const before = parseCanvas(OBSIDIAN);
+  const open = toFlow(before, "Board.canvas", () => {});
+  // What the open editor has: card a selected and measured, the connection selected.
+  open.nodes = open.nodes.map((n) =>
+    n.id === "a" ? { ...n, selected: true, measured: { width: 250, height: 60 } } : n,
+  );
+  open.edges = open.edges.map((e) => ({ ...e, selected: true }));
+  const untouched = open.nodes.find((n) => n.id === "g")!;
+  // An agent rewrites card b's text and adds a card.
+  const after = parseCanvas(
+    OBSIDIAN.replace('"file":"Notes/Plan.md"', '"file":"Notes/Other.md"').replace(
+      '"height":60}',
+      '"height":60},\n\t\t{"id":"c","type":"text","text":"New","x":0,"y":300,"width":100,"height":60}',
+    ),
+  );
+  const next = reconcileFlow(
+    open,
+    toFlow(after, "Board.canvas", () => {}),
+  );
+  expect(next.nodes.map((n) => n.id)).toEqual(["g", "a", "c", "b"]);
+  expect(next.nodes.find((n) => n.id === "g")).toBe(untouched);
+  expect(next.nodes.find((n) => n.id === "a")?.selected).toBe(true);
+  expect(next.nodes.find((n) => n.id === "b")?.data.node.file).toBe("Notes/Other.md");
+  expect(next.edges[0].selected).toBe(true);
+  // A card whose size changed on disk takes the new size, not the one measured before.
+  const resized = parseCanvas(OBSIDIAN.replace('"width":250,"height":60', '"width":300,"height":90'));
+  const grown = reconcileFlow(
+    open,
+    toFlow(resized, "Board.canvas", () => {}),
+  ).nodes.find((n) => n.id === "a");
+  expect(grown?.measured).toEqual({ width: 300, height: 90 });
+  expect(grown?.selected).toBe(true);
+  // A card removed on disk leaves the flow.
+  const removed = parseCanvas(OBSIDIAN.replace(/\n\t\t\{"id":"g"[^\n]*/, "").replace('"color":"4"},', '"color":"4"}'));
+  expect(
+    reconcileFlow(
+      open,
+      toFlow(removed, "Board.canvas", () => {}),
+    ).nodes.map((n) => n.id),
+  ).toEqual(["a", "b"]);
+});
+
+test("only a dragged card snaps to the others, not one resized from its left or top edge", () => {
+  const drag = { id: "a", type: "position" as const, position: { x: 3, y: 4 }, dragging: true };
+  expect(draggedMove([drag])).toBe(drag);
+  expect(draggedMove([{ ...drag, dragging: false }])).not.toBeNull();
+  // What React Flow's resizer sends with the new size: a position without `dragging`.
+  expect(draggedMove([{ id: "a", type: "position" as const, position: { x: 3, y: 4 } }])).toBeNull();
+  expect(draggedMove([drag, { ...drag, id: "b" }])).toBeNull();
+});
+
+test("a file card reads its file again only when that file changes", () => {
+  const entry = (path: string, mtime: number, size = 10) => ({ path, mtime, size });
+  const before = fileStamp([entry("Notes/Plan.md", 1), entry("Board.canvas", 1)], "Notes/Plan.md");
+  // The canvas's own autosave (or any other file) changes nothing for the card.
+  expect(fileStamp([entry("Notes/Plan.md", 1), entry("Board.canvas", 2, 99)], "Notes/Plan.md")).toBe(before);
+  expect(fileStamp([entry("Notes/Plan.md", 2)], "Notes/Plan.md")).not.toBe(before);
+  expect(fileStamp([entry("Notes/Plan.md", 1, 11)], "Notes/Plan.md")).not.toBe(before);
+  expect(fileStamp([], "Notes/Plan.md")).toBeNull();
 });

@@ -306,7 +306,7 @@ describe("planner calendar container", () => {
     act(() => invoke(childProps.sources, "onClose"));
 
     fireEvent.click(screen.getByRole("button", { name: "New event" }));
-    expect(screen.getByTestId("event-editor")).toBeTruthy();
+    expect(await screen.findByTestId("event-editor")).toBeTruthy();
     act(() => invoke(childProps.eventEditor, "onClose"));
     fireEvent.click(screen.getByRole("button", { name: "New event" }));
     act(() => invoke(childProps.eventEditor, "onDone"));
@@ -357,7 +357,7 @@ describe("planner calendar container", () => {
       allDaySession = calendarRange.work_sessions[1].session;
 
     act(() => invoke(childProps.week, "onEvent", timed.series_id, timed.occurrence_key));
-    expect(screen.getByTestId("event-editor")).toBeTruthy();
+    expect(await screen.findByTestId("event-editor")).toBeTruthy();
     act(() => invoke(childProps.week, "onEmptyRange", "2026-10-29", 8.5, 10));
     await act(async () => invoke(childProps.week, "onEventResize", timed, 30));
     await waitFor(() => expect(api.updatePlannerEvent).toHaveBeenCalled());
@@ -383,7 +383,7 @@ describe("planner calendar container", () => {
     await waitFor(() => expect(api.updatePlannerEvent).toHaveBeenCalled());
 
     act(() => invoke(childProps.week, "onSession", timedSession));
-    expect(screen.getByTestId("session-editor")).toBeTruthy();
+    expect(await screen.findByTestId("session-editor")).toBeTruthy();
     act(() => invoke(childProps.sessionEditor, "onReload"));
     act(() => invoke(childProps.sessionEditor, "onClose"));
     act(() => invoke(childProps.week, "onSession", timedSession));
@@ -413,6 +413,12 @@ describe("planner calendar container", () => {
     act(() => invoke(childProps.week, "onTaskDrop", "missing", "2026-10-30", 13));
     act(() => invoke(childProps.tray, "onSchedule", task));
     await waitFor(() => expect(api.createPlannerWorkSession).toHaveBeenCalled());
+    // A task estimated at three hours gets a three-hour session.
+    act(() => invoke(childProps.tray, "onSchedule", { ...task, estimate_minutes: 180 }));
+    await waitFor(() => {
+      const input = vi.mocked(api.createPlannerWorkSession).mock.lastCall![0];
+      expect(Date.parse(input.end_value) - Date.parse(input.start_value)).toBe(3 * 3_600_000);
+    });
 
     act(() => invoke(childProps.week, "onOverlay", external));
     expect(screen.getByTestId("overlay-details")).toBeTruthy();
@@ -425,6 +431,24 @@ describe("planner calendar container", () => {
     await waitFor(() => expect(api.cancelPlannerEventOccurrence).toHaveBeenCalled());
     act(() => invoke(childProps.week, "onEventDelete", timed));
     await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
+  });
+
+  it("shows a moved session at its new time with its new revision before the reload comes back", async () => {
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(api.plannerCalendarRange).toHaveBeenCalled());
+    const moved = calendarRange.work_sessions[0].session,
+      written = { ...moved, start_value: "2026-10-30T09:00:00Z", end_value: "2026-10-30T10:00:00Z", revision: 9 };
+    vi.mocked(api.updatePlannerWorkSession).mockResolvedValue(written);
+    // The reload after the write never finishes here.
+    vi.mocked(api.plannerCalendarRange).mockReturnValue(new Promise(() => {}));
+    act(() => invoke(childProps.week, "onSessionMove", moved, "2026-10-30", 9));
+    await waitFor(() => {
+      const shown = (childProps.week as { data: PlannerCalendarRange }).data.work_sessions.find(
+        (item) => item.session.id === moved.id,
+      );
+      expect(shown?.session).toMatchObject({ start_value: written.start_value, revision: 9 });
+    });
   });
 
   it("imports, exports and reports calendar operation failures", async () => {
@@ -453,6 +477,53 @@ describe("planner calendar container", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh calendar" }));
     expect(await screen.findByText("refresh failed")).toBeTruthy();
   });
+  it("loads the weekend after the visible week and points at what it holds", async () => {
+    vi.mocked(api.plannerCalendarRange).mockImplementation(async (from, to) => {
+      const saturday = new Date(`${to}T12:00:00`);
+      saturday.setDate(saturday.getDate() - 1);
+      const day = saturday.toISOString().slice(0, 10);
+      return {
+        ...calendarRange,
+        from,
+        to,
+        events: [event({ all_day: true, occurrence_key: day, start_value: day, end_value: to })],
+      };
+    });
+    render(<CalendarView initialMode="week" />);
+    const chip = await screen.findByRole("button", { name: /· 1 item$/ });
+    const [from, to] = vi.mocked(api.plannerCalendarRange).mock.calls[0];
+    expect(new Date(`${from}T12:00:00`).getDay()).toBe(1);
+    expect(new Date(`${to}T12:00:00`).getDay()).toBe(0);
+    fireEvent.click(chip);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/^(Saturday|Sat)/);
+  });
+
+  it("keeps an editor with unsaved changes open when the person chooses to stay", async () => {
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await act(async () => invoke(childProps.week, "onEvent", "series-1", "2026-10-28"));
+    expect(await screen.findByTestId("event-editor")).toBeTruthy();
+    const opened = childProps.eventEditor as { series: { id: string } | null };
+    const leave = vi.fn().mockResolvedValue(false);
+    act(() => invoke(childProps.eventEditor, "onDraft", { dirty: () => true, leave }));
+    await act(async () => invoke(childProps.week, "onEvent", "series-recurring", "2026-10-28"));
+    expect(leave).toHaveBeenCalled();
+    expect((childProps.eventEditor as { series: { id: string } | null }).series?.id).toBe(opened.series?.id);
+    await act(async () => invoke(childProps.eventEditor, "onClose"));
+    expect(screen.getByTestId("event-editor")).toBeTruthy();
+  });
+
+  it("says which events can't be shown instead of hiding them silently", async () => {
+    vi.mocked(api.plannerCalendarRange).mockResolvedValue({
+      ...calendarRange,
+      skipped: [{ event_id: "busy", title: "Busy", reason: "calendar recurrence is too costly to expand" }],
+    });
+    render(<CalendarView initialMode="week" />);
+    expect(
+      await screen.findByText(/1 event can't be shown here: Busy \(calendar recurrence is too costly to expand\)/),
+    ).toBeTruthy();
+  });
+
   it("day failures remain explicit and can be retried", async () => {
     vi.mocked(api.plannerCalendarRange).mockRejectedValue(new Error("calendar offline"));
     render(<CalendarView initialMode="day" />);

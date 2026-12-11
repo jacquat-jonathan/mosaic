@@ -50,6 +50,11 @@ pub const RUN_ENV: &str = "MOSAIC_TESSERA_RUN";
 pub struct TesseraStatus {
     pub paused: bool,
     pub max_chain_depth: u8,
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub max_run_minutes: u32,
+    /// Something to tell the person about the workflow state, such as a file that couldn't be read.
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub notice: Option<String>,
     pub agents: Vec<WorkflowAgent>,
     pub runs: Vec<AgentRun>,
 }
@@ -105,7 +110,7 @@ impl From<RequestChain> for Chain {
 
 /// What makes a workflow's triggers unusable, if anything.
 pub fn trigger_error(agent: &Agent) -> Option<String> {
-    let mut errors = Vec::new();
+    let mut errors: Vec<String> = agent.definition_error.iter().cloned().collect();
     if let Some(schedule) = &agent.schedule
         && let Err(e) = crate::schedule::parse(schedule)
     {
@@ -145,6 +150,8 @@ pub fn status(
     Ok(TesseraStatus {
         paused: cfg.paused,
         max_chain_depth: cfg.max_chain_depth,
+        max_run_minutes: cfg.max_run_minutes,
+        notice: cfg.notice,
         agents,
         runs: cfg.runs,
     })
@@ -247,14 +254,44 @@ pub fn subject_record(subject: &RunSubject) -> SubjectRecord {
     }
 }
 
-/// Keeps the newest 100 records, and every waiting run however old. A `"running"` one isn't
-/// protected: if Mosaic quit during the run it stays that way, and would never go.
+/// Keeps the newest 100 records, and every waiting or running one however old, so a run in
+/// progress always finds its record. One left running when Mosaic quit is ended when the vault is
+/// next opened (`reclaim_running`).
 pub fn trim_runs(runs: &mut Vec<AgentRun>) {
     let mut newer = 0;
     runs.retain(|run| {
         newer += 1;
-        newer <= MAX_RUNS || run.status == "queued"
+        newer <= MAX_RUNS || run.status == "queued" || run.status == "running"
     });
+}
+
+/// Ends as `interrupted` the records left `running` by a run that can't still be going: not
+/// `live` in this process, and either from no other process that is still `alive`, or older than
+/// any run can last (`max_run_minutes`, with a margin). Returns whether any changed.
+pub fn reclaim_running(
+    cfg: &mut TesseraSettings,
+    now: i64,
+    own_pid: u32,
+    live: impl Fn(u64) -> bool,
+    alive: impl Fn(u32) -> bool,
+) -> bool {
+    let longest = i64::from(cfg.max_run_minutes) * 60 + 10 * 60;
+    let mut changed = false;
+    for run in cfg.runs.iter_mut().filter(|r| r.status == "running") {
+        let elsewhere = run
+            .pid
+            .is_some_and(|pid| pid != own_pid && alive(pid) && now - run.started < longest);
+        if live(run.id) || elsewhere {
+            continue;
+        }
+        run.status = "interrupted".into();
+        run.finished = Some(now);
+        run.pid = None;
+        run.error
+            .get_or_insert_with(|| "Mosaic quit or stopped during this run.".into());
+        changed = true;
+    }
+    changed
 }
 
 /// The only way a waiting record changes status, so a start and a cancel can't both win. If `run` is
@@ -422,13 +459,56 @@ pub fn scheduler_active(cfg: &TesseraSettings, now: i64) -> bool {
 /// Pause or resume every workflow. Refused under an allowlist without `agents:`.
 pub fn pause_all(ws: &Workspace, state: &VaultState, paused: bool) -> Result<()> {
     ws.check_app_write(AppScope::Agents)?;
-    state.update_tessera(|cfg| cfg.paused = paused)
+    state.update_tessera_control(|cfg| cfg.paused = paused)
+}
+
+/// Keeps a paused workflow paused when its file or folder moves from `from` to `to` (normalized
+/// paths): its pause is stored under its name, which comes from the file name unless the definition
+/// gives `name:`. Returns whether a pause moved.
+pub fn follow_agent_move(ws: &Workspace, state: &VaultState, from: &str, to: &str) -> Result<bool> {
+    let folder = ws.vault_preferences()?.agents_folder;
+    let renamed: Vec<(String, String)> = ws
+        .agents()?
+        .into_iter()
+        .filter_map(|agent| {
+            let suffix = agent.path.strip_prefix(to)?;
+            if !(suffix.is_empty() || suffix.starts_with('/')) {
+                return None;
+            }
+            let before = format!("{from}{suffix}");
+            let (title, skill_folder) = crate::agents::agent_file(&folder, &before)?;
+            let text = ws.files.read(&agent.path).ok()?.content?;
+            let old = crate::agents::parse_agent(&before, &title, skill_folder, &text).name;
+            (old != agent.name).then_some((old, agent.name))
+        })
+        .collect();
+    if renamed.is_empty() {
+        return Ok(false);
+    }
+    state.update_tessera_control(|cfg| {
+        let mut moved = false;
+        for (old, new) in &renamed {
+            if let Some(i) = cfg.paused_agents.iter().position(|n| n == old) {
+                cfg.paused_agents.remove(i);
+                if !cfg.paused_agents.contains(new) {
+                    cfg.paused_agents.push(new.clone());
+                }
+                moved = true;
+            }
+        }
+        moved
+    })
+}
+
+/// Clears the workflow state's notice once the person has seen it.
+pub fn dismiss_notice(state: &VaultState) -> Result<()> {
+    state.update_tessera_control(|cfg| cfg.notice = None)
 }
 
 /// Pause or resume one workflow, by name. Refused under an allowlist without `agents:`.
 pub fn pause_agent(ws: &Workspace, state: &VaultState, name: &str, paused: bool) -> Result<()> {
     ws.check_app_write(AppScope::Agents)?;
-    state.update_tessera(|cfg| {
+    state.update_tessera_control(|cfg| {
         cfg.paused_agents.retain(|n| n != name);
         if paused {
             cfg.paused_agents.push(name.to_string());
@@ -534,12 +614,17 @@ fn parse_parent_run(raw: Option<&std::ffi::OsStr>) -> Result<Option<u64>> {
 
 /// The `--may-change` entries the app passes to a workflow run's `mosaic mcp`: the workflow's own,
 /// minus `agents:` (a scheduled agent never controls Tessera, even if its front matter names the
-/// scope), or a marker that allows no folders when nothing is left.
+/// scope) and, without `web: true`, minus `subscriptions:` (adding a feed downloads from any web
+/// address), or a marker that allows no folders when nothing is left.
 pub fn workflow_may_change(agent: &Agent) -> Vec<String> {
     let mut entries: Vec<String> = agent
         .may_change
         .iter()
-        .filter(|e| AppScope::parse(e) != Some(AppScope::Agents))
+        .filter(|e| match AppScope::parse(e) {
+            Some(AppScope::Agents) => false,
+            Some(AppScope::Subscriptions) => agent.web,
+            _ => true,
+        })
         .cloned()
         .collect();
     if entries.is_empty() {
@@ -579,17 +664,35 @@ impl Control {
     }
 }
 
-/// Live transcripts the app holds replace the stored ones of runs still in progress.
-pub fn with_transcripts(
+/// The runs as the app's status lists them: each with the number of its failed tool calls
+/// (`warnings`, from the live transcript of a run in progress), but without its transcript, which
+/// is fetched for one run at a time (`transcript_of`). A status is asked for on every change, so
+/// it stays small however long the logs are.
+pub fn without_transcripts(
     mut cfg: TesseraSettings,
-    live: impl Fn(u64) -> Option<RunTranscript>,
+    live: impl Fn(u64) -> Option<usize>,
 ) -> TesseraSettings {
     for run in &mut cfg.runs {
-        if let Some(t) = live(run.id) {
-            run.transcript = t;
-        }
+        let transcript = std::mem::take(&mut run.transcript);
+        run.warnings = Some(live(run.id).unwrap_or_else(|| transcript.failed_tools()) as u32);
     }
     cfg
+}
+
+/// A run's transcript: the live one of a run in progress, else the stored one.
+pub fn transcript_of(
+    cfg: &TesseraSettings,
+    id: u64,
+    live: Option<RunTranscript>,
+) -> Result<RunTranscript> {
+    if let Some(live) = live {
+        return Ok(live);
+    }
+    cfg.runs
+        .iter()
+        .find(|run| run.id == id)
+        .map(|run| run.transcript.clone())
+        .ok_or_else(|| Error::Invalid("This run is unavailable.".into()))
 }
 
 #[cfg(test)]
@@ -1054,12 +1157,131 @@ mod tests {
         assert_eq!(runs.len(), 100);
         assert_eq!(runs[99].id, 100);
 
-        // Left "running" when Mosaic quit: it goes like a finished one.
+        // A run in progress keeps its record, however many newer ones arrive, so its result is
+        // never dropped.
         let mut runs = finished(100);
         runs.push(run_as(500, "running"));
         trim_runs(&mut runs);
-        assert_eq!(runs.len(), 100);
-        assert!(runs.iter().all(|r| r.id != 500));
+        assert_eq!(runs.len(), 101);
+        assert_eq!(runs[100].id, 500);
+    }
+
+    #[test]
+    fn the_status_counts_failed_tool_calls_and_leaves_transcripts_out() {
+        let mut done = run_as(1, "done");
+        done.transcript.push(ChatEvent::ToolDone {
+            id: "a".into(),
+            error: Some("Denied".into()),
+            review: None,
+        });
+        done.transcript.push(ChatEvent::Text {
+            text: "x".repeat(1000),
+        });
+        let cfg = TesseraSettings {
+            runs: vec![run_as(2, "running"), done],
+            ..TesseraSettings::default()
+        };
+        let live = RunTranscript {
+            events: vec![ChatEvent::Text {
+                text: "live".into(),
+            }],
+            truncated: false,
+        };
+        assert_eq!(transcript_of(&cfg, 2, Some(live.clone())).unwrap(), live);
+        assert_eq!(transcript_of(&cfg, 1, None).unwrap().events.len(), 2);
+        assert!(transcript_of(&cfg, 3, None).is_err());
+
+        let shown = without_transcripts(cfg, |id| (id == 2).then_some(4));
+        assert!(shown.runs.iter().all(|r| r.transcript.events.is_empty()));
+        assert_eq!(shown.runs[0].warnings, Some(4));
+        assert_eq!(shown.runs[1].warnings, Some(1));
+    }
+
+    #[test]
+    fn a_paused_workflow_stays_paused_when_its_file_is_renamed() {
+        let f = fixture();
+        let folder = f.ws.vault_preferences().unwrap().agents_folder;
+        pause_agent(&f.ws, &f.state, "digest", true).unwrap();
+        let (from, to) = (
+            format!("{folder}/digest.md"),
+            format!("{folder}/Daily digest.md"),
+        );
+        f.ws.files.rename(&from, &to, true).unwrap();
+        assert!(follow_agent_move(&f.ws, &f.state, &from, &to).unwrap());
+        assert_eq!(f.state.tessera().unwrap().paused_agents, ["daily-digest"]);
+        // A later workflow named like the old one isn't paused by the old entry.
+        f.ws.files
+            .create(&format!("{folder}/digest.md"), "Summarize.")
+            .unwrap();
+        let status = stored_status(&f.ws, &f.state).unwrap();
+        let paused = |name: &str| {
+            status
+                .agents
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap()
+                .paused
+        };
+        assert!(paused("daily-digest") && !paused("digest"));
+
+        // A name set in the definition doesn't change with the file: nothing to follow.
+        let named = format!("{folder}/named.md");
+        f.ws.files
+            .create(&named, "---\nname: Fixed\n---\nGo.")
+            .unwrap();
+        let moved = format!("{folder}/renamed.md");
+        f.ws.files.rename(&named, &moved, true).unwrap();
+        assert!(!follow_agent_move(&f.ws, &f.state, &named, &moved).unwrap());
+    }
+
+    #[test]
+    fn runs_left_running_are_ended_unless_still_going() {
+        let now = 10_000;
+        let running = |id: u64, pid: Option<u32>, started: i64| AgentRun {
+            pid,
+            started,
+            ..run_as(id, "running")
+        };
+        let mut cfg = TesseraSettings {
+            runs: vec![
+                running(1, None, now - 60),      // an older record, no owner
+                running(2, Some(7), now - 60),   // this process, not running any more
+                running(3, Some(7), now - 60),   // this process, still running
+                running(4, Some(8), now - 60),   // another app process, alive
+                running(5, Some(9), now - 60),   // another app process, gone
+                running(6, Some(8), now - 7200), // longer than any run lasts: the pid was reused
+                run_as(7, "done"),
+            ],
+            ..TesseraSettings::default()
+        };
+        assert!(reclaim_running(
+            &mut cfg,
+            now,
+            7,
+            |id| id == 3,
+            |pid| pid == 8
+        ));
+        let status: Vec<&str> = cfg.runs.iter().map(|r| r.status.as_str()).collect();
+        assert_eq!(
+            status,
+            [
+                "interrupted",
+                "interrupted",
+                "running",
+                "running",
+                "interrupted",
+                "interrupted",
+                "done"
+            ]
+        );
+        assert!(cfg.runs[0].finished == Some(now) && cfg.runs[0].error.is_some());
+        assert!(!reclaim_running(
+            &mut cfg,
+            now,
+            7,
+            |id| id == 3,
+            |pid| pid == 8
+        ));
     }
 
     #[test]
@@ -1149,6 +1371,7 @@ mod tests {
             summary: format!("Read {path}"),
             path: Some(path.into()),
             writes,
+            mutates: writes,
         }
     }
 

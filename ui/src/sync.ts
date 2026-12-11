@@ -3,7 +3,7 @@
 import { vaultOperation } from "./state/vaultSession";
 import { api, onSettingsChanged, onVaultChanged } from "./ipc/api";
 import { parentOf, useVault } from "./state/vault";
-import { useWorkspace } from "./state/workspace";
+import { isOwnWriteEcho, useWorkspace } from "./state/workspace";
 import { loadVaultPreferences, useVaultPreferences, vaultPrefs } from "./state/vaultPreferences";
 import { isHiddenPath } from "./hidden";
 import type { Entry } from "./ipc/types";
@@ -62,12 +62,13 @@ export function startVaultSync(): Promise<() => void> {
     if (next.root === prev.root && !!next.value.show_hidden_files !== !!prev.value.show_hidden_files)
       void useVault.getState().refresh();
   });
-  return onVaultChanged(({ paths, hidden_paths = [], root_missing }) => {
+  return onVaultChanged(({ paths, hidden_paths = [], root_missing, renames = [] }) => {
     const current = vaultOperation();
     useVault.setState({ offline: root_missing });
     if (root_missing) return;
-    // Hidden paths never cost a full reload of the tree: only their folders are listed again.
-    if (paths.length) {
+    // Hidden paths never cost a full reload of the tree: only their folders are listed again. Nor does
+    // the echo of the app's own save: its entry was updated when the save returned.
+    if (paths.some((p) => !isOwnWriteEcho(p))) {
       clearTimeout(treeTimer);
       treeTimer = setTimeout(() => {
         if (current()) void useVault.getState().refresh();
@@ -79,6 +80,8 @@ export function startVaultSync(): Promise<() => void> {
     }
     if (paths.some((p) => p === vaultPrefs().agents_folder || p.startsWith(`${vaultPrefs().agents_folder}/`)))
       mirrorAgentsSoon();
+    // Moves made by an agent or the CLI: open tabs, unsaved edits and pending saves follow the file.
+    for (const [from, to] of renames) useWorkspace.getState().renamed(from, to);
     const ws = useWorkspace.getState();
     const changed = [...paths, ...hidden_paths];
     for (const open of Object.keys(ws.buffers)) {

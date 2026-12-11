@@ -65,3 +65,19 @@ test("file kinds cover extensionless and unknown paths", () => {
   expect(isTextKind("other")).toBe(false);
   expect(isTextKind("markdown")).toBe(true);
 });
+
+test("resolving many links reads the file list once, not once per link", () => {
+  const list = files(...Array.from({ length: 2000 }, (_, i) => `Folder ${i % 40}/Note ${i}.md`));
+  let reads = 0;
+  const counted = new Proxy(list, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  for (const e of list)
+    expect(resolveLink(linkTextFor(e.path, counted, "Folder 1/Here.md"), counted, "Folder 1/Here.md")).toBe(e.path);
+  expect(reads).toBeLessThanOrEqual(list.length);
+  // A new array (the vault changed) is indexed afresh.
+  expect(resolveLink("Added", [...list, ...files("Added.md")], null)).toBe("Added.md");
+});

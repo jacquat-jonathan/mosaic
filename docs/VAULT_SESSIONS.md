@@ -30,17 +30,24 @@ failed open restores the last vault's layout. Reconnects preserve dirty buffers 
 invalidating old acknowledgements, then save them again. Quitting and closing the main
 window go through the same flush (`src-tauri/src/quit.rs`).
 
-Commands that change a vault by relative path or by per-vault id take the activation's
+Commands that change a vault (or read state the UI keeps per vault) take the activation's
 `generation` and are refused with `stale_session` in any other activation
-(`AppState::get_for`): `write_file`, `make_dir`, `rename_path`, `delete_path`,
-`copy_path`, `import_file` (`x-generation` header), `set_bookmarks`, `set_agent_rules`,
-`fix_links`, `restore_version`, `undo_change`, `accept_proposal`, `reject_proposal` and
-`tessera_approve`.
+(`AppState::get_for`): `write_file`, `create_file`, `append_file`, `make_dir`, `rename_path`,
+`delete_path`, `copy_path`, `import_file` (`x-generation` header), `set_bookmarks`,
+`set_agent_rules`, `set_vault_preferences`, `set_template_config`, `create_note`,
+`link_mention`, `set_task`, `set_task_workflow`, `carry_over`, `mirror_agents`, `fix_links`,
+`restore_version`, `undo_change`, `accept_proposal`, `reject_proposal`, `index_health`,
+`rebuild_index`, every `planner_*` command (reads included) and every workflow command:
+`tessera_status`, `tessera_transcript`, `tessera_pending_approvals`, `tessera_approve`,
+`tessera_run`, `tessera_run_on` (the activation the item was chosen in), `tessera_test_event`,
+`tessera_cancel_waiting`, `tessera_stop`, `tessera_pause_all`, `tessera_pause_agent`,
+`tessera_set_max_chain_depth`, `tessera_set_max_run_minutes` and `tessera_dismiss_notice`. A
+run log captures its activation when it opens. None of them takes a root string any more: a
+root check can't tell A → B → A apart.
 `ui/src/ipc/api.ts` fills it from `sessionGeneration()` unless the caller captured it
-when the person acted. Still unguarded: `create_file`, `append_file` and
-`set_vault_preferences` (root string check only), `index_health` and `rebuild_index`
-(root), the planner commands, `link_mention`, `set_task`, `set_task_workflow`,
-`carry_over`, `create_note`, `set_template_config`, `mirror_agents` and `tessera_*`.
+when the person acted: forms capture it when they open, vault preferences when they load, and
+the planner's task, epic, event and work-session editors and its import and archive dialogs when
+they open.
 
 The browser mock emits the same session fields as the native host. Legacy test
 fixtures without a token are accepted only while their active fixture has no token.

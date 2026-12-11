@@ -58,6 +58,7 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
             parent_id: Some(child.id.clone()),
             status: TaskStatus::New,
             position: 1024,
+            before_id: None,
         },
     );
     assert!(cycle.unwrap_err().to_string().contains("cycle"));
@@ -77,6 +78,7 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
                 parent_id: None,
                 status: TaskStatus::InProgress,
                 position: 2048,
+                before_id: None,
             },
         )
         .unwrap();
@@ -169,6 +171,432 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
         "cancelled",
         "reopening must not recreate or reactivate sessions"
     );
+}
+
+fn fresh_task(store: &PlannerStore, id: &str) -> PlannerTask {
+    store
+        .list_tasks(true, true)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap()
+}
+
+#[test]
+fn completing_counts_open_grandchildren_but_not_those_under_an_archived_subtask() {
+    let mut store = in_memory();
+    let a = task(&mut store, None, None, "A");
+    let b = task(&mut store, None, Some(a.id.clone()), "B");
+    let c = task(&mut store, None, Some(b.id.clone()), "C");
+    // B is done but its own subtask C is not: completing A still needs a confirmation.
+    store
+        .complete_task(&b.id, b.revision, true, FutureSessionPolicy::Keep)
+        .unwrap();
+    let a = fresh_task(&store, &a.id);
+    let refused = store
+        .complete_task(&a.id, a.revision, false, FutureSessionPolicy::Keep)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("1 incomplete subtasks"), "{refused}");
+
+    // Archiving B hides C from the Board, so C no longer blocks completing A.
+    let b = fresh_task(&store, &b.id);
+    store.archive_task(&b.id, b.revision).unwrap();
+    assert!(fresh_task(&store, &c.id).archived_at.is_none());
+    let done = store
+        .complete_task(&a.id, a.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    assert_eq!(done.status, TaskStatus::Done);
+}
+
+#[test]
+fn trash_is_listed_without_asking_for_archived_items() {
+    let mut store = in_memory();
+    let active = epic(&mut store, "Active");
+    let archived = epic(&mut store, "Archived");
+    let archived = store.archive_epic(&archived.id, archived.revision).unwrap();
+    let trashed = epic(&mut store, "Trashed");
+    let trashed = store.archive_epic(&trashed.id, trashed.revision).unwrap();
+    store.trash_epic(&trashed.id, trashed.revision).unwrap();
+    let ids = |epics: Vec<Epic>| epics.into_iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(store.list_epics(false, true).unwrap()),
+        vec![active.id.clone(), trashed.id.clone()]
+    );
+    assert_eq!(
+        ids(store.list_epics(true, false).unwrap()),
+        vec![active.id.clone(), archived.id.clone()]
+    );
+
+    let kept = task(&mut store, None, None, "Kept");
+    let binned = task(&mut store, None, None, "Binned");
+    let binned = store.archive_task(&binned.id, binned.revision).unwrap();
+    store.trash_task(&binned.id, binned.revision).unwrap();
+    let listed: Vec<String> = store
+        .list_tasks(false, true)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(listed, vec!["Kept", "Binned"]);
+    assert_eq!(store.list_tasks(false, false).unwrap()[0].id, kept.id);
+
+    let event = store
+        .create_event(CreateEvent {
+            title: "Binned event".into(),
+            description: String::new(),
+            location: String::new(),
+            meeting_url: None,
+            participants: Vec::new(),
+            epic_id: None,
+            color: None,
+            all_day: true,
+            start_value: "2026-03-27".into(),
+            end_value: "2026-03-28".into(),
+            timezone: "Europe/Zurich".into(),
+            recurrence_rule: None,
+        })
+        .unwrap();
+    let event = store.archive_event(&event.id, event.revision).unwrap();
+    store.trash_event(&event.id, event.revision).unwrap();
+    assert_eq!(store.list_events(false, true).unwrap()[0].id, event.id);
+    assert!(store.list_events(true, false).unwrap().is_empty());
+}
+
+#[test]
+fn complete_and_reopen_check_the_current_status() {
+    let mut store = in_memory();
+    let item = task(&mut store, None, None, "Review");
+    let refused = store.reopen_task(&item.id, item.revision).unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    let session = store.create_work_session(session_on(&item.id)).unwrap();
+    // The person keeps the future session when completing.
+    let done = store
+        .complete_task(&item.id, item.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    let history = store.activity("task", &item.id).unwrap().len();
+    let again = store
+        .complete_task(&item.id, done.revision, false, FutureSessionPolicy::Cancel)
+        .unwrap_err();
+    assert!(matches!(again, Error::Invalid(_)), "{again}");
+    assert_eq!(store.activity("task", &item.id).unwrap().len(), history);
+    assert_eq!(fresh_task(&store, &item.id).revision, done.revision);
+    let sessions = store.list_work_sessions(Some(&item.id), true).unwrap();
+    assert_eq!(sessions[0].id, session.id);
+    assert_eq!(sessions[0].state, "planned");
+}
+
+#[test]
+fn moving_a_parent_within_its_epic_leaves_subtasks_alone() {
+    let mut store = in_memory();
+    let first = epic(&mut store, "First");
+    let second = epic(&mut store, "Second");
+    let parent = task(&mut store, Some(first.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(first.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    let moved = store
+        .move_task(
+            &parent.id,
+            MoveTask {
+                expected_revision: parent.revision,
+                epic_id: Some(first.id.clone()),
+                parent_id: None,
+                status: TaskStatus::InProgress,
+                position: 4096,
+                before_id: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(fresh_task(&store, &child.id).revision, child.revision);
+    assert_eq!(store.activity("task", &child.id).unwrap().len(), 1);
+
+    store
+        .move_task(
+            &parent.id,
+            MoveTask {
+                expected_revision: moved.revision,
+                epic_id: Some(second.id.clone()),
+                parent_id: None,
+                status: TaskStatus::InProgress,
+                position: 4096,
+                before_id: None,
+            },
+        )
+        .unwrap();
+    let child = fresh_task(&store, &child.id);
+    assert_eq!(child.epic_id.as_deref(), Some(second.id.as_str()));
+    assert_eq!(store.activity("task", &child.id).unwrap().len(), 2);
+}
+
+#[test]
+fn extreme_positions_are_refused_so_later_creates_keep_working() {
+    let mut store = in_memory();
+    let item = task(&mut store, None, None, "Last");
+    let refused = store
+        .move_task(
+            &item.id,
+            MoveTask {
+                expected_revision: item.revision,
+                epic_id: None,
+                parent_id: None,
+                status: TaskStatus::New,
+                position: 9_223_372_036_854_775_000,
+                before_id: None,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    store
+        .move_task(
+            &item.id,
+            MoveTask {
+                expected_revision: item.revision,
+                epic_id: None,
+                parent_id: None,
+                status: TaskStatus::New,
+                position: tasks::MAX_POSITION,
+                before_id: None,
+            },
+        )
+        .unwrap();
+    task(&mut store, None, None, "Still possible");
+
+    let lane = epic(&mut store, "Lane");
+    let refused = store
+        .update_epic(
+            &lane.id,
+            UpdateEpic {
+                expected_revision: lane.revision,
+                title: None,
+                description: None,
+                color: None,
+                position: Some(i64::MIN),
+                before_id: None,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    epic(&mut store, "Another lane");
+}
+
+fn column(store: &PlannerStore) -> Vec<String> {
+    store
+        .list_tasks(false, false)
+        .unwrap()
+        .into_iter()
+        .map(|task| task.title)
+        .collect()
+}
+
+fn before(task: &PlannerTask, before_id: &str) -> MoveTask {
+    MoveTask {
+        expected_revision: task.revision,
+        epic_id: task.epic_id.clone(),
+        parent_id: task.parent_id.clone(),
+        status: task.status,
+        position: 0,
+        before_id: Some(before_id.into()),
+    }
+}
+
+#[test]
+fn moving_before_a_task_renumbers_the_column_in_one_step() {
+    let mut store = in_memory();
+    let a = task(&mut store, None, None, "A");
+    let b = task(&mut store, None, None, "B");
+    let c = task(&mut store, None, None, "C");
+    // A gap is left between A and B: only C changes.
+    let c = store.move_task(&c.id, before(&c, &b.id)).unwrap();
+    assert_eq!(column(&store), ["A", "C", "B"]);
+    assert_eq!(fresh_task(&store, &a.id).revision, a.revision);
+    // No gap left between A and C: moving B before C renumbers the column in the same
+    // transaction, and B gets one history entry.
+    let c = store
+        .move_task(
+            &c.id,
+            MoveTask {
+                position: fresh_task(&store, &a.id).position + 1,
+                before_id: None,
+                ..before(&c, &b.id)
+            },
+        )
+        .unwrap();
+    let b = fresh_task(&store, &b.id);
+    let history = store.activity("task", &b.id).unwrap().len();
+    store.move_task(&b.id, before(&b, &c.id)).unwrap();
+    assert_eq!(column(&store), ["A", "B", "C"]);
+    assert_eq!(store.activity("task", &b.id).unwrap().len(), history + 1);
+    let positions: Vec<i64> = store
+        .list_tasks(false, false)
+        .unwrap()
+        .iter()
+        .map(|task| task.position)
+        .collect();
+    assert_eq!(positions, [1024, 2048, 3072]);
+
+    // Placing before a task in another column is refused, and nothing changes.
+    let other = store
+        .create_task(CreateTask {
+            status: TaskStatus::Blocked,
+            ..new_task_in(None, None)
+        })
+        .unwrap();
+    let a = fresh_task(&store, &a.id);
+    assert!(matches!(
+        store.move_task(&a.id, before(&a, &other.id)),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(fresh_task(&store, &a.id).revision, a.revision);
+}
+
+#[test]
+fn a_subtask_moves_before_a_sibling_of_another_status() {
+    let mut store = in_memory();
+    let parent = task(&mut store, None, None, "Parent");
+    let a = task(&mut store, None, Some(parent.id.clone()), "A");
+    let b = task(&mut store, None, Some(parent.id.clone()), "B");
+    let c = task(&mut store, None, Some(parent.id.clone()), "C");
+    let b = store
+        .complete_task(&b.id, b.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    // The parent's subtask list shows every status: C goes before B, which is done.
+    let c = store.move_task(&c.id, before(&c, &b.id)).unwrap();
+    assert!(fresh_task(&store, &a.id).position < c.position && c.position < b.position);
+    assert_eq!(c.status, TaskStatus::New);
+}
+
+#[test]
+fn a_new_subtask_goes_after_its_siblings_of_every_status() {
+    let mut store = in_memory();
+    let parent = task(&mut store, None, None, "Parent");
+    let a = task(&mut store, None, Some(parent.id.clone()), "A");
+    let b = task(&mut store, None, Some(parent.id.clone()), "B");
+    store
+        .complete_task(&b.id, b.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    let c = task(&mut store, None, Some(parent.id.clone()), "C");
+    assert!(a.position < b.position && b.position < c.position);
+}
+
+#[test]
+fn a_move_reports_every_row_it_changed() {
+    let mut store = in_memory();
+    let first = epic(&mut store, "First");
+    let second = epic(&mut store, "Second");
+    let parent = task(&mut store, Some(first.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(first.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    let (parent, changed) = store
+        .move_task_changing(&parent.id, move_to(&parent, Some(&second.id), None))
+        .unwrap();
+    assert_eq!(changed, [parent.id.clone(), child.id.clone()]);
+
+    let a = task(&mut store, Some(second.id.clone()), None, "A");
+    let b = task(&mut store, Some(second.id.clone()), None, "B");
+    // No gap before B: A and B are renumbered and reported with the moved task.
+    let b = store
+        .move_task(
+            &b.id,
+            MoveTask {
+                position: a.position + 1,
+                ..move_to(&b, Some(&second.id), None)
+            },
+        )
+        .unwrap();
+    let parent = fresh_task(&store, &parent.id);
+    let (_, changed) = store
+        .move_task_changing(&parent.id, before(&parent, &b.id))
+        .unwrap();
+    assert_eq!(changed[0], parent.id);
+    assert!(changed.contains(&b.id), "{changed:?}");
+    assert!(!changed.contains(&child.id), "{changed:?}");
+
+    let second = store
+        .update_epic(
+            &second.id,
+            UpdateEpic {
+                expected_revision: second.revision,
+                title: None,
+                description: None,
+                color: None,
+                position: Some(first.position + 1),
+                before_id: None,
+            },
+        )
+        .unwrap();
+    let third = epic(&mut store, "Third");
+    let (_, changed) = store
+        .update_epic_changing(
+            &third.id,
+            UpdateEpic {
+                expected_revision: third.revision,
+                title: None,
+                description: None,
+                color: None,
+                position: None,
+                before_id: Some(second.id.clone()),
+            },
+        )
+        .unwrap();
+    assert_eq!(changed[0], third.id);
+    assert!(changed.contains(&second.id), "{changed:?}");
+}
+
+#[test]
+fn moving_an_epic_before_another_renumbers_epics_in_one_step() {
+    let mut store = in_memory();
+    let first = epic(&mut store, "First");
+    let second = epic(&mut store, "Second");
+    let third = epic(&mut store, "Third");
+    let update = |epic: &Epic, before_id: &str| UpdateEpic {
+        expected_revision: epic.revision,
+        title: None,
+        description: None,
+        color: None,
+        position: None,
+        before_id: Some(before_id.into()),
+    };
+    store
+        .update_epic(&third.id, update(&third, &first.id))
+        .unwrap();
+    let titles = |store: &PlannerStore| {
+        store
+            .list_epics(false, false)
+            .unwrap()
+            .into_iter()
+            .map(|epic| epic.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&store), ["Third", "First", "Second"]);
+    // Leave no gap between First and Second, so placing Third before Second renumbers.
+    let second = store
+        .update_epic(
+            &second.id,
+            UpdateEpic {
+                position: Some(1025),
+                before_id: None,
+                ..update(&second, &first.id)
+            },
+        )
+        .unwrap();
+    let third = store
+        .list_epics(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|epic| epic.id == third.id)
+        .unwrap();
+    store
+        .update_epic(&third.id, update(&third, &second.id))
+        .unwrap();
+    assert_eq!(titles(&store), ["First", "Third", "Second"]);
 }
 
 #[test]
@@ -617,10 +1045,74 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
     let task = task(&mut store, Some(epic.id.clone()), None, "Review \"copy\"");
     let task = store.archive_task(&task.id, task.revision).unwrap();
     store.trash_task(&task.id, task.revision).unwrap();
+    let todo = free_todo(&mut store, "Call the bank");
+    let series = store
+        .create_event(CreateEvent {
+            title: "Daily sync".into(),
+            description: String::new(),
+            location: String::new(),
+            meeting_url: None,
+            participants: Vec::new(),
+            epic_id: None,
+            color: None,
+            all_day: false,
+            start_value: "2026-03-27T08:00:00Z".into(),
+            end_value: "2026-03-27T09:00:00Z".into(),
+            timezone: "Europe/Zurich".into(),
+            recurrence_rule: Some("FREQ=DAILY;UNTIL=20260331".into()),
+        })
+        .unwrap();
+    let series = store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-03-29")
+        .unwrap();
+    let moved = store
+        .replace_event_occurrence(
+            &series.id,
+            series.revision,
+            "2026-03-30",
+            CreateEvent {
+                title: "Late sync".into(),
+                description: String::new(),
+                location: String::new(),
+                meeting_url: None,
+                participants: Vec::new(),
+                epic_id: None,
+                color: None,
+                all_day: false,
+                start_value: "2026-03-30T13:00:00Z".into(),
+                end_value: "2026-03-30T14:00:00Z".into(),
+                timezone: "Europe/Zurich".into(),
+                recurrence_rule: None,
+            },
+        )
+        .unwrap();
 
     let json = store.export_json().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(parsed["format_version"], 1);
+    assert_eq!(parsed["format_version"], 2);
+    assert_eq!(parsed["todos"][0]["id"], todo.id);
+    assert_eq!(parsed["todos"][0]["title"], "Call the bank");
+    assert_eq!(parsed["event_exceptions"][0]["series_id"], series.id);
+    assert_eq!(
+        parsed["event_exceptions"][0]["occurrence_key"],
+        "2026-03-29"
+    );
+    assert_eq!(parsed["event_exceptions"][0]["action"], "cancelled");
+    // The moved occurrence's own event is exported, so its exception doesn't point at nothing.
+    let replacement = parsed["event_exceptions"][1]["replacement_event_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(parsed["event_exceptions"][1]["action"], "replaced");
+    let replaced = parsed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["id"] == replacement.as_str())
+        .expect("the replacement event is exported");
+    assert_eq!(replacement, moved.id);
+    assert_eq!(replaced["title"], "Late sync");
+    assert_eq!(replaced["series_id"], series.id);
     assert_eq!(parsed["tasks"][0]["title"], "Review \"copy\"");
     assert!(parsed["tasks"][0]["trashed_at"].is_string());
     assert!(parsed["activity"].as_array().unwrap().len() >= 4);
@@ -631,6 +1123,153 @@ fn planner_json_and_csv_exports_include_history_and_lifecycle_state() {
     assert!(csv.contains("\"Export, launch\""));
     assert!(csv.contains("\"Review \"\"copy\"\"\""));
     assert!(csv.contains("\"task\""));
+    assert!(csv.contains(&format!(
+        "\"todo\",\"{}\",\"\",\"\",\"open\",\"Call the bank\"",
+        todo.id
+    )));
+    assert!(csv.contains(&format!(
+        "\"event_exception\",\"\",\"{}\",\"\",\"cancelled\",\"\",\"2026-03-29\"",
+        series.id
+    )));
+    assert!(csv.contains(&format!(
+        "\"event\",\"{replacement}\",\"{}\",\"\",\"\",\"Late sync\"",
+        series.id
+    )));
+}
+
+#[test]
+fn a_paged_export_is_read_in_one_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    ws.planner
+        .create_epic(CreateEpic {
+            title: "Kept".into(),
+            description: String::new(),
+            color: "blue".into(),
+        })
+        .unwrap();
+    let snapshot = ws.planner.export_snapshot("json", None).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&snapshot.content).unwrap();
+    assert_eq!(parsed["summary"]["revision"], snapshot.revision);
+    // The read ended with the export: another connection can write right away.
+    let other = PlannerStore::open(dir.path()).unwrap();
+    other
+        .conn
+        .execute("UPDATE planner_meta SET updated_at = updated_at", [])
+        .unwrap();
+}
+
+#[test]
+fn to_do_changes_are_in_planner_activity_and_removed_ones_can_be_read_back() {
+    let mut store = in_memory();
+    let first = free_todo(&mut store, "Call the bank");
+    let second = free_todo(&mut store, "Buy milk");
+    let first = store
+        .update_todo(
+            &first.id,
+            UpdateTodo {
+                expected_revision: first.revision,
+                title: Some("Call the bank at 5".into()),
+                done: None,
+            },
+        )
+        .unwrap();
+    let first = store
+        .update_todo(
+            &first.id,
+            UpdateTodo {
+                expected_revision: first.revision,
+                title: None,
+                done: Some(true),
+            },
+        )
+        .unwrap();
+    store
+        .move_todo(&second.id, second.revision, Some(&first.id))
+        .unwrap();
+    store.clear_completed_todos().unwrap();
+    let second = store.list_todos().unwrap().remove(0);
+    store.delete_todo(&second.id, second.revision).unwrap();
+
+    let summaries = |id: &str| {
+        store
+            .activity("todo", id)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.summary)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        summaries(&first.id),
+        [
+            "Added to-do \"Call the bank\"",
+            "Renamed to-do \"Call the bank at 5\"",
+            "Ticked to-do \"Call the bank at 5\"",
+            "Cleared completed to-do \"Call the bank at 5\"",
+        ]
+    );
+    assert_eq!(
+        summaries(&second.id),
+        [
+            "Added to-do \"Buy milk\"",
+            "Reordered to-do \"Buy milk\"",
+            "Removed to-do \"Buy milk\"",
+        ]
+    );
+    let removed = store.activity("todo", &second.id).unwrap().pop().unwrap();
+    assert_eq!(removed.before.unwrap()["title"], "Buy milk");
+}
+
+#[test]
+fn one_items_activity_is_read_through_its_index() {
+    let mut store = in_memory();
+    let item = task(&mut store, None, None, "Indexed");
+    for kind_and_id in [(true, true), (true, false)] {
+        let plan: Vec<String> = store
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {ACTIVITY_SELECT} WHERE {} ORDER BY id DESC LIMIT ?4",
+                activity_filter(kind_and_id.0, kind_and_id.1)
+            ))
+            .unwrap()
+            .query_map(params!["task", item.id, i64::MAX, 10], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("activity_entity")),
+            "{plan:?}"
+        );
+    }
+    let page = store
+        .activity_page(Some("task"), Some(&item.id), None, 10)
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(store.activity_page(None, None, None, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn csv_export_shows_formula_like_titles_as_text() {
+    let mut store = in_memory();
+    task(
+        &mut store,
+        None,
+        None,
+        "=HYPERLINK(\"http://x/\"&B2,\"open\")",
+    );
+    task(&mut store, None, None, "-1 day");
+    task(&mut store, None, None, "Plain - title");
+    let csv = store.export_csv().unwrap();
+    assert!(
+        csv.contains("\"'=HYPERLINK(\"\"http://x/\"\"&B2,\"\"open\"\")\""),
+        "{csv}"
+    );
+    assert!(csv.contains("\"'-1 day\""), "{csv}");
+    assert!(csv.contains("\"Plain - title\""), "{csv}");
+    // The JSON export keeps the title exactly.
+    assert!(store.export_json().unwrap().contains("\"=HYPERLINK("));
 }
 
 #[test]
@@ -819,6 +1458,7 @@ fn move_to(task: &PlannerTask, epic_id: Option<&str>, parent_id: Option<&str>) -
         parent_id: parent_id.map(Into::into),
         status: task.status,
         position: 4096,
+        before_id: None,
     }
 }
 
@@ -1102,6 +1742,33 @@ fn a_closed_vault_copy_keeps_planner_content_and_history() {
 }
 
 #[test]
+fn a_failure_that_passes_does_not_keep_the_planner_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where the `.mosaic` folder should be: opening fails, but not for good.
+    fs::write(dir.path().join(".mosaic"), b"in the way").unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    assert_eq!(
+        ws.planner.unavailable().unwrap().code,
+        "planner_unavailable"
+    );
+    assert!(ws.planner.summary().is_err());
+    fs::remove_file(dir.path().join(".mosaic")).unwrap();
+    assert!(ws.planner.unavailable().is_none());
+    assert_eq!(ws.planner.summary().unwrap().tasks, 0);
+
+    // A damaged database stays refused until the workspace is reopened, even once it's fixed.
+    let damaged = tempfile::tempdir().unwrap();
+    drop(PlannerStore::open(damaged.path()).unwrap());
+    let database = damaged.path().join(".mosaic/planner.sqlite3");
+    let good = fs::read(&database).unwrap();
+    fs::write(&database, b"not a sqlite database").unwrap();
+    let ws = Workspace::open(damaged.path()).unwrap();
+    assert_eq!(ws.planner.unavailable().unwrap().code, "planner_corrupt");
+    fs::write(&database, good).unwrap();
+    assert_eq!(ws.planner.unavailable().unwrap().code, "planner_corrupt");
+}
+
+#[test]
 fn recovery_from_the_last_valid_backup_is_explicit() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = PlannerStore::open(dir.path()).unwrap();
@@ -1125,6 +1792,61 @@ fn recovery_from_the_last_valid_backup_is_explicit() {
     drop(notes);
     let corrupt = PlannerStore::restore_last_backup(dir.path()).unwrap();
     assert!(corrupt.is_file());
+    let restored = PlannerStore::open(dir.path()).unwrap();
+    assert_eq!(restored.summary().unwrap().epics, 1);
+}
+
+#[test]
+fn daily_backups_make_restore_return_to_the_latest_day_not_the_last_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let hidden = dir.path().join(".mosaic");
+    let daily = hidden.join("planner-backups");
+    let today = daily.join(format!(
+        "planner-{}.sqlite3",
+        chrono::Local::now().date_naive()
+    ));
+    // A planner created on the current schema gets a backup on its first open.
+    drop(PlannerStore::open(dir.path()).unwrap());
+    assert!(today.is_file());
+    // An old migration backup of the empty planner, from long ago.
+    let database = hidden.join("planner.sqlite3");
+    fs::copy(&database, hidden.join("planner-backup.sqlite3")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(hidden.join("planner-backup.sqlite3"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60 * 86_400))
+        .unwrap();
+
+    let mut store = PlannerStore::open(dir.path()).unwrap();
+    epic(&mut store, "Weeks of work");
+    drop(store);
+    // The next day: older daily copies beyond the newest seven are dropped.
+    fs::remove_file(&today).unwrap();
+    for day in 1..=8 {
+        fs::write(
+            daily.join(format!("planner-2020-01-0{day}.sqlite3")),
+            b"old",
+        )
+        .unwrap();
+    }
+    drop(PlannerStore::open(dir.path()).unwrap());
+    assert!(today.is_file());
+    assert_eq!(fs::read_dir(&daily).unwrap().count(), 7);
+    assert!(!daily.join("planner-2020-01-02.sqlite3").exists());
+    assert!(daily.join("planner-2020-01-03.sqlite3").exists());
+
+    fs::write(&database, b"not a sqlite database").unwrap();
+    let failure = Workspace::open(dir.path())
+        .unwrap()
+        .planner
+        .unavailable()
+        .unwrap();
+    assert!(failure.can_restore);
+    let backup_at =
+        chrono::DateTime::parse_from_rfc3339(failure.backup_at.as_deref().unwrap()).unwrap();
+    assert!(chrono::Utc::now().signed_duration_since(backup_at) < chrono::Duration::hours(1));
+    PlannerStore::restore_last_backup(dir.path()).unwrap();
     let restored = PlannerStore::open(dir.path()).unwrap();
     assert_eq!(restored.summary().unwrap().epics, 1);
 }
@@ -1717,6 +2439,7 @@ fn activity_records_actor_field_changes_and_readable_text() {
                 parent_id: None,
                 status: TaskStatus::Blocked,
                 position: 1024,
+                before_id: None,
             },
         )
         .unwrap();
@@ -2370,7 +3093,7 @@ fn planner_writes_take_the_write_lock_when_they_begin() {
 
     // Every planner write goes through `write_transaction`, never a deferred transaction.
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/planner");
-    for file in ["tasks.rs", "epics.rs", "calendar.rs", "ical.rs"] {
+    for file in ["tasks.rs", "epics.rs", "calendar.rs", "ical.rs", "todos.rs"] {
         let text = fs::read_to_string(source.join(file)).unwrap();
         assert!(
             !text.contains(".transaction()"),
@@ -2751,4 +3474,396 @@ fn a_todo_can_be_added_with_its_reminder_in_one_write() {
         Err(Error::Invalid(_))
     ));
     assert_eq!(store.list_todos().unwrap().len(), 1);
+}
+
+#[test]
+fn an_event_whose_repeat_rule_ends_before_it_starts_is_refused() {
+    let mut store = in_memory();
+    let input = |rule: &str| CreateEvent {
+        title: "Review".into(),
+        description: String::new(),
+        location: String::new(),
+        meeting_url: None,
+        participants: vec![],
+        epic_id: None,
+        color: None,
+        all_day: false,
+        start_value: "2026-03-02T09:00:00Z".into(),
+        end_value: "2026-03-02T10:00:00Z".into(),
+        timezone: "UTC".into(),
+        recurrence_rule: Some(rule.into()),
+    };
+    for rule in [
+        "FREQ=DAILY;UNTIL=20260101",
+        "FREQ=MONTHLY;BYDAY=1MO;UNTIL=20200101T000000Z",
+    ] {
+        assert!(store.create_event(input(rule)).is_err(), "{rule}");
+    }
+    let event = store.create_event(input("FREQ=DAILY")).unwrap();
+    let ended = input("FREQ=DAILY;UNTIL=20260101");
+    assert!(
+        store
+            .update_event(
+                &event.id,
+                UpdateEvent {
+                    expected_revision: event.revision,
+                    title: ended.title,
+                    description: ended.description,
+                    location: ended.location,
+                    meeting_url: ended.meeting_url,
+                    participants: ended.participants,
+                    epic_id: ended.epic_id,
+                    color: ended.color,
+                    all_day: ended.all_day,
+                    start_value: ended.start_value,
+                    end_value: ended.end_value,
+                    timezone: ended.timezone,
+                    recurrence_rule: ended.recurrence_rule,
+                },
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .calendar_range("2026-03-02", "2026-03-02")
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+    let mut backwards = input("FREQ=DAILY");
+    backwards.end_value = "2026-03-02T08:00:00Z".into();
+    let error = store.create_event(backwards).unwrap_err();
+    assert!(
+        matches!(&error, Error::Invalid(m) if m == "event end must be after its start"),
+        "{error:?}"
+    );
+}
+
+fn update_from(event: &PlannerEvent, input: CreateEvent) -> UpdateEvent {
+    UpdateEvent {
+        expected_revision: event.revision,
+        title: input.title,
+        description: input.description,
+        location: input.location,
+        meeting_url: input.meeting_url,
+        participants: input.participants,
+        epic_id: input.epic_id,
+        color: input.color,
+        all_day: input.all_day,
+        start_value: input.start_value,
+        end_value: input.end_value,
+        timezone: input.timezone,
+        recurrence_rule: input.recurrence_rule,
+    }
+}
+
+fn titles_by_day(store: &PlannerStore, from: &str, to: &str) -> Vec<(String, String)> {
+    store
+        .calendar_range(from, to)
+        .unwrap()
+        .events
+        .into_iter()
+        .map(|item| (item.start_value[..10].to_string(), item.title))
+        .collect()
+}
+
+#[test]
+fn imported_exceptions_survive_a_change_of_the_series_time() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:weekly@example.test\r\nDTSTART;TZID=Europe/Zurich:20261005T090000\r\nDTEND;TZID=Europe/Zurich:20261005T100000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE;TZID=Europe/Zurich:20261012T090000\r\nSUMMARY:Weekly\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:weekly@example.test\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261019T090000\r\nDTSTART;TZID=Europe/Zurich:20261020T140000\r\nDTEND;TZID=Europe/Zurich:20261020T150000\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    let preview = store
+        .preview_ical_import("file:test.ics", content, "Europe/Zurich")
+        .unwrap();
+    let keys = preview
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&preview, &keys, false).unwrap();
+    let expected = vec![
+        ("2026-10-05".to_string(), "Weekly".to_string()),
+        ("2026-10-20".to_string(), "Moved".to_string()),
+        ("2026-10-26".to_string(), "Weekly".to_string()),
+    ];
+    assert_eq!(titles_by_day(&store, "2026-10-05", "2026-10-30"), expected);
+    // Move the series from 09:00 to 10:00.
+    let series = store
+        .list_events(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.title == "Weekly")
+        .unwrap();
+    let mut moved = zurich_event(
+        "2026-10-05T08:00:00Z",
+        "2026-10-05T09:00:00Z",
+        Some("FREQ=WEEKLY"),
+    );
+    moved.title = "Weekly".into();
+    store
+        .update_event(&series.id, update_from(&series, moved))
+        .unwrap();
+    assert_eq!(titles_by_day(&store, "2026-10-05", "2026-10-30"), expected);
+}
+
+#[test]
+fn a_series_that_stops_repeating_drops_its_exceptions() {
+    let mut store = in_memory();
+    let daily = zurich_event(
+        "2026-03-02T08:00:00Z",
+        "2026-03-02T09:00:00Z",
+        Some("FREQ=DAILY"),
+    );
+    let series = store.create_event(daily.clone()).unwrap();
+    let series = store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-03-02")
+        .unwrap();
+    let once = CreateEvent {
+        recurrence_rule: None,
+        ..daily
+    };
+    store
+        .update_event(&series.id, update_from(&series, once))
+        .unwrap();
+    assert_eq!(
+        titles_by_day(&store, "2026-03-01", "2026-03-05"),
+        vec![("2026-03-02".to_string(), "Standup".to_string())]
+    );
+    assert!(!store.export_ical().unwrap().contains("EXDATE"));
+}
+
+#[test]
+fn replacements_are_reused_and_refuse_lifecycle_calls() {
+    let mut store = in_memory();
+    let series = store
+        .create_event(zurich_event(
+            "2026-03-02T08:00:00Z",
+            "2026-03-02T09:00:00Z",
+            Some("FREQ=DAILY"),
+        ))
+        .unwrap();
+    let edit = |start: &str, end: &str| zurich_event(start, end, None);
+    let first = store
+        .replace_event_occurrence(
+            &series.id,
+            series.revision,
+            "2026-03-03",
+            edit("2026-03-03T10:00:00Z", "2026-03-03T11:00:00Z"),
+        )
+        .unwrap();
+    let revision = store.list_events(false, false).unwrap()[0].revision;
+    let second = store
+        .replace_event_occurrence(
+            &series.id,
+            revision,
+            "2026-03-03",
+            edit("2026-03-03T12:00:00Z", "2026-03-03T13:00:00Z"),
+        )
+        .unwrap();
+    assert_eq!(
+        first.id, second.id,
+        "editing an occurrence again reuses its replacement"
+    );
+    let error = store
+        .archive_event(&second.id, second.revision)
+        .unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)), "{error:?}");
+    let shown = store
+        .calendar_range("2026-03-03", "2026-03-03")
+        .unwrap()
+        .events;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].start_value, "2026-03-03T12:00:00.000Z");
+}
+
+#[test]
+fn a_cancelled_occurrence_can_be_restored_and_broken_events_are_reported() {
+    let mut store = in_memory();
+    let series = store
+        .create_event(zurich_event(
+            "2026-03-02T08:00:00Z",
+            "2026-03-02T09:00:00Z",
+            Some("FREQ=DAILY"),
+        ))
+        .unwrap();
+    let series = store
+        .cancel_event_occurrence(&series.id, series.revision, "2026-03-03")
+        .unwrap();
+    assert!(
+        store
+            .calendar_range("2026-03-03", "2026-03-03")
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let series = store
+        .restore_event_occurrence(&series.id, series.revision, "2026-03-03")
+        .unwrap();
+    assert_eq!(
+        store
+            .calendar_range("2026-03-03", "2026-03-03")
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .restore_event_occurrence(&series.id, series.revision, "2026-03-03")
+            .is_err()
+    );
+
+    // Far too many steps to reach the range: shown nowhere, but reported.
+    let mut busy = zurich_event(
+        "1970-01-01T00:00:00Z",
+        "1970-01-01T00:00:01Z",
+        Some("FREQ=SECONDLY;COUNT=2000000000"),
+    );
+    busy.title = "Busy".into();
+    let busy = store.create_event(busy).unwrap();
+    let range = store.calendar_range("2026-03-03", "2026-03-03").unwrap();
+    assert_eq!(range.skipped.len(), 1);
+    assert_eq!(range.skipped[0].event_id, busy.id);
+}
+
+#[test]
+fn reimporting_an_export_finds_every_event_already_here() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:orig-1@example.test\r\nDTSTART:20261013T090000Z\r\nDTEND:20261013T100000Z\r\nSUMMARY:Imported\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    let preview = store
+        .preview_ical_import("ics-file", content, "UTC")
+        .unwrap();
+    let keys = preview
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&preview, &keys, false).unwrap();
+    store
+        .create_event(zurich_event(
+            "2026-10-14T07:00:00Z",
+            "2026-10-14T08:00:00Z",
+            None,
+        ))
+        .unwrap();
+    let exported = store.export_ical().unwrap();
+    assert!(exported.contains("UID:orig-1@example.test"), "{exported}");
+    let again = store
+        .preview_ical_import("ics-file", &exported, "UTC")
+        .unwrap();
+    assert_eq!(again.candidates.len(), 2);
+    assert_eq!(again.duplicates, 2);
+    let keys = again
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&again, &keys, false).unwrap();
+    assert_eq!(store.list_events(false, false).unwrap().len(), 2);
+}
+
+#[test]
+fn an_all_day_event_ending_on_its_start_day_is_read_as_one_day() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:holiday\r\nDTSTART;VALUE=DATE:20260310\r\nDTEND;VALUE=DATE:20260310\r\nSUMMARY:Holiday\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let store = in_memory();
+    let preview = store
+        .preview_ical_import("ics-file", content, "UTC")
+        .unwrap();
+    assert_eq!(preview.candidates.len(), 1);
+    assert_eq!(preview.candidates[0].start_value, "2026-03-10");
+    assert_eq!(preview.candidates[0].end_value, "2026-03-11");
+    assert!(
+        preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("read as one day"))
+    );
+}
+
+#[test]
+fn calendar_ranges_with_unpadded_dates_still_show_due_dates() {
+    let mut store = in_memory();
+    store
+        .create_task(CreateTask {
+            epic_id: None,
+            parent_id: None,
+            title: "Report".into(),
+            description: String::new(),
+            status: TaskStatus::New,
+            due_date: Some("2026-03-15".into()),
+            estimate_minutes: None,
+        })
+        .unwrap();
+    let range = store.calendar_range("2026-3-1", "2026-3-31").unwrap();
+    assert_eq!(range.due_markers.len(), 1);
+    assert_eq!(
+        (range.from.as_str(), range.to.as_str()),
+        ("2026-03-01", "2026-03-31")
+    );
+}
+
+#[test]
+fn reimporting_an_export_of_an_edited_imported_series_adds_nothing() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:orig@x\r\nDTSTART:20261005T090000Z\r\nDTEND:20261005T100000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:orig@x\r\nRECURRENCE-ID:20261012T090000Z\r\nDTSTART:20261012T140000Z\r\nDTEND:20261012T150000Z\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    let preview = store
+        .preview_ical_import("ics-file", content, "UTC")
+        .unwrap();
+    assert_eq!(preview.duplicates, 0, "a fresh import has no duplicates");
+    let keys = preview
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&preview, &keys, false).unwrap();
+    // Edit another occurrence in Mosaic.
+    let series = store
+        .list_events(false, false)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.title == "Weekly")
+        .unwrap();
+    let mut edited = zurich_event("2026-10-19T11:00:00Z", "2026-10-19T12:00:00Z", None);
+    edited.title = "Edited here".into();
+    store
+        .replace_event_occurrence(&series.id, series.revision, "2026-10-19", edited)
+        .unwrap();
+    let before = titles_by_day(&store, "2026-10-05", "2026-10-30");
+    let exported = store.export_ical().unwrap();
+    let again = store
+        .preview_ical_import("ics-file", &exported, "UTC")
+        .unwrap();
+    assert_eq!(
+        again.duplicates,
+        again.candidates.len(),
+        "{:?}",
+        again.candidates
+    );
+    let keys = again
+        .candidates
+        .iter()
+        .map(|c| c.key.clone())
+        .collect::<Vec<_>>();
+    store.import_ical(&again, &keys, false).unwrap();
+    assert_eq!(titles_by_day(&store, "2026-10-05", "2026-10-30"), before);
+}
+
+#[test]
+fn an_export_never_gives_two_events_the_same_uid() {
+    let content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:twice@x\r\nDTSTART:20261013T090000Z\r\nDTEND:20261013T100000Z\r\nSUMMARY:Twice\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut store = in_memory();
+    for _ in 0..2 {
+        let preview = store
+            .preview_ical_import("ics-file", content, "UTC")
+            .unwrap();
+        let keys = preview
+            .candidates
+            .iter()
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>();
+        store.import_ical(&preview, &keys, true).unwrap();
+    }
+    let exported = store.export_ical().unwrap();
+    assert_eq!(exported.matches("UID:twice@x").count(), 0, "{exported}");
+    assert_eq!(exported.matches("@local").count(), 2);
 }

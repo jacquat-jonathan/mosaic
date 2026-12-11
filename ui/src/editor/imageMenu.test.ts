@@ -18,7 +18,7 @@ function setup(readOnly = false, path: string | null = null) {
     focus: vi.fn(),
   } as unknown as EditorView;
   const ctx = { openFile: vi.fn(), fileUrl: vi.fn(async () => "blob:local-image") } as unknown as EditorContext;
-  imageMenu(wrap, view, ctx, path, source);
+  imageMenu(wrap, view, ctx, path, () => source);
   return { wrap, view, ctx };
 }
 const show = (wrap: HTMLElement) => wrap.dispatchEvent(new MouseEvent("contextmenu", { cancelable: true }));

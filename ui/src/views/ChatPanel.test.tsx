@@ -120,7 +120,7 @@ test("pins serialized saved-note writes and ignores navigation after a vault swi
   expect(api.create).toHaveBeenCalledWith(
     expect.stringContaining("/Chats/"),
     expect.stringContaining("Answer"),
-    "/vault",
+    expect.any(String),
   );
   fireEvent.click(save);
   expect(api.create).toHaveBeenCalledTimes(1);
@@ -143,4 +143,88 @@ test("shows retryable connection errors and context file failures", async () => 
   rerender(<ChatContext id={id} />);
   fireEvent.click(screen.getByRole("button", { name: "Ideas.md" }));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("File unavailable"));
+});
+
+test("leaves notes hidden from AI out of the chat's context, picker and selection", async () => {
+  vi.spyOn(api, "agentRules").mockResolvedValue([{ path: "private", access: "hidden" }]);
+  useVault.setState({
+    entries: [
+      { path: "Ideas.md", name: "Ideas.md", is_dir: false, kind: "markdown", size: 10, mtime: 1 },
+      { path: "Private/Diagnosis.md", name: "Diagnosis.md", is_dir: false, kind: "markdown", size: 10, mtime: 1 },
+    ],
+  });
+  useWorkspace.setState({ panes: [{ id: "main", active: "Private/Diagnosis.md", tabs: [] }], focused: "main" });
+  render(<ChatPanel id={id} />);
+  const input = await screen.findByLabelText("Message to Claude");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Detach Diagnosis" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Attach a note" }));
+  expect(useUi.getState().picker!.items.map((item) => item.id)).toEqual(["Ideas.md"]);
+  act(() => useUi.getState().closePicker());
+  fireEvent.click(screen.getByRole("button", { name: "Attach selected text from the open note" }));
+  expect(screen.getByRole("alert").textContent).toContain("hidden from AI");
+  fireEvent.change(input, { target: { value: "Hello" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(useChat.getState().send).toHaveBeenCalledWith(id, "Hello", [], null, null, null, null);
+});
+
+test("a message that only starts with a slash is sent as written; `/agent …` still starts the agent", async () => {
+  render(<ChatPanel id={id} />);
+  const input = await screen.findByLabelText("Message to Claude");
+  const send = (text: string) => {
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  send("/Users/me/x.md is mentioned in my notes, where?");
+  expect(useChat.getState().send).toHaveBeenLastCalledWith(
+    id,
+    "/Users/me/x.md is mentioned in my notes, where?",
+    [],
+    null,
+    null,
+    null,
+    null,
+  );
+  send("/tmp is full, what do I do");
+  expect(useChat.getState().send).toHaveBeenLastCalledWith(
+    id,
+    "/tmp is full, what do I do",
+    [],
+    null,
+    null,
+    null,
+    null,
+  );
+  await act(async () => {});
+  send("/weekly this week only");
+  expect(useChat.getState().send).toHaveBeenLastCalledWith(id, "this week only", [], null, "weekly", null, null);
+  // A lone name that is no agent is most likely a typo: said, not sent.
+  vi.mocked(useChat.getState().send).mockClear();
+  send("/weekyl");
+  expect(await screen.findByText("No agent named “weekyl” in Agents/.")).toBeTruthy();
+  expect(useChat.getState().send).not.toHaveBeenCalled();
+});
+
+test("streamed output follows the end only while the reader is there", async () => {
+  useChat.getState().update(id, { run: 7, items: [user] });
+  render(<ChatPanel id={id} />);
+  const list = await screen.findByRole("region", { name: "Chat transcript" });
+  let height = 500;
+  Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 100 } });
+  const stream = (text: string) =>
+    act(() => {
+      const items = useChat.getState().chats[id].items;
+      useChat.getState().update(id, { items: [...items, { kind: "text", text }] });
+    });
+  // Reading an earlier message: new output doesn't move the list.
+  list.scrollTop = 0;
+  fireEvent.scroll(list);
+  height = 700;
+  stream("More");
+  expect(list.scrollTop).toBe(0);
+  // Back at the end: it follows again.
+  list.scrollTop = 600;
+  fireEvent.scroll(list);
+  height = 900;
+  stream("Even more");
+  expect(list.scrollTop).toBe(900);
 });

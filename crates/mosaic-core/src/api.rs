@@ -15,7 +15,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub struct Workspace {
     ctx: Arc<Context>,
@@ -25,6 +25,43 @@ pub struct Workspace {
     pub links: LinkService,
     /// Epics, tasks, work sessions and calendar events (see `planner::PlannerService`).
     pub planner: PlannerService,
+}
+
+/// The workspace's history and how it was opened.
+#[derive(Default)]
+struct HistorySlot {
+    history: Option<History>,
+    /// Why the history on disk couldn't be opened, while an in-memory one stands in for it.
+    problem: Option<String>,
+    /// Something the person should know about a history that did open (it was repaired).
+    notice: Option<String>,
+    /// When an agent or CLI workspace tries the history on disk again.
+    retry_at: Option<std::time::Instant>,
+}
+
+/// How long an agent or CLI workspace waits before trying an unopenable history again.
+const HISTORY_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The workspace's history, locked (see `Context::hist`).
+pub(crate) struct HistoryGuard<'a>(MutexGuard<'a, HistorySlot>);
+
+impl std::ops::Deref for HistoryGuard<'_> {
+    type Target = History;
+    fn deref(&self) -> &History {
+        self.0
+            .history
+            .as_ref()
+            .expect("history is opened before it is handed out")
+    }
+}
+
+impl std::ops::DerefMut for HistoryGuard<'_> {
+    fn deref_mut(&mut self) -> &mut History {
+        self.0
+            .history
+            .as_mut()
+            .expect("history is opened before it is handed out")
+    }
 }
 
 /// State shared by the workspace's services. `Workspace` dereferences to this context so existing
@@ -41,10 +78,8 @@ pub struct Context {
     reader: Option<Mutex<Index>>,
     /// Versions of every file changed through this workspace (see `history`).
     /// Opened on first use for `open` (from `history_root`), so reading notes creates nothing.
-    history: OnceLock<Mutex<History>>,
+    history: Mutex<HistorySlot>,
     history_root: Option<std::path::PathBuf>,
-    /// Why the history is only in memory this session, when it couldn't be opened on disk.
-    history_problem: OnceLock<String>,
     /// Who changes files through this workspace: the app, the CLI or an agent.
     source: Mutex<Source>,
     /// The agent's name (MCP client), once known.
@@ -59,10 +94,30 @@ pub struct Context {
     /// Direct-write paths and app-state scopes for one scheduled run (`--may-change`); other file
     /// writes become proposals and other app-state writes are refused.
     change_allowlist: Mutex<Option<ChangeAllowlist>>,
-    /// Proposals made or updated through this workspace (this MCP session or CLI command). An agent
-    /// under an allowlist may withdraw only these.
-    own_proposals: Mutex<std::collections::HashSet<i64>>,
+    /// This agent session's secret token, stored on the proposals it makes (see `PROPOSAL_SESSION_ENV`).
+    /// An agent under an allowlist may build on or withdraw only proposals carrying it.
+    proposal_session: Mutex<String>,
+    /// Content hashes of files with pending proposals, by path, with the modification time and
+    /// size they were taken at: the proposal list checks staleness without re-reading each file.
+    pub(crate) proposal_hashes: Mutex<std::collections::HashMap<String, FileStamp>>,
 }
+
+/// Environment variable carrying an agent session's proposal token across processes (see
+/// `Workspace::with_proposal_session`). Mosaic sets a fresh random one for each chat and workflow run.
+pub const PROPOSAL_SESSION_ENV: &str = "MOSAIC_AGENT_SESSION";
+
+/// The proposal token for a new agent session: `PROPOSAL_SESSION_ENV` when set (16 characters or
+/// more, see `Workspace::with_proposal_session`), else a fresh random one.
+pub fn proposal_session_token() -> String {
+    std::env::var(PROPOSAL_SESSION_ENV)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| t.len() >= 16)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+}
+
+/// A file's modification time and size, and its content hash at that point.
+pub(crate) type FileStamp = (std::time::SystemTime, u64, String);
 
 /// App data an agent writes directly, outside the vault's files, so it can't be proposed for
 /// review. Under `--may-change`, a write to one is refused unless the allowlist names its scope
@@ -411,10 +466,10 @@ impl Workspace {
         planner_root: Option<std::path::PathBuf>,
     ) -> Self {
         let reader = index.open_reader().map(Mutex::new);
-        let history = history
-            .map(Mutex::new)
-            .map(OnceLock::from)
-            .unwrap_or_default();
+        let history = Mutex::new(HistorySlot {
+            history,
+            ..Default::default()
+        });
         let ctx = Arc::new(Context {
             vault,
             health: Default::default(),
@@ -423,17 +478,22 @@ impl Workspace {
             index: Mutex::new(index),
             history,
             history_root,
-            history_problem: OnceLock::new(),
             source: Mutex::new(Source::App),
             actor: Mutex::new(None),
             run: Mutex::new(None),
             fixed_rules: Mutex::new(None),
             frozen_rules: Mutex::default(),
             change_allowlist: Mutex::new(None),
-            own_proposals: Mutex::default(),
+            proposal_session: Mutex::new(uuid::Uuid::new_v4().to_string()),
+            proposal_hashes: Mutex::default(),
         });
-        if let Some(history) = ctx.history.get() {
-            ctx.close_refused_renames(&history.lock().unwrap_or_else(|p| p.into_inner()));
+        if let Some(history) = &ctx
+            .history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .history
+        {
+            ctx.close_refused_renames(history);
         }
         let files = FileService { ctx: ctx.clone() };
         let links = LinkService {
@@ -493,6 +553,7 @@ impl Workspace {
     /// in memory and `history_warning` says why.
     pub fn open(root: impl AsRef<std::path::Path>) -> Result<Self> {
         let vault = Vault::open(root)?;
+        vault_settings::adopt_moved_settings(vault.root());
         let index = Index::open_for(&vault).or_else(|_| Index::in_memory())?;
         let root = vault.root().to_path_buf();
         Ok(Self::assemble(
@@ -504,11 +565,14 @@ impl Workspace {
         ))
     }
 
-    /// Why undo history and proposals won't outlast this session, if they won't. Opens the history
-    /// now: the app asks when a vault opens, to show it.
+    /// Why undo history and proposals won't outlast this session, if they won't, or that a damaged
+    /// history was set aside. Opens the history now: the app asks when a vault opens, to show it.
     pub fn history_warning(&self) -> Option<String> {
-        drop(self.hist());
-        self.history_problem.get().cloned()
+        let h = self.hist();
+        h.0.problem
+            .as_ref()
+            .map(|e| format!("Undo history and AI proposals can't be saved for this vault, so changes from this session can't be undone after Mosaic quits: {e}"))
+            .or_else(|| h.0.notice.clone())
     }
 
     /// Who changes files through this workspace (recorded in the history). The app is the default.
@@ -524,6 +588,21 @@ impl Workspace {
     pub fn set_actor(&self, name: &str) {
         self.ctx.set_actor(name);
         self.planner.set_actor_context(None, Some(name));
+    }
+
+    /// Continues an agent session across processes: proposals made with the same `token` (each
+    /// `mosaic` command of one workflow run, or an MCP server restarted by its client) count as
+    /// this session's own. Tokens shorter than 16 characters are ignored, so a guessable value
+    /// can't be used to take over another session's proposals.
+    pub fn with_proposal_session(self, token: &str) -> Self {
+        let token = token.trim();
+        if token.len() >= 16 {
+            *self
+                .proposal_session
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = token.to_string();
+        }
+        self
     }
 
     /// The workflow run whose agent changes files through this workspace. Every version it records
@@ -574,19 +653,19 @@ impl Context {
         }
     }
 
-    /// Remembers a proposal made or updated through this workspace (see `own_proposals`).
-    pub(crate) fn record_own_proposal(&self, id: i64) {
-        self.own_proposals
+    /// The token stored on this session's proposals (see `proposal_session`).
+    pub(crate) fn proposal_session(&self) -> String {
+        self.proposal_session
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(id);
+            .clone()
     }
 
+    /// Whether proposal `id` was made in this agent session (it carries this session's token).
     pub(crate) fn is_own_proposal(&self, id: i64) -> bool {
-        self.own_proposals
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .contains(&id)
+        self.hist()
+            .proposal_owner(id)
+            .is_ok_and(|o| o.as_deref() == Some(self.proposal_session().as_str()))
     }
 
     /// The agent's name, shown in the AI activity log (e.g. the MCP client "claude-code").
@@ -602,28 +681,60 @@ impl Context {
         }
     }
 
-    pub(crate) fn hist(&self) -> MutexGuard<'_, History> {
-        let mut history = self
-            .history
-            .get_or_init(|| {
-                let opened = match &self.history_root {
-                    Some(root) => History::open_for(root),
-                    None => History::in_memory(),
-                };
-                let history = opened.unwrap_or_else(|e| {
-                    let _ = self.history_problem.set(format!(
-                        "Undo history and AI proposals can't be saved for this vault, so changes from this session can't be undone after Mosaic quits: {e}"
+    /// The history, opened on first use. When the one on disk can't be opened, an in-memory one
+    /// stands in: for the app for the whole session (its versions and ids must stay stable), while
+    /// an agent or CLI workspace, which can't change files meanwhile (`require_history`), tries the
+    /// disk again now and then.
+    pub(crate) fn hist(&self) -> HistoryGuard<'_> {
+        let mut slot = self.history.lock().unwrap_or_else(|p| p.into_inner());
+        let retry = slot.problem.is_some()
+            && self.source() != Source::App
+            && slot
+                .retry_at
+                .is_none_or(|at| std::time::Instant::now() >= at);
+        if slot.history.is_none() || retry {
+            let opened = match &self.history_root {
+                Some(root) => History::open_for(root),
+                None => History::in_memory(),
+            };
+            match opened {
+                Ok(mut history) => {
+                    slot.notice = history.set_aside.take().map(|p| format!(
+                        "This vault's undo history was damaged, so Mosaic set it aside as {} and started a new one. Earlier versions and pending AI proposals are in that file.",
+                        p.display()
                     ));
-                    History::in_memory().expect("in-memory history")
-                });
-                self.close_refused_renames(&history);
-                Mutex::new(history)
-            })
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+                    slot.problem = None;
+                    slot.retry_at = None;
+                    self.close_refused_renames(&history);
+                    slot.history = Some(history);
+                }
+                Err(e) => {
+                    slot.problem = Some(e.to_string());
+                    slot.retry_at = Some(std::time::Instant::now() + HISTORY_RETRY);
+                    if slot.history.is_none() {
+                        slot.history = Some(History::in_memory().expect("in-memory history"));
+                    }
+                }
+            }
+        }
+        let mut history = HistoryGuard(slot);
         // Opened lazily, so the run is handed over each time rather than once.
         history.run = *self.run.lock().unwrap_or_else(|p| p.into_inner());
         history
+    }
+
+    /// Refuses a change by an agent or the CLI while the vault's history can't be opened: it would
+    /// leave no undo, no activity entry, and a proposal the person never sees.
+    pub(crate) fn require_history(&self) -> Result<()> {
+        if self.source() == Source::App {
+            return Ok(());
+        }
+        match &self.hist().0.problem {
+            Some(e) => Err(Error::Invalid(format!(
+                "Mosaic can't change files right now: this vault's undo history can't be opened, so the change couldn't be undone or reviewed ({e}). Try again later, or open the vault in the Mosaic app."
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Older versions left a refused move open, offering to "fix" links to a note that never
@@ -681,10 +792,63 @@ impl Context {
                 "Mosaic's folder rules can't be read, so agent access is paused; ask the person to check Settings › AI".into(),
             )
         })?;
+        // A ruled folder renamed or moved outside Mosaic leaves its content unprotected wherever it
+        // went, so agents are kept out until the person points the rule at it again or removes
+        // it. The message names nothing: the folder may be hidden.
+        if self.rule_folder_vanished(&rules) {
+            return Err(Error::Denied(
+                "A folder with a rule for AI is missing (renamed, moved or deleted outside Mosaic), so agent access is paused; ask the person to check Settings › AI".into(),
+            ));
+        }
         if frozen.depth > 0 {
             frozen.rules = Some(rules.clone());
         }
         Ok(rules)
+    }
+}
+
+impl Context {
+    /// Whether a folder one of `rules` names existed and is gone now (renamed, moved or deleted
+    /// outside Mosaic): agents are kept out meanwhile. Anything that can't be checked counts.
+    pub fn rule_folder_vanished(&self, rules: &[AgentRule]) -> bool {
+        match crate::vault_state::VaultState::peek(self.vault.root()) {
+            Ok(Some(state)) => state
+                .vanished_rule(rules, |p| self.rule_target_exists(p))
+                .unwrap_or(true),
+            Ok(None) => false,
+            Err(_) => true,
+        }
+    }
+
+    /// Remembers which of the stored rules' folders exist now, so that one disappearing later
+    /// (renamed in Finder before any agent asked) keeps agents out (see `rule_folder_vanished`).
+    /// Called when the person sets the rules, when the app opens the vault, and after a move in
+    /// Mosaic carries a rule to a new name. Best effort.
+    pub fn remember_rule_folders(&self) {
+        if let Ok(Some(state)) = crate::vault_state::VaultState::peek(self.vault.root())
+            && let Ok(rules) = state.rules()
+        {
+            let _ = state.vanished_rule(&rules, |p| self.rule_target_exists(p));
+        }
+    }
+
+    /// Whether the file or folder a rule names exists, matched as rules are (ignoring letter case
+    /// and Unicode form), so a rule written `private` for `Private` counts on any disk.
+    fn rule_target_exists(&self, path: &str) -> bool {
+        let mut dir = self.vault.root().to_path_buf();
+        for segment in path.split('/').filter(|s| !s.is_empty()) {
+            let want = path_key(segment);
+            let found = std::fs::read_dir(&dir).ok().and_then(|entries| {
+                entries
+                    .flatten()
+                    .find(|e| e.file_name().to_str().is_some_and(|n| path_key(n) == want))
+            });
+            match found {
+                Some(entry) => dir = entry.path(),
+                None => return false,
+            }
+        }
+        true
     }
 }
 
@@ -701,9 +865,78 @@ impl Workspace {
     }
 }
 
+/// What the caller may see, for filtering lists of paths (listings, search, queries, links). A
+/// path is matched as given and as it resolves on disk: a link `Public -> Private` inside the vault
+/// doesn't make `Private`'s notes visible as `Public/…`. Folders are resolved once each.
+pub(crate) struct Visibility<'a> {
+    rules: Vec<AgentRule>,
+    vault: &'a Vault,
+    /// Whether any rule hides anything; without one nothing is resolved.
+    hides: bool,
+    dirs: std::cell::RefCell<HashMap<String, Option<String>>>,
+    /// Paths already checked.
+    seen: std::cell::RefCell<HashMap<String, bool>>,
+}
+
+impl Visibility<'_> {
+    pub(crate) fn sees(&self, path: &str) -> bool {
+        if !Context::visible(&self.rules, path) {
+            return false;
+        }
+        if !self.hides {
+            return true;
+        }
+        if let Some(seen) = self.seen.borrow().get(path) {
+            return *seen;
+        }
+        // Anything that can't be resolved stays out.
+        let sees = match self.real(path) {
+            Some(real) => real == path || Context::visible(&self.rules, &real),
+            None => false,
+        };
+        self.seen.borrow_mut().insert(path.to_string(), sees);
+        sees
+    }
+
+    fn real(&self, path: &str) -> Option<String> {
+        if std::fs::symlink_metadata(self.vault.root().join(path))
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return self.vault.canonical_rel(path).ok();
+        }
+        let (dir, name) = match path.rfind('/') {
+            Some(i) => (&path[..i], &path[i + 1..]),
+            None => return Some(path.to_string()),
+        };
+        let real_dir = self
+            .dirs
+            .borrow_mut()
+            .entry(dir.to_string())
+            .or_insert_with(|| self.vault.canonical_rel(dir).ok())
+            .clone()?;
+        Some(if real_dir.is_empty() {
+            name.to_string()
+        } else {
+            format!("{real_dir}/{name}")
+        })
+    }
+}
+
 impl Context {
     pub(crate) fn visible(rules: &[AgentRule], path: &str) -> bool {
         access_for(rules, path) != Some(Access::Hidden)
+    }
+
+    /// The caller's folder rules as a [`Visibility`] filter.
+    pub(crate) fn visibility(&self) -> Result<Visibility<'_>> {
+        let rules = self.rules()?;
+        Ok(Visibility {
+            hides: rules.iter().any(|r| r.access == Access::Hidden),
+            rules,
+            vault: &self.vault,
+            dirs: Default::default(),
+            seen: Default::default(),
+        })
     }
 
     /// A hidden path reads as "not found", so agents can't tell it exists.
@@ -718,6 +951,7 @@ impl Context {
 
     /// Refuses changes to read-only or hidden paths — for a folder, to anything inside it too.
     fn check_write(&self, path: &str) -> Result<()> {
+        self.require_history()?;
         let norm = normalize(path)?;
         let rules = self.rules()?;
         // Rules are matched against the on-disk spelling: `private/x.md` opens `Private/x.md`.
@@ -747,8 +981,22 @@ impl Context {
 
     /// Current text and hash of a file, if it exists and is text.
     pub(crate) fn text_of(&self, path: &str) -> Option<(String, String)> {
+        // Decided by the name, before reading: a large video or archive is never loaded to be dropped.
+        if !crate::kind::FileKind::of(std::path::Path::new(path)).is_text() {
+            return None;
+        }
         let f = self.vault.read(path).ok()?;
         Some((f.content?, f.hash))
+    }
+
+    /// `text_of` for history bookkeeping: also `None`, without reading, for a text file too large
+    /// to have history (`history::MAX_BYTES`).
+    fn history_text_of(&self, path: &str) -> Option<(String, String)> {
+        let size = self.vault.stat(path).ok()?.size;
+        if size > crate::history::MAX_BYTES as u64 {
+            return None;
+        }
+        self.text_of(path)
     }
 
     /// Before a change: keeps the file's current content in the history if it isn't there yet.
@@ -757,7 +1005,7 @@ impl Context {
         let Ok(norm) = normalize(path) else {
             return false;
         };
-        match self.text_of(&norm) {
+        match self.history_text_of(&norm) {
             Some((text, hash)) => {
                 let _ = self.hist().keep_before(&norm, &text, &hash, &self.source());
                 true
@@ -774,7 +1022,7 @@ impl Context {
     /// Records a change using the identity that caused it. Review acceptance uses this to retain
     /// the proposing agent's attribution even though the app applies the change.
     fn record_as(&self, path: &str, action: Action, source: &Source, actor: Option<&str>) {
-        if let Some((text, hash)) = self.text_of(path) {
+        if let Some((text, hash)) = self.history_text_of(path) {
             let _ = self
                 .hist()
                 .record(path, Some(&text), &hash, source, actor, action, None);
@@ -823,6 +1071,14 @@ impl Context {
             self.index_failed(&index, IndexProblem::Refresh, e.code());
         }
         result
+    }
+
+    /// Drops a moved path (and everything under it) from the index.
+    fn forget_indexed(&self, path: &str) {
+        let mut index = self.index();
+        if let Err(e) = index.forget(path) {
+            self.index_failed(&index, IndexProblem::Refresh, e.code());
+        }
     }
 
     pub(crate) fn reindex(&self, path: &str) {
@@ -895,7 +1151,19 @@ impl Workspace {
             (health.generation, index.freshness_token())
         };
         let result = (|| {
-            let token = token?;
+            let mut token = token?;
+            if full {
+                // A rebuild also repairs a damaged index file, which every sync fails on.
+                let mut index = self.index();
+                if index.recover()? {
+                    if let Some(reader) = &self.reader
+                        && let Some(fresh) = index.open_reader()
+                    {
+                        *reader.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
+                    }
+                    token = index.freshness_token()?;
+                }
+            }
             let mut known = self.index().known_files()?;
             if full {
                 known
@@ -903,13 +1171,15 @@ impl Workspace {
                     .for_each(|value| *value = (u64::MAX, u64::MAX));
             }
             let plan = SyncPlan::new(&self.vault, known)?;
+            let mut stats = plan.stats.clone();
             for batch in plan.batches() {
                 if !current() {
                     return Ok(None);
                 }
                 progress(batch.done, plan.total);
-                self.index()
-                    .apply_sync(&self.vault, batch.changed, batch.removed)?;
+                stats.unreadable +=
+                    self.index()
+                        .apply_sync(&self.vault, batch.changed, batch.removed)?;
             }
             if !current() {
                 return Ok(None);
@@ -923,13 +1193,14 @@ impl Workspace {
                 ));
             }
             health.synced_token = Some(token);
+            health.snapshot.unreadable = stats.unreadable;
             if !health.watcher_required || health.snapshot.watching {
                 health.snapshot.status = IndexStatus::Healthy;
                 health.snapshot.diagnostic = None;
             } else {
                 health.snapshot.status = IndexStatus::Degraded;
             }
-            Ok(Some(plan.stats))
+            Ok(Some(stats))
         })();
         if let Err(e) = &result {
             self.index_failed(&self.index(), IndexProblem::Scan, e.code());
@@ -958,7 +1229,7 @@ impl Workspace {
     /// Re-indexes a path after a change made outside this API (file watcher). A change by another
     /// program is kept in the history, so it can be compared with or restored later.
     pub fn refresh(&self, path: &str) -> Result<()> {
-        if let Some((text, hash)) = self.text_of(path) {
+        if let Some((text, hash)) = self.history_text_of(path) {
             let _ = self
                 .hist()
                 .keep_before(path, &text, &hash, &Source::External);
@@ -970,9 +1241,9 @@ impl Workspace {
 impl FileService {
     pub fn list(&self, dir: &str, recursive: bool) -> Result<Vec<Entry>> {
         self.check_read(dir)?;
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut entries = self.vault.list(dir, recursive)?;
-        entries.retain(|e| Context::visible(&rules, &e.path));
+        entries.retain(|e| visibility.sees(&e.path));
         Ok(entries)
     }
 
@@ -988,9 +1259,9 @@ impl FileService {
         } else {
             self.check_read(&norm)?;
         }
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut entries = self.vault.list_shown(&norm, recursive)?;
-        entries.retain(|e| Context::visible(&rules, &e.path));
+        entries.retain(|e| visibility.sees(&e.path));
         Ok(entries)
     }
 
@@ -1009,20 +1280,20 @@ impl FileService {
 
     pub fn read(&self, path: &str) -> Result<FileContent> {
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm)
             && let Some(f) = self.read_in_review(&norm)?
         {
             return Ok(f);
         }
-        self.vault.read(path)
+        self.vault.read(&norm)
     }
 
     /// A file's bytes as `read` sees it (any kind of file, an image too): a hidden path reads as
     /// "not found", and in a review folder your pending proposal is what you get.
     pub fn read_bytes(&self, path: &str) -> Result<Vec<u8>> {
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm)
             && let Some(f) = self.read_in_review(&norm)?
         {
@@ -1041,486 +1312,26 @@ impl FileService {
 
     pub fn create(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_create(&norm, content);
         }
-        let w = self.vault.create(path, content)?;
+        let w = self.vault.create(&norm, content)?;
         self.record(&w.path, Action::Created);
         self.reindex(&w.path);
         Ok(w)
     }
 }
 
-impl Context {
-    pub fn vault_preferences(&self) -> Result<crate::preferences::VaultPreferences> {
-        let raw = Settings::try_load()
-            .map_err(|e| Error::io("settings.json", e))?
-            .vault_preferences
-            .get(self.vault.root())
-            .cloned();
-        let configured = raw.is_some();
-        let mut preferences: crate::preferences::VaultPreferences = match raw {
-            Some(raw) => serde_json::from_value(raw).map_err(|e| {
-                Error::Invalid(format!("Repair vault preferences in Settings: {e}"))
-            })?,
-            None => Default::default(),
-        };
-        preferences.validate()?;
-        preferences
-            .other
-            .entry("legacy_migrated".into())
-            .or_insert(serde_json::Value::Bool(configured));
-        Ok(preferences)
-    }
-}
-
-impl Workspace {
-    /// A partial update preserves both unrelated and unknown settings.
-    pub fn set_vault_preferences(&self, patch: serde_json::Value) -> Result<()> {
-        if self.source() != Source::App {
-            return Err(Error::Denied(
-                "Vault preferences are configured only in Settings".into(),
-            ));
-        }
-        let patch = patch
-            .as_object()
-            .ok_or_else(|| Error::Invalid("Expected a preferences object".into()))?;
-        let mut failure = None;
-        Settings::update(|s| {
-            match crate::preferences::VaultPreferences::patched(
-                s.vault_preferences.get(self.vault.root()),
-                patch,
-            ) {
-                Ok(value) => {
-                    s.vault_preferences
-                        .insert(self.vault.root().to_path_buf(), value);
-                    true
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    false
-                }
-            }
-        })
-        .map_err(|e| Error::io("settings.json", e))?;
-        failure.map_or(Ok(()), Err)
-    }
-
-    /// Vault preferences as an agent sees them, with the revision `change_vault_preferences` takes,
-    /// both from one read of settings.json. Folder colors of folders hidden from agents are left
-    /// out.
-    pub fn revised_vault_preferences(
-        &self,
-    ) -> Result<Revised<crate::preferences::VaultPreferences>> {
-        let settings = Settings::try_load().map_err(|e| Error::io("settings.json", e))?;
-        let raw = settings.vault_preferences.get(self.vault.root());
-        self.revised_preferences(raw)
-    }
-
-    fn revised_preferences(
-        &self,
-        raw: Option<&serde_json::Value>,
-    ) -> Result<Revised<crate::preferences::VaultPreferences>> {
-        let mut preferences: crate::preferences::VaultPreferences = match raw {
-            Some(raw) => serde_json::from_value(raw.clone()).map_err(|e| {
-                Error::Invalid(format!("Repair vault preferences in Settings: {e}"))
-            })?,
-            None => Default::default(),
-        };
-        preferences.validate()?;
-        preferences
-            .other
-            .entry("legacy_migrated".into())
-            .or_insert(serde_json::Value::Bool(raw.is_some()));
-        let mut hidden = Vec::new();
-        let p = &mut preferences;
-        for (key, path) in [
-            ("agents_folder", &mut p.agents_folder),
-            ("daily_folder", &mut p.daily_folder),
-            ("daily_template", &mut p.daily_template),
-            ("new_note_folder", &mut p.new_note_folder),
-            ("attachment_folder", &mut p.attachment_folder),
-            ("startup_note", &mut p.startup_note),
-        ] {
-            if !path.is_empty() && !self.agent_sees(path)? {
-                path.clear();
-                hidden.push(key.to_string());
-            }
-        }
-        let mut colors = std::mem::take(&mut preferences.folder_colors);
-        for folder in colors.keys().cloned().collect::<Vec<_>>() {
-            if !self.agent_sees(&folder)? {
-                colors.remove(&folder);
-                if !hidden.iter().any(|h| h == "folder_colors") {
-                    hidden.push("folder_colors".into());
-                }
-            }
-        }
-        preferences.folder_colors = colors;
-        Ok(Revised {
-            value: preferences,
-            revision: settings_revision(raw),
-            hidden,
-        })
-    }
-
-    /// An agent's (or the CLI's) change to the vault preferences. Only `AGENT_PREFERENCES` may be
-    /// set; `folder_colors` is merged per folder (`null` removes one). Refused without the
-    /// `settings:` scope under `--may-change`, and a conflict when the preferences changed since
-    /// `expected_revision` was read. Validated as in the app.
-    pub fn change_vault_preferences(
-        &self,
-        patch: serde_json::Value,
-        expected_revision: &str,
-    ) -> Result<Revised<crate::preferences::VaultPreferences>> {
-        self.check_app_write(AppScope::Settings)?;
-        let patch = patch
-            .as_object()
-            .ok_or_else(|| Error::Invalid("Expected a preferences object".into()))?;
-        if patch.is_empty() {
-            return Err(Error::Invalid(
-                "Name at least one preference to change".into(),
-            ));
-        }
-        for (key, value) in patch {
-            if !crate::preferences::AGENT_PREFERENCES.contains(&key.as_str()) {
-                return Err(Error::Invalid(format!(
-                    "`{key}` can't be changed by an agent; the person sets it in Settings. Agents may change: {}",
-                    crate::preferences::AGENT_PREFERENCES.join(", ")
-                )));
-            }
-            if key == "folder_colors" {
-                let colors = value.as_object().ok_or_else(|| {
-                    Error::Invalid(
-                        "folder_colors maps folders to a color preset, or to null to remove one"
-                            .into(),
-                    )
-                })?;
-                for (folder, color) in colors {
-                    if !(color.is_null() || color.is_string()) {
-                        return Err(Error::Invalid(format!(
-                            "Use a color preset or null for {folder}"
-                        )));
-                    }
-                    self.check_agent_sees(folder)?;
-                }
-            } else if let Some(path) = value.as_str()
-                && crate::preferences::PATH_PREFERENCES.contains(&key.as_str())
-                && !path.is_empty()
-            {
-                self.check_agent_sees(path)?;
-            }
-        }
-        let mut outcome = None;
-        Settings::try_update(|s| {
-            let raw = s.vault_preferences.get(self.vault.root());
-            let current = settings_revision(raw);
-            if current != expected_revision {
-                outcome = Some(Err(Error::Conflict {
-                    path: "vault preferences".into(),
-                    current_hash: current,
-                }));
-                return Ok(((), false));
-            }
-            let mut patch = patch.clone();
-            if let Some(serde_json::Value::Object(changes)) = patch.get("folder_colors") {
-                let mut colors = raw
-                    .and_then(|r| r.get("folder_colors"))
-                    .and_then(|c| c.as_object())
-                    .cloned()
-                    .unwrap_or_default();
-                for (folder, color) in changes {
-                    if color.is_null() {
-                        colors.remove(folder);
-                    } else {
-                        colors.insert(folder.clone(), color.clone());
-                    }
-                }
-                patch.insert("folder_colors".into(), serde_json::Value::Object(colors));
-            }
-            match crate::preferences::VaultPreferences::patched(raw, &patch) {
-                Ok(value) => {
-                    let revised = self.revised_preferences(Some(&value));
-                    s.vault_preferences
-                        .insert(self.vault.root().to_path_buf(), value);
-                    let changed = revised.is_ok();
-                    outcome = Some(revised);
-                    Ok(((), changed))
-                }
-                Err(error) => {
-                    outcome = Some(Err(error));
-                    Ok(((), false))
-                }
-            }
-        })
-        .map_err(|e| Error::io("settings.json", e))?;
-        outcome.expect("the update ran")
-    }
-
-    /// Whether the agent's folder rules let it see `path` (always, for the app). A path that can't
-    /// be resolved counts as not visible; unreadable rules are an error.
-    fn agent_sees(&self, path: &str) -> Result<bool> {
-        match self.check_read(path) {
-            Ok(()) => Ok(true),
-            Err(Error::NotFound(_) | Error::InvalidPath(_)) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Refuses a setting that names a path hidden from the agent, as reading it would ("not
-    /// found"). Invalid paths are left to the settings' own validation.
-    fn check_agent_sees(&self, path: &str) -> Result<()> {
-        match self.check_read(path) {
-            Err(Error::InvalidPath(_)) | Ok(()) => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Template defaults as an agent sees them, with the revision `change_template_config` takes,
-    /// both from one read of settings.json. Rules for folders or templates hidden from agents are
-    /// left out (a change keeps them). Refused when the templates folder itself is hidden.
-    pub fn revised_template_config(&self) -> Result<Revised<crate::templates::TemplateConfig>> {
-        let settings = Settings::try_load().map_err(|e| Error::io("settings.json", e))?;
-        let raw = settings.templates.get(self.vault.root());
-        let (mut config, revision) = (stored_template_config(raw)?, settings_revision(raw));
-        self.check_templates_folder(&config)?;
-        let mut visible = Vec::new();
-        let mut hidden = Vec::new();
-        for rule in config.rules {
-            if !self.template_rule_hidden(&rule)? {
-                visible.push(rule);
-            } else if hidden.is_empty() {
-                hidden.push("rules".to_string());
-            }
-        }
-        config.rules = visible;
-        Ok(Revised {
-            value: config,
-            revision,
-            hidden,
-        })
-    }
-
-    /// An agent's (or the CLI's) replacement of the template defaults: the templates folder and
-    /// the per-folder rules. Rules hidden from the agent are kept. Refused without the `settings:`
-    /// scope under `--may-change`, a conflict when the defaults changed since `expected_revision`
-    /// was read, and validated as in the app.
-    pub fn change_template_config(
-        &self,
-        config: crate::templates::TemplateConfig,
-        expected_revision: &str,
-    ) -> Result<Revised<crate::templates::TemplateConfig>> {
-        self.check_app_write(AppScope::Settings)?;
-        config.validate()?;
-        self.check_agent_sees(&config.folder)?;
-        for rule in &config.rules {
-            self.check_agent_sees(&rule.folder)?;
-            if let Some(template) = &rule.template {
-                self.check_agent_sees(template)?;
-            }
-        }
-        let mut outcome = None;
-        Settings::try_update(|s| {
-            let raw = s.templates.get(self.vault.root());
-            let current = settings_revision(raw);
-            if current != expected_revision {
-                outcome = Some(Err(Error::Conflict {
-                    path: "template defaults".into(),
-                    current_hash: current,
-                }));
-                return Ok(((), false));
-            }
-            let merged = stored_template_config(raw).and_then(|stored| {
-                self.check_templates_folder(&stored)?;
-                let mut merged = config.clone();
-                for rule in stored.rules {
-                    if self.template_rule_hidden(&rule)? {
-                        // A second rule for its folder would fail validation with an error about
-                        // duplicates; say plainly that it's the person's, naming only the folder
-                        // the agent gave.
-                        let folder = rule.folder.to_lowercase();
-                        if let Some(mine) =
-                            config.rules.iter().find(|r| r.folder.to_lowercase() == folder)
-                        {
-                            return Err(Error::Denied(format!(
-                                "{} already has a template default that's hidden from you, so only the person can change it (Settings › Templates)",
-                                mine.folder
-                            )));
-                        }
-                        // Their templates live in the templates folder: moving it would break
-                        // rules the agent can't see or fix.
-                        if !stored.folder.eq_ignore_ascii_case(&config.folder) {
-                            return Err(Error::Denied(
-                                "Some template defaults are for folders hidden from you, so only the person can move the templates folder (Settings › Templates)".into(),
-                            ));
-                        }
-                        merged.rules.push(rule);
-                    }
-                }
-                merged.validate()?;
-                Ok(merged)
-            });
-            match merged.and_then(|m| {
-                serde_json::to_value(&m)
-                    .map_err(|e| Error::Invalid(e.to_string()))
-                    .map(|v| (m, v))
-            }) {
-                Ok((m, value)) => {
-                    let merged_hidden = m.rules.len() > config.rules.len();
-                    let revision = settings_revision(Some(&value));
-                    s.templates.insert(self.vault.root().to_path_buf(), value);
-                    let hidden = if merged_hidden {
-                        vec!["rules".to_string()]
-                    } else {
-                        Vec::new()
-                    };
-                    outcome = Some(Ok(Revised {
-                        value: config.clone(),
-                        revision,
-                        hidden,
-                    }));
-                    Ok(((), true))
-                }
-                Err(error) => {
-                    outcome = Some(Err(error));
-                    Ok(((), false))
-                }
-            }
-        })
-        .map_err(|e| Error::io("settings.json", e))?;
-        outcome.expect("the update ran")
-    }
-
-    /// Agents can't read or change template defaults kept in a folder hidden from them.
-    fn check_templates_folder(&self, config: &crate::templates::TemplateConfig) -> Result<()> {
-        if self.agent_sees(&config.folder)? {
-            Ok(())
-        } else {
-            Err(Error::Denied(
-                "Templates are kept in a folder hidden from agents, so their defaults are too"
-                    .into(),
-            ))
-        }
-    }
-
-    pub(crate) fn template_rule_hidden(
-        &self,
-        rule: &crate::templates::TemplateRule,
-    ) -> Result<bool> {
-        Ok(!self.agent_sees(&rule.folder)?
-            || match &rule.template {
-                Some(t) => !self.agent_sees(t)?,
-                None => false,
-            })
-    }
-
-    /// The vault's folder rules (Settings › AI) as agents may read them: rules on or inside a
-    /// hidden folder are left out and only counted, so the hidden folders' names don't leak.
-    /// There is deliberately no agent path that changes them.
-    pub fn agent_rules_view(&self) -> Result<AgentRulesView> {
-        let rules = self.folder_rules()?;
-        let visible: Vec<AgentRule> = rules
-            .iter()
-            .filter(|r| crate::settings::access_for(&rules, &r.path) != Some(Access::Hidden))
-            .cloned()
-            .collect();
-        Ok(AgentRulesView {
-            hidden_rules: rules.len() - visible.len(),
-            rules: visible,
-        })
-    }
-
-    pub fn template_config(&self) -> Result<crate::templates::TemplateConfig> {
-        let settings = Settings::load();
-        let config: crate::templates::TemplateConfig = match settings
-            .templates
-            .get(self.vault.root())
-        {
-            Some(raw) => serde_json::from_value(raw.clone()).map_err(|_| {
-                Error::Invalid("Invalid template settings; repair in Settings › Templates".into())
-            })?,
-            None => Default::default(),
-        };
-        config.validate()?;
-        Ok(config)
-    }
-
-    pub fn set_template_config(&self, config: crate::templates::TemplateConfig) -> Result<()> {
-        if self.source() != Source::App {
-            return Err(Error::Denied(
-                "Template defaults are configured only in Settings".into(),
-            ));
-        }
-        config.validate()?;
-        let value = serde_json::to_value(config).map_err(|e| Error::Invalid(e.to_string()))?;
-        Settings::update(|s| {
-            s.templates.insert(self.vault.root().to_path_buf(), value);
-            true
-        })
-        .map_err(|e| Error::io("settings.json", e))
-    }
-
-    pub fn list_templates(&self, path: Option<&str>) -> Result<crate::templates::TemplateList> {
-        let config = self.template_config()?;
-        let default = match path {
-            Some(p) => {
-                let p = crate::templates::note_path(p)?;
-                self.check_read(&p)?;
-                crate::templates::visible_default(self, &config, &p)?
-            }
-            None => Default::default(),
-        };
-        let mut templates: Vec<_> = self
-            .files
-            .list("", true)?
-            .into_iter()
-            .filter(|e| {
-                !e.is_dir
-                    && e.path.to_lowercase().ends_with(".md")
-                    && crate::templates::within(&e.path, &config.folder)
-            })
-            .map(|e| crate::templates::TemplateEntry {
-                path: e.path,
-                name: e.name,
-            })
-            .collect();
-        templates.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(crate::templates::TemplateList { templates, default })
-    }
-
-    pub fn render_template(
-        &self,
-        request: &crate::templates::TemplateRequest,
-    ) -> Result<crate::templates::TemplatePreview> {
-        self.check_read(&request.path)?;
-        crate::templates::render(self, &self.template_config()?, request)
-    }
-
-    pub fn create_note(
-        &self,
-        request: &crate::templates::TemplateRequest,
-    ) -> Result<crate::templates::CreatedNote> {
-        self.check_write(&request.path)?;
-        let preview = self.render_template(request)?;
-        let written = self.files.create(&preview.path, &preview.content)?;
-        Ok(crate::templates::CreatedNote {
-            written,
-            template: preview.template,
-            rule_folder: preview.rule_folder,
-        })
-    }
-}
-
 impl FileService {
     pub fn write(&self, path: &str, content: &str, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_write(&norm, content, expected_hash);
         }
-        let existed = self.keep_before(path);
-        let w = self.vault.write(path, content, expected_hash)?;
+        let existed = self.keep_before(&norm);
+        let w = self.vault.write(&norm, content, expected_hash)?;
         self.record(
             &w.path,
             if existed {
@@ -1535,12 +1346,12 @@ impl FileService {
 
     pub fn append(&self, path: &str, content: &str) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_append(&norm, content);
         }
-        let existed = self.keep_before(path);
-        let w = self.vault.append(path, content)?;
+        let existed = self.keep_before(&norm);
+        let w = self.vault.append(&norm, content)?;
         self.record(
             &w.path,
             if existed {
@@ -1567,7 +1378,7 @@ impl FileService {
     pub fn set_task(&self, path: &str, line: usize, text: &str, done: bool) -> Result<Written> {
         // A hidden note reads as missing, before a conflict could reveal its hash.
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let (content, hash) = self
             .text_to_edit(&norm)?
             .ok_or_else(|| Error::NotFound(norm.clone()))?;
@@ -1601,7 +1412,7 @@ impl FileService {
             )));
         }
         self.check_read(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let (content, hash) = self
             .text_to_edit(&norm)?
             .ok_or_else(|| Error::NotFound(norm.clone()))?;
@@ -1641,12 +1452,12 @@ impl FileService {
         expected_hash: Option<&str>,
     ) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_patch(&norm, find, replace, expected_hash);
         }
-        self.keep_before(path);
-        let w = self.vault.patch(path, find, replace, expected_hash)?;
+        self.keep_before(&norm);
+        let w = self.vault.patch(&norm, find, replace, expected_hash)?;
         self.record(&w.path, Action::Edited);
         self.reindex(&w.path);
         Ok(w)
@@ -1655,14 +1466,14 @@ impl FileService {
     pub fn copy(&self, from: &str, to: &str) -> Result<Written> {
         self.check_read(from)?;
         self.check_write(to)?;
-        let to_n = normalize(to)?;
+        let to_n = self.vault.spelled(to)?;
         if self.in_review(&to_n) {
             return match self.read(from)?.content {
                 Some(text) => self.propose_create(&to_n, &text),
                 None => self.propose_binary_create(&to_n, &self.vault.read_bytes(from)?),
             };
         }
-        let w = self.vault.copy(from, to)?;
+        let w = self.vault.copy(from, &to_n)?;
         self.record(&w.path, Action::Created);
         self.reindex(&w.path);
         Ok(w)
@@ -1672,46 +1483,60 @@ impl FileService {
     /// extension (like Finder), so nothing is ever overwritten.
     pub fn import(&self, path: &str, bytes: &[u8]) -> Result<Written> {
         self.check_write(path)?;
+        let path = self.vault.spelled(path)?;
+        let path = path.as_str();
         let name_start = path.rfind('/').map_or(0, |i| i + 1);
         let (stem, ext) = match path[name_start..].rfind('.') {
             Some(i) if i > 0 => path.split_at(name_start + i),
             _ => (path, ""),
         };
-        for n in 0.. {
+        // Only a candidate that is itself taken moves on to the next number; any other failure
+        // (a file where a folder on the way should be) is returned, never retried.
+        let mut last = None;
+        for n in 0..1000 {
             let candidate = if n == 0 {
                 path.to_string()
             } else {
                 format!("{stem} {n}{ext}")
             };
-            if self.in_review(&normalize(&candidate)?) {
-                match self.propose_binary_create(&candidate, bytes) {
-                    Err(Error::AlreadyExists(_)) => continue,
-                    r => return r,
-                }
-            }
-            match self.vault.create_bytes(&candidate, bytes) {
-                Err(Error::AlreadyExists(_)) => continue,
-                r => {
-                    let w = r?;
+            let proposed = self.in_review(&candidate);
+            let result = if proposed {
+                // A pending proposal can hold the name too, so any "taken" moves on here.
+                self.propose_binary_create(&candidate, bytes)
+            } else {
+                self.vault.create_bytes(&candidate, bytes).inspect(|w| {
                     self.record(&w.path, Action::Created);
                     self.reindex(&w.path);
-                    return Ok(w);
+                })
+            };
+            match result {
+                Err(Error::AlreadyExists(p)) if proposed || self.vault.exists(&candidate) => {
+                    last = Some(p);
                 }
+                r => return r,
             }
         }
-        unreachable!()
+        Err(Error::AlreadyExists(
+            last.unwrap_or_else(|| path.to_string()),
+        ))
     }
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         self.check_write(path)?;
-        self.vault.mkdir(path)
+        // An empty folder can't be proposed; it appears when a proposed file in it is accepted.
+        if self.in_review(&normalize(path)?) {
+            return Err(Error::Denied(format!(
+                "{path} is where the person reviews your changes, or outside the folders you may change, and an empty folder can't be proposed; create a file in it instead, and the folder appears when the person accepts it"
+            )));
+        }
+        self.vault.mkdir(&self.vault.spelled(path)?)
     }
 
     /// Moves a file or folder to the Trash. Under review, proposes the deletion instead and
     /// returns the proposal's id.
     pub fn delete(&self, path: &str) -> Result<Option<i64>> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         if self.in_review(&norm) {
             return self.propose_delete(&norm);
         }
@@ -1728,7 +1553,7 @@ impl FileService {
         };
         let kept: Vec<(String, String, String)> = files
             .into_iter()
-            .filter_map(|p| self.text_of(&p).map(|(t, h)| (p, t, h)))
+            .filter_map(|p| self.history_text_of(&p).map(|(t, h)| (p, t, h)))
             .collect();
         self.vault.delete(&norm)?;
         let actor = self.actor();
@@ -1750,10 +1575,34 @@ impl FileService {
     /// Moves several files and folders into `folder` (created if missing), keeping their names;
     /// links follow each move. Every destination is checked first, so nothing moves if one is taken.
     pub fn move_into(&self, paths: &[String], folder: &str) -> Result<Vec<Renamed>> {
-        let folder = normalize(folder)?;
-        let mut moves: Vec<(String, String)> = Vec::new();
+        // The rules are checked on the paths as typed first, as `rename` does: a refusal then
+        // repeats what the caller typed, never the on-disk spelling of a folder it may not see.
+        let typed = normalize(folder)?;
         for p in paths {
-            let from = normalize(p)?;
+            self.check_write(p)?;
+            let name = crate::links::file_name(&normalize(p)?).to_string();
+            self.check_write(&if typed.is_empty() {
+                name
+            } else {
+                format!("{typed}/{name}")
+            })?;
+        }
+        let folder = self.vault.spelled(folder)?;
+        let mut moves: Vec<(String, String)> = Vec::new();
+        let paths = paths
+            .iter()
+            .map(|p| self.vault.spelled(p))
+            .collect::<Result<Vec<_>>>()?;
+        // A file inside a folder that is moved too goes with its folder (and is listed once).
+        let kept: Vec<&String> = paths
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                !paths[..*i].contains(p) && !paths.iter().any(|q| p.starts_with(&format!("{q}/")))
+            })
+            .map(|(_, p)| p)
+            .collect();
+        for from in kept.into_iter().cloned() {
             self.check_write(&from)?;
             self.vault.stat(&from)?;
             if folder == from || folder.starts_with(&format!("{from}/")) {
@@ -1770,16 +1619,20 @@ impl FileService {
             }
             self.check_write(&to)?;
             // Two files with one name (in any case: macOS disks ignore it) can't both go there.
-            let lower = to.to_lowercase();
-            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| t.to_lowercase() == lower)
-            {
+            let lower = path_key(&to);
+            if self.vault.stat(&to).is_ok() || moves.iter().any(|(_, t)| path_key(t) == lower) {
                 return Err(Error::AlreadyExists(to));
             }
             self.check_rename(&from, &to)?;
             moves.push((from, to));
         }
-        if !folder.is_empty() && self.vault.stat(&folder).is_err() {
-            self.mkdir(&folder)?;
+        // Made only for a move that is applied now: a proposed move makes it when accepted.
+        let direct = moves
+            .iter()
+            .any(|(from, to)| !self.in_review(from) && !self.in_review(to));
+        if direct && !folder.is_empty() && self.vault.stat(&folder).is_err() {
+            self.check_write(&folder)?;
+            self.vault.mkdir(&folder)?;
         }
         moves
             .into_iter()
@@ -1790,15 +1643,66 @@ impl FileService {
     /// Versions of a file, newest first (see `crate::history`).
     pub fn history(&self, path: &str, limit: usize) -> Result<Vec<Version>> {
         self.check_read(path)?;
-        self.hist().list(&normalize(path)?, limit)
+        let norm = self.vault.spelled(path)?;
+        let Some(since) = self.visible_versions_since(&norm)? else {
+            return Err(Error::NotFound(norm));
+        };
+        let mut list = self.hist().list(&norm, limit)?;
+        list.retain(|v| v.id >= since);
+        self.hide_origins(&mut list)?;
+        Ok(list)
+    }
+
+    /// The oldest version id under `path` the caller may read (`None`: none of them). A file gone
+    /// from disk may have been moved into a hidden folder outside Mosaic (Finder, sync), where its
+    /// versions must not follow it: they are served only when Mosaic recorded the deletion. A
+    /// note made (or moved) at that path again later starts a new history, so the earlier versions
+    /// stay out. Without hidden folders there is nothing to protect.
+    fn visible_versions_since(&self, path: &str) -> Result<Option<i64>> {
+        if !self.visibility()?.hides {
+            return Ok(Some(0));
+        }
+        let mut versions = self.hist().list(path, usize::MAX >> 1)?;
+        versions.reverse();
+        if self.vault.stat(path).is_err() {
+            return Ok(versions
+                .last()
+                .is_none_or(|v| v.action == "deleted")
+                .then_some(0));
+        }
+        let mut since = 0;
+        for pair in versions.windows(2) {
+            let (before, v) = (&pair[0], &pair[1]);
+            if matches!(v.action.as_str(), "created" | "renamed") && before.action != "deleted" {
+                since = v.id;
+            }
+        }
+        Ok(Some(since))
+    }
+
+    /// Blanks where a move came from when that is hidden from the caller.
+    fn hide_origins(&self, list: &mut [Version]) -> Result<()> {
+        let visibility = self.visibility()?;
+        for v in list {
+            if v.from_path.as_deref().is_some_and(|p| !visibility.sees(p)) {
+                v.from_path = None;
+            }
+        }
+        Ok(())
     }
 
     /// The content of one version.
     pub fn version_content(&self, id: i64) -> Result<String> {
-        if let Some(v) = self.hist().get(id)? {
+        let version = self.hist().get(id)?;
+        if let Some(v) = version {
             // A hidden file's version reads as missing, without naming the file.
-            self.check_read(&v.path)
-                .map_err(|_| Error::NotFound(format!("version {id}")))?;
+            let hidden = self.check_read(&v.path).is_err()
+                || self
+                    .visible_versions_since(&v.path)?
+                    .is_none_or(|since| v.id < since);
+            if hidden {
+                return Err(Error::NotFound(format!("version {id}")));
+            }
         }
         self.hist()
             .content(id)?
@@ -1810,6 +1714,7 @@ impl FileService {
         let rules = self.rules()?;
         let mut list = self.hist().activity(limit)?;
         list.retain(|v| Context::visible(&rules, &v.path));
+        self.hide_origins(&mut list)?;
         Ok(list)
     }
 
@@ -1818,7 +1723,7 @@ impl FileService {
     /// this file's (the same "not found" whether another file's or missing, so nothing leaks).
     pub fn restore(&self, path: &str, id: i64, expected_hash: Option<&str>) -> Result<Written> {
         self.check_write(path)?;
-        let norm = normalize(path)?;
+        let norm = self.vault.spelled(path)?;
         let real = self
             .vault
             .canonical_rel(&norm)
@@ -1915,6 +1820,10 @@ impl FileService {
                     .from_path
                     .clone()
                     .ok_or_else(|| Error::Invalid("this rename has no origin".into()))?;
+                // Moving it back into a folder hidden from the caller would name that folder.
+                if self.check_read(&from).is_err() {
+                    return Err(missing());
+                }
                 let r = self.rename(&v.path, &from, true)?;
                 Ok(Undone {
                     path: r.path,
@@ -1930,39 +1839,47 @@ impl FileService {
 
 impl Workspace {
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        let visibility = self.visibility()?;
+        if visibility.rules.is_empty() {
             return self.reading().search(query, limit);
         }
-        // Ask for more, so hidden hits don't leave the agent with a short list.
-        let mut hits = self.reading().search(query, limit + 100)?;
-        hits.retain(|h| Context::visible(&rules, &h.path));
-        hits.truncate(limit);
-        Ok(hits)
+        // Ask for more until `limit` visible hits are found or there are no more, so hidden hits
+        // never leave the agent with a short list.
+        let mut want = limit.saturating_add(100);
+        loop {
+            let mut hits = self.reading().search(query, want)?;
+            let exhausted = hits.len() < want;
+            hits.retain(|h| visibility.sees(&h.path));
+            if exhausted || hits.len() >= limit || want >= 100_000 {
+                hits.truncate(limit);
+                return Ok(hits);
+            }
+            want = want.saturating_mul(4).min(100_000);
+        }
     }
 
     /// Notes matching a structured query (see `crate::query` for the language). Agents only see
     /// what their folder rules let them see.
     pub fn query(&self, query: &str) -> Result<crate::query::QueryResult> {
         let q = crate::query::parse(query)?;
-        let rules = self.rules()?;
-        q.run(&self.reading(), |p| Context::visible(&rules, p))
+        let visibility = self.visibility()?;
+        q.run(&self.reading(), |p| visibility.sees(p))
     }
 }
 
 impl LinkService {
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         self.check_read(path)?;
-        let rules = self.rules()?;
-        let mut list = self.reading().backlinks(&normalize(path)?)?;
-        list.retain(|b| Context::visible(&rules, &b.source));
+        let visibility = self.visibility()?;
+        let mut list = self.reading().backlinks(&self.vault.spelled(path)?)?;
+        list.retain(|b| visibility.sees(&b.source));
         Ok(list)
     }
 
     /// Every note and the links between notes, for the graph view. Notes hidden from agents are left
     /// out, and so is a missing note only they link to.
     pub fn graph(&self) -> Result<LinkGraph> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut graph = self.reading().link_graph()?;
         let missing: std::collections::HashSet<String> = graph
             .nodes
@@ -1971,13 +1888,13 @@ impl LinkService {
             .map(|n| n.id.clone())
             .collect();
         graph.edges.retain(|e| {
-            Context::visible(&rules, &e.source)
-                && (missing.contains(&e.target) || Context::visible(&rules, &e.target))
+            visibility.sees(&e.source)
+                && (missing.contains(&e.target) || visibility.sees(&e.target))
         });
         let linked: std::collections::HashSet<&str> =
             graph.edges.iter().map(|e| e.target.as_str()).collect();
         graph.nodes.retain(|n| match &n.path {
-            Some(path) => Context::visible(&rules, path),
+            Some(path) => visibility.sees(path),
             None => linked.contains(n.id.as_str()),
         });
         Ok(graph)
@@ -1987,33 +1904,48 @@ impl LinkService {
 impl Workspace {
     /// Tags with counts. With hidden folders, only notes agents can see are counted.
     pub fn tags(&self) -> Result<Vec<TagCount>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let all = self.reading().tags()?;
-        if !rules.iter().any(|r| r.access == Access::Hidden) {
+        if !visibility.hides {
             return Ok(all);
         }
-        let mut out = Vec::new();
-        for t in all {
-            let count = self.paths_with_tag(&t.tag)?.len();
-            if count > 0 {
-                out.push(TagCount { tag: t.tag, count });
+        // One pass over the tag rows: each visible note counts for its tag and the tags above it
+        // (`area` counts `area/work`), as `paths_with_tag` does.
+        let mut paths: std::collections::HashMap<String, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+        for (path, tag) in self.reading().tag_rows()? {
+            if !visibility.sees(&path) {
+                continue;
+            }
+            let tag = tag.to_lowercase();
+            for (i, _) in tag.match_indices('/').chain([(tag.len(), "")]) {
+                paths
+                    .entry(tag[..i].to_string())
+                    .or_default()
+                    .insert(path.clone());
             }
         }
-        Ok(out)
+        Ok(all
+            .into_iter()
+            .filter_map(|t| {
+                let count = paths.get(&t.tag.to_lowercase()).map_or(0, |p| p.len());
+                (count > 0).then_some(TagCount { tag: t.tag, count })
+            })
+            .collect())
     }
 
     pub fn paths_with_tag(&self, tag: &str) -> Result<Vec<String>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut paths = self.reading().paths_with_tag(tag)?;
-        paths.retain(|p| Context::visible(&rules, p));
+        paths.retain(|p| visibility.sees(p));
         Ok(paths)
     }
 
     /// Every frontmatter alias and the note it names, without notes hidden from agents.
     pub fn aliases(&self) -> Result<Vec<(String, String)>> {
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut aliases = self.reading().aliases()?;
-        aliases.retain(|(_, path)| Context::visible(&rules, path));
+        aliases.retain(|(_, path)| visibility.sees(path));
         Ok(aliases)
     }
 }
@@ -2021,7 +1953,9 @@ impl Workspace {
 impl LinkService {
     /// Notes that mention `path`'s title or aliases without linking to it (at most `limit` notes).
     pub fn unlinked_mentions(&self, path: &str, limit: usize) -> Result<Vec<Mention>> {
-        let norm = normalize(path)?;
+        // Checked as typed first: a refusal never names the on-disk spelling of a hidden note.
+        self.check_read(path)?;
+        let norm = self.vault.spelled(path)?;
         self.check_read(&norm)?;
         let name = crate::links::file_name(&norm);
         let mut names = vec![name.strip_suffix(".md").unwrap_or(name).to_string()];
@@ -2034,7 +1968,7 @@ impl LinkService {
             .into_iter()
             .map(|b| b.source)
             .collect();
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         for n in &names {
@@ -2049,7 +1983,7 @@ impl LinkService {
                 if h.path == norm
                     || linking.contains(&h.path)
                     || !h.path.to_lowercase().ends_with(".md")
-                    || !Context::visible(&rules, &h.path)
+                    || !visibility.sees(&h.path)
                     || !seen.insert(h.path.clone())
                 {
                     continue;
@@ -2095,8 +2029,13 @@ impl LinkService {
             )));
         };
         let files = self.reading().file_set()?;
-        let link_text = wiki_text_for(&files, &normalize(target)?, Some(&file.path));
-        let link = if link_text == matched {
+        let target = normalize(target)?;
+        let link_text = wiki_text_for(&files, &target, Some(&file.path));
+        let link = if !wiki_safe(&link_text) {
+            // `#`, `^`, `|` or brackets in the name can't be written in `[[...]]`.
+            let label = matched.replace(['[', ']'], "");
+            format!("[{label}]({})", markdown_url_for(&target, &file.path))
+        } else if link_text == matched {
             format!("[[{matched}]]")
         } else {
             format!("[[{link_text}|{matched}]]")
@@ -2136,12 +2075,19 @@ impl LinkService {
                 vec![],
             ),
         };
-        let rules = self.rules()?;
+        let visibility = self.visibility()?;
         let index = self.reading();
         let mut backlinks = index.backlinks(&file.path)?;
-        backlinks.retain(|b| Context::visible(&rules, &b.source));
+        backlinks.retain(|b| visibility.sees(&b.source));
+        // A link into a hidden folder reads as one to a note that doesn't exist.
+        let mut links = index.outlinks(&file.path)?;
+        for l in &mut links {
+            if l.resolved.as_deref().is_some_and(|p| !visibility.sees(p)) {
+                l.resolved = None;
+            }
+        }
         Ok(Outline {
-            links: index.outlinks(&file.path)?,
+            links,
             backlinks,
             path: file.path,
             kind: file.kind,
@@ -2162,8 +2108,8 @@ impl FileService {
     pub fn rename(&self, from: &str, to: &str, update_links: bool) -> Result<Renamed> {
         self.check_write(from)?;
         self.check_write(to)?;
-        let from = normalize(from)?;
-        let to_n = normalize(to)?;
+        let from = self.vault.spelled(from)?;
+        let to_n = self.vault.spelled_destination(to)?;
         if self.in_review(&from) || self.in_review(&to_n) {
             return self.propose_rename(&from, &to_n, update_links);
         }
@@ -2201,12 +2147,14 @@ impl FileService {
         Ok(sources)
     }
 
-    /// Links are rewritten in other notes; an agent may not change read-only ones that way.
+    /// Links are rewritten in other notes; an agent may not change read-only ones that way. Notes
+    /// hidden from it don't refuse the move (that would tell which hidden notes link where): they
+    /// are left for the person, and the move stays unfinished (see `rewrite_sources`).
     fn check_link_sources(&self, from: &str, sources: &BTreeSet<String>) -> Result<()> {
         let rules = self.rules()?;
         let blocked: Vec<&String> = sources
             .iter()
-            .filter(|p| access_for(&rules, p).is_some())
+            .filter(|p| access_for(&rules, p).is_some_and(|a| a != Access::Hidden))
             .collect();
         if blocked.is_empty() {
             return Ok(());
@@ -2277,7 +2225,7 @@ impl FileService {
 
         // A taken name is refused before anything is journaled or changed (a case-only rename
         // of the same file is fine; the vault checks that).
-        if from.to_lowercase() != to_n.to_lowercase() && self.vault.stat(to_n).is_ok() {
+        if path_key(from) != path_key(to_n) && self.vault.stat(to_n).is_ok() {
             return Err(Error::AlreadyExists(to_n.to_string()));
         }
 
@@ -2296,12 +2244,11 @@ impl FileService {
             ))
         })?;
 
-        // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known and
-        // its links can be fixed later. Without a history the move still happens, unjournaled.
+        // Journaled first: if a link rewrite fails or Mosaic stops half-way, the move is known, and
+        // `fix_links` finishes its links and everything that follows the move (history, index,
+        // bookmarks, settings). Without a history the move still happens, unjournaled.
         let sources: Vec<String> = sources.into_iter().collect();
-        let journal = (old_set.is_some() && !sources.is_empty())
-            .then(|| self.hist().begin_rename(from, to_n, &sources).ok())
-            .flatten();
+        let journal = self.hist().begin_rename(from, to_n, &sources).ok();
         let out = match self.vault.rename(from, to_n) {
             Ok(out) => out,
             Err(e) => {
@@ -2317,15 +2264,12 @@ impl FileService {
                 return Err(e);
             }
         };
-        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
-        // a later file of that name hidden or read-only too.
-        let _ = crate::vault_state::update_rules_for(root, |list| {
-            crate::vault_state::forget_moved_rules(list, from, &out)
-        });
+        // The history follows before the journal says "moved": a recovery of a move not marked
+        // moved still has the history to move (see `fix_links`).
+        let version_id = self.hist().renamed(from, &out, source, actor).ok();
         if let Some(id) = journal {
             let _ = self.hist().moved_to(id, &out);
         }
-        let version_id = self.hist().renamed(from, &out, source, actor).ok();
         let (mut updated, mut failed, mut proposed) = (Vec::new(), Vec::new(), Vec::new());
 
         if let Some(old_set) = old_set {
@@ -2358,41 +2302,14 @@ impl FileService {
             let _ = self.hist().finish_rename(id);
         }
 
-        self.reindex(from);
+        // The old name is forgotten, not looked up: after a case-only rename on macOS it still
+        // opens the moved file, and indexing it again would list the note twice.
+        self.forget_indexed(from);
         self.reindex(&out);
         for p in &updated {
             self.reindex(p);
         }
-        // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
-        let _ = crate::vault_state::update_bookmarks_for(root, |list| {
-            crate::vault_state::remap_bookmarks(list, from, &out)
-        });
-        let _ = Settings::update(|s| {
-            let mut changed = false;
-            if let Some(raw) = s.vault_preferences.get_mut(root)
-                && let Ok(mut config) =
-                    serde_json::from_value::<crate::preferences::VaultPreferences>(raw.clone())
-            {
-                let old = config.clone();
-                config.remap(from, &out);
-                if config != old {
-                    *raw = serde_json::to_value(config).expect("preferences");
-                    changed = true;
-                }
-            }
-            if let Some(raw) = s.templates.get_mut(root)
-                && let Ok(mut config) =
-                    serde_json::from_value::<crate::templates::TemplateConfig>(raw.clone())
-            {
-                let old = config.clone();
-                config.remap(from, &out);
-                if config != old {
-                    *raw = serde_json::to_value(config).expect("template configuration");
-                    changed = true;
-                }
-            }
-            changed
-        });
+        self.after_move(from, &out);
         Ok((
             Renamed {
                 path: out,
@@ -2405,24 +2322,79 @@ impl FileService {
         ))
     }
 
+    /// What follows a move besides links: the folder rules, bookmarks and preferences that name
+    /// the old path. Each step is idempotent, so `fix_links` runs it again after an interruption.
+    /// These are secondary: a failure here doesn't undo the rename.
+    fn after_move(&self, from: &str, out: &str) {
+        let root = self.vault.root();
+        // The rules on the old name go once it is gone. If that fails they stay, which only keeps
+        // a later file of that name hidden or read-only too.
+        let _ = crate::vault_state::update_rules_for(root, |list| {
+            crate::vault_state::forget_moved_rules(list, from, out)
+        });
+        self.remember_rule_folders();
+        // Bookmarks follow the move too. They are secondary: a failure here doesn't undo the rename.
+        let _ = crate::vault_state::update_bookmarks_for(root, |list| {
+            crate::vault_state::remap_bookmarks(list, from, out)
+        });
+        let _ = Settings::update(|s| {
+            let mut changed = false;
+            if let Some(raw) = s.vault_preferences.get_mut(root)
+                && let Ok(mut config) =
+                    serde_json::from_value::<crate::preferences::VaultPreferences>(raw.clone())
+            {
+                let old = config.clone();
+                config.remap(from, out);
+                if config != old {
+                    *raw = serde_json::to_value(config).expect("preferences");
+                    changed = true;
+                }
+            }
+            if let Some(raw) = s.templates.get_mut(root)
+                && let Ok(mut config) =
+                    serde_json::from_value::<crate::templates::TemplateConfig>(raw.clone())
+            {
+                let old = config.clone();
+                config.remap(from, out);
+                if config != old {
+                    *raw = serde_json::to_value(config).expect("template configuration");
+                    changed = true;
+                }
+            }
+            changed
+        });
+    }
+
     /// The vault's bookmarks, in the user's order. They live in the app's settings, not in the vault.
     /// The vault's bookmarks. An agent sees only those it may see: none on hidden paths (and no
     /// file bookmarks at all while the folder rules can't be read).
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let rules = self.rules().ok();
+        // A saved search or query that names a hidden folder would tell its name.
+        let names_hidden = |text: &str| {
+            let text = path_key(text);
+            rules.as_ref().is_none_or(|rules| {
+                rules.iter().any(|r| {
+                    r.access == Access::Hidden
+                        && !r.path.is_empty()
+                        && text.contains(&path_key(&r.path))
+                })
+            })
+        };
         crate::vault_state::bookmarks_for(self.vault.root())
             .unwrap_or_default()
             .into_iter()
             .filter(|path| {
-                path.starts_with("search:")
-                    || path.starts_with("query:")
-                    || rules.as_ref().is_some_and(|rules| {
-                        let real = self
-                            .vault
-                            .canonical_rel(path)
-                            .unwrap_or_else(|_| path.clone());
-                        Context::visible(rules, &real)
-                    })
+                if path.starts_with("search:") || path.starts_with("query:") {
+                    return !names_hidden(path);
+                }
+                rules.as_ref().is_some_and(|rules| {
+                    let real = self
+                        .vault
+                        .canonical_rel(path)
+                        .unwrap_or_else(|_| path.clone());
+                    Context::visible(rules, &real)
+                })
             })
             .map(|path| Bookmark {
                 // Saved searches and structured queries always "exist".
@@ -2449,7 +2421,7 @@ impl FileService {
         } else {
             // A hidden path reads as "not found", like a missing one.
             self.check_read(path)?;
-            self.vault.stat(path)?.path
+            self.vault.stat(&self.vault.spelled(path)?)?.path
         };
         if path.is_empty() {
             return Err(Error::InvalidPath("cannot bookmark the vault root".into()));
@@ -2467,11 +2439,18 @@ impl FileService {
     /// Removes a bookmark (also one whose file no longer exists).
     pub fn remove_bookmark(&self, path: &str) -> Result<Vec<Bookmark>> {
         self.check_app_write(AppScope::Bookmarks)?;
-        let path = normalize(path)?;
-        if !path.starts_with("search:") && !path.starts_with("query:") {
+        // Searches and queries are stored as `add_bookmark` keeps them (trimmed), not as paths:
+        // `search:https://x/` or `query:path:Daily/` must match exactly.
+        let path = if let Some(q) = path.strip_prefix("search:") {
+            format!("search:{}", q.trim())
+        } else if let Some(q) = path.strip_prefix("query:") {
+            format!("query:{}", q.trim())
+        } else {
+            let path = normalize(path)?;
             // A hidden path reads as "not found", bookmarked or not.
             self.check_read(&path)?;
-        }
+            path
+        };
         let mut found = false;
         crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
             let before = list.len();
@@ -2483,6 +2462,66 @@ impl FileService {
             return Err(Error::Invalid(format!("{path} isn't bookmarked")));
         }
         Ok(self.bookmarks())
+    }
+
+    /// Bookmarks every one of `paths`, or removes them all when each is already bookmarked, in one
+    /// update of the stored list, and returns that list. Entries are kept the way `add_bookmark`
+    /// keeps them; a file is checked to exist only when it is added. The app's bookmark toggles use
+    /// this rather than saving its own copy of the list, which dropped a bookmark an agent added
+    /// meanwhile.
+    pub fn toggle_bookmarks(&self, paths: &[String]) -> Result<Vec<String>> {
+        self.check_app_write(AppScope::Bookmarks)?;
+        let key = |path: &str| -> Result<String> {
+            if let Some(q) = path.strip_prefix("search:") {
+                Ok(format!("search:{}", q.trim()))
+            } else if let Some(q) = path.strip_prefix("query:") {
+                Ok(format!("query:{}", q.trim()))
+            } else {
+                self.check_read(path)?;
+                // The stored spelling of an existing file; a removed file's bookmark as written.
+                let spelled = self.vault.spelled(path)?;
+                Ok(self.vault.stat(&spelled).map(|e| e.path).unwrap_or(spelled))
+            }
+        };
+        let keys = paths.iter().map(|p| key(p)).collect::<Result<Vec<_>>>()?;
+        // Decided and checked inside the locked update, so a list changed by another writer
+        // meanwhile can't let an unchecked entry in.
+        let check = |path: &String, key: &String| -> Result<()> {
+            if key.is_empty() || key == "search:" || key == "query:" {
+                return Err(Error::InvalidPath(format!("cannot bookmark {path:?}")));
+            }
+            if let Some(q) = key.strip_prefix("query:") {
+                crate::query::parse(q)?;
+            } else if !key.starts_with("search:") {
+                self.vault.stat(key)?;
+            }
+            Ok(())
+        };
+        let mut stored = Vec::new();
+        let mut refused = None;
+        crate::vault_state::update_bookmarks_for(self.vault.root(), |list| {
+            if keys.iter().all(|k| list.contains(k)) {
+                list.retain(|p| !keys.contains(p));
+            } else {
+                // Adding: what isn't bookmarked yet must be something `add_bookmark` accepts.
+                let new = paths.iter().zip(&keys).filter(|(_, k)| !list.contains(k));
+                if let Some(e) = new.clone().find_map(|(p, k)| check(p, k).err()) {
+                    refused = Some(e);
+                    return false;
+                }
+                for (_, k) in new.collect::<Vec<_>>() {
+                    if !list.contains(k) {
+                        list.push(k.clone());
+                    }
+                }
+            }
+            stored = list.clone();
+            true
+        })?;
+        if let Some(e) = refused {
+            return Err(e);
+        }
+        Ok(stored)
     }
 
     /// Rewrites links in each source note (by its path before the move). A note that can't be
@@ -2504,7 +2543,7 @@ impl FileService {
         let mut out = Rewritten::default();
         for old_src in sources {
             let new_src = map_path(old_src);
-            if guarded && self.check_read(&new_src).is_err() {
+            if self.source() != Source::App && self.check_read(&new_src).is_err() {
                 // Its name stays hidden too; the person can finish the move in the app.
                 out.failed.push(FailedLink {
                     path: HIDDEN_NOTE.to_string(),
@@ -2576,6 +2615,14 @@ impl FileService {
             // Stopped before the move itself: nothing points at a new name.
             return done(Rewritten::default(), from);
         };
+        let actor = self.actor();
+        // Stopped between the move and its journal entry "moved": the history hasn't followed yet.
+        if !op.moved {
+            let _ = self
+                .hist()
+                .renamed(from, to, &self.source(), actor.as_deref());
+            let _ = self.hist().moved_to(id, to);
+        }
         let moved: Vec<String> = if dest.is_dir {
             self.vault
                 .list(to, true)?
@@ -2619,7 +2666,6 @@ impl FileService {
         );
         let moved_before: Vec<String> = moved.iter().map(|p| swap(p, to, from)).collect();
         let map_path = |p: &str| swap(p, from, to);
-        let actor = self.actor();
         // The app's own Fix links writes directly, as a rename does; anyone else (an agent, the
         // CLI) goes through the normal write path, so folder rules and review apply per note.
         let guarded = self.source() != Source::App;
@@ -2633,9 +2679,13 @@ impl FileService {
             actor.as_deref(),
             guarded,
         );
+        // What else follows a move: each step is idempotent, so a finished part is not redone.
+        self.forget_indexed(from);
+        self.reindex(to);
         for p in &rewritten.updated {
             self.reindex(p);
         }
+        self.after_move(from, to);
         done(rewritten, to)
     }
 
@@ -2691,8 +2741,10 @@ impl FileService {
                         continue;
                     };
                     let target_moved = moved.contains_key(&target);
-                    // Relative Markdown links in a moved note break even if their target stayed put.
-                    if !target_moved && !(src_moved && markdown) {
+                    // In a moved note every link is checked: a relative Markdown link breaks even if
+                    // its target stayed put, and a wiki link can resolve to another note of the same
+                    // name in the new folder (the "still resolves" check below keeps the others).
+                    if !target_moved && !src_moved {
                         continue;
                     }
                     let new_target = map_path(&target);
@@ -2829,1203 +2881,7 @@ impl<W: std::ops::Deref<Target = Workspace>> Drop for RulesFrozen<W> {
     }
 }
 
+mod vault_settings;
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::index::tests::fixture;
-    use std::time::Duration;
-
-    fn ws() -> (tempfile::TempDir, Workspace) {
-        let (d, v) = fixture();
-        let w = Workspace::new(v, Index::in_memory().unwrap());
-        w.sync(|_, _| {}).unwrap();
-        (d, w)
-    }
-
-    fn text(w: &Workspace, p: &str) -> String {
-        w.files.read(p).unwrap().content.unwrap()
-    }
-
-    #[test]
-    fn the_app_heartbeat_tells_other_processes_the_index_is_current() {
-        let (d, v) = fixture();
-        let db = d.path().join(".cache/index.db");
-        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-        let w = Workspace::new(v, Index::open_at(&db).unwrap());
-        let other = Index::open_at(&db).unwrap();
-        // Not before the first full sync: the index may still be incomplete.
-        w.heartbeat();
-        assert!(!other.watched_within(Duration::from_secs(5)));
-        w.sync(|_, _| {}).unwrap();
-        w.heartbeat();
-        assert!(other.watched_within(Duration::from_secs(5)));
-        assert!(!other.watched_within(Duration::ZERO));
-        // An in-memory index has no heartbeat to share.
-        assert!(
-            !Index::in_memory()
-                .unwrap()
-                .watched_within(Duration::from_secs(5))
-        );
-    }
-
-    #[test]
-    fn a_history_that_cant_open_is_reported_not_silently_lost() {
-        let (d, _) = fixture();
-        std::fs::create_dir_all(d.path().join(".mosaic")).unwrap();
-        std::fs::write(d.path().join(".mosaic/vault.json"), "{ half").unwrap();
-        let w = Workspace::open(d.path()).unwrap();
-        let warning = w.history_warning().expect("a warning");
-        assert!(warning.contains("vault.json"), "{warning}");
-        // Notes still work, with history for this session only.
-        w.files.write("Ideas.md", "changed", None).unwrap();
-        assert!(!w.files.history("Ideas.md", 5).unwrap().is_empty());
-        assert_eq!(
-            std::fs::read_to_string(d.path().join(".mosaic/vault.json")).unwrap(),
-            "{ half"
-        );
-    }
-
-    #[test]
-    fn cancelled_sync_stops_between_batches_and_can_resume() {
-        let (d, v) = fixture();
-        for i in 0..600 {
-            std::fs::write(
-                d.path().join(format!("cancel{i}.md")),
-                format!("# Cancel{i}"),
-            )
-            .unwrap();
-        }
-        let w = Workspace::new(v, Index::in_memory().unwrap());
-        let calls = std::cell::Cell::new(0);
-        let result = w
-            .sync_cancellable(|_, _| calls.set(calls.get() + 1), || calls.get() == 0)
-            .unwrap();
-        assert!(result.is_none());
-        assert_eq!(calls.get(), 1);
-        let synced = |w: &Workspace| w.health.lock().unwrap().synced_token.is_some();
-        assert!(!synced(&w));
-        assert_ne!(w.index_health().status, IndexStatus::Healthy);
-        w.sync(|_, _| {}).unwrap();
-        assert!(synced(&w));
-        assert_eq!(w.index_health().status, IndexStatus::Healthy);
-        assert_eq!(w.search("Cancel599", 5).unwrap()[0].path, "cancel599.md");
-    }
-
-    #[test]
-    fn sync_lets_writes_in_between_batches() {
-        let (d, v) = fixture();
-        for i in 0..600 {
-            std::fs::write(d.path().join(format!("n{i}.md")), format!("# N{i}\n")).unwrap();
-        }
-        let w = Workspace::new(v, Index::in_memory().unwrap());
-        let mut calls = 0;
-        let stats = w
-            .sync(|done, total| {
-                calls += 1;
-                assert!(done <= total);
-                // Between batches the index is free, so an autosave doesn't wait for the whole walk.
-                assert!(w.index.try_lock().is_ok(), "index locked during progress");
-            })
-            .unwrap();
-        assert!(calls >= 3, "{calls} progress calls");
-        assert!(stats.indexed >= 600);
-        assert_eq!(w.search("N599", 5).unwrap()[0].path, "n599.md");
-        // Files that disappear while it runs aren't indexed as ghosts.
-        std::fs::write(d.path().join("gone.md"), "x").unwrap();
-        let again = w
-            .sync(|_, _| std::fs::remove_file(d.path().join("gone.md")).unwrap_or(()))
-            .unwrap();
-        assert_eq!(again.unchanged, stats.indexed);
-        assert!(
-            w.search("x", 5)
-                .unwrap()
-                .iter()
-                .all(|h| h.path != "gone.md")
-        );
-    }
-
-    #[test]
-    fn board_states_preserve_tasks_and_reject_stale_cards() {
-        let (_d, w) = ws();
-        w.files.create("Board.md", "# Board\r\n1. [ ] Ship [[Plan]] 📅 2026-10-10 ^ship\r\n\t- [ ] Review #urgent  \r\n- [>] Moved\r\n```\n- [ ] Fake\n```\n").unwrap();
-        w.files
-            .set_task_workflow(
-                "Board.md",
-                2,
-                "Ship [[Plan]] 📅 2026-10-10 ^ship",
-                "new",
-                "in-progress",
-            )
-            .unwrap();
-        assert!(text(&w, "Board.md").contains(
-            "1. [ ] Ship [[Plan]] 📅 2026-10-10 <!-- mosaic:state=in-progress --> ^ship\r\n"
-        ));
-        assert!(matches!(
-            w.files.set_task_workflow(
-                "Board.md",
-                2,
-                "Ship [[Plan]] 📅 2026-10-10 ^ship",
-                "new",
-                "blocked"
-            ),
-            Err(Error::Conflict { .. })
-        ));
-        w.files
-            .set_task_workflow("Board.md", 3, "Review #urgent", "new", "done")
-            .unwrap();
-        assert!(text(&w, "Board.md").contains("\t- [x] Review #urgent  \r\n"));
-        let result = w.query("task:all workflow=done").unwrap();
-        assert_eq!(result.rows.len(), 1);
-        let task = result.rows[0].task.as_ref().unwrap();
-        assert_eq!(task.text, "Review #urgent");
-        assert_eq!(task.parent, Some(2));
-        w.files
-            .set_task("Board.md", 3, "Review #urgent", false)
-            .unwrap();
-        assert!(text(&w, "Board.md").contains("\t- [ ] Review #urgent  \r\n"));
-        assert!(
-            w.files
-                .set_task_workflow("Board.md", 4, "Moved", "new", "blocked")
-                .is_err()
-        );
-        assert!(
-            w.files
-                .set_task_workflow("Board.md", 6, "Fake", "new", "blocked")
-                .is_err()
-        );
-        assert!(
-            w.files
-                .set_task_workflow("Board.md", 2, "Changed label", "in-progress", "done")
-                .is_err()
-        );
-        assert!(
-            w.files
-                .set_task_workflow(
-                    "Board.md",
-                    2,
-                    "Ship [[Plan]] 📅 2026-10-10 ^ship",
-                    "in-progress",
-                    "unknown"
-                )
-                .is_err()
-        );
-        w.files
-            .set_task_workflow(
-                "Board.md",
-                2,
-                "Ship [[Plan]] 📅 2026-10-10 ^ship",
-                "in-progress",
-                "new",
-            )
-            .unwrap();
-        assert!(!text(&w, "Board.md").contains("mosaic:state="));
-    }
-
-    #[test]
-    fn ticking_a_task_from_a_query() {
-        let (d, w) = ws();
-        w.files
-            .create("Day.md", "# Day\r\n- [ ] Write\r\n    - [ ] Sub\r\n")
-            .unwrap();
-        w.files.set_task("Day.md", 3, "Sub", true).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(d.path().join("Day.md")).unwrap(),
-            "# Day\r\n- [ ] Write\r\n    - [x] Sub\r\n"
-        );
-        w.files.set_task("Day.md", 3, "Sub", false).unwrap();
-        // The line moved or holds another task: refused, nothing written.
-        assert!(matches!(
-            w.files.set_task("Day.md", 2, "Sub", true),
-            Err(Error::Conflict { .. })
-        ));
-        assert!(matches!(
-            w.files.set_task("Day.md", 9, "Sub", true),
-            Err(Error::Conflict { .. })
-        ));
-        assert!(
-            std::fs::read_to_string(d.path().join("Day.md"))
-                .unwrap()
-                .contains("- [ ] Sub")
-        );
-    }
-
-    #[test]
-    fn writes_are_indexed_immediately() {
-        let (_d, w) = ws();
-        w.files
-            .create("New.md", "Links to [[Ideas]] about #zebra")
-            .unwrap();
-        assert_eq!(w.search("zebra", 5).unwrap()[0].path, "New.md");
-        assert!(
-            w.links
-                .backlinks("Ideas.md")
-                .unwrap()
-                .iter()
-                .any(|b| b.source == "New.md")
-        );
-        w.files.patch("New.md", "zebra", "okapi", None).unwrap();
-        assert!(w.search("zebra", 5).unwrap().is_empty());
-    }
-
-    #[test]
-    fn import_never_overwrites_and_numbers_like_finder() {
-        let (_d, w) = ws();
-        let png = [0x89, b'P', b'N', b'G', 0];
-        assert_eq!(w.files.import("img/a.png", &png).unwrap().path, "img/a.png");
-        assert_eq!(
-            w.files.import("img/a.png", &png).unwrap().path,
-            "img/a 1.png"
-        );
-        assert_eq!(
-            w.files.import("img/a.png", &png).unwrap().path,
-            "img/a 2.png"
-        );
-        assert_eq!(w.files.import("Ideas.md", b"x").unwrap().path, "Ideas 1.md");
-        assert_eq!(
-            w.files.import("v1.0/README", b"x").unwrap().path,
-            "v1.0/README"
-        );
-        assert_eq!(
-            w.files.import("v1.0/README", b"x").unwrap().path,
-            "v1.0/README 1"
-        );
-        assert_eq!(
-            w.files.import(".env", b"x").unwrap_err().code(),
-            "invalid_path"
-        );
-    }
-
-    #[test]
-    fn renaming_a_note_updates_links_everywhere() {
-        let (_d, w) = ws();
-        let r = w
-            .files
-            .rename("Ideas.md", "Thoughts/Brainstorm.md", true)
-            .unwrap();
-        assert_eq!(r.path, "Thoughts/Brainstorm.md");
-        let home = text(&w, "Home.md");
-        assert!(
-            home.contains("[[Brainstorm]] and [[Brainstorm#Later]]"),
-            "{home}"
-        );
-        let plan = text(&w, "Projects/Mosaic/Plan.md");
-        assert!(plan.contains("[[Brainstorm^later-block]]"), "{plan}");
-        assert!(
-            plan.contains("[Ideas](../../Thoughts/Brainstorm.md)"),
-            "{plan}"
-        );
-        let canvas = text(&w, "Board.canvas");
-        assert!(
-            canvas.contains("\"file\":\"Thoughts/Brainstorm.md\""),
-            "{canvas}"
-        );
-        assert!(r.updated_links_in.contains(&"Home.md".to_string()));
-        assert!(
-            w.links
-                .backlinks("Thoughts/Brainstorm.md")
-                .unwrap()
-                .iter()
-                .any(|b| b.source == "Home.md")
-        );
-    }
-
-    #[test]
-    fn moving_a_note_fixes_its_own_relative_markdown_links() {
-        let (_d, w) = ws();
-        w.files
-            .rename("Projects/Mosaic/Plan.md", "Plan.md", true)
-            .unwrap();
-        let plan = text(&w, "Plan.md");
-        assert!(plan.contains("[Ideas](Ideas.md)"), "{plan}");
-        // Home linked with the full path; it now resolves by name.
-        assert!(text(&w, "Home.md").contains("[[Plan|the plan]]"));
-    }
-
-    #[test]
-    fn renaming_a_folder_updates_links_into_it() {
-        let (_d, w) = ws();
-        w.files.rename("Projects", "Work", true).unwrap();
-        // Only one "Plan" exists, so the shortest form is used (Obsidian's default).
-        assert!(text(&w, "Home.md").contains("[[Plan|the plan]]"));
-        assert!(
-            w.links
-                .backlinks("Work/Mosaic/Plan.md")
-                .unwrap()
-                .iter()
-                .any(|b| b.source == "Home.md")
-        );
-        assert!(
-            w.links
-                .backlinks("Ideas.md")
-                .unwrap()
-                .iter()
-                .any(|b| b.source == "Work/Mosaic/Plan.md")
-        );
-    }
-
-    #[test]
-    fn unrelated_files_and_frontmatter_are_untouched() {
-        let (_d, w) = ws();
-        let before = text(&w, "Daily/2026-09-30.md");
-        w.files.rename("Ideas.md", "Ideas2.md", true).unwrap();
-        assert_eq!(text(&w, "Daily/2026-09-30.md"), before);
-        assert!(text(&w, "Home.md").starts_with(
-            "---\naliases: [Start, Index]\ntags: [hub]\ncustom_key: keep me exactly\n---"
-        ));
-    }
-
-    #[test]
-    fn outline_summarises_a_note() {
-        let (_d, w) = ws();
-        let o = w.links.outline("Home.md").unwrap();
-        assert_eq!(o.title, "Home");
-        assert_eq!(o.aliases, vec!["Start", "Index"]);
-        assert!(
-            o.links
-                .iter()
-                .any(|l| l.resolved.as_deref() == Some("Ideas.md"))
-        );
-        assert!(o.backlinks.iter().any(|b| b.source == "Ideas.md"));
-    }
-
-    #[test]
-    fn renaming_a_folder_updates_file_cards_of_a_canvas_inside_it() {
-        let (_d, w) = ws();
-        w.files.create("Test/Plan.md", "# Plan").unwrap();
-        let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Test/Plan.md","x":0,"y":0,"width":10,"height":10}],"edges":[]}"#;
-        w.files.create("Test/Map.canvas", canvas).unwrap();
-        let r = w.files.rename("Test", "Documentation", true).unwrap();
-        assert!(
-            r.updated_links_in
-                .contains(&"Documentation/Map.canvas".to_string()),
-            "{r:?}"
-        );
-        assert!(text(&w, "Documentation/Map.canvas").contains(r#""file":"Documentation/Plan.md""#));
-    }
-
-    fn agent_ws() -> (tempfile::TempDir, Workspace) {
-        let (d, v) = fixture();
-        let w = Workspace::new(v, Index::in_memory().unwrap()).with_source(Source::Agent);
-        w.set_actor("claude-code");
-        w.sync(|_, _| {}).unwrap();
-        (d, w)
-    }
-
-    #[test]
-    fn agent_edits_are_logged_and_undone() {
-        let (_d, w) = agent_ws();
-        let before = text(&w, "Ideas.md");
-        w.files
-            .patch("Ideas.md", "Ideas", "Thoughts", None)
-            .unwrap();
-        let act = w.files.activity(10).unwrap();
-        assert_eq!(
-            (
-                act[0].path.as_str(),
-                act[0].action.as_str(),
-                act[0].actor.as_deref()
-            ),
-            ("Ideas.md", "edited", Some("claude-code"))
-        );
-        // The version before the agent's edit is kept.
-        let hist = w.files.history("Ideas.md", 10).unwrap();
-        assert_eq!(
-            hist.iter().map(|v| v.action.as_str()).collect::<Vec<_>>(),
-            ["edited", "before"]
-        );
-        w.files.undo(act[0].id).unwrap();
-        assert_eq!(text(&w, "Ideas.md"), before);
-    }
-
-    #[test]
-    fn undo_refuses_when_the_file_changed_since() {
-        let (_d, w) = agent_ws();
-        w.files.append("Ideas.md", "agent line").unwrap();
-        let id = w.files.activity(1).unwrap()[0].id;
-        w.files.append("Ideas.md", "human line").unwrap();
-        assert!(matches!(w.files.undo(id), Err(Error::Conflict { .. })));
-    }
-
-    #[test]
-    fn undo_reverses_create_delete_and_rename() {
-        let (_d, w) = agent_ws();
-        w.files.create("New.md", "hello").unwrap();
-        let created = w.files.activity(1).unwrap()[0].id;
-        w.files.undo(created).unwrap();
-        assert!(w.files.read("New.md").is_err());
-
-        let home = text(&w, "Home.md");
-        w.files.delete("Home.md").unwrap();
-        let deleted = w.files.activity(1).unwrap()[0].id;
-        w.files.undo(deleted).unwrap();
-        assert_eq!(text(&w, "Home.md"), home);
-
-        w.files
-            .rename("Ideas.md", "Archive/Ideas.md", true)
-            .unwrap();
-        let moved = w
-            .files
-            .activity(10)
-            .unwrap()
-            .into_iter()
-            .find(|v| v.action == "renamed")
-            .unwrap()
-            .id;
-        w.files.undo(moved).unwrap();
-        assert!(w.files.read("Ideas.md").is_ok());
-        assert!(w.files.read("Archive/Ideas.md").is_err());
-    }
-
-    #[test]
-    fn external_changes_are_kept_and_restorable() {
-        let (d, w) = ws();
-        std::fs::write(d.path().join("Ideas.md"), "changed in another editor").unwrap();
-        w.refresh("Ideas.md").unwrap();
-        let hist = w.files.history("Ideas.md", 10).unwrap();
-        assert_eq!(
-            (hist[0].source.as_str(), hist[0].action.as_str()),
-            ("external", "before")
-        );
-        w.files.write("Ideas.md", "mine", None).unwrap();
-        // Another file's version can't be restored over this one.
-        w.files.create("Other.md", "other").unwrap();
-        assert!(matches!(
-            w.files.restore("Other.md", hist[0].id, None),
-            Err(Error::NotFound(_))
-        ));
-        assert_eq!(text(&w, "Other.md"), "other");
-        w.files.restore("Ideas.md", hist[0].id, None).unwrap();
-        assert_eq!(text(&w, "Ideas.md"), "changed in another editor");
-        assert_eq!(
-            w.files.history("Ideas.md", 1).unwrap()[0].action,
-            "restored"
-        );
-    }
-
-    #[test]
-    fn search_does_not_wait_for_a_long_sync() {
-        let (d, v) = fixture();
-        let w =
-            std::sync::Arc::new(Workspace::with_index_file(v, &d.path().join(".idx.db")).unwrap());
-        w.sync(|_, _| {}).unwrap();
-        // Hold the writer, as a long sync does, and search from another thread.
-        let writer = w.index();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let w2 = w.clone();
-        std::thread::spawn(move || tx.send(w2.search("ideas", 5).map(|h| h.len())).unwrap());
-        let found = rx
-            .recv_timeout(std::time::Duration::from_secs(3))
-            .expect("search waited for the writer");
-        assert!(found.unwrap() > 0);
-        drop(writer);
-        // The reader sees the writer's later changes.
-        w.files.create("Zebra.md", "zebra stripes").unwrap();
-        assert_eq!(w.search("zebra", 5).unwrap()[0].path, "Zebra.md");
-        assert!(
-            w.links
-                .backlinks("Ideas.md")
-                .unwrap()
-                .iter()
-                .all(|b| !b.source.is_empty())
-        );
-    }
-
-    #[test]
-    fn alias_links_stay_when_their_note_moves() {
-        let (_d, w) = ws();
-        w.files
-            .create("Note.md", "---\naliases: [Start]\n---\n# Note")
-            .unwrap();
-        w.files
-            .create("Other.md", "See [[Start]] and [[Note]]")
-            .unwrap();
-        w.files.rename("Note.md", "Archive/Note.md", true).unwrap();
-        let other = text(&w, "Other.md");
-        assert!(other.contains("[[Start]]"), "alias link kept: {other}");
-    }
-
-    #[test]
-    fn renaming_to_a_name_with_link_syntax_keeps_every_link_working() {
-        let (_d, w) = ws();
-        w.files.create("Old.md", "x").unwrap();
-        w.files
-            .create(
-                "src.md",
-                "see [[Old]] and ![[Old#Sec|shown]]\n[md](Old.md)\n",
-            )
-            .unwrap();
-        w.files.rename("Old.md", "Notes (v2) #1.md", true).unwrap();
-        let src = text(&w, "src.md");
-        assert!(
-            src.contains("[Notes (v2) #1](Notes%20%28v2%29%20%231.md)"),
-            "{src}"
-        );
-        assert!(
-            src.contains("![shown](Notes%20%28v2%29%20%231.md#Sec)"),
-            "{src}"
-        );
-        assert!(src.contains("[md](Notes%20%28v2%29%20%231.md)"), "{src}");
-        let back = w.index().backlinks("Notes (v2) #1.md").unwrap();
-        assert!(back.iter().any(|b| b.source == "src.md"), "{back:?}");
-        let links = crate::parse::parse(&src).links;
-        assert_eq!(links.len(), 3);
-        assert!(
-            links
-                .iter()
-                .all(|l| l.target == "Notes (v2) #1.md" || l.target == "Notes (v2) #1"),
-            "{links:?}"
-        );
-    }
-
-    #[test]
-    fn finds_unlinked_mentions_and_links_them() {
-        assert_eq!(
-            find_mentions(
-                "---\ntitle: Plan\n---\nThe plan is ready.\n[[Plan]] and `plan` and planning\nsee [x](Plan.md) then Plan",
-                "Plan"
-            ),
-            vec![(4, 4, "plan".to_string()), (6, 22, "Plan".to_string())]
-        );
-        let (_d, w) = ws();
-        w.files.create("Roadmap.md", "# Roadmap").unwrap();
-        w.files
-            .create(
-                "Notes.md",
-                "Talked about the roadmap today.\nAlready linked elsewhere: no.",
-            )
-            .unwrap();
-        w.files
-            .create("Linked.md", "See [[Roadmap]], the roadmap.")
-            .unwrap();
-        let m = w.links.unlinked_mentions("Roadmap.md", 10).unwrap();
-        assert_eq!(m.len(), 1, "a note that already links isn't listed: {m:?}");
-        assert_eq!(
-            (m[0].source.as_str(), m[0].line, m[0].text.as_str()),
-            ("Notes.md", 1, "roadmap")
-        );
-        w.links
-            .link_mention("Notes.md", 1, "roadmap", "Roadmap.md")
-            .unwrap();
-        assert!(text(&w, "Notes.md").starts_with("Talked about the [[Roadmap|roadmap]] today."));
-        assert!(
-            w.links
-                .unlinked_mentions("Roadmap.md", 10)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    /// A vault where three notes link to `A.md`, with its history in a file so a restart sees it.
-    fn linked_vault() -> (tempfile::TempDir, std::path::PathBuf, Workspace) {
-        let dir = tempfile::tempdir().unwrap();
-        for (p, c) in [
-            ("A.md", "# A"),
-            ("Notes/One.md", "See [[A]]."),
-            ("Locked/Two.md", "See [[A]]."),
-            ("Notes/Three.md", "See [[A]]."),
-        ] {
-            let full = dir.path().join(p);
-            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-            std::fs::write(full, c).unwrap();
-        }
-        let db = dir.path().join(".history-test.db");
-        let w = Workspace::with_history_file(
-            Vault::open(dir.path()).unwrap(),
-            Index::in_memory().unwrap(),
-            &db,
-        );
-        w.sync(|_, _| {}).unwrap();
-        (dir, db, w)
-    }
-
-    #[test]
-    fn the_link_graph_holds_notes_links_and_missing_notes() {
-        let dir = tempfile::tempdir().unwrap();
-        for (p, c) in [
-            (
-                "A.md",
-                "[[B]] twice [[B#Part]], [[a]] itself, ![[photo.png]], [[Ghost]] and [[ghost]]",
-            ),
-            (
-                "Sub/B.md",
-                "Back to [A](../A.md) and [site](https://example.com).",
-            ),
-            ("C.md", "No links."),
-            ("photo.png", ""),
-            (
-                "Board.canvas",
-                r#"{"nodes":[{"id":"1","type":"file","file":"C.md"}],"edges":[]}"#,
-            ),
-        ] {
-            let full = dir.path().join(p);
-            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-            std::fs::write(full, c).unwrap();
-        }
-        let w = Workspace::new(
-            Vault::open(dir.path()).unwrap(),
-            Index::in_memory().unwrap(),
-        );
-        w.sync(|_, _| {}).unwrap();
-        let g = w.links.graph().unwrap();
-        let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["A.md", "Board.canvas", "C.md", "Sub/B.md", "missing:ghost"]
-        );
-        let ghost = g.nodes.last().unwrap();
-        assert!(ghost.missing && ghost.path.is_none());
-        let edges: Vec<(&str, &str)> = g
-            .edges
-            .iter()
-            .map(|e| (e.source.as_str(), e.target.as_str()))
-            .collect();
-        assert_eq!(
-            edges,
-            [
-                ("A.md", "Sub/B.md"),
-                ("A.md", "missing:ghost"),
-                ("Board.canvas", "C.md"),
-                ("Sub/B.md", "A.md"),
-            ]
-        );
-    }
-
-    #[test]
-    fn the_link_graph_leaves_out_notes_hidden_from_agents() {
-        let dir = tempfile::tempdir().unwrap();
-        for (p, c) in [
-            ("Open.md", "[[Secret/Plan]] and [[Shared ghost]]"),
-            (
-                "Secret/Plan.md",
-                "[[Open]], [[Shared ghost]] and [[Secret ghost]]",
-            ),
-        ] {
-            let full = dir.path().join(p);
-            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-            std::fs::write(full, c).unwrap();
-        }
-        let w = Workspace::new(
-            Vault::open(dir.path()).unwrap(),
-            Index::in_memory().unwrap(),
-        );
-        w.sync(|_, _| {}).unwrap();
-        assert_eq!(w.links.graph().unwrap().nodes.len(), 4);
-        // The app sees everything; agents don't see the hidden folder.
-        let w = w.with_agent_rules(vec![rule("Secret", Access::Hidden)]);
-        assert_eq!(w.links.graph().unwrap().nodes.len(), 4);
-        let w = w.with_source(Source::Agent);
-        let g = w.links.graph().unwrap();
-        let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, ["Open.md", "missing:shared ghost"]);
-        let edges: Vec<(&str, &str)> = g
-            .edges
-            .iter()
-            .map(|e| (e.source.as_str(), e.target.as_str()))
-            .collect();
-        assert_eq!(edges, [("Open.md", "missing:shared ghost")]);
-    }
-
-    fn lock(dir: &std::path::Path, locked: bool) {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if locked { 0o555 } else { 0o755 };
-        std::fs::set_permissions(dir.join("Locked"), std::fs::Permissions::from_mode(mode))
-            .unwrap();
-    }
-
-    #[test]
-    fn a_link_that_cant_be_rewritten_is_reported_and_can_be_fixed_later() {
-        let (d, _db, w) = linked_vault();
-        lock(d.path(), true);
-        let renamed = w.files.rename("A.md", "B.md", true);
-        lock(d.path(), false);
-
-        // The move happened and the other notes followed; the failure is reported, not an error.
-        let renamed = renamed.unwrap();
-        assert_eq!(renamed.path, "B.md");
-        assert_eq!(
-            renamed.updated_links_in,
-            vec!["Notes/One.md", "Notes/Three.md"]
-        );
-        assert_eq!(renamed.failed_links_in.len(), 1);
-        assert_eq!(renamed.failed_links_in[0].path, "Locked/Two.md");
-        assert_eq!(text(&w, "Locked/Two.md"), "See [[A]].");
-
-        let open = w.files.unfinished_renames().unwrap();
-        assert_eq!(
-            (open.len(), open[0].from.as_str(), open[0].to.as_str()),
-            (1, "A.md", "B.md")
-        );
-        let fixed = w.files.fix_links(open[0].id).unwrap();
-        assert_eq!(fixed.updated_links_in, vec!["Locked/Two.md"]);
-        assert!(fixed.failed_links_in.is_empty());
-        assert_eq!(text(&w, "Locked/Two.md"), "See [[B]].");
-        assert_eq!(text(&w, "Notes/One.md"), "See [[B]].");
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-        assert!(w.files.fix_links(open[0].id).is_err());
-    }
-
-    #[test]
-    fn a_move_interrupted_before_its_links_is_finished_after_a_restart() {
-        let (d, db, w) = linked_vault();
-        // Mosaic stopped right after moving the file: journaled, moved, no link rewritten.
-        let sources = ["Locked/Two.md", "Notes/One.md", "Notes/Three.md"].map(String::from);
-        w.hist().begin_rename("A.md", "B.md", &sources).unwrap();
-        w.vault.rename("A.md", "B.md").unwrap();
-        drop(w);
-
-        let w = Workspace::with_history_file(
-            Vault::open(d.path()).unwrap(),
-            Index::in_memory().unwrap(),
-            &db,
-        );
-        w.sync(|_, _| {}).unwrap();
-        let open = w.files.unfinished_renames().unwrap();
-        assert_eq!(open.len(), 1);
-        let fixed = w.files.fix_links(open[0].id).unwrap();
-        assert_eq!(fixed.updated_links_in.len(), 3);
-        for p in sources {
-            assert_eq!(text(&w, &p), "See [[B]].");
-        }
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_refused_rename_leaves_no_move_to_fix() {
-        let (d, db, w) = linked_vault();
-        std::fs::write(d.path().join("B.md"), "# B").unwrap();
-        w.sync(|_, _| {}).unwrap();
-        assert!(matches!(
-            w.files.rename("A.md", "B.md", true),
-            Err(Error::AlreadyExists(_))
-        ));
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
-
-        // Refused by the disk after it was journaled (the check above can't see this one).
-        std::fs::create_dir_all(d.path().join("Box")).unwrap();
-        std::fs::write(d.path().join("Box/C.md"), "x").unwrap();
-        w.sync(|_, _| {}).unwrap();
-        assert!(w.files.rename("A.md", "Box/C.md/A.md", true).is_err());
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-        assert!(d.path().join("A.md").exists());
-
-        // A row an older version left open is closed without touching any note: on open, and
-        // by fix_links if one is opened meanwhile.
-        let sources = ["Notes/One.md".to_string()];
-        History::open_at(&db)
-            .unwrap()
-            .begin_rename("A.md", "B.md", &sources)
-            .unwrap();
-        drop(w);
-        let w = Workspace::with_history_file(
-            Vault::open(d.path()).unwrap(),
-            Index::in_memory().unwrap(),
-            &db,
-        );
-        w.sync(|_, _| {}).unwrap();
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-        let id = w.hist().begin_rename("A.md", "B.md", &sources).unwrap();
-        let fixed = w.files.fix_links(id).unwrap();
-        assert!(fixed.updated_links_in.is_empty());
-        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-        // Even a move that did happen isn't "fixed" once its old name is a note again.
-        let id = w.hist().begin_rename("A.md", "B.md", &sources).unwrap();
-        w.hist().moved_to(id, "B.md").unwrap();
-        assert!(w.files.fix_links(id).unwrap().updated_links_in.is_empty());
-        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
-    }
-
-    /// `linked_vault`'s files, opened by an agent with these folder rules.
-    fn linked_agent(d: &std::path::Path, db: &std::path::Path, rules: Vec<AgentRule>) -> Workspace {
-        let w =
-            Workspace::with_history_file(Vault::open(d).unwrap(), Index::in_memory().unwrap(), db)
-                .with_source(Source::Agent)
-                .with_agent_rules(rules);
-        w.sync(|_, _| {}).unwrap();
-        w
-    }
-
-    fn rule(path: &str, access: Access) -> AgentRule {
-        AgentRule {
-            path: path.into(),
-            access,
-            written_as: None,
-        }
-    }
-
-    /// `linked_vault` after a move from A.md to B.md that stopped before rewriting any link.
-    fn interrupted_move() -> (tempfile::TempDir, std::path::PathBuf) {
-        let (d, db, w) = linked_vault();
-        let sources = ["Locked/Two.md", "Notes/One.md", "Notes/Three.md"].map(String::from);
-        w.hist().begin_rename("A.md", "B.md", &sources).unwrap();
-        w.vault.rename("A.md", "B.md").unwrap();
-        (d, db)
-    }
-
-    fn disk(d: &tempfile::TempDir, p: &str) -> String {
-        std::fs::read_to_string(d.path().join(p)).unwrap()
-    }
-
-    #[test]
-    fn an_agents_fix_links_goes_through_review_and_keeps_hidden_notes_hidden() {
-        let (d, db) = interrupted_move();
-        let w = linked_agent(
-            d.path(),
-            &db,
-            vec![
-                rule("Locked", Access::Hidden),
-                rule("Notes/Three.md", Access::Review),
-            ],
-        );
-        let open = w.files.unfinished_renames().unwrap();
-        assert_eq!(open.len(), 1);
-        let fixed = w.files.fix_links(open[0].id).unwrap();
-        assert_eq!(fixed.updated_links_in, vec!["Notes/One.md"]);
-        assert_eq!(disk(&d, "Notes/One.md"), "See [[B]].");
-        // The hidden note is reported without its name, and left alone.
-        assert_eq!(fixed.failed_links_in.len(), 1);
-        assert_eq!(fixed.failed_links_in[0].path, HIDDEN_NOTE);
-        assert!(!fixed.failed_links_in[0].error.contains("Locked"));
-        assert_eq!(disk(&d, "Locked/Two.md"), "See [[A]].");
-        // The reviewed note is proposed, not written.
-        assert_eq!(fixed.proposed_links_in.len(), 1, "{fixed:?}");
-        let review = fixed.proposed_links_in[0].review;
-        assert_eq!(fixed.proposed_links_in[0].path, "Notes/Three.md");
-        assert_eq!(disk(&d, "Notes/Three.md"), "See [[A]].");
-        assert_eq!(text(&w, "Notes/Three.md"), "See [[B]].");
-
-        // Running it again keeps the one proposal, and the move stays open until it's accepted.
-        let again = w.files.fix_links(open[0].id).unwrap();
-        assert!(again.updated_links_in.is_empty(), "{again:?}");
-        assert_eq!(
-            again.proposed_links_in,
-            vec![ProposedLink {
-                path: "Notes/Three.md".into(),
-                review
-            }]
-        );
-        assert_eq!(w.review().list(true, 10).unwrap().len(), 1);
-        assert_eq!(w.files.unfinished_renames().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn an_agents_fix_links_outside_its_allowlist_is_proposed() {
-        let (d, db) = interrupted_move();
-        let w = linked_agent(d.path(), &db, vec![]).with_change_allowlist(vec!["Notes".into()]);
-        let open = w.files.unfinished_renames().unwrap();
-        let fixed = w.files.fix_links(open[0].id).unwrap();
-        assert_eq!(
-            fixed.updated_links_in,
-            vec!["Notes/One.md", "Notes/Three.md"]
-        );
-        assert_eq!(fixed.proposed_links_in.len(), 1, "{fixed:?}");
-        assert_eq!(fixed.proposed_links_in[0].path, "Locked/Two.md");
-        assert_eq!(disk(&d, "Locked/Two.md"), "See [[A]].");
-        assert_eq!(w.files.unfinished_renames().unwrap().len(), 1);
-    }
-
-    const B0: &str = "See [A](../Daily/A.md) and [E](../Daily/Sub/E.md).";
-    const B_A2: &str = "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md).";
-
-    /// `Projects/B.md` links into `Daily` from outside it; `Daily/C.md` and `Daily/Sub/D.md` link
-    /// from inside. Returns the person's workspace and an agent's, restricted to `may_change`.
-    fn daily_vault(may_change: Option<&[&str]>) -> (tempfile::TempDir, Workspace, Workspace) {
-        let dir = tempfile::tempdir().unwrap();
-        for (p, c) in [
-            ("Daily/A.md", "# A"),
-            ("Daily/C.md", "See [[A]] and [E](Sub/E.md)."),
-            ("Daily/Sub/E.md", "# E"),
-            ("Daily/Sub/D.md", "Up: [A](../A.md)"),
-            ("Projects/B.md", B0),
-        ] {
-            let full = dir.path().join(p);
-            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-            std::fs::write(full, c).unwrap();
-        }
-        let db = dir.path().join(".history-test.db");
-        let open = || {
-            Workspace::with_history_file(
-                Vault::open(dir.path()).unwrap(),
-                Index::in_memory().unwrap(),
-                &db,
-            )
-        };
-        let person = open();
-        person.sync(|_, _| {}).unwrap();
-        let mut agent = open().with_source(Source::Agent);
-        if let Some(paths) = may_change {
-            agent = agent.with_change_allowlist(paths.iter().map(|p| p.to_string()).collect());
-        }
-        agent.sync(|_, _| {}).unwrap();
-        (dir, person, agent)
-    }
-
-    /// The restricted agent's move changed links in `Projects/B.md` only as a proposal, which the
-    /// result lists, and left the move unfinished.
-    fn proposed_for_b(d: &tempfile::TempDir, agent: &Workspace, r: &Renamed, before: &str) {
-        assert_eq!(disk(d, "Projects/B.md"), before, "{r:?}");
-        assert_eq!(r.proposed_links_in.len(), 1, "{r:?}");
-        assert_eq!(r.proposed_links_in[0].path, "Projects/B.md");
-        assert!(r.failed_links_in.is_empty(), "{r:?}");
-        let proposals = agent.review().list(false, 10).unwrap();
-        assert_eq!(proposals.len(), 1, "{proposals:?}");
-        assert_eq!(
-            (proposals[0].id, proposals[0].path.as_str()),
-            (r.proposed_links_in[0].review, "Projects/B.md")
-        );
-        assert_eq!(agent.files.unfinished_renames().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn a_restricted_agents_rename_proposes_link_changes_outside_its_allowlist() {
-        let (d, person, agent) = daily_vault(Some(&["Daily"]));
-        let r = agent
-            .files
-            .rename("Daily/A.md", "Daily/A2.md", true)
-            .unwrap();
-        assert_eq!(r.path, "Daily/A2.md");
-        assert_eq!(r.updated_links_in, vec!["Daily/C.md", "Daily/Sub/D.md"]);
-        assert_eq!(disk(&d, "Daily/C.md"), "See [[A2]] and [E](Sub/E.md).");
-        assert_eq!(disk(&d, "Daily/Sub/D.md"), "Up: [A](../A2.md)");
-        proposed_for_b(&d, &agent, &r, B0);
-        // The agent reads its proposal.
-        assert_eq!(text(&agent, "Projects/B.md"), B_A2);
-
-        // Once the person accepts, fix_links finishes the move.
-        person
-            .review()
-            .accept(r.proposed_links_in[0].review, false)
-            .unwrap();
-        assert_eq!(disk(&d, "Projects/B.md"), B_A2);
-        let id = agent.files.unfinished_renames().unwrap()[0].id;
-        let fixed = agent.files.fix_links(id).unwrap();
-        assert!(fixed.proposed_links_in.is_empty(), "{fixed:?}");
-        assert!(agent.files.unfinished_renames().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_restricted_agents_move_and_folder_rename_propose_link_changes_outside_its_allowlist() {
-        let (d, _person, agent) = daily_vault(Some(&["Daily"]));
-        let moved = agent
-            .files
-            .move_into(&["Daily/A.md".to_string()], "Daily/Archive")
-            .unwrap();
-        assert_eq!(moved.len(), 1);
-        assert_eq!(moved[0].path, "Daily/Archive/A.md");
-        assert_eq!(moved[0].updated_links_in, vec!["Daily/Sub/D.md"]);
-        assert_eq!(disk(&d, "Daily/Sub/D.md"), "Up: [A](../Archive/A.md)");
-        proposed_for_b(&d, &agent, &moved[0], B0);
-        assert_eq!(
-            text(&agent, "Projects/B.md"),
-            "See [A](../Daily/Archive/A.md) and [E](../Daily/Sub/E.md)."
-        );
-
-        let (d, _person, agent) = daily_vault(Some(&["Daily"]));
-        let r = agent.files.rename("Daily/Sub", "Daily/Sub2", true).unwrap();
-        assert_eq!(r.path, "Daily/Sub2");
-        assert!(
-            r.updated_links_in.contains(&"Daily/C.md".to_string()),
-            "{r:?}"
-        );
-        assert!(disk(&d, "Daily/C.md").contains("[[A]]"));
-        assert!(!disk(&d, "Daily/C.md").contains("Sub/E"));
-        proposed_for_b(&d, &agent, &r, B0);
-        assert_eq!(
-            text(&agent, "Projects/B.md"),
-            "See [A](../Daily/A.md) and [E](../Daily/Sub2/E.md)."
-        );
-    }
-
-    #[test]
-    fn a_restricted_agents_rename_builds_on_its_pending_proposal() {
-        let (d, person, agent) = daily_vault(Some(&["Daily"]));
-        let first = agent
-            .files
-            .write(
-                "Projects/B.md",
-                "See [A](../Daily/A.md) and [E](../Daily/Sub/E.md).\nMore.",
-                None,
-            )
-            .unwrap()
-            .review
-            .expect("a proposal");
-        let r = agent
-            .files
-            .rename("Daily/A.md", "Daily/A2.md", true)
-            .unwrap();
-        // The same proposal now carries both changes; nothing is written outside Daily.
-        assert_eq!(r.proposed_links_in[0].review, first);
-        proposed_for_b(&d, &agent, &r, B0);
-        assert_eq!(
-            text(&agent, "Projects/B.md"),
-            "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md).\nMore."
-        );
-        person.review().accept(first, false).unwrap();
-        let id = agent.files.unfinished_renames().unwrap()[0].id;
-        agent.files.fix_links(id).unwrap();
-        assert!(agent.files.unfinished_renames().unwrap().is_empty());
-        assert_eq!(
-            disk(&d, "Projects/B.md"),
-            "See [A](../Daily/A2.md) and [E](../Daily/Sub/E.md).\nMore."
-        );
-    }
-
-    #[test]
-    fn an_unrestricted_agents_and_the_apps_renames_rewrite_links_directly() {
-        for app in [false, true] {
-            let (d, person, agent) = daily_vault(None);
-            let w = if app { &person } else { &agent };
-            let r = w.files.rename("Daily/A.md", "Daily/A2.md", true).unwrap();
-            assert!(r.proposed_links_in.is_empty(), "{r:?}");
-            assert_eq!(
-                r.updated_links_in,
-                vec!["Daily/C.md", "Daily/Sub/D.md", "Projects/B.md"]
-            );
-            assert_eq!(disk(&d, "Projects/B.md"), B_A2);
-            assert!(w.files.unfinished_renames().unwrap().is_empty());
-            assert!(w.review().list(false, 10).unwrap().is_empty());
-        }
-    }
-
-    #[test]
-    fn moves_with_hidden_names_are_not_listed_for_agents() {
-        let (d, db) = interrupted_move();
-        let w = linked_agent(d.path(), &db, vec![rule("B.md", Access::Hidden)]);
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-        let w = linked_agent(d.path(), &db, vec![]);
-        let id = w.files.unfinished_renames().unwrap()[0].id;
-        let w = linked_agent(d.path(), &db, vec![rule("B.md", Access::Hidden)]);
-        assert!(matches!(w.files.fix_links(id), Err(Error::Invalid(_))));
-    }
-
-    #[test]
-    fn an_agents_undo_outside_its_allowlist_is_proposed() {
-        let (d, w) = agent_ws();
-        w.files
-            .patch("Ideas.md", "Ideas", "Thoughts", None)
-            .unwrap();
-        let id = w.files.activity(10).unwrap()[0].id;
-        let edited = disk(&d, "Ideas.md");
-        let w = w.with_change_allowlist(vec!["Daily".into()]);
-        let undone = w.files.undo_detailed(id).unwrap();
-        assert_eq!(undone.path, "Ideas.md");
-        let review = undone.review.expect("a proposal");
-        assert_eq!(disk(&d, "Ideas.md"), edited);
-        let proposals = w.review().list(true, 10).unwrap();
-        assert_eq!(
-            (proposals[0].id, proposals[0].status.as_str()),
-            (review, "pending")
-        );
-    }
-
-    #[test]
-    fn hidden_files_read_as_missing_to_task_version_undo_and_alias_tools() {
-        let (_d, w) = agent_ws();
-        w.files
-            .patch("Ideas.md", "Ideas", "Thoughts", None)
-            .unwrap();
-        let id = w.files.activity(10).unwrap()[0].id;
-        assert!(w.aliases().unwrap().iter().any(|(_, p)| p == "Home.md"));
-        let w = w.with_agent_rules(vec![
-            rule("Ideas.md", Access::Hidden),
-            rule("Home.md", Access::Hidden),
-        ]);
-        // A stale line would be a conflict carrying the file's hash; hidden, it is just missing.
-        assert!(matches!(
-            w.files.set_task("Ideas.md", 1, "no such task", true),
-            Err(Error::NotFound(_))
-        ));
-        assert!(
-            matches!(w.files.version_content(id), Err(Error::NotFound(m)) if m == format!("version {id}"))
-        );
-        assert!(
-            matches!(w.files.undo_detailed(id), Err(Error::NotFound(m)) if m == format!("change {id}"))
-        );
-        assert!(w.aliases().unwrap().iter().all(|(_, p)| p != "Home.md"));
-        assert!(matches!(
-            w.links
-                .link_mention("Projects/Plan.md", 1, "Home", "Home.md"),
-            Err(Error::NotFound(_))
-        ));
-    }
-
-    #[test]
-    fn shown_hidden_files_follow_folder_rules_and_stay_out_of_every_other_tool() {
-        let (d, w) = agent_ws();
-        for file in [".claude/settings.json", "Projects/.github/ci.yml"] {
-            let path = d.path().join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "{}").unwrap();
-        }
-        let listed = |w: &Workspace| -> Vec<String> {
-            w.files
-                .list_with_hidden("", true)
-                .unwrap()
-                .into_iter()
-                .map(|e| e.path)
-                .filter(|p| crate::vault::is_hidden_path(p))
-                .collect()
-        };
-        assert_eq!(listed(&w), vec![".claude", ".obsidian", "Projects/.github"]);
-        assert_eq!(
-            w.files
-                .read_hidden(".claude/settings.json")
-                .unwrap()
-                .content
-                .as_deref(),
-            Some("{}")
-        );
-        // Ordinary paths keep going through `read`.
-        assert!(w.files.read_hidden("Ideas.md").is_err());
-        // The ordinary tools agents and the CLI use still treat hidden paths as outside the vault.
-        assert!(w.files.read(".claude/settings.json").is_err());
-        assert!(w.files.list(".claude", false).is_err());
-        assert!(
-            w.files
-                .list("", true)
-                .unwrap()
-                .iter()
-                .all(|e| !crate::vault::is_hidden_path(&e.path))
-        );
-        assert!(
-            w.files
-                .create(".claude/new.md", "x")
-                .is_err_and(|e| matches!(e, Error::InvalidPath(_)))
-        );
-        // A rule hiding a folder hides the hidden files inside it too.
-        let w = w.with_agent_rules(vec![rule("Projects", Access::Hidden)]);
-        assert_eq!(listed(&w), vec![".claude", ".obsidian"]);
-        assert!(matches!(
-            w.files.list_with_hidden("Projects/.github", false),
-            Err(Error::NotFound(_))
-        ));
-        assert!(matches!(
-            w.files.read_hidden("Projects/.github/ci.yml"),
-            Err(Error::NotFound(_))
-        ));
-    }
-
-    #[test]
-    fn a_move_interrupted_before_the_move_is_just_closed() {
-        let (_d, _db, w) = linked_vault();
-        let id = w
-            .hist()
-            .begin_rename("A.md", "B.md", &["Notes/One.md".to_string()])
-            .unwrap();
-        let fixed = w.files.fix_links(id).unwrap();
-        assert_eq!(fixed.path, "A.md");
-        assert!(fixed.updated_links_in.is_empty());
-        assert_eq!(text(&w, "Notes/One.md"), "See [[A]].");
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_complete_move_leaves_nothing_to_fix() {
-        let (_d, _db, w) = linked_vault();
-        let renamed = w.files.rename("A.md", "B.md", true).unwrap();
-        assert_eq!(renamed.updated_links_in.len(), 3);
-        assert!(renamed.failed_links_in.is_empty());
-        assert!(w.files.unfinished_renames().unwrap().is_empty());
-    }
-}
+mod tests;

@@ -13,9 +13,56 @@ host. Wall/monotonic time is passed to schedule/queue/completion decisions expli
 service container or framework is required.
 
 `VaultState::update_tessera` remains the persistence boundary introduced by atomic-state work.
+The state lives in two files under the vault's state folder: `tessera-state.json` (pauses, limits,
+the heartbeat `last_checked` and a `notice`) and `tessera-runs.json` (the run history, compact).
+`update_tessera` writes only the file whose part changed, the runs first, each synced before it is
+renamed into place; `update_tessera_control` (the 30 s heartbeat, pauses) never reads or writes the
+runs. Runs written by an older version in `tessera-state.json` are read from there until the runs
+file exists. A file that can't be parsed is renamed `<name>.broken-<unix time>` and replaced by the
+defaults (broken pauses come back as "all paused"), and `notice` says so in Workflows and in
+`get_tessera_status` until the person dismisses it.
 The adapter applies `CompletedRun` only to the matching run inside that transaction. It never
 replaces a previously read ledger. A failed process can retry at most twice, with one- and
-two-second delays, only for transient errors before any successful write or review proposal.
+two-second delays, only for transient errors, and never once the run may have changed something: a
+write, a review proposal, or a call to any Mosaic tool not on `chat::READ_ONLY_TOOLS` (planner,
+bookmarks, preferences, link repair, undo…) that didn't report a failure, even one cut off before its
+result. An attempt whose `mosaic mcp` server never connected (`Started { mosaic: false }`) and in
+which no tool call worked fails with that reason and isn't retried. Each `--may-change` entry is
+passed as `--may-change=<entry>`, so one starting with `-` stays a value.
+
+## Stopping runs
+
+Each run's Claude Code process leads a process group of its own (`process_group(0)`); the app keeps
+the group id while an attempt runs (`TesseraState::procs`, a leaf lock never held across a write,
+an emit or a signal). A run ends early, with SIGTERM to the group and SIGKILL 5 s later, when:
+
+- the person chooses **Stop** (`tessera_stop`): the record ends `stopped`;
+- it reaches the workflow time limit (`max_run_minutes`, 30 by default, Settings › AI), measured
+  from the run's start across its attempts: it ends `failed` and says so;
+- Mosaic quits (`RunEvent::Exit`, which writes the records itself) or switches to another vault:
+  it ends `interrupted`.
+
+A stopped run is never retried, and a stop during the wait before a retry ends the run at once.
+Running records carry the app's process id. Opening a vault ends as `interrupted` the records left
+`running` by a run that can't still be going (not live in this process, and either from a process
+that is gone or older than the time limit allows), and `trim_runs` never drops a `running` record,
+so a run in progress always finds its record.
+
+A definition's frontmatter fields are read as values: a number where text belongs is taken as
+text, a list or mapping there is a mistake, and YAML that can't be read is one too. A mistake is
+kept on the agent (`definition_error`) and reported by `trigger_error`, so the workflow shows an
+error and doesn't run (not even by hand) rather than run with its schedule, events or permissions
+silently gone. `created in` folders compare by `path_key`, like folder rules. A pause is stored
+under the workflow's name; when Mosaic moves an agent file and its name follows the file name,
+`follow_agent_move` moves the pause too. The workflow form refuses a title whose name another
+agent has (or that has no letter or digit), writes only the keys that changed, without folding
+lines, and with the file's own line endings, and offers to reload the source when it changed
+underneath.
+
+A timed schedule (`daily 02:30`) runs once a day even at a clock change: at the first of two
+equal times in autumn, and at the first existing minute after a skipped time in spring
+(`schedule::occurrence`). The heartbeat's `last_checked` never stays more than a minute ahead of
+now (`schedule::next_check`), so a clock set ahead and corrected doesn't hold every schedule.
 
 Unattended runs (schedule, events with `test: false`, requests) start only for a definition the
 person approved on this Mac (`mosaic_core::workflow_approval`): its path and content hash are kept in
@@ -38,6 +85,12 @@ For automatic runs (events and requests), paused or busy jobs stay queued, the o
 runs, chain depth and a 20-run ceiling suppress loops, and repeated agent/event/path entries are
 suppressed for 30 minutes after chain activity.
 The 100-job cap also consumes the rejected event's deduplication key, matching existing behavior.
+At most `MAX_WAITING_EVENTS` (10) `created in` runs of one workflow wait at once, so a burst of new
+notes (an unzip, a sync) queues a few runs, not 100. Runs that won't happen leave a `skipped` record:
+refused by the queue, a new note while workflows are paused (such events are dropped, not kept for
+the resume), a scheduled occurrence that couldn't start, or automatic runs still waiting when the
+vault is opened again or left. Each batch writes one record per workflow and reason, naming how
+many and the first notes, in one state write.
 A note created by a workflow run continues that run's chain one step deeper, whichever tool made it
 (`create_file`, `append_to_file`, `edit_file`…): the run's `mosaic mcp` stamps its run id
 (`MOSAIC_TESSERA_RUN`) on every history version it records, and `workflow::creation_chain` reads
@@ -94,6 +147,17 @@ the workflow's `ask` question is passed on as the person's own words.
 Run `cargo test -p mosaic-core workflow` for deterministic policy fixtures: no AppHandle, Claude,
 network, or real waits; creation detection is tested there on the batch shapes the watcher delivers.
 Desktop tests retain adapter-specific rename behavior and generated
-IPC freshness. Command names, serialized status fields, and `tessera-changed` events are unchanged.
+IPC freshness.
+
+`tessera-changed` means the list of runs or workflows changed (a run started or ended, a pause, a
+skip); it isn't sent for run output. A run's output sends `tessera-transcript` with its run id, at
+most four times a second. `tessera_status` lists runs without their transcripts, each with its count
+of failed tool calls (`warnings`); the run log fetches its own run's transcript with
+`tessera_transcript` when it opens, when the run's state changes and on each `tessera-transcript`
+for that run, one request at a time. The UI coalesces status refreshes (one in progress, one more
+after it) and asks for `chat_check` only when it starts and when Mosaic comes to the front;
+`chat_check` keeps `claude --version` while the same file is installed. `find_claude` keeps a found
+path for the app run and a miss for 30 s, asks zsh as a login shell and then as an interactive one
+(for installs set up in `.zshrc`), gives up after 5 s, and takes only an absolute path to a file.
 Calendar Keychain/network adapters and workflow stream transport remain desktop-owned; further
 extraction should follow a concrete test need instead of moving platform effects into core.

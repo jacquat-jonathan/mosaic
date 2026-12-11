@@ -3,9 +3,7 @@
 This is the current procedure for preparing, publishing, and recovering releases.
 It describes [release.sh](../scripts/release.sh), the [release workflow](../.github/workflows/release.yml),
 and the [check workflow](../.github/workflows/check.yml). Update this document whenever
-those behaviors change. The older [PUBLISHING.md](PUBLISHING.md) records the 0.18.0
-bootstrap and key-rotation background; its old version numbers, key paths, and
-one-time handoff instructions are not the normal release procedure.
+those behaviors change. Key rotation is [below](#rotating-the-release-key).
 
 ## Rules that keep a release reproducible
 
@@ -20,7 +18,9 @@ one-time handoff instructions are not the normal release procedure.
 - A branch push and a tag push are separate steps. Pushing the release tag starts
   the build and can ultimately publish downloads. Keep it local until publication
   is authorized. Do not merge PRs or replace remote tags outside the user's scope.
-- Published release tags and downloadable assets are immutable. Ship a new patch
+- Published release tags and downloadable assets are immutable. GitHub enforces this only
+  with **immutable releases** turned on (repository Settings › General › Releases); the
+  draft-then-publish flow works with it, since every asset is uploaded before publishing. Ship a new patch
   version for changes. Reusing a failed, unpublished version is an explicit exception
   described below, never an automatic response to CI failure.
 - Release from a local Claude Code session on the Mac, never a cloud session: a cloud session
@@ -98,8 +98,8 @@ bash scripts/check.sh
 
 The gate checks Rust formatting, Clippy and tests, TypeScript, Biome, Vitest, and
 Chrome/WebKit workflows. Browser workflows use the mock vault, not a packaged app.
-PR/main CI additionally enforces Rust coverage through `MOSAIC_COVERAGE=1`. UI checks
-and four E2E shards (two per browser) run in parallel; **UI coverage** merges their
+PR/main CI additionally enforces Rust coverage through `MOSAIC_COVERAGE=1`. UI checks,
+two E2E Chrome shards and one E2E WebKit job run in parallel; **UI coverage** merges their
 coverage maps and enforces the combined UI floors after every test job passes.
 PR CI also runs the [packaged native smoke harness](NATIVE_SMOKE.md) in an isolated
 test bundle. Its test-only feature and bundle must never be included in release assets;
@@ -163,7 +163,7 @@ Write that PR body file first with the final release scope and actual validation
 If a PR already exists, update it rather than creating another one. The handoff must
 include the PR URL, release commit SHA, tag target, checks, and remaining steps.
 
-Wait for **Rust**, **UI checks**, all four **E2E** shards, **UI coverage**, and **Packaged desktop smoke** to pass.
+Wait for **Required checks** to pass: it passes only when **Rust**, **UI checks**, every **E2E** job, **UI coverage** and **Packaged desktop smoke** did.
 Merge the release PR while it is still up to date with `main`: if anything else merged
 after the branch was cut, update the branch and append a fresh `Release X.Y.Z` snapshot
 first (see [Preparation fails before a remote tag exists](#preparation-fails-before-a-remote-tag-exists)),
@@ -192,7 +192,19 @@ git merge-base --is-ancestor "$release_commit" origin/main
 gh run list --repo "$release_repo" --workflow check.yml --branch main --limit 5
 ```
 
-Confirm the main check for the relevant merge is green. If the shell was restarted,
+Once the main `Check` run of the release's merge has finished, run the publication
+preflight before pushing the tag. From the exact release commit (the release branch), it
+checks everything the release workflow checks except the remote tag: tag metadata, the
+earliest main merge containing the release and its tree, and that merge's `Check` run and
+every required job:
+
+```sh
+git checkout "release/$release_version"
+GH_REPO="$release_repo" node scripts/release-preflight.mjs "$release_tag" --pre-tag
+```
+
+Fix any failure now: once the tag is pushed, the tag ruleset makes a fix cost a new patch
+version or a tag-replacement exception. If the shell was restarted,
 restore `release_version`, `release_tag`, `release_repo`, and the recorded release
 commit SHA; never reconstruct the SHA from the latest `main` tip.
 
@@ -207,25 +219,35 @@ gh run list --repo "$release_repo" --workflow release.yml --branch "$release_tag
 ```
 
 Choose the new run for the expected `release_commit`. Its `rust` job runs the full
-Rust check on macOS, which main's `Check` (Linux Rust) does not. It does not repeat
+Rust check on macOS again; main's `Check` already ran the Rust tests on macOS in
+**Packaged desktop smoke**, but not fmt or coverage there. It does not repeat
 the UI checks or E2E shards: preflight already requires the main `Check` run that tested
 this exact tree. Alongside it, its `build` job builds the universal app and CLI, verifies
-the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. It also
+the bundle, and packages the unsigned DMG, updater archive, manifest, and checksums. Before handing them
+to signing it runs the release-built app once (`scripts/release-launch-check.mjs`): both slices
+of the app and the CLI must declare macOS 12.0, the CLI's Intel slice must run under Rosetta,
+and the app must open a window natively and as Intel, with settings and cache in a temporary
+folder. The ui source maps, which the app no longer ships, are kept as the **ui-sourcemaps**
+artifact. It also
 retains a separate **build-inputs** workflow artifact and summary containing the
 source SHA, actual tool versions, lockfile hashes and artifact digests. This is
 diagnostic metadata, not signed provenance; the five public assets are unchanged.
 
-The `rust` and `build` jobs have no release key and cannot publish; `sign` waits for both.
+The `rust` and `build` jobs have no release key and cannot publish. A Linux `Dependency audit`
+job reruns `scripts/audit-dependencies.sh` on the release source; `sign` waits for all three.
 The build restores a Rust dependency cache that only [release-cache.yml](../.github/workflows/release-cache.yml)
 writes, from `main` pushes that change Cargo inputs and a weekly refresh; tag runs never save it.
 A cache miss only makes the build slower. A read-only `preflight` job now runs first,
 checking the metadata above, remote tag object/peeled SHA, main reachability and the
 latest successful main `Check` run for the **earliest first-parent main commit containing
-the release**. It requires Rust, UI checks, all four E2E shards and UI coverage; an
+the release**. It requires every Check job except **CI feedback** by name (`requiredJobs` in
+`scripts/release-preflight.mjs`; `scripts/tests/ci-workflows.test.mjs` derives the names
+from `check.yml`, so a renamed job or changed shard count fails CI before a release); an
 unsuccessful additional job also blocks. That merge's tree must equal the release
 commit's tree, so the run tested exactly the released source. This binds validation to
-the intended merge, not a later unrelated main commit. API errors, missing/truncated results and stale
-origin/main fail closed. Fetch before retrying; do not move a tag to satisfy the check.
+the intended merge, not a later unrelated main commit. API errors, missing/truncated results and an
+origin/main that the remote main does not fast-forward (per GitHub's compare API) fail closed;
+a PR merged into main while the sign job runs does not. Fetch before retrying; do not move a tag to satisfy the check.
 
 After the tag exists remotely, the same read-only check is available locally from an
 exact checkout of that release commit:
@@ -261,12 +283,12 @@ automatic source-code downloads are additional):
 | --- | --- |
 | `Mosaic-X.Y.Z-universal.dmg` | Manual installation |
 | `Mosaic-X.Y.Z-universal.tar.gz` | In-app updater archive |
-| `manifest.json` | Version, notes, archive hash/size, bundle and platform metadata |
+| `manifest.json` | Version, notes, archive and DMG name/hash/size, bundle and platform metadata |
 | `manifest.sig` | Signature of the exact manifest bytes |
-| `SHA256SUMS` | DMG and archive checksums |
+| `SHA256SUMS` | DMG and archive checksums (unsigned; the signed manifest covers both) |
 
-Verify downloaded DMG/archive checksums against `SHA256SUMS`, and manifest version,
-archive name/hash/size, and notes against the intended release. Perform the
+Verify downloaded DMG/archive checksums against `SHA256SUMS` and the signed manifest, and manifest version,
+archive and DMG name/hash/size, and notes against the intended release. Perform the
 [installation check](../README.md#install-on-a-mac) in a test vault: version, bundled CLI,
 note editing, and persistence after restart. From an older supported app, check
 About & updates and the download/restart flow with notes and settings preserved.
@@ -444,13 +466,63 @@ human using GitHub directly. The API does not provide a transaction covering dra
 inspection, uploads and publication; do not publish/edit the same draft concurrently.
 Apply step 6 after publication. None of these scripts grants publication authorization.
 
+## Rotating the release key
+
+**Key history.** `39a9c21d…` signed 0.18.0 – 0.19.x; its private key was lost on 2026-10-16, so
+it was dropped without a standby to take over. `c4e17594…` signs from 0.20.0 on. Installs of 0.19
+and earlier trust only the lost key and need one manual download of 0.20.0 (the release notes say
+so). The original 0.18.0 setup guide (in this repository's history as `docs/PUBLISHING.md`) describes
+the lost key.
+
+The app trusts every key listed in `src-tauri/release-public-key.hex` (one hex public key per
+line, `#` comments). Keep **two**: the current key, which signs releases, and a standby key, which
+signs nothing yet and is stored offline. Then a lost or leaked key can be retired without leaving
+installed copies unable to update.
+
+**Set up the standby key once, before the next release:**
+
+```sh
+node scripts/create-release-key.mjs /Volumes/<offline-disk>/mosaic-standby.pem
+```
+
+Give the path where the key will stay: offline storage such as an encrypted disk, not this
+repository and not GitHub. The script refuses temporary folders (macOS purges them after a few
+idle days, which is how a key was lost before), refuses paths inside the repository, and never
+overwrites an existing file. It writes the private key readable only by you, prints its public
+key and uploads nothing. Add the public key as a second line of `release-public-key.hex`
+(`<hex>  # standby, created YYYY-MM-DD`) and release as usual. From that release on, installs
+accept either key. The `sign` job warns while only one key is listed. Run with no arguments, the
+script only prints its usage.
+
+**To rotate** (routinely, or at once if the current key may have leaked):
+
+1. Put the standby key in the `release` environment's `MOSAIC_RELEASE_PRIVATE_KEY` secret:
+   `node scripts/create-release-key.mjs --upload <standby-key-path>`. It uploads only a key whose
+   public key is already in `release-public-key.hex`, because the secret it replaces can't be read
+   back.
+2. In `release-public-key.hex`, remove the old key's line and mark the standby as current. Make a
+   new standby key as above and add it as the second line.
+3. Release. That release is signed with the former standby key, which every install that has the
+   two-key list already trusts; from it on, the old key is no longer accepted.
+4. Destroy the old private key everywhere it was kept.
+
+Installs older than the first two-key release trust only the original key. To reach them after a
+compromise, they need a manual download of the DMG (say so in the release notes). That is why the
+standby key should ship as soon as possible.
+
+If the **standby** key leaks, replace it: drop its line, add a new standby key, release, still
+signing with the current key.
+
 ## Protection audit and trust boundary
 
 Read-only inspection on 9 November 2026 found:
 
 - The `release` environment restricts deployment to tags `v*` and requires reviewer
   `jacquat-jonathan`. Self-review is allowed and administrators may bypass protection.
-- The active main ruleset requires a PR and the `Rust` and `UI coverage` checks. It
+- The active main ruleset requires a PR and the `Rust` and `UI coverage` checks. Replace them
+  with `Required checks`, which passes only when every Check job passed, including
+  **Packaged desktop smoke**: it is the only job that compiles, lints and tests the macOS-only
+  code, so without it a PR that breaks the macOS build can merge. It
   allows merge, squash and rebase, with no approving-review minimum; release PRs must
   still use a merge commit to preserve their exact tagged commit.
 - The active release-tag ruleset blocks creation, updates, deletion and non-fast-forward

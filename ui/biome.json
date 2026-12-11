@@ -22,7 +22,10 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "a11y": "off",
+      "a11y": {
+        "recommended": false,
+        "useButtonType": "error"
+      },
       "correctness": {
         "useExhaustiveDependencies": {
           "level": "error",

@@ -1,5 +1,7 @@
+import { vaultStorageKey } from "../../state/vaultStorage";
+
 /** Which board lanes (epic ids, or "__unassigned") are collapsed, remembered per vault. */
-const storageKey = (root: string) => `mosaic:board-collapsed:${root}`;
+const storageKey = (root: string) => vaultStorageKey("board-collapsed", root);
 
 export function loadCollapsedLanes(root: string): Set<string> {
   if (!root) return new Set();

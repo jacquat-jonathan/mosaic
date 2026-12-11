@@ -96,18 +96,27 @@ export async function restartToUpdate(): Promise<string | null> {
     await api.finishUpdate();
     return null;
   } catch (cause) {
+    // A download that can no longer be installed is dropped by the app: offer it again.
+    const status = await api.updateStatus().catch(() => null);
+    if (status && !status.ready_to_install && !status.running && useUpdateFlow.getState().phase === "built")
+      useUpdateFlow.setState({ phase: "failed", error: null });
     return errorMessage(cause);
   }
 }
 
 /** Versions already announced by the launch prompt in this session, so "Later" isn't asked again daily. */
 const announced = new Set<string>();
+/** Whether the newest release found is the one "Skip this version" set aside. */
+function latestSkipped() {
+  const version = useUpdateFlow.getState().check?.latest_version;
+  return !!version && version === useSettings.getState().skippedUpdateVersion;
+}
 /** Opens the launch prompt for a release found by an automatic check, unless it was skipped or already shown. */
 function announce() {
   const { check, phase } = useUpdateFlow.getState();
   const version = check?.latest_version;
   if (!check?.update_available || !version || announced.has(version)) return;
-  if (version === useSettings.getState().skippedUpdateVersion || phase === "built") return;
+  if (latestSkipped() || phase === "built") return;
   if (!launchPromptsAllowed()) return;
   announced.add(version);
   useUpdateFlow.setState({ prompt: true });
@@ -145,7 +154,9 @@ export function startAutomaticUpdates(): () => void {
         !stopped &&
         useSettings.getState().autoCheckUpdates &&
         useSettings.getState().autoDownloadUpdates &&
-        useUpdateFlow.getState().check?.update_available
+        useUpdateFlow.getState().check?.update_available &&
+        !latestSkipped() &&
+        !status.location_problem
       )
         await downloadUpdate();
     } catch (cause) {

@@ -8,7 +8,7 @@ The **Dependency audit** workflow scans committed lockfiles weekly, on demand an
 
 ## Dispositions
 
-The owner reviews each failed run within two working days. For each advisory, record the advisory ID, affected direct/transitive dependency and version, reachable shipped/development use, owner, chosen disposition and evidence in a tracking issue or dependency PR. Link that record from the repair PR. Recheck critical/high findings immediately and before a release.
+The owner reviews each failed run within two working days. For each advisory, record the advisory ID, affected direct/transitive dependency and version, reachable shipped/development use, owner, chosen disposition and evidence in a tracking issue or dependency PR. Link that record from the repair PR. Recheck critical/high findings immediately. The release workflow reruns both audits on the exact release source and signs only when they pass, so an open finding, including a temporarily accepted one, blocks a release until it is fixed.
 
 - **Fix:** upgrade/remove the dependency or its parent, remove obsolete overrides, rerun both audits and the ordinary checks. Link the passing run and close the finding.
 - **Not affected:** document the platform/feature/reachability evidence and the upstream advisory. This is a review judgment, not permission to silently suppress the scanner.

@@ -38,6 +38,8 @@ import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "./state/vaultPreferences";
 import { useWorkspace } from "./state/workspace";
+import { resolveLink } from "./links";
+import { decodeLinkUrl } from "./markdownSource";
 
 const fileEntry = (path: string, is_dir = false): Entry => ({
   path,
@@ -112,15 +114,14 @@ describe("file actions", () => {
   it("creates, opens and renames files and rejects invalid move destinations", async () => {
     const newFile = vi.fn().mockResolvedValueOnce("Dir/New.md").mockResolvedValueOnce(null);
     const open = vi.fn().mockResolvedValue(undefined);
-    const renamed = vi.fn();
     const rename = vi.fn().mockResolvedValueOnce("Dir/Renamed.md").mockResolvedValueOnce(null);
     useVault.setState({ newFile, rename });
-    useWorkspace.setState({ open, renamed });
+    useWorkspace.setState({ open });
     expect(await newFileOfKind("Dir", "New", "md", "body")).toBe("Dir/New.md");
     expect(open).toHaveBeenCalledWith("Dir/New.md", { newTab: true });
     expect(await newFileOfKind("Dir", "No", "md", "")).toBeNull();
     expect(await renamePath("Dir/Old.md", "Dir/Renamed.md")).toBe("Dir/Renamed.md");
-    expect(renamed).toHaveBeenCalledWith("Dir/Old.md", "Dir/Renamed.md");
+    expect(rename).toHaveBeenCalledWith("Dir/Old.md", "Dir/Renamed.md");
     expect(await renamePath("bad", "no")).toBeNull();
 
     expect(canMoveInto("A/file.md", "A")).toBe(false);
@@ -229,6 +230,25 @@ describe("file actions", () => {
     expect(embedsFor(["Images/photo.png", "Doc.pdf", "Only.md"], "From.md")).toBe(
       "![[photo.png]]\n![[Doc.pdf]]\n[[Only]]",
     );
+  });
+
+  it("writes links Mosaic's own reader resolves back, whatever the name holds", () => {
+    const names = ["Notes/C# tips.md", "Q&A, part 1.md", "Images/Figure #3.png", "R+D=@$;?.md", "a^b|c.md"];
+    useVault.setState({ entries: names.map((p) => fileEntry(p)) });
+    const entries = useVault.getState().entries;
+    const back = (link: string, from: string) => {
+      const wiki = /^!?\[\[(.*)\]\]$/.exec(link);
+      if (wiki) return resolveLink(wiki[1], entries, from);
+      const md = /^!?\[(?:\\.|[^\]\\])*\]\((.*)\)$/.exec(link);
+      return md ? resolveLink(decodeLinkUrl(md[1]), entries, from, [], true) : null;
+    };
+    for (const style of ["wiki", "markdown"] as const) {
+      useVaultPreferences.setState({ value: { ...DEFAULT_VAULT_PREFS, link_style: style } });
+      for (const path of names) expect(back(wikilinkFor(path, "Projects/From.md"), "Projects/From.md")).toBe(path);
+    }
+    useVaultPreferences.setState({ value: DEFAULT_VAULT_PREFS });
+    expect(wikilinkFor("Notes/C# tips.md", "From.md")).toBe("[C# tips](Notes/C%23%20tips.md)");
+    expect(embedsFor(["Images/Figure #3.png"], "From.md")).toBe("![Figure #3.png](Images/Figure%20%233.png)");
   });
 });
 
@@ -360,7 +380,8 @@ describe("daily notes, diagrams and imports", () => {
     await openDailyNote(new Date("2030-01-03T12:00:00Z"));
     expect(setError).toHaveBeenCalledWith(expect.stringContaining("wasn't found"));
     create.mockRejectedValueOnce(new Error("create failed"));
-    await expect(openDailyNote(new Date("2030-01-04T12:00:00Z"))).rejects.toThrow("create failed");
+    await openDailyNote(new Date("2030-01-04T12:00:00Z"));
+    expect(setError).toHaveBeenLastCalledWith("Today's note couldn't be opened: create failed");
   });
 
   it("creates canvas JSON, selection canvases and every new-kind branch", async () => {

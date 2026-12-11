@@ -1,7 +1,6 @@
 {
   "name": "mosaic-review",
   "description": "Visual change review in Mosaic: after an AI-made change, write a change story (the ask, decisions, steps, architecture canvases, Mermaid diagrams, questions) into the feature's folder in your vault, and optionally post it to the pull request.",
-  "version": "0.1.0",
   "author": {
     "name": "Jacquat Jonathan"
   },

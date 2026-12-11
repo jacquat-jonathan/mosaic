@@ -21,6 +21,7 @@ import { type CalloutHeader, type CalloutKind, parseCalloutHeader } from "../cal
 import { kindOf } from "../ipc/kinds";
 import { linkLabel, parseWikiLink } from "../links";
 import { highlight, mathBlock, mathInline } from "../markdown";
+import { decodeLinkUrl, splitFrontmatter as splitNoteFrontmatter } from "../markdownSource";
 
 export type ConfluenceFlavor = "storage" | "paste";
 
@@ -38,8 +39,6 @@ export interface ConfluenceResult {
   /** File names of the local images and files the page refers to, in order: upload them to the page. */
   attachments: string[];
 }
-
-const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(\r?\n|$)/;
 
 interface WikiToken {
   type: "wikiLink";
@@ -103,13 +102,7 @@ const isNotePath = (path: string) => {
   return kind === "markdown" || (kind === "other" && !baseName(path).includes("."));
 };
 const isExternal = (href: string) => /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//");
-const safeDecode = (s: string) => {
-  try {
-    return decodeURI(s);
-  } catch {
-    return s;
-  }
-};
+const safeDecode = decodeLinkUrl;
 
 /** Languages Confluence's code macro names differently from Markdown's usual fence names. */
 const LANGUAGES: Record<string, string> = {
@@ -549,7 +542,7 @@ class Writer {
 /** A paragraph's inline tokens without the task checkbox marked may leave in a loose item. */
 const unboxed = (t: Token) => ((t as Tokens.Paragraph).tokens ?? []).filter((x) => x.type !== "checkbox");
 
-function propertyText(value: unknown): string {
+export function propertyText(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (Array.isArray(value)) return value.map(propertyText).filter(Boolean).join(", ");
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -559,8 +552,8 @@ function propertyText(value: unknown): string {
 
 /** Splits a note into its frontmatter YAML (null when it has none) and its body. */
 export function splitFrontmatter(markdown: string): { yaml: string | null; body: string } {
-  const fm = FRONTMATTER.exec(markdown);
-  return fm ? { yaml: fm[1] ?? "", body: markdown.slice(fm[0].length) } : { yaml: null, body: markdown };
+  const fm = splitNoteFrontmatter(markdown);
+  return fm ? { yaml: fm.yaml, body: fm.body } : { yaml: null, body: markdown };
 }
 
 /** A note's Markdown as Confluence storage format or as HTML to paste into Confluence's editor. */

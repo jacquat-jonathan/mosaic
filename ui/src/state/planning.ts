@@ -1,7 +1,9 @@
 import { vaultOperation } from "./vaultSession";
+import { useEffect } from "react";
 import { create } from "zustand";
 import { useUi } from "./ui";
 import { dayStamp } from "../daily";
+import { vaultStorageKey } from "./vaultStorage";
 export interface PlanningView {
   id: string;
   title: string;
@@ -12,6 +14,8 @@ interface Planning {
   views: PlanningView[];
   selectedDay: string;
   restore(root: string): void;
+  /** Moves the day on to today once the date has changed. */
+  followToday(): void;
   create(): Promise<void>;
 }
 export const usePlanning = create<Planning>((set, get) => ({
@@ -21,13 +25,17 @@ export const usePlanning = create<Planning>((set, get) => ({
   restore(root) {
     let views: PlanningView[] = [];
     try {
-      const v = JSON.parse(localStorage.getItem(`mosaic:planning:${root}`) ?? "[]");
+      const v = JSON.parse(localStorage.getItem(vaultStorageKey("planning", root)) ?? "[]");
       if (Array.isArray(v))
         views = v.filter((x) => typeof x.id === "string" && typeof x.title === "string" && typeof x.query === "string");
     } catch {
       /* Empty on invalid storage. */
     }
     set({ root, views, selectedDay: dayStamp() });
+  },
+  followToday() {
+    const today = dayStamp();
+    if (get().selectedDay !== today) set({ selectedDay: today });
   },
   async create() {
     const current = vaultOperation();
@@ -41,7 +49,7 @@ export const usePlanning = create<Planning>((set, get) => ({
     const id = crypto.randomUUID();
     const views = [...get().views, { id, title: title.trim(), query: query.trim() }];
     try {
-      localStorage.setItem(`mosaic:planning:${root}`, JSON.stringify(views));
+      localStorage.setItem(vaultStorageKey("planning", String(root)), JSON.stringify(views));
       set({ views });
       useUi.getState().openView("planning", id);
     } catch {
@@ -49,3 +57,20 @@ export const usePlanning = create<Planning>((set, get) => ({
     }
   },
 }));
+
+/** Keeps `selectedDay` on today while the app stays open overnight: checked every minute and when
+ *  the window comes back. */
+export function useFollowToday() {
+  useEffect(() => {
+    const follow = () => usePlanning.getState().followToday();
+    const visible = () => document.visibilityState === "visible" && follow();
+    const timer = window.setInterval(follow, 60_000);
+    window.addEventListener("focus", follow);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", follow);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
+}

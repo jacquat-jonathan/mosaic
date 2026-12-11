@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
+import { blockRenderers } from "./blocks";
 import { livePreview, refreshPreview, selectionTouches } from "./livePreview";
 
 function state(anchor: number, head = anchor) {
@@ -365,6 +366,222 @@ test("a table whose rows sit in different containers stays as Markdown", () => {
   const view = tableView("> | a | b |\n> | - | - |\n| 1 | 2 |\n");
   try {
     expect(view.dom.querySelector(".cm-table-wrap")).toBeNull();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("each decoration rebuild resolves a repeated link target once", () => {
+  const doc = "[[A]] and [[A]], [[A|again]] and [[B]]\n\nMore text\n";
+  const view = tableView(doc);
+  try {
+    const resolve = view.state.facet(editorContext).resolve as ReturnType<typeof vi.fn>;
+    resolve.mockClear();
+    view.dispatch({ selection: { anchor: doc.indexOf("More") } });
+    expect(resolve.mock.calls.filter(([t]) => t === "A")).toHaveLength(1);
+    expect(resolve.mock.calls.filter(([t]) => t === "B")).toHaveLength(1);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("an image URL with a stray % renders and leaves the rest of the note rendered", () => {
+  const doc = "# Title\n\n![x](50%.png) and ![y](<Sales 50%.png>) and **bold**\n\nEnd\n";
+  const view = tableView(doc);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const resolve = view.state.facet(editorContext).resolve as ReturnType<typeof vi.fn>;
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    expect(resolve).toHaveBeenCalledWith("50%.png", true);
+    expect(resolve).toHaveBeenCalledWith("Sales 50%.png", true);
+    expect(view.dom.querySelector(".cm-h1")?.textContent).toBe("Title");
+    expect(view.dom.querySelector(".cm-strong")?.textContent).toBe("bold");
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a node whose decoration throws stays as source and the rest of the note still renders", () => {
+  const doc = "# Title\n\n[[Boom]] and [[Fine]] and **bold**\n\nEnd\n";
+  const view = tableView(doc);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const resolve = view.state.facet(editorContext).resolve as ReturnType<typeof vi.fn>;
+    resolve.mockImplementation((t: string) => {
+      if (t === "Boom") throw new Error("boom");
+      return null;
+    });
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    expect(view.dom.textContent).toContain("[[Boom]]");
+    expect(view.dom.querySelector(".cm-wikilink")?.textContent).toBe("Fine");
+    expect(view.dom.querySelector(".cm-strong")?.textContent).toBe("bold");
+    // Later updates keep rendering: the plugin wasn't switched off.
+    view.dispatch({ changes: { from: doc.indexOf("End"), insert: "**more** " } });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    expect([...view.dom.querySelectorAll(".cm-strong")].map((e) => e.textContent)).toContain("more");
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("the caret at the very end of a table enters its last row, and Escape there leaves a line below", async () => {
+  const doc = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |";
+  const view = tableView(doc);
+  Object.defineProperty(view, "hasFocus", { get: () => true });
+  try {
+    const tableFrom = doc.indexOf("| a");
+    const atoms = view.state.facet(EditorView.atomicRanges).map((f) => f(view));
+    const spans: [number, number][] = [];
+    for (const set of atoms) set.between(0, doc.length, (from, to) => void spans.push([from, to]));
+    expect(spans).toContainEqual([tableFrom, doc.length]);
+
+    // jsdom can't focus a contenteditable cell, so record which element the table focuses first
+    // (with the cell not really focused, jsdom then moves the caret again).
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    view.dispatch({ selection: { anchor: doc.length } });
+    await vi.waitFor(() => expect(focus).toHaveBeenCalled());
+    const cell = focus.mock.contexts[0] as HTMLElement;
+    expect(cell.matches("td")).toBe(true);
+    expect(cell.dataset.row).toBe("0");
+
+    focus.mockRestore();
+    cell.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toBe(`${doc}\n`);
+    expect(view.state.selection.main.head).toBe(doc.length + 1);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a hidden task state marker moves as one unit and Backspace after it deletes the visible text", () => {
+  const marker = "<!-- mosaic:state=in-progress -->";
+  const doc = `- [ ] Ship it ${marker}\n\nMore\n`;
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("More") } });
+    const end = doc.indexOf(marker) + marker.length;
+    // ArrowLeft from the end of the line skips the hidden marker.
+    expect(view.moveByChar(EditorSelection.cursor(end), false).head).toBe(doc.indexOf(marker));
+    view.dispatch({ selection: { anchor: end } });
+    const press = (key: string) =>
+      runScopeHandlers(
+        view,
+        new KeyboardEvent("keydown", { key, keyCode: key === "Delete" ? 46 : 8, bubbles: true, cancelable: true }),
+        "editor",
+      );
+    expect(press("Backspace")).toBe(true);
+    expect(view.state.doc.toString()).toBe(`- [ ] Ship it${marker}\n\nMore\n`);
+    expect(view.state.selection.main.head).toBe(doc.indexOf(marker) - 1);
+    // Delete just before the marker removes the line break after it, not the marker.
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf(marker) } });
+    expect(press("Delete")).toBe(true);
+    expect(view.state.doc.toString()).toBe(`- [ ] Ship it${marker}\nMore\n`);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("clicking a rendered Markdown link opens its decoded path as a Markdown link", () => {
+  const doc = "See [tips](C%23%20tips.md#Intro) here\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const link = view.dom.querySelector<HTMLElement>(".cm-link")!;
+    link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("typing above an image, a rendered block or a task keeps their drawing instead of redrawing it", () => {
+  let renders = 0;
+  blockRenderers.set("count-renders", (source, el) => {
+    renders++;
+    el.textContent = source;
+  });
+  const doc = "Para\n\n![[pic.png]] and ![x](pic.png)\n\n```count-renders\nbody\n```\n\n- [ ] task\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const images = [...view.dom.querySelectorAll(".cm-embed-image")];
+    const block = view.dom.querySelector(".cm-lang-count-renders");
+    const box = view.dom.querySelector(".cm-task");
+    expect(images).toHaveLength(2);
+    expect(block).not.toBeNull();
+    const before = renders;
+    for (const ch of "typed") view.dispatch({ changes: { from: 4, insert: ch }, selection: { anchor: 5 } });
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("End") } });
+    expect([...view.dom.querySelectorAll(".cm-embed-image")]).toEqual(images);
+    expect(view.dom.querySelector(".cm-lang-count-renders")).toBe(block);
+    expect(view.dom.querySelector(".cm-task")).toBe(box);
+    expect(renders).toBe(before);
+    // The kept checkbox still toggles the task where it is now.
+    (box as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toContain("- [x] task");
+  } finally {
+    blockRenderers.delete("count-renders");
+    view.destroy();
+  }
+});
+
+test("resizing an image from the keyboard writes the width and keeps the focus on its handle", async () => {
+  const doc = "Intro\n\n![[pic.png]]\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    vi.mocked(view.state.facet(editorContext).resolve).mockReturnValue("pic.png");
+    view.dispatch({ effects: refreshPreview.of(null), selection: { anchor: doc.indexOf("End") } });
+    // Text typed above moves the image after it was drawn.
+    view.dispatch({ changes: { from: 0, insert: "More " } });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    const handle = view.dom.querySelector<HTMLButtonElement>(".image-resize")!;
+    handle.focus();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toBe(doc.replace("Intro", "More Intro"));
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toContain("![[pic.png|210]]");
+    await Promise.resolve();
+    const redrawn = view.dom.querySelector<HTMLButtonElement>(".image-resize");
+    expect(redrawn).not.toBe(handle);
+    expect(document.activeElement).toBe(redrawn);
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("$$ lines inside code blocks stay code instead of becoming display math", () => {
+  const doc = "Intro\n\n```markdown\n$$\nx^2\n$$\n```\n\n    $$\n\nText\n\n$$\ny\n$$\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const fence = [...view.dom.querySelectorAll(".cm-codeblock")].map((l) => l.textContent);
+    expect(fence).toContain("x^2");
+    expect(view.dom.textContent).toContain("Text");
+    // Only the real math block after the code renders as math.
+    expect(view.dom.querySelectorAll(".cm-math-block")).toHaveLength(1);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("an inline data: image shows as the image, and a remote one doesn't dump its whole URL", () => {
+  const data = `data:image/png;base64,${"iVBOR".repeat(100)}`;
+  const remote = `https://example.test/${"x".repeat(200)}.png`;
+  const doc = `![logo|120](${data})\n\n![far](${remote})\n\nEnd\n`;
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const img = view.dom.querySelector<HTMLImageElement>(".cm-embed-image img")!;
+    expect(img.getAttribute("src")).toBe(data);
+    expect(img.width).toBe(120);
+    const missing = view.dom.querySelector<HTMLElement>(".cm-embed-missing")!;
+    expect(missing.textContent).toContain("Remote image not loaded");
+    expect(missing.textContent!.length).toBeLessThan(140);
+    expect(view.dom.textContent).not.toContain("iVBORiVBOR");
   } finally {
     view.destroy();
   }

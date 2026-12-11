@@ -35,11 +35,12 @@ write shows up in the app within a second.
   `Agents/Name/SKILL.md` defines an agent the person made: its frontmatter has `name`, `description`
   and, for Mosaic, `schedule`, `on` (for example `created in Daily/`), `model`, `may-change`
   (folders it may write without review, plus `planner:` if its scheduled runs may change Board
-  tasks and calendar items, and `subscriptions:` for calendar subscriptions; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
+  tasks and calendar items, and `subscriptions:` for calendar subscriptions, which needs `web: true` too; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
   the web; off by default), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
   appears in that kind's menu and nowhere else; unknown values are ignored) and `ask` (a question put to the person only when they start it by hand,
   never in scheduled or event runs; their reply reaches the run); the body is its instructions. `on` can be one event or a
-  list and may coexist with `schedule`; automatic workflows run only while Mosaic is open, and only
+  list and may coexist with `schedule` (its folder matches whatever its case); a frontmatter Mosaic can't read, or a
+  list where text belongs, stops the workflow with an error in Workflows instead of silently dropping its settings; automatic workflows run only while Mosaic is open, and only
   once the person has allowed that definition, exactly as it is, on this Mac (a changed definition
   waits for them again; their own edits in Mosaic count as allowed). Your changes to anything in
   the agents folder, and to the vault's root `CLAUDE.md`, are always proposed for the person's
@@ -54,7 +55,11 @@ write shows up in the app within a second.
   the `revision` you read; folder colors use the presets red, orange, green, blue, purple). Template
   defaults work the same way with `get_template_config` and `set_template_config`;
   `list_template_starters` shows the starter templates. The agents folder, HTML preview permissions
-  and the folder rules (`get_agent_rules`, read only) stay the person's. A workflow limited to
+  and the folder rules (`get_agent_rules`, read only) stay the person's. While a folder with a rule
+  is missing (renamed or moved outside Mosaic), every request is refused until the person fixes the
+  rule in Settings › AI. The daily, new-note and
+  attachment folders can only point where you could change files directly (not the agents folder,
+  a read-only folder, one under review or outside your `may-change`). A workflow limited to
   certain folders may change these settings only with `settings:` in its `may-change`. Settings may change the agents folder, daily-note
   folder and file-name format without moving files. Discover agents with `list_agents`, not a
   hard-coded `Agents/` listing. Daily formats are `YYYY-MM-DD`, `DD-MM-YYYY` or `YYYYMMDD`; legacy
@@ -180,6 +185,7 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `toEnd`, `fromEnd` | edge | `none`, `arrow`, `triangle` (hollow: inheritance), `open` (dependency), `diamond` (composition), `diamond-open` (aggregation), `circle`. Defaults: `toEnd` `arrow`, `fromEnd` `none` |
 | `fromLabel`, `toLabel` | edge | Short text near each end, e.g. multiplicities `1` and `1..*` |
 | `icon` | text card | A network / cloud icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow` |
+| `fromSide`, `toSide` | edge | `top`, `right`, `bottom`, `left` (JSON Canvas); the nearest sides when absent |
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |
 | `thickness` | edge | Line width in pixels (2 when absent) |
 | `route` | edge | `curved` (default), `straight`, `orthogonal` (right angles, around the other cards) |
@@ -312,7 +318,8 @@ Tessera runs the person's workflows (agents with a `schedule` or `on` events) in
 A workflow runs on its own (schedule, event or `run_agent` request) only after the person allowed its
 definition in the app on this Mac; until then, and after any change made outside their own edits in
 Mosaic, those runs are skipped, while the person can still start it by hand.
-`get_tessera_status` shows whether everything is paused, the workflow-chain depth limit, each
+`get_tessera_status` needs the `mosaic` command at the app's version to see the run history (an
+older one shows no runs). It shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
 requests and the waiting runs a person started on a note, selected text or a Board task. The person's
 replies to a workflow's question are never included. A run is listed without its details (trigger,
@@ -441,8 +448,8 @@ Subscriptions are read-only ICS feeds (a team calendar, holidays) the person sub
 calendar shows their events over the planner's own. They are not planner events: you can't edit
 their events, only the subscription. `list_calendar_subscriptions` lists them (id, name, color,
 visible, refresh_minutes, last_success, last_error, has_cache). `get_calendar_overlay` returns the
-events of the visible ones from `from` to `to` (inclusive, `YYYY-MM-DD`, in `timezone`, default this
-computer's) from the cached downloads; it never downloads, so call `refresh_calendar_subscriptions`
+events of the visible ones from `from` to `to` (inclusive, `YYYY-MM-DD`, at most 371 days, in
+`timezone`, default this computer's) from the cached downloads; it never downloads, so call `refresh_calendar_subscriptions`
 first if `last_success` is old (`force: true` downloads every feed now). A failed download is that
 subscription's `last_error`; tell the person rather than retrying in a loop.
 
@@ -452,6 +459,7 @@ feed's HTTPS or `webcal://` link, and `update_calendar_subscription` changes onl
 goes into the macOS Keychain and no tool returns it, so don't repeat it in notes or replies, and never
 invent or guess one. `remove_calendar_subscription` forgets the link and the cached events; it can't be
 undone without the link. These changes apply at once, never as proposals; a workflow restricted to
-some folders is refused (`denied`) unless its `may-change` includes `subscriptions:`. The app shows
+some folders is refused (`denied`) unless its `may-change` includes `subscriptions:` and it has `web: true`.
+A feed on this computer or a private network (`localhost`, `192.168.…`, `10.…`) is refused (`denied`). The app shows
 your changes when the calendar next reloads (on focus, or within five minutes). Subscriptions need
 macOS: elsewhere adding one fails with "calendar subscriptions currently require macOS Keychain".

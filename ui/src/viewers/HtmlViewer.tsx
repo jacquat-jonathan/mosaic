@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Globe2, Minus, Plus, RotateCcw, ShieldAlert, ShieldCheck, WifiOff } from "lucide-react";
 import type { Buffer } from "../state/workspace";
-import { api, fileUrl, htmlPreviewDocumentUrl } from "../ipc/api";
+import { api, htmlPreviewDocumentUrl } from "../ipc/api";
 import { vaultOperation } from "../state/vaultSession";
 import { parentOf, useVault } from "../state/vault";
 import { errorMessage } from "../ipc/types";
@@ -15,7 +15,8 @@ import { useVaultPreferences } from "../state/vaultPreferences";
 import { renderMermaid } from "../editor/render";
 import { sanitizeMermaidSvg } from "../sanitizeSvg";
 
-/** Per-page overrides for this session. Vault preferences provide the default and stay persistent. */
+/** Per-page overrides for this session, keyed by vault, page and a hash of its exact current content,
+ * so a rewrite of the page needs a new decision. Vault preferences provide the persistent default. */
 const scriptOverrides = new Map<string, boolean>();
 /** Explicit internet decisions, keyed by vault, page and a hash of its exact current content. */
 const networkPermissions = new Map<string, boolean>();
@@ -31,7 +32,14 @@ export const isLocalHtmlResource = (url: string) => !!url && !/^[a-z][a-z0-9+.-]
 
 export function resolveHtmlResource(dir: string, rel: string): string {
   const parts = dir.split("/").filter(Boolean);
-  for (const seg of decodeURI(rel.split(/[?#]/)[0]).split("/")) {
+  const raw = rel.split(/[?#]/)[0];
+  let decoded = raw;
+  try {
+    decoded = decodeURI(raw);
+  } catch {
+    // A literal `%` (for example "growth 100%.png") is a file name, not an escape.
+  }
+  for (const seg of decoded.split("/")) {
     if (seg === "..") parts.pop();
     else if (seg && seg !== ".") parts.push(seg);
   }
@@ -49,7 +57,8 @@ export function htmlPreviewCsp(scripts: boolean, externalOrigins: readonly strin
     `style-src 'unsafe-inline' ${local}${remote}`,
     `font-src data: ${local}${remote}`,
     `connect-src data: ${local}${remote}`,
-    scripts ? `script-src data: ${local}${remote}` : "script-src 'none'",
+    // Inline scripts and event handler attributes run as written when the page may run scripts.
+    scripts ? `script-src 'unsafe-inline' data: ${local}${remote}` : "script-src 'none'",
     "worker-src 'none'",
     "frame-src 'none'",
     "object-src 'none'",
@@ -125,7 +134,8 @@ export function htmlScriptPermission(vaultDefault: boolean, pageOverride?: boole
 }
 
 const scriptType = (el: Element) =>
-  !el.getAttribute("type") || /^(?:module|text|application)\/(?:java|ecma)script$/i.test(el.getAttribute("type")!);
+  !el.getAttribute("type") ||
+  /^(?:module|(?:module|text|application)\/(?:java|ecma)script)$/i.test(el.getAttribute("type")!.trim());
 const dataMime = (path: string) =>
   path.toLowerCase().endsWith(".json")
     ? "application/json"
@@ -193,15 +203,17 @@ export async function renderHtmlMermaid(doc: Document, renderer: MermaidRenderer
 }
 
 /**
- * Builds the sandboxed document. Its base URL makes linked CSS/scripts and relative fetches (for
- * example JSON data) resolve beside the HTML file; CSP allows only explicitly granted origins.
+ * Builds the sandboxed document. It is served at the page's own path under a token that reads only
+ * the page's folder and the `resources` listed here, so relative URLs and `#anchor` links resolve
+ * beside the HTML file without a `<base>`. Local references are rewritten relative to the page's
+ * folder and those outside it are listed. CSP allows only explicitly granted origins.
  */
 async function sandboxedDoc(
   path: string,
   html: string,
   scripts: boolean,
   externalOrigins: readonly string[],
-): Promise<string> {
+): Promise<{ html: string; resources: string[]; csp: string }> {
   const doc = new DOMParser().parseFromString(html, "text/html");
   // Navigation is not a resource grant and would replace the protected preview with a remote page.
   for (const refresh of doc.querySelectorAll('meta[http-equiv="refresh" i]')) refresh.remove();
@@ -211,34 +223,40 @@ async function sandboxedDoc(
     'link[rel~="dns-prefetch"], link[rel~="preconnect"], link[rel~="prefetch"], link[rel~="prerender"]',
   ))
     hint.remove();
+  for (const base of doc.querySelectorAll("base")) base.remove();
   const dir = parentOf(path);
-  const rewrite = async (el: Element, attr: string) => {
+  const up = "../".repeat(dir ? dir.split("/").length : 0);
+  const resources = new Set<string>();
+  const rewrite = (el: Element, attr: string) => {
     const v = el.getAttribute(attr);
-    if (v && isLocalHtmlResource(v)) el.setAttribute(attr, await fileUrl(resolveHtmlResource(dir, v)).catch(() => v));
+    if (!v || !isLocalHtmlResource(v)) return;
+    const resolved = resolveHtmlResource(dir, v);
+    if (!resolved) return;
+    if (!dir || !resolved.startsWith(`${dir}/`)) resources.add(resolved);
+    const suffix = v.slice(v.split(/[?#]/)[0].length);
+    el.setAttribute(attr, up + resolved.split("/").map(encodeURIComponent).join("/") + suffix);
   };
-  await Promise.all([
-    ...[...doc.querySelectorAll("img[src], source[src], video[src], audio[src]")].map((el) => rewrite(el, "src")),
-    ...[...doc.querySelectorAll('link[rel~="stylesheet"][href]')].map((el) => rewrite(el, "href")),
-    ...[...doc.querySelectorAll("script[src]")].map((el) => rewrite(el, "src")),
-    ...[...doc.querySelectorAll("script:not([src])")].filter(scriptType).map(async (el) => {
-      const source = await embedLocalFetches(
+  for (const el of doc.querySelectorAll("img[src], source[src], video[src], audio[src], script[src]"))
+    rewrite(el, "src");
+  for (const el of doc.querySelectorAll('link[rel~="stylesheet"][href]')) rewrite(el, "href");
+  // Inline scripts stay inline (so module imports resolve beside the page); literal local fetches
+  // are embedded, which also covers data files outside the page's folder.
+  await Promise.all(
+    [...doc.querySelectorAll("script:not([src])")].filter(scriptType).map(async (el) => {
+      el.textContent = await embedLocalFetches(
         el.textContent ?? "",
         dir,
         async (resource) => (await api.read(resource)).content,
       );
-      el.textContent = "";
-      el.setAttribute("src", `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`);
     }),
-  ]);
+  );
   await renderHtmlMermaid(doc);
-  const base = doc.createElement("base");
-  base.href = await fileUrl(path);
+  const policy = htmlPreviewCsp(scripts, externalOrigins);
   const csp = doc.createElement("meta");
   csp.httpEquiv = "Content-Security-Policy";
-  csp.content = htmlPreviewCsp(scripts, externalOrigins);
-  doc.head.prepend(base);
+  csp.content = policy;
   doc.head.prepend(csp);
-  return `<!doctype html>\n${doc.documentElement.outerHTML}`;
+  return { html: `<!doctype html>\n${doc.documentElement.outerHTML}`, resources: [...resources].sort(), csp: policy };
 }
 
 export function HtmlViewer({ buffer }: { buffer: Buffer }) {
@@ -250,12 +268,15 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
   const vaultScripts = useVaultPreferences((state) => state.value.allow_html_scripts);
   const vaultInternet = useVaultPreferences((state) => state.value.allow_html_internet);
   const overrideKey = `${vaultRoot ?? ""}\0${buffer.path}`;
-  const permission = htmlScriptPermission(vaultScripts, scriptOverrides.get(overrideKey));
-  const scripts = permission.allowed;
   const content = buffer.content ?? "";
   const requestedOrigins = useMemo(() => externalHtmlOrigins(content), [content]);
   const contentHash = hashedContent?.content === content ? hashedContent.hash : null;
   const networkKey = contentHash === null ? null : `${overrideKey}\0${contentHash}`;
+  const permission = htmlScriptPermission(
+    vaultScripts,
+    networkKey === null ? undefined : scriptOverrides.get(networkKey),
+  );
+  const scripts = permission.allowed;
   const networkChoice = networkKey === null ? undefined : networkPermissions.get(networkKey);
   const internetAllowed = networkChoice ?? vaultInternet;
   const [zoom, setZoom] = useState(1);
@@ -276,7 +297,8 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
   }, [content]);
 
   useEffect(() => {
-    if (mode !== "preview") return;
+    // Wait for the content hash: the page's script decision is tied to its exact content.
+    if (mode !== "preview" || contentHash === null) return;
     let live = true;
     const sameActivation = vaultOperation();
     const current = () => live && sameActivation();
@@ -285,9 +307,9 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
     setLoading(true);
     void (async () => {
       try {
-        const html = await sandboxedDoc(buffer.path, content, scripts, internetAllowed ? requestedOrigins : []);
+        const built = await sandboxedDoc(buffer.path, content, scripts, internetAllowed ? requestedOrigins : []);
         if (!current()) return;
-        const url = await htmlPreviewDocumentUrl(html);
+        const url = await htmlPreviewDocumentUrl(built.html, buffer.path, built.resources, built.csp);
         if (current()) setDoc((prev) => ({ url, seq: (prev?.seq ?? 0) + 1 }));
       } catch (cause) {
         if (current()) setPreviewError(errorMessage(cause));
@@ -298,14 +320,26 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
     return () => {
       live = false;
     };
-  }, [buffer.path, content, scripts, internetAllowed, requestedOrigins, mode, retry, vaultRoot, activation]);
+  }, [
+    buffer.path,
+    content,
+    contentHash,
+    scripts,
+    internetAllowed,
+    requestedOrigins,
+    mode,
+    retry,
+    vaultRoot,
+    activation,
+  ]);
 
   useEffect(() => setZoom(1), [buffer.path]);
 
   const toggleScripts = () => {
+    if (networkKey === null) return;
     const next = !scripts;
-    if (next === vaultScripts) scriptOverrides.delete(overrideKey);
-    else scriptOverrides.set(overrideKey, next);
+    if (next === vaultScripts) scriptOverrides.delete(networkKey);
+    else scriptOverrides.set(networkKey, next);
     setPermissionRevision((revision) => revision + 1);
   };
 
@@ -356,7 +390,7 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
               className={scripts ? "warn-toggle on" : "warn-toggle"}
               onClick={toggleScripts}
               aria-pressed={scripts}
-              title="Override the vault setting for this page until Mosaic quits. Internet access is controlled separately."
+              title="Override the vault setting for this page's current content until Mosaic quits. If the page changes, it asks again. Internet access is controlled separately."
             >
               {scripts ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
               {permission.label}
@@ -395,7 +429,8 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
                 <span>
                   <strong>Allow this page to access the internet?</strong> Requested origins:{" "}
                   <code>{requestedOrigins.join(", ")}</code>. Only these origins are granted for this exact page
-                  content; scripts remain controlled separately.
+                  content; scripts remain controlled separately. Scripts you allow can also read the files in this
+                  page's folder and the files it links to, and could send them to these origins.
                 </span>
               </div>
               <div className="button-row">

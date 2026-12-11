@@ -30,16 +30,22 @@ pub(crate) fn write_document(dir: &Path, html: &str) -> CmdResult<PathBuf> {
     Ok(path)
 }
 
-/// Publishes a sanitized preview on the asset origin. Unlike `srcdoc`, this gives WebKit a real,
-/// app-distinct origin on which scripts and sibling vault resources can run inside the sandbox.
+/// Publishes a sanitized preview of `page` on the asset origin. Unlike `srcdoc`, this gives WebKit a
+/// real, app-distinct origin on which scripts can run inside the sandbox. Its URL is a page-scoped
+/// token that reads only the page's folder and the `resources` it references, served with `csp`.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn html_preview_document(
     state: State<AppState>,
     html: String,
+    page: String,
+    resources: Vec<String>,
+    csp: String,
     generation: String,
 ) -> CmdResult<String> {
-    state.assets.preview_path(&html, &generation)
+    state
+        .assets
+        .preview_path(&html, &page, &resources, &csp, &generation)
 }
 
 #[cfg(test)]

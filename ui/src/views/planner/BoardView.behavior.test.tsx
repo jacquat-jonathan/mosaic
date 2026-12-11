@@ -60,9 +60,14 @@ vi.mock("./TaskEditor", () => ({
     return (
       <aside data-testid="task-editor">
         Editing {task.title}
-        <button onClick={onClose}>Close task editor</button>
-        <button onClick={() => onChanged(null)}>Changed task</button>
+        <button type="button" onClick={onClose}>
+          Close task editor
+        </button>
+        <button type="button" onClick={() => onChanged(null)}>
+          Changed task
+        </button>
         <button
+          type="button"
           onClick={() => {
             editorDraft.dirty = true;
             setEdited(true);
@@ -70,7 +75,9 @@ vi.mock("./TaskEditor", () => ({
         >
           Edit task
         </button>
-        <button onClick={() => onSelect?.("t4")}>Open subtask</button>
+        <button type="button" onClick={() => onSelect?.("t4")}>
+          Open subtask
+        </button>
       </aside>
     );
   },
@@ -79,7 +86,7 @@ vi.mock("./EpicEditor", () => ({
   EpicHistoryDialog: ({ epic, onClose }: { epic: PlannerEpic; onClose(): void }) => (
     <section role="dialog">
       <div data-testid="activity">History {epic.id}</div>
-      <button aria-label="Close epic history" onClick={onClose}>
+      <button type="button" aria-label="Close epic history" onClick={onClose}>
         Close
       </button>
     </section>
@@ -87,8 +94,12 @@ vi.mock("./EpicEditor", () => ({
   EpicEditor: ({ epic, onClose, onDone }: { epic: PlannerEpic | null; onClose(): void; onDone(): void }) => (
     <aside data-testid="epic-editor">
       {epic ? `Editing ${epic.title}` : "New epic editor"}
-      <button onClick={onClose}>Close epic editor</button>
-      <button onClick={onDone}>Save epic editor</button>
+      <button type="button" onClick={onClose}>
+        Close epic editor
+      </button>
+      <button type="button" onClick={onDone}>
+        Save epic editor
+      </button>
     </aside>
   ),
 }));
@@ -381,7 +392,7 @@ describe("the menu of a task", () => {
         "plan",
         { kind: "task", id: "t1", title: "Task t1" },
         null,
-        "/vault",
+        "",
       ),
     );
     expect(screen.queryByRole("menu")).toBeNull();
@@ -404,7 +415,7 @@ describe("the menu of a task", () => {
         "plan",
         { kind: "task", id: "t4", title: "Child open" },
         null,
-        "/vault",
+        "",
       ),
     );
     expect(editor()).toBeNull();
@@ -668,17 +679,20 @@ describe("planner board", () => {
       },
     });
     await waitFor(() =>
-      expect(move).toHaveBeenCalledWith("t6", {
-        expected_revision: 1,
-        epic_id: "e1",
-        parent_id: null,
-        status: "new",
-        position: 0,
-      }),
+      expect(move).toHaveBeenCalledWith(
+        "t6",
+        expect.objectContaining({
+          expected_revision: 1,
+          epic_id: "e1",
+          parent_id: null,
+          status: "new",
+          before_id: "t1",
+        }),
+      ),
     );
   });
 
-  it("renumbers the column when a card is dropped between cards with no gap left", async () => {
+  it("leaves renumbering to the core when a card is dropped between cards with no gap left", async () => {
     const tight = task("t7", "new", { position: 1025 }),
       moved = task("t6", "new", { position: 4096 });
     vi.spyOn(api, "plannerTasks").mockResolvedValue([...activeTasks, tight, moved]);
@@ -690,11 +704,9 @@ describe("planner board", () => {
     fireEvent.drop(screen.getByRole("article", { name: "Task t7" }), {
       dataTransfer: { types: ["application/x-mosaic-planner-task"], getData: () => "t6" },
     });
-    await waitFor(() => expect(move).toHaveBeenCalledTimes(2));
-    expect(move.mock.calls.map(([id, input]) => [id, input.position])).toEqual([
-      ["t7", 3072],
-      ["t6", 2048],
-    ]);
+    // One atomic move: a conflict halfway can't leave the column half-renumbered.
+    await waitFor(() => expect(move).toHaveBeenCalledOnce());
+    expect(move.mock.calls.map(([id, input]) => [id, input.before_id])).toEqual([["t6", "t7"]]);
   });
 
   it("archives the tasks picked in one column and leaves the epic active", async () => {
@@ -803,7 +815,9 @@ describe("planner board", () => {
     render(<BoardView />);
     await screen.findByText("Task t1");
     fireEvent.click(screen.getByLabelText("Move Epic e2 up"));
-    await waitFor(() => expect(update).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledExactlyOnceWith("e2", expect.objectContaining({ before_id: "e1" })),
+    );
     fireEvent.click(screen.getAllByRole("button", { name: "Archive" })[0]);
     await waitFor(() => expect(archive).toHaveBeenCalled());
 

@@ -26,6 +26,33 @@ pub struct Changes {
     pub hidden_paths: Vec<String>,
     /// Set when the vault folder itself disappeared (unmounted disk, moved folder).
     pub root_missing: bool,
+    /// Moves made through Mosaic (the app, the CLI, MCP) among `paths`, as (from, to), so open tabs
+    /// follow them. A move made elsewhere (Finder) isn't recorded and shows as a removal.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renames: Vec<(String, String)>,
+}
+
+/// How far back the history is searched for the moves behind a batch of changes.
+const RENAME_WINDOW_MS: i64 = 60_000;
+
+/// The recorded moves whose old and new paths both changed in this batch. A move whose old path
+/// exists again (a new file made there since) is old news, never reported again.
+fn recent_renames(ws: &Workspace, paths: &BTreeSet<String>) -> Vec<(String, String)> {
+    let since = crate::history::now_ms() - RENAME_WINDOW_MS;
+    let Ok(moves) = ws.hist().renamed_since(since) else {
+        return Vec::new();
+    };
+    let root = ws.vault.root();
+    let same_file = |a: &std::path::Path, b: &std::path::Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    moves
+        .into_iter()
+        .filter(|(from, to)| from != to && paths.contains(from) && paths.contains(to))
+        .filter(|(from, to)| {
+            let old = root.join(from);
+            // A change of case only (`a.md` to `A.md`) is the same file on a case-insensitive disk.
+            !old.exists() || same_file(&old, &root.join(to))
+        })
+        .collect()
 }
 
 /// How often a vault watcher marks the index as kept current (see `Workspace::heartbeat`).
@@ -112,7 +139,7 @@ pub fn watch(ws: Arc<Workspace>, on_change: impl Fn(Changes) + Send + 'static) -
     let stop = Arc::new(AtomicBool::new(false));
     let beat = stop.clone();
     let workspace = ws.clone();
-    std::thread::spawn(move || {
+    crate::diag::spawn("index-heartbeat", move || {
         while !beat.load(Ordering::Relaxed) {
             ws.heartbeat();
             std::thread::park_timeout(HEARTBEAT);
@@ -157,10 +184,12 @@ fn handle_events(
     for path in &paths {
         let _ = ws.refresh(path);
     }
+    let renames = recent_renames(ws, &paths);
     on_change(Changes {
         paths: paths.into_iter().collect(),
         hidden_paths: hidden_paths.into_iter().collect(),
         root_missing,
+        renames,
     });
 }
 
@@ -405,6 +434,45 @@ mod tests {
             seen[0].hidden_paths,
             vec![".claude/settings.json", "a/.github/ci.yml"]
         );
+    }
+
+    #[test]
+    fn moves_made_through_mosaic_are_reported_with_their_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::new(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+        );
+        let root = ws.vault.root().to_path_buf();
+        for name in ["a.md", "c.md", "other.md"] {
+            std::fs::write(root.join(name), "text").unwrap();
+        }
+        ws.sync(|_, _| {}).unwrap();
+        ws.files.rename("a.md", "b.md", true).unwrap();
+        // Moved outside Mosaic: nothing records it, so it stays a removal and a creation.
+        std::fs::rename(root.join("c.md"), root.join("d.md")).unwrap();
+
+        let seen = Mutex::new(Vec::new());
+        let record = |c: Changes| seen.lock().unwrap().push(c);
+        let all = ["a.md", "b.md", "c.md", "d.md", "other.md"].map(|n| root.join(n));
+        handle_events(&ws, changed(&all), &|| false, &record);
+        // Only one side of the move in the batch: not reported as a move.
+        handle_events(&ws, changed(&all[1..]), &|| false, &record);
+        let seen = seen.into_inner().unwrap();
+        let again = Mutex::new(Vec::new());
+        let record_again = |c: Changes| again.lock().unwrap().push(c);
+        assert_eq!(
+            seen[0].renames,
+            vec![("a.md".to_string(), "b.md".to_string())]
+        );
+        assert!(seen[1].renames.is_empty());
+        // A new file made at the old path: the move is old news, even with both paths changed.
+        std::fs::write(root.join("a.md"), "a new note").unwrap();
+        handle_events(&ws, changed(&all), &|| false, &record_again);
+        assert!(again.into_inner().unwrap()[0].renames.is_empty());
+        // Without moves the payload keeps its shape.
+        let json = serde_json::to_value(&seen[1]).unwrap();
+        assert!(json.get("renames").is_none());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { vaultOperation } from "./vaultSession";
 import { create } from "zustand";
-import { api, onPlannerChanged } from "../ipc/api";
+import { api } from "../ipc/api";
+import { onPlannerReload } from "./plannerChanges";
 import type { PlannerTask, PlannerTodo } from "../ipc/types";
 import { dayStamp } from "../daily";
 import { deriveNotifications, type Notification, type Upcoming } from "../notifications/registry";
@@ -18,6 +19,7 @@ import {
 import { appInBackground, notifyNative } from "../notifications/native";
 import { useAttention } from "./attention";
 import { useReview } from "./review";
+import { vaultStorageKey } from "./vaultStorage";
 
 registerBuiltInSources();
 
@@ -26,7 +28,7 @@ interface Seen {
   read: string[];
   dismissed: string[];
 }
-const key = (root: string) => `mosaic:notifications:${root}`;
+const key = (root: string) => vaultStorageKey("notifications", root);
 const MAX_IDS = 500;
 
 export function loadSeen(root: string): Seen {
@@ -175,7 +177,7 @@ export const useNotifications = create<NotificationState>((set, get) => {
   };
 });
 
-const nativeKey = (root: string) => `mosaic:native-notified:${root}`;
+const nativeKey = (root: string) => vaultStorageKey("native-notified", root);
 function loadHandled(root: string): Set<string> {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(nativeKey(root)) ?? "[]");
@@ -239,8 +241,9 @@ export function startNotifications(root: string) {
     refreshTasks();
     refreshUpcoming();
   };
-  let live = true;
-  void onPlannerChanged(refreshPlanner).then((off) => (live ? offs.push(off) : off()));
+  // One reload per burst of planner changes, shared with the Board, calendar and to-do list.
+  const plannerReloads = onPlannerReload(root, refreshPlanner);
+  offs.push(() => plannerReloads.stop());
   window.addEventListener("focus", refreshPlanner);
   // Deadlines approach with the clock, not with an event.
   const timer = setInterval(refreshTasks, 15 * 60_000);
@@ -251,7 +254,6 @@ export function startNotifications(root: string) {
     else recompute();
   }, 60_000);
   return () => {
-    live = false;
     clearInterval(timer);
     clearInterval(minute);
     window.removeEventListener("focus", refreshPlanner);

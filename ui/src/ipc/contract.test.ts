@@ -2,7 +2,18 @@
 // Both runners consume every scenario, including errors and post-failure state assertions.
 import { expect, test } from "vitest";
 import shared from "../../../fixtures/contract.json";
-import { mockInvoke, mockPropose, mockAgentInvoke, mockExternalDirectory, resetMock } from "./mock";
+import uncovered from "../../../fixtures/contract-uncovered.json";
+import type { ErrorCode } from "./bindings";
+import { commands } from "./bindings";
+import {
+  bindingCall,
+  mockCommandTable,
+  mockInvoke,
+  mockPropose,
+  mockAgentInvoke,
+  mockExternalDirectory,
+  resetMock,
+} from "./mock";
 
 type Step = {
   cmd?: string;
@@ -66,3 +77,91 @@ for (const scenario of shared.scenarios) {
     }
   });
 }
+
+// Every command the app has is either checked against the core by a scenario above or listed in
+// fixtures/contract-uncovered.json with the reason it isn't, so a new command can't skip the question.
+/** Commands the UI invokes directly with a raw body, outside bindings.ts. */
+const RAW = ["import_file"];
+test("every command is contracted or listed as uncovered", () => {
+  const all = [...mockCommandTable().keys()].sort();
+  const used = new Set(shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.cmd ?? [])));
+  const host = Object.keys(uncovered.host_only);
+  const todo = Object.keys(uncovered.not_contracted);
+  const fix = (c: string) =>
+    `${c} has no scenario in fixtures/contract.json and no entry in fixtures/contract-uncovered.json. ` +
+    `Add a scenario that calls it (and its case in crates/mosaic-core/tests/contract.rs), or add it to ` +
+    `fixtures/contract-uncovered.json under "host_only" (nothing in the core to compare) or "not_contracted" ` +
+    `(core behaviour the mock re-implements), with the reason as its value, for example ` +
+    `"${c}": "Window plumbing in src-tauri; no core behaviour to compare."`;
+  const problems = [
+    ...all.filter((c) => !used.has(c) && !host.includes(c) && !todo.includes(c)).map(fix),
+    ...[...used, ...host, ...todo]
+      .filter((c) => !all.includes(c) && !RAW.includes(c))
+      .map((c) => `${c} is not a command in ui/src/ipc/bindings.ts any more: remove it from the fixture or the list`),
+    ...host
+      .filter((c) => todo.includes(c))
+      .map((c) => `${c} is under both "host_only" and "not_contracted" in fixtures/contract-uncovered.json: keep one`),
+    ...[...host, ...todo]
+      .filter((c) => used.has(c))
+      .map((c) => `${c} now has a scenario: remove it from fixtures/contract-uncovered.json`),
+  ];
+  expect(problems).toEqual([]);
+});
+
+test("the mock reads every binding's command name and argument order from bindings.ts", () => {
+  const table = mockCommandTable();
+  expect(table.size).toBe(Object.keys(commands).length);
+  for (const [cmd, [name, params]] of table) {
+    expect(cmd).toMatch(/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/);
+    expect(commands[name].length, cmd).toBe(params.length);
+  }
+  expect(table.get("planner_complete_task")).toEqual([
+    "plannerCompleteTask",
+    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions", "generation"],
+  ]);
+  expect(table.get("carry_over")).toEqual(["carryOver", ["day", "path", "newNote", "generation"]]);
+  expect(table.get("planner_summary")).toEqual(["plannerSummary", ["generation"]]);
+});
+
+test("bindings are read as written and as a minifier writes them", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: stand-ins for generated bindings
+  const invoke = (..._: any[]) => null;
+  expect(bindingCall((path: string, line: number) => invoke("set_task", { path, line }))).toEqual({
+    cmd: "set_task",
+    params: ["path", "line"],
+  });
+  expect(bindingCall(new Function("i", 'return (a,b)=>i("move_todo",{beforeId:b,id:a})')(invoke))).toEqual({
+    cmd: "move_todo",
+    params: ["id", "beforeId"],
+  });
+  expect(bindingCall(new Function("i", 'return a=>i("read_file",{path:a})')(invoke))).toEqual({
+    cmd: "read_file",
+    params: ["path"],
+  });
+  // A generator change (e.g. Result-wrapped bindings) must fail here, not in the dev server.
+  expect(() => bindingCall(async () => ({ status: "ok", data: await invoke("x") }))).toThrow();
+  expect(() => bindingCall((path: string, extra: number) => invoke("read_file", { path, extra: extra + 1 }))).toThrow();
+});
+
+test("the error codes the UI can compare against are exactly the core's", () => {
+  // Fails to compile when the core adds or removes a code (`ErrorCode` comes from the bindings).
+  const codes: Record<ErrorCode, true> = {
+    not_found: true,
+    already_exists: true,
+    conflict: true,
+    invalid_path: true,
+    not_text: true,
+    invalid: true,
+    denied: true,
+    stale_session: true,
+    no_vault: true,
+    unavailable: true,
+    io: true,
+    planner_corrupt: true,
+    planner_newer_schema: true,
+    planner_unavailable: true,
+  };
+  expect(Object.keys(codes)).toEqual(shared.error_codes);
+  const expected = shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.error ?? []));
+  for (const code of expected) expect(shared.error_codes).toContain(code);
+});

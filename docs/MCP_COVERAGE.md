@@ -65,7 +65,8 @@ per write:
 | Class | Tools | Without `--may-change` | With `--may-change` |
 |---|---|---|---|
 | Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_version`, `outline`, `search`, `query`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
-| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `create_folder`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
+| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
+| Empty folder | `create_folder` (and the destination `move_files` makes) | Direct, unless the folder is read-only or in review: **refused**, since an empty folder can't be proposed (a proposed file brings its folder when accepted) | Direct only inside the listed paths; elsewhere **refused** |
 | Derived index | `rebuild_index` | Direct | Direct (no scope) |
 | App-state write, scope `planner:` | `*_planner_task`, `*_planner_event`, `*_planner_event_occurrence`, `*_planner_work_session`, `*_planner_epic`, `import_ical` | Direct | **Refused** (`denied`) unless `planner:` is listed; then direct |
 | App-state write, scope `bookmarks:` | `add_bookmark`, `remove_bookmark` | Direct | **Refused** unless `bookmarks:` is listed; then direct |
@@ -351,10 +352,14 @@ names in Notes are proposals for the slice, not commitments.
 | `tessera_run` | `run_agent` | core: `tessera::request_run`; queued, counts as a chained run |
 | `tessera_run_on` | excluded (the person's choice of item: an agent can work on the item directly, and `run_agent` starts workflows) | |
 | `tessera_cancel_waiting` | excluded (a person's waiting runs are theirs to cancel) | |
+| `tessera_stop` | excluded (a person stops runs; an agent can't end another run) | |
+| `tessera_dismiss_notice` | excluded (the notice is for the person; `get_tessera_status` shows it) | |
+| `tessera_transcript` | `get_tessera_status` | its runs include their transcripts |
 | `tessera_test_event` | excluded (starts a run outside the queue, pauses and chain limit; agents create the matching note or use `run_agent`) | see M7b |
 | `tessera_pause_all` | `pause_agents`, `resume_agents` | core: `tessera::pause_all` |
 | `tessera_pause_agent` | `pause_agent`, `resume_agent` | core: `tessera::pause_agent` |
 | `tessera_set_max_chain_depth` | excluded (hard: the agent chain limit is a permission) | |
+| `tessera_set_max_run_minutes` | excluded (hard: the workflow time limit bounds what a run can do) | |
 | `tessera_pending_approvals` | excluded (the person's consent screen for workflows that run on their own) | |
 | `tessera_approve` | excluded (hard: an agent would allow its own workflows to run unattended) | core: `workflow_approval::approve` refuses non-app sources |
 | `proposals` | `list_proposals` | an agent sees its own proposals |
@@ -367,6 +372,7 @@ names in Notes are proposals for the slice, not commitments.
 | `forget_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `get_bookmarks` | `list_bookmarks` | |
 | `set_bookmarks` | `add_bookmark`, `remove_bookmark` | no reorder tool yet |
+| `toggle_bookmarks` | `add_bookmark`, `remove_bookmark` | |
 | `copy_path` | `copy_file` | |
 | `current_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `last_vault` | excluded (vault scope: the server is bound to one vault) | |
@@ -400,6 +406,7 @@ names in Notes are proposals for the slice, not commitments.
 | `absolute_path` | excluded (host paths; MCP uses vault-relative paths) | |
 | `asset_path` | excluded (UI asset URLs) | |
 | `open_in_default_app` | excluded (opens an app on the person's desktop) | |
+| `reveal_in_finder` | excluded (opens Finder on the person's desktop) | |
 | `drag_out_attach` | excluded (window: native drag of tree items out to Finder) | |
 | `drag_out_detach` | excluded (window: native drag of tree items out to Finder) | |
 | `drag_out_end` | excluded (window: native drag of tree items out to Finder) | |
@@ -416,12 +423,14 @@ names in Notes are proposals for the slice, not commitments.
 | `install_cli` | excluded (CLI installer; writes outside the vault) | |
 | `ai_setup_status` | excluded (AI client setup: reads Claude's own config files) | |
 | `write_claude_desktop_config` | excluded (AI client setup; writes outside the vault) | |
+| `remove_claude_desktop_entry` | excluded (AI client setup; writes outside the vault) | |
 | `test_mcp_connection` | excluded (AI client setup: starts this MCP server to check it) | |
 | `update_status` | excluded (app updates) | |
 | `check_updates` | excluded (app updates) | |
 | `start_update` | excluded (app updates) | |
 | `cancel_update` | excluded (app updates) | |
 | `finish_update` | excluded (app updates) | |
+| `dismiss_install_error` | excluded (app updates) | |
 | `sync_menu` | excluded (window: native menu bar state) | |
 | `hold_quit` | excluded (window: quit and close confirmation) | |
 | `finish_quit` | excluded (window: quit and close confirmation) | |
@@ -443,6 +452,16 @@ file):
 - `withdraw_proposal`: an agent takes back its own proposal.
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.
 <!-- mcp-only:end -->
+
+## Command line
+
+The `mosaic` subcommands are a third surface over the same core, with no guard test like the
+inventory above. As of 1.0 they have no planner or calendar commands, and nothing for `set_task`,
+`fix_links` or index health; agents reach those through MCP. Known differences between the
+surfaces: the app toggles bookmarks through the core like the CLI and MCP, but still saves the whole
+list to reorder it or follow a rename; the 20 MB import limit belongs to the MCP tool only, because
+it bounds one JSON-RPC message (the app imports larger attachments as raw bytes). "No vault open" is
+`no_vault` on every surface.
 
 ## Open questions
 

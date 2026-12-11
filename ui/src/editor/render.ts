@@ -4,9 +4,29 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { HIGH_CONTRAST, paletteVariables } from "../colorThemes";
 import { isDark, visualTheme } from "../theme";
+import { sanitizeMathHtml, sanitizeMermaidSvg } from "../sanitizeSvg";
+
+/** How many rendered drawings a cache keeps; the oldest unused one goes first. */
+export const RENDER_CACHE_SIZE = 50;
+
+/** Stores `value` in an insertion-ordered map used as a small LRU cache. */
+export function cacheSet<V>(cache: Map<string, V>, key: string, value: V, max = RENDER_CACHE_SIZE) {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > max) cache.delete(cache.keys().next().value!);
+}
+
+/** Reads an LRU entry, marking it as recently used. */
+export function cacheGet<V>(cache: Map<string, V>, key: string): V | undefined {
+  const hit = cache.get(key);
+  if (hit !== undefined) cacheSet(cache, key, hit);
+  return hit;
+}
 
 export function renderMath(src: string, display: boolean): string {
-  return katex.renderToString(src, { displayMode: display, throwOnError: false, output: "htmlAndMathml" });
+  return sanitizeMathHtml(
+    katex.renderToString(src, { displayMode: display, throwOnError: false, output: "htmlAndMathml" }),
+  );
 }
 
 let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
@@ -59,7 +79,7 @@ function mermaidColors() {
 export async function renderMermaid(src: string): Promise<string> {
   const visual = visualTheme();
   const key = `${visual}\n${src}`;
-  const hit = mermaidCache.get(key);
+  const hit = cacheGet(mermaidCache, key);
   if (hit) return hit;
   mermaidReady ??= import("mermaid").then((m) => m.default);
   const mermaid = await mermaidReady;
@@ -67,7 +87,9 @@ export async function renderMermaid(src: string): Promise<string> {
     mermaid.initialize({ startOnLoad: false, securityLevel: "strict", fontFamily: "inherit", ...mermaidColors() });
     mermaidTheme = visual;
   }
-  const { svg } = await mermaid.render(`mermaid-${++seq}`, src);
-  mermaidCache.set(key, svg);
+  // Mermaid's strict mode still lets labels carry links, form controls and styles: clean it like any
+  // other rendered markup, since the same SVG goes into the editor and into exported HTML.
+  const svg = sanitizeMermaidSvg((await mermaid.render(`mermaid-${++seq}`, src)).svg);
+  cacheSet(mermaidCache, key, svg);
   return svg;
 }

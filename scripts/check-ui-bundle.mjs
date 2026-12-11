@@ -3,8 +3,8 @@
 // and a regex the engine rejects throws where it is evaluated: at module level that blanks the window.
 // Source maps attribute each occurrence: Mosaic's own code never passes; third-party code passes only
 // for the exact patterns listed in ALLOWANCES below. Anything that can't be attributed fails.
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
@@ -118,9 +118,37 @@ export function findLookbehind(dist, allowances = ALLOWANCES) {
   return problems;
 }
 
+/**
+ * Moves every source map out of `dist` into `target` (emptied first), keeping relative paths. The
+ * app embeds all of `dist`, and its maps were about a fifth of each download yet unusable without
+ * devtools; the build emits them only for the check above and for debugging from `target`.
+ */
+export function moveMaps(dist, target) {
+  const rel = relative(dist, target);
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) throw new Error('Source maps must move outside the bundle');
+  rmSync(target, { recursive: true, force: true });
+  let moved = 0;
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith('.map')) {
+        const destination = join(target, relative(dist, path));
+        mkdirSync(dirname(destination), { recursive: true });
+        renameSync(path, destination);
+        moved++;
+      }
+    }
+  };
+  walk(dist);
+  return moved;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const dist = process.argv[2];
-  if (!dist) throw new Error('Usage: node scripts/check-ui-bundle.mjs <ui-dist-directory>');
+  const args = process.argv.slice(2), at = args.indexOf('--move-maps');
+  const maps = at >= 0 ? args.splice(at, 2)[1] : undefined;
+  const dist = args[0];
+  if (!dist || args.length > 1 || (at >= 0 && !maps)) throw new Error('Usage: node scripts/check-ui-bundle.mjs <ui-dist-directory> [--move-maps <directory>]');
   const problems = findLookbehind(resolve(dist));
   if (problems.length) {
     console.error('Regex lookbehind in the UI bundle. macOS 12.0 to 13.2 WebKit rejects it; rewrite it without lookbehind,');
@@ -129,4 +157,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exit(1);
   }
   console.log('UI bundle: no unguarded regex lookbehind.');
+  if (maps) console.log(`Moved ${moveMaps(resolve(dist), resolve(maps))} source maps out of the bundle to ${maps}.`);
 }

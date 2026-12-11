@@ -68,7 +68,16 @@ fn vault_preferences_are_scoped_preserved_and_used_by_the_core() {
     wa.files
         .create("Legacy/2026-10-08.md", "Legacy daily\n")
         .unwrap();
-    assert!(wa.days("2026-10-08", "2026-10-08", "2026-10-08").is_err());
+    // A second note for the date: the daily folder's note stays the day's note, but carrying
+    // tasks into the ambiguous day is refused.
+    assert_eq!(
+        wa.days("2026-10-08", "2026-10-08", "2026-10-08")
+            .unwrap()
+            .days[0]
+            .note
+            .as_deref(),
+        Some("Journal/08-10-2026.md")
+    );
     assert!(wa.carry_over("2026-10-08", None, None).is_err());
     wa.files.rename("People", "Staff", true).unwrap();
     assert_eq!(wa.vault_preferences().unwrap().agents_folder, "Staff");
@@ -427,4 +436,78 @@ fn agents_change_template_defaults_and_read_but_never_write_folder_rules() {
         app.template_config().unwrap().rules,
         vec![rule("Plans", Some("Templates/Secret.md"))]
     );
+}
+
+#[test]
+fn unreadable_settings_stop_templates_instead_of_dropping_their_defaults() {
+    if !isolated("unreadable_settings_stop_templates_instead_of_dropping_their_defaults") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    let support = std::env::var_os("MOSAIC_SETTINGS_DIR").unwrap();
+    std::fs::write(
+        std::path::Path::new(&support).join("settings.json"),
+        "{ half",
+    )
+    .unwrap();
+    assert!(app.template_config().is_err());
+    assert!(app.list_templates(None).is_err());
+}
+
+#[test]
+fn agents_cant_point_the_persons_new_files_where_they_cant_write() {
+    if !isolated("agents_cant_point_the_persons_new_files_where_they_cant_write") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    let rule = |path: &str, access| mosaic_core::settings::AgentRule {
+        path: path.into(),
+        access,
+        written_as: None,
+    };
+    let agent = || {
+        Workspace::open(dir.path())
+            .unwrap()
+            .with_source(Source::Agent)
+            .with_agent_rules(vec![
+                rule("Locked", mosaic_core::settings::Access::ReadOnly),
+                rule("Projects", mosaic_core::settings::Access::Review),
+            ])
+    };
+    let revision = || agent().revised_vault_preferences().unwrap().revision;
+    // The agents folder (or inside it), a read-only folder, one under review, or outside the
+    // folders a scheduled workflow may change: the app would write there for the agent.
+    for (key, path) in [
+        ("daily_folder", "Agents"),
+        ("daily_folder", "agents/Days"),
+        ("new_note_folder", "Locked"),
+        ("attachment_folder", "Projects/Files"),
+    ] {
+        let e = agent()
+            .change_vault_preferences(json!({ key: path }), &revision())
+            .unwrap_err();
+        assert_eq!(e.code(), "denied", "{key} {path}: {e}");
+    }
+    let restricted = || agent().with_change_allowlist(vec!["Daily".into(), "settings:".into()]);
+    for folder in ["Elsewhere", ""] {
+        let e = restricted()
+            .change_vault_preferences(json!({ "daily_folder": folder }), &revision())
+            .unwrap_err();
+        assert_eq!(e.code(), "denied", "{folder:?}");
+    }
+    let stored = app.vault_preferences().unwrap();
+    assert_eq!(
+        stored.daily_folder,
+        mosaic_core::preferences::VaultPreferences::default().daily_folder
+    );
+    // Where it may write directly, the change is made; the template may sit anywhere it can see.
+    restricted()
+        .change_vault_preferences(
+            json!({"daily_folder":"Daily/Days","daily_template":"Projects/tpl.md"}),
+            &revision(),
+        )
+        .unwrap();
+    assert_eq!(app.vault_preferences().unwrap().daily_folder, "Daily/Days");
 }

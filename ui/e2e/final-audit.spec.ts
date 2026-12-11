@@ -8,7 +8,9 @@ async function conflict(page: Page) {
   await editor.locator(".cm-line").last().click();
   await page.keyboard.press("End");
   await page.clock.install();
-  await page.clock.pauseAt(Date.now());
+  // Pause at a time read from the page's own (fake) clock, a little ahead: the test process's
+  // Date.now() can already be behind it, and pausing in the past throws.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
   await page.keyboard.type(" my unsaved words");
   await page.clock.runFor(50);
   await page.evaluate(async () => {
@@ -25,6 +27,8 @@ async function conflict(page: Page) {
     m.external(["Ideas.md"]);
   });
   await expect(page.getByText("This file changed on disk while you were editing it.", { exact: true })).toBeVisible();
+  // The mock's watcher also echoes that write a moment later; let it arrive before the test goes on.
+  await page.clock.runFor(150);
   await page.clock.resume();
 }
 async function openIdeas(page: Page) {

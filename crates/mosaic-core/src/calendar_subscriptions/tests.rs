@@ -1,4 +1,5 @@
 use super::*;
+use crate::planner::validate_ical;
 use std::future::Future;
 
 fn block_on<T>(future: impl Future<Output = T>) -> T {
@@ -332,6 +333,7 @@ fn malformed_cached_calendars_keep_the_list_and_other_calendars_events() {
     let occurrences = cached_overlays(
         &mut items,
         directory.path(),
+        &ParsedFeeds::default(),
         "2026-11-03",
         "2026-11-03",
         "UTC",
@@ -418,6 +420,7 @@ fn webcal_is_normalized_and_unsafe_schemes_are_rejected() {
 mod download_tests {
     use super::super::*;
     use super::block_on;
+    use crate::planner::{ical_warnings, overlay_occurrences, validate_ical};
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -439,10 +442,15 @@ mod download_tests {
                     Err(_) => eprintln!("Original calendar page could not be reached"),
                 }
             }
-            let feed = download_feed(&client, normalized, &Validators::default())
-                .await
-                .expect("calendar download succeeds")
-                .expect("initial request downloads a calendar");
+            let feed = download_feed(
+                &client,
+                normalized,
+                &Validators::default(),
+                Addresses::Public,
+            )
+            .await
+            .expect("calendar download succeeds")
+            .expect("initial request downloads a calendar");
             let count = validate_ical(&feed.content, "Europe/Zurich")
                 .expect("downloaded calendar can be parsed");
             let warnings = ical_warnings(&feed.content, "Europe/Zurich").unwrap();
@@ -653,9 +661,14 @@ mod download_tests {
             .user_agent("Mosaic")
             .build()
             .unwrap();
-        let feed = block_on(download_feed(&client, url.clone(), &Validators::default()))
-            .unwrap()
-            .unwrap();
+        let feed = block_on(download_feed(
+            &client,
+            url.clone(),
+            &Validators::default(),
+            Addresses::AllowLoopback,
+        ))
+        .unwrap()
+        .unwrap();
         assert_eq!(feed.content, content);
         assert_eq!(feed.etag.as_deref(), Some("test-tag"));
         assert_eq!(feed.url_hash, url_hash(&url));
@@ -668,6 +681,154 @@ mod download_tests {
                 .iter()
                 .all(|request| !request.to_ascii_lowercase().contains("\r\nexpect:"))
         );
+    }
+
+    #[test]
+    fn a_redirected_feed_keeps_its_validators_for_the_address_it_was_asked_at() {
+        let body = "BEGIN:VCALENDAR\nEND:VCALENDAR\n";
+        let (url, server) = serve(vec![
+            "HTTP/1.1 302 Found\r\nLocation: /moved.ics\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            format!(
+                "HTTP/1.1 200 OK\r\nETag: moved-tag\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        ]);
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let feed = block_on(download_feed(
+            &client,
+            url.clone(),
+            &Validators::default(),
+            Addresses::AllowLoopback,
+        ))
+        .unwrap()
+        .unwrap();
+        server.join().unwrap();
+        // The next refresh asks `url` again, so that is where its validators must apply.
+        assert_eq!(feed.url_hash, url_hash(&url));
+    }
+
+    #[test]
+    fn feeds_are_fetched_only_from_public_addresses() {
+        use std::net::IpAddr;
+        for blocked in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "64:ff9b::a00:1",
+            "2002:c0a8:101::1",
+            "::10.0.0.1",
+            "fec0::1",
+            "::ffff:192.168.1.1",
+        ] {
+            assert!(
+                !reachable_ip(blocked.parse::<IpAddr>().unwrap(), Addresses::Public),
+                "{blocked}"
+            );
+        }
+        for allowed in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "2606:4700:4700::1111",
+            "64:ff9b::808:808",
+        ] {
+            assert!(
+                reachable_ip(allowed.parse::<IpAddr>().unwrap(), Addresses::Public),
+                "{allowed}"
+            );
+        }
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for url in [
+            "https://127.0.0.1/feed.ics",
+            "https://[::1]/feed.ics",
+            "https://localhost/feed.ics",
+        ] {
+            let error = block_on(download_feed(
+                &client,
+                Url::parse(url).unwrap(),
+                &Validators::default(),
+                Addresses::Public,
+            ))
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("not on the public internet"),
+                "{url}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn redirects_and_page_links_are_checked_before_they_are_followed() {
+        let manual = || {
+            reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap()
+        };
+        // A redirect into the local network is refused without being requested.
+        let (url, server) = serve(vec![
+            "HTTP/1.1 302 Found\r\nLocation: http://10.0.0.1/feed.ics\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        ]);
+        let error = block_on(download_feed(
+            &manual(),
+            url,
+            &Validators::default(),
+            Addresses::AllowLoopback,
+        ))
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("not on the public internet"),
+            "{error}"
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+        // A redirect on the same host is followed.
+        let body = "BEGIN:VCALENDAR\nEND:VCALENDAR\n";
+        let (url, server) = serve(vec![
+            "HTTP/1.1 301 Moved\r\nLocation: /moved.ics\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        ]);
+        let feed = block_on(download_feed(
+            &manual(),
+            url.clone(),
+            &Validators::default(),
+            Addresses::AllowLoopback,
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(feed.content, body);
+        assert_eq!(feed.url_hash, url_hash(&url));
+        assert!(server.join().unwrap()[1].starts_with("GET /moved.ics"));
+        // A calendar page may only lead to a feed on its own site.
+        let page = "<html><a href=\"https://elsewhere.example/team.ics\">Team</a></html>";
+        let (url, server) = serve(vec![format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+            page.len()
+        )]);
+        let error = block_on(download_feed(
+            &manual(),
+            url,
+            &Validators::default(),
+            Addresses::AllowLoopback,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("another site"), "{error}");
+        server.join().unwrap();
+        assert!(same_site(
+            &Url::parse("https://calendar.example.com/a.ics").unwrap(),
+            &Url::parse("https://example.com/page").unwrap()
+        ));
     }
 
     #[test]
@@ -686,7 +847,7 @@ mod download_tests {
             .build()
             .unwrap();
         assert!(
-            block_on(download_feed(&client, url, &item))
+            block_on(download_feed(&client, url, &item, Addresses::AllowLoopback))
                 .unwrap()
                 .is_none()
         );
@@ -700,7 +861,7 @@ mod download_tests {
             body.len()
         )]);
         assert!(
-            block_on(download_feed(&client, url, &item))
+            block_on(download_feed(&client, url, &item, Addresses::AllowLoopback))
                 .unwrap()
                 .is_some()
         );
@@ -729,10 +890,15 @@ mod download_tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            let error = block_on(download_feed(&client, url, &Validators::default()))
-                .err()
-                .unwrap()
-                .to_string();
+            let error = block_on(download_feed(
+                &client,
+                url,
+                &Validators::default(),
+                Addresses::AllowLoopback,
+            ))
+            .err()
+            .unwrap()
+            .to_string();
             assert!(!error.contains("private-token"));
             assert!(error.contains("417") || error.contains("10 MB"));
             server.join().unwrap();
@@ -1126,6 +1292,22 @@ mod service_tests {
     }
 
     #[test]
+    fn an_overlay_range_over_a_year_is_refused_without_marking_feeds() {
+        let fixture = Fixture::new();
+        fixture.add();
+        let error = fixture
+            .service
+            .overlay_range(&fixture.root(), "1900-01-01", "2100-01-01", "UTC")
+            .unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error:?}");
+        let range = fixture
+            .service
+            .overlay_range(&fixture.root(), "2026-11-03", "2026-11-03", "UTC")
+            .unwrap();
+        assert_eq!(range.subscriptions[0].last_error, None);
+    }
+
+    #[test]
     fn an_unchanged_feed_cached_before_colors_were_read_gets_its_color() {
         let fixture = Fixture::new();
         let colored = FEED.replace("VERSION:2.0\r\n", "VERSION:2.0\r\nCOLOR:teal\r\n");
@@ -1374,4 +1556,77 @@ mod workspace_tests {
         let secrets: Vec<String> = service.secrets.all().into_values().collect();
         assert_eq!(secrets, ["https://calendar.example/other.ics"]);
     }
+}
+
+#[test]
+fn feed_warnings_are_summarised_not_stored_in_full() {
+    let many = (0..2000)
+        .map(|index| {
+            format!("Event {index}: unknown timezone \"Customized Time Zone\"; using UTC.")
+        })
+        .collect::<Vec<_>>();
+    let summary = warning_summary(&many).unwrap();
+    assert!(summary.starts_with("Calendar imported with 2000 warnings, including: Event 0:"));
+    assert!(summary.len() < 800, "{} bytes", summary.len());
+    assert!(warning_summary(&[]).is_none());
+    assert_eq!(
+        warning_summary(&["x".repeat(500)]).unwrap().chars().count(),
+        "Calendar imported with a warning: ".len() + WARNING_CHARS + 1
+    );
+}
+
+#[test]
+fn a_cached_feed_is_parsed_once_for_many_ranges() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut items = vec![subscription("good")];
+    items[0].cache_file = "good.ics".into();
+    let good = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:good\r\nDTSTART:20261103T090000Z\r\nDTEND:20261103T100000Z\r\nSUMMARY:Working event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    fs::write(directory.path().join("good.ics"), good).unwrap();
+    let parsed = ParsedFeeds::default();
+    let range = |items: &mut [Subscription]| {
+        cached_overlays(
+            items,
+            directory.path(),
+            &parsed,
+            "2026-11-03",
+            "2026-11-03",
+            "UTC",
+        )
+    };
+    assert_eq!(range(&mut items).len(), 1);
+    // The parsed copy answers while the download is current, even if the file changes under it.
+    fs::write(
+        directory.path().join("good.ics"),
+        good.replace("Working", "Changed"),
+    )
+    .unwrap();
+    assert_eq!(range(&mut items)[0].title, "Working event");
+    // A new download (a new cache file) is parsed afresh, and the old one is dropped.
+    fs::write(
+        directory.path().join("next.ics"),
+        good.replace("Working", "Changed"),
+    )
+    .unwrap();
+    items[0].cache_file = "next.ics".into();
+    assert_eq!(range(&mut items)[0].title, "Changed event");
+    assert_eq!(parsed.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn keychain_secrets_go_to_the_security_tool_on_stdin_as_hex() {
+    let command =
+        keychain_add_command("sub-1", "https://example.test/feed.ics?token=s3cret value").unwrap();
+    assert_eq!(
+        command,
+        format!(
+            "add-generic-password -U -s com.mosaic.calendar-subscription -a sub-1 -X {}\n",
+            "https://example.test/feed.ics?token=s3cret value"
+                .bytes()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        )
+    );
+    assert!(!command.contains("s3cret"));
+    assert!(keychain_add_command("bad id", "x").is_err());
+    assert!(keychain_add_command("", "x").is_err());
 }

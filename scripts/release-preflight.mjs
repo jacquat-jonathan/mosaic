@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { releaseNotes } from './release-notes.mjs';
-export const requiredJobs = ['Rust', 'UI checks', 'E2E Chrome (1/2)', 'E2E Chrome (2/2)', 'E2E WebKit (1/2)', 'E2E WebKit (2/2)', 'UI coverage'];
+// Every job of check.yml except the diagnostic CI feedback; scripts/tests/ci-workflows.test.mjs
+// derives the names from check.yml and fails when this list drifts.
+export const requiredJobs = ['Rust', 'UI checks', 'E2E Chrome (1/2)', 'E2E Chrome (2/2)', 'E2E WebKit (1/1)', 'UI coverage', 'Packaged desktop smoke', 'Required checks'];
 const exec = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 export function verifyChecks(runs, jobs, sha) {
   const matching = runs.filter(r => r.head_sha === sha && r.head_branch === 'main' && r.event === 'push' && r.path === '.github/workflows/check.yml');
@@ -18,7 +20,10 @@ export function verifyChecks(runs, jobs, sha) {
   assert(jobs.every(j => j.status === 'completed' && j.conclusion === 'success'), 'Check run includes unsuccessful jobs');
   return run;
 }
-export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jacquat-jonathan/mosaic', api } = {}) {
+// preTag runs every publication check except the two on the remote tag, so a release can be
+// verified before its tag is pushed; once pushed, a tag can only be replaced by exception.
+export function preflight({ cwd = process.cwd(), tag, local = false, preTag = false, repo = 'jacquat-jonathan/mosaic', api } = {}) {
+  assert(!(local && preTag), 'Choose --local or --pre-tag, not both');
   assert.match(tag ?? '', /^v\d+\.\d+\.\d+$/, 'Expected vX.Y.Z tag');
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/, 'Invalid repository');
   const git = (...args) => exec('git', args, cwd);
@@ -40,14 +45,24 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   const changelog = source('CHANGELOG.md');
   assert.equal(releaseNotes(changelog, 'Unreleased', { allowEmpty: true }).notes.length, 0, 'Unreleased must be empty');
   releaseNotes(changelog, version);
-  const result = { tag, tagObject, commit, version, mode: local ? 'local-metadata-only' : 'publication-preflight' };
+  const result = { tag, tagObject, commit, version, mode: local ? 'local-metadata-only' : preTag ? 'pre-tag-publication-preflight' : 'publication-preflight' };
   if (local) return result;
   const main = git('rev-parse', 'refs/remotes/origin/main');
   git('merge-base', '--is-ancestor', commit, main);
   const remote = new Map(git('ls-remote', 'origin', ref, `${ref}^{}`, 'refs/heads/main').split('\n').map(line => line.split(/\s+/).reverse()));
-  assert.equal(remote.get(ref), tagObject, 'Remote tag object changed or missing');
-  assert.equal(remote.get(`${ref}^{}`), commit, 'Remote tag target changed');
-  assert.equal(remote.get('refs/heads/main'), main, 'origin/main is stale; fetch and retry');
+  if (!preTag) {
+    assert.equal(remote.get(ref), tagObject, 'Remote tag object changed or missing');
+    assert.equal(remote.get(`${ref}^{}`), commit, 'Remote tag target changed');
+  }
+  const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
+  const remoteMain = remote.get('refs/heads/main');
+  assert.match(remoteMain ?? '', /^[0-9a-f]{40}$/, 'Remote main missing');
+  if (remoteMain !== main) {
+    // Main moved after this checkout fetched it. The earliest merge containing the release can't
+    // change while main only moves forward, so accept a remote main that is a fast-forward of ours.
+    const comparison = get(`repos/${repo}/compare/${main}...${remoteMain}`);
+    assert(comparison?.status === 'ahead' && comparison.behind_by === 0, 'origin/main is stale and not a fast-forward; fetch and retry');
+  }
   // The earliest first-parent main commit containing the release is the intended merge,
   // not whatever newer commit happens to be main today.
   const firstParent = git('rev-list', '--first-parent', '--reverse', main).split('\n');
@@ -65,7 +80,6 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
   // release.yml doesn't rerun the tests: the main Check below stands in for them. That holds only
   // when the merge's tree is the release commit's tree, i.e. nothing else merged in between.
   assert.equal(git('rev-parse', `${merge}^{tree}`), git('rev-parse', `${commit}^{tree}`), 'Main merge tree differs from release commit; its Check did not test this source');
-  const get = api ?? (path => JSON.parse(exec('gh', ['api', path], cwd)));
   const runData = get(`repos/${repo}/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${merge}&per_page=100`);
   const runs = runData.workflow_runs;
   assert(Array.isArray(runs) && Number.isSafeInteger(runData.total_count) && runData.total_count >= 0 && runData.total_count <= 100 && runs.length === runData.total_count, 'Ambiguous or truncated Check run history');
@@ -89,6 +103,6 @@ export function preflight({ cwd = process.cwd(), tag, local = false, repo = 'jac
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2), tag = args.find(a => /^v\d/.test(a));
-  assert(args.every(a => a === tag || a === '--local'), 'Usage: release-preflight.mjs vX.Y.Z [--local]');
-  console.log(JSON.stringify(preflight({ tag, local: args.includes('--local'), repo: process.env.GH_REPO }), null, 2));
+  assert(args.every(a => a === tag || a === '--local' || a === '--pre-tag'), 'Usage: release-preflight.mjs vX.Y.Z [--local | --pre-tag]');
+  console.log(JSON.stringify(preflight({ tag, local: args.includes('--local'), preTag: args.includes('--pre-tag'), repo: process.env.GH_REPO }), null, 2));
 }

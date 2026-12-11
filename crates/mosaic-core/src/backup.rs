@@ -5,20 +5,25 @@ use rusqlite::{Connection, OpenFlags, backup::Backup};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
-    io::{Read, Seek},
+    io::{Read, Seek, Write},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
 use unicode_normalization::UnicodeNormalization;
 
 const FORMAT: u32 = 1;
+/// Modification times of the content files (ms since the epoch, by bundle path). A sidecar outside
+/// the manifest, so bundles stay readable by Mosaic versions that don't know it; restore applies it
+/// best effort, only to files the manifest lists and checksums.
+const MTIMES: &str = "mtimes.json";
 const PRIVATE_FILES: &[&str] = &[
     "history.db",
     "rules.json",
     "bookmarks.json",
     "tessera-state.json",
+    "tessera-runs.json",
 ];
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -155,9 +160,10 @@ fn target(path: &Path) -> Result<PathBuf> {
 fn regular(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
     if !meta.is_file() {
-        return Err(invalid(
-            "backup inputs must be regular files, not links or devices",
-        ));
+        return Err(invalid(format!(
+            "backup inputs must be regular files, not links or devices: {}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -167,16 +173,24 @@ fn hash(path: &Path) -> Result<(u64, String)> {
     hash_input(&mut file)
 }
 fn hash_input(file: &mut fs::File) -> Result<(u64, String)> {
+    copy_hashing(file, &mut std::io::sink(), Path::new("backup input"))
+}
+/// Copies `input` to `output` and returns the size and SHA-256 of what passed through, so a file is
+/// read once to be both copied and checksummed.
+fn copy_hashing(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    path: &Path,
+) -> Result<(u64, String)> {
     let mut digest = Sha256::new();
     let mut count = 0;
     let mut buf = [0u8; 65536];
     loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| io(Path::new("backup input"), e))?;
+        let n = input.read(&mut buf).map_err(|e| io(path, e))?;
         if n == 0 {
             break;
         }
+        output.write_all(&buf[..n]).map_err(|e| io(path, e))?;
         count += n as u64;
         digest.update(&buf[..n]);
     }
@@ -236,7 +250,15 @@ fn check_planner(path: &Path) -> Result<i64> {
     }
     Ok(version)
 }
-fn copy_contents(source: &Path, dest: &Path, root: &Path) -> Result<()> {
+/// Copies the vault's files into `dest`, checksumming each while copying it (the bundle's inventory
+/// of `content/`) and noting its modification time.
+fn copy_contents(
+    source: &Path,
+    dest: &Path,
+    root: &Path,
+    entries: &mut Vec<Entry>,
+    mtimes: &mut BTreeMap<String, i64>,
+) -> Result<()> {
     for item in fs::read_dir(source).map_err(|e| io(source, e))? {
         let item = item.map_err(|e| io(source, e))?;
         let path = item.path();
@@ -251,24 +273,48 @@ fn copy_contents(source: &Path, dest: &Path, root: &Path) -> Result<()> {
         let kind = item.file_type().map_err(|e| io(&path, e))?;
         if kind.is_dir() {
             fs::create_dir_all(dest.join(rel)).map_err(|e| io(&path, e))?;
-            copy_contents(&path, dest, root)?;
+            copy_contents(&path, dest, root, entries, mtimes)?;
         } else {
             regular(&path)?;
-            let mut input = open_bundle_file(
-                root,
-                rel.to_str()
-                    .ok_or_else(|| invalid("backup paths must be UTF-8"))?,
-            )?;
+            let name = rel
+                .to_str()
+                .ok_or_else(|| invalid(format!("backup paths must be UTF-8: {}", rel.display())))?;
+            if name.contains('\\') {
+                return Err(invalid(format!(
+                    "backslash filenames are not portable backup paths: {name}"
+                )));
+            }
+            let mut input = open_bundle_file(root, name)?;
+            let modified = input
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_millis()).ok());
             let mut output = fs::File::create(dest.join(rel)).map_err(|e| io(&path, e))?;
-            std::io::copy(&mut input, &mut output).map_err(|e| io(&path, e))?;
+            let (bytes, sha256) = copy_hashing(&mut input, &mut output, &path)?;
+            let path = format!("content/{name}");
+            if let Some(ms) = modified {
+                mtimes.insert(path.clone(), ms);
+            }
+            entries.push(Entry {
+                path,
+                bytes,
+                sha256,
+            });
         }
     }
     Ok(())
 }
+/// Lists and checksums the bundle's files outside `content/` (inventoried while copying) and the
+/// `mtimes.json` sidecar.
 fn inventory(root: &Path, dir: &Path, entries: &mut Vec<Entry>) -> Result<()> {
     for item in fs::read_dir(dir).map_err(|e| io(dir, e))? {
         let item = item.map_err(|e| io(dir, e))?;
         let path = item.path();
+        if dir == root && (item.file_name() == "content" || item.file_name() == MTIMES) {
+            continue;
+        }
         if item.file_type().map_err(|e| io(&path, e))?.is_dir() {
             inventory(root, &path, entries)?;
         } else {
@@ -280,7 +326,9 @@ fn inventory(root: &Path, dir: &Path, entries: &mut Vec<Entry>) -> Result<()> {
                 .ok_or_else(|| invalid("backup paths must be UTF-8"))?
                 .to_string();
             if path.contains('\\') {
-                return Err(invalid("backslash filenames are not portable backup paths"));
+                return Err(invalid(format!(
+                    "backslash filenames are not portable backup paths: {path}"
+                )));
             }
             entries.push(Entry {
                 path,
@@ -342,7 +390,9 @@ pub fn create(
         .map_err(|e| io(&destination, e))?;
     let content = stage.path().join("content");
     fs::create_dir(&content).map_err(|e| io(&content, e))?;
-    copy_contents(&root, &content, &root)?;
+    let mut content_files = Vec::new();
+    let mut mtimes = BTreeMap::new();
+    copy_contents(&root, &content, &root, &mut content_files, &mut mtimes)?;
     let mut manifest=Manifest { format:FORMAT,mosaic_version:crate::VERSION.into(),created:chrono::Utc::now().to_rfc3339(),encrypted:false,private_state:options.include_private_state,planner_schema:None,calendar_reconnect_count:0,warnings:vec!["Unencrypted: protect this bundle like the original notes. Pause writers for a common recovery point across notes and databases.".into()],files:vec![] };
     let planner = root.join(".mosaic/planner.sqlite3");
     if planner.try_exists().map_err(|e| io(&planner, e))? {
@@ -350,7 +400,17 @@ pub fn create(
         snapshot(&planner, &dest)?;
         manifest.planner_schema = Some(check_planner(&dest)?);
     }
-    let settings = Settings::try_load_in(support).map_err(|e| io(support, e))?;
+    // A notes-only bundle uses the settings just to count calendars: it goes ahead without them.
+    let settings = match Settings::try_load_in(support) {
+        Ok(settings) => settings,
+        Err(e) if options.include_private_state => return Err(io(support, e)),
+        Err(e) => {
+            manifest.warnings.push(format!(
+                "Mosaic's settings can't be read ({e}), so calendar subscriptions that need reconnecting are unknown."
+            ));
+            Settings::default()
+        }
+    };
     let identity = crate::vault_id::peek(&root)?;
     let subscriptions = settings.other.get("calendar_subscriptions");
     let calendars = identity
@@ -400,6 +460,8 @@ pub fn create(
         write(&private.join("settings.json"), &json(&portable)?)?;
     }
     inventory(stage.path(), stage.path(), &mut manifest.files)?;
+    manifest.files.append(&mut content_files);
+    write(&stage.path().join(MTIMES), &json(&mtimes)?)?;
     manifest.files.sort_by(|a, b| a.path.cmp(&b.path));
     write(&stage.path().join("manifest.json"), &json(&manifest)?)?;
     validate(stage.path())?;
@@ -482,12 +544,16 @@ fn validate(bundle: &Path) -> Result<Manifest> {
 pub fn preview(bundle: &Path, destination: &Path) -> Result<RestorePreview> {
     let bundle = canonical(bundle)?;
     let manifest = validate(&bundle)?;
+    preview_of(&bundle, manifest, destination)
+}
+/// `preview` for a bundle already validated.
+fn preview_of(bundle: &Path, manifest: Manifest, destination: &Path) -> Result<RestorePreview> {
     let destination = target(destination)?;
     let mut conflicts = vec![];
     if fs::symlink_metadata(&destination).is_ok() {
         conflicts.push("Destination already exists; restore never merges or overwrites.".into());
     }
-    if destination.starts_with(&bundle) {
+    if destination.starts_with(bundle) {
         conflicts.push("Destination is inside the backup bundle.".into());
     }
     Ok(RestorePreview {
@@ -500,6 +566,16 @@ pub fn preview(bundle: &Path, destination: &Path) -> Result<RestorePreview> {
         calendar_reconnect_count: manifest.calendar_reconnect_count,
         warnings: manifest.warnings,
     })
+}
+/// The bundle's recorded modification times (none for older bundles or an unreadable sidecar).
+fn bundle_mtimes(bundle: &Path) -> BTreeMap<String, i64> {
+    let mut bytes = Vec::new();
+    match open_bundle_file(bundle, MTIMES) {
+        Ok(file) if (&file).take(64 << 20).read_to_end(&mut bytes).is_ok() => {
+            serde_json::from_slice(&bytes).unwrap_or_default()
+        }
+        _ => BTreeMap::new(),
+    }
 }
 /// Validates everything before mutation and publishes a fresh identity only after staged recovery
 /// succeeds. Private data must be opted into again at restore, even if the bundle contains it.
@@ -523,18 +599,22 @@ fn restore_staged(
 ) -> Result<Restored> {
     let bundle = canonical(bundle)?;
     let manifest = validate(&bundle)?;
-    let plan = preview(&bundle, destination)?;
+    let plan = preview_of(&bundle, manifest.clone(), destination)?;
     if !plan.can_restore {
         return Err(invalid(plan.conflicts.join(" ")));
     }
     let dest = plan.destination;
+    let private = include_private_state && manifest.private_state;
+    if private {
+        // Checked before any work: the settings are updated last, after publication.
+        Settings::try_load_in(support).map_err(|e| io(support, e))?;
+    }
     let stage = tempfile::Builder::new()
         .prefix(".mosaic-restore-")
         .tempdir_in(dest.parent().unwrap())
         .map_err(|e| io(&dest, e))?;
     let id = uuid::Uuid::new_v4().to_string();
     let state_parent = support.join("vaults");
-    let private = include_private_state && manifest.private_state;
     let state_stage = if private {
         fs::create_dir_all(&state_parent).map_err(|e| io(&state_parent, e))?;
         Some(
@@ -547,9 +627,10 @@ fn restore_staged(
         None
     };
     let mut portable = PortableSettings::default();
+    let mtimes = bundle_mtimes(&bundle);
     for entry in &manifest.files {
-        // Recheck while copying: a modified bundle must not bypass preview validation.
-        let mut input = verified_input(&bundle, entry)?;
+        // Rechecked while copying: a modified bundle must not bypass preview validation.
+        let mut input = open_bundle_file(&bundle, &entry.path)?;
         let target = if let Some(path) = entry.path.strip_prefix("content/") {
             Some(stage.path().join(path))
         } else if entry.path == "planner.sqlite3" {
@@ -589,11 +670,20 @@ fn restore_staged(
                 .create_new(true)
                 .open(&target)
                 .map_err(|e| io(&target, e))?;
-            std::io::copy(&mut input, &mut output).map_err(|e| io(&target, e))?;
-            output.sync_all().map_err(|e| io(&target, e))?;
-            if hash(&target)? != (entry.bytes, entry.sha256.clone()) {
+            if copy_hashing(&mut input, &mut output, &target)?
+                != (entry.bytes, entry.sha256.clone())
+            {
                 return Err(invalid("bundle changed during restore"));
             }
+            let modified = mtimes
+                .get(&entry.path)
+                .filter(|_| entry.path.starts_with("content/"))
+                .and_then(|ms| u64::try_from(*ms).ok())
+                .and_then(|ms| std::time::UNIX_EPOCH.checked_add(Duration::from_millis(ms)));
+            if let Some(t) = modified {
+                let _ = output.set_modified(t);
+            }
+            output.sync_all().map_err(|e| io(&target, e))?;
         }
     }
     if let Some(state) = &state_stage {
@@ -614,6 +704,19 @@ fn restore_staged(
                 }
             }
             write(&workflow, &json(&value)?)?;
+        }
+        // Newer versions keep the runs in a file of their own.
+        let runs_file = state.path().join(crate::vault_state::TESSERA_RUNS_FILE);
+        if runs_file.exists() {
+            let mut runs: Vec<crate::settings::AgentRun> =
+                serde_json::from_slice(&read(&runs_file)?).map_err(|e| invalid(e.to_string()))?;
+            for run in &mut runs {
+                if run.finished.is_none() {
+                    run.status = "interrupted".into();
+                    run.finished = Some(chrono::Utc::now().timestamp());
+                }
+            }
+            write(&runs_file, &json(&runs)?)?;
         }
     }
     write(
@@ -641,17 +744,33 @@ fn restore_staged(
         }
         return Err(e);
     }
+    if !private {
+        // Workflows wait until the person resumes them, as with a private restore.
+        let paused = crate::vault_state::VaultState::in_dir(state_parent.join(&id))
+            .and_then(|state| state.update_tessera(|t| t.paused = true));
+        if let Err(e) = paused {
+            let _ = fs::remove_dir_all(&dest);
+            let _ = fs::remove_dir_all(state_parent.join(&id));
+            return Err(e);
+        }
+    }
     if private {
         let result = Settings::try_update_in(support, |s| {
-            if s.templates.contains_key(&dest) || s.vault_preferences.contains_key(&dest) {
-                return Err(std::io::Error::other(
-                    "destination already has app settings; refusing overwrite",
-                ));
-            }
+            // The destination held no vault (preview refuses an existing one), so settings kept
+            // for that path belong to a vault that is gone, often the very one being restored:
+            // stale, replaced by the bundle's.
+            s.templates.remove(&dest);
+            s.vault_preferences.remove(&dest);
             if let Some(v) = portable.templates {
                 s.templates.insert(dest.clone(), v);
             }
-            if let Some(v) = portable.preferences {
+            if let Some(mut v) = portable.preferences {
+                // A restored vault never starts with its HTML previews allowed to run scripts or
+                // reach the internet: the person allows them again here.
+                if let Some(map) = v.as_object_mut() {
+                    map.remove("allow_html_scripts");
+                    map.remove("allow_html_internet");
+                }
                 s.vault_preferences.insert(dest.clone(), v);
             }
             Ok(((), true))
@@ -733,9 +852,17 @@ mod tests {
         state
             .update_tessera(|t| {
                 t.paused = false;
+                t.runs.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": 1, "agent": "a", "title": "A", "started": 1, "finished": null,
+                        "late": false, "status": "running", "answer": "", "error": null,
+                        "proposals": 0
+                    }))
+                    .unwrap(),
+                );
             })
             .unwrap();
-        Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal"}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
+        Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal","allow_html_scripts":true,"allow_html_internet":true}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
         let original_identity = read(&vault.join(crate::vault_id::FILE)).unwrap();
         let original_settings = read(&support.join("settings.json")).unwrap();
         let bundle = temp.path().join("bundle");
@@ -786,8 +913,20 @@ mod tests {
         let state = VaultState::open_in(&dest, &support).unwrap();
         assert_eq!(state.bookmarks().unwrap(), vec!["Note.md"]);
         assert!(state.tessera().unwrap().paused);
+        // The run history is restored too, its unfinished run marked interrupted.
+        assert_eq!(state.tessera().unwrap().runs[0].status, "interrupted");
         let settings = Settings::try_load_in(&support).unwrap();
         assert_eq!(settings.vault_preferences[&dest]["daily_folder"], "Journal");
+        assert!(
+            settings.vault_preferences[&dest]
+                .get("allow_html_scripts")
+                .is_none()
+        );
+        assert!(
+            settings.vault_preferences[&dest]
+                .get("allow_html_internet")
+                .is_none()
+        );
         let before: Settings = serde_json::from_slice(&original_settings).unwrap();
         assert_eq!(settings.templates[&vault], before.templates[&vault]);
         let ws = crate::Workspace::new(
@@ -825,7 +964,15 @@ mod tests {
         .unwrap();
         let dest = temp.path().join("restored");
         let r = restore(&bundle, &dest, &support, false).unwrap();
-        assert!(!support.join("vaults").join(r.vault_id).exists());
+        // Nothing private comes back: no rules or bookmarks, only workflows paused; the person is
+        // asked for this Mac's folder rules.
+        let state_dir = support.join("vaults").join(&r.vault_id);
+        assert!(!state_dir.join("rules.json").exists());
+        assert!(!state_dir.join("bookmarks.json").exists());
+        let state = VaultState::open_in(&r.destination, &support).unwrap();
+        assert!(state.bookmarks().unwrap().is_empty());
+        assert!(state.tessera().unwrap().paused);
+        assert!(state.rules_unconfirmed());
     }
     #[test]
     fn corrupt_or_traversing_bundle_and_newer_formats_never_publish() {
@@ -1008,5 +1155,154 @@ mod tests {
         assert!(publish(&a, &b).is_err());
         assert!(a.exists());
         assert!(b.exists());
+    }
+    #[test]
+    fn restoring_private_state_to_a_lost_vaults_own_path_replaces_its_stale_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        let set = |folder: &str| {
+            let folder = folder.to_string();
+            Settings::try_update_in(&support, |s| {
+                s.templates
+                    .insert(vault.clone(), serde_json::json!({ "folder": folder }));
+                s.vault_preferences.insert(
+                    vault.clone(),
+                    serde_json::json!({ "daily_folder": "Journal" }),
+                );
+                Ok(((), true))
+            })
+            .unwrap();
+        };
+        set("Templates");
+        let bundle = temp.path().join("bundle");
+        create(
+            &vault,
+            &bundle,
+            &support,
+            BackupOptions {
+                include_private_state: true,
+            },
+        )
+        .unwrap();
+        // The vault is lost; settings.json still holds (newer) entries for its path.
+        set("Stale");
+        fs::rename(&vault, temp.path().join("lost")).unwrap();
+        assert!(preview(&bundle, &vault).unwrap().can_restore);
+        let restored = restore(&bundle, &vault, &support, true).unwrap();
+        assert_eq!(restored.destination, vault);
+        assert!(vault.join("Note.md").is_file());
+        let settings = Settings::try_load_in(&support).unwrap();
+        assert_eq!(settings.templates[&vault]["folder"], "Templates");
+        assert_eq!(
+            settings.vault_preferences[&vault]["daily_folder"],
+            "Journal"
+        );
+    }
+
+    #[test]
+    fn a_private_restore_with_unreadable_settings_fails_before_creating_anything() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        let bundle = temp.path().join("bundle");
+        create(
+            &vault,
+            &bundle,
+            &support,
+            BackupOptions {
+                include_private_state: true,
+            },
+        )
+        .unwrap();
+        fs::write(support.join("settings.json"), "{ half").unwrap();
+        let dest = temp.path().join("restored");
+        assert!(restore(&bundle, &dest, &support, true).is_err());
+        assert!(!dest.exists());
+        let leftovers: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".mosaic-restore-")
+            })
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+    #[test]
+    fn a_notes_only_backup_goes_ahead_when_the_settings_cant_be_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        fs::write(support.join("settings.json"), "{ half").unwrap();
+        let bundle = temp.path().join("bundle");
+        let manifest = create(&vault, &bundle, &support, BackupOptions::default()).unwrap();
+        assert!(
+            manifest
+                .warnings
+                .iter()
+                .any(|w| w.contains("settings can't be read")),
+            "{:?}",
+            manifest.warnings
+        );
+        assert!(bundle.join("content/Note.md").is_file());
+        // Private state needs them: refused.
+        let err = create(
+            &vault,
+            &temp.path().join("full"),
+            &support,
+            BackupOptions {
+                include_private_state: true,
+            },
+        );
+        assert!(err.is_err());
+    }
+    #[test]
+    fn restore_keeps_modification_times_and_refusals_name_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (vault, support) = fixture(temp.path());
+        let then = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        fs::create_dir(vault.join("Old")).unwrap();
+        fs::write(vault.join("Old/Note.md"), "old").unwrap();
+        for p in ["Note.md", "Old/Note.md"] {
+            fs::File::options()
+                .write(true)
+                .open(vault.join(p))
+                .unwrap()
+                .set_modified(then)
+                .unwrap();
+        }
+        let bundle = temp.path().join("bundle");
+        create(&vault, &bundle, &support, BackupOptions::default()).unwrap();
+        let dest = temp.path().join("restored");
+        restore(&bundle, &dest, &support, false).unwrap();
+        for p in ["Note.md", "Old/Note.md"] {
+            assert_eq!(
+                fs::metadata(dest.join(p)).unwrap().modified().unwrap(),
+                then,
+                "{p}"
+            );
+        }
+        // A bundle from before modification times were kept still restores.
+        fs::remove_file(bundle.join(MTIMES)).unwrap();
+        restore(&bundle, &temp.path().join("older"), &support, false).unwrap();
+
+        std::os::unix::fs::symlink("Note.md", vault.join("Old/link.md")).unwrap();
+        let err = create(
+            &vault,
+            &temp.path().join("b2"),
+            &support,
+            BackupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Old/link.md"), "{err}");
+        fs::remove_file(vault.join("Old/link.md")).unwrap();
+        fs::write(vault.join("a\\b.md"), "x").unwrap();
+        let err = create(
+            &vault,
+            &temp.path().join("b3"),
+            &support,
+            BackupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("a\\b.md"), "{err}");
     }
 }

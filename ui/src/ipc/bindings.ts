@@ -7,68 +7,68 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	openVault: (path: string) => __TAURI_INVOKE<VaultInfo_Serialize>("open_vault", { path }),
-	indexHealth: (root: string) => __TAURI_INVOKE<IndexHealth>("index_health", { root }),
+	indexHealth: (generation: string) => __TAURI_INVOKE<IndexHealth>("index_health", { generation }),
 	/**  Requests an asynchronous full reindex. Does not reopen the vault or replace editor buffers. */
-	rebuildIndex: (root: string) => __TAURI_INVOKE<null>("rebuild_index", { root }),
+	rebuildIndex: (generation: string) => __TAURI_INVOKE<null>("rebuild_index", { generation }),
 	queryNotes: (query: string) => __TAURI_INVOKE<QueryResult_Serialize>("query_notes", { query }),
-	setTask: (path: string, line: number, text: string, done: boolean) => __TAURI_INVOKE<Written_Serialize>("set_task", { path, line, text, done }),
-	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next }),
+	setTask: (path: string, line: number, text: string, done: boolean, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task", { path, line, text, done, generation }),
+	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next, generation }),
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
-	carryOver: (day: string, path: string | null, newNote: string | null) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote }),
-	plannerSummary: () => __TAURI_INVOKE<PlannerSummary>("planner_summary"),
-	plannerActivity: (entityKind: string, entityId: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId }),
-	plannerEpics: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed }),
-	plannerTasks: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed }),
-	plannerCreateEpic: (input: CreateEpic) => __TAURI_INVOKE<Epic>("planner_create_epic", { input }),
-	plannerUpdateEpic: (id: string, input: UpdateEpic) => __TAURI_INVOKE<Epic>("planner_update_epic", { id, input }),
-	plannerArchiveEpic: (id: string, expectedRevision: number) => __TAURI_INVOKE<Epic>("planner_archive_epic", { id, expectedRevision }),
-	plannerRestoreEpic: (id: string, expectedRevision: number) => __TAURI_INVOKE<Epic>("planner_restore_epic", { id, expectedRevision }),
-	plannerTrashEpic: (id: string, expectedRevision: number) => __TAURI_INVOKE<Epic>("planner_trash_epic", { id, expectedRevision }),
-	plannerCreateTask: (input: CreateTask) => __TAURI_INVOKE<PlannerTask>("planner_create_task", { input }),
-	plannerUpdateTask: (id: string, input: UpdateTask) => __TAURI_INVOKE<PlannerTask>("planner_update_task", { id, input }),
-	plannerMoveTask: (id: string, input: MoveTask) => __TAURI_INVOKE<PlannerTask>("planner_move_task", { id, input }),
-	plannerCompleteTask: (id: string, expectedRevision: number, allowIncompleteSubtasks: boolean, futureSessions: FutureSessionPolicy) => __TAURI_INVOKE<PlannerTask>("planner_complete_task", { id, expectedRevision, allowIncompleteSubtasks, futureSessions }),
-	plannerReopenTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_reopen_task", { id, expectedRevision }),
-	plannerArchiveTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision }),
-	plannerRestoreTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision }),
-	plannerTrashTask: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision }),
+	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
+	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),
+	plannerActivity: (entityKind: string, entityId: string, generation: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId, generation }),
+	plannerEpics: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed, generation }),
+	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
+	plannerCreateEpic: (input: CreateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_create_epic", { input, generation }),
+	plannerUpdateEpic: (id: string, input: UpdateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_update_epic", { id, input, generation }),
+	plannerArchiveEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_archive_epic", { id, expectedRevision, generation }),
+	plannerRestoreEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_restore_epic", { id, expectedRevision, generation }),
+	plannerTrashEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_trash_epic", { id, expectedRevision, generation }),
+	plannerCreateTask: (input: CreateTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_create_task", { input, generation }),
+	plannerUpdateTask: (id: string, input: UpdateTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_update_task", { id, input, generation }),
+	plannerMoveTask: (id: string, input: MoveTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_move_task", { id, input, generation }),
+	plannerCompleteTask: (id: string, expectedRevision: number, allowIncompleteSubtasks: boolean, futureSessions: FutureSessionPolicy, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_complete_task", { id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation }),
+	plannerReopenTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_reopen_task", { id, expectedRevision, generation }),
+	plannerArchiveTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision, generation }),
+	plannerRestoreTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision, generation }),
+	plannerTrashTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_trash_task", { id, expectedRevision, generation }),
 	/**
 	 *  Sets the task's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
 	 *  when it's null.
 	 */
-	plannerSetTaskReminder: (id: string, expectedRevision: number, remindAt: string | null) => __TAURI_INVOKE<PlannerTask>("planner_set_task_reminder", { id, expectedRevision, remindAt }),
-	plannerTodos: () => __TAURI_INVOKE<Todo[]>("planner_todos"),
-	plannerCreateTodo: (input: CreateTodo) => __TAURI_INVOKE<Todo>("planner_create_todo", { input }),
-	plannerUpdateTodo: (id: string, input: UpdateTodo) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input }),
+	plannerSetTaskReminder: (id: string, expectedRevision: number, remindAt: string | null, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_set_task_reminder", { id, expectedRevision, remindAt, generation }),
+	plannerTodos: (generation: string) => __TAURI_INVOKE<Todo[]>("planner_todos", { generation }),
+	plannerCreateTodo: (input: CreateTodo, generation: string) => __TAURI_INVOKE<Todo>("planner_create_todo", { input, generation }),
+	plannerUpdateTodo: (id: string, input: UpdateTodo, generation: string) => __TAURI_INVOKE<Todo>("planner_update_todo", { id, input, generation }),
 	/**
 	 *  Sets the to-do's reminder to `remind_at` (an RFC 3339 instant, stored in UTC), or clears it
 	 *  when it's null.
 	 */
-	plannerSetTodoReminder: (id: string, expectedRevision: number, remindAt: string | null) => __TAURI_INVOKE<Todo>("planner_set_todo_reminder", { id, expectedRevision, remindAt }),
+	plannerSetTodoReminder: (id: string, expectedRevision: number, remindAt: string | null, generation: string) => __TAURI_INVOKE<Todo>("planner_set_todo_reminder", { id, expectedRevision, remindAt, generation }),
 	/**  Moves a to-do before `before_id`, or to the end of the list when it's null. */
-	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId }),
-	plannerDeleteTodo: (id: string, expectedRevision: number) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision }),
-	plannerClearCompletedTodos: () => __TAURI_INVOKE<number>("planner_clear_completed_todos"),
-	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled }),
-	plannerCreateWorkSession: (input: CreateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input }),
-	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input }),
-	plannerCancelWorkSession: (id: string, expectedRevision: number) => __TAURI_INVOKE<WorkSession>("planner_cancel_work_session", { id, expectedRevision }),
-	plannerCalendarRange: (from: string, to: string) => __TAURI_INVOKE<CalendarRange>("planner_calendar_range", { from, to }),
-	plannerEvents: (includeArchived: boolean, includeTrashed: boolean) => __TAURI_INVOKE<PlannerEvent[]>("planner_events", { includeArchived, includeTrashed }),
-	plannerCreateEvent: (input: CreateEvent) => __TAURI_INVOKE<PlannerEvent>("planner_create_event", { input }),
-	plannerUpdateEvent: (id: string, input: UpdateEvent) => __TAURI_INVOKE<PlannerEvent>("planner_update_event", { id, input }),
-	plannerArchiveEvent: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerEvent>("planner_archive_event", { id, expectedRevision }),
-	plannerRestoreEvent: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerEvent>("planner_restore_event", { id, expectedRevision }),
-	plannerTrashEvent: (id: string, expectedRevision: number) => __TAURI_INVOKE<PlannerEvent>("planner_trash_event", { id, expectedRevision }),
-	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey }),
-	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input }),
-	plannerIcalPreview: (sourceKind: string, content: string, fallbackTimezone: string) => __TAURI_INVOKE<IcalImportPreview>("planner_ical_preview", { sourceKind, content, fallbackTimezone }),
-	plannerIcalImport: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean) => __TAURI_INVOKE<IcalImportResult>("planner_ical_import", { preview, selectedKeys, allowDuplicates }),
-	plannerIcalExport: () => __TAURI_INVOKE<string>("planner_ical_export"),
-	plannerIcalExportFile: (path: string) => __TAURI_INVOKE<string>("planner_ical_export_file", { path }),
-	plannerExport: (format: string) => __TAURI_INVOKE<string>("planner_export", { format }),
-	plannerExportFile: (format: string, path: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path }),
-	plannerRestoreBackup: (path: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path }),
+	plannerMoveTodo: (id: string, expectedRevision: number, beforeId: string | null, generation: string) => __TAURI_INVOKE<Todo[]>("planner_move_todo", { id, expectedRevision, beforeId, generation }),
+	plannerDeleteTodo: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<null>("planner_delete_todo", { id, expectedRevision, generation }),
+	plannerClearCompletedTodos: (generation: string) => __TAURI_INVOKE<number>("planner_clear_completed_todos", { generation }),
+	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean, generation: string) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled, generation }),
+	plannerCreateWorkSession: (input: CreateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input, generation }),
+	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input, generation }),
+	plannerCancelWorkSession: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<WorkSession>("planner_cancel_work_session", { id, expectedRevision, generation }),
+	plannerCalendarRange: (from: string, to: string, generation: string) => __TAURI_INVOKE<CalendarRange>("planner_calendar_range", { from, to, generation }),
+	plannerEvents: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerEvent[]>("planner_events", { includeArchived, includeTrashed, generation }),
+	plannerCreateEvent: (input: CreateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_create_event", { input, generation }),
+	plannerUpdateEvent: (id: string, input: UpdateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_update_event", { id, input, generation }),
+	plannerArchiveEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_archive_event", { id, expectedRevision, generation }),
+	plannerRestoreEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_restore_event", { id, expectedRevision, generation }),
+	plannerTrashEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_trash_event", { id, expectedRevision, generation }),
+	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey, generation }),
+	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input, generation }),
+	plannerIcalPreview: (sourceKind: string, content: string, fallbackTimezone: string, generation: string) => __TAURI_INVOKE<IcalImportPreview>("planner_ical_preview", { sourceKind, content, fallbackTimezone, generation }),
+	plannerIcalImport: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean, generation: string) => __TAURI_INVOKE<IcalImportResult>("planner_ical_import", { preview, selectedKeys, allowDuplicates, generation }),
+	plannerIcalExport: (generation: string) => __TAURI_INVOKE<string>("planner_ical_export", { generation }),
+	plannerIcalExportFile: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_ical_export_file", { path, generation }),
+	plannerExport: (format: string, generation: string) => __TAURI_INVOKE<string>("planner_export", { format, generation }),
+	plannerExportFile: (format: string, path: string, generation: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path, generation }),
+	plannerRestoreBackup: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path, generation }),
 	calendarSubscriptions: () => __TAURI_INVOKE<SubscriptionView[]>("calendar_subscriptions"),
 	addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) => __TAURI_INVOKE<SubscriptionView>("add_calendar_subscription", { name, url, color, refreshMinutes }),
 	updateCalendarSubscription: (id: string, name: string, color: string, visible: boolean, refreshMinutes: number, url: string | null) => __TAURI_INVOKE<SubscriptionView>("update_calendar_subscription", { id, name, color, visible, refreshMinutes, url }),
@@ -76,7 +76,7 @@ export const commands = {
 	refreshCalendarSubscriptions: (force: boolean) => __TAURI_INVOKE<SubscriptionView[]>("refresh_calendar_subscriptions", { force }),
 	calendarOverlayRange: (from: string, to: string, timezone: string) => __TAURI_INVOKE<OverlayRange>("calendar_overlay_range", { from, to, timezone }),
 	agents: () => __TAURI_INVOKE<Agent[]>("agents"),
-	mirrorAgents: () => __TAURI_INVOKE<MirrorReport>("mirror_agents"),
+	mirrorAgents: (generation: string) => __TAURI_INVOKE<MirrorReport>("mirror_agents", { generation }),
 	chatCheck: () => __TAURI_INVOKE<ClaudeInfo>("chat_check"),
 	/**
 	 *  Sends a message: starts Claude Code (resuming `session` if given) and returns the run's id;
@@ -85,20 +85,31 @@ export const commands = {
 	chatSend: (message: string, session: string | null, context: string[], active: string | null, agent: string | null, selectionPath: string | null, selectionText: string | null, model: string | null) => __TAURI_INVOKE<number>("chat_send", { message, session, context, active, agent, selectionPath, selectionText, model }),
 	/**  Stops an answer: kills Claude Code's whole process group. */
 	chatStop: (run: number) => __TAURI_INVOKE<null>("chat_stop", { run }),
-	tesseraStatus: () => __TAURI_INVOKE<TesseraStatus>("tessera_status"),
-	tesseraRun: (name: string, reply: string | null) => __TAURI_INVOKE<number>("tessera_run", { name, reply }),
+	tesseraStatus: (generation: string) => __TAURI_INVOKE<TesseraStatus>("tessera_status", { generation }),
+	tesseraRun: (name: string, reply: string | null, generation: string) => __TAURI_INVOKE<number>("tessera_run", { name, reply, generation }),
 	/**
 	 *  Runs a workflow on one note, text selection or Board task, as soon as the workflow is free.
-	 *  `root` is the vault the person chose the item in; `reply` answers the workflow's `ask`.
+	 *  `generation` is the activation the person chose the item in; `reply` answers the workflow's `ask`.
 	 */
-	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, root }),
-	tesseraCancelWaiting: (id: number) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id }),
-	tesseraTestEvent: (name: string, path: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path }),
-	tesseraPauseAll: (paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_all", { paused }),
-	tesseraPauseAgent: (name: string, paused: boolean) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused }),
-	tesseraSetMaxChainDepth: (depth: number) => __TAURI_INVOKE<null>("tessera_set_max_chain_depth", { depth }),
+	tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, generation: string) => __TAURI_INVOKE<RunOnStarted>("tessera_run_on", { name, subject, reply, generation }),
+	tesseraCancelWaiting: (id: number, generation: string) => __TAURI_INVOKE<null>("tessera_cancel_waiting", { id, generation }),
+	/**  Stops a run in progress. Its record ends as `stopped` once its process has ended. */
+	tesseraStop: (id: number, generation: string) => __TAURI_INVOKE<null>("tessera_stop", { id, generation }),
+	/**  The workflow time limit, in minutes. */
+	tesseraSetMaxRunMinutes: (minutes: number, generation: string) => __TAURI_INVOKE<null>("tessera_set_max_run_minutes", { minutes, generation }),
+	/**  Clears the notice about the workflow state (a file that was set aside) once the person saw it. */
+	tesseraDismissNotice: (generation: string) => __TAURI_INVOKE<null>("tessera_dismiss_notice", { generation }),
+	/**
+	 *  One run's transcript: live while it runs. The status leaves transcripts out; the run log asks
+	 *  for its own when it opens and on each `tessera-transcript` event naming its run.
+	 */
+	tesseraTranscript: (id: number, generation: string) => __TAURI_INVOKE<RunTranscript>("tessera_transcript", { id, generation }),
+	tesseraTestEvent: (name: string, path: string, generation: string) => __TAURI_INVOKE<number>("tessera_test_event", { name, path, generation }),
+	tesseraPauseAll: (paused: boolean, generation: string) => __TAURI_INVOKE<null>("tessera_pause_all", { paused, generation }),
+	tesseraPauseAgent: (name: string, paused: boolean, generation: string) => __TAURI_INVOKE<null>("tessera_pause_agent", { name, paused, generation }),
+	tesseraSetMaxChainDepth: (depth: number, generation: string) => __TAURI_INVOKE<null>("tessera_set_max_chain_depth", { depth, generation }),
 	/**  Workflow definitions that can't run on their own on this Mac until the person allows them. */
-	tesseraPendingApprovals: () => __TAURI_INVOKE<PendingWorkflow[]>("tessera_pending_approvals"),
+	tesseraPendingApprovals: (generation: string) => __TAURI_INVOKE<PendingWorkflow[]>("tessera_pending_approvals", { generation }),
 	/**  Allows workflow definitions, as shown or as just saved, to run on their own on this Mac. */
 	tesseraApprove: (items: WorkflowApproval[], generation: string) => __TAURI_INVOKE<null>("tessera_approve", { items, generation }),
 	proposals: (includeDecided: boolean | null) => __TAURI_INVOKE<Proposal[]>("proposals", { includeDecided }),
@@ -117,6 +128,11 @@ export const commands = {
 	forgetVault: (path: string) => __TAURI_INVOKE<null>("forget_vault", { path }),
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
 	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
+	/**
+	 *  Bookmarks all of `paths`, or removes them all when each is already bookmarked, in one update
+	 *  of the stored list, and returns it (`FileService::toggle_bookmarks`).
+	 */
+	toggleBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<string[]>("toggle_bookmarks", { paths, generation }),
 	copyPath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("copy_path", { from, to, generation }),
 	currentVault: () => __TAURI_INVOKE<{
 	session?: VaultSession | null,
@@ -125,6 +141,11 @@ export const commands = {
 	/**  Set when undo history and proposals can't be saved for this vault (shown as a banner). */
 	history_warning?: string | null,
 	planner_unavailable?: PlannerUnavailable | null,
+	/**
+	 *  Set when this Mac has no folder rules for AI of its own for a vault that existed before
+	 *  (another Mac, a copy, a restore): shown as a banner until the person sets them.
+	 */
+	rules_unconfirmed?: boolean | null,
 } | null>("current_vault"),
 	lastVault: () => __TAURI_INVOKE<string | null>("last_vault"),
 	listDir: (dir: string, recursive: boolean, includeHidden: boolean) => __TAURI_INVOKE<Entry[]>("list_dir", { dir, recursive, includeHidden }),
@@ -134,18 +155,18 @@ export const commands = {
 	 *  folders" is on. The MCP server and CLI have no such command.
 	 */
 	readHiddenFile: (path: string) => __TAURI_INVOKE<FileContent_Serialize>("read_hidden_file", { path }),
-	createFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("create_file", { path, content, root }),
+	createFile: (path: string, content: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("create_file", { path, content, generation }),
 	templateConfig: () => __TAURI_INVOKE<TemplateConfig>("template_config"),
 	vaultPreferences: () => __TAURI_INVOKE<VaultPreferences>("vault_preferences"),
-	setVaultPreferences: (patch: unknown, root: string) => __TAURI_INVOKE<null>("set_vault_preferences", { patch, root }),
-	setTemplateConfig: (config: TemplateConfig) => __TAURI_INVOKE<null>("set_template_config", { config }),
+	setVaultPreferences: (patch: unknown, generation: string) => __TAURI_INVOKE<null>("set_vault_preferences", { patch, generation }),
+	setTemplateConfig: (config: TemplateConfig, generation: string) => __TAURI_INVOKE<null>("set_template_config", { config, generation }),
 	listTemplates: (path: string | null) => __TAURI_INVOKE<TemplateList>("list_templates", { path }),
 	renderTemplate: (request: TemplateRequest) => __TAURI_INVOKE<TemplatePreview>("render_template", { request }),
-	createNote: (request: TemplateRequest) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request }),
+	createNote: (request: TemplateRequest, generation: string) => __TAURI_INVOKE<CreatedNote_Serialize>("create_note", { request, generation }),
 	templateStarters: () => __TAURI_INVOKE<([string, string])[]>("template_starters"),
 	writeFile: (path: string, content: string, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("write_file", { path, content, expectedHash, generation }),
 	/**  Adds text at the end of a note (on a new line), creating the note if it's missing: quick capture. */
-	appendFile: (path: string, content: string, root: string | null) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, root }),
+	appendFile: (path: string, content: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, generation }),
 	makeDir: (path: string, generation: string) => __TAURI_INVOKE<null>("make_dir", { path, generation }),
 	renamePath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to, generation }),
 	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
@@ -156,7 +177,7 @@ export const commands = {
 	 *  print preview when printing, through print CSS.
 	 */
 	printWindow: () => __TAURI_INVOKE<null>("print_window"),
-	linkMention: (source: string, line: number, text: string, target: string) => __TAURI_INVOKE<Written_Serialize>("link_mention", { source, line, text, target }),
+	linkMention: (source: string, line: number, text: string, target: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("link_mention", { source, line, text, target, generation }),
 	getAgentRules: () => __TAURI_INVOKE<AgentRule[]>("get_agent_rules"),
 	setAgentRules: (rules: AgentRule[], generation: string) => __TAURI_INVOKE<null>("set_agent_rules", { rules, generation }),
 	versionContent: (id: number) => __TAURI_INVOKE<string>("version_content", { id }),
@@ -170,6 +191,11 @@ export const commands = {
 	 *  "open path" permission: programs, installers and folders are refused (`Vault::openable`).
 	 */
 	openInDefaultApp: (path: string) => __TAURI_INVOKE<null>("open_in_default_app", { path }),
+	/**
+	 *  Shows a file or folder of the open vault (or the vault itself, with `""`) in Finder. The
+	 *  webview has no general reveal permission, so it can't point Finder outside the vault.
+	 */
+	revealInFinder: (path: string) => __TAURI_INVOKE<null>("reveal_in_finder", { path }),
 	/**  Adds the dragged items' files to the drag that just left the window. */
 	dragOutAttach: (paths: string[]) => __TAURI_INVOKE<null>("drag_out_attach", { paths }),
 	/**
@@ -186,10 +212,11 @@ export const commands = {
 	unfinishedRenames: () => __TAURI_INVOKE<UnfinishedRename[]>("unfinished_renames"),
 	fixLinks: (id: number, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("fix_links", { id, generation }),
 	/**
-	 *  Publishes a sanitized preview on the asset origin. Unlike `srcdoc`, this gives WebKit a real,
-	 *  app-distinct origin on which scripts and sibling vault resources can run inside the sandbox.
+	 *  Publishes a sanitized preview of `page` on the asset origin. Unlike `srcdoc`, this gives WebKit a
+	 *  real, app-distinct origin on which scripts can run inside the sandbox. Its URL is a page-scoped
+	 *  token that reads only the page's folder and the `resources` it references, served with `csp`.
 	 */
-	htmlPreviewDocument: (html: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, generation }),
+	htmlPreviewDocument: (html: string, page: string, resources: string[], csp: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, page, resources, csp, generation }),
 	search: (query: string, limit: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit }),
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
 	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),
@@ -203,6 +230,8 @@ export const commands = {
 	aiSetupStatus: () => __TAURI_INVOKE<AiSetupStatus>("ai_setup_status"),
 	/**  Adds (or updates) Mosaic in Claude Desktop's config, keeping its other servers. */
 	writeClaudeDesktopConfig: () => __TAURI_INVOKE<DesktopStatus>("write_claude_desktop_config"),
+	/**  Takes Mosaic out of Claude Desktop's config, keeping everything else. */
+	removeClaudeDesktopEntry: () => __TAURI_INVOKE<DesktopStatus>("remove_claude_desktop_entry"),
 	/**  Starts the bundled `mosaic mcp` the way Claude Desktop would and checks the MCP handshake. */
 	testMcpConnection: () => __TAURI_INVOKE<ProbeResult>("test_mcp_connection"),
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),
@@ -220,6 +249,8 @@ export const commands = {
 	cancelUpdate: () => __TAURI_INVOKE<null>("cancel_update"),
 	/**  Quits, then a detached helper waits for this process to exit, swaps in the new build and reopens it. */
 	finishUpdate: () => __TAURI_INVOKE<null>("finish_update"),
+	/**  Hides the last failed install's message ("Dismiss" in Settings › About). */
+	dismissInstallError: () => __TAURI_INVOKE<null>("dismiss_install_error"),
 	/**
 	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
 	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
@@ -322,6 +353,11 @@ export type Agent = {
 	ask: string | null,
 	/**  The body: what the agent does. */
 	instructions: string,
+	/**
+	 *  What is wrong with its frontmatter, if anything: settings that couldn't be read. Reported as
+	 *  a trigger error, so it doesn't run on its own with part of its definition missing.
+	 */
+	definition_error?: string | null,
 };
 
 export type AgentRule = RawRule;
@@ -346,7 +382,8 @@ export type AgentRun = {
 	attempts?: number,
 	/**
 	 *  `queued` (ended only by `tessera::leave_queue`), `running`, `done`, `failed`, `skipped`,
-	 *  `cancelled`, or `interrupted` (unfinished in a backup when it was restored).
+	 *  `cancelled` (before it started), `stopped` (by a person while it ran), or `interrupted`
+	 *  (Mosaic quit or left the vault during the run, or it was unfinished in a restored backup).
 	 */
 	status: string,
 	answer: string,
@@ -361,6 +398,16 @@ export type AgentRun = {
 	subject?: SubjectRecord | null,
 	/**  The person's answer to the workflow's `ask`. Never shown to agents. */
 	reply?: string | null,
+	/**
+	 *  The app process running it, while `running`: a record left running by a process that is gone
+	 *  was interrupted.
+	 */
+	pid?: number | null,
+	/**
+	 *  Failed tool calls, in the app's status, which leaves out the transcript. Never set in the
+	 *  stored records.
+	 */
+	warnings?: number | null,
 };
 
 export type AiSetupStatus = {
@@ -388,6 +435,8 @@ export type CalendarRange = {
 	due_markers: DueMarker[],
 	unscheduled_tasks: PlannerTask[],
 	workload: DayWorkload[],
+	/**  Events that exist but could not be shown in this range, and why. */
+	skipped?: SkippedEvent[],
 };
 
 export type CalendarWorkSession = {
@@ -417,7 +466,12 @@ export type ChatEvent =
 /**  Claude uses a tool: a short line for the person, and the note it's about if any. */
 { kind: "tool"; id: string; summary: string; path: string | null;
 /**  True for tools that change the vault. */
-writes: boolean } |
+writes: boolean;
+/**
+ *  True for tools that may change the vault or app data (planner, bookmarks, preferences):
+ *  `writes`, and every Mosaic tool not known to only read. A run that used one isn't retried.
+ */
+mutates?: boolean } |
 /**  A tool's outcome: failed, or (in a reviewed folder) became a proposal. */
 { kind: "tool_done"; id: string; error: string | null; review: number | null } |
 /**  The answer is complete. */
@@ -583,10 +637,16 @@ export type Epic = {
 
 /**  The shape `Error` serializes to, for the app's TypeScript bindings. */
 export type Error = {
-	code: string,
+	code: ErrorCode,
 	message: string,
 	current_hash: string | null,
 };
+
+/**
+ *  Every `code` an [`Error`] can carry, so front ends can only compare against real codes (the
+ *  TypeScript bindings get a string-literal union). Shared with `fixtures/contract.json`.
+ */
+export type ErrorCode = "not_found" | "already_exists" | "conflict" | "invalid_path" | "not_text" | "invalid" | "denied" | "stale_session" | "no_vault" | "unavailable" | "io" | "planner_corrupt" | "planner_newer_schema" | "planner_unavailable";
 
 export type EventOccurrence = {
 	event_id: string,
@@ -713,6 +773,11 @@ export type IndexHealth = {
 	status: IndexStatus,
 	watching: boolean,
 	diagnostic: IndexDiagnostic | null,
+	/**
+	 *  Files and folders the last full scan couldn't read (no permission, a looping link, an
+	 *  iCloud file offline). The rest of the vault is indexed; these are tried again next time.
+	 */
+	unreadable: number,
 };
 
 export type IndexProblem = "watcher_start" | "watcher_event" | "refresh" | "scan" | "freshness";
@@ -761,7 +826,14 @@ export type MoveTask = {
 	epic_id?: string | null,
 	parent_id?: string | null,
 	status: TaskStatus,
+	/**  Ignored when `before_id` is set. */
 	position: number,
+	/**
+	 *  Put the task just before this task of the destination column (for a subtask: of its
+	 *  parent's subtasks, whatever their status) instead of at `position`; they are renumbered in
+	 *  the same transaction when there's no gap left.
+	 */
+	before_id?: string | null,
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
@@ -886,6 +958,8 @@ export type PlannerUnavailable = {
 	code: string,
 	message: string,
 	can_restore: boolean,
+	/**  When the backup that "Restore planner backup" would use was written (RFC 3339, UTC). */
+	backup_at?: string | null,
 };
 
 /**  What a test connection found. */
@@ -1095,7 +1169,10 @@ export type RunTranscript = {
 export type SearchHit = {
 	path: string,
 	title: string,
-	/**  Matching excerpt; matched terms are wrapped in `**`. */
+	/**
+	 *  Matching excerpt; matched terms are wrapped in U+E000 and U+E001 (private-use characters, so
+	 *  a `**` already in the note isn't taken for a match). See `SearchHit::snippet_marked`.
+	 */
 	snippet: string,
 	score: number | null,
 };
@@ -1104,6 +1181,12 @@ export type SearchHit = {
 export type ServerEntry = {
 	command: string,
 	args: string[],
+};
+
+export type SkippedEvent = {
+	event_id: string,
+	title: string,
+	reason: string,
 };
 
 /**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
@@ -1210,6 +1293,9 @@ export type TemplateRule = {
 export type TesseraStatus = {
 	paused: boolean,
 	max_chain_depth: number,
+	max_run_minutes?: number,
+	/**  Something to tell the person about the workflow state, such as a file that couldn't be read. */
+	notice?: string | null,
 	agents: WorkflowAgent[],
 	runs: AgentRun[],
 };
@@ -1255,6 +1341,11 @@ export type UpdateEpic = {
 	description?: string | null,
 	color?: string | null,
 	position?: number | null,
+	/**
+	 *  Put the epic just before this one instead of at `position`; epics are renumbered in the same
+	 *  transaction when there's no gap left.
+	 */
+	before_id?: string | null,
 };
 
 export type UpdateEvent = {
@@ -1280,8 +1371,16 @@ export type UpdateStatus = {
 	app_path: string | null,
 	running: boolean,
 	ready_to_install: boolean,
-	/**  Why the last "Restart to finish" couldn't install the new build (cleared by the next success). */
+	/**
+	 *  Why the last "Restart to finish" couldn't install the new build. Cleared by the next
+	 *  success, by running the version it was installing (or a newer one), or by dismissing it.
+	 */
 	last_install_error: string | null,
+	/**
+	 *  Why this copy of the app can't update itself where it is (for example, run from the disk
+	 *  image); `None` when it can, or for a development build.
+	 */
+	location_problem: string | null,
 };
 
 export type UpdateTask = {
@@ -1318,6 +1417,11 @@ export type VaultInfo_Deserialize = {
 	/**  Set when undo history and proposals can't be saved for this vault (shown as a banner). */
 	history_warning: string | null,
 	planner_unavailable: PlannerUnavailable | null,
+	/**
+	 *  Set when this Mac has no folder rules for AI of its own for a vault that existed before
+	 *  (another Mac, a copy, a restore): shown as a banner until the person sets them.
+	 */
+	rules_unconfirmed: boolean | null,
 };
 
 export type VaultInfo_Serialize = {
@@ -1327,6 +1431,11 @@ export type VaultInfo_Serialize = {
 	/**  Set when undo history and proposals can't be saved for this vault (shown as a banner). */
 	history_warning?: string | null,
 	planner_unavailable?: PlannerUnavailable | null,
+	/**
+	 *  Set when this Mac has no folder rules for AI of its own for a vault that existed before
+	 *  (another Mac, a copy, a restore): shown as a banner until the person sets them.
+	 */
+	rules_unconfirmed?: boolean | null,
 };
 
 export type VaultPreferences = {

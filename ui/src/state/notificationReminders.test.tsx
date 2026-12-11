@@ -38,8 +38,8 @@ afterEach(() => {
 });
 
 test("a passed reminder notifies natively once, even in front, and not again after a restart", async () => {
-  const todo = await mockCommands.plannerCreateTodo({ title: "Call the bank", task_id: null });
-  await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, past(5));
+  const todo = await mockCommands.plannerCreateTodo({ title: "Call the bank", task_id: null }, "");
+  await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, past(5), "");
   stop = startNotifications("/mock/vault");
   await waitFor(() => expect(titles()).toEqual(["Call the bank"]));
   useNotifications.getState().recompute();
@@ -53,25 +53,28 @@ test("a passed reminder notifies natively once, even in front, and not again aft
 test("a new time re-arms it, and a reminder not yet due stays quiet until the clock passes it", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   try {
-    const task = await mockCommands.plannerCreateTask({
-      epic_id: null,
-      parent_id: null,
-      title: "Ship beta",
-      description: "",
-      status: "new",
-      due_date: null,
-      estimate_minutes: null,
-    });
+    const task = await mockCommands.plannerCreateTask(
+      {
+        epic_id: null,
+        parent_id: null,
+        title: "Ship beta",
+        description: "",
+        status: "new",
+        due_date: null,
+        estimate_minutes: null,
+      },
+      "",
+    );
     const soon = new Date(Date.now() + 90_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-    await mockCommands.plannerSetTaskReminder(task.id, task.revision, soon);
+    await mockCommands.plannerSetTaskReminder(task.id, task.revision, soon, "");
     stop = startNotifications("/mock/vault");
     await vi.waitFor(() => expect(useNotifications.getState().tasks).toHaveLength(1));
     expect(reminders()).toHaveLength(0);
     // The minute timer derives again: within two minutes the reminder is due.
     await vi.advanceTimersByTimeAsync(120_000);
     await vi.waitFor(() => expect(titles()).toEqual(["Ship beta"]));
-    const current = (await mockCommands.plannerTasks(false, false))[0];
-    await mockCommands.plannerSetTaskReminder(current.id, current.revision, past(1));
+    const current = (await mockCommands.plannerTasks(false, false, ""))[0];
+    await mockCommands.plannerSetTaskReminder(current.id, current.revision, past(1), "");
     // This fixture's vault has no native session, so mock change events are ignored: a focus rereads instead.
     window.dispatchEvent(new Event("focus"));
     await vi.waitFor(() => expect(titles()).toEqual(["Ship beta", "Ship beta"]));
@@ -81,18 +84,21 @@ test("a new time re-arms it, and a reminder not yet due stays quiet until the cl
 });
 
 test("the Notifications view opens the Board task and snoozes a reminder", async () => {
-  const task = await mockCommands.plannerCreateTask({
-    epic_id: null,
-    parent_id: null,
-    title: "Ship beta",
-    description: "",
-    status: "new",
-    due_date: null,
-    estimate_minutes: null,
-  });
-  await mockCommands.plannerSetTaskReminder(task.id, task.revision, past(2));
-  const todo = await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null });
-  await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, past(3));
+  const task = await mockCommands.plannerCreateTask(
+    {
+      epic_id: null,
+      parent_id: null,
+      title: "Ship beta",
+      description: "",
+      status: "new",
+      due_date: null,
+      estimate_minutes: null,
+    },
+    "",
+  );
+  await mockCommands.plannerSetTaskReminder(task.id, task.revision, past(2), "");
+  const todo = await mockCommands.plannerCreateTodo({ title: "Buy milk", task_id: null }, "");
+  await mockCommands.plannerSetTodoReminder(todo.id, todo.revision, past(3), "");
   stop = startNotifications("/mock/vault");
   render(<NotificationsView />);
   const item = (await screen.findByText("Ship beta")).closest("li") as HTMLElement;

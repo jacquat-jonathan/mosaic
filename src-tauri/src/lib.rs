@@ -56,16 +56,14 @@ impl AppState {
             .expect("workspace lock poisoned")
             .as_ref()
             .map(|(ws, _)| ws.clone())
-            .ok_or_else(|| Error::Invalid("no vault is open".into()))
+            .ok_or_else(Error::no_vault)
     }
 
     /// The open workspace, if it is still the activation `generation` the request was made for.
     /// Relative paths and per-vault ids (proposals, versions, moves) mean nothing in another vault.
     pub(crate) fn get_for(&self, generation: &str) -> CmdResult<Arc<Workspace>> {
         let active = self.ws.read().expect("workspace lock poisoned");
-        let (ws, session) = active
-            .as_ref()
-            .ok_or_else(|| Error::Invalid("no vault is open".into()))?;
+        let (ws, session) = active.as_ref().ok_or_else(Error::no_vault)?;
         if session.generation != generation {
             return Err(Error::StaleSession);
         }
@@ -136,6 +134,10 @@ struct VaultInfo {
     history_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     planner_unavailable: Option<mosaic_core::planner::PlannerUnavailable>,
+    /// Set when this Mac has no folder rules for AI of its own for a vault that existed before
+    /// (another Mac, a copy, a restore): shown as a banner until the person sets them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rules_unconfirmed: Option<bool>,
 }
 
 #[derive(Serialize, Clone)]
@@ -158,6 +160,11 @@ fn info(ws: &Workspace) -> VaultInfo {
             .unwrap_or_default(),
         history_warning: ws.history_warning(),
         planner_unavailable: ws.planner.unavailable(),
+        rules_unconfirmed: VaultState::peek(root)
+            .ok()
+            .flatten()
+            .is_some_and(|state| state.rules_unconfirmed())
+            .then_some(true),
     }
 }
 
@@ -183,6 +190,7 @@ fn create_vault(parent: String, name: String) -> CmdResult<VaultInfo> {
             .unwrap_or_default(),
         history_warning: None,
         planner_unavailable: None,
+        rules_unconfirmed: None,
     })
 }
 
@@ -191,12 +199,18 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     let _activation = state.activation.lock().expect("activation lock poisoned");
     let ws = Arc::new(ws);
     let session = state.install(ws.clone());
-    let _ = Settings::update(|settings| {
+    if let Err(e) = Settings::update(|settings| {
         settings.remember_vault(ws.vault.root().to_path_buf());
         true
-    });
+    }) {
+        mosaic_core::diag::record("activation", "remember_vault_failed", &e.to_string());
+    }
     // Moves this vault's rules, bookmarks and scheduler state out of settings.json the first time.
-    let _ = VaultState::open(ws.vault.root());
+    if let Err(e) = VaultState::open(ws.vault.root()) {
+        mosaic_core::diag::record("activation", "vault_state_failed", &e.to_string());
+    }
+    // Ruled folders there now count as seen: one renamed in Finder later keeps agents out.
+    ws.remember_rule_folders();
     let history_events = app.clone();
     let history_session = session.clone();
     *state.history_watcher.lock().expect("watcher lock poisoned") =
@@ -211,7 +225,7 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     *state.planner_watcher.lock().expect("watcher lock poisoned") =
         if out.planner_unavailable.is_none() {
             mosaic_core::watch::watch_planner(ws.vault.root(), move || {
-                let _ = planner::changed(&planner_events, &planner_ws, Vec::new());
+                planner::changed_on_disk(&planner_events, &planner_ws);
             })
             .ok()
         } else {
@@ -294,25 +308,23 @@ struct IndexHealthEvent {
 #[specta::specta]
 fn index_health(
     state: State<AppState>,
-    root: String,
+    generation: String,
 ) -> CmdResult<mosaic_core::index_health::IndexHealth> {
-    let ws = state.get()?;
-    if ws.vault.root().to_string_lossy() != root {
-        return Err(Error::Invalid("vault changed".into()));
-    }
-    Ok(ws.index_health())
+    Ok(state.get_for(&generation)?.index_health())
 }
 
 /// Requests an asynchronous full reindex. Does not reopen the vault or replace editor buffers.
 #[tauri::command(async)]
 #[specta::specta]
-fn rebuild_index(state: State<AppState>, root: String) -> CmdResult<()> {
+fn rebuild_index(state: State<AppState>, generation: String) -> CmdResult<()> {
+    // Held while the rebuild is requested, so the watcher still belongs to this activation.
     let ws = state.ws.read().expect("workspace lock poisoned");
-    if ws
-        .as_ref()
-        .is_none_or(|(ws, _)| ws.vault.root().to_string_lossy() != root)
-    {
-        return Err(Error::Invalid("vault changed".into()));
+    match ws.as_ref() {
+        None => return Err(Error::no_vault()),
+        Some((_, session)) if session.generation != generation => {
+            return Err(Error::StaleSession);
+        }
+        Some(_) => {}
     }
     state
         .watcher
@@ -378,7 +390,11 @@ fn set_agent_rules(
     rules: Vec<AgentRule>,
     generation: String,
 ) -> CmdResult<()> {
-    VaultState::open(state.get_for(&generation)?.vault.root())?.set_rules(rules)
+    let ws = state.get_for(&generation)?;
+    VaultState::open(ws.vault.root())?.set_rules(rules)?;
+    // A ruled folder that disappears from now on keeps agents out.
+    ws.remember_rule_folders();
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -388,6 +404,18 @@ fn set_bookmarks(state: State<AppState>, paths: Vec<String>, generation: String)
         *list = paths;
         true
     })
+}
+
+/// Bookmarks all of `paths`, or removes them all when each is already bookmarked, in one update
+/// of the stored list, and returns it (`FileService::toggle_bookmarks`).
+#[tauri::command(async)]
+#[specta::specta]
+fn toggle_bookmarks(
+    state: State<AppState>,
+    paths: Vec<String>,
+    generation: String,
+) -> CmdResult<Vec<String>> {
+    state.get_for(&generation)?.files.toggle_bookmarks(&paths)
 }
 
 #[tauri::command(async)]
@@ -496,13 +524,9 @@ fn create_file(
     state: State<AppState>,
     path: String,
     content: String,
-    root: Option<String>,
+    generation: String,
 ) -> CmdResult<Written> {
-    let ws = state.get()?;
-    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
-        return Err(Error::Invalid("The vault changed. Reopen the form.".into()));
-    }
-    ws.files.create(&path, &content)
+    state.get_for(&generation)?.files.create(&path, &content)
 }
 
 #[tauri::command(async)]
@@ -519,21 +543,22 @@ fn vault_preferences(
 }
 #[tauri::command(async)]
 #[specta::specta]
-fn set_vault_preferences(state: State<AppState>, patch: JsonValue, root: String) -> CmdResult<()> {
+fn set_vault_preferences(
+    state: State<AppState>,
+    patch: JsonValue,
+    generation: String,
+) -> CmdResult<()> {
     let JsonValue(patch) = patch;
-    let ws = state.get()?;
-    if ws.vault.root().to_string_lossy() != root {
-        return Err(Error::Invalid("The vault changed. Reopen Settings.".into()));
-    }
-    ws.set_vault_preferences(patch)
+    state.get_for(&generation)?.set_vault_preferences(patch)
 }
 #[tauri::command(async)]
 #[specta::specta]
 fn set_template_config(
     state: State<AppState>,
     config: mosaic_core::templates::TemplateConfig,
+    generation: String,
 ) -> CmdResult<()> {
-    state.get()?.set_template_config(config)
+    state.get_for(&generation)?.set_template_config(config)
 }
 #[tauri::command(async)]
 #[specta::specta]
@@ -556,8 +581,9 @@ fn render_template(
 fn create_note(
     state: State<AppState>,
     request: mosaic_core::templates::TemplateRequest,
+    generation: String,
 ) -> CmdResult<mosaic_core::templates::CreatedNote> {
-    state.get()?.create_note(&request)
+    state.get_for(&generation)?.create_note(&request)
 }
 #[tauri::command(async)]
 #[specta::specta]
@@ -587,13 +613,9 @@ fn append_file(
     state: State<AppState>,
     path: String,
     content: String,
-    root: Option<String>,
+    generation: String,
 ) -> CmdResult<Written> {
-    let ws = state.get()?;
-    if root.is_some_and(|root| ws.vault.root().to_string_lossy() != root) {
-        return Err(Error::Invalid("The vault changed. Try again.".into()));
-    }
-    ws.files.append(&path, &content)
+    state.get_for(&generation)?.files.append(&path, &content)
 }
 
 #[tauri::command(async)]
@@ -660,9 +682,10 @@ fn link_mention(
     line: usize,
     text: String,
     target: String,
+    generation: String,
 ) -> CmdResult<Written> {
     state
-        .get()?
+        .get_for(&generation)?
         .links
         .link_mention(&source, line, &text, &target)
 }
@@ -721,6 +744,17 @@ fn open_in_default_app(app: AppHandle, state: State<AppState>, path: String) -> 
     app.opener()
         .open_path(abs.display().to_string(), None::<&str>)
         .map_err(|error| Error::Invalid(format!("Couldn't open {path}: {error}")))
+}
+
+/// Shows a file or folder of the open vault (or the vault itself, with `""`) in Finder. The
+/// webview has no general reveal permission, so it can't point Finder outside the vault.
+#[tauri::command(async)]
+#[specta::specta]
+fn reveal_in_finder(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<()> {
+    let abs = state.get()?.vault.resolve(&path)?;
+    app.opener()
+        .reveal_item_in_dir(&abs)
+        .map_err(|error| Error::Invalid(format!("Couldn't show {path} in Finder: {error}")))
 }
 
 #[tauri::command(async)]
@@ -801,8 +835,11 @@ fn agents(state: State<AppState>) -> CmdResult<Vec<mosaic_core::agents::Agent>> 
 
 #[tauri::command(async)]
 #[specta::specta]
-fn mirror_agents(state: State<AppState>) -> CmdResult<mosaic_core::agents::MirrorReport> {
-    state.get()?.mirror_agents()
+fn mirror_agents(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<mosaic_core::agents::MirrorReport> {
+    state.get_for(&generation)?.mirror_agents()
 }
 
 #[tauri::command(async)]
@@ -823,9 +860,10 @@ fn carry_over(
     day: String,
     path: Option<String>,
     new_note: Option<String>,
+    generation: String,
 ) -> CmdResult<mosaic_core::days::CarryOver> {
     state
-        .get()?
+        .get_for(&generation)?
         .carry_over(&day, path.as_deref(), new_note.as_deref())
 }
 
@@ -837,8 +875,12 @@ fn set_task(
     line: usize,
     text: String,
     done: bool,
+    generation: String,
 ) -> CmdResult<Written> {
-    state.get()?.files.set_task(&path, line, &text, done)
+    state
+        .get_for(&generation)?
+        .files
+        .set_task(&path, line, &text, done)
 }
 
 #[tauri::command(async)]
@@ -850,9 +892,10 @@ fn set_task_workflow(
     text: String,
     expected_state: String,
     next: String,
+    generation: String,
 ) -> CmdResult<Written> {
     state
-        .get()?
+        .get_for(&generation)?
         .files
         .set_task_workflow(&path, line, &text, &expected_state, &next)
 }
@@ -911,6 +954,15 @@ pub(crate) fn bundled_cli() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// Refuses to point links or other apps' settings at a copy of Mosaic that will disappear (the
+/// disk image, or macOS's temporary copy of a quarantined download).
+fn check_lasting_location() -> CmdResult<()> {
+    match update::running_bundle().and_then(|b| update::location_problem(&b, false)) {
+        Some(problem) => Err(Error::Invalid(problem.into())),
+        None => Ok(()),
+    }
+}
+
 fn cli_link() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/bin/mosaic")
 }
@@ -935,6 +987,7 @@ fn cli_info() -> CliInfo {
 #[tauri::command(async)]
 #[specta::specta]
 fn install_cli() -> CmdResult<CliInfo> {
+    check_lasting_location()?;
     let src = bundled_cli()
         .ok_or_else(|| Error::Invalid("the mosaic command isn't bundled in this build".into()))?;
     let link = cli_link();
@@ -959,6 +1012,7 @@ struct AiSetupStatus {
 }
 
 fn desktop_target() -> CmdResult<(PathBuf, mosaic_core::mcp_setup::ServerEntry)> {
+    check_lasting_location()?;
     let cli = bundled_cli()
         .ok_or_else(|| Error::Invalid("the mosaic command isn't bundled in this build".into()))?;
     let path = mosaic_core::mcp_setup::claude_desktop_config_path().ok_or_else(|| {
@@ -989,6 +1043,14 @@ fn ai_setup_status() -> AiSetupStatus {
 fn write_claude_desktop_config() -> CmdResult<mosaic_core::mcp_setup::DesktopStatus> {
     let (path, entry) = desktop_target()?;
     mosaic_core::mcp_setup::write_desktop_config(&path, &entry)
+}
+
+/// Takes Mosaic out of Claude Desktop's config, keeping everything else.
+#[tauri::command(async)]
+#[specta::specta]
+fn remove_claude_desktop_entry() -> CmdResult<mosaic_core::mcp_setup::DesktopStatus> {
+    let (path, entry) = desktop_target()?;
+    mosaic_core::mcp_setup::remove_desktop_entry(&path, &entry)
 }
 
 /// Starts the bundled `mosaic mcp` the way Claude Desktop would and checks the MCP handshake.
@@ -1102,6 +1164,10 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tessera::tessera_run,
             tessera::tessera_run_on,
             tessera::tessera_cancel_waiting,
+            tessera::tessera_stop,
+            tessera::tessera_set_max_run_minutes,
+            tessera::tessera_dismiss_notice,
+            tessera::tessera_transcript,
             tessera::tessera_test_event,
             tessera::tessera_pause_all,
             tessera::tessera_pause_agent,
@@ -1118,6 +1184,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             forget_vault,
             get_bookmarks,
             set_bookmarks,
+            toggle_bookmarks,
             copy_path,
             current_vault,
             last_vault,
@@ -1151,6 +1218,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             absolute_path,
             assets::asset_path,
             open_in_default_app,
+            reveal_in_finder,
             drag_out::drag_out_attach,
             drag_out::drag_out_detach,
             drag_out::drag_out_end,
@@ -1167,12 +1235,14 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             install_cli,
             ai_setup_status,
             write_claude_desktop_config,
+            remove_claude_desktop_entry,
             test_mcp_connection,
             update::update_status,
             update::check_updates,
             update::start_update,
             update::cancel_update,
             update::finish_update,
+            update::dismiss_install_error,
             menu::sync_menu,
             quit::hold_quit,
             quit::finish_quit,
@@ -1184,6 +1254,9 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 }
 
 pub fn run() {
+    // Panics anywhere (a background thread included) leave a line in ~/Library/Logs/Mosaic.
+    mosaic_core::diag::set_process("app");
+    mosaic_core::diag::install_panic_hook(None);
     #[cfg(feature = "native-smoke")]
     native_smoke::validate_environment().expect("native smoke requires isolated roots");
     #[cfg(target_os = "macos")]
@@ -1217,19 +1290,19 @@ pub fn run() {
             {
                 api.prevent_close();
             }
-            // Only the main window's place is remembered.
-            if window.label() == "main"
-                && matches!(
-                    event,
-                    tauri::WindowEvent::CloseRequested { .. }
-                        | tauri::WindowEvent::Moved(_)
-                        | tauri::WindowEvent::Resized(_)
-                )
-            {
-                window_state::save(window);
+            // Only the main window's place is remembered: written once it settles, and on close.
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { .. } => window_state::save(window),
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        window_state::changed(window)
+                    }
+                    _ => {}
+                }
             }
         })
         .setup(|app| {
+            update::clean_up_after_earlier_runs();
             #[cfg(target_os = "macos")]
             menu::install(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {
@@ -1277,8 +1350,17 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Mosaic");
+        .build(tauri::generate_context!())
+        .expect("error while running Mosaic")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Workflow runs in progress end with the app, and their records say so.
+                tessera::on_exit(app);
+                app.state::<AppState>().assets.clear();
+                update::clean_up_on_exit(&app.state::<update::UpdateState>());
+                window_state::flush();
+            }
+        });
 }
 
 #[cfg(test)]

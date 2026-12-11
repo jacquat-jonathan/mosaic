@@ -145,3 +145,15 @@ describe("the + beside a block", () => {
     expect(insert("- a\n  - a1\n", "  - a1").text).toBe("- a\n  - a1\n  - \n");
   });
 });
+
+test("moving a block never merges the two blocks it leaves next to each other", () => {
+  const fence = "```js\ncode\n```";
+  expect(move(`- one\n- two\n${fence}\nTail paragraph.\n`, "```js", null)).toBe(
+    `- one\n- two\n\nTail paragraph.\n\n${fence}\n`,
+  );
+  expect(move(`Intro text:\n${fence}\nNext paragraph.\n`, "```js", null)).toBe(
+    `Intro text:\n\nNext paragraph.\n\n${fence}\n`,
+  );
+  // Blank lines that are already there stay as written.
+  expect(move("A\n\nB\n\nC\n", "B", null)).toBe("A\n\nC\n\nB\n");
+});

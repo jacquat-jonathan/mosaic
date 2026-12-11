@@ -249,6 +249,7 @@ fn reordering_completed_subtasks_keeps_their_children_and_parent_selection_ident
                 parent_id: completed.parent_id.clone(),
                 status: completed.status,
                 position: second.position + 1024,
+                before_id: None,
             },
         )
         .unwrap();
@@ -296,6 +297,7 @@ fn reordering_completed_subtasks_keeps_their_children_and_parent_selection_ident
                 parent_id: moved.parent_id.clone(),
                 status: TaskStatus::New,
                 position: moved.position,
+                before_id: None,
             }
         ),
         Err(Error::Invalid(_))

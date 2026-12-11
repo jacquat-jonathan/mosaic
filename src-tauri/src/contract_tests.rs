@@ -29,7 +29,13 @@ impl Host {
         state.install(Arc::new(ws));
         let app = mock_builder()
             .manage(state)
+            .manage(tessera::TesseraState::default())
             .invoke_handler(tauri::generate_handler![
+                tessera::tessera_status,
+                tessera::tessera_transcript,
+                tessera::tessera_pending_approvals,
+                tessera::tessera_set_max_run_minutes,
+                tessera::tessera_set_max_chain_depth,
                 read_file,
                 write_file,
                 import_file,
@@ -39,7 +45,18 @@ impl Host {
                 undo_change,
                 render_template,
                 create_note,
-                query_notes
+                query_notes,
+                create_file,
+                append_file,
+                set_vault_preferences,
+                rebuild_index,
+                index_health,
+                link_mention,
+                set_task,
+                set_task_workflow,
+                carry_over,
+                set_template_config,
+                mirror_agents
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -160,6 +177,91 @@ fn requests_made_for_another_activation_change_nothing() {
 }
 
 #[test]
+fn vault_changes_made_before_switching_away_and_back_are_refused() {
+    let host = Host::new();
+    let state = host._app.state::<AppState>();
+    let root = host._vault.path();
+    // A → B → A: the same folder is open again, under a new activation.
+    let other = tempfile::tempdir().unwrap();
+    let open = |path: &std::path::Path| {
+        Arc::new(Workspace::new(
+            Vault::open(path).unwrap(),
+            Index::in_memory().unwrap(),
+        ))
+    };
+    state.install(open(other.path()));
+    let back = state.install(open(root)).generation;
+    assert_eq!(back, "3");
+    std::fs::write(root.join("Tasks.md"), "- [ ] one\n").unwrap();
+    let task = json!({"path":"Tasks.md", "line":1, "text":"- [ ] one"});
+    let with = |args: &Value, generation: &str| {
+        let mut args = args.clone();
+        args["generation"] = json!(generation);
+        args
+    };
+    let template = json!({"path":"Made.md", "template":null, "timestamp":"2026-11-05T12:00:00Z"});
+    let commands = [
+        ("create_file", json!({"path":"New.md", "content":"x"})),
+        ("append_file", json!({"path":"Note.md", "content":"x"})),
+        ("set_vault_preferences", json!({"patch":{}})),
+        ("rebuild_index", json!({})),
+        ("index_health", json!({})),
+        (
+            "link_mention",
+            json!({"source":"Note.md", "line":1, "text":"before", "target":"Other"}),
+        ),
+        ("set_task", {
+            let mut t = task.clone();
+            t["done"] = json!(true);
+            t
+        }),
+        ("set_task_workflow", {
+            let mut t = task.clone();
+            t["expectedState"] = json!("todo");
+            t["next"] = json!("done");
+            t
+        }),
+        (
+            "carry_over",
+            json!({"day":"2026-11-05", "path":null, "newNote":null}),
+        ),
+        ("create_note", json!({ "request": template })),
+        (
+            "set_template_config",
+            json!({"config":{"version":1, "folder":"Elsewhere", "rules":[]}}),
+        ),
+        ("mirror_agents", json!({})),
+    ];
+    for (cmd, args) in &commands {
+        for old in ["1", "2", ""] {
+            assert_eq!(
+                host.json(cmd, with(args, old)).unwrap_err()["code"],
+                "stale_session",
+                "{cmd} with generation {old:?}"
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("Note.md")).unwrap(),
+        "before"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("Tasks.md")).unwrap(),
+        "- [ ] one\n"
+    );
+    assert!(!root.join("New.md").exists());
+    assert!(!root.join("Made.md").exists());
+    // The current activation's requests still work.
+    host.json("create_file", with(&commands[0].1, &back))
+        .unwrap();
+    assert!(root.join("New.md").exists());
+    assert!(
+        host.json("index_health", json!({"generation": back}))
+            .is_ok()
+    );
+}
+
+#[test]
 fn a_request_for_an_earlier_activation_of_the_same_root_is_stale() {
     let vault = tempfile::tempdir().unwrap();
     let open = || {
@@ -179,7 +281,7 @@ fn a_request_for_an_earlier_activation_of_the_same_root_is_stale() {
     assert!(state.get_for(&second.generation).is_ok());
     assert!(matches!(
         AppState::default().get_for("1"),
-        Err(Error::Invalid(_))
+        Err(Error::NoVault(_))
     ));
 }
 
@@ -243,7 +345,7 @@ fn nested_template_request_reaches_real_handler() {
     let mut stale = request;
     stale["expected_template_hash"] = preview["template_hash"].clone();
     assert_eq!(
-        host.json("create_note", json!({"request":stale}))
+        host.json("create_note", json!({"request":stale, "generation":"1"}))
             .unwrap_err()["code"],
         "conflict"
     );
@@ -285,6 +387,7 @@ fn event_payloads_serialize_through_tauri_emitter() {
                 paths: vec!["Note.md".into()],
                 hidden_paths: vec![],
                 root_missing: false,
+                renames: vec![],
             },
         },
     )
@@ -294,4 +397,40 @@ fn event_payloads_serialize_through_tauri_emitter() {
         assert_eq!(payload, &fixture[name]);
     }
     assert_eq!(received.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn workflow_commands_from_an_earlier_activation_are_refused() {
+    let host = Host::new();
+    let state = host._app.state::<AppState>();
+    // A → B → A: the same vault again is another activation.
+    let first = state.get().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    state.install(Arc::new(Workspace::new(
+        Vault::open(other.path()).unwrap(),
+        Index::in_memory().unwrap(),
+    )));
+    state.install(first);
+    let current = state.session_for(&state.get().unwrap()).unwrap().generation;
+    assert_eq!(current, "3");
+    // The commands that take no `AppHandle`, which the mock runtime can't provide; the others are
+    // checked in `tessera::tests::every_workflow_command_is_bound_to_its_activation`.
+    let commands: [(&str, Value); 5] = [
+        ("tessera_status", json!({})),
+        ("tessera_transcript", json!({"id": 1})),
+        ("tessera_pending_approvals", json!({})),
+        ("tessera_set_max_run_minutes", json!({"minutes": 10})),
+        ("tessera_set_max_chain_depth", json!({"depth": 2})),
+    ];
+    for (cmd, args) in commands {
+        for generation in ["1", "2", ""] {
+            let mut args = args.clone();
+            args["generation"] = json!(generation);
+            assert_eq!(
+                host.json(cmd, args).unwrap_err()["code"],
+                "stale_session",
+                "{cmd} with generation {generation:?}"
+            );
+        }
+    }
 }

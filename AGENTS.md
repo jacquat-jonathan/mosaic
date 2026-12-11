@@ -26,6 +26,6 @@ and `.github/workflows/release.yml`; report and resolve any disagreement before 
 
 ## Documentation
 
-`docs/RELEASING.md` is the current release procedure. `docs/PUBLISHING.md` is a
-historical bootstrap guide with key-rotation background. `docs/AGENTS.md` is the
+`docs/RELEASING.md` is the current release procedure, key rotation included.
+`docs/PUBLISHING.md` only points there. `docs/AGENTS.md` is the
 vault-user guide shipped with Mosaic; keep repository development instructions here.

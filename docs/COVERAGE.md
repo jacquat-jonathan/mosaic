@@ -5,16 +5,22 @@ require an explicit review; reporting scripts do not create new percentage gates
 
 | Command | Measured scope | Required floor |
 | --- | --- | --- |
-| `pnpm coverage` | Rust workspace plus merged UI unit/browser execution | Rust 70% lines; UI 70% each lines/statements/branches/functions |
-| `MOSAIC_COVERAGE=1 bash scripts/check-rust.sh` | Rust workspace | 70% lines |
-| `pnpm --dir ui coverage` or `coverage report` | Combined canonical Istanbul unit and browser maps | 70% each metric; missing either input layer fails |
+| `pnpm coverage` | Rust workspace plus merged UI unit/browser execution | Rust 75% lines; UI 83% lines, 81% statements, 74% branches, 78% functions |
+| `MOSAIC_COVERAGE=1 bash scripts/check-rust.sh` | Rust workspace | 75% lines |
+| `pnpm --dir ui coverage` or `coverage report` | Combined canonical Istanbul unit and browser maps | The UI floors above; missing either input layer, or a source file no test loaded, fails |
 | `pnpm --dir ui coverage unit` | Collect unit/component maps, plus JUnit diagnostics | Tests must pass; collection alone is not the merged percentage gate |
 | `pnpm --dir ui coverage e2e ...` | Collect browser maps | Tests must pass; a shard without the coverage flow can have no maps |
 | `pnpm --dir ui exec vitest run --coverage` | Direct all-source unit-only Istanbul report | 29% lines/statements, 25% branches, 24% functions |
 | Ordinary `pnpm --dir ui test` / `e2e` / Rust tests | Correctness without coverage instrumentation | Tests must pass; no coverage percentage is asserted |
 
 The lower direct-Vitest floors are an existing unit-only baseline, not a substitute for the
-merged 70% gate. `MOSAIC_UI_COVERAGE_MIN` can raise all merged floors for a local experiment,
+merged gate. The floors in `coverage-policy.json` sit about 3 points under what was measured
+(UI 84.5% statements, 77.6% branches, 81.9% functions, 87.0% lines on this branch in December
+2026; Rust 78.7% lines on main), so a real drop fails without every unrelated change doing so.
+Istanbul only counts files a test loaded, so `scripts/coverage-unloaded.mjs` fails the merged
+report when a `src` file with runtime code is in no map; type-only files and pure re-exports are
+skipped, and the few known exceptions are listed with a reason under `ui_unloaded_allowed`.
+`MOSAIC_UI_COVERAGE_MIN` can raise all merged floors for a local experiment,
 but cannot lower any policy floor. Generated bindings and tests retain their existing exclusions;
 no production source or future native-smoke harness is newly excluded in this change.
 
@@ -45,20 +51,24 @@ or empty data fails reporting rather than producing a misleading percentage.
 Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain per-shard
 screenshot artifacts, plus the trace and video recorded on the CI retry of each failing test. The final **CI feedback** summary links failed
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
-relax the required **Rust** or **UI coverage** checks, and no retries were added.
+relax the required checks. Tests are never retried by CI beyond Playwright's own retry, but a
+failed Check run whose only problem is a job that never got a hosted runner (cancelled with zero
+steps) is re-run automatically, up to its third attempt, by
+[rerun-unacquired.yml](../.github/workflows/rerun-unacquired.yml). **Required checks** is the one check the
+main ruleset needs: it passes only when every Check job except **CI feedback** passed.
 
 ## Runner layout
 
 GitHub-hosted macOS runners are scarce (about five concurrent jobs per account), so **Check**
-runs on `ubuntu-24.04` except for what needs macOS: both **E2E WebKit** shards (Playwright's
+runs on `ubuntu-24.04` except for what needs macOS: the **E2E WebKit** job (one job, not shards, to need fewer runners; Playwright's
 Linux WebKit is further from the app's WKWebView and fails specs that pass on macOS) and
 **Packaged desktop smoke** (a real app bundle). **Rust** runs fmt, Clippy, tests and coverage
 on Linux, so macOS-only `cfg` code is neither compiled nor measured there. **Packaged desktop
-smoke** lints it with workspace Clippy on macOS, and the release workflow still runs the full
-Rust check on macOS before each release (its only test job: UI and E2E results come from main's
-**Check**). The Rust 70% floor is measured on the Linux build.
+smoke** lints it with workspace Clippy and runs the whole Rust test suite on macOS on every pull
+request, and the release workflow still runs the full Rust check on macOS before each release (its only test job: UI and E2E results come from main's
+**Check**). The Rust 75% floor is measured on the Linux build.
 
-Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** shards run
+Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** job runs
 every spec without instrumentation: it slows every test, and on the scarce macOS runners it would
 mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
 on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
@@ -84,7 +94,7 @@ python3 scripts/ci-feedback.py --repo jacquat-jonathan/mosaic \
   --run RUN_ID --output coverage/ci-feedback
 ```
 
-The repository already split fast UI checks and four E2E shards before this implementation.
+The repository already split fast UI checks and four E2E shards (WebKit has since become one job) before this implementation.
 There is no measured before/after speedup from this reporting change, so no new execution split
 or speed claim is made. Collect comparable warm and cold distributions before changing worker
 counts or adding lanes. Diagnose trace evidence before increasing retries.

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
-import { isCompactCalendarWidth } from "./calendarModel";
+import { isCompactCalendarWidth, sessionHours } from "./calendarModel";
 import { openTaskGroups, type OpenTaskNode } from "./unscheduledTaskModel";
 
-export type TaskDragPreview = { label: string; color: string; grabOffsetPx: number };
+export type TaskDragPreview = { label: string; color: string; grabOffsetPx: number; durationHours: number };
 export const TASK_DRAG = "application/x-mosaic-unscheduled-task";
 export function UnscheduledTray({
   tasks,
@@ -51,6 +51,7 @@ export function UnscheduledTray({
       label: task.title,
       color: epicById.get(task.epic_id ?? "")?.color ?? "var(--accent)",
       grabOffsetPx: Math.max(0, event.clientY - event.currentTarget.getBoundingClientRect().top),
+      durationHours: sessionHours(task.estimate_minutes),
     });
   };
   const renderTask = (node: OpenTaskNode) => (
@@ -65,7 +66,7 @@ export function UnscheduledTray({
         }}
         onDragEnd={() => onDragPreview?.(null)}
       >
-        <button className="mds-button" onClick={() => onSchedule(node.task)}>
+        <button type="button" className="mds-button" onClick={() => onSchedule(node.task)}>
           <strong>{node.task.title}</strong>
           <span>
             {node.task.estimate_minutes ? `${node.task.estimate_minutes} min` : "1 hour"}
@@ -85,6 +86,7 @@ export function UnscheduledTray({
     <aside ref={trayRef} className={`unscheduled-tray ${compact ? "compact" : ""} ${collapsed ? "collapsed" : ""}`}>
       <header>
         <button
+          type="button"
           className="mds-button mds-icon-button"
           aria-label={collapsed ? "Show open tasks" : "Hide open tasks"}
           aria-expanded={!collapsed}

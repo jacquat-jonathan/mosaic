@@ -36,8 +36,8 @@ afterEach(() => {
 describe("browser mock file and query behavior", () => {
   it("validates paths and exercises create, copy, import, list, read and delete operations", async () => {
     expect(await mockCommands.currentVault()).toBeNull();
-    await invoke("open_vault", { path: "/mock/coverage" });
-    expect(await mockCommands.currentVault()).toMatchObject({ root: "/mock/coverage" });
+    await invoke("open_vault", { path: "/mock/vault" });
+    expect(await mockCommands.currentVault()).toMatchObject({ root: "/mock/vault" });
     expect(await mockCommands.lastVault()).toBeNull();
     expect(await mockCommands.recentVaults()).toHaveLength(3);
     await mockCommands.forgetVault("unused");
@@ -45,13 +45,13 @@ describe("browser mock file and query behavior", () => {
     await rejects("create_file", { path: "/absolute.md", content: "", root: null }, "invalid_path");
     await rejects("create_file", { path: "a/../escape.md", content: "", root: null }, "invalid_path");
     await rejects("create_file", { path: ".hidden/note.md", content: "", root: null }, "invalid_path");
-    await rejects("create_file", { path: "wrong.md", content: "", root: "/another" }, "invalid");
+    await rejects("create_file", { path: "wrong.md", content: "", generation: "999" }, "stale_session");
 
     await invoke("make_dir", { path: "Coverage/Nested" });
-    await invoke("create_file", { path: "Coverage/Nested/a.md", content: "Alpha #one", root: "/mock/coverage" });
+    await invoke("create_file", { path: "Coverage/Nested/a.md", content: "Alpha #one", root: "/mock/vault" });
     await rejects(
       "create_file",
-      { path: "Coverage/Nested/a.md", content: "duplicate", root: "/mock/coverage" },
+      { path: "Coverage/Nested/a.md", content: "duplicate", root: "/mock/vault" },
       "already_exists",
     );
     await invoke("copy_path", { from: "Coverage/Nested/a.md", to: "Coverage/copy.md" });
@@ -91,24 +91,24 @@ describe("browser mock file and query behavior", () => {
       path: "Coverage target.md",
       content: "# Coverage target\n",
       expectedHash: null,
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await invoke("write_file", {
       path: "Coverage source.md",
       content: "Coverage target is plain here.\n[[Coverage target]] and ![[Coverage target]].\n",
       expectedHash: null,
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await rejects(
       "write_file",
-      { path: "Coverage target.md", content: "stale", expectedHash: "bad", root: "/mock/coverage" },
+      { path: "Coverage target.md", content: "stale", expectedHash: "bad", root: "/mock/vault" },
       "conflict",
     );
     await invoke("write_file", {
       path: "Coverage target.md",
       content: "# Updated\n",
       expectedHash: created.hash,
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
 
     expect(await invoke<Array<unknown>>("search", { query: "", limit: 10 })).toEqual([]);
@@ -119,7 +119,7 @@ describe("browser mock file and query behavior", () => {
     await invoke("create_file", {
       path: "Coverage mention.md",
       content: "A Coverage target mention without a link.",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     const mentions = await invoke<Array<{ line: number; text: string }>>("unlinked_mentions", {
       path: "Coverage target.md",
@@ -136,7 +136,7 @@ describe("browser mock file and query behavior", () => {
     await invoke("create_file", {
       path: "Coverage alias.md",
       content: "A shorter label.",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await invoke("link_mention", {
       source: "Coverage alias.md",
@@ -178,7 +178,7 @@ describe("browser mock file and query behavior", () => {
       path: "Coverage tasks.md",
       content:
         "---\ntags: [coverage, nested/tag]\npriority: high\n---\n# Tasks\n- [ ] Open task 📅 2026-10-20\n  - [x] Child task\n- [>] Moved task\n- [-] Cancelled task\n",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     for (const query of [
       "tag:coverage show:priority sort:-title limit:2",
@@ -231,27 +231,30 @@ describe("browser mock file and query behavior", () => {
         })
       ).days,
     ).toHaveLength(3);
-    expect(await invoke("carry_over", { day: "2026-10-20", path: null, newNote: true })).toMatchObject({
-      to: "2026-10-20.md",
+    expect(await invoke("carry_over", { day: "2026-10-20", path: null, newNote: null })).toMatchObject({
+      to: "Daily/2026-10-20.md",
     });
-    expect(await invoke("carry_over", { day: "2026-10-20", path: "Daily/today.md", newNote: false })).toMatchObject({
+    expect(await invoke("carry_over", { day: "2026-10-20", path: "Daily/today.md", newNote: null })).toMatchObject({
       to: "Daily/today.md",
     });
 
     await invoke("set_vault_preferences", {
       patch: { daily_format: "DD-MM-YYYY", folder_colors: { Coverage: "#fff" } },
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     expect(await invoke<Record<string, unknown>>("vault_preferences")).toMatchObject({ daily_format: "DD-MM-YYYY" });
-    await rejects("set_vault_preferences", { patch: {}, root: "/wrong" }, "invalid");
-    await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/coverage" });
-    await rejects("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" }, "invalid");
+    await rejects("set_vault_preferences", { patch: {}, generation: "999" }, "stale_session");
+    await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/vault" });
+    // A second note for the date no longer blocks the day (core picks the daily folder's note).
+    expect(await invoke("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" })).toMatchObject({
+      days: [{ date: "2026-10-28" }],
+    });
     await invoke("delete_path", { path: "Coverage/28-10-2026.md" });
     await invoke("set_vault_preferences", {
       patch: { daily_format: "YYYYMMDD" },
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
-    await invoke("create_file", { path: "Coverage/20261029.md", content: "# Daily", root: "/mock/coverage" });
+    await invoke("create_file", { path: "Coverage/20261029.md", content: "# Daily", root: "/mock/vault" });
     await invoke("days", { from: "2026-10-29", to: "2026-10-29", today: "2026-10-29" });
   });
 
@@ -279,7 +282,7 @@ describe("browser mock file and query behavior", () => {
     await invoke("create_file", {
       path: "Templates/Coverage.md",
       content: "# {{title}}\n{{date}} {{time}} {{weekday}}",
-      root: "/mock/coverage",
+      root: "/mock/vault",
     });
     await invoke("set_template_config", {
       config: {
@@ -897,15 +900,17 @@ describe("browser mock integrations", () => {
     const agents = await invoke<Array<{ name: string }>>("agents");
     expect(agents.length).toBeGreaterThan(0);
     expect(await invoke("mirror_agents")).toEqual({ written: [], removed: [], skipped: [] });
-    await rejects("tessera_run", { name: "missing" }, "not_found");
-    await rejects("tessera_test_event", { name: "missing", path: "x.md" }, "not_found");
-    await invoke("tessera_run", { name: agents[0].name });
-    await invoke("tessera_test_event", { name: agents[0].name, path: "Welcome.md" });
-    await invoke("tessera_pause_all", { paused: true });
-    await invoke("tessera_pause_agent", { name: agents[0].name, paused: true });
-    await invoke("tessera_pause_agent", { name: agents[0].name, paused: false });
-    await invoke("tessera_set_max_chain_depth", { depth: 7 });
-    expect(await invoke("tessera_status")).toMatchObject({ paused: true, max_chain_depth: 7 });
+    // Workflow commands carry the activation they are meant for.
+    const generation = (await mockCommands.currentVault())?.session?.generation ?? "";
+    await rejects("tessera_run", { name: "missing", generation }, "not_found");
+    await rejects("tessera_test_event", { name: "missing", path: "x.md", generation }, "not_found");
+    await invoke("tessera_run", { name: agents[0].name, generation });
+    await invoke("tessera_test_event", { name: agents[0].name, path: "Welcome.md", generation });
+    await invoke("tessera_pause_all", { paused: true, generation });
+    await invoke("tessera_pause_agent", { name: agents[0].name, paused: true, generation });
+    await invoke("tessera_pause_agent", { name: agents[0].name, paused: false, generation });
+    await invoke("tessera_set_max_chain_depth", { depth: 7, generation });
+    expect(await invoke("tessera_status", { generation })).toMatchObject({ paused: true, max_chain_depth: 7 });
 
     vi.useFakeTimers();
     expect(await invoke("chat_check")).toMatchObject({ version: "mock" });
@@ -934,17 +939,20 @@ describe("browser mock integrations", () => {
   });
 
   it("runs workflows on an item: waiting, cancelling, refusals and the end of a run", async () => {
-    const root = (await mockCommands.currentVault())!.root;
-    await mockCommands.createFile("Agents/Extract.md", "---\nrun-on: [note, selection, task]\n---\nGo.", null);
-    await mockCommands.createFile("Agents/Notes only.md", "---\nrun-on: note\n---\nGo.", null);
+    const generation = (await mockCommands.currentVault())?.session?.generation ?? "";
+    await mockCommands.createFile("Agents/Extract.md", "---\nrun-on: [note, selection, task]\n---\nGo.", "");
+    await mockCommands.createFile("Agents/Notes only.md", "---\nrun-on: note\n---\nGo.", "");
     for (const path of ["On/A.md", "On/B.md", "On/C.md", "Secret/Plan.md"])
-      await mockCommands.createFile(path, "# Note", null);
+      await mockCommands.createFile(path, "# Note", "");
     const note = (path: string) => ({ kind: "note", path }) as const;
     const on = (subject: Parameters<typeof mockCommands.tesseraRunOn>[1], reply: string | null = null) =>
-      mockCommands.tesseraRunOn("extract", subject, reply, root);
-    const run = async (id: number) => (await mockCommands.tesseraStatus()).runs.find((r) => r.id === id)!;
+      mockCommands.tesseraRunOn("extract", subject, reply, generation);
+    const run = async (id: number) => (await mockCommands.tesseraStatus(generation)).runs.find((r) => r.id === id)!;
     const refused = (attempt: Promise<unknown>, message: string) =>
-      expect(attempt).rejects.toMatchObject({ code: "invalid", message });
+      expect(attempt).rejects.toMatchObject({
+        code: message === "The vault changed. Try again." ? "stale_session" : "invalid",
+        message,
+      });
 
     const first = await on(note("On/A.md"), "French");
     expect(first.waiting).toBe(false);
@@ -955,7 +963,7 @@ describe("browser mock integrations", () => {
       reply: "French",
       subject: { kind: "note", path: "On/A.md", task_id: null, title: "A" },
     });
-    await refused(mockCommands.tesseraRun("extract", null), "Extract is already running");
+    await refused(mockCommands.tesseraRun("extract", null, generation), "Extract is already running");
 
     const second = await on({ kind: "selection", path: "On/B.md", text: "some text" });
     const third = await on(note("On/C.md"));
@@ -963,13 +971,13 @@ describe("browser mock integrations", () => {
     expect([second.waiting, third.waiting, fourth.waiting]).toEqual([true, true, true]);
     expect(JSON.stringify(await run(second.id))).not.toContain("some text");
     await refused(on(note("On/C.md")), "This is already waiting.");
-    const status = await mockCommands.tesseraStatus();
+    const status = await mockCommands.tesseraStatus(generation);
     expect(status.agents.find((a) => a.name === "extract")).toMatchObject({ running: true, queued: 3 });
 
-    await mockCommands.tesseraCancelWaiting(second.id);
+    await mockCommands.tesseraCancelWaiting(second.id, generation);
     expect(await run(second.id)).toMatchObject({ status: "cancelled", finished: expect.any(Number) });
-    await refused(mockCommands.tesseraCancelWaiting(second.id), "This run has already started.");
-    await refused(mockCommands.tesseraCancelWaiting(first.id), "This run has already started.");
+    await refused(mockCommands.tesseraCancelWaiting(second.id, generation), "This run has already started.");
+    await refused(mockCommands.tesseraCancelWaiting(first.id, generation), "This run has already started.");
 
     // The next run whose note is still there starts; the one before it is skipped with the reason.
     await mockCommands.deletePath("On/C.md", "");
@@ -993,18 +1001,19 @@ describe("browser mock integrations", () => {
     );
     await refused(on({ kind: "task", id: "gone" }), "This task is no longer on the Board.");
     await refused(
-      mockCommands.tesseraRunOn("notes-only", { kind: "task", id: "gone" }, null, root),
+      mockCommands.tesseraRunOn("notes-only", { kind: "task", id: "gone" }, null, generation),
       "Notes only isn't set up to run on this",
     );
-    await refused(
-      mockCommands.tesseraRunOn("extract", note("On/A.md"), null, "/other"),
-      "The vault changed. Try again.",
-    );
-    await expect(mockCommands.tesseraRunOn("missing", note("On/A.md"), null, root)).rejects.toMatchObject({
+    await expect(
+      mockCommands.tesseraRunOn("extract", note("On/A.md"), null, `${generation}-old`),
+    ).rejects.toMatchObject({
+      code: "stale_session",
+    });
+    await expect(mockCommands.tesseraRunOn("missing", note("On/A.md"), null, generation)).rejects.toMatchObject({
       code: "not_found",
     });
 
-    const [task] = await mockCommands.plannerTasks(false, false);
+    const [task] = await mockCommands.plannerTasks(false, false, "");
     const onTask = await on({ kind: "task", id: task.id });
     expect(await run(onTask.id)).toMatchObject({
       status: "running",
@@ -1016,17 +1025,17 @@ describe("browser mock integrations", () => {
   });
 
   it("skips a waiting run whose workflow no longer runs on that kind of item", async () => {
-    const root = (await mockCommands.currentVault())!.root;
+    const generation = (await mockCommands.currentVault())?.session?.generation ?? "";
     const path = "Agents/Edited.md";
-    const { hash } = await mockCommands.createFile(path, "---\nrun-on: [note, selection]\n---\nGo.", null);
-    await mockCommands.createFile("Edited/A.md", "# A", null);
+    const { hash } = await mockCommands.createFile(path, "---\nrun-on: [note, selection]\n---\nGo.", "");
+    await mockCommands.createFile("Edited/A.md", "# A", "");
     const note = { kind: "note", path: "Edited/A.md" } as const;
-    const first = await mockCommands.tesseraRunOn("edited", note, null, root);
-    const second = await mockCommands.tesseraRunOn("edited", note, null, root);
+    const first = await mockCommands.tesseraRunOn("edited", note, null, generation);
+    const second = await mockCommands.tesseraRunOn("edited", note, null, generation);
     expect(second.waiting).toBe(true);
     await mockCommands.writeFile(path, "---\nrun-on: selection\n---\nGo.", hash, "");
     finishMockRun(first.id);
-    const { runs } = await mockCommands.tesseraStatus();
+    const { runs } = await mockCommands.tesseraStatus(generation);
     expect(runs.find((r) => r.id === second.id)).toMatchObject({
       status: "skipped",
       error: "Edited isn't set up to run on this",
@@ -1034,18 +1043,18 @@ describe("browser mock integrations", () => {
   });
 
   it("skips a run waiting on a subtask once its parent task is archived", async () => {
-    const root = (await mockCommands.currentVault())!.root;
-    await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", null);
+    const generation = (await mockCommands.currentVault())?.session?.generation ?? "";
+    await mockCommands.createFile("Agents/Sort.md", "---\nrun-on: task\n---\nGo.", "");
     const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
-    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null });
-    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id });
-    const on = (id: string) => mockCommands.tesseraRunOn("sort", { kind: "task", id }, null, root);
+    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null }, "");
+    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id }, "");
+    const on = (id: string) => mockCommands.tesseraRunOn("sort", { kind: "task", id }, null, generation);
     const first = await on(parent.id);
     const second = await on(child.id);
     expect(second.waiting).toBe(true);
-    await mockCommands.plannerArchiveTask(parent.id, parent.revision);
+    await mockCommands.plannerArchiveTask(parent.id, parent.revision, "");
     finishMockRun(first.id);
-    const { runs } = await mockCommands.tesseraStatus();
+    const { runs } = await mockCommands.tesseraStatus(generation);
     const error = "This task is no longer on the Board.";
     expect(runs.find((r) => r.id === second.id)).toMatchObject({ status: "skipped", error });
     await expect(on(child.id)).rejects.toMatchObject({ code: "invalid", message: error });
@@ -1059,7 +1068,7 @@ describe("browser mock integrations", () => {
     expect(await invoke("proposal_content", { id: 99999 })).toBeNull();
     expect(await invoke("proposal_base", { id: createdId })).toBeNull();
     expect(await invoke<Array<unknown>>("proposals", { includeDecided: false })).toHaveLength(3);
-    await invoke("write_file", { path: "Welcome.md", content: "changed", expectedHash: null, root: "/mock/coverage" });
+    await invoke("write_file", { path: "Welcome.md", content: "changed", expectedHash: null, root: "/mock/vault" });
     await rejects("accept_proposal", { id: editedId, force: false, content: null }, "conflict");
     await invoke("accept_proposal", { id: editedId, force: true, content: "override" });
     await invoke("accept_proposal", { id: createdId, force: false, content: "custom" });
@@ -1098,5 +1107,105 @@ describe("browser mock integrations", () => {
     expect(await invoke("update_status")).toMatchObject({ running: true });
     await invoke("cancel_update");
     await invoke("cancel_update");
+  });
+});
+
+describe("browser mock planner ordering", () => {
+  it("places a task or an epic before another one and renumbers when no gap is left, as the core does", async () => {
+    const make = (title: string) =>
+      mockCommands.plannerCreateTask(
+        {
+          epic_id: null,
+          parent_id: null,
+          title,
+          description: "",
+          status: "blocked",
+          due_date: null,
+          estimate_minutes: null,
+        },
+        "",
+      );
+    const a = await make("Ordering A"),
+      b = await make("Ordering B");
+    let c = await make("Ordering C");
+    c = await mockCommands.plannerMoveTask(
+      c.id,
+      {
+        expected_revision: c.revision,
+        epic_id: null,
+        parent_id: null,
+        status: "blocked",
+        position: a.position + 1,
+      },
+      "",
+    );
+    const moved = await mockCommands.plannerMoveTask(
+      b.id,
+      {
+        expected_revision: b.revision,
+        epic_id: null,
+        parent_id: null,
+        status: "blocked",
+        position: 0,
+        before_id: c.id,
+      },
+      "",
+    );
+    const column = (await mockCommands.plannerTasks(false, false, "")).filter((task) =>
+      task.title.startsWith("Ordering"),
+    );
+    expect(column.map((task) => [task.title, task.position])).toEqual([
+      ["Ordering A", 1024],
+      ["Ordering B", 2048],
+      ["Ordering C", 3072],
+    ]);
+    expect(moved.position).toBe(2048);
+    await expect(
+      mockCommands.plannerMoveTask(
+        a.id,
+        {
+          expected_revision: a.revision,
+          epic_id: null,
+          parent_id: null,
+          status: "blocked",
+          position: 0,
+          before_id: "missing",
+        },
+        "",
+      ),
+    ).rejects.toMatchObject({ code: "invalid" });
+
+    const first = await mockCommands.plannerCreateEpic({ title: "First", description: "", color: "blue" }, ""),
+      second = await mockCommands.plannerCreateEpic({ title: "Second", description: "", color: "blue" }, "");
+    await mockCommands.plannerUpdateEpic(second.id, { expected_revision: second.revision, before_id: first.id }, "");
+    const epics = await mockCommands.plannerEpics(false, false, "");
+    expect(epics.map((epic) => epic.title).slice(-2)).toEqual(["Second", "First"]);
+  });
+});
+
+describe("browser mock planner vault sessions", () => {
+  it("refuses planner calls from an earlier activation after switching A, B and back to A", async () => {
+    const first = (await mockCommands.openVault("/a")).session!.generation;
+    await mockCommands.openVault("/b");
+    const current = (await mockCommands.openVault("/a")).session!.generation;
+    const input = {
+      epic_id: null,
+      parent_id: null,
+      title: "Late",
+      description: "",
+      status: "new" as const,
+      due_date: null,
+      estimate_minutes: null,
+    };
+    const before = (await mockCommands.plannerTasks(true, true, current)).length;
+    await expect(mockCommands.plannerCreateTask(input, first)).rejects.toMatchObject({ code: "stale_session" });
+    await expect(mockCommands.plannerTasks(false, false, first)).rejects.toMatchObject({ code: "stale_session" });
+    await expect(invoke("planner_summary", { generation: first })).rejects.toMatchObject({ code: "stale_session" });
+    expect(await mockCommands.plannerTasks(true, true, current)).toHaveLength(before);
+    // Unlike the app, which refuses it, the mock accepts an empty generation: test fixtures
+    // without a session send one (see `checkGeneration`).
+    await mockCommands.plannerCreateTask(input, "");
+    await mockCommands.plannerCreateTask(input, current);
+    expect(await mockCommands.plannerTasks(true, true, current)).toHaveLength(before + 2);
   });
 });

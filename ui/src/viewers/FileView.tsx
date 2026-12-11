@@ -36,12 +36,37 @@ export function FileView({ path, paneId }: { path: string; paneId?: string }) {
   return (
     <div className="file-view">
       <ConflictBar buffer={buffer} />
-      {buffer.error && !buffer.deleted && buffer.content === null && buffer.kind === "other" ? (
+      {buffer.deleted && buffer.content === null ? (
+        <MissingFile path={path} paneId={paneId} />
+      ) : buffer.error && !buffer.deleted && buffer.content === null && buffer.kind === "other" ? (
         <Unsupported path={path} message={buffer.error} />
       ) : (
         <ViewerBoundary buffer={buffer} paneId={paneId} />
       )}
     </div>
+  );
+}
+
+/** Closes `path`'s tab in `paneId`, or in the first pane showing it. */
+function closeTabOf(path: string, paneId?: string) {
+  const ws = useWorkspace.getState();
+  const pane = ws.panes.find((p) => p.id === paneId) ?? ws.panes.find((p) => p.tabs.includes(path));
+  if (pane) ws.closeTab(pane.id, path);
+}
+
+/** A tab whose file isn't there any more (deleted or moved outside Mosaic while it wasn't shown). */
+function MissingFile({ path, paneId }: { path: string; paneId?: string }) {
+  return (
+    <DesignSystemScope className="document-state">
+      <Notice>
+        <strong>This file no longer exists.</strong> “{path.split("/").pop()}” was deleted or moved outside Mosaic.
+      </Notice>
+      <div className="document-state-actions">
+        <Button variant="secondary" onClick={() => closeTabOf(path, paneId)}>
+          Close tab
+        </Button>
+      </div>
+    </DesignSystemScope>
   );
 }
 
@@ -69,15 +94,7 @@ function ViewerBoundary({ buffer, paneId }: { buffer: Buffer; paneId?: string })
                 Open as text
               </Button>
             )}
-            <Button
-              variant="secondary"
-              onClick={() => {
-                const ws = useWorkspace.getState();
-                const pane =
-                  ws.panes.find((p) => p.id === paneId) ?? ws.panes.find((p) => p.tabs.includes(buffer.path));
-                if (pane) ws.closeTab(pane.id, buffer.path);
-              }}
-            >
+            <Button variant="secondary" onClick={() => closeTabOf(buffer.path, paneId)}>
               Close tab
             </Button>
           </div>

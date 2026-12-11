@@ -91,11 +91,26 @@ static TASK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static TASK_DUE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"📅\s*(\d{4}-\d{2}-\d{2})").unwrap());
-static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s{0,3}(`{3,}|~{3,})").unwrap());
+static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ \t]*)(`{3,}|~{3,})").unwrap());
+static LIST_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)").unwrap());
+
+/// Where a wiki link's target ends in `inner`: at its `#heading`, `^block` or `|alias`, and before
+/// the backslash of a `\|` (the pipe escaped inside a table cell, as Obsidian and Mosaic write it).
+fn wiki_target_len(inner: &str) -> usize {
+    match inner.find(['#', '^', '|']) {
+        Some(i) if inner[..i].ends_with('\\') && inner[i..].starts_with('|') => i - 1,
+        Some(i) => i,
+        None => inner.len(),
+    }
+}
 
 pub fn split_wiki_inner(inner: &str) -> (String, Option<String>, Option<String>, Option<String>) {
     let (rest, alias) = match inner.split_once('|') {
-        Some((a, b)) => (a, Some(b.trim().to_string()).filter(|s| !s.is_empty())),
+        Some((a, b)) => (
+            a.strip_suffix('\\').unwrap_or(a),
+            Some(b.trim().to_string()).filter(|s| !s.is_empty()),
+        ),
         None => (inner, None),
     };
     let (rest, block) = match rest.split_once('^') {
@@ -241,9 +256,10 @@ pub fn tags_in(text: &str) -> Vec<String> {
 
 pub fn parse(text: &str) -> Parsed {
     let mut p = Parsed::default();
-    let mut body_start = 0;
-    if let Some((end, yaml)) = frontmatter_span(text) {
-        body_start = end;
+    // A UTF-8 byte order mark is not part of the note; offsets still count it.
+    let mut body_start = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    if let Some((end, yaml)) = frontmatter_span(&text[body_start..]) {
+        body_start += end;
         if let Ok(serde_norway::Value::Mapping(map)) =
             serde_norway::from_str::<serde_norway::Value>(&yaml)
         {
@@ -265,14 +281,21 @@ pub fn parse(text: &str) -> Parsed {
     // Open list items above the current line, as (indent width, task line): a task's parent is
     // the nearest one indented less.
     let mut task_stack: Vec<(usize, usize)> = Vec::new();
+    // Inside a list item, a fence may be indented past 3 spaces and is still a fence.
+    let mut in_list = false;
     for (i, raw_line) in text[body_start..].split_inclusive('\n').enumerate() {
         let line_no = body_line_offset + i + 1;
         let line_start = offset;
         offset += raw_line.len();
         let line = raw_line.trim_end_matches(['\n', '\r']);
 
-        if let Some(m) = FENCE.captures(line) {
-            let marker = &m[1];
+        let indent_width =
+            |ws: &str| -> usize { ws.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum() };
+        if let Some(m) = FENCE
+            .captures(line)
+            .filter(|m| in_list || indent_width(&m[1]) <= 3)
+        {
+            let marker = &m[2];
             match &fence {
                 None => {
                     fence = Some(marker.to_string());
@@ -288,6 +311,11 @@ pub fn parse(text: &str) -> Parsed {
         if fence.is_some() {
             continue;
         }
+        if LIST_ITEM.is_match(line) {
+            in_list = true;
+        } else if !line.starts_with([' ', '\t']) && !line.trim().is_empty() {
+            in_list = false;
+        }
 
         if let Some(h) = HEADING.captures(line) {
             p.headings.push(Heading {
@@ -300,7 +328,7 @@ pub fn parse(text: &str) -> Parsed {
             p.block_ids.push(b[1].to_string());
         }
         if let Some(t) = TASK.captures(line) {
-            let indent: usize = t[1].chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
+            let indent = indent_width(&t[1]);
             while task_stack.last().is_some_and(|(w, _)| *w >= indent) {
                 task_stack.pop();
             }
@@ -325,7 +353,7 @@ pub fn parse(text: &str) -> Parsed {
             let whole = c.get(0).unwrap();
             let inner = c.get(2).unwrap();
             let (target, heading, block, alias) = split_wiki_inner(inner.as_str());
-            let target_len = inner.as_str().find(['#', '^', '|']).unwrap_or(inner.len());
+            let target_len = wiki_target_len(inner.as_str());
             taken.push((whole.start(), whole.end()));
             p.links.push(Link {
                 kind: LinkKind::Wiki,
@@ -352,6 +380,8 @@ pub fn parse(text: &str) -> Parsed {
             }
             let url_m = c.get(3).unwrap();
             let url = url_m.as_str().trim_start_matches('<').trim_end_matches('>');
+            // Taken even when skipped, so `[Install](#install)` doesn't read as a tag.
+            taken.push((whole.start(), whole.end()));
             if is_external(url) || url.starts_with('#') {
                 continue;
             }
@@ -360,7 +390,6 @@ pub fn parse(text: &str) -> Parsed {
                 None => (url, None),
             };
             let angle = usize::from(url_m.as_str().starts_with('<'));
-            taken.push((whole.start(), whole.end()));
             p.links.push(Link {
                 kind: LinkKind::Markdown,
                 target: percent_decode(path_part),
@@ -405,6 +434,69 @@ pub fn title(parsed: &Parsed, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+
+    /// The cases in `fixtures/markdown.json`, which the UI's `parse.test.ts` reads too.
+    #[test]
+    fn parses_the_shared_cases() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../fixtures/markdown.json")).unwrap();
+        for c in cases["wikiInner"].as_array().unwrap() {
+            let (target, heading, block, alias) = split_wiki_inner(c["inner"].as_str().unwrap());
+            assert_eq!(
+                json!({"target": target, "heading": heading, "block": block, "alias": alias}),
+                json!({"target": c["target"], "heading": c["heading"], "block": c["block"], "alias": c["alias"]}),
+                "{}",
+                c["why"]
+            );
+        }
+        for c in cases["lineTags"].as_array().unwrap() {
+            assert_eq!(
+                json!(tags_in(c["line"].as_str().unwrap())),
+                c["tags"],
+                "{}",
+                c["why"]
+            );
+        }
+        for c in cases["notes"].as_array().unwrap() {
+            let text = c["text"].as_str().unwrap();
+            let p = parse(text);
+            let why = &c["why"];
+            if let Some(tags) = c.get("tags") {
+                assert_eq!(&json!(p.tags), tags, "{why}");
+            }
+            if let Some(aliases) = c.get("aliases") {
+                assert_eq!(&json!(p.aliases), aliases, "{why}");
+            }
+            if let Some(t) = c.get("title") {
+                assert_eq!(json!(title(&p, "x.md")), *t, "{why}");
+            }
+            if let Some(links) = c.get("links") {
+                let got: Vec<Value> = p
+                    .links
+                    .iter()
+                    .map(|l| {
+                        json!({
+                            "target": l.target,
+                            "heading": l.heading,
+                            "alias": l.alias,
+                            "embed": l.embed,
+                            "targetText": &text[l.target_range.0..l.target_range.1],
+                        })
+                    })
+                    .collect();
+                assert_eq!(&json!(got), links, "{why}");
+            }
+            if let Some(tasks) = c.get("tasks") {
+                let got: Vec<Value> = p
+                    .tasks
+                    .iter()
+                    .map(|t| json!([t.line, t.mark.to_string(), t.text]))
+                    .collect();
+                assert_eq!(&json!(got), tasks, "{why}");
+            }
+        }
+    }
 
     #[test]
     fn tasks_with_subtasks_marks_and_due_dates() {

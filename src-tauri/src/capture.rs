@@ -18,8 +18,8 @@ const MAIN: &str = "main";
 pub(crate) struct CaptureState {
     /// The registered global shortcut, if any.
     shortcut: Mutex<Option<Shortcut>>,
-    /// Whether Mosaic was the active app when the window opened: if not, dismissing it hides Mosaic
-    /// again so the app the user was in comes back.
+    /// Whether Mosaic was the active app when the window opened: if not, dismissing it hands the
+    /// focus back to the app the user was in.
     app_was_active: AtomicBool,
 }
 
@@ -80,8 +80,25 @@ pub(crate) fn show(app: &AppHandle) {
     let _ = window.set_focus();
 }
 
+#[derive(Debug, PartialEq)]
+enum AfterDismiss {
+    /// Mosaic was in front before, or its main window is now: it stays the active app.
+    Stay,
+    /// Give the focus back to the app the user was in. Mosaic's windows stay where they are:
+    /// hiding the app would also hide a main window the user could see beside that app.
+    ReturnToPreviousApp,
+}
+
+fn after_dismiss(was_active: bool, main_focused: bool) -> AfterDismiss {
+    if was_active || main_focused {
+        AfterDismiss::Stay
+    } else {
+        AfterDismiss::ReturnToPreviousApp
+    }
+}
+
 /// Closes the form on purpose (Esc, after saving, the shortcut again). If Mosaic wasn't active
-/// before, it goes back behind the app the user was in.
+/// before, the app the user was in becomes active again.
 pub(crate) fn dismiss(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
@@ -90,13 +107,24 @@ pub(crate) fn dismiss(app: &AppHandle) {
         .state::<CaptureState>()
         .app_was_active
         .load(Ordering::SeqCst);
-    #[cfg(target_os = "macos")]
-    if !was_active && !main_focused(app) {
-        let _ = app.hide();
+    if after_dismiss(was_active, main_focused(app)) == AfterDismiss::ReturnToPreviousApp {
+        return_to_previous_app(app);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = was_active;
 }
+
+/// `[NSApp deactivate]`: the previously active app comes to the front, and Mosaic's visible
+/// windows stay visible (unlike `hide:`).
+#[cfg(target_os = "macos")]
+fn return_to_previous_app(app: &AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            objc2_app_kit::NSApplication::sharedApplication(mtm).deactivate();
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn return_to_previous_app(_app: &AppHandle) {}
 
 /// The global shortcut: opens the form, or dismisses it when it's the window in front.
 pub(crate) fn toggle(app: &AppHandle) {
@@ -198,6 +226,17 @@ mod tests {
         assert_eq!(
             s,
             Shortcut::new(Some(Modifiers::ALT | Modifiers::SUPER), Code::KeyN)
+        );
+    }
+
+    #[test]
+    fn dismissing_never_hides_mosaic_but_returns_to_the_app_the_user_was_in() {
+        assert_eq!(after_dismiss(true, false), AfterDismiss::Stay);
+        assert_eq!(after_dismiss(false, true), AfterDismiss::Stay);
+        // Mosaic's main window may still be visible beside the other app; it must stay visible.
+        assert_eq!(
+            after_dismiss(false, false),
+            AfterDismiss::ReturnToPreviousApp
         );
     }
 

@@ -1,6 +1,7 @@
 /target
 node_modules/
 ui/dist/
+ui/dist-maps/
 src-tauri/gen/
 .DS_Store
 *.log
@@ -11,3 +12,4 @@ coverage/
 ui/coverage/
 ui/coverage-unit/
 ui/.nyc_output/
+__pycache__/

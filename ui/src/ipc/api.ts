@@ -54,8 +54,8 @@ export const api = {
     opening = next;
     return next;
   },
-  indexHealth: (root: string) => cmd.indexHealth(root),
-  rebuildIndex: (root: string) => cmd.rebuildIndex(root),
+  indexHealth: (generation = sessionGeneration()) => cmd.indexHealth(generation),
+  rebuildIndex: (generation = sessionGeneration()) => cmd.rebuildIndex(generation),
   currentVault: () => cmd.currentVault(),
   lastVault: () => cmd.lastVault(),
   createVault: (parent: string, name: string) => cmd.createVault(parent, name),
@@ -63,26 +63,31 @@ export const api = {
   forgetVault: (path: string) => cmd.forgetVault(path),
   bookmarks: () => cmd.getBookmarks(),
   setBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.setBookmarks(paths, generation),
+  /** Bookmarks all of `paths`, or removes them all when each is bookmarked; returns the stored list. */
+  toggleBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.toggleBookmarks(paths, generation),
   copy: (from: string, to: string, generation = sessionGeneration()) => cmd.copyPath(from, to, generation),
   importFile,
   list: (dir = "", recursive = false, includeHidden = false) => cmd.listDir(dir, recursive, includeHidden),
   read: (path: string) => cmd.readFile(path),
   /** A hidden file, view-only, while "Show hidden files and folders" is on (see hidden.ts). */
   readHidden: (path: string) => cmd.readHiddenFile(path),
-  create: (path: string, content = "", root?: string) => cmd.createFile(path, content, root ?? null),
+  create: (path: string, content = "", generation = sessionGeneration()) => cmd.createFile(path, content, generation),
   templateConfig: () => cmd.templateConfig(),
   // The core serializes every field; `#[serde(default)]` only makes them optional when it reads.
   vaultPreferences: () => cmd.vaultPreferences() as Promise<VaultPreferences>,
-  setVaultPreferences: (root: string, patch: Partial<VaultPreferences>) => cmd.setVaultPreferences(patch, root),
-  setTemplateConfig: (config: TemplateConfig) => cmd.setTemplateConfig(config),
+  setVaultPreferences: (patch: Partial<VaultPreferences>, generation = sessionGeneration()) =>
+    cmd.setVaultPreferences(patch, generation),
+  setTemplateConfig: (config: TemplateConfig, generation = sessionGeneration()) =>
+    cmd.setTemplateConfig(config, generation),
   templates: (path: string | null = null) => cmd.listTemplates(path),
   renderTemplate: (request: TemplateRequest) => cmd.renderTemplate(request),
-  createNote: (request: TemplateRequest) => cmd.createNote(request),
+  createNote: (request: TemplateRequest, generation = sessionGeneration()) => cmd.createNote(request, generation),
   templateStarters: () => cmd.templateStarters(),
   write: (path: string, content: string, expectedHash?: string | null, generation = sessionGeneration()) =>
     cmd.writeFile(path, content, expectedHash ?? null, generation),
   /** Adds text at the end of a note (on a new line), creating the note if it's missing. */
-  append: (path: string, content: string, root?: string) => cmd.appendFile(path, content, root ?? null),
+  append: (path: string, content: string, generation = sessionGeneration()) =>
+    cmd.appendFile(path, content, generation),
   mkdir: (path: string, generation = sessionGeneration()) => cmd.makeDir(path, generation),
   rename: (from: string, to: string, generation = sessionGeneration()) => cmd.renamePath(from, to, generation),
   unfinishedRenames: () => cmd.unfinishedRenames(),
@@ -113,102 +118,165 @@ export const api = {
   /** The agents in the vault's Agents/ folder. */
   agents: () => cmd.agents(),
   /** Mirrors the agents into the vault's .claude/skills/ for Claude Code. */
-  mirrorAgents: () => cmd.mirrorAgents(),
-  tesseraStatus: () => cmd.tesseraStatus(),
+  mirrorAgents: (generation = sessionGeneration()) => cmd.mirrorAgents(generation),
+  // Every workflow command is bound to the activation it is meant for, like the vault writes above.
+  tesseraStatus: (generation = sessionGeneration()) => cmd.tesseraStatus(generation),
   /** Run now. `reply` answers the workflow's question: null if it wasn't asked, "" if left blank. */
-  tesseraRun: (name: string, reply: string | null = null) => cmd.tesseraRun(name, reply),
-  /** Runs a workflow on one item of the vault at `root`; it waits while the workflow is busy. */
-  tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, root: string) =>
-    cmd.tesseraRunOn(name, subject, reply, root),
+  tesseraRun: (name: string, reply: string | null = null, generation = sessionGeneration()) =>
+    cmd.tesseraRun(name, reply, generation),
+  /** Runs a workflow on one item of the activation the person chose it in; it waits while the workflow is busy. */
+  tesseraRunOn: (name: string, subject: RunSubject, reply: string | null, generation = sessionGeneration()) =>
+    cmd.tesseraRunOn(name, subject, reply, generation),
   /** Cancels a run that is still waiting; refused once it has started. */
-  tesseraCancelWaiting: (id: number) => cmd.tesseraCancelWaiting(id),
-  tesseraTestEvent: (name: string, path: string) => cmd.tesseraTestEvent(name, path),
-  tesseraPauseAll: (paused: boolean) => cmd.tesseraPauseAll(paused),
-  tesseraPauseAgent: (name: string, paused: boolean) => cmd.tesseraPauseAgent(name, paused),
-  tesseraSetMaxChainDepth: (depth: number) => cmd.tesseraSetMaxChainDepth(depth),
+  tesseraCancelWaiting: (id: number, generation = sessionGeneration()) => cmd.tesseraCancelWaiting(id, generation),
+  tesseraStop: (id: number, generation = sessionGeneration()) => cmd.tesseraStop(id, generation),
+  tesseraTranscript: (id: number, generation = sessionGeneration()) => cmd.tesseraTranscript(id, generation),
+  tesseraDismissNotice: (generation = sessionGeneration()) => cmd.tesseraDismissNotice(generation),
+  tesseraTestEvent: (name: string, path: string, generation = sessionGeneration()) =>
+    cmd.tesseraTestEvent(name, path, generation),
+  tesseraPauseAll: (paused: boolean, generation = sessionGeneration()) => cmd.tesseraPauseAll(paused, generation),
+  tesseraPauseAgent: (name: string, paused: boolean, generation = sessionGeneration()) =>
+    cmd.tesseraPauseAgent(name, paused, generation),
+  tesseraSetMaxChainDepth: (depth: number, generation = sessionGeneration()) =>
+    cmd.tesseraSetMaxChainDepth(depth, generation),
+  tesseraSetMaxRunMinutes: (minutes: number, generation = sessionGeneration()) =>
+    cmd.tesseraSetMaxRunMinutes(minutes, generation),
   /** Workflow definitions that can't run on their own on this Mac until the person allows them. */
-  tesseraPendingApprovals: () => cmd.tesseraPendingApprovals(),
-  /** Allows definitions, exactly as shown or as just saved (path and content hash), to run on their own. */
+  tesseraPendingApprovals: (generation = sessionGeneration()) => cmd.tesseraPendingApprovals(generation),
   tesseraApprove: (items: WorkflowApproval[], generation = sessionGeneration()) =>
     cmd.tesseraApprove(items, generation),
   /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */
   days: (from: string, to: string, today: string) => cmd.days(from, to, today),
   /** Moves the open tasks of the last daily note before `day` into `path` (created with `newNote`). */
-  carryOver: (day: string, path: string | null, newNote: string | null) => cmd.carryOver(day, path, newNote),
+  carryOver: (day: string, path: string | null, newNote: string | null, generation = sessionGeneration()) =>
+    cmd.carryOver(day, path, newNote, generation),
   /** Ticks or unticks the task on `line` of a note; `conflict` when that line changed. */
-  setTask: (path: string, line: number, text: string, done: boolean) => cmd.setTask(path, line, text, done),
-  setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string) =>
-    cmd.setTaskWorkflow(path, line, text, expectedState, next),
-  plannerSummary: () => cmd.plannerSummary(),
-  plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string) =>
-    cmd.plannerActivity(entityKind, entityId),
-  plannerEpics: (includeArchived = false, includeTrashed = false) => cmd.plannerEpics(includeArchived, includeTrashed),
-  plannerTasks: (includeArchived = false, includeTrashed = false) => cmd.plannerTasks(includeArchived, includeTrashed),
-  createPlannerEpic: (input: CreatePlannerEpic) => cmd.plannerCreateEpic(input),
-  updatePlannerEpic: (id: string, input: UpdatePlannerEpic) => cmd.plannerUpdateEpic(id, input),
-  archivePlannerEpic: (id: string, expectedRevision: number) => cmd.plannerArchiveEpic(id, expectedRevision),
-  restorePlannerEpic: (id: string, expectedRevision: number) => cmd.plannerRestoreEpic(id, expectedRevision),
-  trashPlannerEpic: (id: string, expectedRevision: number) => cmd.plannerTrashEpic(id, expectedRevision),
-  createPlannerTask: (input: CreatePlannerTask) => cmd.plannerCreateTask(input),
-  updatePlannerTask: (id: string, input: UpdatePlannerTask) => cmd.plannerUpdateTask(id, input),
-  movePlannerTask: (id: string, input: MovePlannerTask) => cmd.plannerMoveTask(id, input),
+  setTask: (path: string, line: number, text: string, done: boolean, generation = sessionGeneration()) =>
+    cmd.setTask(path, line, text, done, generation),
+  setTaskWorkflow: (
+    path: string,
+    line: number,
+    text: string,
+    expectedState: string,
+    next: string,
+    generation = sessionGeneration(),
+  ) => cmd.setTaskWorkflow(path, line, text, expectedState, next, generation),
+  plannerSummary: (generation = sessionGeneration()) => cmd.plannerSummary(generation),
+  plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string, generation = sessionGeneration()) =>
+    cmd.plannerActivity(entityKind, entityId, generation),
+  plannerEpics: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
+    cmd.plannerEpics(includeArchived, includeTrashed, generation),
+  plannerTasks: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
+    cmd.plannerTasks(includeArchived, includeTrashed, generation),
+  createPlannerEpic: (input: CreatePlannerEpic, generation = sessionGeneration()) =>
+    cmd.plannerCreateEpic(input, generation),
+  updatePlannerEpic: (id: string, input: UpdatePlannerEpic, generation = sessionGeneration()) =>
+    cmd.plannerUpdateEpic(id, input, generation),
+  archivePlannerEpic: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerArchiveEpic(id, expectedRevision, generation),
+  restorePlannerEpic: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerRestoreEpic(id, expectedRevision, generation),
+  trashPlannerEpic: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerTrashEpic(id, expectedRevision, generation),
+  createPlannerTask: (input: CreatePlannerTask, generation = sessionGeneration()) =>
+    cmd.plannerCreateTask(input, generation),
+  updatePlannerTask: (id: string, input: UpdatePlannerTask, generation = sessionGeneration()) =>
+    cmd.plannerUpdateTask(id, input, generation),
+  movePlannerTask: (id: string, input: MovePlannerTask, generation = sessionGeneration()) =>
+    cmd.plannerMoveTask(id, input, generation),
   completePlannerTask: (
     id: string,
     expectedRevision: number,
     allowIncompleteSubtasks: boolean,
     futureSessions: "cancel" | "keep" = "cancel",
-  ) => cmd.plannerCompleteTask(id, expectedRevision, allowIncompleteSubtasks, futureSessions),
-  reopenPlannerTask: (id: string, expectedRevision: number) => cmd.plannerReopenTask(id, expectedRevision),
-  archivePlannerTask: (id: string, expectedRevision: number) => cmd.plannerArchiveTask(id, expectedRevision),
-  restorePlannerTask: (id: string, expectedRevision: number) => cmd.plannerRestoreTask(id, expectedRevision),
-  trashPlannerTask: (id: string, expectedRevision: number) => cmd.plannerTrashTask(id, expectedRevision),
+    generation = sessionGeneration(),
+  ) => cmd.plannerCompleteTask(id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation),
+  reopenPlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerReopenTask(id, expectedRevision, generation),
+  archivePlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerArchiveTask(id, expectedRevision, generation),
+  restorePlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerRestoreTask(id, expectedRevision, generation),
+  trashPlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerTrashTask(id, expectedRevision, generation),
   /** Sets a Board task's reminder (an RFC 3339 instant), or clears it with null. */
-  setPlannerTaskReminder: (id: string, expectedRevision: number, remindAt: string | null) =>
-    cmd.plannerSetTaskReminder(id, expectedRevision, remindAt),
-  plannerTodos: () => cmd.plannerTodos(),
-  createPlannerTodo: (input: CreatePlannerTodo) => cmd.plannerCreateTodo(input),
-  updatePlannerTodo: (id: string, input: UpdatePlannerTodo) => cmd.plannerUpdateTodo(id, input),
-  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null) =>
-    cmd.plannerMoveTodo(id, expectedRevision, beforeId),
-  deletePlannerTodo: (id: string, expectedRevision: number) => cmd.plannerDeleteTodo(id, expectedRevision),
-  clearCompletedPlannerTodos: () => cmd.plannerClearCompletedTodos(),
+  setPlannerTaskReminder: (
+    id: string,
+    expectedRevision: number,
+    remindAt: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.plannerSetTaskReminder(id, expectedRevision, remindAt, generation),
+  plannerTodos: (generation = sessionGeneration()) => cmd.plannerTodos(generation),
+  createPlannerTodo: (input: CreatePlannerTodo, generation = sessionGeneration()) =>
+    cmd.plannerCreateTodo(input, generation),
+  updatePlannerTodo: (id: string, input: UpdatePlannerTodo, generation = sessionGeneration()) =>
+    cmd.plannerUpdateTodo(id, input, generation),
+  movePlannerTodo: (id: string, expectedRevision: number, beforeId: string | null, generation = sessionGeneration()) =>
+    cmd.plannerMoveTodo(id, expectedRevision, beforeId, generation),
+  deletePlannerTodo: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerDeleteTodo(id, expectedRevision, generation),
+  clearCompletedPlannerTodos: (generation = sessionGeneration()) => cmd.plannerClearCompletedTodos(generation),
   /** Sets a to-do's reminder (an RFC 3339 instant), or clears it with null. */
-  setPlannerTodoReminder: (id: string, expectedRevision: number, remindAt: string | null) =>
-    cmd.plannerSetTodoReminder(id, expectedRevision, remindAt),
-  plannerWorkSessions: (taskId: string | null = null, includeCancelled = false) =>
-    cmd.plannerWorkSessions(taskId, includeCancelled),
-  createPlannerWorkSession: (input: CreatePlannerWorkSession) => cmd.plannerCreateWorkSession(input),
-  updatePlannerWorkSession: (id: string, input: UpdatePlannerWorkSession) => cmd.plannerUpdateWorkSession(id, input),
-  cancelPlannerWorkSession: (id: string, expectedRevision: number) =>
-    cmd.plannerCancelWorkSession(id, expectedRevision),
-  plannerCalendarRange: (from: string, to: string) => cmd.plannerCalendarRange(from, to),
-  plannerEvents: (includeArchived = false, includeTrashed = false) =>
-    cmd.plannerEvents(includeArchived, includeTrashed),
-  createPlannerEvent: (input: CreatePlannerEvent) => cmd.plannerCreateEvent(input),
-  updatePlannerEvent: (id: string, input: UpdatePlannerEvent) => cmd.plannerUpdateEvent(id, input),
-  archivePlannerEvent: (id: string, expectedRevision: number) => cmd.plannerArchiveEvent(id, expectedRevision),
-  restorePlannerEvent: (id: string, expectedRevision: number) => cmd.plannerRestoreEvent(id, expectedRevision),
-  trashPlannerEvent: (id: string, expectedRevision: number) => cmd.plannerTrashEvent(id, expectedRevision),
-  cancelPlannerEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string) =>
-    cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey),
+  setPlannerTodoReminder: (
+    id: string,
+    expectedRevision: number,
+    remindAt: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.plannerSetTodoReminder(id, expectedRevision, remindAt, generation),
+  plannerWorkSessions: (taskId: string | null = null, includeCancelled = false, generation = sessionGeneration()) =>
+    cmd.plannerWorkSessions(taskId, includeCancelled, generation),
+  createPlannerWorkSession: (input: CreatePlannerWorkSession, generation = sessionGeneration()) =>
+    cmd.plannerCreateWorkSession(input, generation),
+  updatePlannerWorkSession: (id: string, input: UpdatePlannerWorkSession, generation = sessionGeneration()) =>
+    cmd.plannerUpdateWorkSession(id, input, generation),
+  cancelPlannerWorkSession: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerCancelWorkSession(id, expectedRevision, generation),
+  plannerCalendarRange: (from: string, to: string, generation = sessionGeneration()) =>
+    cmd.plannerCalendarRange(from, to, generation),
+  plannerEvents: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
+    cmd.plannerEvents(includeArchived, includeTrashed, generation),
+  createPlannerEvent: (input: CreatePlannerEvent, generation = sessionGeneration()) =>
+    cmd.plannerCreateEvent(input, generation),
+  updatePlannerEvent: (id: string, input: UpdatePlannerEvent, generation = sessionGeneration()) =>
+    cmd.plannerUpdateEvent(id, input, generation),
+  archivePlannerEvent: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerArchiveEvent(id, expectedRevision, generation),
+  restorePlannerEvent: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerRestoreEvent(id, expectedRevision, generation),
+  trashPlannerEvent: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
+    cmd.plannerTrashEvent(id, expectedRevision, generation),
+  cancelPlannerEventOccurrence: (
+    seriesId: string,
+    expectedRevision: number,
+    occurrenceKey: string,
+    generation = sessionGeneration(),
+  ) => cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey, generation),
   replacePlannerEventOccurrence: (
     seriesId: string,
     expectedRevision: number,
     occurrenceKey: string,
     input: CreatePlannerEvent,
-  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input),
+    generation = sessionGeneration(),
+  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input, generation),
   previewPlannerIcal: (
     content: string,
     sourceKind = "ics-file",
     fallbackTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-  ) => cmd.plannerIcalPreview(sourceKind, content, fallbackTimezone),
-  importPlannerIcal: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean) =>
-    cmd.plannerIcalImport(preview, selectedKeys, allowDuplicates),
-  exportPlannerIcal: () => cmd.plannerIcalExport(),
-  exportPlannerIcalFile: (path: string) => cmd.plannerIcalExportFile(path),
-  exportPlanner: (format: "json" | "csv") => cmd.plannerExport(format),
-  exportPlannerFile: (format: "json" | "csv", path: string) => cmd.plannerExportFile(format, path),
-  restorePlannerBackup: (path: string) => cmd.plannerRestoreBackup(path),
+    generation = sessionGeneration(),
+  ) => cmd.plannerIcalPreview(sourceKind, content, fallbackTimezone, generation),
+  importPlannerIcal: (
+    preview: IcalImportPreview,
+    selectedKeys: string[],
+    allowDuplicates: boolean,
+    generation = sessionGeneration(),
+  ) => cmd.plannerIcalImport(preview, selectedKeys, allowDuplicates, generation),
+  exportPlannerIcal: (generation = sessionGeneration()) => cmd.plannerIcalExport(generation),
+  exportPlannerIcalFile: (path: string, generation = sessionGeneration()) =>
+    cmd.plannerIcalExportFile(path, generation),
+  exportPlanner: (format: "json" | "csv", generation = sessionGeneration()) => cmd.plannerExport(format, generation),
+  exportPlannerFile: (format: "json" | "csv", path: string, generation = sessionGeneration()) =>
+    cmd.plannerExportFile(format, path, generation),
+  restorePlannerBackup: (path: string, generation = sessionGeneration()) => cmd.plannerRestoreBackup(path, generation),
   calendarSubscriptions: () => cmd.calendarSubscriptions(),
   addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) =>
     cmd.addCalendarSubscription(name, url, color, refreshMinutes),
@@ -252,6 +320,7 @@ export const api = {
   installCli: () => cmd.installCli(),
   aiSetupStatus: () => cmd.aiSetupStatus(),
   writeClaudeDesktopConfig: () => cmd.writeClaudeDesktopConfig(),
+  removeClaudeDesktopEntry: () => cmd.removeClaudeDesktopEntry(),
   testMcpConnection: () => cmd.testMcpConnection(),
   updateStatus: () => cmd.updateStatus(),
   checkUpdates: () => cmd.checkUpdates(),
@@ -264,8 +333,8 @@ export const api = {
   showCapture: () => cmd.showCapture(),
   hideCapture: () => cmd.hideCapture(),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
-  linkMention: (source: string, line: number, text: string, target: string) =>
-    cmd.linkMention(source, line, text, target),
+  linkMention: (source: string, line: number, text: string, target: string, generation = sessionGeneration()) =>
+    cmd.linkMention(source, line, text, target, generation),
   setAgentRules: (rules: AgentRule[], generation = sessionGeneration()) => cmd.setAgentRules(rules, generation),
   versionContent: (id: number) => cmd.versionContent(id),
   restoreVersion: (path: string, id: number, expectedHash: string | null, generation = sessionGeneration()) =>
@@ -275,6 +344,7 @@ export const api = {
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),
+  dismissInstallError: () => cmd.dismissInstallError(),
   /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
   holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
   finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),
@@ -303,11 +373,17 @@ export async function fileUrl(path: string): Promise<string> {
   return assetUrl(resource);
 }
 
-/** Publishes a sanitized HTML preview under the same revocable capability as its resources. */
-export async function htmlPreviewDocumentUrl(html: string): Promise<string> {
+/** Publishes a sanitized preview of `page` under a revocable token that reads only the page's folder
+ * and the listed `resources`, served with `csp`. */
+export async function htmlPreviewDocumentUrl(
+  html: string,
+  page: string,
+  resources: string[],
+  csp: string,
+): Promise<string> {
   if (!inTauri) return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
   const current = vaultOperation();
-  const path = await cmd.htmlPreviewDocument(html, assetGeneration());
+  const path = await cmd.htmlPreviewDocument(html, page, resources, csp, assetGeneration());
   if (!current()) throw new Error("Asset session changed");
   return assetUrl(path);
 }
@@ -352,6 +428,8 @@ export interface VaultChanges {
   /** Changed hidden paths, reported only while "Show hidden files and folders" is on. */
   hidden_paths?: string[];
   root_missing: boolean;
+  /** Moves made through Mosaic among `paths`, as [from, to] (absent when there are none). */
+  renames?: [string, string][];
 }
 
 /** Subscribes to changes made on disk outside the app. */
@@ -385,6 +463,9 @@ export async function onChatEvent(cb: (run: number, event: ChatEvent) => void): 
 }
 
 export const onTesseraChanged = (cb: () => void) => listenTo<void>("tessera-changed", cb);
+/** A run's transcript grew; fetch it with `api.tesseraTranscript` if it is shown. */
+export const onTesseraTranscript = (cb: (run: number) => void) =>
+  listenTo<{ run: number }>("tessera-transcript", (payload) => cb(payload.run));
 /** The vault's history database changed: an agent proposed or withdrew a change, or one was decided. */
 export const onHistoryChanged = (cb: () => void) =>
   listenTo<VaultSession | undefined>("history-changed", (session) => {
@@ -415,8 +496,7 @@ export async function openInDefaultApp(path: string): Promise<void> {
 /** Shows a vault file (or the vault itself, with `""`) in Finder. */
 export async function revealInFinder(path: string): Promise<void> {
   if (!inTauri) return;
-  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-  await revealItemInDir(await api.absolutePath(path));
+  await cmd.revealInFinder(path);
 }
 
 /** Subscribes to backend events (or the mock's window events in the browser). */

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
 import { Plus } from "lucide-react";
 import { useWorkspace, type Buffer } from "../state/workspace";
@@ -7,14 +7,23 @@ import { CodeEditor } from "./CodeEditor";
 import { DocumentToolbar } from "./Toolbar";
 import { Button, SegmentedControl } from "../design-system/components";
 
-const MAX_ROWS_SHOWN = 2000;
+/**
+ * How much of a table is drawn at once. Each cell is an editable element with handlers, so a batch
+ * of rows holds at most `cells` cells (and at most `rows` rows), and only the first `columns`
+ * columns are shown. Tests lower `cells` to check the batching without drawing thousands of cells.
+ */
+export const CSV_LIMITS = { rows: 2000, columns: 100, cells: 20_000 };
 
 export interface CsvDoc {
   rows: string[][];
   delimiter: string;
-  newline: "\n" | "\r\n";
+  newline: "\n" | "\r\n" | "\r";
   bom: boolean;
   trailingNewline: boolean;
+  /** Each parsed row's text as written (without its line break), reused for rows an edit leaves alone. */
+  source?: WeakMap<string[], string>;
+  /** Every field in the file is quoted, so rows Mosaic writes are quoted too. */
+  quoted?: boolean;
 }
 
 /** Counts of each candidate delimiter outside quotes, per line, for the first lines. */
@@ -50,21 +59,41 @@ export function detectDelimiter(text: string): string {
 export function parseCsv(text: string, path: string): CsvDoc {
   const bom = text.startsWith("﻿");
   const body = bom ? text.slice(1) : text;
-  const newline = body.includes("\r\n") ? "\r\n" : "\n";
-  const res = Papa.parse<string[]>(body, {
-    delimiter: path.toLowerCase().endsWith(".tsv") ? "\t" : detectDelimiter(body),
-    newline,
+  const rows: string[][] = [];
+  const source = new WeakMap<string[], string>();
+  let delimiter = path.toLowerCase().endsWith(".tsv") ? "\t" : detectDelimiter(body);
+  let newline: CsvDoc["newline"] = "\n";
+  let start = 0;
+  // Papa detects the line break itself, ignoring breaks inside quoted cells, so a file whose rows end
+  // in LF (or CR) still splits into rows when one cell holds a CRLF.
+  Papa.parse<string[]>(body, {
+    delimiter,
     skipEmptyLines: false,
+    step: (result) => {
+      const { cursor, linebreak } = result.meta;
+      let raw = body.slice(start, cursor);
+      if (linebreak && raw.endsWith(linebreak)) raw = raw.slice(0, -linebreak.length);
+      start = cursor;
+      rows.push(result.data);
+      source.set(result.data, raw);
+      newline = linebreak as CsvDoc["newline"];
+      delimiter = result.meta.delimiter || delimiter;
+    },
   });
-  const rows = res.data;
-  const trailingNewline = body.endsWith("\n");
+  const trailingNewline = /[\r\n]$/.test(body);
   if (trailingNewline && rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === "")
     rows.pop();
-  return { rows, delimiter: res.meta.delimiter || ",", newline, bom, trailingNewline };
+  const sample = rows.filter((row) => row.some((cell) => cell !== "")).slice(0, 20);
+  const quoted =
+    sample.length > 0 && sample.every((row) => Papa.unparse([row], { delimiter, quotes: true }) === source.get(row));
+  return { rows, delimiter, newline, bom, trailingNewline, source, quoted };
 }
 
+/** Rows an edit left alone keep their exact text; changed and new rows are written in the file's style. */
 export function serializeCsv(doc: CsvDoc): string {
-  const text = Papa.unparse(doc.rows, { delimiter: doc.delimiter, newline: doc.newline });
+  const encode = (row: string[]) =>
+    doc.source?.get(row) ?? Papa.unparse([row], { delimiter: doc.delimiter, newline: doc.newline, quotes: doc.quoted });
+  const text = doc.rows.map(encode).join(doc.newline);
   return (doc.bom ? "﻿" : "") + text + (doc.trailingNewline ? doc.newline : "");
 }
 
@@ -74,23 +103,33 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
   const doc = useMemo(() => parseCsv(buffer.content ?? "", buffer.path), [buffer.content, buffer.path]);
   const width = Math.max(1, ...doc.rows.map((r) => r.length));
 
-  const commit = (rows: string[][]) => useWorkspace.getState().edit(buffer.path, serializeCsv({ ...doc, rows }));
+  const commit = (rows: string[][], seeded = false) =>
+    useWorkspace
+      .getState()
+      .edit(buffer.path, serializeCsv({ ...doc, rows, trailingNewline: doc.trailingNewline || seeded }));
+  // Only the edited row gets a new array, so every other row keeps its text exactly as written.
   const setCell = (r: number, c: number, value: string) => {
     if ((doc.rows[r]?.[c] ?? "") === value) return;
-    const rows = doc.rows.map((row) => [...row]);
-    while (rows[r].length <= c) rows[r].push("");
-    rows[r][c] = value;
+    const rows = [...doc.rows];
+    const row = [...rows[r]];
+    while (row.length <= c) row.push("");
+    row[c] = value;
+    rows[r] = row;
     commit(rows);
   };
+  // An empty file has no header to extend, so the first row or column starts one.
   const addRow = (at: number) => {
-    const rows = doc.rows.map((row) => [...row]);
+    if (!doc.rows.length) return commit([["column 1"], [""]], true);
+    const rows = [...doc.rows];
     rows.splice(at, 0, Array(width).fill(""));
     commit(rows);
   };
-  const addColumn = () =>
+  const addColumn = () => {
+    if (!doc.rows.length) return commit([["column 1"]], true);
     commit(
       doc.rows.map((row, i) => [...row, ...Array(width - row.length).fill(""), i === 0 ? `column ${width + 1}` : ""]),
     );
+  };
   const deleteRow = (r: number) => commit(doc.rows.filter((_, i) => i !== r));
   const deleteColumn = (c: number) => commit(doc.rows.map((row) => row.filter((_, i) => i !== c)));
 
@@ -104,7 +143,26 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
     ]);
   };
 
-  const shown = doc.rows.slice(0, MAX_ROWS_SHOWN);
+  // Rows get stable handlers that call the latest ones, so a row re-renders only when its own cells
+  // change: "Show more rows" draws the new rows without redrawing the ones already shown.
+  const latest = useRef({ setCell, rowMenu });
+  useLayoutEffect(() => {
+    latest.current = { setCell, rowMenu };
+  });
+  const actions = useMemo<RowActions>(
+    () => ({
+      setCell: (r, c, value) => latest.current.setCell(r, c, value),
+      rowMenu: (x, y, r, c) => latest.current.rowMenu(x, y, r, c),
+    }),
+    [],
+  );
+
+  const columns = Math.min(width, CSV_LIMITS.columns);
+  const batch = Math.max(1, Math.min(CSV_LIMITS.rows, Math.floor(CSV_LIMITS.cells / columns)));
+  // Rows revealed with "Show more rows", for this file only: another file starts at one batch.
+  const [more, setMore] = useState({ path: buffer.path, batches: 1 });
+  const batches = more.path === buffer.path ? more.batches : 1;
+  const shown = doc.rows.slice(0, batch * batches);
   return (
     <div className="viewer">
       <DocumentToolbar label="Table controls">
@@ -140,55 +198,88 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
           <table className="csv">
             <tbody>
               {shown.map((row, r) => (
-                <tr key={r} className={r === 0 ? "csv-head" : undefined}>
-                  <td className="csv-rownum">{r === 0 ? "" : r}</td>
-                  {Array.from({ length: width }, (_, c) => (
-                    <td
-                      key={c}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        rowMenu(e.clientX, e.clientY, r, c);
-                      }}
-                    >
-                      <div
-                        className="csv-cell"
-                        role="textbox"
-                        aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
-                        aria-multiline="true"
-                        contentEditable
-                        suppressContentEditableWarning
-                        spellCheck={false}
-                        onBlur={(e) => setCell(r, c, e.currentTarget.innerText.replace(/\n$/, ""))}
-                        onKeyDown={(e) => {
-                          if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-                            e.preventDefault();
-                            const box = e.currentTarget.getBoundingClientRect();
-                            rowMenu(box.left, box.bottom, r, c);
-                            return;
-                          }
-                          if (e.key === "Enter" && !e.shiftKey) {
-                            e.preventDefault();
-                            (e.currentTarget as HTMLElement).blur();
-                          }
-                          if (e.key === "Escape") {
-                            e.currentTarget.innerText = row[c] ?? "";
-                            (e.currentTarget as HTMLElement).blur();
-                          }
-                        }}
-                      >
-                        {row[c] ?? ""}
-                      </div>
-                    </td>
-                  ))}
-                </tr>
+                <CsvRow key={r} row={row} r={r} columns={columns} actions={actions} />
               ))}
             </tbody>
           </table>
-          {doc.rows.length > MAX_ROWS_SHOWN && (
-            <p className="panel-meta">Showing the first {MAX_ROWS_SHOWN} rows. Use Source to see everything.</p>
+          {width > columns && (
+            <p className="panel-meta">
+              Showing the first {columns} of {width} columns. Use Source to see everything.
+            </p>
+          )}
+          {doc.rows.length > shown.length && (
+            <p className="panel-meta">
+              Showing the first {shown.length} of {doc.rows.length} rows.{" "}
+              <Button variant="secondary" onClick={() => setMore({ path: buffer.path, batches: batches + 1 })}>
+                Show more rows
+              </Button>
+            </p>
           )}
         </div>
       )}
     </div>
   );
 }
+
+interface RowActions {
+  setCell: (r: number, c: number, value: string) => void;
+  rowMenu: (x: number, y: number, r: number, c: number) => void;
+}
+
+/** One table row of editable cells; `row` is the parsed row, unchanged until the file changes. */
+const CsvRow = memo(function CsvRow({
+  row,
+  r,
+  columns,
+  actions,
+}: {
+  row: string[];
+  r: number;
+  columns: number;
+  actions: RowActions;
+}) {
+  const { setCell, rowMenu } = actions;
+  return (
+    <tr className={r === 0 ? "csv-head" : undefined}>
+      <td className="csv-rownum">{r === 0 ? "" : r}</td>
+      {Array.from({ length: columns }, (_, c) => (
+        <td
+          key={c}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            rowMenu(e.clientX, e.clientY, r, c);
+          }}
+        >
+          <div
+            className="csv-cell"
+            role="textbox"
+            aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
+            aria-multiline="true"
+            contentEditable
+            suppressContentEditableWarning
+            spellCheck={false}
+            onBlur={(e) => setCell(r, c, e.currentTarget.innerText.replace(/\n$/, ""))}
+            onKeyDown={(e) => {
+              if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                e.preventDefault();
+                const box = e.currentTarget.getBoundingClientRect();
+                rowMenu(box.left, box.bottom, r, c);
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                (e.currentTarget as HTMLElement).blur();
+              }
+              if (e.key === "Escape") {
+                e.currentTarget.innerText = row[c] ?? "";
+                (e.currentTarget as HTMLElement).blur();
+              }
+            }}
+          >
+            {row[c] ?? ""}
+          </div>
+        </td>
+      ))}
+    </tr>
+  );
+});

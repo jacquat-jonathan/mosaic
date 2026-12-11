@@ -27,3 +27,26 @@
 .mosaic-ds.review-dialog-scope .mds-dialog-header > div {
   overflow-wrap: anywhere;
 }
+.mosaic-ds.review-dialog-scope .review-diff-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-4);
+  margin-bottom: var(--mds-space-4);
+}
+.mosaic-ds.review-dialog-scope .review-diff-nav > span {
+  flex: 1;
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.review-dialog-scope .review-gap {
+  font: inherit;
+  color: var(--mds-accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.mosaic-ds.review-dialog-scope .review-gap:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}

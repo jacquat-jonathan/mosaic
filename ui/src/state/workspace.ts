@@ -11,9 +11,11 @@ import { useVault } from "./vault";
 import { sessionGeneration } from "./vaultSession";
 import { vaultPrefs } from "./vaultPreferences";
 import { hasDraft, leaveDraft } from "./drafts";
+import { flushPendingEdits } from "./pendingEdits";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
 import { HIDDEN_FILES_OFF, isHiddenPath } from "../hidden";
+import { vaultStorageKey } from "./vaultStorage";
 
 export interface Buffer {
   path: string;
@@ -140,10 +142,84 @@ export function migrateLayout(value: unknown): { panes: Pane[]; direction: Split
 
 let paneSeq = 1;
 const newPaneId = () => `pane-${paneSeq++}`;
-const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const saving = new Set<string>();
-/** Failed saves in a row, per path: the next retry waits RETRY_MS doubled that many times, at most RETRY_MAX_MS. */
-const retries = new Map<string, number>();
+/**
+ * The save pipeline of one open file. Keyed by the file's current path and re-keyed when it is renamed
+ * or moved, so a pending autosave or retry follows the file instead of firing at its old path.
+ */
+interface SaveState {
+  /** The file's current path (updated by `renamed`). */
+  path: string;
+  /** The pending autosave or retry. */
+  timer?: ReturnType<typeof setTimeout>;
+  /** The save in flight, including the follow-up asked for while it ran. */
+  running: Promise<void> | null;
+  /** A save was asked for while one was in flight: write again when it returns. */
+  again: boolean;
+  /** The file changed on disk while a save was in flight: check it again when the save returns. */
+  recheck: boolean;
+  /** Failed saves in a row: the next retry waits RETRY_MS doubled that many times, at most RETRY_MAX_MS. */
+  failures: number;
+}
+const pipelines = new Map<string, SaveState>();
+const pipelineFor = (path: string): SaveState => {
+  let p = pipelines.get(path);
+  if (!p) {
+    p = { path, running: null, again: false, recheck: false, failures: 0 };
+    pipelines.set(path, p);
+  }
+  return p;
+};
+/** Drops a file's pending autosave (its changes are being discarded or replaced from disk). */
+function cancelSave(path: string) {
+  const p = pipelines.get(path);
+  if (!p) return;
+  clearTimeout(p.timer);
+  p.timer = undefined;
+  p.again = false;
+}
+
+/**
+ * Sources of in-app renames and moves in flight. The watcher reports the old path as gone before the
+ * rename command returns; that is not a deletion, and the tab is remapped when the command resolves.
+ */
+const renameSources = new Map<string, number>();
+const underRename = (path: string) => {
+  for (const from of renameSources.keys()) if (path === from || path.startsWith(`${from}/`)) return true;
+  return false;
+};
+/** The app's own writes, by path and when they returned: the watcher's report of one is its echo. */
+const ownWrites = new Map<string, number>();
+/** How long after a save the watcher's report of that path is taken for its echo. */
+export const OWN_WRITE_ECHO_MS = 2000;
+/** Whether a change reported at `path` is the echo of a save the app just made. */
+export function isOwnWriteEcho(path: string, now = Date.now()): boolean {
+  const at = ownWrites.get(path);
+  if (at === undefined) return false;
+  if (now - at < OWN_WRITE_ECHO_MS) return true;
+  ownWrites.delete(path);
+  return false;
+}
+
+/** Resolves once no save of `path`, or of a file inside it, is on its way to disk. */
+export async function savesSettled(path: string): Promise<void> {
+  const running = [...pipelines.values()]
+    .filter((p) => p.running && (p.path === path || p.path.startsWith(`${path}/`)))
+    .map((p) => p.running);
+  await Promise.all(running.map((r) => r?.catch(() => {})));
+}
+
+/** Marks `from` as being renamed or moved by the app until the returned function is called. */
+export function holdRenameSource(from: string): () => void {
+  renameSources.set(from, (renameSources.get(from) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const left = (renameSources.get(from) ?? 1) - 1;
+    if (left > 0) renameSources.set(from, left);
+    else renameSources.delete(from);
+  };
+}
 let layoutRoot: string | null = null;
 export const AUTOSAVE_MS = 400;
 export const RETRY_MS = 1000;
@@ -158,9 +234,8 @@ export const unsavedPaths = (buffers: Record<string, Buffer>) =>
     .map((b) => b.path);
 
 function clearTimers() {
-  for (const timer of saveTimers.values()) clearTimeout(timer);
-  saveTimers.clear();
-  retries.clear();
+  for (const p of pipelines.values()) clearTimeout(p.timer);
+  pipelines.clear();
 }
 
 function remap(p: string, from: string, to: string): string {
@@ -185,6 +260,65 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
   };
   const updateBuffer = (path: string, patch: Partial<Buffer>) =>
     set((s) => (s.buffers[path] ? { buffers: { ...s.buffers, [path]: { ...s.buffers[path], ...patch } } } : s));
+
+  /** (Re)starts a file's autosave or retry timer; it saves the file wherever it has moved to by then. */
+  const schedule = (p: SaveState, ms: number) => {
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => {
+      p.timer = undefined;
+      if (pipelines.get(p.path) === p) void get().save(p.path);
+    }, ms);
+  };
+
+  /** One write of a file's buffer; the outcome applies to the buffer wherever it is when it returns. */
+  const writeOnce = async (p: SaveState) => {
+    const path = p.path;
+    const current = operation(),
+      generation = sessionGeneration();
+    const b = get().buffers[path];
+    if (!b?.dirty || b.readOnly || b.content === null || b.conflict || b.deleted) return;
+    const content = b.content;
+    try {
+      const w = await api.write(path, content, b.baseHash || null, generation);
+      if (!current()) return;
+      const now = get().buffers[p.path];
+      p.failures = 0;
+      if (now) updateBuffer(p.path, { baseHash: w.hash, dirty: now.content !== content, error: null });
+      if (w.review == null) {
+        // Written, not proposed: the tree's entry is patched here, and the watcher's echo of this
+        // write doesn't list the whole vault again (see sync.ts).
+        // A path the tree doesn't list (a note saved again after it was deleted) is left to the
+        // watcher's report, which lists the tree again.
+        if (useVault.getState().wrote(w.path, new TextEncoder().encode(content).length))
+          ownWrites.set(w.path, Date.now());
+      }
+      if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
+        mirrorAgentsSoon();
+        // The person's own edit of a workflow: what they saved may run on its own. Only a save that
+        // changed the file, with the hash of what was written; the app refuses it if the file moved on.
+        if (w.hash !== b.baseHash)
+          void api.tesseraApprove([{ path: w.path, hash: w.hash }], generation).catch(() => {});
+      }
+      if (w.review != null) useVault.getState().touched();
+    } catch (e) {
+      if (!current()) return;
+      if (isCoreError(e) && e.code === "conflict") updateBuffer(p.path, { conflict: { diskHash: e.current_hash } });
+      else if (isCoreError(e) && e.code === "not_found") {
+        // Moved while the write was on its way: write it at its new path. Otherwise it was deleted
+        // on disk, and a retry cannot succeed: the deleted bar offers to save it again or discard it.
+        if (p.path !== path) p.again = true;
+        else updateBuffer(path, { deleted: true });
+      } else {
+        updateBuffer(p.path, { error: errorMessage(e) });
+        // Keep trying (an offline disk, a full disk) until it saves; never in another activation.
+        if (!(isCoreError(e) && e.code === "stale_session")) {
+          const failed = p.failures;
+          p.failures = failed + 1;
+          schedule(p, Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** failed));
+        }
+      }
+    }
+  };
 
   const load = async (path: string) => {
     const current = operation();
@@ -321,8 +455,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             })
             .then((ok) => {
               if (!ok || get().buffers[path] !== b) return;
-              clearTimeout(saveTimers.get(path));
-              saveTimers.delete(path);
+              cancelSave(path);
               updateBuffer(path, { dirty: false });
               get().closeTab(paneId, path);
             });
@@ -457,14 +590,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const b = get().buffers[path];
       if (!b || b.readOnly) return;
       // Keep the file's own line breaks (a CRLF file stays CRLF).
-      if (b.eol) content = content.replace(/\r\n?|\n/g, b.eol);
+      // Text editors work in "\n": the file's own line break is put back. The CSV table writes its own
+      // bytes (rows kept as they were, the file's row break for changed rows), where a "\n" inside a
+      // quoted cell is data and must stay as it is.
+      const ownBytes = b.kind === "csv" && origin === undefined;
+      if (b.eol && !ownBytes) content = content.replace(/\r\n?|\n/g, b.eol);
       if (b.content === content) return;
       updateBuffer(path, { content, dirty: true, editedBy: origin });
-      clearTimeout(saveTimers.get(path));
-      saveTimers.set(
-        path,
-        setTimeout(() => void get().save(path), AUTOSAVE_MS),
-      );
+      schedule(pipelineFor(path), AUTOSAVE_MS);
     },
 
     replaceContent(path, content) {
@@ -473,61 +606,54 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       if (b) updateBuffer(path, { version: b.version + 1 });
     },
 
-    async save(path) {
-      const current = operation(),
-        key = operationKey(path),
-        generation = sessionGeneration();
-      clearTimeout(saveTimers.get(path));
-      const b = get().buffers[path];
-      if (!b?.dirty || b.readOnly || b.content === null || b.conflict || b.deleted) return;
-      const content = b.content;
-      saving.add(key);
-      try {
-        const w = await api.write(path, content, b.baseHash || null, generation);
-        if (!current()) return;
-        const now = get().buffers[path];
-        retries.delete(path);
-        if (now) updateBuffer(path, { baseHash: w.hash, dirty: now.content !== content, error: null });
-        if (path.startsWith(`${vaultPrefs().agents_folder}/`)) {
-          mirrorAgentsSoon();
-          // The person's own edit of a workflow: what they saved may run on its own. Only a save that
-          // changed the file, with the hash of what was written; the app refuses it if the file moved on.
-          if (w.hash !== b.baseHash)
-            void api.tesseraApprove([{ path: w.path, hash: w.hash }], generation).catch(() => {});
-        }
-        useVault.getState().touched();
-      } catch (e) {
-        if (!current()) return;
-        if (isCoreError(e) && e.code === "conflict") updateBuffer(path, { conflict: { diskHash: e.current_hash } });
-        else {
-          updateBuffer(path, { error: errorMessage(e) });
-          // Keep trying (an offline disk, a full disk) until it saves; never in another activation.
-          if (!(isCoreError(e) && e.code === "stale_session")) {
-            const failed = retries.get(path) ?? 0;
-            retries.set(path, failed + 1);
-            clearTimeout(saveTimers.get(path));
-            saveTimers.set(
-              path,
-              setTimeout(() => void get().save(path), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** failed)),
-            );
-          }
-        }
-      } finally {
-        saving.delete(key);
+    save(path) {
+      const p = pipelineFor(path);
+      clearTimeout(p.timer);
+      p.timer = undefined;
+      // One write per file at a time: a second one would carry the stale base hash and conflict with
+      // the first. Asked again meanwhile, it writes once more when the first returns.
+      if (p.running) {
+        p.again = true;
+        return p.running;
       }
+      const run = (async () => {
+        try {
+          do {
+            p.again = false;
+            await writeOnce(p);
+          } while (p.again && pipelines.get(p.path) === p);
+        } finally {
+          p.running = null;
+        }
+        if (p.recheck && pipelines.get(p.path) === p) {
+          p.recheck = false;
+          await get().externalChange(p.path);
+        }
+      })();
+      p.running = run;
+      return run;
     },
 
     async externalChange(path) {
       const current = operation();
       const b = get().buffers[path];
-      if (!b || saving.has(operationKey(path))) return;
+      // The app is renaming it: the tab follows when the rename returns.
+      if (!b || underRename(path)) return;
+      const p = pipelines.get(path);
+      if (p?.running) {
+        // Our own write is in flight: look again once it returns rather than drop the event.
+        p.recheck = true;
+        return;
+      }
       let disk: Awaited<ReturnType<typeof api.read>> | null = null;
       try {
         disk = await readFor(path);
       } catch (e) {
         if (!(isCoreError(e) && e.code === "not_found")) return;
       }
-      if (!current()) return;
+      if (!current() || underRename(path)) return;
+      // Typing an editor hasn't reported yet is an unsaved edit: the disk's version mustn't replace it.
+      flushPendingEdits();
       const now = get().buffers[path];
       if (!now) return;
       if (!disk) {
@@ -573,7 +699,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     async reload(path) {
-      clearTimeout(saveTimers.get(path));
+      cancelSave(path);
       await load(path);
     },
 
@@ -585,11 +711,37 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     renamed(from, to) {
+      const under = (p: string) => p === from || p.startsWith(`${from}/`);
+      const s0 = get();
+      // Nothing open there (the watcher reporting a move the app already followed): nothing changes.
+      if (
+        from === to ||
+        (!Object.keys(s0.buffers).some(under) &&
+          !s0.panes.some((p) => p.tabs.some(under)) &&
+          ![...pipelines.keys()].some(under))
+      )
+        return;
+      // Never onto a file that is open itself: that is another file now, not this one moved.
+      const taken = new Set([...Object.keys(s0.buffers), ...s0.panes.flatMap((p) => p.tabs)].filter((p) => !under(p)));
+      if (
+        [...Object.keys(s0.buffers), ...s0.panes.flatMap((p) => p.tabs)].some(
+          (p) => under(p) && taken.has(remap(p, from, to)),
+        )
+      )
+        return;
       set((s) => {
         const buffers: Record<string, Buffer> = {};
         for (const [p, b] of Object.entries(s.buffers)) {
           const np = remap(p, from, to);
           buffers[np] = np === p ? b : { ...b, path: np };
+        }
+        // Pending autosaves and retries follow the file.
+        for (const [p, pipeline] of [...pipelines]) {
+          const np = remap(p, from, to);
+          if (np === p) continue;
+          pipelines.delete(p);
+          pipeline.path = np;
+          pipelines.set(np, pipeline);
         }
         const panes = s.panes.map((p) => ({
           ...p,
@@ -614,8 +766,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     discardDeleted(path) {
       if (!get().buffers[path]?.deleted) return;
-      clearTimeout(saveTimers.get(path));
-      saveTimers.delete(path);
+      cancelSave(path);
       updateBuffer(path, { dirty: false, conflict: null, error: null });
       get().deleted(path);
       dropUnusedBuffers();
@@ -645,7 +796,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       layoutRoot = root;
       let saved: Pick<WorkspaceState, "panes" | "direction" | "focused"> | null = null;
       try {
-        saved = migrateLayout(JSON.parse(localStorage.getItem(`mosaic:layout:${root}`) ?? "null"));
+        saved = migrateLayout(JSON.parse(localStorage.getItem(vaultStorageKey("layout", root)) ?? "null"));
       } catch {
         saved = null;
       }
@@ -663,6 +814,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         set({ panes: [{ id, tabs: [], active: null }], focused: id, buffers: {}, direction: "row" });
         return;
       }
+      // Tabs of files gone since the vault was last open are dropped, not shown as empty tabs. The
+      // tree was listed just before; hidden files and views (Board, Calendar) aren't in it.
+      const vault = useVault.getState();
+      if (vault.vault?.root === root && vault.entries.length) {
+        const listed = new Set(vault.entries.filter((e) => !e.is_dir).map((e) => e.path));
+        const kept = (tab: string) => listed.has(tab) || isSpecialTab(tab) || isHiddenPath(tab);
+        const before = saved.panes.length;
+        saved.panes = saved.panes
+          .map((p) => {
+            const tabs = p.tabs.filter(kept);
+            return withPins({ ...p, tabs, active: p.active && kept(p.active) ? p.active : (tabs[0] ?? null) });
+          })
+          .filter((p, i, all) => p.tabs.length || (i === 0 && all.every((q) => !q.tabs.length)));
+        if (saved.panes.length !== before) saved.panes = normalizePaneSizes(saved.panes);
+      }
       const panes = saved.panes.map((p) => ({ ...p, id: newPaneId() }));
       const focusedIndex = Math.max(
         0,
@@ -677,7 +843,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     async flushAll() {
       const paths = unsavedPaths(get().buffers);
-      for (const path of paths) retries.delete(path);
+      for (const path of paths) {
+        const p = pipelines.get(path);
+        if (p) p.failures = 0;
+      }
       await Promise.all(paths.map((path) => get().save(path)));
       return unsavedPaths(get().buffers);
     },
@@ -703,7 +872,7 @@ useWorkspace.subscribe((s, prev) => {
   if (!layoutRoot || (s.panes === prev.panes && s.direction === prev.direction && s.focused === prev.focused)) return;
   try {
     localStorage.setItem(
-      `mosaic:layout:${layoutRoot}`,
+      vaultStorageKey("layout", layoutRoot),
       JSON.stringify({ version: 2, panes: s.panes, direction: s.direction, focused: s.focused }),
     );
   } catch {

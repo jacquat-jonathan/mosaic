@@ -14,7 +14,6 @@
     "core:window:allow-start-dragging",
     "core:window:allow-is-focused",
     "core:window:allow-request-user-attention",
-    "opener:allow-reveal-item-in-dir",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

@@ -75,6 +75,10 @@ pub struct Agent {
     pub ask: Option<String>,
     /// The body: what the agent does.
     pub instructions: String,
+    /// What is wrong with its frontmatter, if anything: settings that couldn't be read. Reported as
+    /// a trigger error, so it doesn't run on its own with part of its definition missing.
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub definition_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -102,14 +106,16 @@ pub fn slug(s: &str) -> String {
     out.chars().take(64).collect()
 }
 
+/// Every field is a value, not a typed field: `name: 2026` or a list where text belongs mustn't make
+/// the whole frontmatter unreadable (and drop the schedule and permissions with it).
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Front {
-    name: Option<String>,
-    description: Option<String>,
-    schedule: Option<String>,
+    name: Option<serde_norway::Value>,
+    description: Option<serde_norway::Value>,
+    schedule: Option<serde_norway::Value>,
     on: Option<serde_norway::Value>,
-    model: Option<String>,
+    model: Option<serde_norway::Value>,
     #[serde(rename = "may-change", alias = "may_change")]
     may_change: Option<serde_norway::Value>,
     /// A value, not a bool: `web: yes` mustn't make the whole frontmatter unreadable.
@@ -159,7 +165,28 @@ impl EventTrigger {
         }
         match self {
             Self::Created { folder } if folder.is_empty() => true,
-            Self::Created { folder } => path.starts_with(&format!("{folder}/")),
+            // Compared as folder rules are (`path_key`): on a Mac `inbox/` is the folder `Inbox`.
+            Self::Created { folder } => crate::settings::path_key(path)
+                .starts_with(&format!("{}/", crate::settings::path_key(folder))),
+        }
+    }
+}
+
+/// A text field: a string, or a number or true/false written without quotes. Anything else is
+/// reported in `problems` under `key`.
+fn text_field(
+    value: Option<serde_norway::Value>,
+    key: &str,
+    problems: &mut Vec<String>,
+) -> Option<String> {
+    match value? {
+        serde_norway::Value::String(s) => Some(s),
+        serde_norway::Value::Number(n) => Some(n.to_string()),
+        serde_norway::Value::Bool(b) => Some(b.to_string()),
+        serde_norway::Value::Null => None,
+        _ => {
+            problems.push(format!("`{key}` should be text"));
+            None
         }
     }
 }
@@ -195,13 +222,24 @@ fn may_change_entries(v: &serde_norway::Value) -> Vec<String> {
 
 /// Reads an agent from its file's text.
 pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> Agent {
+    let mut problems = Vec::new();
     let (front, body) = match crate::parse::frontmatter_span(text) {
         Some((end, yaml)) => (
-            serde_norway::from_str::<Front>(&yaml).unwrap_or_default(),
+            // Empty, `~` or `null` frontmatter is no settings, not a mistake.
+            serde_norway::from_str::<Option<Front>>(&yaml)
+                .map(Option::unwrap_or_default)
+                .unwrap_or_else(|e| {
+                    problems.push(format!("its frontmatter can't be read ({e})"));
+                    Front::default()
+                }),
             &text[end..],
         ),
         None => (Front::default(), text),
     };
+    let name = text_field(front.name, "name", &mut problems);
+    let description = text_field(front.description, "description", &mut problems);
+    let schedule = text_field(front.schedule, "schedule", &mut problems);
+    let model = text_field(front.model, "model", &mut problems);
     let instructions = body.trim().to_string();
     let mut run_on = Vec::new();
     let mut run_on_unknown: Vec<String> = Vec::new();
@@ -221,8 +259,7 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
         Some(serde_norway::Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
         _ => None,
     };
-    let description = front
-        .description
+    let description = description
         .filter(|d| !d.trim().is_empty())
         .unwrap_or_else(|| {
             instructions
@@ -233,12 +270,12 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
                 .to_string()
         });
     Agent {
-        name: slug(front.name.as_deref().unwrap_or(title)),
+        name: slug(name.as_deref().unwrap_or(title)),
         title: title.to_string(),
         description,
         path: path.to_string(),
         skill_folder,
-        schedule: front.schedule.filter(|s| !s.trim().is_empty()),
+        schedule: schedule.filter(|s| !s.trim().is_empty()),
         on: front
             .on
             .as_ref()
@@ -247,7 +284,7 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
             .into_iter()
             .filter(|s| !s.trim().is_empty())
             .collect(),
-        model: front.model.filter(|s| !s.trim().is_empty()),
+        model: model.filter(|s| !s.trim().is_empty()),
         may_change: front
             .may_change
             .as_ref()
@@ -267,6 +304,12 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
         run_on_unknown,
         ask,
         instructions,
+        definition_error: (!problems.is_empty()).then(|| {
+            format!(
+                "This workflow's settings have a mistake: {}.",
+                problems.join("; ")
+            )
+        }),
     }
 }
 
@@ -304,6 +347,20 @@ pub fn agent_prompt(a: &Agent, request: Option<&str>) -> String {
     out
 }
 
+/// The title of the agent a file in the agents folder `directory` defines, and whether it is a skill
+/// folder's `SKILL.md`; `None` for any other file.
+pub fn agent_file(directory: &str, path: &str) -> Option<(String, bool)> {
+    let rest = path.strip_prefix(&format!("{directory}/"))?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    match parts.as_slice() {
+        [file] if file.to_lowercase().ends_with(".md") => {
+            Some((file[..file.len() - 3].to_string(), false))
+        }
+        [folder, file] if file.eq_ignore_ascii_case("SKILL.md") => Some((folder.to_string(), true)),
+        _ => None,
+    }
+}
+
 impl Workspace {
     /// The vault's agents, by name. Two with the same name: the first (by path) wins.
     pub fn agents(&self) -> Result<Vec<Agent>> {
@@ -313,19 +370,10 @@ impl Workspace {
             Err(Error::NotFound(_)) => return Ok(Vec::new()),
             Err(e) => return Err(e),
         };
-        let prefix = format!("{directory}/");
         let mut found = Vec::new();
         for e in entries.iter().filter(|e| !e.is_dir) {
-            let rest = &e.path[prefix.len()..];
-            let parts: Vec<&str> = rest.split('/').collect();
-            let (title, skill_folder) = match parts.as_slice() {
-                [file] if file.to_lowercase().ends_with(".md") => {
-                    (file[..file.len() - 3].to_string(), false)
-                }
-                [folder, file] if file.eq_ignore_ascii_case("SKILL.md") => {
-                    (folder.to_string(), true)
-                }
-                _ => continue,
+            let Some((title, skill_folder)) = agent_file(&directory, &e.path) else {
+                continue;
             };
             let Some(text) = self.files.read(&e.path)?.content else {
                 continue;
@@ -681,6 +729,62 @@ mod tests {
         );
         assert!(EventTrigger::parse("changed in Daily/").is_err());
         assert!(EventTrigger::parse("created in ../Private").is_err());
+    }
+
+    #[test]
+    fn a_trigger_folder_matches_whatever_its_case() {
+        let t = EventTrigger::parse("created in inbox/").unwrap();
+        assert!(t.matches_created("Inbox/New.md"));
+        assert!(t.matches_created("INBOX/Sub/New.md"));
+        assert!(!t.matches_created("Inboxes/New.md"));
+    }
+
+    #[test]
+    fn a_mistake_in_the_frontmatter_is_reported_not_dropped() {
+        // A number where text belongs keeps everything else.
+        let agent = parse_agent(
+            "Agents/W.md",
+            "W",
+            false,
+            "---\nname: 2026\nmodel: 4\nschedule: daily 08:00\nmay-change: [Notes]\n---\nGo.",
+        );
+        assert_eq!(agent.name, "2026");
+        assert_eq!(agent.model.as_deref(), Some("4"));
+        assert_eq!(agent.schedule.as_deref(), Some("daily 08:00"));
+        assert_eq!(agent.may_change, ["Notes"]);
+        assert_eq!(agent.definition_error, None);
+
+        // A list where text belongs is reported, and the rest still read.
+        let agent = parse_agent(
+            "Agents/W.md",
+            "W",
+            false,
+            "---\nschedule: [daily]\non: created in Inbox/\n---\nGo.",
+        );
+        assert_eq!(agent.on, ["created in Inbox/"]);
+        let error = crate::tessera::trigger_error(&agent).unwrap();
+        assert!(error.contains("`schedule` should be text"), "{error}");
+
+        // YAML that can't be read: the workflow says so instead of silently losing its schedule.
+        let agent = parse_agent(
+            "Agents/W.md",
+            "W",
+            false,
+            "---\ndescription: Sum up: the week\nschedule: daily 08:00\n---\nGo.",
+        );
+        let error = crate::tessera::trigger_error(&agent).unwrap();
+        assert!(error.contains("frontmatter can't be read"), "{error}");
+
+        // No settings at all is no mistake.
+        for text in [
+            "---\n---\nBody\n",
+            "---\n~\n---\nBody\n",
+            "---\nnull\n---\nBody\n",
+        ] {
+            let agent = parse_agent("Agents/W.md", "W", false, text);
+            assert_eq!(agent.definition_error, None, "{text:?}");
+            assert_eq!(agent.instructions, "Body", "{text:?}");
+        }
     }
 
     #[test]

@@ -50,7 +50,7 @@ test("a failed startup-note reset keeps the note and restores focus for retry", 
   render(<WorkspaceSettings />);
   const reset = screen.getByRole("button", { name: "Reset Startup note" });
   await user.click(reset);
-  expect(save).toHaveBeenCalledWith("/vault", { startup_note: "" });
+  expect(save).toHaveBeenCalledWith({ startup_note: "" }, expect.any(String));
   expect(reset).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "Startup note" })).toHaveProperty("disabled", true);
   await act(async () => fail(new Error("Save refused")));

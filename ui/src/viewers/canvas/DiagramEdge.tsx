@@ -1,16 +1,18 @@
 // A canvas connection with diagram styles: solid / dashed / dotted lines, UML arrowheads at either
 // end, a middle label and labels near each end (multiplicities like "1..*").
 
-import { useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
   Position,
-  useNodes,
+  useNodesStore,
   useViewportStore,
   type EdgeProps,
   type Edge,
+  type Node,
+  type NodesStore,
 } from "@xyflow/react";
 import { midpoint, roundedPath, routeAround, type Box } from "../../diagrams/route";
 import { dashArray, isEnd, markerId, type EndName } from "../../diagrams/shapes";
@@ -56,46 +58,72 @@ const outward: Record<Position, { x: number; y: number }> = {
   [Position.Bottom]: { x: 0, y: 1 },
 };
 
+/**
+ * The cards an "Around cards" connection steps around, as a string: every card except groups and
+ * frames, which connections may cross. Only geometry goes in, so hovering, selecting or editing a
+ * card's text gives the same key and the route is not searched again.
+ */
+export function obstacleKey(nodes: Node[]): string {
+  return nodes
+    .filter((n) => n.zIndex !== -1)
+    .map((n) => {
+      const width = n.measured?.width ?? n.width ?? 0;
+      const height = n.measured?.height ?? n.height ?? 0;
+      return `${n.position.x},${n.position.y},${width},${height}`;
+    })
+    .join(";");
+}
+
+function obstaclesOf(key: string): Box[] {
+  if (!key) return [];
+  return key.split(";").map((card) => {
+    const [x, y, width, height] = card.split(",").map(Number);
+    return { x, y, width, height };
+  });
+}
+
 /** Zoomed out this far, labels hide until the connection or one of its cards is hovered. */
 const CROWDED_ZOOM = 0.6;
 
 export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, label, selected } = props;
   const [hovered, setHovered] = useState(false);
-  const zoom = useViewportStore((s) => s.transform[2]);
-  const nodes = useNodes();
+  const roomy = useViewportStore((s) => s.transform[2] >= CROWDED_ZOOM);
   const route = data?.edge.route;
+  const orthogonal = route === "orthogonal";
+  // Only routed connections follow the cards' geometry, and only as a string, so re-renders for
+  // zoom, hover or selection don't search the route again.
+  const cards = useNodesStore(useCallback((s: NodesStore) => (orthogonal ? obstacleKey(s.nodes) : ""), [orthogonal]));
+  // While a card is dragged, keep drawing with the previous obstacles and catch up when React is idle.
+  const deferredCards = useDeferredValue(cards);
+  const routed = useMemo(
+    () =>
+      orthogonal
+        ? routeAround(
+            { x: sourceX, y: sourceY },
+            outward[sourcePosition],
+            { x: targetX, y: targetY },
+            outward[targetPosition],
+            obstaclesOf(deferredCards),
+          )
+        : null,
+    [orthogonal, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, deferredCards],
+  );
   let path: string;
   let labelX: number;
   let labelY: number;
   if (route === "straight") {
     path = `M${sourceX},${sourceY} L${targetX},${targetY}`;
     [labelX, labelY] = [(sourceX + targetX) / 2, (sourceY + targetY) / 2];
-  } else if (route === "orthogonal") {
-    // Every card is in the way except groups and frames, which connections may cross.
-    const obstacles: Box[] = nodes
-      .filter((n) => n.zIndex !== -1)
-      .map((n) => ({
-        x: n.position.x,
-        y: n.position.y,
-        width: n.measured?.width ?? n.width ?? 0,
-        height: n.measured?.height ?? n.height ?? 0,
-      }));
-    const pts = routeAround(
-      { x: sourceX, y: sourceY },
-      outward[sourcePosition],
-      { x: targetX, y: targetY },
-      outward[targetPosition],
-      obstacles,
-    );
-    path = roundedPath(pts);
-    ({ x: labelX, y: labelY } = midpoint(pts));
+  } else if (routed) {
+    path = roundedPath(routed);
+    ({ x: labelX, y: labelY } = midpoint(routed));
   } else {
     [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
   }
   if (!data) return null;
   const { edge, color, flow } = data;
-  const showLabels = zoom >= CROWDED_ZOOM || hovered || selected || flow === "on";
+  const showLabels = roomy || hovered || selected || flow === "on";
   const ends = edgeEnds(edge);
   const base = typeof edge.thickness === "number" && edge.thickness > 0 ? edge.thickness : 2;
   const width = selected ? base + 1 : base;

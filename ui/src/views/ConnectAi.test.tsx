@@ -124,6 +124,28 @@ test("chain-depth save failures preserve the saved depth and allow retry", async
   expect(write).toHaveBeenCalledWith(0);
 });
 
+test("the workflow time limit shows the saved value and saves a new one", async () => {
+  const user = userEvent.setup();
+  let saved = 45;
+  vi.spyOn(api, "tesseraStatus").mockImplementation(async () => ({
+    paused: false,
+    max_chain_depth: 2,
+    max_run_minutes: saved,
+    agents: [],
+    runs: [],
+  }));
+  const write = vi.spyOn(api, "tesseraSetMaxRunMinutes").mockImplementation(async (minutes) => {
+    saved = minutes;
+    return null;
+  });
+  render(<ConnectAiSection />);
+  const limit = screen.getByLabelText("Workflow time limit");
+  await waitFor(() => expect(limit).toHaveProperty("value", "45"));
+  await user.selectOptions(limit, "60");
+  expect(write).toHaveBeenCalledWith(60);
+  await waitFor(() => expect(limit).toHaveProperty("value", "60"));
+});
+
 test("clipboard failures are visible and copied commands retain follow-vault setup", async () => {
   const user = userEvent.setup();
   const clipboard = vi
@@ -169,6 +191,20 @@ test("an older Desktop setup can be updated, and a write failure is shown", asyn
   await screen.findByText(/older Mosaic setup: mosaic mcp/);
   await user.click(screen.getByRole("button", { name: "Update Mosaic in Claude Desktop" }));
   expect((await screen.findAllByRole("alert")).some((a) => a.textContent === "Permission denied")).toBe(true);
+});
+
+test("Mosaic can be removed from Claude Desktop", async () => {
+  const user = userEvent.setup();
+  setupStatus = { desktop: { path: DESKTOP_PATH, state: { state: "configured" } }, claude_code: [] };
+  const remove = vi.spyOn(api, "removeClaudeDesktopEntry").mockResolvedValue({
+    path: DESKTOP_PATH,
+    state: { state: "not-configured" },
+  });
+  render(<ConnectAiSection />);
+  await user.click(await screen.findByRole("button", { name: "Remove Mosaic from Claude Desktop" }));
+  expect(remove).toHaveBeenCalledOnce();
+  expect(await screen.findByText(/Removed\. Your other servers/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add Mosaic to Claude Desktop" })).toBeTruthy();
 });
 
 test("registrations that hide the recommended one are listed with a fix", async () => {

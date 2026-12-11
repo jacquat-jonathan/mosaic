@@ -16,6 +16,7 @@ const status: UpdateStatus = {
   running: false,
   ready_to_install: false,
   last_install_error: null,
+  location_problem: null,
 };
 beforeEach(() => {
   useUpdateFlow.setState({ log: [], phase: "idle", error: null, check: null, checking: false, checkError: null });
@@ -105,4 +106,32 @@ test("failed installation keeps the ready state and offers a retry", async () =>
   expect(useUpdateFlow.getState().phase).toBe("built");
   await user.click(screen.getByRole("button", { name: "Restart to finish" }));
   expect(finish).toHaveBeenCalledTimes(2);
+});
+
+test("a stale install failure can be dismissed", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.updateStatus).mockResolvedValue({ ...status, last_install_error: "Couldn't install (x)." });
+  const dismiss = vi.spyOn(api, "dismissInstallError").mockResolvedValue(null);
+  render(<AboutSettings />);
+  await screen.findByText(/Couldn't install \(x\)\./);
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/Couldn't install \(x\)\./)).toBeNull();
+});
+
+test("an app that can't update where it is says so before downloading", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.updateStatus).mockResolvedValue({
+    ...status,
+    app_path: "/Volumes/Mosaic/Mosaic.app",
+    location_problem: "Mosaic is running from the disk image.",
+  });
+  vi.spyOn(api, "checkUpdates").mockResolvedValue({ latest_version: "0.2.0", releases: [], update_available: true });
+  const start = vi.spyOn(api, "startUpdate").mockResolvedValue(null);
+  render(<AboutSettings />);
+  await screen.findByText("Mosaic is running from the disk image.");
+  await user.click(screen.getByRole("button", { name: "Check for updates" }));
+  await screen.findByText("Mosaic 0.2.0 is available");
+  expect(screen.getByRole("button", { name: "Download update" })).toHaveProperty("disabled", true);
+  expect(start).not.toHaveBeenCalled();
 });

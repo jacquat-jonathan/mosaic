@@ -18,7 +18,7 @@ const pem =
   (process.env.MOSAIC_RELEASE_KEY_FILE ? readFileSync(process.env.MOSAIC_RELEASE_KEY_FILE) : null);
 assert(pem, "A release signing key is required; unsigned update assets must not be published");
 
-// The keys the app trusts, one hex Ed25519 public key per line (see docs/PUBLISHING.md).
+// The keys the app trusts, one hex Ed25519 public key per line (see docs/RELEASING.md, Rotating the release key).
 const trusted = readFileSync(join(root, "src-tauri/release-public-key.hex"), "utf8")
   .split("\n")
   .map((line) => line.replace(/#.*/, "").trim())
@@ -28,7 +28,7 @@ const publicKey = createPublicKey(privateKey);
 const publicHex = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
 assert(trusted.includes(publicHex), "The signing key must be one the app trusts (src-tauri/release-public-key.hex)");
 if (trusted.length < 2)
-  console.warn("::warning::This release trusts a single key; add a standby key so it can be rotated (docs/PUBLISHING.md).");
+  console.warn("::warning::This release trusts a single key; add a standby key so it can be rotated (docs/RELEASING.md).");
 
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const bytes = readFileSync(join(dir, "manifest.json"));
@@ -46,6 +46,9 @@ assert.equal(manifest.bundle_id, config.identifier, "manifest bundle id");
 assert.equal(manifest.archive, archive, "manifest archive name");
 assert.equal(manifest.sha256, sha(join(dir, archive)), "the archive doesn't match its manifest");
 assert.equal(manifest.size, statSync(join(dir, archive)).size, "the archive size doesn't match its manifest");
+assert.equal(manifest.dmg, dmg, "manifest DMG name");
+assert.equal(manifest.dmg_sha256, sha(join(dir, dmg)), "the DMG doesn't match its manifest");
+assert.equal(manifest.dmg_size, statSync(join(dir, dmg)).size, "the DMG size doesn't match its manifest");
 assert.equal(
   readFileSync(join(dir, "SHA256SUMS"), "utf8"),
   `${sha(join(dir, dmg))}  ${dmg}\n${manifest.sha256}  ${archive}\n`,

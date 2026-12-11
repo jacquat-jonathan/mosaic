@@ -56,6 +56,7 @@ pnpm exec nyc report \
 python3 ../scripts/coverage-report.py coverage/lcov.info --source-root "$PWD" \
   --label "Merged UI" --output coverage/feedback
 
+
 threshold_args=()
 for metric in lines statements branches functions; do
   # Separate assignment makes a rejected override fatal under set -e (not an empty CLI argument).
@@ -63,3 +64,6 @@ for metric in lines statements branches functions; do
   threshold_args+=("--$metric" "$minimum")
 done
 pnpm exec nyc check-coverage --temp-dir .nyc_output "${threshold_args[@]}"
+
+# The percentages only cover files some test loaded; refuse source files that none did.
+node ../scripts/coverage-unloaded.mjs . coverage/coverage-final.json

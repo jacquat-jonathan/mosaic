@@ -67,7 +67,28 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-const RULES = { read: () => api.agentRules(), write: (next: AgentRule[]) => api.setAgentRules(next) };
+/** Sent after the folder rules for AI change here, so notices about them update. */
+export const RULES_CHANGED = "mosaic-agent-rules-changed";
+/** Rules set here are this Mac's rules for the vault: the banner asking for them goes away. */
+export function rulesConfirmed(root: string) {
+  const vault = useVault.getState().vault;
+  if (vault?.root === root && vault.rules_unconfirmed)
+    useVault.setState({ vault: { ...vault, rules_unconfirmed: null } });
+}
+const RULES = {
+  read: () => api.agentRules(),
+  write: async (next: AgentRule[]) => {
+    const root = useVault.getState().vault?.root;
+    await api.setAgentRules(next);
+    if (root) rulesConfirmed(root);
+    window.dispatchEvent(new Event(RULES_CHANGED));
+  },
+};
+const RUN_MINUTES = {
+  read: async () => (await api.tesseraStatus()).max_run_minutes ?? 30,
+  write: (next: number) => api.tesseraSetMaxRunMinutes(next),
+};
+const RUN_MINUTE_CHOICES = [5, 10, 15, 30, 60, 120, 240];
 const DEPTH = {
   read: async () => (await api.tesseraStatus()).max_chain_depth,
   write: (next: number) => api.tesseraSetMaxChainDepth(next),
@@ -270,6 +291,7 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
       <AgentRules root={root} />
       <h2>5 · Workflow chains</h2>
       <WorkflowChainSettings root={root} />
+      <WorkflowTimeLimit root={root} />
     </>
   );
 }
@@ -408,18 +430,22 @@ function DesktopSetup({
   const [written, setWritten] = useState(false);
   const state = status?.state.state;
   const canWrite = state === "missing" || state === "not-configured" || state === "different";
-  const write = async () => {
+  const canRemove = state === "configured" || state === "different";
+  const [removed, setRemoved] = useState(false);
+  const change = async (action: "write" | "remove") => {
     setBusy(true);
     setError(null);
     try {
-      onChange(await api.writeClaudeDesktopConfig());
-      setWritten(true);
+      onChange(await (action === "write" ? api.writeClaudeDesktopConfig() : api.removeClaudeDesktopEntry()));
+      setWritten(action === "write");
+      setRemoved(action === "remove");
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
   };
+  const write = () => change("write");
   const path = status?.path ?? "~/Library/Application Support/Claude/claude_desktop_config.json";
   return (
     <>
@@ -445,6 +471,18 @@ function DesktopSetup({
             </Button>
           </div>
         </>
+      )}
+      {canRemove && (
+        <div className="connection-actions">
+          <Button variant="secondary" disabled={busy} onClick={() => void change("remove")}>
+            Remove Mosaic from Claude Desktop
+          </Button>
+        </div>
+      )}
+      {removed && state === "not-configured" && (
+        <p className="mds-hint connection-note" role="status">
+          Removed. Your other servers and settings are unchanged; quit and reopen Claude Desktop.
+        </p>
       )}
       {state === "invalid" && (
         <div className="connection-actions">
@@ -557,6 +595,56 @@ function WorkflowChainSettings({ root }: { root: string }) {
                 {" "}
                 <Button variant="secondary" disabled={depth.loading} onClick={depth.retry}>
                   Retry workflow chain settings
+                </Button>
+              </>
+            )}
+          </Notice>
+        </div>
+      )}
+    </>
+  );
+}
+function WorkflowTimeLimit({ root }: { root: string }) {
+  const minutes = useVaultValue(root, RUN_MINUTES);
+  const id = useId();
+  const choices = [...new Set([...RUN_MINUTE_CHOICES, minutes.value ?? 30])].sort((a, b) => a - b);
+  return (
+    <>
+      <SettingRow
+        label="Workflow time limit"
+        controlId={id}
+        hintId={`${id}-hint`}
+        hint="A workflow run still going after this long is stopped, so a run that hangs or loops can't hold its workflow or keep changing the vault."
+      >
+        <select
+          id={id}
+          className="mds-input"
+          aria-describedby={`${id}-hint${minutes.error ? ` ${minutes.errorId}` : ""}`}
+          disabled={minutes.disabled}
+          value={minutes.value ?? 30}
+          onChange={(event) => void minutes.save(Number(event.target.value), event.currentTarget)}
+        >
+          {choices.map((value) => (
+            <option key={value} value={value}>
+              {value < 60 ? `${value} minutes` : `${value / 60} ${value === 60 ? "hour" : "hours"}`}
+            </option>
+          ))}
+        </select>
+      </SettingRow>
+      {minutes.busy && (
+        <p className="mds-hint connection-note" role="status">
+          Saving the workflow time limit…
+        </p>
+      )}
+      {minutes.error && (
+        <div id={minutes.errorId}>
+          <Notice tone="error">
+            {minutes.error}
+            {minutes.unavailable && (
+              <>
+                {" "}
+                <Button variant="secondary" disabled={minutes.loading} onClick={minutes.retry}>
+                  Retry the workflow time limit
                 </Button>
               </>
             )}

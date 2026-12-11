@@ -23,7 +23,8 @@ Moves completed by older versions before this location history existed cannot al
 | State | Current behavior |
 | --- | --- |
 | Recent/last vault in `Settings` | Paths are locators for opening folders, not durable calendar identity. |
-| UI workspace layouts in `ui/src/state/workspace.ts` | Remain keyed by root; layouts may reset after a move. Separate future migration. |
+| Vault preferences and template defaults in `Settings` | Still keyed by root. When a vault with an id opens at a new folder, `Workspace::open` copies them once from its newest recorded previous folder that has them (`Settings::adopt_moved_vault`); entries at the new folder win, and the old ones stay. |
+| UI per-vault state in the app's local storage (layouts, chats, Board and planning views, notifications, reminder and run markers) | Keyed by vault id (`ui/src/state/vaultStorage.ts`), copied once from the older key by folder. A vault moved before it was first opened with id keys starts from empty UI state at its new folder. Chats are not yet stored in the vault's `vaults/<id>/` folder. |
 | Legacy rules, bookmarks and Tessera settings | Compatibility records remain path-keyed; active `VaultState` files are already keyed by vault ID. |
 | Search/index cache | Root-based derived state is disposable and rebuildable. |
 | Open documents and in-flight file operations | Root remains an explicit operation destination; replacing it with an ID would not resolve filesystem access. |

@@ -4,6 +4,10 @@ Audit of `crates/mosaic-core`, `crates/mosaic-cli` and `src-tauri` (plus the lin
 `ui/src/links.ts`) at commit `45ed838`. Nothing was fixed and no source or test file was changed.
 This file is the only deliverable.
 
+**Status (checked on 2026-12-10).** Every finding below is fixed; the Status column says in which
+release, from `CHANGELOG.md`. Each fix has a test that reproduces the finding. The sections below
+describe the code as it was at `45ed838`.
+
 **Confidence labels**
 
 - **Confirmed**: reproduced by running code in this audit.
@@ -22,24 +26,24 @@ case ran with `node --experimental-strip-types`.
 `api::tests::a_link_that_cant_be_rewritten_is_reported_and_can_be_fixed_later`. The test relies on a
 `0o555` directory refusing writes, which root ignores. Everything else passed (137 + 7 + 15 + 1).
 
-| ID | Severity | Title |
-|----|----------|-------|
-| B-01 | High | Case-only rename silently overwrites a different existing file on case-sensitive volumes |
-| B-02 | Medium | iCalendar import drops `EXDATE` and `RECURRENCE-ID`, so cancelled or moved occurrences reappear |
-| B-03 | Medium | One `COUNT=` or `FREQ=YEARLY` event makes a whole calendar feed or file unusable |
-| B-04 | Medium | A `VALARM` description overwrites the event description on import |
-| B-05 | Medium | A feed that starts with a UTF-8 BOM is rejected as "not an iCalendar document" |
-| B-06 | Medium | A recurring event inside a DST gap makes the entire calendar range fail |
-| B-07 | Medium | Non-ASCII `UNTIL` value panics instead of returning an error |
-| B-08 | Medium | Renaming a note to a name containing `#` (or `(`/`)`) breaks every link to it |
-| B-09 | Low | iCalendar text unescape corrupts `\\n` (backslash followed by `n`) |
-| B-10 | Low | iCalendar unfolding drops spaces at fold points |
-| B-11 | Low | Heading `# Learning C#` loses its trailing `#` (note title becomes "Learning C") |
-| B-12 | Low | Timed event ending exactly at midnight also shows on the next day |
-| B-13 | Low | Rust and TypeScript link resolution disagree on non-ASCII "shortest path" ties |
-| B-14 | Low | Empty frontmatter (`---` / `---`) is not recognised |
-| B-15 | Low | File names containing a backslash are listed but cannot be read (suspected broader effect) |
-| B-16 | Low | ICS export has no line folding and does not escape `\r` (suspected) |
+| ID | Severity | Title | Status |
+|----|----------|-------|--------|
+| B-01 | High | Case-only rename silently overwrites a different existing file on case-sensitive volumes | Fixed in 0.29.0 |
+| B-02 | Medium | iCalendar import drops `EXDATE` and `RECURRENCE-ID`, so cancelled or moved occurrences reappear | Fixed in 0.29.0 |
+| B-03 | Medium | One `COUNT=` or `FREQ=YEARLY` event makes a whole calendar feed or file unusable | Fixed in 0.29.0 |
+| B-04 | Medium | A `VALARM` description overwrites the event description on import | Fixed in 0.29.0 |
+| B-05 | Medium | A feed that starts with a UTF-8 BOM is rejected as "not an iCalendar document" | Fixed in 0.29.0 |
+| B-06 | Medium | A recurring event inside a DST gap makes the entire calendar range fail | Fixed in 0.29.0 |
+| B-07 | Medium | Non-ASCII `UNTIL` value panics instead of returning an error | Fixed in 0.29.0 |
+| B-08 | Medium | Renaming a note to a name containing `#` (or `(`/`)`) breaks every link to it | Fixed in 0.29.0 |
+| B-09 | Low | iCalendar text unescape corrupts `\\n` (backslash followed by `n`) | Fixed in 0.29.0 |
+| B-10 | Low | iCalendar unfolding drops spaces at fold points | Fixed in 0.29.0 |
+| B-11 | Low | Heading `# Learning C#` loses its trailing `#` (note title becomes "Learning C") | Fixed in 0.29.0 |
+| B-12 | Low | Timed event ending exactly at midnight also shows on the next day | Fixed in 0.29.0 |
+| B-13 | Low | Rust and TypeScript link resolution disagree on non-ASCII "shortest path" ties | Fixed in 0.29.0 |
+| B-14 | Low | Empty frontmatter (`---` / `---`) is not recognised | Fixed in 0.29.0 |
+| B-15 | Low | File names containing a backslash are listed but cannot be read (suspected broader effect) | Fixed by 0.30.0 (no changelog line) |
+| B-16 | Low | ICS export has no line folding and does not escape `\r` (suspected) | Fixed by 0.30.0 (no changelog line) |
 
 ---
 

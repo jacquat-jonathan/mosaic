@@ -1,4 +1,4 @@
-import { vaultOperation } from "./vaultSession";
+import { sessionGeneration, vaultOperation } from "./vaultSession";
 import { create } from "zustand";
 import { api } from "../ipc/api";
 import { prefs } from "./settings";
@@ -28,27 +28,36 @@ export const DEFAULT_VAULT_PREFS: VaultPreferences = {
   folder_colors: {},
   legacy_migrated: false,
 };
-export const useVaultPreferences = create<{ root: string | null; value: VaultPreferences; error: string | null }>(
-  () => ({ root: null, value: DEFAULT_VAULT_PREFS, error: null }),
-);
+/** `session`: the activation the preferences were loaded for; saves go to that one only. */
+export const useVaultPreferences = create<{
+  root: string | null;
+  session: string;
+  value: VaultPreferences;
+  error: string | null;
+}>(() => ({ root: null, session: "", value: DEFAULT_VAULT_PREFS, error: null }));
 export const vaultPrefs = () => useVaultPreferences.getState().value;
 let generation = 0;
 export async function loadVaultPreferences(root: string) {
   const ticket = ++generation;
   const current = vaultOperation();
+  const session = sessionGeneration();
   if (useVaultPreferences.getState().root !== root)
-    useVaultPreferences.setState({ root, value: DEFAULT_VAULT_PREFS, error: null });
+    useVaultPreferences.setState({ root, session, value: DEFAULT_VAULT_PREFS, error: null });
+  else useVaultPreferences.setState({ session });
   try {
     let value = await api.vaultPreferences();
     if (ticket !== generation || !current()) return;
     if (!value.legacy_migrated) {
       const legacy = prefs();
-      await api.setVaultPreferences(root, {
-        daily_folder: legacy.dailyFolder,
-        daily_template: legacy.dailyTemplate,
-        new_note_location: legacy.newNoteLocation,
-        legacy_migrated: true,
-      });
+      await api.setVaultPreferences(
+        {
+          daily_folder: legacy.dailyFolder,
+          daily_template: legacy.dailyTemplate,
+          new_note_location: legacy.newNoteLocation,
+          legacy_migrated: true,
+        },
+        session,
+      );
       if (!current()) return;
       value = await api.vaultPreferences();
     }
@@ -59,9 +68,9 @@ export async function loadVaultPreferences(root: string) {
 }
 export async function saveVaultPreferences(patch: Partial<VaultPreferences>) {
   const current = vaultOperation();
-  const { root } = useVaultPreferences.getState();
+  const { root, session } = useVaultPreferences.getState();
   if (!root) throw new Error("Open a vault first");
-  await api.setVaultPreferences(root, patch);
+  await api.setVaultPreferences(patch, session);
   if (!current()) return;
   const value = await api.vaultPreferences();
   if (current() && useVaultPreferences.getState().root === root) useVaultPreferences.setState({ value });

@@ -31,7 +31,7 @@ beforeEach(() => {
   });
   useVaultPreferences.setState({ root: "/vault", value: saved, error: null });
   useUi.setState({ picker: null, prompt: null, confirm: null });
-  vi.spyOn(api, "setVaultPreferences").mockImplementation(async (_root, patch) => {
+  vi.spyOn(api, "setVaultPreferences").mockImplementation(async (patch) => {
     saved = { ...saved, ...patch };
     return null;
   });
@@ -50,7 +50,7 @@ test("folder saves serialize controls and refresh agent mirrors", async () => {
   const pending = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  vi.mocked(api.setVaultPreferences).mockImplementationOnce(async (_root, patch) => {
+  vi.mocked(api.setVaultPreferences).mockImplementationOnce(async (patch) => {
     await pending;
     saved = { ...saved, ...patch };
     return null;
@@ -69,7 +69,7 @@ test("folder saves serialize controls and refresh agent mirrors", async () => {
   expect(api.setVaultPreferences).toHaveBeenCalledTimes(1);
   await act(async () => finish());
   await waitFor(() => expect(screen.getByRole("button", { name: "Agents folder" })).toHaveProperty("disabled", false));
-  expect(api.setVaultPreferences).toHaveBeenCalledWith("/vault", { agents_folder: "Projects" });
+  expect(api.setVaultPreferences).toHaveBeenCalledWith({ agents_folder: "Projects" }, expect.any(String));
   expect(api.mirrorAgents).toHaveBeenCalledTimes(1);
 });
 
@@ -140,7 +140,7 @@ test("section reset preserves other vault preferences and supports cancellation"
   await user.click(screen.getByRole("button", { name: "Reset vault folders…" }));
   await act(async () => useUi.getState().answer(true));
   await waitFor(() => expect(saved.daily_folder).toBe("Daily"));
-  const patch = vi.mocked(api.setVaultPreferences).mock.calls[0][1];
+  const patch = vi.mocked(api.setVaultPreferences).mock.calls[0][0];
   expect(Object.keys(patch).sort()).toEqual(
     [
       "agents_folder",
@@ -260,7 +260,7 @@ test("the hidden files switch saves the vault preference, and its reset turns it
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await user.click(toggle);
   await waitFor(() => expect(saved.show_hidden_files).toBe(true));
-  expect(vi.mocked(api.setVaultPreferences)).toHaveBeenLastCalledWith("/vault", { show_hidden_files: true });
+  expect(vi.mocked(api.setVaultPreferences)).toHaveBeenLastCalledWith({ show_hidden_files: true }, expect.any(String));
   await waitFor(() =>
     expect(screen.getByRole("switch", { name: "Show hidden files and folders" }).getAttribute("aria-checked")).toBe(
       "true",

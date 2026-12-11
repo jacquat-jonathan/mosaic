@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { sessionGeneration } from "../state/vaultSession";
 import { isMap, isScalar, parseDocument, type Document, type Scalar, type YAMLMap } from "yaml";
 import { Button, Notice, Select, SettingRow, Switch, TextArea, TextField } from "../design-system/components";
 import { api } from "../ipc/api";
-import { errorMessage, type Agent, type SubjectKind } from "../ipc/types";
+import { errorMessage, isCoreError, type Agent, type SubjectKind } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { useUi } from "../state/ui";
 import { useVault, uniquePath } from "../state/vault";
@@ -11,6 +12,7 @@ import { vaultPrefs } from "../state/vaultPreferences";
 import { registerDraft } from "../state/drafts";
 import { FolderChoices } from "./FolderChoices";
 import {
+  agentName,
   canChangePlanner,
   eventFolder,
   isScopeEntry,
@@ -62,30 +64,53 @@ export function workflowContent(
     throw new Error(
       "The agent's frontmatter must be a mapping of keys to values. Fix it in its source before using the form.",
     );
-  if (schedule) doc.set("schedule", schedule);
-  else doc.delete("schedule");
-  if (events.length === 1) doc.set("on", events[0]);
-  else if (events.length) doc.set("on", events);
-  else doc.delete("on");
-  if (model) doc.set("model", model);
-  else doc.delete("model");
-  doc.delete("may_change");
-  doc.set("may-change", folders);
-  if (web) doc.set("web", true);
-  else doc.delete("web");
+  // Only what changed is written, so a save doesn't reformat what the person didn't touch.
+  const same = (key: string, value: unknown) => {
+    const now = doc.get(key);
+    const plain = now && typeof now === "object" && "toJSON" in now ? (now as { toJSON(): unknown }).toJSON() : now;
+    return JSON.stringify(plain) === JSON.stringify(value);
+  };
+  const put = (key: string, value: unknown) => {
+    if (value === null || value === undefined) doc.delete(key);
+    else if (!same(key, value)) doc.set(key, value);
+  };
+  put("schedule", schedule);
+  // One event is written as text, more as a list; the same events either way are left as written.
+  const sameEvents = same("on", events) || (events.length === 1 && same("on", events[0]));
+  if (!sameEvents) put("on", events.length === 1 ? events[0] : events.length ? events : null);
+  put("model", model);
+  const mayChangeKey = doc.has("may-change") ? "may-change" : doc.has("may_change") ? "may_change" : null;
+  if (!(mayChangeKey && same(mayChangeKey, folders)) && (mayChangeKey || folders.length)) {
+    doc.delete("may_change");
+    doc.set("may-change", folders);
+  }
+  if (!(web ? same("web", true) : !doc.has("web"))) put("web", web ? true : null);
   if (menu) {
     // Known kinds in a fixed order, then the values Mosaic doesn't know, as they were written.
     const known = RUN_ON_KINDS.filter((kind) => menu.runOn.includes(kind));
     const runOn = [...known, ...menu.runOn.filter((value, i, all) => !isKind(value) && all.indexOf(value) === i)];
-    doc.delete("run_on");
-    if (runOn.length) doc.set("run-on", runOn);
-    else doc.delete("run-on");
+    const runOnKey = doc.has("run-on") ? "run-on" : doc.has("run_on") ? "run_on" : null;
+    if (!(runOnKey && same(runOnKey, runOn))) {
+      doc.delete("run_on");
+      put("run-on", runOn.length ? runOn : null);
+    }
     const ask = menu.ask.trim();
-    if (ask) doc.set("ask", askNode(doc, ask));
-    else doc.delete("ask");
+    if (!ask) doc.delete("ask");
+    else if (!same("ask", ask)) doc.set("ask", askNode(doc, ask));
   }
-  const body = instructions === undefined ? source.slice(fm?.[0].length ?? 0) : `\n${instructions.trim()}\n`;
-  return `---\n${doc.toString(doc.has("ask") ? { lineWidth: 0 } : undefined)}---${instructions === undefined && fm ? body : `\n${body}`}`;
+  const eol = fm?.[0].includes("\r\n") ? "\r\n" : "\n";
+  const body =
+    instructions === undefined
+      ? source.slice(fm?.[0].length ?? 0)
+      : `\n${instructions.trim()}\n`.replace(/\r?\n/g, eol);
+  // No line folding and no padding inside `[…]`, and the line endings the source used.
+  // Nothing left to write (a manual workflow with no settings): empty fences, not `{}`.
+  const empty = isMap(doc.contents) && !doc.contents.items.length && !doc.commentBefore && !doc.comment;
+  const yaml = empty ? "" : doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+  const front = `---\n${yaml}---`;
+  const kept = fm && yaml === parseDocument(fm[1] ?? "").toString({ lineWidth: 0, flowCollectionPadding: false });
+  const head = kept ? fm[0] : eol === "\n" ? front : front.replace(/\n/g, eol);
+  return `${head}${instructions === undefined && fm ? body : `${eol}${body}`}`;
 }
 export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => void }) {
   const agents = useAttention((s) => s.agents);
@@ -117,11 +142,15 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [invalidField, setInvalidField] = useState<string | null>(null);
+  // The agent's source changed since the form read it: the save can go on with it reloaded.
+  const [stale, setStale] = useState(false);
   const id = useId();
   const saveLock = useRef(false);
   const chosen = agents.find((a) => a.name === choice);
   const root = useVault((s) => s.vault?.root);
   const [initialRoot] = useState(root);
+  // Changes go to the activation the form was opened in, even if the same vault is reopened.
+  const [initialGeneration] = useState(sessionGeneration);
   const [draftPath] = useState(() => (agent ? viewPath("workflow", agent.name) : "mosaic:new-workflow"));
   const unregister = useRef<(() => void) | null>(null);
   const discard = async (opener = document.activeElement as HTMLElement | null) => {
@@ -228,6 +257,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
     setSaving(true);
     setError(null);
     setInvalidField(null);
+    setStale(false);
     try {
       if (useVault.getState().vault?.root !== initialRoot)
         throw new Error("The vault changed. Reopen the workflow form.");
@@ -290,6 +320,11 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
       } else {
         const name = title.trim();
         if (!name || /[\\/:*?"<>|]/.test(name)) invalid("title", "Enter a title without file path characters.");
+        // The workflow's name comes from its title; two with the same name would hide one of them.
+        const slug = agentName(name);
+        if (!slug) invalid("title", "Use at least one letter or number in the title.");
+        const taken = useAttention.getState().agents.find((a) => a.name === slug);
+        if (taken) invalid("title", `“${taken.title}” already has the name ${slug}. Choose another title.`);
         path = uniquePath(
           new Set(useVault.getState().entries.map((e) => e.path.toLowerCase())),
           vaultPrefs().agents_folder,
@@ -308,13 +343,13 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             web,
             menu,
           ),
-          initialRoot,
+          initialGeneration,
         );
         if (useVault.getState().vault?.root !== initialRoot) return;
         await api.tesseraApprove([{ path: created.path, hash: created.hash }]);
       }
       if (useVault.getState().vault?.root !== initialRoot) return;
-      await api.mirrorAgents();
+      await api.mirrorAgents(initialGeneration);
       if (useVault.getState().vault?.root !== initialRoot) return;
       await useVault.getState().refresh();
       if (useVault.getState().vault?.root !== initialRoot) return;
@@ -323,17 +358,40 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
       const result = useAttention.getState().agents.find((a) => a.path === path);
       unregister.current?.();
       setDirty(false);
-      if (result) useUi.getState().openView("workflow", result.name);
+      // Saved, but not listed: say so rather than close as if it worked. The form closes anyway, so
+      // saving again can't make a second file.
+      if (!result)
+        useUi.getState().showMessage({
+          text: `Saved as ${path}, but Mosaic doesn't list it as a workflow: another agent already uses its name. Open the file to give it another name.`,
+          tone: "error",
+        });
+      else useUi.getState().openView("workflow", result.name);
       if (onDone) onDone();
       else {
         const ws = useWorkspace.getState();
         for (const p of ws.panes) if (p.tabs.includes("mosaic:new-workflow")) ws.closeTab(p.id, "mosaic:new-workflow");
       }
     } catch (e) {
-      setError(errorMessage(e));
+      if (isCoreError(e) && e.code === "conflict" && chosen) {
+        setStale(true);
+        setError("The agent's source changed since this form opened, so nothing was saved.");
+      } else setError(errorMessage(e));
     } finally {
       setSaving(false);
       saveLock.current = false;
+    }
+  };
+  /** Reads the agent's source again and keeps the form as it is: the next save applies it to that. */
+  const reload = async () => {
+    if (!chosen) return;
+    try {
+      const f = await api.read(chosen.path);
+      if (useVault.getState().vault?.root !== initialRoot) return;
+      setSource({ path: chosen.path, content: f.content ?? "", hash: f.hash });
+      setStale(false);
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
     }
   };
   const cancel = async (opener: HTMLElement) => {
@@ -650,7 +708,17 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
         </fieldset>
         {problem && (
           <div id={`${id}-error`}>
-            <Notice tone="error">{problem}</Notice>
+            <Notice tone="error">
+              {problem}
+              {stale && problem === error && (
+                <>
+                  {" "}
+                  <Button variant="secondary" onClick={() => void reload()}>
+                    Reload source and keep my changes
+                  </Button>
+                </>
+              )}
+            </Notice>
           </div>
         )}
         {saving && (

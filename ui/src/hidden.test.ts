@@ -21,7 +21,7 @@ const e = (path: string, is_dir = false): Entry => ({
 const paths = (entries: Entry[]) => entries.map((x) => x.path);
 
 async function showHidden(on: boolean) {
-  await api.setVaultPreferences(ROOT, { show_hidden_files: on });
+  await api.setVaultPreferences({ show_hidden_files: on });
   useVaultPreferences.setState({ root: ROOT, value: { ...DEFAULT_VAULT_PREFS, show_hidden_files: on }, error: null });
 }
 

@@ -5,8 +5,10 @@ import { api } from "../../ipc/api";
 import { errorMessage, isCoreError, type PlannerWorkSession } from "../../ipc/types";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
+import { viewerZone } from "./zonedTime";
 import { workSessionDraft, workSessionError, workSessionUpdate, type WorkSessionDraft } from "./workSessionModel";
 import "./plannerEditor.css";
+import { sessionGeneration } from "../../state/vaultSession";
 
 export function WorkSessionEditor({
   session,
@@ -21,6 +23,8 @@ export function WorkSessionEditor({
   onDone(): void;
   onReload(): void;
 }) {
+  /** The vault activation this editor opened in: its changes are refused once another one is active. */
+  const [generation] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root),
     live = useRef(true),
     lock = useRef(false);
@@ -44,7 +48,7 @@ export function WorkSessionEditor({
     setError(null);
     setConflict(false);
   }, [session.id, session.revision]);
-  const validation = workSessionError(draft, session.timezone);
+  const validation = workSessionError(draft, viewerZone());
   const run = async (action: () => Promise<unknown>) => {
     if (lock.current || !current()) return;
     lock.current = true;
@@ -137,7 +141,7 @@ export function WorkSessionEditor({
           />
         </div>
       )}
-      <p className="mds-hint">Time zone: {session.timezone}</p>
+      <p className="mds-hint">Times in {viewerZone()}</p>
       {validation && (
         <div id={errorId}>
           <Notice tone="error">{validation}</Notice>
@@ -147,14 +151,16 @@ export function WorkSessionEditor({
         <Button
           variant="danger"
           disabled={busy}
-          onClick={() => void run(() => api.cancelPlannerWorkSession(session.id, session.revision))}
+          onClick={() => void run(() => api.cancelPlannerWorkSession(session.id, session.revision, generation))}
         >
           Delete
         </Button>
         <Button
           variant="secondary"
           disabled={busy || !!validation}
-          onClick={() => void run(() => api.updatePlannerWorkSession(session.id, workSessionUpdate(session, draft)))}
+          onClick={() =>
+            void run(() => api.updatePlannerWorkSession(session.id, workSessionUpdate(session, draft), generation))
+          }
         >
           {busy ? "Saving…" : "Save"}
         </Button>

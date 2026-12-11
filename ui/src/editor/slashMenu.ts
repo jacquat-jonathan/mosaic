@@ -2,6 +2,7 @@ import type { Completion, CompletionContext, CompletionResult, CompletionSection
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
+import { splitFrontmatter } from "../markdownSource";
 
 export interface Insertion {
   label: string;
@@ -275,13 +276,11 @@ export function slashAt(state: EditorState, pos: number): SlashCommand | null {
   const midLine = container[0].length < lead.length;
   if (midLine && match[1].startsWith(" ")) return null;
   const doc = state.doc.toString();
-  if (doc.startsWith("---\n") || doc.startsWith("---\r\n")) {
-    const end = /^---\s*$/gm;
-    end.lastIndex = 4;
-    const close = end.exec(doc);
-    if (close && pos <= close.index + close[0].length) return null;
+  if (/^---[ \t]*\r?\n/.test(doc)) {
+    const fm = splitFrontmatter(doc);
+    if (fm && pos <= fm.fenceEnd) return null;
     // A leading divider is also `---`; only unfinished YAML with properties blocks the menu.
-    if (!close && /^[\w-]+\s*:/m.test(doc.slice(4, pos))) return null;
+    if (!fm && /^[\w-]+\s*:/m.test(doc.slice(4, pos))) return null;
   }
   for (let node = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent!) {
     if (["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock", "InlineCode"].includes(node.name)) return null;

@@ -18,10 +18,10 @@ const session = (overrides: Partial<PlannerWorkSession> = {}): PlannerWorkSessio
 
 test("work-session editing preserves exact non-quarter-hour values", () => {
   const original = session(),
-    draft = workSessionDraft(original);
+    draft = workSessionDraft(original, "Europe/Zurich");
   expect(draft).toMatchObject({ day: "2026-10-27", startTime: "09:07", endTime: "10:43" });
-  expect(workSessionError(draft, original.timezone)).toBeNull();
-  expect(workSessionUpdate(original, draft)).toMatchObject({
+  expect(workSessionError(draft, "Europe/Zurich")).toBeNull();
+  expect(workSessionUpdate(original, draft, "Europe/Zurich")).toMatchObject({
     expected_revision: 3,
     start_value: "2026-10-27T08:07:00.000Z",
     end_value: "2026-10-27T09:43:00.000Z",
@@ -49,4 +49,14 @@ test("work sessions reject reversed exact times", () => {
   expect(workSessionError({ day: "2026-10-27", startTime: "10:01", endTime: "10:00", allDay: false }, "UTC")).toBe(
     "End time must be after start time.",
   );
+});
+
+test("work sessions are edited on the viewer's clock and keep their stored zone", () => {
+  const original = session({ timezone: "America/New_York" }),
+    draft = workSessionDraft(original, "Europe/Zurich");
+  expect(draft).toMatchObject({ startTime: "09:07", endTime: "10:43" });
+  expect(workSessionUpdate(original, { ...draft, startTime: "09:37" }, "Europe/Zurich")).toMatchObject({
+    start_value: "2026-10-27T08:37:00.000Z",
+    timezone: "America/New_York",
+  });
 });

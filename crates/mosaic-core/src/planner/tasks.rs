@@ -108,12 +108,65 @@ fn next_position(
     status: TaskStatus,
 ) -> Result<i64> {
     tx.query_row(
+        // Subtasks share one list under their parent, whatever their status.
         "SELECT COALESCE(MAX(position), 0) + 1024 FROM tasks
-         WHERE epic_id IS ?1 AND parent_id IS ?2 AND status = ?3",
+         WHERE epic_id IS ?1 AND parent_id IS ?2 AND (?2 IS NOT NULL OR status = ?3)",
         params![epic_id, parent_id, status.as_str()],
         |row| row.get(0),
     )
     .map_err(sql_error)
+}
+
+/// Positions stay well inside what SQLite and JavaScript hold exactly, so `MAX(position) + 1024`
+/// can't overflow.
+pub(super) const MAX_POSITION: i64 = 1 << 52;
+
+pub(super) fn validate_position(position: i64) -> Result<i64> {
+    if position.unsigned_abs() > MAX_POSITION.unsigned_abs() {
+        Err(Error::Invalid(format!(
+            "position must be between -{MAX_POSITION} and {MAX_POSITION}"
+        )))
+    } else {
+        Ok(position)
+    }
+}
+
+/// Where to put an item just before `before_id` among `siblings` (id and position, in order, without
+/// the item itself): the new position, and the siblings whose position has to change because no
+/// gap was left.
+pub(super) fn place_before(
+    siblings: &[(String, i64)],
+    before_id: &str,
+) -> Result<(i64, Vec<(String, i64)>)> {
+    let index = siblings
+        .iter()
+        .position(|(id, _)| id == before_id)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "{before_id} isn't in the destination to place this before"
+            ))
+        })?;
+    let next = siblings[index].1;
+    let position = match index.checked_sub(1).map(|previous| siblings[previous].1) {
+        None => next.checked_sub(1024),
+        Some(previous) if next - previous > 1 => Some(previous + (next - previous) / 2),
+        Some(_) => None,
+    };
+    if let Some(position) = position.filter(|position| validate_position(*position).is_ok()) {
+        return Ok((position, Vec::new()));
+    }
+    let renumbered = siblings
+        .iter()
+        .enumerate()
+        .map(|(at, (id, _))| {
+            let slot = if at < index { at } else { at + 1 };
+            (id.clone(), (slot as i64 + 1) * 1024)
+        })
+        .zip(siblings)
+        .filter(|((_, new), (_, old))| new != old)
+        .map(|(changed, _)| changed)
+        .collect();
+    Ok(((index as i64 + 1) * 1024, renumbered))
 }
 
 fn descendant_ids(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>> {
@@ -246,7 +299,9 @@ impl PlannerStore {
                         position, revision, created_at, updated_at, completed_at, archived_at, trashed_at,
                         remind_at
                  FROM tasks
-                 WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree))
+                 -- Trash keeps `archived_at`, so the archived filter covers only what isn't trashed.
+                 WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree)
+                        OR id IN (SELECT id FROM trashed_tree))
                    AND (?2 OR id NOT IN (SELECT id FROM trashed_tree))
                  ORDER BY COALESCE(epic_id, ''), COALESCE(parent_id, ''), status, position, id"
             ))
@@ -402,6 +457,18 @@ impl PlannerStore {
     }
 
     pub fn move_task(&mut self, id: &str, input: MoveTask) -> Result<PlannerTask> {
+        self.move_task_changing(id, input).map(|(task, _)| task)
+    }
+
+    /// `move_task`, also returning the id of every task whose stored row changed: the task, the
+    /// subtasks that followed it to another epic and the siblings renumbered to make room.
+    pub fn move_task_changing(
+        &mut self,
+        id: &str,
+        input: MoveTask,
+    ) -> Result<(PlannerTask, Vec<String>)> {
+        validate_position(input.position)?;
+        let mut renumbered_ids = Vec::new();
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
         let current = task_in(&tx, id)?;
@@ -438,14 +505,53 @@ impl PlannerStore {
         if input.epic_id != current.epic_id || input.parent_id != current.parent_id {
             ensure_planning_destination(&tx, input.epic_id.as_deref(), input.parent_id.as_deref())?;
         }
+        let at = now();
+        let position = match input.before_id.as_deref() {
+            None => input.position,
+            Some(before_id) => {
+                // Top-level tasks are ordered within their Board column; subtasks within their
+                // parent, where every status shares one list.
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT id, position FROM tasks
+                         WHERE epic_id IS ?1 AND parent_id IS ?2
+                           AND (?2 IS NOT NULL OR status = ?3) AND id != ?4
+                         ORDER BY position, id",
+                    )
+                    .map_err(sql_error)?;
+                let siblings: Vec<(String, i64)> = stmt
+                    .query_map(
+                        params![input.epic_id, input.parent_id, input.status.as_str(), id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .map_err(sql_error)?
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(sql_error)?;
+                drop(stmt);
+                let (position, renumbered) = place_before(&siblings, before_id)?;
+                // Only the order changed for these, so they get a new revision but no history.
+                for (sibling, sibling_position) in renumbered {
+                    renumbered_ids.push(sibling.clone());
+                    tx.execute(
+                        "UPDATE tasks SET position = ?2, revision = revision + 1, updated_at = ?3
+                         WHERE id = ?1",
+                        params![sibling, sibling_position, at],
+                    )
+                    .map_err(sql_error)?;
+                }
+                position
+            }
+        };
 
+        // Subtasks follow their parent's epic; a move within the same epic leaves them untouched.
         let mut ids = vec![id.to_string()];
-        ids.extend(descendant_ids(&tx, id)?);
+        if input.epic_id != current.epic_id {
+            ids.extend(descendant_ids(&tx, id)?);
+        }
         let before: HashMap<String, PlannerTask> = ids
             .iter()
             .map(|task_id| Ok((task_id.clone(), task_in(&tx, task_id)?)))
             .collect::<Result<_>>()?;
-        let at = now();
         tx.execute(
             "UPDATE tasks SET epic_id = ?2, parent_id = ?3, status = ?4, position = ?5,
                     completed_at = CASE WHEN ?4 = 'done' THEN COALESCE(completed_at, ?6) ELSE NULL END,
@@ -455,7 +561,7 @@ impl PlannerStore {
                 input.epic_id,
                 input.parent_id,
                 input.status.as_str(),
-                input.position,
+                position,
                 at
             ],
         )
@@ -507,7 +613,8 @@ impl PlannerStore {
         bump_store_revision(&tx, &at)?;
         let result = task_in(&tx, id)?;
         tx.commit().map_err(sql_error)?;
-        Ok(result)
+        ids.extend(renumbered_ids);
+        Ok((result, ids))
     }
 
     pub fn complete_task(
@@ -519,14 +626,21 @@ impl PlannerStore {
     ) -> Result<PlannerTask> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
+        // Completing again would log a second completion and cancel sessions kept the first time.
+        if task_in(&tx, id)?.status == TaskStatus::Done {
+            return Err(Error::Invalid("task is already done".into()));
+        }
         if !allow_incomplete_subtasks {
             let incomplete: i64 = tx
                 .query_row(
-                    "WITH RECURSIVE descendants(id) AS (
-                        SELECT id FROM tasks WHERE parent_id = ?1
-                        UNION ALL SELECT tasks.id FROM tasks JOIN descendants ON tasks.parent_id = descendants.id
-                     ) SELECT COUNT(*) FROM tasks WHERE id IN (SELECT id FROM descendants)
-                       AND status != 'done' AND archived_at IS NULL AND trashed_at IS NULL",
+                    // An archived or trashed subtask hides everything under it, as on the Board.
+                    "WITH RECURSIVE visible(id) AS (
+                        SELECT id FROM tasks
+                        WHERE parent_id = ?1 AND archived_at IS NULL AND trashed_at IS NULL
+                        UNION ALL SELECT tasks.id FROM tasks JOIN visible ON tasks.parent_id = visible.id
+                        WHERE tasks.archived_at IS NULL AND tasks.trashed_at IS NULL
+                     ) SELECT COUNT(*) FROM tasks WHERE id IN (SELECT id FROM visible)
+                       AND status != 'done'",
                     [id],
                     |row| row.get(0),
                 )
@@ -603,6 +717,11 @@ impl PlannerStore {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         let before = task_in(&tx, id)?;
+        if before.status != TaskStatus::Done {
+            return Err(Error::Invalid(
+                "only a done task can be reopened; move it to change its status".into(),
+            ));
+        }
         let at = now();
         tx.execute(
             "UPDATE tasks SET status = 'new', completed_at = NULL, revision = revision + 1,
@@ -715,6 +834,14 @@ impl PlannerService {
 
     pub fn move_task(&self, id: &str, input: MoveTask) -> Result<PlannerTask> {
         self.write_store()?.move_task(id, input)
+    }
+
+    pub fn move_task_changing(
+        &self,
+        id: &str,
+        input: MoveTask,
+    ) -> Result<(PlannerTask, Vec<String>)> {
+        self.write_store()?.move_task_changing(id, input)
     }
 
     pub fn complete_task(

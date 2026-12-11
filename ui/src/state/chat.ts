@@ -5,6 +5,7 @@ import { prefs } from "./settings";
 import { api, onChatEvent } from "../ipc/api";
 import { appendTranscriptEvent } from "./transcript";
 import { errorMessage, type ChatEvent } from "../ipc/types";
+import { vaultScope } from "./vaultStorage";
 
 export type ChatItem =
   | {
@@ -78,13 +79,15 @@ export const useChat = create<ChatState>((set, get) => ({
   chats: {},
   storageError: null,
   restore(root) {
+    // What the vault being left still had to save is saved now, under its own keys.
+    flushChats();
     for (const c of Object.values(get().chats)) if (c.run !== null && c.run > 0) void api.chatStop(c.run);
     early.clear();
     pending.clear();
     const chats: Record<string, Conversation> = {};
     let storageError: string | null = null;
     try {
-      const saved = JSON.parse(localStorage.getItem(`mosaic:chats:${root}`) ?? "{}");
+      const saved = loadChats(root);
       for (const [id, value] of Object.entries(saved)) {
         const c = value as Conversation;
         if (!c || c.id !== id || !Array.isArray(c.items) || typeof c.title !== "string") continue;
@@ -107,6 +110,22 @@ export const useChat = create<ChatState>((set, get) => ({
       }
     } catch {
       storageError = "Saved chats could not be loaded from app storage.";
+      // Saving now would write an empty list over chats that are still stored.
+      blocked = root;
+    }
+    if (!storageError) blocked = null;
+    written.clear();
+    writtenDrafts = "";
+    // Only chats already in keys of their own count as saved; the others are written next time.
+    let stored = false;
+    try {
+      stored = localStorage.getItem(indexKey(root)) !== null;
+    } catch {
+      // Unknown: everything is written again.
+    }
+    if (stored) {
+      for (const c of Object.values(chats)) written.set(c.id, savedForm(c));
+      writtenDrafts = draftsOf(chats);
     }
     set({ root, chats, storageError });
   },
@@ -208,15 +227,175 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 }));
+// Chats are saved one key per chat (`mosaic:chat:<vault>:<id>`) with a list of ids
+// (`mosaic:chats:<vault>:index`), and drafts apart (`mosaic:chat-drafts:<vault>`), a moment after the
+// last change: typing or a streaming answer rewrites only the chat that changed, and not on every
+// keystroke or event. Mosaic 1.0 and earlier kept every chat of a vault in `mosaic:chats:<root>`.
+// `<vault>` is the vault's id scope from `vaultScope` (`vault:<id>`), else its folder, so chats
+// follow a vault that moves. The old single key may sit under the id or the folder: it is split
+// from the id's if there is one, else the folder's, and then both go.
+const SAVE_DELAY_MS = 500;
+const vaultOf = vaultScope;
+const indexKey = (root: string) => `mosaic:chats:${vaultOf(root)}:index`;
+const chatKey = (root: string, id: string) => `mosaic:chat:${vaultOf(root)}:${id}`;
+const draftsKey = (root: string) => `mosaic:chat-drafts:${vaultOf(root)}`;
+const legacyKeys = (root: string) => [...new Set([`mosaic:chats:${vaultOf(root)}`, `mosaic:chats:${root}`])];
+const removeLegacy = (root: string) => {
+  for (const key of legacyKeys(root)) if (localStorage.getItem(key) !== null) localStorage.removeItem(key);
+};
+/** What is in storage now, per chat id (without its draft), and the drafts. */
+const written = new Map<string, string>();
+let writtenDrafts = "{}";
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** A vault whose saved chats couldn't be read: nothing is saved for it until they can be. */
+let blocked: string | null = null;
+
+const savedForm = ({ draft: _draft, ...chat }: Conversation) => JSON.stringify(chat);
+const draftsOf = (chats: Record<string, Conversation>) =>
+  JSON.stringify(Object.fromEntries(Object.values(chats).flatMap((c) => (c.draft ? [[c.id, c.draft]] : []))));
+
+/** The vault's saved chats, by id, with their drafts. Moves chats saved the old way to their own keys. */
+function loadChats(root: string): Record<string, unknown> {
+  let index = localStorage.getItem(indexKey(root));
+  if (index === null && vaultOf(root) !== root) {
+    const unmoved = moveFolderChats(root);
+    if (unmoved) return unmoved;
+    index = localStorage.getItem(indexKey(root));
+  }
+  if (index === null) {
+    const legacy = legacyKeys(root)
+      .map((key) => localStorage.getItem(key))
+      .find((value) => value !== null);
+    if (legacy === undefined) return {};
+    const saved = JSON.parse(legacy) as Record<string, Conversation>;
+    // Written in full, the index last, before the old key goes. If storage fills up on the way, what
+    // was written goes again and the old key stays, to be read (and moved) next time.
+    const drafts: Record<string, string> = {};
+    const moved: string[] = [];
+    try {
+      for (const [id, chat] of Object.entries(saved)) {
+        if (!chat || typeof chat !== "object") continue;
+        moved.push(id);
+        localStorage.setItem(chatKey(root, id), savedForm(chat));
+        if (chat.draft) drafts[id] = chat.draft;
+      }
+      localStorage.setItem(draftsKey(root), JSON.stringify(drafts));
+      localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(saved)));
+    } catch {
+      for (const id of moved) localStorage.removeItem(chatKey(root, id));
+      localStorage.removeItem(draftsKey(root));
+      return saved;
+    }
+    removeLegacy(root);
+    return saved;
+  }
+  return readChats(index, (id) => chatKey(root, id), draftsKey(root));
+}
+
+/**
+ * Chats saved under the vault's folder before its id was known move to the id's keys: each chat
+ * and the drafts first, the index last, then the folder's keys go. If storage fills up on the way,
+ * what was written goes again and the folder's keys stay; their chats are returned, read from there.
+ * Returns null when there was nothing to move or the move succeeded.
+ */
+function moveFolderChats(root: string): Record<string, unknown> | null {
+  const oldIndexKey = `mosaic:chats:${root}:index`,
+    oldChatKey = (id: string) => `mosaic:chat:${root}:${id}`,
+    oldDraftsKey = `mosaic:chat-drafts:${root}`;
+  const index = localStorage.getItem(oldIndexKey);
+  if (index === null) return null;
+  const parsed: unknown = JSON.parse(index);
+  const ids = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  const copied: string[] = [];
+  try {
+    for (const id of ids) {
+      const raw = localStorage.getItem(oldChatKey(id));
+      if (raw === null) continue;
+      copied.push(id);
+      localStorage.setItem(chatKey(root, id), raw);
+    }
+    const drafts = localStorage.getItem(oldDraftsKey);
+    if (drafts !== null) localStorage.setItem(draftsKey(root), drafts);
+    localStorage.setItem(indexKey(root), index);
+  } catch {
+    for (const id of copied) localStorage.removeItem(chatKey(root, id));
+    localStorage.removeItem(draftsKey(root));
+    return readChats(index, oldChatKey, oldDraftsKey);
+  }
+  for (const id of ids) localStorage.removeItem(oldChatKey(id));
+  localStorage.removeItem(oldDraftsKey);
+  localStorage.removeItem(oldIndexKey);
+  return null;
+}
+
+/** The chats an index lists, read from their keys, with their drafts. */
+function readChats(index: string, keyOf: (id: string) => string, draftsAt: string): Record<string, unknown> {
+  const ids: unknown = JSON.parse(index);
+  let drafts: Record<string, string> = {};
+  try {
+    drafts = JSON.parse(localStorage.getItem(draftsAt) ?? "{}");
+  } catch {
+    // Drafts are lost, never the chats.
+  }
+  const chats: Record<string, unknown> = {};
+  for (const id of Array.isArray(ids) ? ids : []) {
+    if (typeof id !== "string") continue;
+    const raw = localStorage.getItem(keyOf(id));
+    if (raw === null) continue;
+    try {
+      const chat = JSON.parse(raw) as Conversation;
+      chats[id] = { ...chat, draft: typeof drafts[id] === "string" ? drafts[id] : "" };
+    } catch {
+      // One chat that can't be read hides only itself.
+    }
+  }
+  return chats;
+}
+
+/** Saves now what changed since the last save. */
+export function flushChats() {
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
+  const { root, chats, storageError } = useChat.getState();
+  if (!root || root === blocked) return;
+  try {
+    const gone = [...written.keys()].filter((id) => !chats[id]);
+    for (const id of gone) {
+      localStorage.removeItem(chatKey(root, id));
+      written.delete(id);
+    }
+    let added = gone.length > 0;
+    for (const chat of Object.values(chats)) {
+      const form = savedForm(chat);
+      if (written.get(chat.id) === form) continue;
+      added ||= !written.has(chat.id);
+      localStorage.setItem(chatKey(root, chat.id), form);
+      written.set(chat.id, form);
+    }
+    if (added || localStorage.getItem(indexKey(root)) === null) {
+      localStorage.setItem(indexKey(root), JSON.stringify(Object.keys(chats)));
+      // Every chat has its own key now: chats saved the old way, whose move didn't fit, can go.
+      removeLegacy(root);
+    }
+    const drafts = draftsOf(chats);
+    if (drafts !== writtenDrafts) {
+      localStorage.setItem(draftsKey(root), drafts);
+      writtenDrafts = drafts;
+    }
+    if (storageError) useChat.setState({ storageError: null });
+  } catch {
+    // What failed is written again with the next change.
+    written.clear();
+    writtenDrafts = "";
+    if (!storageError) useChat.setState({ storageError: "Chats could not be saved. App storage may be full." });
+  }
+}
+
 useChat.subscribe((s, prev) => {
   if (!s.root || s.chats === prev.chats || s.root !== prev.root) return;
-  try {
-    localStorage.setItem(`mosaic:chats:${s.root}`, JSON.stringify(s.chats));
-    if (s.storageError) useChat.setState({ storageError: null });
-  } catch {
-    if (!s.storageError) useChat.setState({ storageError: "Chats could not be saved. App storage may be full." });
-  }
+  if (saveTimer === null) saveTimer = setTimeout(flushChats, SAVE_DELAY_MS);
 });
+if (typeof window !== "undefined") window.addEventListener("pagehide", flushChats);
 let listening = false;
 export function listenToChat() {
   if (listening) return;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, existsSync, statSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { preflight, requiredJobs, verifyChecks } from '../release-preflight.mjs';
 import { releaseNotes, notesMarkdown, releaseDocument } from '../release-notes.mjs';
@@ -109,15 +109,29 @@ function assets(t) {
   writeFileSync(join(f.root, 'src-tauri/release-public-key.hex'), publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex'));
   const archive = 'Mosaic-0.1.0-universal.tar.gz', dmg = 'Mosaic-0.1.0-universal.dmg';
   writeFileSync(join(dir, archive), 'fixture archive'); writeFileSync(join(dir, dmg), 'fixture dmg');
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: '0.1.0', bundle_id: 'fixture.mosaic', archive, sha256: digest(Buffer.from('fixture archive')), size: 15, minimum_macos: '12.0', architectures: ['arm64', 'x86_64'], ...sourceNotes }));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: '0.1.0', bundle_id: 'fixture.mosaic', archive, sha256: digest(Buffer.from('fixture archive')), size: 15, dmg, dmg_sha256: digest(Buffer.from('fixture dmg')), dmg_size: 11, minimum_macos: '12.0', architectures: ['arm64', 'x86_64'], ...sourceNotes }));
   writeFileSync(join(dir, 'SHA256SUMS'), `${digest(Buffer.from('fixture dmg'))}  ${dmg}\n${digest(Buffer.from('fixture archive'))}  ${archive}\n`);
   writeFileSync(join(dir, 'release-notes.md'), releaseDocument(sourceNotes.notes));
   execFileSync(process.execPath, [join(f.root, 'scripts/sign-release.mjs'), dir], { env: { ...process.env, MOSAIC_RELEASE_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }), MOSAIC_RELEASE_KEY_FILE: '' }, stdio: 'pipe' });
-  return { ...f, dir };
+  return { ...f, dir, key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 }
 test('real signing validates fixture keys and rejects modified bytes', t => {
   const f = assets(t); assert.equal(signedAssets(f.root, f.dir, '0.1.0').size, 5);
-  writeFileSync(join(f.dir, 'Mosaic-0.1.0-universal.dmg'), 'tampered'); assert.throws(() => signedAssets(f.root, f.dir, '0.1.0'), /checksums/);
+  writeFileSync(join(f.dir, 'Mosaic-0.1.0-universal.dmg'), 'tampered'); assert.throws(() => signedAssets(f.root, f.dir, '0.1.0'), /DMG hash/);
+});
+test('the DMG is covered by the signature, not only by the unsigned SHA256SUMS', t => {
+  const f = assets(t), dmg = join(f.dir, 'Mosaic-0.1.0-universal.dmg');
+  const manifest = JSON.parse(readFileSync(join(f.dir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.dmg, 'Mosaic-0.1.0-universal.dmg'); assert.equal(manifest.dmg_sha256, digest(readFileSync(dmg)));
+  // Replacing the DMG and rewriting SHA256SUMS to match is still refused.
+  writeFileSync(dmg, 'swapped dmg');
+  writeFileSync(join(f.dir, 'SHA256SUMS'), `${digest(Buffer.from('swapped dmg'))}  Mosaic-0.1.0-universal.dmg\n${manifest.sha256}  Mosaic-0.1.0-universal.tar.gz\n`);
+  assert.throws(() => signedAssets(f.root, f.dir, '0.1.0'), /DMG hash/);
+  // And signing refuses a manifest that does not name the DMG.
+  delete manifest.dmg_sha256; writeFileSync(join(f.dir, 'manifest.json'), JSON.stringify(manifest)); rmSync(join(f.dir, 'manifest.sig'));
+  writeFileSync(dmg, 'fixture dmg');
+  const sign = spawnSync(process.execPath, [join(f.root, 'scripts/sign-release.mjs'), f.dir], { env: { ...process.env, MOSAIC_RELEASE_PRIVATE_KEY: f.key, MOSAIC_RELEASE_KEY_FILE: '' }, encoding: 'utf8' });
+  assert.notEqual(sign.status, 0); assert.match(sign.stderr, /the DMG doesn't match its manifest/);
 });
 test('draft inspection/resume is idempotent, never clobbers and refuses published assets', t => {
   const f = assets(t), expected = signedAssets(f.root, f.dir, '0.1.0'), uploads = [], remoteBytes = new Map();
@@ -244,4 +258,35 @@ test('release key tool uploads only an explicitly given key the app already trus
 test('the trusted key list the release key tool checks is the one the app ships', () => {
   assert.ok(trustedKeys(source).length >= 1);
   for (const key of trustedKeys(source)) assert.match(key, /^[0-9a-f]{64}$/);
+});
+test('a main that moved forward after the checkout fetched it still passes; a rewritten one fails', t => {
+  const f = released(t), { sha } = merge(f);
+  // Another PR merges into main on the remote; this checkout's origin/main stays at the merge.
+  f.git('checkout', 'main'); f.git('commit', '--allow-empty', '-m', 'Merged meanwhile'); f.git('push', 'origin', 'main');
+  const newer = f.git('rev-parse', 'HEAD'); f.git('update-ref', 'refs/remotes/origin/main', sha); f.git('checkout', 'release/0.2.0');
+  const compared = [];
+  const api = status => path => {
+    if (path.includes('/compare/')) { compared.push(path); return { status, behind_by: status === 'ahead' ? 0 : 1 }; }
+    return apiFor(sha)(path);
+  };
+  const result = preflight({ cwd: f.root, tag: 'v0.2.0', api: api('ahead') });
+  assert.equal(result.merge, sha); assert.equal(result.main, sha);
+  assert.deepEqual(compared, [`repos/jacquat-jonathan/mosaic/compare/${sha}...${newer}`]);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: api('diverged') }), /not a fast-forward/);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: api('behind') }), /not a fast-forward/);
+});
+test('pre-tag preflight checks the merged release before its tag is pushed', t => {
+  const f = released(t), commit = f.git('rev-parse', 'HEAD');
+  f.git('checkout', 'main'); f.git('merge', '--no-ff', 'release/0.2.0', '-m', 'Merge release PR');
+  const sha = f.git('rev-parse', 'HEAD'); f.git('push', 'origin', 'main'); f.git('checkout', 'release/0.2.0');
+  assert.equal(f.git('ls-remote', 'origin', 'refs/tags/v0.2.0'), '');
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', api: apiFor(sha) }), /Remote tag object/);
+  const result = preflight({ cwd: f.root, tag: 'v0.2.0', preTag: true, api: apiFor(sha) });
+  assert.equal(result.mode, 'pre-tag-publication-preflight'); assert.equal(result.merge, sha); assert.equal(result.commit, commit);
+  // Everything else still runs: a red main Check fails.
+  const red = path => path.includes('/jobs?') ? { jobs: jobs().map((j, i) => i ? j : { ...j, conclusion: 'cancelled' }), total_count: requiredJobs.length } : apiFor(sha)(path);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', preTag: true, api: red }), /Required job not successful/);
+  assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', local: true, preTag: true }), /not both/);
+  const cli = spawnSync(process.execPath, [resolve(source, 'scripts/release-preflight.mjs'), 'v0.2.0', '--bogus'], { cwd: f.root, encoding: 'utf8' });
+  assert.match(cli.stderr, /--pre-tag/);
 });

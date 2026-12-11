@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { sessionGeneration } from "../state/vaultSession";
 import { Bot, Paperclip, Plus, Save, TextSelect, X } from "lucide-react";
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { ChatComposer } from "../design-system/patterns";
 import { api } from "../ipc/api";
-import { errorMessage, type Agent, type ClaudeInfo } from "../ipc/types";
+import { errorMessage, type Agent, type AgentRule, type ClaudeInfo } from "../ipc/types";
 import { chatAsMarkdown, listenToChat, useChat, type ChatItem } from "../state/chat";
+import { hiddenFromAi } from "../state/runOn";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
@@ -53,6 +55,20 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checkTick, setCheckTick] = useState(0);
   const [skipped, setSkipped] = useState<string | null>(null);
+  // Folder rules for AI: notes hidden from it are never offered to the chat. The backend checks
+  // again on send, and treats rules it can't read as hiding everything.
+  const [rules, setRules] = useState<AgentRule[]>([]);
+  useEffect(() => {
+    let live = true;
+    api
+      .agentRules()
+      .then((list) => live && setRules(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [root]);
+  const hidden = (path: string) => hiddenFromAi(rules, path);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -60,6 +76,8 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   const saveOpener = useRef<HTMLElement | null>(null);
   const saveLock = useRef(false);
   const list = useRef<HTMLDivElement>(null);
+  // Whether new output scrolls into view: only while the reader is at the end, as in a run log.
+  const follow = useRef(true);
   const message = useRef<HTMLTextAreaElement>(null);
   const renameButton = useRef<HTMLButtonElement>(null);
   const pickerOpener = useRef<HTMLElement | null>(null);
@@ -90,7 +108,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     };
   }, [checkTick]);
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+    if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight;
   }, [items, run]);
   useEffect(() => {
     if (!picker && pickerOpener.current) {
@@ -111,24 +129,30 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     }
   }, [saving]);
   const candidate = active && !isSpecialTab(active) ? active : (attached[0] ?? null);
-  const activeNote = candidate !== skipped ? candidate : null;
+  const activeNote = candidate !== skipped && !(candidate && hiddenFromAi(rules, candidate)) ? candidate : null;
   const context = useMemo(
-    () => [...new Set([...(activeNote ? [activeNote] : []), ...attached])],
-    [activeNote, attached],
+    () => [...new Set([...(activeNote ? [activeNote] : []), ...attached])].filter((path) => !hiddenFromAi(rules, path)),
+    [activeNote, attached, rules],
   );
   const send = () => {
     if (!current() || run !== null || !claude?.path) return;
     let text = input.trim(),
       chosen = agent;
-    const slash = /^\/([\p{L}\p{N}-]+)\s*([\s\S]*)$/u.exec(text);
+    // `/name …` starts an agent. A message that only starts with a slash (`/Users/me/x.md is…`,
+    // `/tmp is full`) is sent as written; a lone `/name` that is no agent is most likely a typo.
+    const slash = /^\/([\p{L}\p{N}-]+)(?:\s+([\s\S]*))?$/u.exec(text);
     if (slash) {
       const found = agents.find((entry) => entry.name === slash[1].toLowerCase());
-      if (!found) return setError(`No agent named “${slash[1]}” in ${vaultPrefs().agents_folder}/.`);
-      chosen = found.name;
-      text = slash[2];
+      if (found) {
+        chosen = found.name;
+        text = slash[2] ?? "";
+      } else if (slash[2] === undefined)
+        return setError(`No agent named “${slash[1]}” in ${vaultPrefs().agents_folder}/.`);
     }
     if (!text && !chosen) return;
     setError(null);
+    // Sending shows the answer as it comes, wherever the reader was.
+    follow.current = true;
     update({ draft: "", selection: null });
     void useChat.getState().send(id, text || "Go ahead.", context, activeNote, chosen, selection, model || null);
   };
@@ -144,7 +168,11 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     const notes = useVault
       .getState()
       .entries.filter(
-        (entry) => !entry.is_dir && entry.path.toLowerCase().endsWith(".md") && !context.includes(entry.path),
+        (entry) =>
+          !entry.is_dir &&
+          entry.path.toLowerCase().endsWith(".md") &&
+          !context.includes(entry.path) &&
+          !hidden(entry.path),
       );
     useUi.getState().openPicker({
       placeholder: "Attach a note to the chat",
@@ -156,6 +184,8 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     });
   };
   const attachSelection = () => {
+    if (candidate && candidate !== skipped && hidden(candidate))
+      return setError("This note is hidden from AI, so the chat can't use it.");
     if (!activeNote) return setError("Open a note and select some text first.");
     const picked = noteSelection(activeNote);
     if (!picked) return setError("Select some text in the open note first.");
@@ -167,6 +197,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   };
   const save = async (opener: HTMLElement) => {
     if (!current() || saveLock.current || run !== null || !items.length) return;
+    const generation = sessionGeneration();
     saveLock.current = true;
     saveOpener.current = opener;
     setSaving(true);
@@ -180,7 +211,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     const time = new Date().toTimeString().slice(0, 5).replace(":", "");
     const path = `${vaultPrefs().agents_folder}/Chats/${dayStamp()} ${time} ${words}.md`.replace(/\s+\.md$/, ".md");
     try {
-      await api.create(path, `# ${words}\n\n${chatAsMarkdown(items)}\n`, root!);
+      await api.create(path, `# ${words}\n\n${chatAsMarkdown(items)}\n`, generation);
       if (current()) await useWorkspace.getState().open(path, { newTab: true });
     } catch (cause) {
       if (current()) setError(errorMessage(cause));
@@ -237,6 +268,10 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
             role="region"
             aria-label="Chat transcript"
             tabIndex={0}
+            onScroll={() => {
+              const el = list.current;
+              if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            }}
             onClick={(event) => {
               if (current()) openTranscriptLink(event, (cause) => setError(errorMessage(cause)));
             }}

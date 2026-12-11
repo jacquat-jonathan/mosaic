@@ -149,8 +149,8 @@ impl History {
             .ok_or_else(|| Error::NotFound(format!("proposal {id}")))
     }
 
-    /// Records a proposal, or updates the pending one for the same file (which keeps the agent
-    /// that proposed it first). Returns its id.
+    /// Records a proposal, or updates the pending one for the same file (which keeps the session
+    /// that proposed it first, and adds a different agent's name to its `actor`). Returns its id.
     #[allow(clippy::too_many_arguments)]
     fn propose(
         &self,
@@ -163,37 +163,71 @@ impl History {
         update_links: bool,
         source: &Source,
         actor: Option<&str>,
+        owner: &str,
     ) -> Result<i64> {
+        if content.is_some_and(|c| c.len() > crate::history::MAX_PROPOSAL_BYTES) {
+            return Err(Error::Invalid(format!(
+                "{path} is too large to propose for review (over {} MB)",
+                crate::history::MAX_PROPOSAL_BYTES / (1024 * 1024)
+            )));
+        }
         let now = now_ms();
         let hash = content.map(hash_bytes);
+        // Looked up and written in one write transaction: two agent processes proposing for the
+        // same file can't both miss the pending proposal and leave two.
+        let tx = self.write_transaction()?;
         if let Some((p, _)) = self.pending_for(path)? {
+            // Another agent building on it shares the credit: the person sees both names.
+            let actor = match (p.actor.as_deref(), actor) {
+                (Some(first), Some(next)) if !first.split(", ").any(|a| a == next) => {
+                    Some(format!("{first}, {next}"))
+                }
+                (first, next) => first.or(next).map(str::to_string),
+            };
             self.conn
                 .execute(
                     // `updated` always moves on, even within the same millisecond: it is what
                     // the person's Accept or Reject names as the version they saw.
-                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7 WHERE id = ?8",
-                    params![action_str(action), content, hash, now, binary, to_path, update_links, p.id],
+                    "UPDATE proposals SET action = ?1, content = ?2, hash = ?3, updated = MAX(?4, updated + 1), binary = ?5, to_path = ?6, update_links = ?7, actor = ?8 WHERE id = ?9 AND status = 'pending'",
+                    params![action_str(action), content, hash, now, binary, to_path, update_links, actor, p.id],
                 )
                 .map_err(sql_err)?;
+            tx.commit().map_err(sql_err)?;
             return Ok(p.id);
         }
         self.conn
             .execute(
-                "INSERT INTO proposals (path, action, base_hash, content, hash, source, actor, created, updated, status, binary, to_path, update_links) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 'pending', ?9, ?10, ?11)",
-                params![path, action_str(action), base_hash, content, hash, source.as_str(), actor, now, binary, to_path, update_links],
+                "INSERT INTO proposals (path, action, base_hash, content, hash, source, actor, created, updated, status, binary, to_path, update_links, owner) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 'pending', ?9, ?10, ?11, ?12)",
+                params![path, action_str(action), base_hash, content, hash, source.as_str(), actor, now, binary, to_path, update_links, owner],
             )
             .map_err(sql_err)?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        tx.commit().map_err(sql_err)?;
+        Ok(id)
     }
 
-    fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<()> {
+    /// The agent session that made proposal `id` (`None` for proposals from before this was kept).
+    pub(crate) fn proposal_owner(&self, id: i64) -> Result<Option<String>> {
         self.conn
+            .query_row("SELECT owner FROM proposals WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)
+            .map(Option::flatten)
+    }
+
+    /// Decides a pending proposal. False when it was no longer pending (the person accepted or
+    /// rejected it meanwhile, maybe from another process): that decision stands.
+    fn decide(&self, id: i64, status: &str, reason: Option<&str>) -> Result<bool> {
+        let changed = self
+            .conn
             .execute(
-                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4",
+                "UPDATE proposals SET status = ?1, reason = ?2, decided = ?3 WHERE id = ?4 AND status = 'pending'",
                 params![status, reason, now_ms(), id],
             )
             .map_err(sql_err)?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     /// Marks version `updated` of a pending proposal accepted. False when the agent changed it
@@ -259,6 +293,24 @@ impl History {
         Ok(())
     }
 
+    /// A file or folder moved from `from` to `to`: its pending proposals (and the rename
+    /// destinations of pending proposals) follow it. Called by `History::renamed`.
+    pub(crate) fn proposals_renamed(&self, from: &str, to: &str) -> Result<()> {
+        // Matched byte for byte (`LIKE` would ignore case, and move `Daily/` with `daily/` on a
+        // case-sensitive volume).
+        let under = format!("{from}/");
+        // The rename proposal being accepted (this very move) keeps its own names.
+        for col in ["path", "to_path"] {
+            self.conn
+                .execute(
+                    &format!("UPDATE proposals SET {col} = ?2 || substr({col}, length(?1) + 1) WHERE status = 'pending' AND ({col} = ?1 OR substr({col}, 1, length(?3)) = ?3) AND NOT (action = 'renamed' AND path = ?1 AND to_path = ?2)"),
+                    params![from, to, under],
+                )
+                .map_err(sql_err)?;
+        }
+        Ok(())
+    }
+
     /// Pending proposals (oldest first), then decided ones (newest first) up to `limit` in all.
     pub fn proposals(&self, include_decided: bool, limit: usize) -> Result<Vec<Proposal>> {
         let sql = if include_decided {
@@ -303,6 +355,7 @@ impl Context {
         let pending = self.hist().pending_for(path)?;
         if let Some((p, _)) = &pending {
             self.check_proposal_owner(path, p)?;
+            self.check_not_mixed(path, p, action == Action::Renamed)?;
         }
         let id = self.hist().propose(
             path,
@@ -314,13 +367,13 @@ impl Context {
             update_links,
             source,
             actor,
+            &self.proposal_session(),
         )?;
-        self.record_own_proposal(id);
         Ok(id)
     }
 
-    /// An agent restricted by `--may-change` builds on, or takes back, only the proposals it made
-    /// in this session (proposals record only the client's name, which agents share): another
+    /// An agent restricted by `--may-change` builds on, or takes back, only the proposals its
+    /// session made (the session token, not the client's name, which agents share): another
     /// agent's pending proposal for the same file stays as it is.
     fn check_proposal_owner(&self, norm: &str, p: &Proposal) -> Result<()> {
         if self.has_change_allowlist() && !self.is_own_proposal(p.id) {
@@ -330,6 +383,23 @@ impl Context {
             )));
         }
         Ok(())
+    }
+
+    /// One pending proposal per file holds either a rename or content changes, never both:
+    /// merging them would drop one. Refuses the change that would mix them.
+    fn check_not_mixed(&self, norm: &str, p: &Proposal, renaming: bool) -> Result<()> {
+        match (p.action == "renamed", renaming) {
+            (true, false) => Err(Error::Invalid(format!(
+                "{norm}: proposal {} to rename it to {} is waiting for the person's review, and a change to its content can't be added to it. Wait until they decide, or withdraw the rename first.",
+                p.id,
+                p.to_path.as_deref().unwrap_or("another name")
+            ))),
+            (false, true) => Err(Error::Invalid(format!(
+                "{norm} has a pending proposal ({}) that changes it, and a rename can't be added to it. Wait until the person accepts or rejects it, then propose the rename.",
+                p.id
+            ))),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -379,6 +449,10 @@ impl Context {
     /// `None` when it doesn't exist (or its deletion is proposed).
     pub(crate) fn effective(&self, norm: &str) -> Result<Option<(String, String, Option<i64>)>> {
         if let Some((p, content)) = self.hist().pending_for(norm)? {
+            // A rename proposal holds no content: the file reads as it is on disk until then.
+            if p.action == "renamed" {
+                return Ok(self.text_of(norm).map(|(t, h)| (t, h, None)));
+            }
             return Ok(content.map(|c| {
                 let h = hash_bytes(c.as_bytes());
                 (c, h, Some(p.id))
@@ -392,6 +466,10 @@ impl Context {
         let Some((p, content)) = self.hist().pending_for(norm)? else {
             return Ok(None);
         };
+        // Renaming changes no content: read the file as it is on disk.
+        if p.action == "renamed" {
+            return Ok(None);
+        }
         if p.binary {
             let bytes = self
                 .hist()
@@ -449,10 +527,14 @@ impl Context {
         let disk = self.text_of(norm);
         let hash = hash_bytes(content.as_bytes());
         let pending = self.hist().pending_for(norm)?;
+        if let Some((p, _)) = &pending {
+            self.check_not_mixed(norm, p, false)?;
+        }
         // Back to what's on disk: nothing left to review.
         if disk.as_ref().is_some_and(|(_, h)| *h == hash) {
             if let Some((p, _)) = pending {
                 self.check_proposal_owner(norm, &p)?;
+                // Already decided meanwhile: that decision stands, and nothing is left to withdraw.
                 self.hist().decide(p.id, "withdrawn", None)?;
             }
             return Ok(Written {
@@ -530,6 +612,7 @@ impl Context {
         let pending = self.hist().pending_for(from)?;
         if let Some((p, _)) = &pending {
             self.check_proposal_owner(from, p)?;
+            self.check_not_mixed(from, p, true)?;
         }
         Ok(())
     }
@@ -656,6 +739,12 @@ impl Workspace {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Runs once between `accept_selected`'s check of the file and its write (tests).
+    static BEFORE_APPLY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
+}
+
 /// Listing and deciding proposals (`ws.review()`). Review keeps no state of its own: proposals
 /// live in `history.db` next to the file versions, and accepting one writes through the
 /// workspace's file operations, so this borrows the workspace rather than owning a store. Agents'
@@ -670,12 +759,46 @@ impl ReviewService<'_> {
         let rules = self.ws.rules()?;
         let mut list = self.ws.hist().proposals(include_decided, limit)?;
         list.retain(|p| access_for(&rules, &p.path) != Some(Access::Hidden));
+        // The list is asked for on every history change (each autosave), so a file is hashed again
+        // only when its modification time or size changed.
+        let mut cache = self
+            .ws
+            .proposal_hashes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut kept = std::collections::HashMap::new();
         for p in &mut list {
             if p.status == "pending" {
-                p.stale = self.ws.vault.hash_of(&p.path).ok().flatten() != p.base_hash;
+                let current = self.current_hash(&p.path, &mut cache, &mut kept);
+                p.stale = current != p.base_hash;
             }
         }
+        *cache = kept;
         Ok(list)
+    }
+
+    /// `vault.hash_of(path)`, from `cache` while the file's modification time and size are those
+    /// it was hashed at. What it used goes into `kept`.
+    fn current_hash(
+        &self,
+        path: &str,
+        cache: &mut std::collections::HashMap<String, crate::api::FileStamp>,
+        kept: &mut std::collections::HashMap<String, crate::api::FileStamp>,
+    ) -> Option<String> {
+        let meta = self
+            .ws
+            .vault
+            .resolve(path)
+            .and_then(|abs| std::fs::metadata(abs).map_err(|e| Error::io(path, e)))
+            .ok()
+            .filter(|m| m.is_file())?;
+        let stamp = (meta.modified().ok()?, meta.len());
+        let hash = match cache.remove(path) {
+            Some((t, n, h)) if (t, n) == stamp => h,
+            _ => self.ws.vault.hash_of(path).ok().flatten()?,
+        };
+        kept.insert(path.to_string(), (stamp.0, stamp.1, hash.clone()));
+        Some(hash)
     }
 
     /// The file as it was when the proposal was made (`None`: it didn't exist, or that version
@@ -832,10 +955,28 @@ impl ReviewService<'_> {
                 .map(|b| String::from_utf8(b).map_err(|_| Error::NotText(format!("proposal {id}"))))
                 .transpose()?,
         };
+        #[cfg(test)]
+        BEFORE_APPLY.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
         match content {
             Some(content) => {
                 let existed = self.ws.keep_before(&p.path);
-                let w = self.ws.vault.write(&p.path, &content, None)?;
+                // Only over the file that was checked: a change made since is a conflict, not
+                // overwritten.
+                let w = match current.as_deref() {
+                    Some(checked) => self.ws.vault.write(&p.path, &content, Some(checked))?,
+                    None => self
+                        .ws
+                        .vault
+                        .create(&p.path, &content)
+                        .map_err(|e| match e {
+                            Error::AlreadyExists(_) => self.changed_since(&p),
+                            e => e,
+                        })?,
+                };
                 let action = if existed {
                     Action::Edited
                 } else {
@@ -853,6 +994,9 @@ impl ReviewService<'_> {
             }
             None => {
                 if let Some((text, hash)) = self.ws.text_of(&p.path) {
+                    if Some(&hash) != current.as_ref() {
+                        return Err(self.changed_since(&p));
+                    }
                     self.ws.keep_before(&p.path);
                     self.ws.vault.delete(&p.path)?;
                     let _ = self.ws.hist().record(
@@ -911,7 +1055,13 @@ impl ReviewService<'_> {
                 "Refused: proposal {id} wasn't made in this session, and a restricted agent can withdraw only its own proposals. Leave it for the person to accept or reject; mention it to them if it should go."
             )));
         }
-        self.ws.hist().decide(id, "withdrawn", None)
+        if self.ws.hist().decide(id, "withdrawn", None)? {
+            Ok(())
+        } else {
+            Err(Error::Invalid(format!(
+                "proposal {id} was decided meanwhile and can't be withdrawn"
+            )))
+        }
     }
 }
 
@@ -1477,6 +1627,249 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_and_a_content_change_never_overwrite_each_other() {
+        let (dir, app, agent) = setup();
+        let invalid = |r: Result<()>| assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
+
+        // Edit, then rename: the rename is refused and the edit is kept.
+        let edit = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- edited\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        invalid(
+            agent
+                .files
+                .rename("Reviewed/Plan.md", "Reviewed/Roadmap.md", false)
+                .map(|_| ()),
+        );
+        let p = app.hist().proposal(edit).unwrap().unwrap();
+        assert_eq!((p.action.as_str(), p.to_path), ("edited", None));
+        assert_eq!(
+            app.review().content(edit).unwrap().as_deref(),
+            Some("# Plan\n- edited\n")
+        );
+        agent.review().withdraw(edit).unwrap();
+
+        // Rename, then read: the file reads as it is on disk.
+        let rename = agent
+            .files
+            .rename("Reviewed/Plan.md", "Reviewed/Roadmap.md", false)
+            .unwrap()
+            .review
+            .unwrap();
+        let read = agent.files.read("Reviewed/Plan.md").unwrap();
+        assert_eq!(read.content.as_deref(), Some("# Plan\n- one\n"));
+
+        // Rename, then append, write or delete: refused, and the rename stays as it was.
+        invalid(agent.files.append("Reviewed/Plan.md", "- x").map(|_| ()));
+        invalid(
+            agent
+                .files
+                .write("Reviewed/Plan.md", "# Plan\n- one\n", None)
+                .map(|_| ()),
+        );
+        invalid(agent.files.delete("Reviewed/Plan.md").map(|_| ()));
+        let p = app.hist().proposal(rename).unwrap().unwrap();
+        assert_eq!(
+            (p.action.as_str(), p.status.as_str(), p.to_path.as_deref()),
+            ("renamed", "pending", Some("Reviewed/Roadmap.md"))
+        );
+        assert_eq!(app.review().content(rename).unwrap(), None);
+        app.review().accept(rename, false).unwrap();
+        assert_eq!(
+            disk(&dir, "Reviewed/Roadmap.md").as_deref(),
+            Some("# Plan\n- one\n")
+        );
+    }
+
+    #[test]
+    fn pending_proposals_follow_a_rename_by_the_person() {
+        let (dir, app, agent) = setup();
+        let edit = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- agent\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        // The person renames the folder, then the note.
+        app.files.rename("Reviewed", "Checked", false).unwrap();
+        app.files
+            .rename("Checked/Plan.md", "Checked/Roadmap.md", false)
+            .unwrap();
+        let list = app.review().list(false, 10).unwrap();
+        let p = list.iter().find(|p| p.id == edit).unwrap();
+        assert_eq!(p.path, "Checked/Roadmap.md");
+        assert!(!p.stale, "a move alone doesn't change the file");
+        assert_eq!(
+            app.review().base(edit).unwrap().as_deref(),
+            Some("# Plan\n- one\n")
+        );
+        app.review().accept(edit, false).unwrap();
+        assert_eq!(
+            disk(&dir, "Checked/Roadmap.md").as_deref(),
+            Some("# Plan\n- agent\n")
+        );
+        assert!(!dir.path().join("Reviewed").exists());
+    }
+
+    #[test]
+    fn proposal_ownership_survives_a_new_process_and_credits_every_agent() {
+        let (dir, app, _agent) = setup();
+        let db = dir.path().join(".history-test.db");
+        let token = "run-token-0123456789abcdef";
+        // Each CLI command (or a restarted MCP server) is a new workspace with the same token.
+        let session = |actor: &str, token: Option<&str>| {
+            let ws = Workspace::with_history_file(
+                Vault::open(dir.path()).unwrap(),
+                Index::in_memory().unwrap(),
+                &db,
+            )
+            .with_source(Source::Agent)
+            .with_change_allowlist(vec!["Elsewhere".into()]);
+            let ws = match token {
+                Some(t) => ws.with_proposal_session(t),
+                None => ws,
+            };
+            ws.set_actor(actor);
+            ws
+        };
+        let id = session("cli-agent", Some(token))
+            .files
+            .write("Free.md", "mine\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        // A later command of the same run builds on it and can withdraw it...
+        session("cli-agent", Some(token))
+            .files
+            .append("Free.md", "more\n")
+            .unwrap();
+        // ...while another session, or a short guessable token, can't.
+        assert!(matches!(
+            session("cli-agent", None).review().withdraw(id),
+            Err(Error::Denied(_))
+        ));
+        assert!(matches!(
+            session("cli-agent", Some("1")).review().withdraw(id),
+            Err(Error::Denied(_))
+        ));
+        // An unrestricted agent building on it shares the credit.
+        let other = Workspace::with_history_file(
+            Vault::open(dir.path()).unwrap(),
+            Index::in_memory().unwrap(),
+            &db,
+        )
+        .with_source(Source::Agent)
+        .with_agent_rules(vec![AgentRule {
+            path: "Free.md".into(),
+            access: Access::Review,
+            written_as: None,
+        }]);
+        other.set_actor("other-agent");
+        other.files.append("Free.md", "theirs\n").unwrap();
+        let p = app.hist().proposal(id).unwrap().unwrap();
+        assert_eq!(p.actor.as_deref(), Some("cli-agent, other-agent"));
+        session("cli-agent", Some(token))
+            .review()
+            .withdraw(id)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_after_the_check_is_never_overwritten_by_accept() {
+        let (dir, app, agent) = setup();
+        let file = dir.path().join("Reviewed/Plan.md");
+        let set_hook = |content: &'static str| {
+            let file = file.clone();
+            BEFORE_APPLY.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move || std::fs::write(&file, content).unwrap()))
+            });
+        };
+        // An edit.
+        let edit = agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- agent\n", None)
+            .unwrap()
+            .review
+            .unwrap();
+        set_hook("# Plan\n- mine, just now\n");
+        assert!(matches!(
+            app.review().accept(edit, false),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(
+            disk(&dir, "Reviewed/Plan.md").unwrap(),
+            "# Plan\n- mine, just now\n"
+        );
+        assert_eq!(
+            app.hist().proposal(edit).unwrap().unwrap().status,
+            "pending"
+        );
+        agent.review().withdraw(edit).unwrap();
+        // A deletion.
+        let delete = agent.files.delete("Reviewed/Plan.md").unwrap().unwrap();
+        set_hook("# Plan\n- mine again\n");
+        assert!(matches!(
+            app.review().accept(delete, true),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(
+            disk(&dir, "Reviewed/Plan.md").unwrap(),
+            "# Plan\n- mine again\n"
+        );
+        agent.review().withdraw(delete).unwrap();
+        // A creation, when the person creates the file first.
+        let create = agent
+            .files
+            .create("Reviewed/New.md", "agent\n")
+            .unwrap()
+            .review
+            .unwrap();
+        let new = dir.path().join("Reviewed/New.md");
+        BEFORE_APPLY.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || std::fs::write(&new, "person\n").unwrap()))
+        });
+        assert!(matches!(
+            app.review().accept(create, false),
+            Err(Error::Conflict { .. })
+        ));
+        assert_eq!(disk(&dir, "Reviewed/New.md").unwrap(), "person\n");
+    }
+
+    #[test]
+    fn a_renamed_folder_moves_only_its_own_proposals_whatever_the_case() {
+        let h = History::in_memory().unwrap();
+        let propose = |path: &str| {
+            h.propose(
+                path,
+                Action::Edited,
+                None,
+                Some(b"x"),
+                false,
+                None,
+                true,
+                &Source::Agent,
+                None,
+                "owner-token-0123456789",
+            )
+            .unwrap()
+        };
+        let lower = propose("daily/a.md");
+        let upper = propose("Daily/b.md");
+        let like = propose("dailyX/c.md");
+        let wild = propose("d%ily/d.md");
+        h.proposals_renamed("daily", "notes").unwrap();
+        h.proposals_renamed("d_ily", "other").unwrap();
+        let path = |id| h.proposal(id).unwrap().unwrap().path;
+        assert_eq!(path(lower), "notes/a.md");
+        assert_eq!(path(upper), "Daily/b.md");
+        assert_eq!(path(like), "dailyX/c.md");
+        assert_eq!(path(wild), "d%ily/d.md");
+    }
+
+    #[test]
     fn person_can_accept_selected_text_hunks() {
         let (dir, app, agent) = setup();
         let w = agent
@@ -1627,5 +2020,116 @@ mod tests {
             agent.files.delete("Reviewed"),
             Err(Error::Denied(_))
         ));
+    }
+
+    fn propose_in(h: &History, path: &str, text: &str) -> i64 {
+        h.propose(
+            path,
+            Action::Edited,
+            None,
+            Some(text.as_bytes()),
+            false,
+            None,
+            true,
+            &Source::Agent,
+            Some("bot"),
+            "",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn two_processes_proposing_for_one_file_leave_one_pending_proposal() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for who in ["a", "b"] {
+                let (barrier, db) = (&barrier, &db);
+                s.spawn(move || {
+                    let h = History::open_at(db).unwrap();
+                    for i in 0..30 {
+                        barrier.wait();
+                        propose_in(&h, &format!("n{i}.md"), who);
+                    }
+                });
+            }
+        });
+        let a = History::open_at(&db).unwrap();
+        let most: i64 = a
+            .conn
+            .query_row(
+                "SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending' GROUP BY path)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(most, 1);
+    }
+
+    #[test]
+    fn a_decided_proposal_is_never_withdrawn_or_overwritten_afterwards() {
+        let h = History::in_memory().unwrap();
+        let id = propose_in(&h, "n.md", "one");
+        let updated = h.proposal(id).unwrap().unwrap().updated;
+        assert!(h.accepted(id, updated, false, None).unwrap());
+        assert!(!h.decide(id, "withdrawn", None).unwrap());
+        assert_eq!(h.proposal(id).unwrap().unwrap().status, "accepted");
+        // A later proposal for the file starts a new one; the accepted one keeps its content.
+        let next = propose_in(&h, "n.md", "two");
+        assert_ne!(next, id);
+        assert_eq!(h.proposal_content(id).unwrap().as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn a_proposal_larger_than_the_cap_is_refused() {
+        let h = History::in_memory().unwrap();
+        let big = vec![b'x'; crate::history::MAX_PROPOSAL_BYTES + 1];
+        let err = h
+            .propose(
+                "big.bin",
+                Action::Created,
+                None,
+                Some(&big),
+                true,
+                None,
+                true,
+                &Source::Agent,
+                None,
+                "",
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn the_proposal_list_rehashes_a_file_only_when_it_changed() {
+        let (dir, app, agent) = setup();
+        agent
+            .files
+            .write("Reviewed/Plan.md", "# Plan\n- one\n- two\n", None)
+            .unwrap();
+        let stale = || app.review().list(false, 10).unwrap()[0].stale;
+        assert!(!stale());
+        let file = dir.path().join("Reviewed/Plan.md");
+        let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+        // Same size and time: taken from the cache, not read again (so this change goes unseen).
+        std::fs::write(&file, "# Plan\n- 1ne\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert!(!stale());
+        // A real change moves the time: hashed again, and seen.
+        let later = stamp + std::time::Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(stale());
     }
 }

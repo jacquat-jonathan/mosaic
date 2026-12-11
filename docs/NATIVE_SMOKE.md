@@ -4,7 +4,7 @@ Run `pnpm install --frozen-lockfile` then `bash scripts/native-smoke.sh` on a Ma
 
 The `native-smoke` Cargo feature and `VITE_NATIVE_SMOKE=1` build flag are test-only. The smoke bundle has a separate identifier (`dev.jona.mosaic.native-smoke`); it refuses startup without a marked temporary fixture and isolated settings/cache roots. Ordinary builds contain no smoke command routes or reachable smoke frontend code. Never distribute this bundle or enable the feature in the release workflow. Release signing/build separation remains unchanged.
 
-In CI, the **Packaged desktop smoke** job also runs `cargo clippy --locked --workspace --all-targets -- -D warnings` after the journey. The **Rust** check runs on Linux, so this is where macOS-only `cfg(target_os = "macos")` code (menu, drag-out, Keychain, spellcheck, atomic exchange) is linted on every pull request.
+In CI, the **Packaged desktop smoke** job also runs `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace --no-fail-fast` after the journey. The **Rust** check runs on Linux, so this is where macOS-only `cfg(target_os = "macos")` code (menu, drag-out, Keychain, spellcheck, atomic exchange) is linted and tested, and where the vault tests meet APFS, on every pull request.
 
 The journey opens a temporary vault through native IPC, uses the editor store to save a note, starts the bundled CLI as an MCP server, observes an MCP-only marker path through the filesystem watcher (so a delayed editor-save event cannot satisfy the check), rejects a stale-hash write, creates a planner task, loads the actual image viewer and verifies a 206/eight-byte PDF range response in WKWebView, then restarts the bundle and verifies persisted note/planner content. This is a native integration journey, not synthetic keyboard/mouse coverage. Browser tests remain responsible for interaction details.
 
@@ -23,7 +23,7 @@ Updater tests use fixture Ed25519 keys to reject unsigned/modified/wrong-key man
 | Planner corruption/recovery (02) | Adapter fixtures in PR 02 | Run native failure/recovery journey after 02 integration |
 | Session asset revocation (03/06) | Protocol/security fixtures in PR 06 | Extend native journey to old-URL rejection and HTML relative assets after integration |
 
-The asset journey calls the application `fileUrl` helper rather than hardcoding a protocol, so it exercises the session protocol when merged with 06. The integrated baseline offers partial planner availability, covered by adapter tests; the native corruption/recovery cases still require the scenarios in the matrix. Session/asset revocation is not yet in this main baseline, so this branch does not claim those later integrations pass. Add their native scenarios when composing the branches. CLI/MCP and ordinary UI coverage continue independently.
+The asset journey calls the application `fileUrl` helper rather than hardcoding a protocol, so it exercises the session protocol when merged with 06. The integrated baseline offers partial planner availability, covered by adapter tests; the native corruption/recovery cases still require the scenarios in the matrix. Session/asset revocation is in the main baseline (`src-tauri/src/assets.rs`), but the native journey does not yet exercise old-URL rejection or HTML relative assets; add those scenarios to the smoke run. CLI/MCP and ordinary UI coverage continue independently.
 
 ## Local reference validation
 

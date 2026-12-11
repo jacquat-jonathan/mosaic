@@ -214,7 +214,7 @@ export function WeekView({
     event.preventDefault();
     setDropPreview((current) => ({
       ...(taskDragPreview
-        ? { label: taskDragPreview.label, color: taskDragPreview.color, durationHours: 1 }
+        ? { label: taskDragPreview.label, color: taskDragPreview.color, durationHours: taskDragPreview.durationHours }
         : (current ?? { label: "New work session", color: "var(--accent)", durationHours: 1 })),
       targetDay: day,
       targetHour: hour,
@@ -229,11 +229,18 @@ export function WeekView({
         (taskDragPreview
           ? taskDragPreview.grabOffsetPx / renderedHourHeight
           : (dragPreview.current?.grabOffsetHours ?? 0)),
-      duration = dragPreview.current?.durationHours ?? 1;
+      duration = taskDragPreview?.durationHours ?? dragPreview.current?.durationHours ?? 1;
     return Math.max(
       CALENDAR_START_HOUR,
       Math.min(CALENDAR_END_HOUR - Math.min(duration, HOURS.length), Math.round(raw * 4) / 4),
     );
+  };
+  const offHoursTitle = (item: ReturnType<typeof timedLayout>[number]) =>
+    item.event?.title ?? item.overlay?.title ?? (item.session ? `◷ ${item.session.task_title}` : "");
+  const openOffHours = (item: ReturnType<typeof timedLayout>[number]) => {
+    if (item.event) onEvent(item.event.series_id, item.event.occurrence_key);
+    else if (item.overlay) onOverlay(item.overlay);
+    else if (item.session) onSession(item.session.session);
   };
   const currentDay = isoDay(now),
     currentHour = now.getHours() + now.getMinutes() / 60,
@@ -297,6 +304,7 @@ export function WeekView({
               )}
               {events.map((event) => (
                 <button
+                  type="button"
                   className="planner-event-chip"
                   draggable
                   style={{ borderColor: event.color ?? "var(--accent)" }}
@@ -326,6 +334,7 @@ export function WeekView({
               ))}
               {external.map((item) => (
                 <button
+                  type="button"
                   className="planner-event-chip read-only"
                   title={`${item.title} · ${item.source_name}`}
                   style={{ borderColor: item.color ?? "var(--muted)" }}
@@ -378,12 +387,11 @@ export function WeekView({
         </div>
         {days.map((date) => {
           const day = isoDay(date),
-            items = timedLayout(
-              show.events ? data.events : [],
-              show.sessions ? data.work_sessions : [],
-              day,
-              overlays,
-            ).filter((item) => item.end > CALENDAR_START_HOUR && item.start < CALENDAR_END_HOUR),
+            all = timedLayout(show.events ? data.events : [], show.sessions ? data.work_sessions : [], day, overlays),
+            items = all.filter((item) => item.end > CALENDAR_START_HOUR && item.start < CALENDAR_END_HOUR),
+            // Items wholly outside the visible hours get a chip at the top or bottom instead.
+            earlier = all.filter((item) => item.end <= CALENDAR_START_HOUR && item.start < CALENDAR_START_HOUR),
+            later = all.filter((item) => item.start >= CALENDAR_END_HOUR),
             active =
               selecting?.day === day
                 ? {
@@ -402,6 +410,7 @@ export function WeekView({
             >
               {HOURS.map((hour) => (
                 <button
+                  type="button"
                   className="planner-hour-cell"
                   onClick={(event) => {
                     if (event.detail === 0) onEmptyRange(day, hour, hour + 1);
@@ -442,6 +451,25 @@ export function WeekView({
                   <span>{hourLabel(dropPreview.targetHour)}</span>
                 </div>
               )}
+              {[
+                ["earlier", earlier],
+                ["later", later],
+              ].map(([edge, hidden]) =>
+                (hidden as typeof all).length ? (
+                  <div className={`planner-off-hours ${edge}`} key={edge as string}>
+                    {(hidden as typeof all).map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        aria-label={`${offHoursTitle(item)} at ${hourLabel(item.start)}, outside the visible hours`}
+                        onClick={() => openOffHours(item)}
+                      >
+                        {edge === "earlier" ? "↑" : "↓"} {hourLabel(item.start)} {offHoursTitle(item)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null,
+              )}
               {items.map((item) => (
                 <TimedItem
                   key={item.id}
@@ -479,6 +507,7 @@ export function WeekView({
           onKeyDown={dismissOnEscape}
         >
           <button
+            type="button"
             role="menuitem"
             onClick={() => {
               if (contextTarget.kind === "event") onEventDelete(contextTarget.event);
@@ -600,56 +629,59 @@ function TimedItem({
   };
   const handle =
     item.kind !== "overlay"
-      ? (["start", "end"] as const).map((edge) => (
-          <span
-            key={edge}
-            className={`planner-resize-handle resize-${edge}`}
-            role="button"
-            tabIndex={0}
-            draggable={false}
-            aria-label={`Resize ${item.event?.title ?? item.session?.task_title ?? "calendar item"} ${edge} in 15 minute steps`}
-            onPointerDown={(event: PointerEvent<HTMLSpanElement>) => {
-              if (event.button !== 0) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const day = event.currentTarget.closest(".planner-time-day")!;
-              resizeStart.current = {
-                y: event.clientY,
-                edge,
-                pixelsPerHour: day.getBoundingClientRect().height / HOURS.length || hourHeight,
-              };
-              setResize({ edge, delta: 0 });
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={(event: PointerEvent<HTMLSpanElement>) => {
-              if (resizeStart.current) setResize({ edge, delta: pointerDelta(event.clientY) });
-            }}
-            onPointerUp={(event: PointerEvent<HTMLSpanElement>) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (!resizeStart.current) return;
-              const delta = pointerDelta(event.clientY);
-              resizeStart.current = null;
-              setResize(null);
-              commitResize(delta, edge);
-            }}
-            onPointerCancel={() => {
-              resizeStart.current = null;
-              setResize(null);
-            }}
-            onLostPointerCapture={() => {
-              resizeStart.current = null;
-              setResize(null);
-            }}
-            onClick={(event: MouseEvent<HTMLSpanElement>) => event.stopPropagation()}
-            onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
-              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-              event.preventDefault();
-              event.stopPropagation();
-              commitResize(event.key === "ArrowUp" ? -CALENDAR_MINUTES_PER_STEP : CALENDAR_MINUTES_PER_STEP, edge);
-            }}
-          />
-        ))
+      ? (["start", "end"] as const)
+          // An edge cut at midnight is not the item's real start or end.
+          .filter((edge) => (edge === "start" ? !item.continued : !item.continues))
+          .map((edge) => (
+            <span
+              key={edge}
+              className={`planner-resize-handle resize-${edge}`}
+              role="button"
+              tabIndex={0}
+              draggable={false}
+              aria-label={`Resize ${item.event?.title ?? item.session?.task_title ?? "calendar item"} ${edge} in 15 minute steps`}
+              onPointerDown={(event: PointerEvent<HTMLSpanElement>) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const day = event.currentTarget.closest(".planner-time-day")!;
+                resizeStart.current = {
+                  y: event.clientY,
+                  edge,
+                  pixelsPerHour: day.getBoundingClientRect().height / HOURS.length || hourHeight,
+                };
+                setResize({ edge, delta: 0 });
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event: PointerEvent<HTMLSpanElement>) => {
+                if (resizeStart.current) setResize({ edge, delta: pointerDelta(event.clientY) });
+              }}
+              onPointerUp={(event: PointerEvent<HTMLSpanElement>) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!resizeStart.current) return;
+                const delta = pointerDelta(event.clientY);
+                resizeStart.current = null;
+                setResize(null);
+                commitResize(delta, edge);
+              }}
+              onPointerCancel={() => {
+                resizeStart.current = null;
+                setResize(null);
+              }}
+              onLostPointerCapture={() => {
+                resizeStart.current = null;
+                setResize(null);
+              }}
+              onClick={(event: MouseEvent<HTMLSpanElement>) => event.stopPropagation()}
+              onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                event.stopPropagation();
+                commitResize(event.key === "ArrowUp" ? -CALENDAR_MINUTES_PER_STEP : CALENDAR_MINUTES_PER_STEP, edge);
+              }}
+            />
+          ))
       : null;
   const grabOffsetHours = (drag: DragEvent<HTMLDivElement>) => {
     const rect = drag.currentTarget.getBoundingClientRect(),
@@ -665,11 +697,11 @@ function TimedItem({
         tabIndex={0}
         className={`planner-timed-item event${height >= (designSystem ? 40 : MIN_MULTILINE_TITLE_HEIGHT) ? " multiline-title" : ""}`}
         title={event.title}
-        draggable={!resize}
+        draggable={!resize && !item.continued}
         style={style}
         onPointerDownCapture={notePress}
         onDragStart={(drag) => {
-          if (resizeStart.current || pressedOnHandle.current) {
+          if (resizeStart.current || pressedOnHandle.current || item.continued) {
             drag.preventDefault();
             return;
           }
@@ -706,6 +738,7 @@ function TimedItem({
     const overlay = item.overlay as CalendarOverlayOccurrence;
     return (
       <button
+        type="button"
         className={`planner-timed-item overlay${height >= (designSystem ? 40 : MIN_MULTILINE_TITLE_HEIGHT) ? " multiline-title" : ""}`}
         title={`${overlay.title} · ${overlay.source_name}`}
         style={style}
@@ -722,10 +755,10 @@ function TimedItem({
       className={`planner-timed-item session status-${session.task_status}`}
       role="button"
       tabIndex={0}
-      draggable={!resize}
+      draggable={!resize && !item.continued}
       onPointerDownCapture={notePress}
       onDragStart={(event) => {
-        if (resizeStart.current || pressedOnHandle.current) {
+        if (resizeStart.current || pressedOnHandle.current || item.continued) {
           event.preventDefault();
           return;
         }

@@ -209,3 +209,164 @@ fn folder_rules_follow_a_rename_or_move_in_the_app() {
     assert!(app.files.rename("Private", "Personal", true).is_err());
     assert!(app.files.read("Private/Salary.md").is_ok());
 }
+
+#[test]
+fn agents_are_kept_out_while_a_ruled_folder_is_missing() {
+    if in_child("agents_are_kept_out_while_a_ruled_folder_is_missing") {
+        return;
+    }
+    let rule = |path: &str| AgentRule {
+        path: path.into(),
+        access: Access::Hidden,
+        written_as: None,
+    };
+    // Renamed in Finder, moved to another parent, deleted.
+    let outside: [(&str, Option<&str>); 3] = [
+        ("Private", Some("Secret")),
+        ("Private", Some("Archive/Private")),
+        ("Private", None),
+    ];
+    for (from, to) in outside {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Workspace::open(dir.path()).unwrap();
+        app.files.create("Private/Salary.md", "s").unwrap();
+        app.files.create("Archive/Old.md", "o").unwrap();
+        app.files.create("Open.md", "o").unwrap();
+        let state = VaultState::open(app.vault.root()).unwrap();
+        // Rules match whatever the letter case.
+        state.set_rules(vec![rule("private")]).unwrap();
+        let agent = || {
+            Workspace::open(dir.path())
+                .unwrap()
+                .with_source(Source::Agent)
+        };
+        assert!(agent().files.read("Open.md").is_ok());
+        match to {
+            Some(to) => std::fs::rename(dir.path().join(from), dir.path().join(to)).unwrap(),
+            None => std::fs::remove_dir_all(dir.path().join(from)).unwrap(),
+        }
+        // Agents get nothing, and the message names no folder; the person keeps everything.
+        for denied in [
+            agent().files.read("Open.md").unwrap_err(),
+            agent().files.list("", true).unwrap_err(),
+            agent().search("s", 10).unwrap_err(),
+        ] {
+            assert!(
+                matches!(&denied, Error::Denied(m) if !m.contains("Private")),
+                "{denied}"
+            );
+        }
+        assert!(app.files.list("", true).is_ok());
+        if let Some(to) = to {
+            assert!(app.files.read(&format!("{to}/Salary.md")).is_ok());
+            // Pointing the rule at where the folder went lets agents back in, still kept out of it.
+            state.set_rules(vec![rule(to)]).unwrap();
+            assert!(agent().files.read("Open.md").is_ok());
+            assert!(matches!(
+                agent().files.read(&format!("{to}/Salary.md")),
+                Err(Error::NotFound(_))
+            ));
+        } else {
+            // Removing the rule of a deleted folder does too.
+            state.set_rules(vec![]).unwrap();
+            assert!(agent().files.read("Open.md").is_ok());
+        }
+    }
+}
+
+#[test]
+fn a_ruled_folder_renamed_before_any_agent_asked_still_keeps_agents_out() {
+    if in_child("a_ruled_folder_renamed_before_any_agent_asked_still_keeps_agents_out") {
+        return;
+    }
+    let rule = |path: &str| AgentRule {
+        path: path.into(),
+        access: Access::Hidden,
+        written_as: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    app.files.create("Private/Salary.md", "s").unwrap();
+    app.files.create("Open.md", "o").unwrap();
+    let state = VaultState::open(app.vault.root()).unwrap();
+    let agent = || {
+        Workspace::open(dir.path())
+            .unwrap()
+            .with_source(Source::Agent)
+    };
+    // Set in Settings › AI (the app remembers the folders then), and a rule for a folder that
+    // doesn't exist yet: agents may create it, so it never pauses them.
+    state
+        .set_rules(vec![rule("Private"), rule("Later")])
+        .unwrap();
+    app.remember_rule_folders();
+    // Moved in Mosaic: the rule follows, and its new name is remembered too.
+    app.files.rename("Private", "Personal", true).unwrap();
+    std::fs::rename(dir.path().join("Personal"), dir.path().join("Secret")).unwrap();
+    // No agent request ever saw the folder, yet agents are kept out.
+    assert!(matches!(
+        agent().files.read("Open.md"),
+        Err(Error::Denied(_))
+    ));
+    state
+        .set_rules(vec![rule("Secret"), rule("Later")])
+        .unwrap();
+    app.remember_rule_folders();
+    assert!(agent().files.read("Open.md").is_ok());
+    // Removed in Finder before Mosaic opened it: opening the app remembers it first.
+    let dir2 = tempfile::tempdir().unwrap();
+    let app2 = Workspace::open(dir2.path()).unwrap();
+    app2.files.create("Private/Salary.md", "s").unwrap();
+    app2.files.create("Open.md", "o").unwrap();
+    VaultState::open(app2.vault.root())
+        .unwrap()
+        .set_rules(vec![rule("Private")])
+        .unwrap();
+    Workspace::open(dir2.path())
+        .unwrap()
+        .remember_rule_folders();
+    std::fs::remove_dir_all(dir2.path().join("Private")).unwrap();
+    assert!(matches!(
+        Workspace::open(dir2.path())
+            .unwrap()
+            .with_source(Source::Agent)
+            .files
+            .read("Open.md"),
+        Err(Error::Denied(_))
+    ));
+}
+
+#[test]
+fn saved_searches_that_name_a_hidden_folder_are_left_out_for_agents() {
+    if in_child("saved_searches_that_name_a_hidden_folder_are_left_out_for_agents") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = Workspace::open(dir.path()).unwrap();
+    app.files.create("Private/Salary.md", "s").unwrap();
+    app.files.create("Open.md", "o").unwrap();
+    let state = VaultState::open(app.vault.root()).unwrap();
+    state
+        .set_rules(vec![AgentRule {
+            path: "Private".into(),
+            access: Access::Hidden,
+            written_as: None,
+        }])
+        .unwrap();
+    for b in [
+        "Open.md",
+        "search:path:private salary",
+        "query:linked-from:Private/Salary",
+        "search:plan",
+    ] {
+        app.files.add_bookmark(b).unwrap();
+    }
+    let shown = |ws: &Workspace| -> Vec<String> {
+        ws.files.bookmarks().into_iter().map(|b| b.path).collect()
+    };
+    assert_eq!(shown(&app).len(), 4);
+    let agent = Workspace::open(dir.path())
+        .unwrap()
+        .with_source(Source::Agent);
+    assert_eq!(shown(&agent), ["Open.md", "search:plan"]);
+}

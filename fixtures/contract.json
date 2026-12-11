@@ -1,5 +1,21 @@
 {
   "about": "Command scenarios shared by crates/mosaic-core/tests/contract.rs (the real core) and ui/src/ipc/contract.test.ts (the browser mock). Both run every step and check the same expectations, so the mock can't quietly behave differently from the app. Steps call commands by their Tauri name with the UI's argument names. `expect` lists fields the result must have (other fields are ignored); `error` is the expected error code; `$last.<field>` is that field of the previous result; `$proposal` is the id of the last agent proposal. `agent_proposes` is an agent writing to a folder under review. Each scenario starts empty. Nested objects/arrays resolve $last.path and $saved.name.path; save captures an immutable successful result. Failed calls leave last unchanged. expect recursively matches a subset (array lengths exact); result matches the whole value. actor:agent uses scenario rules. external_directory deterministically replaces an indexed backlink after the initial scan to test partial failure.",
+  "error_codes": [
+    "not_found",
+    "already_exists",
+    "conflict",
+    "invalid_path",
+    "not_text",
+    "invalid",
+    "denied",
+    "stale_session",
+    "no_vault",
+    "unavailable",
+    "io",
+    "planner_corrupt",
+    "planner_newer_schema",
+    "planner_unavailable"
+  ],
   "scenarios": [
     {
       "name": "a write needs the file's current hash",
@@ -793,6 +809,672 @@
           "expect": {
             "content": "[[New]]"
           }
+        }
+      ]
+    },
+    {
+      "name": "a weekly event repeats on its days in a calendar range",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Standup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00Z",
+              "end_value": "2026-03-02T09:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260311"
+            }
+          },
+          "expect": {
+            "title": "Standup",
+            "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260311"
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-03-01",
+            "to": "2026-03-14"
+          },
+          "expect": {
+            "events": [
+              {
+                "title": "Standup",
+                "recurring": true,
+                "start_value": "2026-03-02T09:00:00.000Z",
+                "end_value": "2026-03-02T09:30:00.000Z"
+              },
+              {
+                "title": "Standup",
+                "recurring": true,
+                "start_value": "2026-03-04T09:00:00.000Z"
+              },
+              {
+                "title": "Standup",
+                "recurring": true,
+                "start_value": "2026-03-09T09:00:00.000Z"
+              },
+              {
+                "title": "Standup",
+                "recurring": true,
+                "start_value": "2026-03-11T09:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Offsite",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-03-05",
+              "end_value": "2026-03-07",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=MONTHLY"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-04-01",
+            "to": "2026-04-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "title": "Offsite",
+                "all_day": true,
+                "start_value": "2026-04-05",
+                "end_value": "2026-04-07"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "carry-over moves open tasks to the new day and marks them moved",
+      "files": {
+        "Daily/2026-03-02.md": "# 2026-03-02\n\n- [ ] Open one\n    - [ ] Nested open\n- [x] Finished\n- [ ] Open two\n"
+      },
+      "steps": [
+        {
+          "cmd": "carry_over",
+          "args": {
+            "day": "2026-03-03",
+            "path": null,
+            "newNote": null
+          },
+          "expect": {
+            "from": "Daily/2026-03-02.md",
+            "to": "Daily/2026-03-03.md",
+            "moved": 3,
+            "created": true
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Daily/2026-03-03.md"
+          },
+          "expect": {
+            "content": "# 2026-03-03\n\n- [ ] Open one\n    - [ ] Nested open\n- [ ] Open two\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Daily/2026-03-02.md"
+          },
+          "expect": {
+            "content": "# 2026-03-02\n\n- [>] Open one\n    - [>] Nested open\n- [x] Finished\n- [>] Open two\n"
+          }
+        },
+        {
+          "cmd": "days",
+          "args": {
+            "from": "2026-03-02",
+            "to": "2026-03-03",
+            "today": "2026-03-03"
+          },
+          "expect": {
+            "days": [
+              {
+                "date": "2026-03-02",
+                "note": "Daily/2026-03-02.md"
+              },
+              {
+                "date": "2026-03-03",
+                "note": "Daily/2026-03-03.md"
+              }
+            ],
+            "overdue": []
+          }
+        },
+        {
+          "cmd": "carry_over",
+          "args": {
+            "day": "2026-03-03",
+            "path": null,
+            "newNote": null
+          },
+          "expect": {
+            "from": "Daily/2026-03-02.md",
+            "to": "Daily/2026-03-03.md",
+            "moved": 0,
+            "created": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "undoing an edit restores the previous text",
+      "files": {
+        "Contract/Undo/Note.md": "one"
+      },
+      "steps": [
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Undo/Note.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Undo/Note.md",
+            "content": "two",
+            "expectedHash": "$last.hash",
+            "root": null
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Contract/Undo/Note.md"
+          },
+          "save": "history"
+        },
+        {
+          "cmd": "undo_change",
+          "args": {
+            "id": "$saved.history.0.id"
+          },
+          "result": "Contract/Undo/Note.md"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Undo/Note.md"
+          },
+          "expect": {
+            "content": "one"
+          }
+        },
+        {
+          "cmd": "undo_change",
+          "args": {
+            "id": "$saved.history.0.id"
+          },
+          "error": "conflict"
+        }
+      ]
+    },
+    {
+      "name": "a write based on a hash fails when the file is gone",
+      "files": {
+        "Contract/Gone/Note.md": "one"
+      },
+      "steps": [
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Gone/Note.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Gone/Missing.md",
+            "content": "two",
+            "expectedHash": "$last.hash",
+            "root": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Gone/Missing.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Gone/Missing.md",
+            "content": "new",
+            "expectedHash": null,
+            "root": null
+          },
+          "expect": {
+            "path": "Contract/Gone/Missing.md"
+          }
+        }
+      ]
+    },
+    {
+      "name": "planner ranges are checked and stored in UTC",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Planned",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Planned"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T10:00:00+02:00",
+              "end_value": "2099-10-13T09:00:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T09:00:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T10:00:00+02:00",
+              "timezone": "Mars/Olympus"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T10:00:00+02:00",
+              "timezone": ""
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "tomorrow",
+              "end_value": "2099-10-13T10:00:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": true,
+              "start_value": "2099-10-13",
+              "end_value": "2099-10-13",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Planned.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00+02:00",
+              "end_value": "2099-10-13T10:30:00+02:00",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "expect": {
+            "start_value": "2099-10-13T07:00:00.000Z",
+            "end_value": "2099-10-13T08:30:00.000Z",
+            "timezone": "Europe/Zurich",
+            "state": "planned"
+          },
+          "save": "session"
+        },
+        {
+          "cmd": "planner_update_work_session",
+          "args": {
+            "id": "$saved.session.id",
+            "input": {
+              "expected_revision": 1,
+              "all_day": true,
+              "start_value": "2099-10-14",
+              "end_value": "2099-10-13",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_work_session",
+          "args": {
+            "id": "$saved.session.id",
+            "input": {
+              "expected_revision": 1,
+              "all_day": true,
+              "start_value": "2099-10-13",
+              "end_value": "2099-10-14",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "expect": {
+            "all_day": true,
+            "start_value": "2099-10-13",
+            "end_value": "2099-10-14",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00Z",
+              "end_value": "2026-03-02T08:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-02-30",
+              "end_value": "2026-03-02",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00Z",
+              "end_value": "2026-03-02T10:00:00Z",
+              "timezone": "Nowhere/City",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T09:00:00+01:00",
+              "end_value": "2026-03-02T09:00:00+01:00",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "start_value": "2026-03-02T08:00:00.000Z",
+            "end_value": "2026-03-02T08:00:00.000Z"
+          },
+          "save": "event"
+        },
+        {
+          "cmd": "planner_update_event",
+          "args": {
+            "id": "$saved.event.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-03-03",
+              "end_value": "2026-03-02",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_event",
+          "args": {
+            "id": "$saved.event.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Range",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-02T10:00:00+01:00",
+              "end_value": "2026-03-02T11:00:00+01:00",
+              "timezone": "Europe/Paris",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "start_value": "2026-03-02T09:00:00.000Z",
+            "revision": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "a task tree is planned as a whole",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Parent",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Parent"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Child",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": "$saved.Parent.id",
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Child"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Grandchild",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": "$saved.Child.id",
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "Grandchild"
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.Child.id",
+            "expectedRevision": 1,
+            "allowIncompleteSubtasks": true,
+            "futureSessions": "keep"
+          },
+          "expect": {
+            "status": "done"
+          }
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.Parent.id",
+            "expectedRevision": 1,
+            "allowIncompleteSubtasks": false,
+            "futureSessions": "keep"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.Parent.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "title": "Parent"
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {},
+            {},
+            {}
+          ]
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Grandchild.id",
+              "all_day": false,
+              "start_value": "2099-10-13T09:00:00Z",
+              "end_value": "2099-10-13T10:00:00Z",
+              "timezone": "UTC"
+            }
+          },
+          "error": "invalid"
         }
       ]
     }

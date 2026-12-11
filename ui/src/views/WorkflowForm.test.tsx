@@ -75,7 +75,7 @@ test("pending saves disable edits and stop later effects if the vault changes", 
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
   expect(await leaveDraft("mosaic:new-workflow")).toBe(false);
   expect(useUi.getState().ask).not.toHaveBeenCalled();
-  expect(api.create).toHaveBeenCalledWith("Agents/Review.md", expect.any(String), "/vault");
+  expect(api.create).toHaveBeenCalledWith("Agents/Review.md", expect.any(String), expect.any(String));
   act(() => useVault.setState({ vault: { root: "/other", name: "Other", history_warning: null } }));
   await act(async () => finish());
   expect(api.mirrorAgents).not.toHaveBeenCalled();

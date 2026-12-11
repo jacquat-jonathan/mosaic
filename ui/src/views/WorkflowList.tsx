@@ -206,6 +206,18 @@ function WorkflowCatalog({
             Updating workflows…
           </p>
         )}
+        {status?.notice && !agentsOnly && (
+          <Notice tone="warning">
+            {status.notice}{" "}
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={(event) => void act(() => api.tesseraDismissNotice(), event.currentTarget)}
+            >
+              Dismiss
+            </Button>
+          </Notice>
+        )}
         {status?.paused && (
           <Notice tone="warning">
             All automatic workflows are paused. Manual runs and test triggers are available.

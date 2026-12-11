@@ -156,3 +156,82 @@ test("print preview closes on a click on the dimmed area, not on a drag out of t
   root.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(root.isConnected).toBe(false);
 });
+
+test("a note whose frontmatter is empty exports and prints, and images with a stray % don't break it", async () => {
+  // Removing the last property in the Properties panel leaves an empty `---`/`---` block.
+  useWorkspace.setState({
+    buffers: { "Notes/Main.md": buffer("Notes/Main.md", "---\n---\n# Body\n![chart](50%.png) ![r](R%2BD.png)\n") },
+  });
+  useVault.setState({
+    entries: ["Notes/Main.md", "Notes/50%.png", "Notes/R+D.png"].map((path) => ({
+      path,
+      name: path.split("/").pop()!,
+      is_dir: false,
+      kind: null,
+      size: 1,
+      mtime: 1,
+    })),
+  });
+  const html = await noteToHtml("Notes/Main.md");
+  expect(html).toContain("<h1");
+  expect(html).not.toContain('class="properties"');
+  expect(html.match(/src="data:image\/png/g)).toHaveLength(2);
+  expect(await exportNoteHtml("Notes/Main.md")).toBe("Notes/Main.html");
+  await printNote("Notes/Main.md");
+  expect(document.querySelector(".print-root")).not.toBeNull();
+  expect(useVault.getState().setError).not.toHaveBeenCalled();
+});
+
+test("a failed export or print says so instead of failing silently", async () => {
+  vi.mocked(api.importFile).mockRejectedValueOnce(new Error("disk full"));
+  expect(await exportNoteHtml("Notes/Main.md")).toBeNull();
+  expect(useVault.getState().setError).toHaveBeenCalledWith("Couldn't export the note as HTML: disk full");
+  vi.mocked(api.read).mockRejectedValueOnce(new Error("gone"));
+  await printNote("Notes/Elsewhere.md");
+  expect(useVault.getState().setError).toHaveBeenCalledWith("Couldn't print the note: gone");
+  expect(document.querySelector(".print-root")).toBeNull();
+});
+
+test("export keeps block-list properties, image widths, embedded sections and frozen query controls", async () => {
+  const { renderBlocksAll } = await import("../editor/blocks");
+  vi.mocked(renderBlocksAll).mockImplementationOnce(async (root) => {
+    const block = document.createElement("div");
+    block.className = "md-diagram md-lang-query";
+    block.innerHTML =
+      '<table><tr><th><button>Name ▲</button></th></tr><tr><td><input type="checkbox" checked> done</td></tr></table><select><option>x</option></select>';
+    root.append(block);
+  });
+  vi.mocked(api.read).mockImplementation(async (path) => ({
+    path,
+    kind: "markdown",
+    size: 1,
+    mtime: 1,
+    hash: "hash",
+    review: null,
+    content:
+      "# Top\nIntro\n## Part\nIn part\n### Sub\nStill part\n## Other\nNot part\n\nFirst line\nBlock line ^blk\n\nAfter\n",
+  }));
+  useWorkspace.setState({
+    buffers: {
+      "Notes/Main.md": buffer(
+        "Notes/Main.md",
+        "---\ntags:\n  - one\n  - two\nstatus: draft\nempty:\n---\n![[Images/pic.png|300]]\n![small|120](../Images/local-inline.png)\n![[Embedded#Part]]\n![[Embedded^blk]]\n![[Embedded#Nowhere]]\n",
+      ),
+    },
+  });
+  const html = await noteToHtml("Notes/Main.md");
+  expect(html).toContain("<dt>tags</dt><dd>one, two</dd>");
+  expect(html).toContain("<dt>status</dt><dd>draft</dd>");
+  expect(html).not.toContain("<dt>empty</dt>");
+  expect(html).toMatch(/<img src="data:[^"]+" alt="Images\/pic.png" width="300">/);
+  expect(html).toMatch(/<img[^>]*alt="small"[^>]*width="120"|<img[^>]*width="120"[^>]*alt="small"/);
+  expect(html).toContain("In part");
+  expect(html).toContain("Still part");
+  expect(html).not.toContain("Not part");
+  expect(html).toContain("Block line");
+  expect(html).not.toContain("^blk");
+  expect(html).toContain("Embedded#Nowhere (missing)");
+  expect(html).toContain("<span>Name ▲</span>");
+  expect(html).toContain("☑ done");
+  expect(html).not.toMatch(/<button|<input|<select/);
+});

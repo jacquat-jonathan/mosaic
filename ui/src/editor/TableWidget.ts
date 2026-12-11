@@ -33,6 +33,7 @@ import { cellMarkdown, renderCellMarkdown } from "./tableCell";
 import { editTableSource } from "./tableSource";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
+import { markdownLinkPath } from "../markdownSource";
 
 /**
  * A cell to focus once its table is drawn again. `from`–`to` is where the table's widget may now
@@ -237,7 +238,7 @@ export class TableWidget extends WidgetType {
       else {
         const href = link.getAttribute("href") ?? "";
         if (/^(https?:|mailto:)/i.test(href)) ctx.openExternal(href);
-        else if (!/^[a-z]+:/i.test(href)) ctx.openLink(href.replace(/\.md$/i, ""), true);
+        else if (!/^[a-z]+:/i.test(href)) ctx.openLink(markdownLinkPath(href), true, true);
       }
     });
     table.addEventListener("input", (e) => {
@@ -623,7 +624,13 @@ export class TableWidget extends WidgetType {
         const t = typed();
         const length = unchanged(t) ? source.length : updateTable(source, t).length;
         commit(t);
-        view.dispatch({ selection: { anchor: Math.min(view.state.doc.length, start + length + 1) } });
+        const end = start + length;
+        // At the end of the note there is no line below: add one, or the caret would re-enter the table.
+        view.dispatch(
+          end >= view.state.doc.length
+            ? { changes: { from: end, insert: "\n" }, selection: { anchor: end + 1 }, userEvent: "input" }
+            : { selection: { anchor: end + 1 } },
+        );
         view.focus();
       }
     });
@@ -1084,8 +1091,10 @@ export class TableWidget extends WidgetType {
       },
       focus(pos) {
         const start = tableFrom();
-        // A caret on the hidden widths comment line enters the header row.
-        if (pos < from() || pos >= start + source.length) return false;
+        // A caret on the hidden widths comment line enters the header row; one at the very end of the
+        // table (ArrowLeft or Backspace from the line below) enters the last row, so nothing typed there
+        // can land unseen in its source.
+        if (pos < from() || pos > start + source.length) return false;
         const lines = source.slice(0, Math.max(0, pos - start)).split("\n");
         const row = lines.length < 3 ? -1 : Math.min(model.rows.length - 1, lines.length - 3);
         focusCell(cellAt(row, 0), "start");

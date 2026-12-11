@@ -5,6 +5,7 @@ import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDialogs.css";
 import { api } from "../../ipc/api";
 import { errorMessage, type IcalImportPreview } from "../../ipc/types";
+import { sessionGeneration } from "../../state/vaultSession";
 
 export function IcalImportWizard({
   preview,
@@ -19,6 +20,8 @@ export function IcalImportWizard({
   onCancel(): void;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
+  /** The vault activation this dialog opened in: its changes are refused once another one is active. */
+  const [generation] = useState(sessionGeneration);
   const root = useVault((state) => state.vault?.root),
     live = useRef(true),
     lock = useRef(false);
@@ -50,7 +53,7 @@ export function IcalImportWizard({
     setBusy(true);
     setError(null);
     try {
-      await api.importPlannerIcal(preview, [...selected], allowDuplicates);
+      await api.importPlannerIcal(preview, [...selected], allowDuplicates, generation);
       if (current()) onDone();
     } catch (reason) {
       if (current()) setError(errorMessage(reason));

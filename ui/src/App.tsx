@@ -17,6 +17,7 @@ import { useShortcuts } from "./shortcuts";
 import { startCaptureShortcut } from "./captureShortcut";
 import { startMenu } from "./menu";
 import { startQuitGuard } from "./state/unsaved";
+import { startUnsavedJournal } from "./state/journal";
 import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi } from "./state/ui";
 import { RightPanel } from "./views/RightPanel";
 import { QuickSwitcher } from "./views/QuickSwitcher";
@@ -98,6 +99,7 @@ export function App() {
     keep(startBookmarkSync());
     keep(startMenu());
     keep(startQuitGuard());
+    keep(Promise.resolve(startUnsavedJournal()));
     keep(Promise.resolve(startCaptureShortcut()));
     keep(
       startUpdateListeners().then((off) => {

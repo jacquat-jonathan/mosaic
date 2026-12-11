@@ -18,13 +18,22 @@ export interface WikiLink {
   alias: string | null;
 }
 
+/** A wiki link or embed: `!` in group 1, the text between the brackets in group 2. Mirrors `WIKI` in
+ * crates/mosaic-core/src/parse.rs; both are tested against fixtures/markdown.json. */
+export const WIKI_RE = /(!?)\[\[([^[\]\n]+?)\]\]/g;
+
+/** A #tag: the character before it in group 1, the tag without `#` in group 2. Mirrors `TAG` in
+ * crates/mosaic-core/src/parse.rs; both are tested against fixtures/markdown.json. */
+export const TAG_RE = /(^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
+
 export function parseWikiLink(inner: string): WikiLink {
   let rest = inner;
   let alias: string | null = null;
   const bar = rest.indexOf("|");
   if (bar >= 0) {
     alias = rest.slice(bar + 1).trim() || null;
-    rest = rest.slice(0, bar);
+    // `\|` is the pipe escaped inside a table cell; the backslash isn't part of the target.
+    rest = rest.slice(0, rest[bar - 1] === "\\" ? bar - 1 : bar);
   }
   let block: string | null = null;
   const caret = rest.indexOf("^");
@@ -52,7 +61,7 @@ export function linkLabel(l: WikiLink): string {
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** Joins `rel` (which may contain `..` and `.`) onto `dir`; null if it climbs above the vault root. */
-function joinRelative(dir: string, rel: string): string | null {
+export function joinRelative(dir: string, rel: string): string | null {
   const parts = dir.split("/").filter(Boolean);
   for (const seg of rel.split("/")) {
     if (seg === "" || seg === ".") continue;
@@ -88,15 +97,47 @@ const codePointOrder = (a: string, b: string) => {
   }
 };
 
+/** How names are compared: lower case in NFC, as macOS treats `Plan`/`plan` and NFC/NFD `Café` as one. */
+const fold = (s: string): string => s.normalize("NFC").toLowerCase().normalize("NFC");
+
+/** Lookup tables for one file list, built once per `entries` array (like Rust's `FileSet`). */
+interface FileIndex {
+  /** Folded vault path (see `fold`) → the first file with that path. */
+  exact: Map<string, string>;
+  /** Folded file name → files with that name, shortest path first (ties in code point order). */
+  byName: Map<string, string[]>;
+}
+
+const indexes = new WeakMap<Entry[], FileIndex>();
+
+/** The index for `entries`, cached while the array is unchanged (the vault replaces it on every change). */
+function indexFor(entries: Entry[]): FileIndex {
+  let index = indexes.get(entries);
+  if (index) return index;
+  index = { exact: new Map(), byName: new Map() };
+  for (const e of entries) {
+    if (e.is_dir) continue;
+    const folded = fold(e.path);
+    if (!index.exact.has(folded)) index.exact.set(folded, e.path);
+    const name = fileName(folded);
+    const bucket = index.byName.get(name);
+    if (bucket) bucket.push(e.path);
+    else index.byName.set(name, [e.path]);
+  }
+  for (const bucket of index.byName.values())
+    bucket.sort((a, b) => scalarLength(a) - scalarLength(b) || codePointOrder(a, b));
+  indexes.set(entries, index);
+  return index;
+}
+
 /** An exact vault path, else a file whose path ends with `/name`: in `fromDir` first, then the shortest. */
-function lookup(name: string, files: Entry[], fromDir: string): string | null {
-  const exact = files.find((e) => e.path.toLowerCase() === name);
-  if (exact) return exact.path;
-  const matches = files
-    .filter((e) => e.path.toLowerCase().endsWith(`/${name}`))
-    .map((e) => e.path)
-    .sort((a, b) => scalarLength(a) - scalarLength(b) || codePointOrder(a, b));
-  return matches.find((p) => parentOf(p).toLowerCase() === fromDir.toLowerCase()) ?? matches[0] ?? null;
+function lookup(name: string, index: FileIndex, fromDir: string): string | null {
+  const exact = index.exact.get(name);
+  if (exact !== undefined) return exact;
+  const suffix = `/${name}`;
+  const matches = (index.byName.get(fileName(name)) ?? []).filter((p) => fold(p).endsWith(suffix));
+  const dir = fold(fromDir);
+  return matches.find((p) => fold(parentOf(p)) === dir) ?? matches[0] ?? null;
 }
 
 /**
@@ -116,26 +157,26 @@ export function resolveLink(
   let t = target.trim().replace(/\\/g, "/");
   if (!t) return fromPath;
   if (t.startsWith("./")) t = t.slice(2);
-  const files = entries.filter((e) => !e.is_dir);
+  const index = indexFor(entries);
   if (t.startsWith("/")) {
     t = t.replace(/^\/+/, "");
   } else if (markdown || t.startsWith("../")) {
     const rel = joinRelative(fromDir, t);
     if (rel !== null) {
-      for (const name of candidates(rel.toLowerCase())) {
-        const exact = files.find((e) => e.path.toLowerCase() === name);
-        if (exact) return exact.path;
+      for (const name of candidates(fold(rel))) {
+        const exact = index.exact.get(name);
+        if (exact !== undefined) return exact;
       }
     }
     if (t.startsWith("../")) return null;
   }
-  const lower = t.toLowerCase();
+  const lower = fold(t);
   for (const name of candidates(lower)) {
-    const found = lookup(name, files, fromDir);
+    const found = lookup(name, index, fromDir);
     if (found) return found;
   }
   if (!lower.includes("/")) {
-    const alias = aliases.find(([a]) => a.toLowerCase() === lower);
+    const alias = aliases.find(([a]) => fold(a) === lower);
     if (alias) return alias[1];
   }
   return null;
@@ -174,3 +215,7 @@ export function markdownUrlFor(path: string, fromPath: string): string {
   const segs = [...Array<string>(fromParts.length - common).fill(".."), ...toParts.slice(common)];
   return segs.map(encodeUrlText).join("/");
 }
+
+/** A Markdown link to `path` from `fromPath`, for names `[[…]]` can't hold. Brackets in the label are escaped. */
+export const markdownLinkFor = (label: string, path: string, fromPath: string) =>
+  `[${label.replace(/[\\[\]]/g, "\\$&")}](${markdownUrlFor(path, fromPath)})`;

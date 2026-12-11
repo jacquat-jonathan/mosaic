@@ -26,7 +26,7 @@ test("HTML policy disables both actions until the vault write completes", async 
   vi.spyOn(api, "vaultPreferences").mockResolvedValue({ ...DEFAULT_VAULT_PREFS, allow_html_scripts: true });
   render(<EditorFilesSettings />);
   await user.click(policy());
-  expect(save).toHaveBeenCalledWith("/vault", { allow_html_scripts: true });
+  expect(save).toHaveBeenCalledWith({ allow_html_scripts: true }, expect.any(String));
   expect(policy()).toHaveProperty("disabled", true);
   expect(reset()).toHaveProperty("disabled", true);
   expect(screen.getByRole("status").textContent).toBe("Saving HTML preview policy…");
@@ -69,9 +69,9 @@ test("internet defaults save and reset independently of scripts", async () => {
   render(<EditorFilesSettings />);
   const internet = screen.getByRole("switch", { name: "Allow internet in HTML previews" });
   await user.click(internet);
-  expect(save).toHaveBeenCalledWith("/vault", { allow_html_internet: true });
+  expect(save).toHaveBeenCalledWith({ allow_html_internet: true }, expect.any(String));
   await waitFor(() => expect(internet.getAttribute("aria-checked")).toBe("true"));
   expect(policy().getAttribute("aria-checked")).toBe("false");
   await user.click(screen.getByRole("button", { name: "Reset Allow internet in HTML previews" }));
-  expect(save).toHaveBeenLastCalledWith("/vault", { allow_html_internet: false });
+  expect(save).toHaveBeenLastCalledWith({ allow_html_internet: false }, expect.any(String));
 });

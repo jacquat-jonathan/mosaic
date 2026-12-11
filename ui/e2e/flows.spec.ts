@@ -71,7 +71,9 @@ async function createEditingConflict(page: Page) {
   // Hold the page's timers so the 400 ms autosave can't run: the words stay unsaved. 50 ms lets
   // the editor report the edit to the workspace.
   await page.clock.install();
-  await page.clock.pauseAt(Date.now());
+  // Pause at a time read from the page's own (fake) clock, a little ahead: the test process's
+  // Date.now() can already be behind it, and pausing in the past throws.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
   await page.keyboard.type(" my unsaved words");
   await page.clock.runFor(50);
   await page.evaluate(async () => {

@@ -52,6 +52,34 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
         "create_note" => {
             json!(ws.create_note(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }
+        "planner_create_event" => json!(
+            ws.planner
+                .create_event(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_event" => json!(ws.planner.update_event(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_create_work_session" => json!(
+            ws.planner
+                .create_work_session(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_work_session" => json!(ws.planner.update_work_session(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_calendar_range" => json!(
+            ws.planner
+                .calendar_range(&s("from").unwrap(), &s("to").unwrap())?
+        ),
+        "days" => json!(ws.days(&s("from").unwrap(), &s("to").unwrap(), &s("today").unwrap())?),
+        "carry_over" => json!(ws.carry_over(
+            &s("day").unwrap(),
+            s("path").as_deref(),
+            s("newNote").as_deref()
+        )?),
+        "file_history" => json!(ws.files.history(&path(), 50)?),
+        "undo_change" => json!(ws.files.undo(a["id"].as_i64().unwrap())?),
         "query_notes" => json!(ws.query(&s("query").unwrap())?),
         "import_file" => json!(
             ws.files.import(

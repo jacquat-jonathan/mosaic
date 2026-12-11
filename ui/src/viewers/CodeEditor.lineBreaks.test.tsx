@@ -75,3 +75,19 @@ test("an LF file is left untouched and stays LF after an edit", async () => {
   await settle();
   expect(await disk("Notes/lf.txt")).toBe("zero\none\ntwo\n");
 });
+
+test("a CSV table edit keeps a bare line break inside a quoted cell of a CRLF file", async () => {
+  const csv = 'name,note\r\na,"two\nlines"\r\nb,c\r\n';
+  await api.write("Data/table.csv", csv);
+  await ws().open("Data/table.csv");
+  expect(ws().buffers["Data/table.csv"].eol).toBe("\r\n");
+  // What the table editor writes: untouched rows as they were, the changed row with the file's CRLF.
+  const edited = 'name,note\r\na,"two\nlines"\r\nB,c\r\n';
+  ws().edit("Data/table.csv", edited);
+  await ws().save("Data/table.csv");
+  expect(await disk("Data/table.csv")).toBe(edited);
+  // Edited as text, the editor's "\n" line breaks still become the file's CRLF.
+  ws().edit("Data/table.csv", "name,note\nz,y\n", {});
+  await ws().save("Data/table.csv");
+  expect(await disk("Data/table.csv")).toBe("name,note\r\nz,y\r\n");
+});

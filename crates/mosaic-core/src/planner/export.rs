@@ -14,7 +14,18 @@ struct PlannerExport {
     tasks: Vec<super::PlannerTask>,
     work_sessions: Vec<super::WorkSession>,
     events: Vec<super::PlannerEvent>,
+    event_exceptions: Vec<EventException>,
+    todos: Vec<super::Todo>,
     activity: Vec<ActivityEntry>,
+}
+
+/// A cancelled or replaced occurrence of a recurring event.
+#[derive(Debug, Serialize)]
+struct EventException {
+    series_id: String,
+    occurrence_key: String,
+    action: String,
+    replacement_event_id: Option<String>,
 }
 
 /// One export and the state it was taken at.
@@ -38,21 +49,65 @@ impl PlannerStore {
             .map_err(sql_error)
     }
 
+    /// Every event, including the ones that replace an occurrence of a series (which `list_events`
+    /// leaves out because the calendar shows them through their series).
+    fn all_events(&self) -> Result<Vec<super::PlannerEvent>> {
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM events ORDER BY start_value, id",
+                super::calendar::EVENT_COLUMNS
+            ))
+            .map_err(sql_error)?;
+        statement
+            .query_map([], super::calendar::row_to_event)
+            .map_err(sql_error)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_error)
+    }
+
+    fn all_event_exceptions(&self) -> Result<Vec<EventException>> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT series_id, occurrence_key, action, replacement_event_id
+                 FROM event_exceptions ORDER BY series_id, occurrence_key",
+            )
+            .map_err(sql_error)?;
+        statement
+            .query_map([], |row| {
+                Ok(EventException {
+                    series_id: row.get(0)?,
+                    occurrence_key: row.get(1)?,
+                    action: row.get(2)?,
+                    replacement_event_id: row.get(3)?,
+                })
+            })
+            .map_err(sql_error)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_error)
+    }
+
     pub fn export_json(&self) -> Result<String> {
-        self.export_json_at(&now())
+        let read = self.conn.unchecked_transaction().map_err(sql_error)?;
+        let json = self.export_json_at(&now())?;
+        read.finish().map_err(sql_error)?;
+        Ok(json)
     }
 
     /// The JSON export stamped with `exported_at`, so the same planner revision gives the same
     /// bytes (MCP pages one export over several calls).
     pub fn export_json_at(&self, exported_at: &str) -> Result<String> {
         let export = PlannerExport {
-            format_version: 1,
+            format_version: 2,
             exported_at: exported_at.to_string(),
             summary: self.summary()?,
             epics: self.list_epics(true, true)?,
             tasks: self.list_tasks(true, true)?,
             work_sessions: self.list_work_sessions(None, true)?,
-            events: self.list_events(true, true)?,
+            events: self.all_events()?,
+            event_exceptions: self.all_event_exceptions()?,
+            todos: self.list_todos()?,
             activity: self.all_activity()?,
         };
         serde_json::to_string_pretty(&export)
@@ -118,11 +173,12 @@ impl PlannerStore {
                 "",
             ]));
         }
-        for event in self.list_events(true, true)? {
+        // `parent_id` is the series an occurrence replacement belongs to.
+        for event in self.all_events()? {
             output.push(csv_row(&[
                 "event",
                 &event.id,
-                "",
+                event.series_id.as_deref().unwrap_or(""),
                 event.epic_id.as_deref().unwrap_or(""),
                 "",
                 &event.title,
@@ -135,14 +191,69 @@ impl PlannerStore {
                 "",
             ]));
         }
+        // `parent_id` is the series, `status` cancelled or replaced, `start` the occurrence and
+        // `id` the replacement event, if any.
+        for exception in self.all_event_exceptions()? {
+            output.push(csv_row(&[
+                "event_exception",
+                exception.replacement_event_id.as_deref().unwrap_or(""),
+                &exception.series_id,
+                "",
+                &exception.action,
+                "",
+                &exception.occurrence_key,
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+            ]));
+        }
+        // `parent_id` is the linked task, `status` done or open, `end` when it was ticked.
+        for todo in self.list_todos()? {
+            output.push(csv_row(&[
+                "todo",
+                &todo.id,
+                todo.task_id.as_deref().unwrap_or(""),
+                "",
+                if todo.completed_at.is_some() {
+                    "done"
+                } else {
+                    "open"
+                },
+                &todo.title,
+                "",
+                todo.completed_at.as_deref().unwrap_or(""),
+                "",
+                "",
+                "",
+                "",
+                todo.remind_at.as_deref().unwrap_or(""),
+            ]));
+        }
         Ok(format!("{}\r\n", output.join("\r\n")))
     }
 }
 
+/// The `title` column: free text, which may come from an imported calendar or an agent.
+const CSV_TITLE: usize = 5;
+
 fn csv_row(values: &[&str]) -> String {
     values
         .iter()
-        .map(|value| format!("\"{}\"", value.replace('"', "\"\"")))
+        .enumerate()
+        .map(|(column, value)| {
+            // Spreadsheets evaluate a cell starting with one of these as a formula, quoted or
+            // not; a leading apostrophe makes them show it as text.
+            let value =
+                if column == CSV_TITLE && value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                    format!("'{value}")
+                } else {
+                    (*value).to_string()
+                };
+            format!("\"{}\"", value.replace('"', "\"\""))
+        })
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -153,7 +264,11 @@ impl PlannerService {
     }
 
     pub fn export_csv(&self) -> Result<String> {
-        self.store()?.export_csv()
+        let store = self.store()?;
+        let read = store.conn.unchecked_transaction().map_err(sql_error)?;
+        let csv = store.export_csv()?;
+        read.finish().map_err(sql_error)?;
+        Ok(csv)
     }
 
     /// The `json` or `csv` export with the planner revision it reflects, read under one lock.
@@ -166,6 +281,10 @@ impl PlannerService {
     ) -> Result<PlannerExportSnapshot> {
         let store = self.store()?;
         let exported_at = exported_at.map_or_else(now, str::to_string);
+        // One read transaction: another process (the app while an agent pages an export) can't
+        // change the planner between the reads, so the content matches its revision.
+        let read = store.conn.unchecked_transaction().map_err(sql_error)?;
+        let revision = store.summary()?.revision;
         let content = match format {
             "json" => store.export_json_at(&exported_at)?,
             "csv" => store.export_csv()?,
@@ -175,8 +294,9 @@ impl PlannerService {
                 ));
             }
         };
+        read.finish().map_err(sql_error)?;
         Ok(PlannerExportSnapshot {
-            revision: store.summary()?.revision,
+            revision,
             exported_at,
             content,
         })

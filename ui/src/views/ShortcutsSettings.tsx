@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Badge, Button, Notice } from "../design-system/components";
-import { commands, formatKeys, keysFor, rebind, type Keys } from "../commands";
+import { commands, formatKeys, keysFor, rebind, reservedBy, type Keys } from "../commands";
 import { useSettings } from "../state/settings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./shortcutsSettings.css";
@@ -46,12 +46,23 @@ export function ShortcutsSettings() {
       }
       if (!event.metaKey || event.ctrlKey)
         return setNote("Shortcuts start with ⌘ (add ⇧ or ⌥ if you like). Esc cancels, ⌫ removes the shortcut.");
+      // The character typed, for the label, when no ⇧ or ⌥ changes it (a Swiss "ö" rather than ";").
+      const typed =
+        !event.shiftKey && !event.altKey && [...event.key].length === 1 && event.key.trim()
+          ? event.key.toUpperCase()
+          : "";
       const keys: Keys = {
         code: event.code,
         meta: true,
         shift: event.shiftKey || undefined,
         alt: event.altKey || undefined,
+        ...(typed && typed !== formatKeys({ code: event.code }) ? { key: typed } : {}),
       };
+      const reserved = reservedBy(keys);
+      if (reserved)
+        return setNote(
+          `${formatKeys(keys)} is used for ${reserved} everywhere on the Mac, so it can't be a shortcut here. Try another.`,
+        );
       const { shortcuts, tookFrom } = rebind(recording, keys);
       set("shortcuts", shortcuts);
       setNote(tookFrom ? `${formatKeys(keys)} was used by “${tookFrom}”, which now has no shortcut.` : null);

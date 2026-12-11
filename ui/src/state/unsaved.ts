@@ -3,6 +3,7 @@
 
 import { api, onQuitRequested } from "../ipc/api";
 import { leaveAllDrafts } from "./drafts";
+import { forgetJournaled, journalNow } from "./journal";
 import { useUi } from "./ui";
 import { FLUSH_MS, unsavedPaths, useWorkspace } from "./workspace";
 
@@ -21,10 +22,12 @@ export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
   ]);
   clearTimeout(timer);
   const unsaved = unsavedPaths(useWorkspace.getState().buffers);
+  // What saved meanwhile leaves the journal now, before the vault is left.
+  journalNow();
   if (!unsaved.length) return true;
   const names = unsaved.map((path) => `“${path.split("/").pop()}”`);
   const listed = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
-  return useUi.getState().ask({
+  const discard = await useUi.getState().ask({
     title: unsaved.length === 1 ? "A note couldn't be saved" : `${unsaved.length} notes couldn't be saved`,
     body: `${listed} ${unsaved.length === 1 ? "has" : "have"} changes that aren't saved (a conflict, an error or an unavailable vault). ${
       leaving === "quit" ? "If you quit now," : "If you switch vaults now,"
@@ -32,6 +35,9 @@ export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
     confirmLabel: leaving === "quit" ? "Quit anyway" : "Switch anyway",
     danger: true,
   });
+  // Knowingly dropped: not offered back the next time the vault opens.
+  if (discard) forgetJournaled(unsaved);
+  return discard;
 }
 
 /** Answers the app's quit and close requests (see src-tauri/src/quit.rs). */

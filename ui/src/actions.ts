@@ -13,6 +13,7 @@ import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
 import { CALENDAR_TAB } from "./views/specialTabs";
+import { markdownLinkFor, wikiSafe } from "./links";
 
 /** Folder for a new note, per Settings › "New notes go in". */
 export function newNoteDir(): string {
@@ -35,9 +36,8 @@ export async function newFileOfKind(dir: string, stem: string, ext: string, cont
 }
 
 export async function renamePath(from: string, to: string) {
-  const out = await useVault.getState().rename(from, to);
-  if (out) useWorkspace.getState().renamed(from, out);
-  return out;
+  // The vault store remaps open tabs as soon as the move returns (see `useVault.rename`).
+  return useVault.getState().rename(from, to);
 }
 
 /** Whether `path` can move into folder `dir` (not already there, not into itself). */
@@ -53,11 +53,14 @@ export async function moveInto(path: string, dir: string) {
 /** Moves several files and folders into `dir`, one by one (links follow each move). */
 export async function moveAllInto(paths: string[], dir: string) {
   const current = vaultOperation();
-  for (const p of topLevel(paths)) {
-    // These are the old vault's paths: stop if another vault was opened meanwhile.
-    if (!current()) return;
-    await moveInto(p, dir);
-  }
+  // The tree is listed once, after the last move.
+  await useVault.getState().batch(async () => {
+    for (const p of topLevel(paths)) {
+      // These are the old vault's paths: stop if another vault was opened meanwhile.
+      if (!current()) return;
+      await moveInto(p, dir);
+    }
+  });
 }
 
 /** "Move to…": pick a destination folder, then move `paths` there. */
@@ -108,14 +111,17 @@ export async function deletePaths(paths: string[]) {
           danger: true,
         });
   if (!ok) return;
-  for (const p of targets) {
-    if (!current() || !(await useVault.getState().remove(p))) break;
-    for (const b of Object.values(useWorkspace.getState().buffers)) {
-      if (b.path === p || b.path.startsWith(`${p}/`))
-        useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
+  // The tree is listed once, after the last deletion.
+  await useVault.getState().batch(async () => {
+    for (const p of targets) {
+      if (!current() || !(await useVault.getState().remove(p))) break;
+      for (const b of Object.values(useWorkspace.getState().buffers)) {
+        if (b.path === p || b.path.startsWith(`${p}/`))
+          useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
+      }
+      useWorkspace.getState().deleted(p);
     }
-    useWorkspace.getState().deleted(p);
-  }
+  });
   useVault.getState().clearSelection();
 }
 
@@ -143,23 +149,12 @@ export async function duplicatePath(path: string) {
   }
 }
 
-/** The shortest `[[link]]` that resolves to `path`: the bare name unless another file shares it. */
+/**
+ * The shortest `[[link]]` that resolves to `path`: the bare name unless another file shares it. A name
+ * `[[…]]` can't hold (`#`, `^`, `|`, brackets) and the Markdown link style get a relative Markdown link.
+ */
 export function wikilinkFor(path: string, from = useWorkspace.getState().activePath() ?? ""): string {
-  if (vaultPrefs().link_style === "markdown") {
-    const parts = parentOf(from).split("/").filter(Boolean);
-    const target = path.split("/");
-    while (parts.length && target.length && parts[0] === target[0]) {
-      parts.shift();
-      target.shift();
-    }
-    const relative = [...parts.map(() => ".."), ...target]
-      .map((segment) => encodeURIComponent(segment).replaceAll("(", "%28").replaceAll(")", "%29"))
-      .join("/");
-    const label = baseName(path)
-      .replace(/\.md$/i, "")
-      .replace(/[\\[\]]/g, "\\$&");
-    return `[${label}](${relative})`;
-  }
+  if (vaultPrefs().link_style === "markdown") return markdownLinkFor(baseName(path).replace(/\.md$/i, ""), path, from);
   const name = baseName(path);
   const md = kindOf(path) === "markdown";
   const bare = md ? name.replace(/\.(md|markdown)$/i, "") : name;
@@ -167,7 +162,7 @@ export function wikilinkFor(path: string, from = useWorkspace.getState().activeP
     .getState()
     .entries.some((e) => !e.is_dir && e.path !== path && e.name.toLowerCase() === name.toLowerCase());
   const target = clash ? (md ? path.replace(/\.(md|markdown)$/i, "") : path) : bare;
-  return `[[${target}]]`;
+  return wikiSafe(target) ? `[[${target}]]` : markdownLinkFor(bare, path, from);
 }
 
 export async function copyText(text: string) {
@@ -310,8 +305,15 @@ export async function newOfKind(dir: string, kind: (typeof NEW_KINDS)[number]) {
 export async function openDailyNote(d = new Date(), opts: { newTab?: boolean } = {}) {
   if (!vaultPrefs().daily_notes_enabled) return;
   const vault = useVault.getState();
-  const path = await ensureDailyNote(d, { prefs: vaultPrefs(), entries: vault.entries, warn: vault.setError });
-  await useWorkspace.getState().open(path, { newTab: opts.newTab ?? false });
+  const current = vaultOperation();
+  try {
+    const path = await ensureDailyNote(d, { prefs: vaultPrefs(), entries: vault.entries, warn: vault.setError });
+    if (!current()) return;
+    await useWorkspace.getState().open(path, { newTab: opts.newTab ?? false });
+  } catch (e) {
+    // An offline vault, a daily folder or template that can't be used: say so instead of doing nothing.
+    if (current()) useVault.getState().setError(`Today's note couldn't be opened: ${errorMessage(e)}`);
+  }
 }
 
 /** Opens the calendar tab (or shows it if it's open). */

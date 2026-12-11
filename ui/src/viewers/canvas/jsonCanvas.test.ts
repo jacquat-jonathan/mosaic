@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import checks from "../../../../crates/mosaic-core/src/canvas_checks.json";
 import {
   CanvasParseError,
   DEFAULT_CANVAS_FORMAT,
@@ -85,4 +86,19 @@ test("the file's own layout is detected and written back", () => {
   ])
     expect(serializeCanvas(parseCanvas(text), detectCanvasFormat(text))).toBe(text);
   expect(detectCanvasFormat("")).toEqual(DEFAULT_CANVAS_FORMAT);
+});
+
+// Shared with crates/mosaic-core/src/validate.rs: what an agent can't write, the editor doesn't draw.
+test("refuses what the write validator refuses and it can't draw, with the same message", () => {
+  for (const c of checks.cases) {
+    let problem: string | null = null;
+    try {
+      parseCanvas(JSON.stringify(c.canvas));
+    } catch (e) {
+      expect(e).toBeInstanceOf(CanvasParseError);
+      problem = (e as Error).message;
+    }
+    // Values the editor still draws with a fallback open as usual.
+    expect(problem, JSON.stringify(c.canvas)).toBe("editor" in c ? null : c.problem);
+  }
 });

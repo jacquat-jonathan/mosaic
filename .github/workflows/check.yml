@@ -9,14 +9,16 @@ permissions:
   actions: read
 env:
   COVERAGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+# A newer push supersedes a branch's run, but every main run completes: the release preflight
+# needs the run of the release's own merge, and a shared group would cancel a pending main run.
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   rust:
     name: Rust
-    # Linux keeps the required check off the scarce macOS runners. macOS-only code still gets
-    # Clippy in Packaged desktop smoke, and release.yml runs the full macOS Rust check.
+    # Linux keeps this job off the scarce macOS runners. Packaged desktop smoke compiles, lints
+    # and tests the macOS-only code and APFS behaviour before merge.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,7 +45,8 @@ jobs:
           MOSAIC_COVERAGE: '1'
         run: bash scripts/check-rust.sh
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload Rust coverage
         if: always()
@@ -81,6 +84,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_coverage_feedback.py'
       - name: Test release invariants with disposable repositories
         run: node --test scripts/tests/release-invariants.test.mjs
+      - name: Test CI workflow invariants
+        run: node --test scripts/tests/ci-workflows.test.mjs
       - name: Check TypeScript
         run: pnpm --dir ui lint
       - name: Check formatting and lint
@@ -88,7 +93,8 @@ jobs:
       - name: Run unit and component tests with coverage
         run: pnpm --dir ui coverage unit
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload unit test diagnostics
         if: always()
@@ -108,15 +114,20 @@ jobs:
           retention-days: 1
 
   e2e:
-    name: E2E ${{ matrix.browser == 'chrome' && 'Chrome' || 'WebKit' }} (${{ matrix.shard }}/2)
+    # Job names must stay plain matrix substitutions: scripts/tests/ci-workflows.test.mjs derives
+    # them to check the release preflight's list of required jobs.
+    name: E2E ${{ matrix.label }} (${{ matrix.shard }}/${{ matrix.shards }})
     # Chrome runs the mock vault on Linux. WebKit stays on macOS: Playwright's Linux WebKit
-    # differs from the app's WKWebView and fails specs that pass on macOS.
+    # differs from the app's WKWebView and fails specs that pass on macOS. WebKit runs as one job:
+    # hosted macOS runners are scarce, and each one more job is one more chance to get none.
     runs-on: ${{ matrix.browser == 'webkit' && 'macos-15' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, webkit]
-        shard: [1, 2]
+        include:
+          - { browser: chrome, label: Chrome, shard: 1, shards: 2 }
+          - { browser: chrome, label: Chrome, shard: 2, shards: 2 }
+          - { browser: webkit, label: WebKit, shard: 1, shards: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,14 +159,16 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           if [[ "$BROWSER" == chrome ]]; then
-            pnpm --dir ui coverage e2e --project=chrome --shard="$SHARD/2" --workers=1
+            pnpm --dir ui coverage e2e --project=chrome --shard="$SHARD/$SHARDS" --workers=1
           else
-            pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/2" --workers=1
+            pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/$SHARDS" --workers=1
           fi
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload E2E failure diagnostics
         if: failure()
@@ -214,7 +227,8 @@ jobs:
       - name: Report and enforce combined UI coverage
         run: pnpm --dir ui coverage report
       - name: Verify lockfiles unchanged
-        if: always()
+        # Skipped when the job failed before its checkout, where git diff would only add noise.
+        if: always() && hashFiles('Cargo.lock') != ''
         run: git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Upload UI coverage
         if: always()
@@ -228,8 +242,8 @@ jobs:
   native-smoke:
     name: Packaged desktop smoke
     runs-on: macos-15
-    # Also lints the macOS-only Rust code, which the Linux Rust job does not compile.
-    timeout-minutes: 45
+    # Also lints and tests the macOS-only Rust code, which the Linux Rust job does not compile.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -262,6 +276,11 @@ jobs:
         run: |
           bash scripts/prepare-sidecar.sh debug
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      # APFS differs from Linux file systems (case-insensitive names, Unicode normalisation,
+      # FSEvents, Trash), and some tests compile only on macOS.
+      - name: Test Rust on macOS
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --workspace --no-fail-fast
       - name: Retain native evidence (never a distributable smoke bundle)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -270,6 +289,21 @@ jobs:
           path: target/native-smoke/
           if-no-files-found: error
           retention-days: 14
+
+  # The check the main ruleset should require. Rust and UI coverage alone let a PR merge that
+  # breaks the macOS-only code, which only Packaged desktop smoke compiles and tests.
+  required:
+    name: Required checks
+    needs: [rust, ui, e2e, ui-coverage, native-smoke]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every check job to pass
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          test "$(jq -r 'map(select(. != "success")) | length' <<< "$RESULTS")" = 0
 
   feedback:
     name: CI feedback
@@ -280,7 +314,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Diagnostic only: a GitHub API hiccup here must not turn a green Check run red.
       - name: Record timing, cache and failure evidence
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-

@@ -37,14 +37,16 @@ import type {
   GraphEdge,
   GraphNode,
 } from "./types";
+import { commands as bindingCommands } from "./bindings";
 import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
 import { kindOf } from "./kinds";
-import { linkTextFor, parseWikiLink, resolveLink } from "../links";
+import { linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
 import { parse as parseYaml } from "yaml";
 import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../views/taskBoardModel";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
-import { fillTemplate } from "../daily";
+import { dailyPath, fillTemplate } from "../daily";
+import { openSubtaskCount } from "../views/planner/plannerModel";
 
 interface MockFile {
   content: string;
@@ -52,8 +54,101 @@ interface MockFile {
   unreadable?: boolean;
 }
 
-const files = new Map<string, MockFile>();
-const dirs = new Set<string>();
+/** Like APFS: a path is found whatever the case it's asked in, and keeps the case it was made with. */
+const fold = (p: string) => p.normalize("NFC").toLowerCase();
+
+/** Paths the app's own changes touched; the watcher reports them as one `vault-changed` (see `echo`). */
+const pendingEcho = new Set<string>();
+let echoTimer: ReturnType<typeof setTimeout> | null = null;
+/** Off while the mock fills or swaps its own state, which no watcher would see. */
+let echoing = true;
+/** Like the real watcher, which reports the app's own writes too: about 100 ms after a change to the
+ *  vault, one `vault-changed` names every path changed since. A vault switch drops what's pending. */
+function echo(path: string) {
+  if (!echoing) return;
+  pendingEcho.add(path);
+  if (echoTimer) return;
+  const root = mockRoot;
+  echoTimer = setTimeout(() => {
+    echoTimer = null;
+    const paths = [...pendingEcho];
+    pendingEcho.clear();
+    if (root === mockRoot && typeof window !== "undefined") emit("vault-changed", { paths, root_missing: false });
+  }, 100);
+}
+function cancelEcho() {
+  if (echoTimer) clearTimeout(echoTimer);
+  echoTimer = null;
+  pendingEcho.clear();
+}
+
+/** The vault's files by path, case-insensitive like APFS; every change is echoed like the watcher. */
+class PathMap<V> extends Map<string, V> {
+  private stored = new Map<string, string>();
+  /** The path as it is stored, in the case it was created with. */
+  storedKey(key: string) {
+    return this.stored.get(fold(key));
+  }
+  override get(key: string) {
+    const at = this.stored.get(fold(key));
+    return at === undefined ? undefined : super.get(at);
+  }
+  override has(key: string) {
+    return this.stored.has(fold(key));
+  }
+  override set(key: string, value: V) {
+    // `stored` is unset while Map's constructor runs; nothing is added then.
+    if (!this.stored) return super.set(key, value);
+    const at = this.stored.get(fold(key)) ?? key;
+    this.stored.set(fold(key), at);
+    echo(at);
+    return super.set(at, value);
+  }
+  override delete(key: string) {
+    const at = this.stored.get(fold(key));
+    if (at === undefined) return false;
+    this.stored.delete(fold(key));
+    echo(at);
+    return super.delete(at);
+  }
+  override clear() {
+    this.stored.clear();
+    super.clear();
+  }
+}
+/** The vault's folders, case-insensitive like `PathMap`. */
+class PathSet extends Set<string> {
+  private stored = new Map<string, string>();
+  storedKey(key: string) {
+    return this.stored.get(fold(key));
+  }
+  override has(key: string) {
+    return this.stored.has(fold(key));
+  }
+  override add(key: string) {
+    if (!this.stored) return super.add(key);
+    if (this.stored.has(fold(key))) return this;
+    this.stored.set(fold(key), key);
+    echo(key);
+    return super.add(key);
+  }
+  override delete(key: string) {
+    const at = this.stored.get(fold(key));
+    if (at === undefined) return false;
+    this.stored.delete(fold(key));
+    echo(at);
+    return super.delete(at);
+  }
+  override clear() {
+    this.stored.clear();
+    super.clear();
+  }
+}
+
+const files = new PathMap<MockFile>();
+const dirs = new PathSet();
+/** A path in the case the vault stores it, if it exists. */
+const storedPath = (p: string) => files.storedKey(p) ?? dirs.storedKey(p) ?? p;
 let opened = false;
 let mockRoot = "/mock/vault";
 let mockGeneration = 0;
@@ -66,6 +161,8 @@ let updateTimers: ReturnType<typeof setTimeout>[] = [];
 let agentRules: { path: string; access: string }[] = [];
 let tesseraPaused = false;
 let tesseraMaxDepth = 3;
+let tesseraMaxMinutes = 30;
+let tesseraNotice: string | null = null;
 const tesseraPausedAgents: string[] = [];
 const tesseraRuns: AgentRun[] = [];
 /** Approved workflow definitions (path → content hash), as `workflow-approvals.json` keeps them. */
@@ -100,6 +197,28 @@ const mockCalendarSubscriptions: CalendarSubscription[] = [
 const plannerActivities: PlannerActivityEntry[] = [];
 
 const plannerNow = () => new Date().toISOString();
+/** The core's `place_before`: a position just before `beforeId`, renumbering `siblings` when no gap is left. */
+const plannerPlaceBefore = <T extends { id: string; position: number; revision: number; updated_at: string }>(
+  siblings: T[],
+  beforeId: string,
+): number => {
+  const ordered = [...siblings].sort((x, y) => x.position - y.position || x.id.localeCompare(y.id)),
+    index = ordered.findIndex((item) => item.id === beforeId);
+  if (index < 0) throw err("invalid", "The item to place this before isn't in the destination");
+  const next = ordered[index].position,
+    previous = ordered[index - 1]?.position;
+  if (previous === undefined) return next - 1024;
+  if (next - previous > 1) return previous + Math.floor((next - previous) / 2);
+  const at = plannerNow();
+  ordered.forEach((item, slot) => {
+    const position = (slot < index ? slot + 1 : slot + 2) * 1024;
+    if (item.position === position) return;
+    item.position = position;
+    item.revision++;
+    item.updated_at = at;
+  });
+  return (index + 1) * 1024;
+};
 const nextPlannerId = (kind: string) => `${kind}-${++plannerId}`;
 function plannerChanged(ids: string[]) {
   plannerRevision++;
@@ -131,6 +250,49 @@ function mockTaskHidden(id: string): boolean {
     task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
   }
   return false;
+}
+/** Whether the task sits in core's `archived_tree` or `trashed_tree` (`HIDDEN_TASK_TREES`): it, a
+ *  parent task or its epic has that flag. */
+function mockInTree(id: string, flag: "archived_at" | "trashed_at"): boolean {
+  for (let task = plannerTasks.find((item) => item.id === id); task; ) {
+    if (task[flag] || plannerEpics.find((epic) => epic.id === task!.epic_id)?.[flag]) return true;
+    task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
+  }
+  return false;
+}
+/** Like core's `normalize_range` (planner/calendar.rs): a known IANA zone; all-day dates as
+ *  YYYY-MM-DD with the end after the start; otherwise RFC 3339 instants stored in UTC to the
+ *  millisecond, the end after the start (or equal to it, for events). */
+function mockRange(allDay: boolean, start: string, end: string, timezone: string, allowZero: boolean) {
+  const zone = timezone.trim();
+  if (!zone) throw err("invalid", "work-session timezone cannot be empty");
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+  } catch {
+    throw err("invalid", `unknown IANA timezone "${zone}"`);
+  }
+  if (allDay) {
+    const date = (value: string, what: string) => {
+      const day = value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day)
+        throw err("invalid", `"${value}" isn't an ISO all-day ${what} date`);
+      return day;
+    };
+    const [from, to] = [date(start, "start"), date(end, "end")];
+    if (to <= from) throw err("invalid", "work-session end must be after its start");
+    return { start_value: from, end_value: to, timezone: zone };
+  }
+  const instant = (value: string) => {
+    if (
+      !/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.test(value) ||
+      Number.isNaN(Date.parse(value))
+    )
+      throw err("invalid", `"${value}" isn't an RFC 3339 instant`);
+    return Date.parse(value.replace(" ", "T"));
+  };
+  const [from, to] = [instant(start), instant(end)];
+  if (to < from || (!allowZero && to === from)) throw err("invalid", "work-session end must be after its start");
+  return { start_value: new Date(from).toISOString(), end_value: new Date(to).toISOString(), timezone: zone };
 }
 /** Like core's normalize_remind_at: an RFC 3339 instant with its offset, stored in UTC to the second. */
 function mockRemindAt(value: string | null): string | null {
@@ -405,6 +567,7 @@ function updateStatus() {
     running: updateRunning,
     ready_to_install: updateBuilt,
     last_install_error: null,
+    location_problem: null,
   };
 }
 
@@ -463,6 +626,14 @@ function track(path: string, action: Version["action"], content: string | null, 
     ...extra,
   });
 }
+/** Like `History::keep_before`: before a file's first tracked change, or a change made outside
+ *  history, its current text is kept so the change can be undone. */
+function keepBefore(path: string) {
+  const current = files.get(path);
+  if (!current) return;
+  const last = versions.filter((v) => v.path === path).pop();
+  if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
+}
 
 let chatRuns = 0;
 const mockDay = (d: Date) =>
@@ -508,23 +679,94 @@ const mockWorkflow = (text: string, mark: string): WorkflowState => {
 const taskStatus = (mark: string) =>
   mark === "x" || mark === "X" ? "done" : mark === ">" ? "moved" : mark === "-" ? "cancelled" : "open";
 
-function mockDays(from: string, to: string, today: string) {
-  const dailyOf = (p: string) => {
-    const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
-    if (iso) return iso;
-    const format = vaultPreferences.get(mockRoot)?.daily_format;
-    const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
-    let date: string | null = null;
-    if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
-    if (format === "YYYYMMDD" && /^\d{8}$/.test(stem))
-      date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
-    return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+/** Like `VaultPreferences::daily_date`: the day a note's file name stands for, if any. */
+function dailyOf(p: string) {
+  const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
+  if (iso) return iso;
+  const format = vaultPreferences.get(mockRoot)?.daily_format;
+  const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
+  let date: string | null = null;
+  if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
+  if (format === "YYYYMMDD" && /^\d{8}$/.test(stem)) date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
+  return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+}
+
+/** Like core's `carry_over` (days.rs): open tasks of the latest earlier daily note move to the day's
+ *  note (created if missing), keeping their nesting under moved tasks, and are marked `[>]` there. */
+function mockCarryOver(day: string, path: string | null, newNote: string | null) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || mockDay(new Date(`${day}T12:00`)) !== day)
+    throw err("invalid", `${day} isn't a date like 2026-03-02`);
+  const notes = new Map<string, string>();
+  for (const p of files.keys()) {
+    const date = p.endsWith(".md") ? dailyOf(p) : null;
+    if (!date) continue;
+    if (notes.has(date)) throw err("invalid", `Two daily notes represent ${date}: ${notes.get(date)} and ${p}.`);
+    notes.set(date, p);
+  }
+  const prevDay = [...notes.keys()]
+    .filter((d) => d < day)
+    .sort()
+    .pop();
+  const from = prevDay ? notes.get(prevDay)! : null;
+  const existing = notes.get(day);
+  if (path && existing && path !== existing)
+    throw err("invalid", `The daily note for ${day} already exists at ${existing}`);
+  const prefs = { daily_folder: "Daily", daily_format: "YYYY-MM-DD", ...vaultPreferences.get(mockRoot) } as {
+    daily_folder: string;
+    daily_format: string;
   };
+  const to = path
+    ? norm(path)
+    : (existing ?? dailyPath(prefs.daily_folder, new Date(`${day}T12:00`), prefs.daily_format));
+  const nothing = { from, to, moved: 0, created: false };
+  if (!from || from === to) return nothing;
+  const oldText = files.get(from)!.content;
+  const tasks = mockTasks(from, oldText);
+  const moving = new Set(tasks.filter((t) => taskStatus(t.mark) === "open").map((t) => t.line));
+  if (!moving.size) return nothing;
+  const parentOf = new Map(tasks.map((t) => [t.line, t.parent]));
+  const oldLines = oldText.split("\n");
+  const unit = tasks.some((t) => oldLines[t.line - 1]?.startsWith("\t")) ? "\t" : "    ";
+  const block = tasks
+    .filter((t) => moving.has(t.line))
+    .map((t) => {
+      let depth = 0;
+      for (let up = t.parent; up !== null; up = parentOf.get(up) ?? null) if (moving.has(up)) depth++;
+      return `${unit.repeat(depth)}- [${t.mark}]${t.text ? ` ${t.text}` : ""}`;
+    })
+    .join("\n");
+  const target = files.get(to);
+  let text: string;
+  if (target) {
+    text = target.content;
+    if (text && !text.endsWith("\n")) text += "\n";
+    if (text && !text.endsWith("\n\n")) text += "\n";
+  } else {
+    text = newNote ?? `# ${day}\n\n`;
+    if (text && !text.endsWith("\n")) text += "\n";
+  }
+  text += `${block}\n`;
+  if (target) keepBefore(to);
+  write(to, text);
+  track(to, target ? "edited" : "created", text);
+  for (const t of tasks)
+    if (moving.has(t.line)) oldLines[t.line - 1] = oldLines[t.line - 1].replace(/^(\s*[-*+] \[)(.)\]/, "$1>]");
+  keepBefore(from);
+  write(from, oldLines.join("\n"));
+  track(from, "edited", oldLines.join("\n"));
+  return { from, to, moved: moving.size, created: !target };
+}
+
+function mockDays(from: string, to: string, today: string) {
   const days: Day[] = [];
   for (let d = new Date(`${from}T12:00`); mockDay(d) <= to; d.setDate(d.getDate() + 1)) {
     const date = mockDay(d);
-    const notes = [...files.keys()].filter((p) => dailyOf(p) === date);
-    if (notes.length > 1) throw err("invalid", `Two daily notes represent ${date}; rename one before continuing`);
+    // Like core: the note in the daily folder, else the shortest path, is the day's note.
+    const folder = String(vaultPreferences.get(mockRoot)?.daily_folder ?? "Daily").replace(/^\/+|\/+$/g, "");
+    const rank = (p: string) => (p.slice(0, Math.max(p.lastIndexOf("/"), 0)) === folder ? 0 : 1);
+    const notes = [...files.keys()]
+      .filter((p) => dailyOf(p) === date)
+      .sort((a, b) => rank(a) - rank(b) || a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
     days.push({ date, note: notes[0] ?? null, tasks: [] });
   }
   const overdue: DayTask[] = [];
@@ -885,7 +1127,85 @@ function seed() {
  * outside the vault, like the core does (crates/mosaic-core/src/vault.rs, `list_shown` / `read_shown`).
  */
 const hiddenFiles = new Map<string, string>();
+echoing = false;
 seed();
+echoing = true;
+
+/** The vault the mock starts with, holding the sample notes; any other root starts empty. */
+const DEFAULT_ROOT = "/mock/vault";
+/** Everything one vault owns, like the core keeps per vault: its files, history and proposals,
+ *  bookmarks and folder rules, planner database and workflow runs. App-wide state (updates, calendar
+ *  subscriptions, chat) is shared, as in the app. Templates and preferences are already kept by root. */
+function vaultState() {
+  return {
+    files: [...files],
+    dirs: [...dirs],
+    hiddenFiles: [...hiddenFiles],
+    versions: [...versions],
+    nextVersion,
+    proposals: [...proposals],
+    bookmarks: [...bookmarks],
+    agentRules: [...agentRules],
+    plannerRevision,
+    plannerWorkSessions: [...plannerWorkSessions],
+    plannerEvents: [...plannerEvents],
+    plannerEventExceptions: [...plannerEventExceptions],
+    plannerEpics: [...plannerEpics],
+    plannerTasks: [...plannerTasks],
+    plannerTodos: [...plannerTodos],
+    plannerActivities: [...plannerActivities],
+    importedIcal: [...importedIcal],
+    tesseraRuns: [...tesseraRuns],
+    waitingSubjects: [...waitingSubjects],
+    workflowApprovals: [...workflowApprovals],
+    tesseraPausedAgents: [...tesseraPausedAgents],
+    tesseraPaused,
+  };
+}
+type VaultState = ReturnType<typeof vaultState>;
+/** Like the app, a vault is named after its folder; the sample vault keeps its familiar name. */
+const vaultName = () => (mockRoot === DEFAULT_ROOT ? "Mock vault" : (mockRoot.split("/").pop() ?? mockRoot));
+const otherVaults = new Map<string, VaultState>();
+const refill = <T>(list: T[], items: T[]) => list.splice(0, list.length, ...items);
+const refillMap = <K, V>(map: Map<K, V>, items: [K, V][]) => {
+  map.clear();
+  for (const [k, v] of items) map.set(k, v);
+};
+/** Puts the current vault's state aside and brings in `root`'s (empty the first time). */
+function switchVault(root: string) {
+  if (root === mockRoot) return;
+  cancelEcho();
+  otherVaults.set(mockRoot, vaultState());
+  const next = otherVaults.get(root);
+  otherVaults.delete(root);
+  echoing = false;
+  refillMap(files, next?.files ?? []);
+  dirs.clear();
+  for (const d of next?.dirs ?? []) dirs.add(d);
+  refillMap(hiddenFiles, next?.hiddenFiles ?? []);
+  echoing = true;
+  refill(versions, next?.versions ?? []);
+  nextVersion = next?.nextVersion ?? 1;
+  refill(proposals, next?.proposals ?? []);
+  bookmarks = next?.bookmarks ?? [];
+  agentRules = next?.agentRules ?? [];
+  plannerRevision = next?.plannerRevision ?? 0;
+  refill(plannerWorkSessions, next?.plannerWorkSessions ?? []);
+  refill(plannerEvents, next?.plannerEvents ?? []);
+  refillMap(plannerEventExceptions, next?.plannerEventExceptions ?? []);
+  refill(plannerEpics, next?.plannerEpics ?? []);
+  refill(plannerTasks, next?.plannerTasks ?? []);
+  refill(plannerTodos, next?.plannerTodos ?? []);
+  refill(plannerActivities, next?.plannerActivities ?? []);
+  importedIcal.clear();
+  for (const i of next?.importedIcal ?? []) importedIcal.add(i);
+  refill(tesseraRuns, next?.tesseraRuns ?? []);
+  refillMap(waitingSubjects, next?.waitingSubjects ?? []);
+  refillMap(workflowApprovals, next?.workflowApprovals ?? []);
+  refill(tesseraPausedAgents, next?.tesseraPausedAgents ?? []);
+  tesseraPaused = next?.tesseraPaused ?? false;
+  mockRoot = root;
+}
 
 /** Adds a hidden file to the mock vault (tests). */
 export function mockHiddenFile(path: string, content: string) {
@@ -980,10 +1300,14 @@ export function resetMock() {
   tesseraPausedAgents.length = 0;
   tesseraPaused = false;
   tesseraMaxDepth = 3;
+  tesseraMaxMinutes = 30;
+  tesseraNotice = null;
   workflowApprovals.clear();
   approveExistingWorkflows = true;
   opened = false;
-  mockRoot = "/mock/vault";
+  mockRoot = DEFAULT_ROOT;
+  otherVaults.clear();
+  cancelEcho();
   for (const timer of updateTimers) clearTimeout(timer);
   updateTimers = [];
   updateBuilt = false;
@@ -1146,15 +1470,19 @@ function write(p: string, content: string) {
 }
 
 const vaultPreferences = new Map<string, Record<string, unknown>>();
-/** Commands whose arguments name a vault root refuse another vault, like the real backend. */
-function checkRoot(a: Record<string, unknown>) {
-  if (typeof a.root === "string" && a.root !== mockRoot) throw err("invalid", "The vault changed");
-}
-
 /** Like `AppState::get_for`: a change meant for another activation is refused. An empty generation
  *  comes only from test fixtures without a session (see `sessionGeneration`). */
 function checkGeneration(generation: unknown) {
   if (typeof generation === "string" && generation !== "" && generation !== String(mockGeneration))
+    throw err("stale_session", "The vault changed. Try again.");
+}
+
+/**
+ * Like `get_for` for the workflow commands: once a vault is open, a generation from another activation,
+ * or an empty one, is refused. Fixtures that call the mock directly without one are served.
+ */
+function checkWorkflowGeneration(generation: unknown) {
+  if (opened && typeof generation === "string" && generation !== String(mockGeneration))
     throw err("stale_session", "The vault changed. Try again.");
 }
 
@@ -1182,6 +1510,7 @@ function fileEntries(): Entry[] {
 function eventFields(input: CreatePlannerEvent) {
   return {
     ...input,
+    ...mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true),
     meeting_url: input.meeting_url ?? null,
     epic_id: input.epic_id ?? null,
     color: input.color ?? null,
@@ -1199,12 +1528,16 @@ const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop
 let mockDesktopState: DesktopState = { state: "not-configured" };
 
 export const mockCommands: typeof commands = {
-  indexHealth: async () => ({ status: "healthy", watching: true, diagnostic: null }),
-  rebuildIndex: async () => {
+  indexHealth: async (generation) => {
+    checkGeneration(generation);
+    return { status: "healthy", watching: true, diagnostic: null, unreadable: 0 };
+  },
+  rebuildIndex: async (generation) => {
+    checkGeneration(generation);
     emit("index-health", {
       session: mockSession(),
       root: mockRoot,
-      health: { status: "healthy", watching: true, diagnostic: null },
+      health: { status: "healthy", watching: true, diagnostic: null, unreadable: 0 },
     });
     return null;
   },
@@ -1212,14 +1545,15 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { path };
     opened = true;
     mockGeneration++;
-    mockRoot = String(a.path ?? "/mock/vault");
-    return { root: mockRoot, name: "Mock vault", session: mockSession() };
+    switchVault(String(a.path ?? DEFAULT_ROOT));
+    return { root: mockRoot, name: vaultName(), session: mockSession() };
   },
   queryNotes: async (query) => {
     const a: Record<string, unknown> = { query };
     return mockQuery(String(a.query ?? ""));
   },
-  setTask: async (path, line, text, done) => {
+  setTask: async (path, line, text, done, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, line, text, done };
     {
       const f = files.get(a.path as string);
@@ -1230,13 +1564,11 @@ export const mockCommands: typeof commands = {
       if (!m || taskLabel(m[3].slice(1).trim()) !== a.text) throw err("conflict", String(a.path));
       lines[i] =
         `${m[1]}${a.done ? "x" : " "}${a.done ? m[3] : m[3].replace(/\s*<!--\s*mosaic:state=done\s*-->/g, "")}`;
-      f.content = lines.join("\n");
-      f.mtime = Date.now();
-      emit("vault-changed", { paths: [path], root_missing: false });
-      return { path, hash: hash(f.content) };
+      return write(storedPath(path), lines.join("\n"));
     }
   },
-  setTaskWorkflow: async (path, line, text, expectedState, next) => {
+  setTaskWorkflow: async (path, line, text, expectedState, next, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path, line, text, expectedState, next };
     {
       const f = files.get(a.path as string);
@@ -1250,7 +1582,6 @@ export const mockCommands: typeof commands = {
       lines[i] = `${m[1]}${a.next === "done" ? "x" : " "}${m[3]}${annotatedTask(m[4], a.next as WorkflowState)}`;
       write(String(a.path), lines.join("\n"));
       track(String(a.path), "edited", lines.join("\n"));
-      emit("vault-changed", { paths: [path], root_missing: false });
       return { path, hash: hash(files.get(path)!.content) };
     }
   },
@@ -1258,10 +1589,12 @@ export const mockCommands: typeof commands = {
     const a: Record<string, unknown> = { from, to, today };
     return mockDays(a.from as string, a.to as string, a.today as string);
   },
-  carryOver: async (day, path, _newNote) => {
-    return { from: null, to: path ?? `${day}.md`, moved: 0, created: false };
+  carryOver: async (day, path, newNote, generation) => {
+    checkGeneration(generation);
+    return mockCarryOver(day, path, newNote);
   },
-  plannerSummary: async () => {
+  plannerSummary: async (generation) => {
+    checkGeneration(generation);
     return {
       schema_version: 1,
       revision: plannerRevision,
@@ -1276,27 +1609,37 @@ export const mockCommands: typeof commands = {
         plannerEvents.length === 0,
     };
   },
-  plannerActivity: async (entityKind, entityId) => {
+  plannerActivity: async (entityKind, entityId, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { entityKind, entityId };
     return plannerActivities
       .filter((item) => item.entity_kind === a.entityKind && item.entity_id === a.entityId)
       .map((item) => structuredClone(item));
   },
-  plannerEpics: async (includeArchived, includeTrashed) => {
+  plannerEpics: async (includeArchived, includeTrashed, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerEpics
-      .filter((epic) => (a.includeArchived || !epic.archived_at) && (a.includeTrashed || !epic.trashed_at))
+      .filter(
+        (epic) => (a.includeArchived || !epic.archived_at || epic.trashed_at) && (a.includeTrashed || !epic.trashed_at),
+      )
       .sort((x, y) => x.position - y.position)
       .map((epic) => ({ ...epic }));
   },
-  plannerTasks: async (includeArchived, includeTrashed) => {
+  plannerTasks: async (includeArchived, includeTrashed, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerTasks
-      .filter((task) => (a.includeArchived || !task.archived_at) && (a.includeTrashed || !task.trashed_at))
+      .filter(
+        (task) =>
+          (a.includeArchived || !mockInTree(task.id, "archived_at") || mockInTree(task.id, "trashed_at")) &&
+          (a.includeTrashed || !mockInTree(task.id, "trashed_at")),
+      )
       .sort((x, y) => x.position - y.position)
       .map((task) => ({ ...task }));
   },
-  plannerCreateEpic: async (input) => {
+  plannerCreateEpic: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerEpic,
@@ -1321,12 +1664,15 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerUpdateEpic: async (id, input) => {
+  plannerUpdateEpic: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const epic = plannerEpics.find((item) => item.id === a.id);
       if (!epic) throw err("not_found", "Planner epic not found");
       const input = a.input as UpdatePlannerEpic;
+      if (typeof input.position === "number" && Math.abs(input.position) > 2 ** 52)
+        throw err("invalid", "Position is out of range");
       plannerConflict(epic, input.expected_revision);
       if (typeof input.title === "string") {
         if (!input.title.trim()) throw err("invalid", "Epic title cannot be empty");
@@ -1334,7 +1680,12 @@ export const mockCommands: typeof commands = {
       }
       if (typeof input.description === "string") epic.description = input.description;
       if (typeof input.color === "string") epic.color = input.color;
-      if (typeof input.position === "number") epic.position = input.position;
+      if (input.before_id)
+        epic.position = plannerPlaceBefore(
+          plannerEpics.filter((item) => item.id !== epic.id),
+          input.before_id,
+        );
+      else if (typeof input.position === "number") epic.position = input.position;
       epic.revision++;
       epic.updated_at = plannerNow();
       plannerRecord("epic", epic.id, "updated", "Updated epic");
@@ -1342,7 +1693,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerArchiveEpic: async (id, expectedRevision) => {
+  plannerArchiveEpic: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_archive_epic";
     {
@@ -1374,7 +1726,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerRestoreEpic: async (id, expectedRevision) => {
+  plannerRestoreEpic: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_restore_epic";
     {
@@ -1406,7 +1759,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerTrashEpic: async (id, expectedRevision) => {
+  plannerTrashEpic: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_trash_epic";
     {
@@ -1438,7 +1792,8 @@ export const mockCommands: typeof commands = {
       return { ...epic };
     }
   },
-  plannerCreateTask: async (input) => {
+  plannerCreateTask: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerTask,
@@ -1467,7 +1822,8 @@ export const mockCommands: typeof commands = {
                   (item) =>
                     item.epic_id === input.epic_id &&
                     item.parent_id === input.parent_id &&
-                    item.status === input.status,
+                    // Subtasks share one list under their parent, whatever their status.
+                    (input.parent_id != null || item.status === input.status),
                 )
                 .map((item) => item.position),
             ) + 1024,
@@ -1485,7 +1841,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerUpdateTask: async (id, input) => {
+  plannerUpdateTask: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const task = plannerTasks.find((item) => item.id === a.id);
@@ -1508,12 +1865,14 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerMoveTask: async (id, input) => {
+  plannerMoveTask: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       const input = a.input as MovePlannerTask;
+      if (Math.abs(input.position) > 2 ** 52) throw err("invalid", "Position is out of range");
       plannerConflict(task, input.expected_revision);
       if ((task.status === "done") !== (input.status === "done"))
         throw err("invalid", "Use the complete or reopen operation when crossing the Done boundary");
@@ -1537,11 +1896,26 @@ export const mockCommands: typeof commands = {
       if (input.parent_id && !parent) throw err("not_found", "Planner parent task not found");
       if (parent && parent.epic_id !== input.epic_id) throw err("invalid", "A subtask must use its parent's epic");
       const at = plannerNow();
+      // Subtasks only change, and get a new revision, when they follow their parent to another epic.
+      if (input.epic_id === task.epic_id) descendants.clear();
+      const position = input.before_id
+        ? plannerPlaceBefore(
+            plannerTasks.filter(
+              (item) =>
+                item.id !== task.id &&
+                item.epic_id === input.epic_id &&
+                item.parent_id === input.parent_id &&
+                // Subtasks share one list under their parent, whatever their status.
+                (input.parent_id !== null || item.status === input.status),
+            ),
+            input.before_id,
+          )
+        : input.position;
       Object.assign(task, {
         epic_id: input.epic_id,
         parent_id: input.parent_id,
         status: input.status,
-        position: input.position,
+        position,
         completed_at: input.status === "done" ? (task.completed_at ?? at) : null,
         updated_at: at,
         revision: task.revision + 1,
@@ -1557,17 +1931,20 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerCompleteTask: async (id, expectedRevision, allowIncompleteSubtasks, futureSessions) => {
+  plannerCompleteTask: async (id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision, allowIncompleteSubtasks, futureSessions };
     {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
-      if (
-        !a.allowIncompleteSubtasks &&
-        plannerTasks.some((item) => item.parent_id === task.id && item.status !== "done" && !item.archived_at)
-      )
-        throw err("invalid", "Task has incomplete subtasks; confirm before completing it");
+      if (task.status === "done") throw err("invalid", "task is already done");
+      if (!a.allowIncompleteSubtasks) {
+        // Like core: open subtasks at any depth, except under an archived or trashed one.
+        const incomplete = openSubtaskCount(plannerTasks, task.id);
+        if (incomplete)
+          throw err("invalid", `task has ${incomplete} incomplete subtasks; confirm before completing it`);
+      }
       const at = plannerNow();
       task.status = "done";
       task.completed_at ??= at;
@@ -1585,7 +1962,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerReopenTask: async (id, expectedRevision) => {
+  plannerReopenTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_reopen_task";
     {
@@ -1594,6 +1972,7 @@ export const mockCommands: typeof commands = {
       plannerConflict(task, Number(a.expectedRevision));
       const at = plannerNow();
       if (cmd === "planner_reopen_task") {
+        if (task.status !== "done") throw err("invalid", "Only a done task can be reopened");
         task.status = "new";
         task.completed_at = null;
       } else if (cmd === "planner_archive_task") task.archived_at ??= at;
@@ -1628,7 +2007,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerArchiveTask: async (id, expectedRevision) => {
+  plannerArchiveTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_archive_task";
     {
@@ -1671,7 +2051,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerSetTaskReminder: async (id, expectedRevision, remindAt) => {
+  plannerSetTaskReminder: async (id, expectedRevision, remindAt, generation) => {
+    checkGeneration(generation);
     const remind_at = mockRemindAt(remindAt);
     const task = plannerTasks.find((item) => item.id === id);
     if (!task) throw err("not_found", "Planner task not found");
@@ -1690,7 +2071,8 @@ export const mockCommands: typeof commands = {
     plannerChanged([task.id]);
     return { ...task };
   },
-  plannerSetTodoReminder: async (id, expectedRevision, remindAt) => {
+  plannerSetTodoReminder: async (id, expectedRevision, remindAt, generation) => {
+    checkGeneration(generation);
     const remind_at = mockRemindAt(remindAt);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
@@ -1701,11 +2083,14 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerTodos: async () =>
-    [...plannerTodos]
+  plannerTodos: async (generation) => {
+    checkGeneration(generation);
+    return [...plannerTodos]
       .sort((x, y) => x.position - y.position || x.created_at.localeCompare(y.created_at))
-      .map((todo) => ({ ...todo })),
-  plannerCreateTodo: async (input) => {
+      .map((todo) => ({ ...todo }));
+  },
+  plannerCreateTodo: async (input, generation) => {
+    checkGeneration(generation);
     const title = input.title?.trim() ?? "",
       taskId = input.task_id ?? null;
     if (taskId && title) throw err("invalid", "A to-do has either its own text or a task, not both");
@@ -1733,7 +2118,8 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerUpdateTodo: async (id, input) => {
+  plannerUpdateTodo: async (id, input, generation) => {
+    checkGeneration(generation);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
     plannerConflict(todo, input.expected_revision);
@@ -1750,11 +2136,12 @@ export const mockCommands: typeof commands = {
     plannerChanged([todo.id]);
     return { ...todo };
   },
-  plannerMoveTodo: async (id, expectedRevision, beforeId) => {
+  plannerMoveTodo: async (id, expectedRevision, beforeId, generation) => {
+    checkGeneration(generation);
     const todo = plannerTodos.find((item) => item.id === id);
     if (!todo) throw err("not_found", "Planner to-do not found");
     plannerConflict(todo, expectedRevision);
-    const list = (await mockCommands.plannerTodos()).filter((item) => item.id !== id),
+    const list = (await mockCommands.plannerTodos(generation)).filter((item) => item.id !== id),
       index = beforeId === null ? list.length : list.findIndex((item) => item.id === beforeId);
     if (index < 0) throw err("not_found", "Planner to-do not found");
     list.splice(index, 0, todo);
@@ -1766,9 +2153,10 @@ export const mockCommands: typeof commands = {
       }
     });
     plannerChanged([id]);
-    return mockCommands.plannerTodos();
+    return mockCommands.plannerTodos(generation);
   },
-  plannerDeleteTodo: async (id, expectedRevision) => {
+  plannerDeleteTodo: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const index = plannerTodos.findIndex((item) => item.id === id);
     if (index < 0) throw err("not_found", "Planner to-do not found");
     plannerConflict(plannerTodos[index], expectedRevision);
@@ -1776,14 +2164,16 @@ export const mockCommands: typeof commands = {
     plannerChanged([id]);
     return null;
   },
-  plannerClearCompletedTodos: async () => {
+  plannerClearCompletedTodos: async (generation) => {
+    checkGeneration(generation);
     const before = plannerTodos.length;
     for (let index = plannerTodos.length - 1; index >= 0; index--)
       if (plannerTodos[index].completed_at) plannerTodos.splice(index, 1);
     if (before !== plannerTodos.length) plannerChanged([]);
     return before - plannerTodos.length;
   },
-  plannerRestoreTask: async (id, expectedRevision) => {
+  plannerRestoreTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_restore_task";
     {
@@ -1826,7 +2216,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerTrashTask: async (id, expectedRevision) => {
+  plannerTrashTask: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_trash_task";
     {
@@ -1869,7 +2260,8 @@ export const mockCommands: typeof commands = {
       return { ...task };
     }
   },
-  plannerWorkSessions: async (taskId, includeCancelled) => {
+  plannerWorkSessions: async (taskId, includeCancelled, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { taskId, includeCancelled };
     return plannerWorkSessions
       .filter(
@@ -1878,26 +2270,27 @@ export const mockCommands: typeof commands = {
       )
       .map((session) => ({ ...session }));
   },
-  plannerCreateWorkSession: async (input) => {
+  plannerCreateWorkSession: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerWorkSession,
         task = plannerTasks.find((item) => item.id === input.task_id);
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, false);
       if (!task) throw err("not_found", "Planner task not found");
-      if (task.status === "done" || task.archived_at)
-        throw err("invalid", "Work sessions can only be added to active incomplete tasks");
-      if (Date.parse(input.end_value) <= Date.parse(input.start_value) && !input.all_day)
-        throw err("invalid", "Session end must be after start");
-      if (input.all_day && input.end_value <= input.start_value)
-        throw err("invalid", "Session end must be after start");
+      if (task.status === "done" || task.archived_at || task.trashed_at)
+        throw err("invalid", "work sessions can only be added to active incomplete tasks");
+      if (mockTaskHidden(task.id))
+        throw err(
+          "invalid",
+          "work sessions can't be added to a task whose parent task or epic is archived or trashed; restore it first",
+        );
       const at = plannerNow(),
         session: PlannerWorkSession = {
           id: nextPlannerId("session"),
           task_id: input.task_id,
           all_day: input.all_day,
-          start_value: input.start_value,
-          end_value: input.end_value,
-          timezone: input.timezone,
+          ...range,
           state: "planned",
           revision: 1,
           created_at: at,
@@ -1908,19 +2301,24 @@ export const mockCommands: typeof commands = {
       return { ...session };
     }
   },
-  plannerUpdateWorkSession: async (id, input) => {
+  plannerUpdateWorkSession: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const session = plannerWorkSessions.find((item) => item.id === a.id);
       if (!session) throw err("not_found", "Planner work session not found");
       const input = a.input as UpdatePlannerWorkSession;
       plannerConflict(session, input.expected_revision);
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, false);
       if (session.state === "cancelled") throw err("invalid", "A cancelled work session cannot be moved or resized");
+      if (mockTaskHidden(session.task_id))
+        throw err(
+          "invalid",
+          "a work session can't be moved or resized while its task, a parent task or its epic is archived or trashed; restore it first",
+        );
       Object.assign(session, {
         all_day: input.all_day,
-        start_value: input.start_value,
-        end_value: input.end_value,
-        timezone: input.timezone,
+        ...range,
         revision: session.revision + 1,
         updated_at: plannerNow(),
       });
@@ -1928,7 +2326,8 @@ export const mockCommands: typeof commands = {
       return { ...session };
     }
   },
-  plannerCancelWorkSession: async (id, expectedRevision) => {
+  plannerCancelWorkSession: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     {
       const session = plannerWorkSessions.find((item) => item.id === a.id);
@@ -1941,7 +2340,8 @@ export const mockCommands: typeof commands = {
       return { ...session };
     }
   },
-  plannerCalendarRange: async (from, to) => {
+  plannerCalendarRange: async (from, to, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
       const from = String(a.from),
@@ -1995,16 +2395,20 @@ export const mockCommands: typeof commands = {
       return { from, to, events, work_sessions: sessions, due_markers, unscheduled_tasks, workload };
     }
   },
-  plannerEvents: async (includeArchived, includeTrashed) => {
+  plannerEvents: async (includeArchived, includeTrashed, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
     return plannerEvents
       .filter(
         (event) =>
-          !event.series_id && (a.includeArchived || !event.archived_at) && (a.includeTrashed || !event.trashed_at),
+          !event.series_id &&
+          (a.includeArchived || !event.archived_at || event.trashed_at) &&
+          (a.includeTrashed || !event.trashed_at),
       )
       .map((event) => structuredClone(event));
   },
-  plannerCreateEvent: async (input) => {
+  plannerCreateEvent: async (input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { input };
     {
       const input = a.input as CreatePlannerEvent,
@@ -2028,7 +2432,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerUpdateEvent: async (id, input) => {
+  plannerUpdateEvent: async (id, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, input };
     {
       const event = plannerEvents.find((item) => item.id === a.id);
@@ -2036,7 +2441,8 @@ export const mockCommands: typeof commands = {
       const input = a.input as UpdatePlannerEvent;
       plannerConflict(event, input.expected_revision);
       if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
-      Object.assign(event, structuredClone(input), {
+      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
+      Object.assign(event, structuredClone(input), range, {
         title: input.title.trim(),
         revision: event.revision + 1,
         updated_at: plannerNow(),
@@ -2046,7 +2452,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerArchiveEvent: async (id, expectedRevision) => {
+  plannerArchiveEvent: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_archive_event";
     {
@@ -2078,7 +2485,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerRestoreEvent: async (id, expectedRevision) => {
+  plannerRestoreEvent: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_restore_event";
     {
@@ -2110,7 +2518,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerTrashEvent: async (id, expectedRevision) => {
+  plannerTrashEvent: async (id, expectedRevision, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { id, expectedRevision };
     const cmd: string = "planner_trash_event";
     {
@@ -2142,7 +2551,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerCancelEventOccurrence: async (seriesId, expectedRevision, occurrenceKey) => {
+  plannerCancelEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { seriesId, expectedRevision, occurrenceKey };
     {
       const event = plannerEvents.find((item) => item.id === a.seriesId);
@@ -2155,7 +2565,8 @@ export const mockCommands: typeof commands = {
       return structuredClone(event);
     }
   },
-  plannerReplaceEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, input) => {
+  plannerReplaceEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, input, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { seriesId, expectedRevision, occurrenceKey, input };
     {
       const event = plannerEvents.find((item) => item.id === a.seriesId);
@@ -2182,11 +2593,13 @@ export const mockCommands: typeof commands = {
       return structuredClone(replacement);
     }
   },
-  plannerIcalPreview: async (sourceKind, content, fallbackTimezone) => {
+  plannerIcalPreview: async (sourceKind, content, fallbackTimezone, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { sourceKind, content, fallbackTimezone };
     return mockIcalPreview(String(a.content), String(a.sourceKind));
   },
-  plannerIcalImport: async (preview, selectedKeys, allowDuplicates) => {
+  plannerIcalImport: async (preview, selectedKeys, allowDuplicates, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { preview, selectedKeys, allowDuplicates };
     {
       const preview = a.preview as IcalImportPreview,
@@ -2221,7 +2634,8 @@ export const mockCommands: typeof commands = {
       return { planner_revision: plannerRevision, imported_event_ids, skipped_duplicates };
     }
   },
-  plannerIcalExport: async () => {
+  plannerIcalExport: async (generation) => {
+    checkGeneration(generation);
     return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Mosaic//Planner//EN\r\n${plannerEvents
       .filter((item) => !item.series_id && !item.archived_at && !item.trashed_at)
       .map(
@@ -2230,22 +2644,31 @@ export const mockCommands: typeof commands = {
       )
       .join("")}END:VCALENDAR\r\n`;
   },
-  plannerIcalExportFile: async (path) => {
+  plannerIcalExportFile: async (path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     return String(a.path);
   },
-  plannerExport: async (format) => {
+  plannerExport: async (format, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { format };
     if (a.format === "json")
       return `${JSON.stringify(
         {
-          format_version: 1,
+          format_version: 2,
           exported_at: plannerNow(),
           summary: await mockInvoke("planner_summary", {}),
           epics: plannerEpics,
           tasks: plannerTasks,
           work_sessions: plannerWorkSessions,
-          events: plannerEvents.filter((item) => !item.series_id),
+          events: plannerEvents,
+          event_exceptions: [...plannerEventExceptions].map(([key, exception]) => ({
+            series_id: key.slice(0, key.indexOf(":")),
+            occurrence_key: key.slice(key.indexOf(":") + 1),
+            action: exception.action,
+            replacement_event_id: exception.replacement,
+          })),
+          todos: plannerTodos,
           activity: plannerActivities,
         },
         null,
@@ -2257,18 +2680,20 @@ export const mockCommands: typeof commands = {
         plannerTasks
           .map(
             (item) =>
-              `"task","${item.id}","${item.parent_id ?? ""}","${item.epic_id ?? ""}","${item.status}","${item.title.replaceAll('"', '""')}","","","${item.due_date ?? ""}","${item.estimate_minutes ?? ""}","${item.archived_at ?? ""}","${item.trashed_at ?? ""}","${item.remind_at ?? ""}"`,
+              `"task","${item.id}","${item.parent_id ?? ""}","${item.epic_id ?? ""}","${item.status}","${(/^[=+\-@\t\r]/.test(item.title) ? `'${item.title}` : item.title).replaceAll('"', '""')}","","","${item.due_date ?? ""}","${item.estimate_minutes ?? ""}","${item.archived_at ?? ""}","${item.trashed_at ?? ""}","${item.remind_at ?? ""}"`,
           )
           .join("\r\n") +
         "\r\n"
       );
     throw err("invalid", "planner export must be JSON or CSV");
   },
-  plannerExportFile: async (format, path) => {
+  plannerExportFile: async (format, path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { format, path };
     return String(a.path);
   },
-  plannerRestoreBackup: async (path) => {
+  plannerRestoreBackup: async (path, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     return `${String(a.path)}/.mosaic/planner.sqlite3`;
   },
@@ -2344,7 +2769,8 @@ export const mockCommands: typeof commands = {
   agents: async () => {
     return mockAgents();
   },
-  mirrorAgents: async () => {
+  mirrorAgents: async (generation) => {
+    checkGeneration(generation);
     return { written: [], removed: [], skipped: [] };
   },
   chatCheck: async () => {
@@ -2387,10 +2813,13 @@ export const mockCommands: typeof commands = {
   chatStop: async (_run) => {
     return null;
   },
-  tesseraStatus: async () => {
+  tesseraStatus: async (generation) => {
+    checkWorkflowGeneration(generation);
     return {
       paused: tesseraPaused,
       max_chain_depth: tesseraMaxDepth,
+      max_run_minutes: tesseraMaxMinutes,
+      notice: tesseraNotice,
       agents: mockAgents().map((a) => ({
         name: a.name,
         title: a.title,
@@ -2402,11 +2831,17 @@ export const mockCommands: typeof commands = {
         queued: tesseraRuns.filter((r) => r.agent === a.name && r.status === "queued").length,
         error: null,
       })),
-      // A copy, as over IPC: a run that changes later mustn't change in a status already read.
-      runs: structuredClone(tesseraRuns),
+      // A copy, as over IPC: a run that changes later mustn't change in a status already read. Like
+      // `tessera_status`, without transcripts but with each run's failed tool calls.
+      runs: structuredClone(tesseraRuns).map((run) => ({
+        ...run,
+        warnings: (run.transcript?.events ?? []).filter((e) => e.kind === "tool_done" && e.error).length,
+        transcript: { events: [], truncated: false },
+      })),
     };
   },
-  tesseraRun: async (name, reply) => {
+  tesseraRun: async (name, reply, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { name };
     {
       const agent = mockAgents().find((agent) => agent.name === a.name);
@@ -2442,8 +2877,8 @@ export const mockCommands: typeof commands = {
       return id;
     }
   },
-  tesseraRunOn: async (name, chosen, reply, root) => {
-    if (root !== mockRoot) throw err("invalid", "The vault changed. Try again.");
+  tesseraRunOn: async (name, chosen, reply, generation) => {
+    checkWorkflowGeneration(generation);
     const agent = mockAgents().find((agent) => agent.name === name);
     if (!agent) throw err("not_found", "Agent not found");
     checkRunOn(agent, chosen);
@@ -2490,14 +2925,16 @@ export const mockCommands: typeof commands = {
     emit("tessera-changed", {});
     return { id, waiting: tesseraRuns.some((r) => r.id === id && r.status === "queued") };
   },
-  tesseraCancelWaiting: async (id) => {
+  tesseraCancelWaiting: async (id, generation) => {
+    checkWorkflowGeneration(generation);
     const run = tesseraRuns.find((r) => r.id === id && r.status === "queued");
     if (!run) throw err("invalid", "This run has already started.");
     leaveQueue(run, { status: "cancelled", finished: nowSeconds() });
     emit("tessera-changed", {});
     return null;
   },
-  tesseraTestEvent: async (name, path) => {
+  tesseraTestEvent: async (name, path, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { name, path };
     {
       const agent = mockAgents().find((agent) => agent.name === a.name);
@@ -2528,12 +2965,14 @@ export const mockCommands: typeof commands = {
       return id;
     }
   },
-  tesseraPauseAll: async (paused) => {
+  tesseraPauseAll: async (paused, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { paused };
     tesseraPaused = Boolean(a.paused);
     return null;
   },
-  tesseraPauseAgent: async (name, paused) => {
+  tesseraPauseAgent: async (name, paused, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { name, paused };
     {
       const name = String(a.name);
@@ -2543,7 +2982,10 @@ export const mockCommands: typeof commands = {
       return null;
     }
   },
-  tesseraPendingApprovals: async () => pendingWorkflows(),
+  tesseraPendingApprovals: async (generation) => {
+    checkWorkflowGeneration(generation);
+    return pendingWorkflows();
+  },
   tesseraApprove: async (items, generation) => {
     checkGeneration(generation);
     pendingWorkflows();
@@ -2563,7 +3005,37 @@ export const mockCommands: typeof commands = {
     if (approve.length) emit("tessera-changed", {});
     return null;
   },
-  tesseraSetMaxChainDepth: async (depth) => {
+  tesseraSetMaxRunMinutes: async (minutes, generation) => {
+    checkWorkflowGeneration(generation);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
+      throw err("invalid", "the workflow time limit must be between 1 and 1440 minutes");
+    tesseraMaxMinutes = minutes;
+    return null;
+  },
+  // Like `tessera_stop`: a run in progress ends as stopped.
+  tesseraTranscript: async (id, generation) => {
+    checkWorkflowGeneration(generation);
+    const run = tesseraRuns.find((r) => r.id === id);
+    if (!run) throw err("invalid", "This run is unavailable.");
+    return structuredClone(run.transcript ?? { events: [], truncated: false });
+  },
+  tesseraDismissNotice: async (generation) => {
+    checkWorkflowGeneration(generation);
+    tesseraNotice = null;
+    emit("tessera-changed", {});
+    return null;
+  },
+  tesseraStop: async (id, generation) => {
+    checkWorkflowGeneration(generation);
+    const run = tesseraRuns.find((r) => r.id === id && r.status === "running");
+    if (!run) throw err("invalid", "This run isn't in progress any more.");
+    Object.assign(run, { status: "stopped", finished: nowSeconds(), error: "Stopped." });
+    startWaiting(run.agent);
+    emit("tessera-changed", {});
+    return null;
+  },
+  tesseraSetMaxChainDepth: async (depth, generation) => {
+    checkWorkflowGeneration(generation);
     const a: Record<string, unknown> = { depth };
     tesseraMaxDepth = Number(a.depth);
     return null;
@@ -2598,7 +3070,6 @@ export const mockCommands: typeof commands = {
     if (accepted === null) files.delete(p.path);
     else write(p.path, accepted);
     track(p.path, p.action, accepted, { source: "agent", actor: p.actor });
-    emit("vault-changed", { paths: [p.path], root_missing: false });
     Object.assign(p, { status: "accepted", reason: null, decided: Date.now() });
     return p.path;
   },
@@ -2632,6 +3103,30 @@ export const mockCommands: typeof commands = {
     bookmarks = [...(a.paths as string[])];
     return null;
   },
+  toggleBookmarks: async (paths, generation) => {
+    checkGeneration(generation);
+    // Like core's `toggle_bookmarks`: one update of the stored list, entries kept as
+    // `add_bookmark` keeps them, and only what is added must exist.
+    const key = (p: string) =>
+      p.startsWith("search:")
+        ? `search:${p.slice(7).trim()}`
+        : p.startsWith("query:")
+          ? `query:${p.slice(6).trim()}`
+          : storedPath(norm(p));
+    const keys = paths.map(key);
+    const all = keys.every((k) => bookmarks.includes(k));
+    if (!all)
+      for (const [i, k] of keys.entries()) {
+        if (bookmarks.includes(k)) continue;
+        if (!k || k === "search:" || k === "query:") throw err("invalid_path", `cannot bookmark "${paths[i]}"`);
+        if (!k.startsWith("search:") && !k.startsWith("query:") && !exists(k))
+          throw err("not_found", `not found: ${k}`);
+      }
+    bookmarks = all
+      ? bookmarks.filter((b) => !keys.includes(b))
+      : [...bookmarks, ...keys.filter((k) => !bookmarks.includes(k))];
+    return [...bookmarks];
+  },
   copyPath: async (from, to, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
@@ -2644,7 +3139,7 @@ export const mockCommands: typeof commands = {
     }
   },
   currentVault: async () => {
-    return opened ? { root: mockRoot, name: "Mock vault", session: mockSession() } : null;
+    return opened ? { root: mockRoot, name: vaultName(), session: mockSession() } : null;
   },
   lastVault: async () => {
     return null;
@@ -2691,9 +3186,9 @@ export const mockCommands: typeof commands = {
       return out;
     }
   },
-  createFile: async (path, content, root) => {
-    const a: Record<string, unknown> = { path, content, root };
-    checkRoot(a);
+  createFile: async (path, content, generation) => {
+    const a: Record<string, unknown> = { path, content };
+    checkGeneration(generation);
     {
       const p = norm(a.path);
       if (exists(p)) throw err("already_exists", `already exists: ${p}`);
@@ -2709,15 +3204,15 @@ export const mockCommands: typeof commands = {
       return { ...DEFAULT_VAULT_PREFS, ...vaultPreferences.get(mockRoot) };
     }
   },
-  setVaultPreferences: async (patch, root) => {
-    const a: Record<string, unknown> = { patch, root };
-    checkRoot(a);
-    if (a.root !== mockRoot) throw err("invalid", "The vault changed");
+  setVaultPreferences: async (patch, generation) => {
+    const a: Record<string, unknown> = { patch };
+    checkGeneration(generation);
     vaultPreferences.set(mockRoot, { ...vaultPreferences.get(mockRoot), ...(a.patch as object) });
     emit("settings-changed", {});
     return null;
   },
-  setTemplateConfig: async (config) => {
+  setTemplateConfig: async (config, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { config };
     {
       const c = a.config as TemplateConfig;
@@ -2797,7 +3292,8 @@ export const mockCommands: typeof commands = {
       };
     }
   },
-  createNote: async (request) => {
+  createNote: async (request, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { request };
     {
       const p = (await mockInvoke("render_template", a)) as import("./types").TemplatePreview;
@@ -2825,24 +3321,25 @@ export const mockCommands: typeof commands = {
     {
       const p = norm(a.path);
       const cur = files.get(p);
+      // Like the core: a hash says which version the edit is based on, so a missing file is gone.
+      if (a.expectedHash && !cur) throw err("not_found", `not found: ${p}`);
       if (a.expectedHash && cur && hash(cur.content) !== a.expectedHash) {
         throw { code: "conflict", message: `file changed: ${p}`, current_hash: hash(cur.content) };
       }
+      keepBefore(p);
       const out = write(p, String(a.content ?? ""));
       track(p, cur ? "edited" : "created", String(a.content ?? ""));
       return out;
     }
   },
-  appendFile: async (path, content, root) => {
-    checkRoot({ root });
+  appendFile: async (path, content, generation) => {
+    checkGeneration(generation);
     const p = norm(path);
     const existed = files.has(p);
     const cur = files.get(p)?.content ?? "";
     const next = `${cur && !cur.endsWith("\n") ? `${cur}\n` : cur}${content}`;
     const out = write(p, next);
     track(p, existed ? "edited" : "created", next);
-    // The real watcher reports the write to every window, the main one included.
-    emit("vault-changed", { paths: [p], root_missing: false });
     return out;
   },
   makeDir: async (path, generation) => {
@@ -2859,7 +3356,7 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const a: Record<string, unknown> = { from, to };
     {
-      const from = norm(a.from);
+      const from = storedPath(norm(a.from));
       const to = norm(a.to);
       if (!exists(from)) throw err("not_found", `not found: ${from}`);
       if (exists(to) && from.toLowerCase() !== to.toLowerCase()) throw err("already_exists", `already exists: ${to}`);
@@ -2941,7 +3438,7 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const a: Record<string, unknown> = { path };
     {
-      const p = norm(a.path);
+      const p = storedPath(norm(a.path));
       if (!exists(p)) throw err("not_found", `not found: ${p}`);
       const under = (x: string) => x === p || x.startsWith(`${p}/`);
       for (const k of [...files.keys()])
@@ -2991,18 +3488,26 @@ export const mockCommands: typeof commands = {
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
   hideCapture: async () => {},
-  linkMention: async (source, line, text, target) => {
+  linkMention: async (source, line, text, target, generation) => {
+    checkGeneration(generation);
     const a: Record<string, unknown> = { source, line, text, target };
     {
       const p = norm(a.source);
       const f = files.get(p)!;
       const lines = f.content.split("\n");
       const text = String(a.text);
-      const title = norm(a.target).split("/").pop()!.replace(/\.md$/, "");
-      lines[Number(a.line) - 1] = lines[Number(a.line) - 1].replace(
-        text,
-        text === title ? `[[${title}]]` : `[[${title}|${text}]]`,
-      );
+      const target = norm(a.target);
+      const title = target.split("/").pop()!.replace(/\.md$/, "");
+      // A wiki link only when the name can sit inside [[…]] and parse back, otherwise a Markdown
+      // link to the percent-encoded relative path. This mirrors the editor branch's core
+      // `link_mention`, which isn't in this core yet (here the core always writes [[…]]). Known
+      // gaps: only the file name is checked, and the core's shortest-unique-path text isn't used.
+      const link = !wikiSafe(title)
+        ? `[${text}](${markdownUrlFor(target, p)})`
+        : text === title
+          ? `[[${title}]]`
+          : `[[${title}|${text}]]`;
+      lines[Number(a.line) - 1] = lines[Number(a.line) - 1].replace(text, link);
       return write(p, lines.join("\n"));
     }
   },
@@ -3053,7 +3558,6 @@ export const mockCommands: typeof commands = {
         write(v.path, prev.content ?? "");
         track(v.path, "restored", prev.content);
       }
-      emit("vault-changed", { paths: [v.path], root_missing: false });
       return v.path;
     }
   },
@@ -3063,6 +3567,7 @@ export const mockCommands: typeof commands = {
     // The mock's renames always finish.
   },
   openInDefaultApp: async () => notInMock("open_in_default_app"),
+  revealInFinder: async () => notInMock("reveal_in_finder"),
   // Nothing to drag out to outside the app.
   dragOutAttach: async () => null,
   dragOutDetach: async () => true,
@@ -3093,7 +3598,7 @@ export const mockCommands: typeof commands = {
         const snippet =
           i < 0
             ? ""
-            : `…${f.content.slice(Math.max(0, i - 40), i)}**${f.content.slice(i, i + terms[0].length)}**${f.content.slice(i + terms[0].length, i + 60)}…`;
+            : `…${f.content.slice(Math.max(0, i - 40), i)}\uE000${f.content.slice(i, i + terms[0].length)}\uE001${f.content.slice(i + terms[0].length, i + 60)}…`;
         hits.push({
           path,
           title: path.split("/").pop()!.replace(/\.md$/, ""),
@@ -3196,6 +3701,11 @@ export const mockCommands: typeof commands = {
     mockDesktopState = { state: "configured" };
     return { path: MOCK_DESKTOP_CONFIG, state: mockDesktopState };
   },
+  removeClaudeDesktopEntry: async () => {
+    if (mockDesktopState.state === "configured" || mockDesktopState.state === "different")
+      mockDesktopState = { state: "not-configured" };
+    return { path: MOCK_DESKTOP_CONFIG, state: mockDesktopState };
+  },
   testMcpConnection: async () => ({
     ok: true,
     server_version: "0.0.0-mock",
@@ -3239,172 +3749,58 @@ export const mockCommands: typeof commands = {
     window.location.reload();
     return null;
   },
+  dismissInstallError: async () => null,
 };
 
-/** Parameter order of each command, to call `mockCommands` with an arguments object. */
-const PARAMS: Record<string, [keyof typeof commands, string[]]> = {
-  open_vault: ["openVault", ["path"]],
-  index_health: ["indexHealth", ["root"]],
-  rebuild_index: ["rebuildIndex", ["root"]],
-  query_notes: ["queryNotes", ["query"]],
-  set_task: ["setTask", ["path", "line", "text", "done"]],
-  set_task_workflow: ["setTaskWorkflow", ["path", "line", "text", "expectedState", "next"]],
-  days: ["days", ["from", "to", "today"]],
-  carry_over: ["carryOver", ["day", "path", "newNote"]],
-  planner_summary: ["plannerSummary", []],
-  planner_activity: ["plannerActivity", ["entityKind", "entityId"]],
-  planner_epics: ["plannerEpics", ["includeArchived", "includeTrashed"]],
-  planner_tasks: ["plannerTasks", ["includeArchived", "includeTrashed"]],
-  planner_create_epic: ["plannerCreateEpic", ["input"]],
-  planner_update_epic: ["plannerUpdateEpic", ["id", "input"]],
-  planner_archive_epic: ["plannerArchiveEpic", ["id", "expectedRevision"]],
-  planner_restore_epic: ["plannerRestoreEpic", ["id", "expectedRevision"]],
-  planner_trash_epic: ["plannerTrashEpic", ["id", "expectedRevision"]],
-  planner_create_task: ["plannerCreateTask", ["input"]],
-  planner_update_task: ["plannerUpdateTask", ["id", "input"]],
-  planner_move_task: ["plannerMoveTask", ["id", "input"]],
-  planner_complete_task: [
-    "plannerCompleteTask",
-    ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions"],
-  ],
-  planner_reopen_task: ["plannerReopenTask", ["id", "expectedRevision"]],
-  planner_archive_task: ["plannerArchiveTask", ["id", "expectedRevision"]],
-  planner_restore_task: ["plannerRestoreTask", ["id", "expectedRevision"]],
-  planner_trash_task: ["plannerTrashTask", ["id", "expectedRevision"]],
-  planner_set_task_reminder: ["plannerSetTaskReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_set_todo_reminder: ["plannerSetTodoReminder", ["id", "expectedRevision", "remindAt"]],
-  planner_todos: ["plannerTodos", []],
-  planner_create_todo: ["plannerCreateTodo", ["input"]],
-  planner_update_todo: ["plannerUpdateTodo", ["id", "input"]],
-  planner_move_todo: ["plannerMoveTodo", ["id", "expectedRevision", "beforeId"]],
-  planner_delete_todo: ["plannerDeleteTodo", ["id", "expectedRevision"]],
-  planner_clear_completed_todos: ["plannerClearCompletedTodos", []],
-  planner_work_sessions: ["plannerWorkSessions", ["taskId", "includeCancelled"]],
-  planner_create_work_session: ["plannerCreateWorkSession", ["input"]],
-  planner_update_work_session: ["plannerUpdateWorkSession", ["id", "input"]],
-  planner_cancel_work_session: ["plannerCancelWorkSession", ["id", "expectedRevision"]],
-  planner_calendar_range: ["plannerCalendarRange", ["from", "to"]],
-  planner_events: ["plannerEvents", ["includeArchived", "includeTrashed"]],
-  planner_create_event: ["plannerCreateEvent", ["input"]],
-  planner_update_event: ["plannerUpdateEvent", ["id", "input"]],
-  planner_archive_event: ["plannerArchiveEvent", ["id", "expectedRevision"]],
-  planner_restore_event: ["plannerRestoreEvent", ["id", "expectedRevision"]],
-  planner_trash_event: ["plannerTrashEvent", ["id", "expectedRevision"]],
-  planner_cancel_event_occurrence: ["plannerCancelEventOccurrence", ["seriesId", "expectedRevision", "occurrenceKey"]],
-  planner_replace_event_occurrence: [
-    "plannerReplaceEventOccurrence",
-    ["seriesId", "expectedRevision", "occurrenceKey", "input"],
-  ],
-  planner_ical_preview: ["plannerIcalPreview", ["sourceKind", "content", "fallbackTimezone"]],
-  planner_ical_import: ["plannerIcalImport", ["preview", "selectedKeys", "allowDuplicates"]],
-  planner_ical_export: ["plannerIcalExport", []],
-  planner_ical_export_file: ["plannerIcalExportFile", ["path"]],
-  planner_export: ["plannerExport", ["format"]],
-  planner_export_file: ["plannerExportFile", ["format", "path"]],
-  planner_restore_backup: ["plannerRestoreBackup", ["path"]],
-  calendar_subscriptions: ["calendarSubscriptions", []],
-  add_calendar_subscription: ["addCalendarSubscription", ["name", "url", "color", "refreshMinutes"]],
-  update_calendar_subscription: [
-    "updateCalendarSubscription",
-    ["id", "name", "color", "visible", "refreshMinutes", "url"],
-  ],
-  remove_calendar_subscription: ["removeCalendarSubscription", ["id"]],
-  refresh_calendar_subscriptions: ["refreshCalendarSubscriptions", ["force"]],
-  calendar_overlay_range: ["calendarOverlayRange", ["from", "to", "timezone"]],
-  agents: ["agents", []],
-  mirror_agents: ["mirrorAgents", []],
-  chat_check: ["chatCheck", []],
-  chat_send: [
-    "chatSend",
-    ["message", "session", "context", "active", "agent", "selectionPath", "selectionText", "model"],
-  ],
-  chat_stop: ["chatStop", ["run"]],
-  tessera_status: ["tesseraStatus", []],
-  tessera_run: ["tesseraRun", ["name", "reply"]],
-  tessera_run_on: ["tesseraRunOn", ["name", "subject", "reply", "root"]],
-  tessera_cancel_waiting: ["tesseraCancelWaiting", ["id"]],
-  tessera_test_event: ["tesseraTestEvent", ["name", "path"]],
-  tessera_pause_all: ["tesseraPauseAll", ["paused"]],
-  tessera_pause_agent: ["tesseraPauseAgent", ["name", "paused"]],
-  tessera_set_max_chain_depth: ["tesseraSetMaxChainDepth", ["depth"]],
-  tessera_pending_approvals: ["tesseraPendingApprovals", []],
-  tessera_approve: ["tesseraApprove", ["items", "generation"]],
-  proposals: ["proposals", ["includeDecided"]],
-  proposal_content: ["proposalContent", ["id"]],
-  proposal_base: ["proposalBase", ["id"]],
-  accept_proposal: ["acceptProposal", ["id", "force", "content", "seen", "generation"]],
-  reject_proposal: ["rejectProposal", ["id", "reason", "seen", "generation"]],
-  create_vault: ["createVault", ["parent", "name"]],
-  recent_vaults: ["recentVaults", []],
-  forget_vault: ["forgetVault", ["path"]],
-  get_bookmarks: ["getBookmarks", []],
-  set_bookmarks: ["setBookmarks", ["paths", "generation"]],
-  copy_path: ["copyPath", ["from", "to", "generation"]],
-  current_vault: ["currentVault", []],
-  last_vault: ["lastVault", []],
-  list_dir: ["listDir", ["dir", "recursive", "includeHidden"]],
-  read_file: ["readFile", ["path"]],
-  read_hidden_file: ["readHiddenFile", ["path"]],
-  create_file: ["createFile", ["path", "content", "root"]],
-  template_config: ["templateConfig", []],
-  vault_preferences: ["vaultPreferences", []],
-  set_vault_preferences: ["setVaultPreferences", ["patch", "root"]],
-  set_template_config: ["setTemplateConfig", ["config"]],
-  list_templates: ["listTemplates", ["path"]],
-  render_template: ["renderTemplate", ["request"]],
-  create_note: ["createNote", ["request"]],
-  template_starters: ["templateStarters", []],
-  write_file: ["writeFile", ["path", "content", "expectedHash", "generation"]],
-  append_file: ["appendFile", ["path", "content", "root"]],
-  make_dir: ["makeDir", ["path", "generation"]],
-  rename_path: ["renamePath", ["from", "to", "generation"]],
-  delete_path: ["deletePath", ["path", "generation"]],
-  file_history: ["fileHistory", ["path"]],
-  unlinked_mentions: ["unlinkedMentions", ["path"]],
-  print_window: ["printWindow", []],
-  sync_menu: ["syncMenu", ["items"]],
-  hold_quit: ["holdQuit", []],
-  finish_quit: ["finishQuit", ["proceed"]],
-  set_capture_shortcut: ["setCaptureShortcut", ["accelerator"]],
-  show_capture: ["showCapture", []],
-  hide_capture: ["hideCapture", []],
-  link_mention: ["linkMention", ["source", "line", "text", "target"]],
-  get_agent_rules: ["getAgentRules", []],
-  set_agent_rules: ["setAgentRules", ["rules", "generation"]],
-  version_content: ["versionContent", ["id"]],
-  restore_version: ["restoreVersion", ["path", "id", "expectedHash", "generation"]],
-  ai_activity: ["aiActivity", ["limit"]],
-  undo_change: ["undoChange", ["id", "generation"]],
-  absolute_path: ["absolutePath", ["path"]],
-  open_in_default_app: ["openInDefaultApp", ["path"]],
-  drag_out_attach: ["dragOutAttach", ["paths"]],
-  drag_out_detach: ["dragOutDetach", []],
-  drag_out_end: ["dragOutEnd", []],
-  unfinished_renames: ["unfinishedRenames", []],
-  fix_links: ["fixLinks", ["id", "generation"]],
-  asset_path: ["assetPath", ["path", "generation"]],
-  html_preview_document: ["htmlPreviewDocument", ["html", "generation"]],
-  search: ["search", ["query", "limit"]],
-  backlinks: ["backlinks", ["path"]],
-  link_graph: ["linkGraph", []],
-  tags: ["tags", []],
-  aliases: ["aliases", []],
-  outline: ["outline", ["path"]],
-  cli_info: ["cliInfo", []],
-  install_cli: ["installCli", []],
-  ai_setup_status: ["aiSetupStatus", []],
-  write_claude_desktop_config: ["writeClaudeDesktopConfig", []],
-  test_mcp_connection: ["testMcpConnection", []],
-  update_status: ["updateStatus", []],
-  check_updates: ["checkUpdates", []],
-  start_update: ["startUpdate", []],
-  cancel_update: ["cancelUpdate", []],
-  finish_update: ["finishUpdate", []],
-};
+/** How a binding in ./bindings.ts calls its command: the Tauri name and, for each argument the
+ *  command takes, which parameter of the binding carries it. Read from the binding's own source,
+ *  so it can't drift from the generated file (minified sources keep the payload keys). */
+export function bindingCall(binding: (...args: never[]) => unknown): { cmd: string; params: string[] } {
+  const source = binding.toString().replace(/\s+/g, " ");
+  const arrow = source.indexOf("=>");
+  const head = source.slice(0, arrow).trim();
+  const names = (head.startsWith("(") ? head.slice(1, head.lastIndexOf(")")) : head)
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const body = source.slice(arrow + 2);
+  // The whole body is one call: `invoke("name", { … })`, `(0, m.invoke)("name", { … })` or minified.
+  const call =
+    /^\s*(?:\(\s*0\s*,\s*[\w$.]+\s*\)|[\w$.]+)\s*\(\s*(["'])([a-z][a-z0-9_]*)\1\s*(?:,\s*\{([^}]*)\})?\s*\)\s*;?\s*$/.exec(
+      body,
+    );
+  if (!call || names.some((n) => !/^[\w$]+$/.test(n)))
+    throw new Error(`mock: can't read the command a binding calls: ${source.slice(0, 120)}`);
+  const params = names.map(() => "");
+  for (const field of (call[3] ?? "").split(",")) {
+    const [rawKey, rawValue] = field.split(":").map((x) => x.trim());
+    if (!rawKey) continue;
+    const key = rawKey.replace(/^(["'])(.*)\1$/, "$2");
+    const at = names.indexOf(rawValue ?? key);
+    if (at < 0) throw new Error(`mock: ${call[2]} passes ${key} from no parameter`);
+    params[at] = key;
+  }
+  if (params.some((p) => !p)) throw new Error(`mock: ${call[2]} has a parameter it doesn't pass`);
+  return { cmd: call[2], params };
+}
+
+let commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
+/** Each command's binding name and argument order, by its Tauri name, from ./bindings.ts. */
+export function mockCommandTable(): Map<string, [keyof typeof commands, string[]]> {
+  if (!commandTable) {
+    const table = new Map<string, [keyof typeof commands, string[]]>();
+    for (const [name, binding] of Object.entries(bindingCommands)) {
+      const { cmd, params } = bindingCall(binding as (...args: never[]) => unknown);
+      table.set(cmd, [name as keyof typeof commands, params]);
+    }
+    commandTable = table;
+  }
+  return commandTable;
+}
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */
 export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promise<unknown> {
-  const typed = PARAMS[cmd];
+  const typed = mockCommandTable().get(cmd);
   if (typed) {
     const [name, params] = typed;
     return (mockCommands[name] as (...args: unknown[]) => Promise<unknown>)(...params.map((p) => a[p]));

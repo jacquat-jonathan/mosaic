@@ -11,7 +11,7 @@ import { SearchPanel } from "./SearchPanel";
 const hit = (title: string): SearchHit => ({
   path: `Notes/${title}.md`,
   title,
-  snippet: "Safe **match** <img src=x>",
+  snippet: "Safe **bold** \uE000match\uE001 <img src=x>",
   score: 1,
 });
 beforeEach(() => {
@@ -30,7 +30,9 @@ test("search results preserve plain-text snippets, keyboard opening and Escape c
   const input = screen.getByRole("textbox", { name: "Search notes" });
   fireEvent.change(input, { target: { value: "match" } });
   await screen.findByTitle("Notes/Found.md");
-  expect(container.querySelector("mark")?.textContent).toBe("match");
+  // Only the core's markers highlight; a `**` written in the note stays as text.
+  expect([...container.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["match"]);
+  expect(container.textContent).toContain("**bold**");
   expect(container.querySelector("img")).toBeNull();
   fireEvent.keyDown(input, { key: "Enter", metaKey: true });
   expect(open).toHaveBeenCalledWith("Notes/Found.md", { newTab: true });
@@ -41,7 +43,10 @@ test("search results preserve plain-text snippets, keyboard opening and Escape c
 
 test("search and bookmark failures retain retryable state", async () => {
   vi.spyOn(api, "search").mockRejectedValueOnce(new Error("Index unavailable")).mockResolvedValue([]);
-  const save = vi.spyOn(api, "setBookmarks").mockRejectedValueOnce(new Error("Read only")).mockResolvedValue(null);
+  const save = vi
+    .spyOn(api, "toggleBookmarks")
+    .mockRejectedValueOnce(new Error("Read only"))
+    .mockResolvedValue(["search:none"]);
   render(<SearchPanel />);
   const input = screen.getByRole("textbox", { name: "Search notes" });
   fireEvent.change(input, { target: { value: "none" } });
@@ -83,9 +88,9 @@ test("late search results cannot replace a newer query or open stale hits", asyn
 });
 
 test("clearing a query during a bookmark save keeps acknowledged state without stealing focus", async () => {
-  let resolve!: (value: null) => void;
+  let resolve!: (value: string[]) => void;
   vi.spyOn(api, "search").mockResolvedValue([]);
-  vi.spyOn(api, "setBookmarks").mockImplementation(
+  vi.spyOn(api, "toggleBookmarks").mockImplementation(
     () =>
       new Promise((done) => {
         resolve = done;
@@ -97,7 +102,30 @@ test("clearing a query during a bookmark save keeps acknowledged state without s
   fireEvent.click(screen.getByRole("button", { name: "Bookmark this search" }));
   input.focus();
   fireEvent.change(input, { target: { value: "" } });
-  await act(async () => resolve(null));
+  await act(async () => resolve(["search:save me"]));
   expect(useVault.getState().bookmarks).toEqual(["search:save me"]);
   expect(document.activeElement).toBe(input);
+});
+
+test("a save elsewhere refreshes the results in place instead of emptying the list", async () => {
+  let release!: (hits: SearchHit[]) => void;
+  const search = vi
+    .spyOn(api, "search")
+    .mockResolvedValueOnce([hit("Found")])
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          release = done;
+        }),
+    );
+  render(<SearchPanel />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search notes" }), { target: { value: "match" } });
+  await screen.findByTitle("Notes/Found.md");
+  act(() => useVault.getState().touched());
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  // While the results are fetched again they stay, and nothing says "Searching…".
+  expect(screen.getByTitle("Notes/Found.md")).toBeTruthy();
+  expect(screen.queryByText(/Searching/)).toBeNull();
+  await act(async () => release([hit("Found"), hit("New")]));
+  await screen.findByTitle("Notes/New.md");
 });

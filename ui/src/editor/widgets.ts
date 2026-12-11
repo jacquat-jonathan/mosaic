@@ -1,8 +1,9 @@
 import { type EditorView, WidgetType } from "@codemirror/view";
 import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { renderMath } from "./render";
+import { cacheGet, cacheSet, renderMath } from "./render";
 import { handleRenderedLinkClick } from "../markdown";
+import { splitFrontmatter } from "../markdownSource";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
@@ -26,6 +27,24 @@ function revealOnClick(dom: HTMLElement, view: EditorView, pos: () => number) {
   });
 }
 
+/**
+ * Where `text` sits now: `offset` from the widget's current position, if the document there still holds
+ * it. Widgets work out positions when they're used, not when they're drawn: an edit above shifts them,
+ * and keeping them in the widget's identity would redraw it (an image reload, a query) on every keystroke.
+ */
+export function liveSource(view: EditorView, dom: HTMLElement, offset: number, text: string) {
+  let at: number;
+  try {
+    at = view.posAtDOM(dom);
+  } catch {
+    return null;
+  }
+  const from = at + offset;
+  const to = from + text.length;
+  if (from < 0 || to > view.state.doc.length || view.state.doc.sliceString(from, to) !== text) return null;
+  return { from, to, text };
+}
+
 /** The last drawing that rendered without error, per block being edited (`path:line`). */
 const lastGood = new Map<string, string>();
 
@@ -38,8 +57,11 @@ export class RenderedBlockWidget extends WidgetType {
     readonly dark = isDark(),
     /** Set while the block's source is being edited: this is the live preview under it. */
     readonly previewKey?: string,
-    /** Body range of a rendered fenced block; lets interactive renderers update their source. */
-    readonly sourceRange?: { from: number; to: number },
+    /**
+     * Where a rendered fenced block's body (`source`) starts, relative to the widget's position; lets
+     * interactive renderers update their source.
+     */
+    readonly sourceOffset?: number,
   ) {
     super();
   }
@@ -52,8 +74,7 @@ export class RenderedBlockWidget extends WidgetType {
       o.dark === this.dark &&
       o.highContrast === this.highContrast &&
       o.previewKey === this.previewKey &&
-      o.sourceRange?.from === this.sourceRange?.from &&
-      o.sourceRange?.to === this.sourceRange?.to
+      o.sourceOffset === this.sourceOffset
     );
   }
   toDOM(view: EditorView) {
@@ -62,16 +83,21 @@ export class RenderedBlockWidget extends WidgetType {
     // Links drawn by a renderer (query tables, Graphviz `URL`s): the editor ignores events inside
     // widgets, so open them here, never in the window.
     el.addEventListener("click", (e) => {
+      // A Markdown link opens as one (relative to the note, `#` kept in names), like the editor's own.
+      let markdownLink = false;
       const linked = handleRenderedLinkClick(e, {
-        resolve: (target, markdown) => (markdown ? target.replace(/\.md$/i, "") : target),
-        openNote: (target, newTab) => this.ctx.openLink(target, newTab),
+        resolve: (target, markdown) => {
+          markdownLink = markdown;
+          return target;
+        },
+        openNote: (target, newTab) => this.ctx.openLink(target, newTab, markdownLink),
       });
       if (linked) e.stopPropagation();
     });
     const r = blockRenderers.get(this.lang);
     const key = this.previewKey;
     const failed = (e: unknown) => {
-      const good = key && lastGood.get(key);
+      const good = key && cacheGet(lastGood, key);
       if (!good) return showError(el, e);
       // Keep the last good drawing, with the error under it, instead of a blank box while typing.
       el.innerHTML = good;
@@ -81,15 +107,19 @@ export class RenderedBlockWidget extends WidgetType {
       el.appendChild(note);
     };
     const succeeded = () => {
-      if (key) lastGood.set(key, el.innerHTML);
+      if (key) cacheSet(lastGood, key, el.innerHTML);
       // Added after rendering: the renderer replaces the block's content when the drawing arrives.
       else this.addOpenAsDiagram(el);
     };
     try {
-      const replaceSource = this.sourceRange
-        ? (source: string) =>
-            view.dispatch({ changes: { from: this.sourceRange!.from, to: this.sourceRange!.to, insert: source } })
-        : undefined;
+      const offset = this.sourceOffset;
+      const replaceSource =
+        offset === undefined
+          ? undefined
+          : (source: string) => {
+              const range = liveSource(view, el, offset, this.source);
+              if (range) view.dispatch({ changes: { from: range.from, to: range.to, insert: source } });
+            };
       const out = r?.(this.source, el, { ...this.ctx, replaceSource });
       if (out instanceof Promise) out.then(succeeded, failed);
       else succeeded();
@@ -170,6 +200,9 @@ export class LinkWidget extends WidgetType {
   }
 }
 
+/** The image (by position) whose resize handle had focus when its width was written. */
+const resizeFocus = new WeakMap<EditorView, number>();
+
 export class ImageWidget extends WidgetType {
   constructor(
     readonly path: string | null,
@@ -187,8 +220,6 @@ export class ImageWidget extends WidgetType {
       o.alt === this.alt &&
       o.width === this.width &&
       o.remote === this.remote &&
-      o.source?.from === this.source?.from &&
-      o.source?.to === this.source?.to &&
       o.source?.text === this.source?.text
     );
   }
@@ -196,9 +227,18 @@ export class ImageWidget extends WidgetType {
     const wrap = document.createElement("span");
     wrap.className = "cm-embed-image";
     let resetSize: (() => void) | undefined;
-    if (this.remote) {
+    if (this.remote && /^data:image\//i.test(this.remote)) {
+      // An image inlined in the note (imported from another tool): no network needed.
+      const img = document.createElement("img");
+      img.alt = this.alt;
+      if (this.width) img.width = this.width;
+      img.src = this.remote;
+      wrap.appendChild(img);
+    } else if (this.remote) {
       wrap.classList.add("cm-embed-missing");
-      wrap.textContent = `Remote image not loaded (offline mode): ${this.remote}`;
+      const shown = this.remote.length > 80 ? `${this.remote.slice(0, 80)}…` : this.remote;
+      wrap.textContent = `Remote image not loaded (offline mode): ${shown}`;
+      wrap.title = this.remote.length > 2000 ? "" : this.remote;
     } else if (!this.path) {
       wrap.classList.add("cm-embed-missing");
       wrap.textContent = `Missing file: ${this.alt}`;
@@ -209,8 +249,12 @@ export class ImageWidget extends WidgetType {
       void this.ctx.fileUrl(this.path).then((u) => (img.src = u));
       wrap.appendChild(img);
       if (this.source && !view.state.readOnly) {
-        const source = this.source;
-        wrap.dataset.imageFrom = String(source.from);
+        const text = this.source.text;
+        // Resizing redraws the image (its text changed): the new drawing takes the keyboard focus back.
+        if (resizeFocus.get(view) === this.source.from) {
+          resizeFocus.delete(view);
+          queueMicrotask(() => wrap.querySelector<HTMLElement>(".image-resize")?.focus());
+        }
         const handle = document.createElement("button");
         handle.type = "button";
         handle.className = "image-resize";
@@ -225,13 +269,14 @@ export class ImageWidget extends WidgetType {
           wrap.classList.remove("resizing");
         };
         const commit = (width: number | null) => {
-          if (view.state.readOnly || view.state.doc.sliceString(source.from, source.to) !== source.text) return;
+          const source = liveSource(view, wrap, 0, text);
+          if (view.state.readOnly || !source) return;
           const insert = imageWithWidth(source.text, width);
           if (insert !== source.text) {
+            // Set before dispatching: the view draws the resized image during the dispatch.
+            resizeFocus.set(view, source.from);
             view.dispatch({ changes: { from: source.from, to: source.to, insert }, userEvent: "input.resize" });
-            queueMicrotask(() =>
-              view.dom.querySelector<HTMLElement>(`[data-image-from="${source.from}"] .image-resize`)?.focus(),
-            );
+            queueMicrotask(() => resizeFocus.delete(view));
           }
         };
         if (this.width) resetSize = () => commit(null);
@@ -290,7 +335,15 @@ export class ImageWidget extends WidgetType {
         wrap.appendChild(handle);
       }
     }
-    imageMenu(wrap, view, this.ctx, this.path, this.source, resetSize);
+    const text = this.source?.text;
+    imageMenu(
+      wrap,
+      view,
+      this.ctx,
+      this.path,
+      text === undefined ? undefined : () => liveSource(view, wrap, 0, text),
+      resetSize,
+    );
     return wrap;
   }
   ignoreEvent() {
@@ -380,8 +433,7 @@ export class CanvasEmbedWidget extends WidgetType {
 }
 
 export function stripFrontmatter(text: string): string {
-  const m = /^---\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(\r?\n|$)/.exec(text);
-  return m ? text.slice(m[0].length) : text;
+  return splitFrontmatter(text)?.body ?? text;
 }
 
 /** A nested ordered list's number shown as an outline number ("2.1."); the Markdown keeps "1.". */
@@ -419,14 +471,11 @@ export class BulletWidget extends WidgetType {
 }
 
 export class CheckboxWidget extends WidgetType {
-  constructor(
-    readonly checked: boolean,
-    readonly pos: number,
-  ) {
+  constructor(readonly checked: boolean) {
     super();
   }
   eq(o: CheckboxWidget) {
-    return o.checked === this.checked && o.pos === this.pos;
+    return o.checked === this.checked;
   }
   toDOM(view: EditorView) {
     const box = document.createElement("input");
@@ -436,7 +485,10 @@ export class CheckboxWidget extends WidgetType {
     box.addEventListener("mousedown", (e) => e.preventDefault());
     box.addEventListener("click", (e) => {
       e.preventDefault();
-      view.dispatch({ changes: { from: this.pos + 1, to: this.pos + 2, insert: this.checked ? " " : "x" } });
+      // The task marker's position now, not when the box was drawn: edits above move it.
+      const from = view.posAtDOM(box);
+      if (/^\[[ xX]\]$/.test(view.state.sliceDoc(from, from + 3)))
+        view.dispatch({ changes: { from: from + 1, to: from + 2, insert: this.checked ? " " : "x" } });
     });
     return box;
   }

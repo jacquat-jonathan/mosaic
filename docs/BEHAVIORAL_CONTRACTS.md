@@ -12,6 +12,10 @@ names and camelCase outer arguments. Domain input objects retain their generated
 
 - `expect` recursively matches selected fields; arrays must have exactly the expected length.
 - `result` matches the entire returned value; `error` requires the stable error code.
+- The top-level `error_codes` lists every code an error can carry (`mosaic_core::error::ErrorCode`,
+  exported to TypeScript as the `ErrorCode` union). Both runners check it against their own list:
+  `no_vault` (nothing open), `stale_session` (made for an earlier vault activation) and
+  `unavailable` (something outside Mosaic is missing, such as Claude Code) replace `invalid` there.
 - `save: name` captures an immutable successful result. `$saved.name.field` and `$last.field`
   resolve recursively in objects and arrays, with numeric array indices supported.
 - `$proposal` identifies the last `agent_proposes` result. Missing references fail the runner.
@@ -21,6 +25,20 @@ names and camelCase outer arguments. Domain input objects retain their generated
 - `external_directory` replaces an already-indexed file with a directory in Rust. The mock marks
   that indexed record unreadable. This deterministic fault represents partial rename/link failure;
   it does not pretend to exercise OS permissions or filesystem watching.
+
+Every command in `ui/src/ipc/bindings.ts` is either used by a scenario or listed in
+`fixtures/contract-uncovered.json` as `host_only` (no core behaviour to compare: windows, dialogs,
+updater, chat, workflow runs) or `not_contracted` (core behaviour the mock re-implements without a
+scenario yet). `contract.test.ts` fails when a command is in neither, in both, or no longer exists,
+so a new command needs a scenario or a stated reason. The mock calls its commands by Tauri name
+through a table it reads from `bindings.ts` itself, so argument names and order can't drift.
+
+The mock also behaves like the app where the UI's races depend on it (`mock.vault.test.ts`): about
+100 ms after any change to the vault it sends one `vault-changed` naming the changed paths, as the
+watcher echoes the app's own writes; each vault root keeps its own files, history, proposals,
+bookmarks, rules, planner and workflow runs (`/mock/vault` holds the sample notes, other roots start
+empty); and paths ignore case like APFS while keeping the case they were created with. Tests that
+need the echo use fake timers or wait for it; `resetMock` drops a pending one.
 
 Add a scenario and corresponding command support to **both** runners in the same change. Never
 skip an unknown command or infer success from a missing field. Use fixed timestamps where date
@@ -33,14 +51,17 @@ formatting matters and avoid comparing nondeterministic IDs/times across impleme
 | File writes | Current hash, conflict preserves data, duplicate create | Generated handler dispatch, camelCase `expectedHash`, serialized error/current hash | Packaged editing/restart smoke |
 | Rename | Link rewrite, old path absent, partial failure retains completed move | Error shape covered by common serialization | OS permissions and crash recovery remain core integration tests |
 | Review | Accept/reject, conflict, explicit force, repeated decision | Ordinary command routing uses generated handler | Cross-process history notifications require native smoke |
-| Planner | Nested stale revision, completion guard, reopen/archive/trash/restore, visibility | Actual `PlannerChanged` through Tauri emitter | Real planner command/event journey belongs to packaged smoke |
+| Planner | Nested stale revision, completion guard over every descendant, reopen/archive/trash/restore, an archived parent hiding its tree, event/session ranges (order, zero length, time zone, UTC storage) | Actual `PlannerChanged` through Tauri emitter | Real planner command/event journey belongs to packaged smoke |
 | Templates | Preview hash conflict, no file created on conflict, refreshed create | Nested request dispatched through real generated handlers | UI selection remains browser coverage |
 | Source rules | Hidden read, read-only write, person override | Not forced through a UI command that deliberately runs as person | CLI/MCP permission tests remain authoritative |
+| Calendar | Weekly (BYDAY, UNTIL) and monthly all-day recurrence expanded in `planner_calendar_range` | `PlannerChanged` as above | Time-zone/DST expansion remains core tests |
+| Days | `carry_over` moves open tasks with their nesting and marks them `[>]`; `days` finds the notes | Not dispatched through Tauri | — |
+| Undo | `undo_change` restores the text kept before the first edit; a second undo conflicts | Generated handler dispatch | — |
 | Query | Nested tags, negation, AND filtering, zero limit, empty result | `query_notes` registered in test dispatcher | Broader query parser properties remain core tests |
 | Import | Binary/null text content, collision suffix, invalid traversal | Raw bytes, percent-encoded Unicode header, malformed/missing headers, JSON-body rejection, exact stored bytes | Finder drag/drop remains native/manual |
 | Events | Shared `fixtures/events.json` verifies actual mock history/vault/planner emissions | Actual progress/changes/planner structs serialized through Tauri emitter | Transport ordering/lifecycle and WKWebView belong to native smoke/session regressions |
 
-The corpus currently has 14 scenarios. It is risk-focused, not a claim of complete command coverage.
+The corpus currently has 20 scenarios. It is risk-focused, not a claim of complete command coverage.
 Index progress is not simulated by the in-memory mock; its fixture also typechecks against the UI
 consumer. Session/health envelope changes must update `events.json` and both sides' assertions.
 

@@ -90,10 +90,14 @@ test("small widgets render, compare and dispatch their interactions", async () =
   expect(new OutlineNumberWidget("2.1.").toDOM().textContent).toBe("2.1.");
   expect(new BulletWidget().toDOM().textContent).toBe("•");
   expect(new RuleWidget().toDOM().className).toBe("cm-hr");
-  const checkbox = new CheckboxWidget(false, 4).toDOM(view);
+  // The box toggles the marker where it is when clicked: an edit above moved it since it was drawn.
+  const taskView = fakeView(EditorState.create({ doc: "Intro\n- [ ] task" }));
+  vi.mocked(taskView.posAtDOM).mockReturnValue(8);
+  const checkbox = new CheckboxWidget(false).toDOM(taskView);
   checkbox.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   checkbox.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  expect(view.dispatch).toHaveBeenCalledWith({ changes: { from: 5, to: 6, insert: "x" } });
+  expect(taskView.dispatch).toHaveBeenCalledWith({ changes: { from: 9, to: 10, insert: "x" } });
+  expect(new CheckboxWidget(true).eq(new CheckboxWidget(true))).toBe(true);
 });
 
 test("note and canvas embeds cover resolved, missing and failed content", async () => {
@@ -128,22 +132,23 @@ test("note and canvas embeds cover resolved, missing and failed content", async 
   expect(block.eq(new RenderedBlockWidget("coverage-sync", "diagram", context, false))).toBe(false);
   expect(stripFrontmatter("---\na: 1\n---\nBody")).toBe("Body");
   expect(stripFrontmatter("Body")).toBe("Body");
+  // The same block the editor and exports accept: spaces after the opening fence, or nothing inside.
+  expect(stripFrontmatter("--- \na: 1\n---\nBody")).toBe("Body");
+  expect(stripFrontmatter("---\n---\nBody")).toBe("Body");
 });
 
 test("rendered blocks handle links, source replacement, async success and errors", async () => {
-  const view = fakeView();
+  const view = fakeView(EditorState.create({ doc: "x\ndiagram\n", extensions: [editorContext.of(context)] }));
   blockRenderers.set("coverage-sync", (source, element, options) => {
     element.innerHTML = `<button data-target="Target">${source}</button>`;
     options.replaceSource?.("replacement");
   });
-  const widget = new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, { from: 2, to: 9 });
+  const widget = new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, 2);
   const element = widget.toDOM(view);
   element.querySelector("button")?.click();
-  expect(context.openLink).toHaveBeenCalledWith("Target", false);
+  expect(context.openLink).toHaveBeenCalledWith("Target", false, false);
   expect(view.dispatch).toHaveBeenCalledWith({ changes: { from: 2, to: 9, insert: "replacement" } });
-  expect(
-    widget.eq(new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, { from: 2, to: 9 })),
-  ).toBe(true);
+  expect(widget.eq(new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, 2))).toBe(true);
   expect(widget.ignoreEvent()).toBe(true);
   expect(widget.estimatedHeight).toBe(120);
 
@@ -347,4 +352,16 @@ describe("table widths comment is never repaired behind the user's back", () => 
     const spec = vi.mocked(view.dispatch).mock.calls[0][0] as { changes: { from: number }[] };
     expect(spec.changes.every((c) => c.from > stale.length)).toBe(true);
   });
+});
+
+test("links in a rendered block open Markdown links as Markdown links", () => {
+  const view = fakeView();
+  blockRenderers.set("coverage-sync", (_source, element) => {
+    element.innerHTML = '<a href="C%23%20tips.md#Intro">md</a><span data-target="Note#Part">wiki</span>';
+  });
+  const element = new RenderedBlockWidget("coverage-sync", "links", context, false).toDOM(view);
+  element.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(context.openLink).toHaveBeenLastCalledWith("C# tips.md", false, true);
+  element.querySelector("span")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(context.openLink).toHaveBeenLastCalledWith("Note#Part", false, false);
 });

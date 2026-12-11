@@ -12,6 +12,11 @@ export function bindVaultSession(read: () => Activation) {
   activeVault = read;
 }
 
+/** The open vault's session (root, generation, id), if any. */
+export function activeSession(): VaultSession | null {
+  return activeVault()?.session ?? null;
+}
+
 /** Capture the activation object, not just its root: reopening A is a new lifetime. */
 export function vaultOperation(): () => boolean {
   const vault = activeVault();

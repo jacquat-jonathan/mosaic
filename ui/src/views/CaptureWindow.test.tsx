@@ -38,7 +38,7 @@ test("↵ saves to the chosen target, then the window goes away", async () => {
 
 test("a failure stays on screen with the text kept; esc closes", async () => {
   const hide = vi.spyOn(api, "hideCapture").mockResolvedValue(undefined);
-  await api.setVaultPreferences("/mock/vault", { daily_notes_enabled: false });
+  await api.setVaultPreferences({ daily_notes_enabled: false });
   render(<CaptureWindow />);
   fireEvent.change(box(), { target: { value: "a thought" } });
   fireEvent.keyDown(box(), { key: "Enter" });

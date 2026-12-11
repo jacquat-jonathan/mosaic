@@ -28,7 +28,9 @@ export type RunState =
   | "needs-review"
   | "failed"
   | "skipped"
-  | "cancelled";
+  | "cancelled"
+  | "stopped"
+  | "interrupted";
 const states = {
   ready: { label: "Ready", icon: Circle },
   queued: { label: "Waiting", icon: Clock3 },
@@ -39,6 +41,8 @@ const states = {
   failed: { label: "Failed", icon: CircleAlert },
   skipped: { label: "Skipped", icon: SkipForward },
   cancelled: { label: "Cancelled", icon: Ban },
+  stopped: { label: "Stopped", icon: Square },
+  interrupted: { label: "Interrupted", icon: CircleAlert },
 };
 
 export function StatusLabel({ state }: { state: RunState }) {

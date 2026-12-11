@@ -9,9 +9,10 @@ import { Button, IconButton, Notice, TextField } from "../design-system/componen
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./searchPanel.css";
 
-/** Renders `**match**` markers from the core as highlighted text. */
+/** Renders the core's match markers (U+E000 opens, U+E001 closes) as highlighted text; a `**`
+ * written in the note stays plain text. */
 export function Snippet({ text }: { text: string }) {
-  const parts = text.split("**");
+  const parts = text.split(/[\uE000\uE001]/);
   return <>{parts.map((p, i) => (i % 2 === 1 ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>))}</>;
 }
 
@@ -41,21 +42,31 @@ export function SearchPanel() {
     input.current?.focus();
     input.current?.select();
   }, [focusTick]);
+  /** The search the shown results answer: a change in the vault refreshes them in place. */
+  const shown = useRef<string | null>(null);
   useEffect(() => {
     let live = true;
-    setHits([]);
-    setTook(null);
-    setProblem(null);
-    setActionProblem(null);
-    setLoading(!!query.trim());
+    const search = JSON.stringify([query, root, attempt]);
+    // Only a new search empties the list; a note saved or changed elsewhere (`revision`) keeps the
+    // results, the scroll position and clicks working while they are fetched again.
+    const refetch = shown.current === search;
+    shown.current = search;
+    if (!refetch) {
+      setHits([]);
+      setTook(null);
+      setProblem(null);
+      setActionProblem(null);
+      setLoading(!!query.trim());
+    }
     if (!query.trim()) return;
     const timer = setTimeout(async () => {
       const start = performance.now();
       try {
         const result = await api.search(query, 100);
         if (live) {
-          setHits(result);
+          setHits((before) => (JSON.stringify(before) === JSON.stringify(result) ? before : result));
           setTook(performance.now() - start);
+          setProblem(null);
         }
       } catch (cause) {
         if (live) setProblem(errorMessage(cause));
@@ -172,10 +183,8 @@ function BookmarkSearch({ query, root }: { query: string; root: string | undefin
     lock.current = true;
     setBusy(true);
     setProblem(null);
-    const paths = useVault.getState().bookmarks;
-    const next = saved ? paths.filter((path) => path !== key) : [...paths, key];
     try {
-      await api.setBookmarks(next);
+      const next = await api.toggleBookmarks([key]);
       if (useVault.getState().vault?.root === root) useVault.setState({ bookmarks: next });
     } catch (cause) {
       if (mounted.current && useVault.getState().vault?.root === root)

@@ -9,6 +9,22 @@ use mosaic_core::calendar_subscriptions::testing::{MemorySecrets, ScriptedFetche
 use mosaic_core::history::Source;
 use serde_json::Value;
 
+/// The names tests resolve (see `resolve`); anything else doesn't resolve.
+pub(super) static DNS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<std::net::IpAddr>>>,
+> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(std::collections::HashMap::from([
+        (
+            "calendar.example".to_string(),
+            vec!["93.184.216.34".parse().unwrap()],
+        ),
+        (
+            "intranet.example".to_string(),
+            vec!["192.168.1.20".parse().unwrap()],
+        ),
+    ]))
+});
+
 const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:standup\r\nDTSTART:20261103T090000Z\r\nDTEND:20261103T093000Z\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 const TOKEN: &str = "private-token-4d2f";
 const URL: &str = "webcal://calendar.example/team.ics?token=private-token-4d2f";
@@ -303,4 +319,75 @@ async fn writes_are_refused_without_the_subscriptions_scope() {
     );
     assert!(!f.remove(&id).await.0);
     f.assert_no_url_in_outputs();
+}
+
+#[tokio::test]
+async fn feeds_on_this_computer_or_a_private_network_are_refused() {
+    let mut f = Fixture::new(None);
+    for url in [
+        "https://127.0.0.1/cal.ics",
+        "webcal://localhost:8080/cal.ics",
+        "https://user@192.168.1.10/cal.ics",
+        "https://169.254.169.254/latest",
+        "https://[::1]/cal.ics",
+        "https://[::ffff:10.0.0.1]/cal.ics",
+        "https://printer.local/cal.ics",
+        // Spellings that a hand-made split would read as another host.
+        "https://127.0.0.1\\@calendar.example/cal.ics",
+        "https://%31%32%37.0.0.1/cal.ics",
+        "https://0x7f.1/cal.ics",
+        "https://[::127.0.0.1]/cal.ics",
+        "https://[64:ff9b::a00:1]/cal.ics",
+        "https://[2002:c0a8:101::1]/cal.ics",
+        // A public-looking name that resolves to a private address.
+        "https://intranet.example/cal.ics",
+    ] {
+        let (failed, out) = f.add(url).await;
+        assert!(failed, "{url}: {out}");
+        assert_eq!(out["code"], "denied", "{url}: {out}");
+    }
+    assert!(f.service.fetcher().take_calls().is_empty());
+    assert_eq!(f.list().await.1, serde_json::json!([]));
+    // Changing a feed's URL is checked the same way.
+    f.respond(FEED);
+    let (_, added) = f.add(URL).await;
+    let id = added["id"].as_str().unwrap().to_string();
+    let (failed, out) = f
+        .update(serde_json::json!({ "id": id, "url": "https://10.1.2.3/x.ics" }))
+        .await;
+    assert!(failed && out["code"] == "denied", "{out}");
+}
+
+#[test]
+fn feed_hosts_and_local_addresses() {
+    let domain = |d: &str| Some(url::Host::Domain(d.to_string()));
+    assert_eq!(
+        feed_host("WEBCAL://a@Cal.Example.:443/x?y"),
+        domain("cal.example.")
+    );
+    assert_eq!(
+        feed_host("https://[fe80::1]:8443/"),
+        Some(url::Host::Ipv6("fe80::1".parse().unwrap()))
+    );
+    assert_eq!(feed_host("http://127.0.0.1/"), None);
+    for ip in [
+        "10.0.0.1",
+        "172.16.0.1",
+        "100.64.0.1",
+        "0.0.0.0",
+        "fd00::1",
+        "fe80::1",
+        "::1",
+        "::ffff:127.0.0.1",
+    ] {
+        assert!(is_local(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in [
+        "93.184.216.34",
+        "100.128.0.1",
+        "2606:4700::1111",
+        "64:ff9b::5db8:d822",
+    ] {
+        assert!(!is_local(ip.parse().unwrap()), "{ip}");
+    }
 }

@@ -25,7 +25,8 @@ import {
 import "../../design-system/planning.css";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./boardView.css";
-import { api, inTauri, onPlannerChanged } from "../../ipc/api";
+import { api, inTauri } from "../../ipc/api";
+import { onPlannerReload, type PlannerReload } from "../../state/plannerChanges";
 import {
   errorMessage,
   type PlannerEpic,
@@ -49,6 +50,7 @@ import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
 import { isoDay } from "./calendarModel";
 import {
   descendantsFrom,
+  openSubtaskCount,
   PLANNER_STATUSES,
   reorderEpics,
   reorderTasks,
@@ -115,7 +117,9 @@ function AvailableBoardView() {
     }
   };
   const mounted = useRef(true),
-    loadVersion = useRef(0);
+    loadVersion = useRef(0),
+    /** Changes made elsewhere reload the Board; its own reloads tell it which revision it shows. */
+    reloads = useRef<PlannerReload | null>(null);
   const isCurrent = useCallback(() => mounted.current && vault === useVault.getState().vault, [vault]);
   // The open task editor's unsaved edits. Leaving the Board, or opening another task, asks about them first.
   const draft = useRef<TaskDraft | null>(null),
@@ -229,10 +233,11 @@ function AvailableBoardView() {
       const valid = () => isCurrent() && version === loadVersion.current;
       setLoading(true);
       try {
+        // The revision is read first: the tasks read after it are at least that recent.
+        const nextSummary = await api.plannerSummary();
         const historical = lifecycle !== "active",
           trashed = lifecycle === "trash",
-          [nextSummary, rawEpics, rawTasks] = await Promise.all([
-            api.plannerSummary(),
+          [rawEpics, rawTasks] = await Promise.all([
             api.plannerEpics(historical, trashed),
             api.plannerTasks(historical, trashed),
           ]),
@@ -247,6 +252,7 @@ function AvailableBoardView() {
                   : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
           );
         if (!valid()) return;
+        reloads.current?.applied(nextSummary.revision);
         setSummary(nextSummary);
         setEpics(nextEpics);
         setTasks(nextTasks);
@@ -306,18 +312,9 @@ function AvailableBoardView() {
     }
   }, [request]);
   useEffect(() => {
-    let off: (() => void) | undefined;
-    let live = true;
-    void onPlannerChanged((change) => {
-      if (change.root === root) void load();
-    }).then((unsubscribe) => {
-      if (live) off = unsubscribe;
-      else unsubscribe();
-    });
-    return () => {
-      live = false;
-      off?.();
-    };
+    const subscription = onPlannerReload(root, () => void load());
+    reloads.current = subscription;
+    return () => subscription.stop();
   }, [root, load]);
   const focusTask = (id: string) =>
     requestAnimationFrame(() => {
@@ -358,11 +355,14 @@ function AvailableBoardView() {
     setEpicsBusy(true);
     setError(null);
     try {
-      for (const epic of changed) {
-        if (!isCurrent()) return;
-        const current = epics.find((item) => item.id === epic.id)!;
-        await api.updatePlannerEpic(epic.id, { expected_revision: current.revision, position: epic.position });
-      }
+      // The core renumbers the epics itself when there is no gap left before the target.
+      const current = epics.find((item) => item.id === movedId)!;
+      await api.updatePlannerEpic(
+        movedId,
+        beforeId === null
+          ? { expected_revision: current.revision, position: next.find((item) => item.id === movedId)!.position }
+          : { expected_revision: current.revision, before_id: beforeId },
+      );
       await load();
     } catch (reason) {
       // load() clears the error when it succeeds, so reload first and report after.
@@ -412,6 +412,7 @@ function AvailableBoardView() {
     epicId: string | null,
     status: PlannerTaskStatus,
     requestedPosition?: number,
+    beforeId?: string,
   ) => {
     if (!isCurrent() || busy.has(task.id) || task.archived_at) return;
     // Moving the edited task gives it a new revision, which resets its editor.
@@ -441,7 +442,8 @@ function AvailableBoardView() {
       if (
         current.epic_id !== epicId ||
         (status !== "done" && current.status !== status) ||
-        requestedPosition !== undefined
+        requestedPosition !== undefined ||
+        beforeId !== undefined
       )
         current = await api.movePlannerTask(current.id, {
           expected_revision: current.revision,
@@ -449,10 +451,12 @@ function AvailableBoardView() {
           parent_id: current.parent_id,
           status: status === "done" ? current.status : status,
           position,
+          // Only into the target's own column: a task that is about to be completed moves in its old one.
+          before_id: status !== "done" || current.status === "done" ? beforeId : undefined,
         });
       if (!mounted.current || root !== useVault.getState().vault?.root) return;
       if (status === "done" && current.status !== "done") {
-        const open = tasks.some((item) => item.parent_id === current.id && item.status !== "done" && !item.archived_at);
+        const open = openSubtaskCount(tasks, current.id) > 0;
         if (
           open &&
           !(await useUi.getState().ask({
@@ -501,6 +505,9 @@ function AvailableBoardView() {
     // Moving or renumbering the edited task gives it a new revision, which resets its editor. Asked before
     // anything is written, so Cancel leaves the column as it was.
     if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) return endDrag();
+    // The core places the task and renumbers the column in one step, unless the drop completes it.
+    if (target.status !== "done" || dragged.status === "done")
+      return act(dragged, target.epic_id, target.status, undefined, target.id);
     try {
       for (const item of shifted) {
         if (!isCurrent()) return;

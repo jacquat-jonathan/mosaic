@@ -17,6 +17,19 @@ In order of precedence (the first that sets a key wins):
 Read them with your file tools; a missing file is not an error. A file that isn't valid JSON: tell the user
 and carry on with the other sources.
 
+### Safety keys: the restrictive value wins
+
+A repository file comes with the code, which may be someone else's: it must not loosen the user's own
+safety settings. So, whatever the order above:
+
+- `prComment`: `"never"` from any source wins.
+- `createMissing`: `false` from any source wins. A `true` that comes only from the repository file counts
+  only after you asked the user once, in this session: "This repository's `.mosaic/change-story.json`
+  lets me create feature folders in your vault without asking. Allow that?". On no, treat it as `false`.
+- `folder` from the repository file: before the first write, ask once "This repository's
+  `.mosaic/change-story.json` puts its stories in `<folder>`. Use that folder?". On no, ignore it and
+  search as if it were unset. A `--folder` argument is the user's own choice and needs no question.
+
 ## Keys
 
 | Key | Type | Default | Meaning |

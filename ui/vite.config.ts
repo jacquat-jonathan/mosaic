@@ -6,6 +6,7 @@ import babelIstanbul from "babel-plugin-istanbul";
 import fs from "node:fs";
 import path from "node:path";
 import coveragePolicy from "../coverage-policy.json";
+import PDFJS_DATA from "./src/viewers/pdfData.json";
 
 /**
  * Serves Excalidraw's fonts from the bundle instead of its default CDN (the app never touches the
@@ -35,6 +36,33 @@ function excalidrawFonts(): Plugin {
           source: fs.readFileSync(f),
         });
       }
+    },
+  };
+}
+
+/** pdf.js's run-time data (decoders, CMaps, fonts), served at `pdfjs/<folder>/` like Excalidraw's fonts. */
+function pdfjsData(): Plugin {
+  const root = path.resolve(import.meta.dirname, "node_modules/pdfjs-dist");
+  const files = Object.values(PDFJS_DATA).flatMap(({ folder, skip }) =>
+    fs
+      .readdirSync(path.join(root, folder))
+      .filter((name) => !(skip as string[]).includes(name))
+      .map((name) => `${folder}/${name}`),
+  );
+  const types: Record<string, string> = { ".js": "text/javascript", ".wasm": "application/wasm" };
+  return {
+    name: "pdfjs-data",
+    configureServer(server) {
+      server.middlewares.use("/pdfjs", (req, res, next) => {
+        const name = decodeURIComponent((req.url ?? "").split("?")[0]).replace(/^\//, "");
+        if (!files.includes(name)) return next();
+        res.setHeader("Content-Type", types[path.extname(name)] ?? "application/octet-stream");
+        fs.createReadStream(path.join(root, name)).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const name of files)
+        this.emitFile({ type: "asset", fileName: `pdfjs/${name}`, source: fs.readFileSync(path.join(root, name)) });
     },
   };
 }
@@ -71,7 +99,8 @@ function coverageInstrumentation(): Plugin {
           sources: inputMap.sources.map((source) => source ?? ""),
           sourcesContent: inputMap.sourcesContent?.map((content) => content ?? ""),
         },
-        parserOpts: { plugins: ["typescript", "jsx"] },
+        // Only .tsx and .jsx hold JSX: in a .ts file `<T>(x: T) => x` is a generic arrow function.
+        parserOpts: { plugins: /x$/.test(filename) ? ["typescript", "jsx"] : ["typescript"] },
         plugins: [[babelIstanbul, { cwd: import.meta.dirname }]],
       });
       if (!transformed?.code) return;
@@ -81,15 +110,29 @@ function coverageInstrumentation(): Plugin {
 }
 
 // Tauri expects a fixed port and no browser auto-open.
-export default defineConfig({
-  plugins: [coverageInstrumentation(), react(), excalidrawFonts()],
+export default defineConfig(({ command }) => ({
+  plugins: [coverageInstrumentation(), react(), excalidrawFonts(), pdfjsData()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
-  build: { target: "safari15", outDir: "dist", sourcemap: true, chunkSizeWarningLimit: 5000 },
+  // Production builds emit hidden maps: the bundle check reads them, then `pnpm build` moves them out
+  // of dist (and so out of the app) into dist-maps. The dev server and Vitest keep full maps, which
+  // the coverage instrumentation above needs.
+  build: {
+    target: "safari15",
+    outDir: "dist",
+    sourcemap: command === "build" ? "hidden" : true,
+    chunkSizeWarningLimit: 5000,
+  },
   // e2e/ holds Playwright flows (pnpm e2e), not Vitest tests.
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./test/coverage.ts"],
+    // Vitest caches transformed modules by file and config, not by environment variables, so an
+    // instrumented run (VITE_COVERAGE) would reuse code a plain run cached and miss its coverage.
+    // Each mode keeps its own cache.
+    ...(process.env.VITE_COVERAGE === "true" && {
+      fsModuleCachePath: path.resolve(import.meta.dirname, "../node_modules/.vitest-cache-coverage"),
+    }),
     coverage: {
       // Istanbul is shared with instrumented browser journeys so both suites merge against the
       // same statement, branch and function map instead of double-counting incompatible maps.
@@ -102,4 +145,4 @@ export default defineConfig({
       thresholds: coveragePolicy.ui_unit,
     },
   },
-});
+}));

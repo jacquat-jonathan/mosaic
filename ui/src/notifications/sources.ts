@@ -105,7 +105,8 @@ const startingSoon: NotificationSource = {
       .filter((u) => u.start > now.getTime() && u.start - now.getTime() <= STARTING_SOON_MINUTES * 60_000)
       .map(
         (u): Notification => ({
-          id: `starting-soon:${u.kind}:${u.id}`,
+          // The start is part of the id, so a rescheduled event or session is announced again.
+          id: `starting-soon:${u.kind}:${u.id}:${u.start}`,
           kind: "starting-soon",
           severity: "info",
           title:

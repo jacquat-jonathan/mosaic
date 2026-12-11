@@ -52,9 +52,11 @@ Unit failures retain `ui-unit-test-results` (JUnit). Browser failures retain per
 screenshot artifacts, plus the trace and video recorded on the CI retry of each failing test. The final **CI feedback** summary links failed
 jobs/steps, so an aggregate coverage failure can be traced to its failed input. It does not
 relax the required checks. Tests are never retried by CI beyond Playwright's own retry, but a
-failed Check run whose only problem is a job that never got a hosted runner (cancelled with zero
-steps) is re-run automatically, up to its third attempt, by
-[rerun-unacquired.yml](../.github/workflows/rerun-unacquired.yml). **Required checks** is the one check the
+failed Check or Performance report run whose only problem is a job that never got a hosted runner
+(cancelled with zero steps) is re-run automatically, up to its third attempt, by
+[rerun-unacquired.yml](../.github/workflows/rerun-unacquired.yml). Failed gate jobs that only
+report on the jobs they need (listed per workflow in `scripts/rerun-unacquired.mjs`) do not block
+the re-run; any other failed job does. **Required checks** is the one check the
 main ruleset needs: it passes only when every Check job except **CI feedback** passed.
 
 ## Runner layout
@@ -94,6 +96,13 @@ retain runner labels, source SHA, job/step durations, results and cache evidence
 python3 scripts/ci-feedback.py --repo jacquat-jonathan/mosaic \
   --run RUN_ID --output coverage/ci-feedback
 ```
+
+It downloads each job's log from the API itself, with `GH_TOKEN`, `GITHUB_TOKEN` or `gh`'s login,
+because newer `gh` versions refuse to print logs that contain colour codes. The token goes only to
+the API, not to the download address it redirects to, and colour codes are removed before the log
+is read. A log that cannot be fetched is recorded as `logs_available: false` without a retry. Only
+the two run and job-list calls retry transient API errors, with at most 30 seconds of pauses per
+run, so the step takes seconds.
 
 The repository already split fast UI checks and four E2E shards before this implementation.
 There is no measured before/after speedup from this reporting change, so no new execution split

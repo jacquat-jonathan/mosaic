@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import unittest
 import unittest.mock
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -140,21 +141,132 @@ class CoverageFeedbackTests(unittest.TestCase):
 
     def test_github_api_calls_retry_transient_failures(self):
         calls, pauses = [], []
-        def flaky(command, text):
+        def flaky(command, **kwargs):
             calls.append(command)
             if len(calls) < 3:
-                raise subprocess.CalledProcessError(1, command)
+                raise subprocess.CalledProcessError(1, command, stderr='HTTP 502: Bad Gateway')
             return '{}'
-        with unittest.mock.patch.object(feedback.subprocess, 'check_output', flaky), \
+        def failing(stderr):
+            def call(command, **kwargs):
+                calls.append(command)
+                raise subprocess.CalledProcessError(1, command, stderr=stderr)
+            return call
+        with unittest.mock.patch.object(feedback, '_pause_budget', [30], create=True), \
+                unittest.mock.patch.object(feedback.subprocess, 'check_output', flaky), \
                 unittest.mock.patch.object(feedback.time, 'sleep', pauses.append):
             self.assertEqual(feedback.gh('repos/o/r/actions/runs/1'), '{}')
             self.assertEqual(len(calls), 3)
             self.assertEqual(pauses, [5, 10])
             calls.clear()
-            with unittest.mock.patch.object(feedback.subprocess, 'check_output', lambda command, text: (calls.append(command), (_ for _ in ()).throw(subprocess.CalledProcessError(1, command)))):
+            with unittest.mock.patch.object(feedback.subprocess, 'check_output', failing('error connecting to api.github.com')):
                 with self.assertRaises(subprocess.CalledProcessError):
                     feedback.gh('x')
             self.assertEqual(len(calls), 3)
+
+    def test_answers_that_will_not_change_are_not_retried_and_pauses_are_bounded(self):
+        calls, pauses = [], []
+        def failing(stderr):
+            def call(command, **kwargs):
+                calls.append(command)
+                raise subprocess.CalledProcessError(1, command, stderr=stderr)
+            return call
+        refusals = ['the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway',
+                    'gh: Not Found (HTTP 404)', 'gh: Resource not accessible by integration (HTTP 403)']
+        with unittest.mock.patch.object(feedback, '_pause_budget', [30], create=True), \
+                unittest.mock.patch.object(feedback.time, 'sleep', pauses.append):
+            for stderr in refusals:
+                calls.clear()
+                with unittest.mock.patch.object(feedback.subprocess, 'check_output', failing(stderr)):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        feedback.gh('repos/o/r/actions/jobs/1/logs')
+                self.assertEqual(len(calls), 1, stderr)
+            self.assertEqual(pauses, [])
+            # Transient failures share one pause budget across the run: once spent, no more waiting.
+            with unittest.mock.patch.object(feedback.subprocess, 'check_output', failing('HTTP 503')):
+                for _ in range(5):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        feedback.gh('x')
+            self.assertLessEqual(sum(pauses), 30)
+
+    def test_colour_codes_in_logs_do_not_change_cache_or_retry_evidence(self):
+        coloured = ('2026-12-11T09:11:16Z \x1b[36;1mbash scripts/check-toolchain.sh node\x1b[0m\n'
+                    '2026-12-11T09:11:17Z \x1b[32mCache restored successfully\x1b[0m\n'
+                    '2026-12-11T09:12:00Z \x1b[2m[5/127]\x1b[22m [webkit] \u203a e2e/a.spec.ts:3:1 \u203a opens \x1b[33m(retry #1)\x1b[39m\n'
+                    '2026-12-11T09:13:00Z [5/127] [webkit] \u203a e2e/a.spec.ts:3:1 \u203a opens (retry #1)\n')
+        self.assertEqual(feedback.cache_evidence(coloured), {'classification': 'warm', 'hits': ['Cache restored successfully'], 'misses': []})
+        job = {'name': 'E2E', 'id': 1, 'conclusion': 'success', 'steps': []}
+        summary = feedback.summarize_job(job, coloured)
+        self.assertEqual(summary['observed_test_retry_lines'], ['[5/127] [webkit] \u203a e2e/a.spec.ts:3:1 \u203a opens (retry #1)'])
+        self.assertTrue(summary['logs_available'])
+
+    def test_job_logs_are_downloaded_without_gh_and_the_token_stays_with_the_api(self):
+        import http.server
+        import threading
+        seen = {}
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen[self.path] = self.headers.get('Authorization')
+                if self.path == '/repos/o/r/actions/jobs/7/logs':
+                    self.send_response(302)
+                    self.send_header('Location', f'http://127.0.0.1:{self.server.server_port}/blob?sig=1')
+                    self.end_headers()
+                elif self.path.startswith('/blob'):
+                    body = '\x1b[32mCache restored successfully\x1b[0m\n'.encode()
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        api = f'http://127.0.0.1:{server.server_port}'
+        try:
+            with unittest.mock.patch.dict(os.environ, {'no_proxy': '*', 'NO_PROXY': '*'}):
+                log = feedback.job_log('o/r', 7, 'secret', api=api, timeout=5)
+                self.assertEqual(feedback.cache_evidence(log)['classification'], 'warm')
+                self.assertEqual(seen['/repos/o/r/actions/jobs/7/logs'], 'Bearer secret')
+                self.assertIsNone(seen['/blob?sig=1'])
+                with self.assertRaises(urllib.error.HTTPError):
+                    feedback.job_log('o/r', 8, 'secret', api=api, timeout=5)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_report_cli_fetches_logs_once_and_reports_missing_ones(self):
+        jobs = [{'id': n, 'name': name, 'status': 'completed', 'conclusion': 'success', 'steps': []}
+                for n, name in [(1, 'Rust'), (2, 'UI checks'), (3, 'CI feedback'), (4, 'E2E')]]
+        def api(command, **kwargs):
+            if '/logs' in command[-1]:
+                raise subprocess.CalledProcessError(1, command, stderr='the response contains terminal escape sequences')
+            if command[-1].endswith('/runs/9'):
+                return json.dumps({'run_attempt': 1, 'head_sha': 'abc', 'html_url': 'https://example.invalid/run/9'})
+            return json.dumps([{'jobs': jobs}])
+        fetched, pauses = [], []
+        def job_log(repo, job_id, token, **kwargs):
+            fetched.append(job_id)
+            if job_id == 2:
+                raise urllib.error.URLError('timed out')
+            if job_id == 4:
+                raise feedback.http.client.IncompleteRead(b'')
+            return '\x1b[32mCache not found for key x\x1b[0m'
+        output = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, output)
+        argv = ['ci-feedback.py', '--repo', 'o/r', '--run', '9', '--output', str(output / 'feedback')]
+        with unittest.mock.patch.object(feedback.subprocess, 'check_output', api), \
+                unittest.mock.patch.object(feedback, 'job_log', job_log), \
+                unittest.mock.patch.object(feedback.time, 'sleep', pauses.append), \
+                unittest.mock.patch.dict(os.environ, {'GH_TOKEN': 't', 'GITHUB_STEP_SUMMARY': ''}), \
+                unittest.mock.patch.object(feedback.sys, 'argv', argv):
+            feedback.main()
+        report = json.loads((output / 'feedback.json').read_text())
+        self.assertEqual(fetched, [1, 2, 4])
+        self.assertEqual(pauses, [])
+        self.assertEqual([(job['name'], job['logs_available'], job['cache']['classification']) for job in report['jobs']],
+                         [('Rust', True, 'cold'), ('UI checks', False, 'unknown'), ('E2E', False, 'unknown')])
 
     def test_report_cli_uses_actual_git_diff_and_lcov(self):
         # Use a real repository diff to verify line identity; the production parser receives exactly this format.

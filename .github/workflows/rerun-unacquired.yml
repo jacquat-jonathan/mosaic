@@ -1,10 +1,11 @@
-name: Re-run unacquired Check jobs
+name: Re-run unacquired jobs
 # Hosted macOS runners are sometimes not acquired: GitHub cancels the job after about 15 minutes
-# with zero steps and the Check run fails without any test failing. This re-runs such a run, at most
-# up to its third attempt, and never when a test job really failed (see the script).
+# with zero steps and the Check or Performance report run fails without anything failing. This
+# re-runs such a run, at most up to its third attempt, and never when a job really failed (see the
+# script, which lists the gate jobs of each workflow named here).
 on:
   workflow_run:
-    workflows: [Check]
+    workflows: [Check, Performance report]
     types: [completed]
 permissions: {}
 jobs:

@@ -99,7 +99,7 @@ bash scripts/check.sh
 The gate checks Rust formatting, Clippy and tests, TypeScript, Biome, Vitest, and
 Chrome/WebKit workflows. Browser workflows use the mock vault, not a packaged app.
 PR/main CI additionally enforces Rust coverage through `MOSAIC_COVERAGE=1`. UI checks,
-two E2E Chrome shards and one E2E WebKit job run in parallel; **UI coverage** merges their
+two E2E Chrome shards and two E2E WebKit shards run in parallel; **UI coverage** merges their
 coverage maps and enforces the combined UI floors after every test job passes.
 PR CI also runs the [packaged native smoke harness](NATIVE_SMOKE.md) in an isolated
 test bundle. Its test-only feature and bundle must never be included in release assets;

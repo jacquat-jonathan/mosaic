@@ -10,6 +10,7 @@ import { releaseNotes, notesMarkdown, releaseDocument } from '../release-notes.m
 import { digest, signedAssets } from '../release-assets.mjs';
 import { recover, draftPlan } from '../recover-release-draft.mjs';
 import { main as releaseKey, trustedKeys } from '../create-release-key.mjs';
+import { stageBytes, dmgSizeMiB, dmgCreateArgs } from '../package-release.mjs';
 const source = resolve(import.meta.dirname, '../..');
 function fixture(t) {
   const temp = mkdtempSync(join(tmpdir(), 'mosaic-release-test-')), root = join(temp, 'source'), remote = join(temp, 'remote.git');
@@ -289,4 +290,23 @@ test('pre-tag preflight checks the merged release before its tag is pushed', t =
   assert.throws(() => preflight({ cwd: f.root, tag: 'v0.2.0', local: true, preTag: true }), /not both/);
   const cli = spawnSync(process.execPath, [resolve(source, 'scripts/release-preflight.mjs'), 'v0.2.0', '--bogus'], { cwd: f.root, encoding: 'utf8' });
   assert.match(cli.stderr, /--pre-tag/);
+});
+test('DMG packaging computes explicit volume headroom without following symlinks', t => {
+  const temp = mkdtempSync(join(tmpdir(), 'mosaic-dmg-size-test-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const stage = join(temp, 'stage'), big = join(temp, 'outside');
+  mkdirSync(join(stage, 'Mosaic.app/Contents/MacOS'), { recursive: true });
+  mkdirSync(big, { recursive: true });
+  writeFileSync(join(stage, 'Mosaic.app/Contents/MacOS/mosaic-app'), Buffer.alloc(3 * 1024 * 1024));
+  writeFileSync(join(stage, 'Read me.txt'), 'hello\n');
+  // A large external target behind a symlink (like /Applications) must not inflate stageBytes.
+  writeFileSync(join(big, 'huge.bin'), Buffer.alloc(20 * 1024 * 1024));
+  symlinkSync(big, join(stage, 'Applications'));
+  const bytes = stageBytes(stage);
+  assert.ok(bytes >= 3 * 1024 * 1024 && bytes < 4 * 1024 * 1024, `unexpected staged size ${bytes}`);
+  const sizeMiB = dmgSizeMiB(stage);
+  assert.equal(sizeMiB, 68);
+  assert.deepEqual(dmgCreateArgs({ version: '1.1.1', stage, output: '/tmp/Mosaic-1.1.1-universal.dmg' }), [
+    'create', '-volname', 'Mosaic 1.1.1', '-srcfolder', stage, '-size', '68m', '-format', 'UDZO', '/tmp/Mosaic-1.1.1-universal.dmg',
+  ]);
 });

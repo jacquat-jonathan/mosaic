@@ -3,22 +3,23 @@
 use anyhow::{Context, Result};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 /// Largest side of a rendered image, in pixels (keeps agent images and memory reasonable).
 const MAX_SIDE: f32 = 4096.0;
 
-/// System fonts, loaded once per process (scanning them takes a moment).
-fn fonts() -> Arc<fontdb::Database> {
-    static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
-    FONTS
-        .get_or_init(|| {
+/// System fonts, loaded once per process (scanning them takes a moment, so the resolver loads
+/// them the first time text needs a font).
+fn fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: OnceLock<usvg::FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        usvg::FontdbResolver::new(|| {
             let mut db = fontdb::Database::new();
             db.load_system_fonts();
             db.set_sans_serif_family("Helvetica");
-            Arc::new(db)
+            db
         })
-        .clone()
+    })
 }
 
 /// Embedded (`data:`) images are drawn; an `<image>` whose href names a file or URL is not, so a
@@ -26,7 +27,7 @@ fn fonts() -> Arc<fontdb::Database> {
 fn image_resolver() -> usvg::ImageHrefResolver<'static> {
     usvg::ImageHrefResolver {
         resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-        resolve_string: Box::new(|_, _| None),
+        resolve_string: Box::new(|_, _, _| None),
     }
 }
 
@@ -34,11 +35,14 @@ fn image_resolver() -> usvg::ImageHrefResolver<'static> {
 pub fn svg_to_png(svg: &str, scale: f32) -> Result<Vec<u8>> {
     let opt = usvg::Options {
         font_family: "Helvetica".into(),
-        fontdb: fonts(),
-        image_href_resolver: image_resolver(),
         ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_str(svg, &opt).context("the drawing isn't valid SVG")?;
+    let resolvers = usvg::Resolvers {
+        image_href: image_resolver(),
+        font: fonts(),
+    };
+    let tree =
+        usvg::Tree::from_str(svg, &opt, &resolvers).context("the drawing isn't valid SVG")?;
     let size = tree.size();
     let s = scale.min(MAX_SIDE / size.width().max(size.height()));
     let (w, h) = (
@@ -60,11 +64,11 @@ mod tests {
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4"><image width="4" height="4" xlink:href="{href}"/></svg>"#
         );
-        let opt = usvg::Options {
-            image_href_resolver: image_resolver(),
-            ..usvg::Options::default()
+        let resolvers = usvg::Resolvers {
+            image_href: image_resolver(),
+            ..usvg::Resolvers::default()
         };
-        usvg::Tree::from_str(&svg, &opt).unwrap()
+        usvg::Tree::from_str(&svg, &usvg::Options::default(), &resolvers).unwrap()
     }
 
     #[test]

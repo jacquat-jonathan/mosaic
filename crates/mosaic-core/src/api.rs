@@ -1575,6 +1575,18 @@ impl FileService {
     /// Moves several files and folders into `folder` (created if missing), keeping their names;
     /// links follow each move. Every destination is checked first, so nothing moves if one is taken.
     pub fn move_into(&self, paths: &[String], folder: &str) -> Result<Vec<Renamed>> {
+        // The rules are checked on the paths as typed first, as `rename` does: a refusal then
+        // repeats what the caller typed, never the on-disk spelling of a folder it may not see.
+        let typed = normalize(folder)?;
+        for p in paths {
+            self.check_write(p)?;
+            let name = crate::links::file_name(&normalize(p)?).to_string();
+            self.check_write(&if typed.is_empty() {
+                name
+            } else {
+                format!("{typed}/{name}")
+            })?;
+        }
         let folder = self.vault.spelled(folder)?;
         let mut moves: Vec<(String, String)> = Vec::new();
         let paths = paths
@@ -1941,6 +1953,8 @@ impl Workspace {
 impl LinkService {
     /// Notes that mention `path`'s title or aliases without linking to it (at most `limit` notes).
     pub fn unlinked_mentions(&self, path: &str, limit: usize) -> Result<Vec<Mention>> {
+        // Checked as typed first: a refusal never names the on-disk spelling of a hidden note.
+        self.check_read(path)?;
         let norm = self.vault.spelled(path)?;
         self.check_read(&norm)?;
         let name = crate::links::file_name(&norm);

@@ -415,10 +415,17 @@ fn another_spelling_of_a_path_acts_on_the_file_as_listed() {
         ["Notes/Plan.md"],
         "a write by another spelling should be indexed under the listed one"
     );
+    // The app's quick autosaves of one file merge into one version (`History::record`), so the
+    // listed path's newest version holds the second write, and the typed spelling has none.
+    let listed = w.files.history("Notes/Plan.md", 10).unwrap();
     assert_eq!(
-        w.files.history("Notes/Plan.md", 10).unwrap().len(),
-        2,
+        w.files.version_content(listed[0].id).unwrap(),
+        "zebra 2\n",
         "a write by another spelling should be kept in the listed path's history"
+    );
+    assert!(
+        w.files.hist().list("notes/plan.md", 10).unwrap().is_empty(),
+        "no version should be kept under the typed spelling"
     );
     let r = w
         .files

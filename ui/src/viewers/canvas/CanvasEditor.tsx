@@ -50,6 +50,9 @@ import {
   Smile,
   SquareDashed,
   Undo2,
+  X,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
 import { parentOf, useVault } from "../../state/vault";
@@ -116,6 +119,8 @@ import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
+import { findOnCanvas } from "./canvasFind";
+import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
 import { useFollowText } from "./cardText";
@@ -560,7 +565,19 @@ function CanvasFlow({
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoverMode, setHoverMode] = useState<HoverMode>(() => hoverModeOf(initial));
   const [pickedFlow, setPickedFlow] = useState<string | null>(null);
-  const shown = useMemo(() => {
+  // Find (⌘F): the query (null while the bar is closed) and which match is the current one.
+  const [findQuery, setFindQuery] = useState<string | null>(null);
+  const [findAt, setFindAt] = useState(0);
+  const findHits = useMemo(() => {
+    if (!findQuery) return [];
+    const doc = {
+      nodes: nodes.map((n) => ({ ...n.data.node, x: n.position.x, y: n.position.y })),
+      edges: edges.map((e) => (e.data as DiagramEdgeData)?.edge).filter((e): e is CanvasEdge => !!e),
+    };
+    return findOnCanvas(doc, findQuery, liveTitles(doc.nodes));
+  }, [findQuery, nodes, edges]);
+  const findCurrent = findHits.length ? findHits[Math.min(findAt, findHits.length - 1)] : undefined;
+  const shownBase = useMemo(() => {
     if (presenting && !pickedFlow)
       return {
         nodes,
@@ -580,6 +597,26 @@ function CanvasFlow({
       })),
     };
   }, [hovered, nodes, edges, presenting, hoverMode, pickedFlow]);
+  // Find's matches on top of that: marked, the current one more strongly.
+  const shown = useMemo(() => {
+    if (!findHits.length || presenting || findQuery === null) return shownBase;
+    const mark = (kind: "node" | "edge", id: string, className: string | undefined) => {
+      const hit = findHits.some((h) => h.kind === kind && h.id === id);
+      if (!hit) return className;
+      const current = findCurrent?.kind === kind && findCurrent.id === id;
+      return [className, "canvas-find-match", current && "canvas-find-current"].filter(Boolean).join(" ");
+    };
+    return {
+      nodes: shownBase.nodes.map((n) => {
+        const className = mark("node", n.id, n.className);
+        return className === n.className ? n : { ...n, className };
+      }),
+      edges: shownBase.edges.map((e) => {
+        const className = mark("edge", e.id, e.className);
+        return className === e.className ? e : { ...e, className };
+      }),
+    };
+  }, [shownBase, findHits, findCurrent, presenting, findQuery]);
   const flowNames = useMemo(
     () => canvasFlows(edges.map((e) => (e.data as DiagramEdgeData)?.edge).filter((e): e is CanvasEdge => !!e)),
     [edges],
@@ -1049,6 +1086,7 @@ function CanvasFlow({
   // card was deleted), for the canvas used last, as long as it is on screen.
   const undoKeyRef = useRef(undoKey);
   undoKeyRef.current = undoKey;
+  const openFindRef = useRef(() => {});
   const self = useRef({}).current;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -1056,6 +1094,11 @@ function CanvasFlow({
       const active = document.activeElement;
       if (active && active !== document.body) return;
       if (!hostRef.current?.getClientRects().length) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        openFindRef.current();
+        return;
+      }
       undoKeyRef.current(e);
     };
     window.addEventListener("keydown", key);
@@ -1067,6 +1110,87 @@ function CanvasFlow({
   // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
   // toolbar, whose events reach the canvas through the portal), never while typing in a card or
   // anywhere else in the window.
+  const findInput = useRef<HTMLInputElement>(null);
+  /** Opens Find (or selects its text when it is open already). */
+  const openFind = () => {
+    setFindQuery((q) => q ?? "");
+    requestAnimationFrame(() => {
+      findInput.current?.focus();
+      findInput.current?.select();
+    });
+  };
+  const closeFind = () => {
+    setFindQuery(null);
+    setFindAt(0);
+    hostRef.current?.focus({ preventScroll: true });
+  };
+  /** Brings a match to the middle of the view, close enough to read. */
+  const showHit = (hit: { kind: "node" | "edge"; id: string } | undefined) => {
+    if (!hit) return;
+    const centre = (id: string) => {
+      const n = nodesRef.current.find((x) => x.id === id);
+      if (!n) return null;
+      const w = n.measured?.width ?? n.data.node.width;
+      const h = n.measured?.height ?? n.data.node.height;
+      return { x: n.position.x + w / 2, y: n.position.y + h / 2 };
+    };
+    let at = hit.kind === "node" ? centre(hit.id) : null;
+    if (hit.kind === "edge") {
+      const e = edgesRef.current.find((x) => x.id === hit.id);
+      const a = e && centre(e.source);
+      const b = e && centre(e.target);
+      if (a && b) at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    }
+    if (!at) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    void flow.setCenter(at.x, at.y, { zoom: Math.max(flow.getZoom(), 0.8), duration: reduce ? 0 : 200 });
+  };
+  const stepFind = (by: number) => {
+    if (!findHits.length) return;
+    const next = (Math.min(findAt, findHits.length - 1) + by + findHits.length) % findHits.length;
+    setFindAt(next);
+    showHit(findHits[next]);
+  };
+
+  /**
+   * Mind-map keys: Tab adds a child to the right of the selected card, Enter a sibling below it,
+   * connected like the cards around it, then opens it for typing. One step for ⌘Z.
+   */
+  const addMindMapCard = (id: string, kind: "child" | "sibling") => {
+    const nid = newId();
+    const eid = newId();
+    let added: CanvasNode | undefined;
+    editDoc(
+      (doc) => {
+        if (!doc.nodes.some((n) => n.id === id)) return doc;
+        const placed = kind === "child" ? childPlacement(doc, id, nid, eid) : siblingPlacement(doc, id, nid, eid);
+        added = placed.node;
+        return {
+          ...doc,
+          nodes: [...doc.nodes, placed.node],
+          edges: placed.edge ? [...doc.edges, placed.edge] : doc.edges,
+        };
+      },
+      new Set([nid]),
+    );
+    if (!added) return;
+    // Open for typing, like a card added with the toolbar.
+    nodesRef.current = nodesRef.current.map((n) => (n.id === nid ? { ...n, data: { ...n.data, fresh: true } } : n));
+    setNodes(nodesRef.current);
+    // Keep it in view.
+    const box = hostRef.current?.getBoundingClientRect();
+    const corner = flow.flowToScreenPosition({ x: added.x + added.width, y: added.y + added.height });
+    const origin = flow.flowToScreenPosition({ x: added.x, y: added.y });
+    if (box && (origin.x < box.left || origin.y < box.top || corner.x > box.right || corner.y > box.bottom))
+      void flow.setCenter(added.x + added.width / 2, added.y + added.height / 2, { zoom: flow.getZoom(), duration: 0 });
+  };
+  /** Tab and Enter count for the mind map only on the canvas or a card, not on a button or field. */
+  const onCanvasOrCard = (target: EventTarget) =>
+    target === hostRef.current ||
+    (target instanceof HTMLElement &&
+      (target.classList.contains("react-flow__pane") || target.classList.contains("react-flow__node")));
+
+  openFindRef.current = openFind;
   const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (presenting || isTyping(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -1093,6 +1217,13 @@ function CanvasFlow({
       addCopy(clip, { x: PASTE_OFFSET * pasteCount.current, y: PASTE_OFFSET * pasteCount.current });
     } else if (mod && key === "d") {
       duplicate(selectedIds());
+    } else if (mod && !e.shiftKey && !e.altKey && key === "f") {
+      openFind();
+    } else if (!mod && !e.shiftKey && !e.altKey && (e.key === "Tab" || e.key === "Enter") && onCanvasOrCard(e.target)) {
+      const selected = nodesRef.current.filter((n) => n.selected);
+      const card = selected.length === 1 ? selected[0].data.node : undefined;
+      if (card?.type !== "text" || card.task || edgesRef.current.some((x) => x.selected)) return;
+      addMindMapCard(card.id, e.key === "Tab" ? "child" : "sibling");
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -2055,6 +2186,61 @@ function CanvasFlow({
           {!presenting && showMinimap && <MiniMap pannable zoomable />}
         </ReactFlow>
       </CardActions.Provider>
+      {findQuery !== null && !presenting && (
+        <DesignSystemScope className="canvas-find-bar" role="search">
+          <input
+            ref={findInput}
+            type="search"
+            aria-label="Find on canvas"
+            placeholder="Find on canvas"
+            value={findQuery}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setFindAt(0);
+              const hits = findOnCanvas(
+                {
+                  nodes: nodesRef.current.map((n) => ({ ...n.data.node, x: n.position.x, y: n.position.y })),
+                  edges: edgesRef.current
+                    .map((x) => (x.data as DiagramEdgeData)?.edge)
+                    .filter((x): x is CanvasEdge => !!x),
+                },
+                e.target.value,
+                liveTitles(nodesRef.current.map((n) => n.data.node)),
+              );
+              showHit(hits[0]);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                stepFind(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeFind();
+              } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+                e.preventDefault();
+                e.currentTarget.select();
+              }
+            }}
+          />
+          <span className="canvas-find-count" aria-live="polite">
+            {findQuery.trim()
+              ? findHits.length
+                ? `${Math.min(findAt, findHits.length - 1) + 1} of ${findHits.length}`
+                : "No matches"
+              : ""}
+          </span>
+          <IconButton label="Previous match" disabled={!findHits.length} onClick={() => stepFind(-1)}>
+            <ChevronUp size={16} aria-hidden />
+          </IconButton>
+          <IconButton label="Next match" disabled={!findHits.length} onClick={() => stepFind(1)}>
+            <ChevronDown size={16} aria-hidden />
+          </IconButton>
+          <IconButton label="Close find" onClick={closeFind}>
+            <X size={16} aria-hidden />
+          </IconButton>
+        </DesignSystemScope>
+      )}
     </div>
   );
 }
@@ -2508,6 +2694,7 @@ function TextCard({
   // reloaded after a change on disk) must not take the keyboard from wherever the user is typing.
   const [editing, setEditing] = useState(startEditing && text === "" && !locked);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const escaped = useRef(false);
   const entries = useVault((s) => s.entries);
   const html = useMemo(() => {
     if (editing) return "";
@@ -2556,10 +2743,23 @@ function TextCard({
         // Every keystroke goes to the file's buffer, so it autosaves and a change on disk meanwhile
         // asks what to keep instead of replacing what was typed.
         onInput={(e) => onText(id, e.currentTarget.value)}
-        onBlur={() => setEditing(false)}
+        onBlur={(e) => {
+          setEditing(false);
+          // Done typing (Esc, or the window lost the focus): the keyboard goes back to the card, so
+          // Tab and Enter add the next card of a mind map. A click elsewhere keeps its own focus.
+          if (escaped.current || e.relatedTarget === null) {
+            const card = e.currentTarget.closest<HTMLElement>(".react-flow__node");
+            if (escaped.current || document.hasFocus())
+              requestAnimationFrame(() => card?.focus({ preventScroll: true }));
+          }
+          escaped.current = false;
+        }}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
+          if (e.key === "Escape") {
+            escaped.current = true;
+            (e.target as HTMLTextAreaElement).blur();
+          }
         }}
       />
     );

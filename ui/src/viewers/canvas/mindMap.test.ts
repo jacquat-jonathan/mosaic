@@ -89,3 +89,17 @@ test("a sibling of a card without a parent has no connection", () => {
     edge: null,
   });
 });
+
+test("a new child or sibling is connected in the style of the map around it", () => {
+  const doc = {
+    nodes: [
+      { id: "root", type: "text", text: "Topic", x: 0, y: 0, width: 200, height: 80 },
+      { id: "a", type: "text", text: "Idea", x: 300, y: 0, width: 160, height: 60 },
+    ],
+    edges: [{ id: "e", fromNode: "root", toNode: "a", fromSide: "right", toSide: "left", toEnd: "none", color: "4" }],
+  } as CanvasDoc;
+  expect(childPlacement(doc, "root", "n", "e2").edge).toMatchObject({ toEnd: "none", color: "4" });
+  expect(siblingPlacement(doc, "a", "n", "e2").edge).toMatchObject({ fromNode: "root", toEnd: "none", color: "4" });
+  // A card with no connection out of it takes the style of the one into it.
+  expect(childPlacement(doc, "a", "n", "e2").edge).toMatchObject({ fromNode: "a", toEnd: "none" });
+});

@@ -34,6 +34,15 @@ function blankLike(like: CanvasNode, id: string, x: number, y: number): CanvasNo
   return node;
 }
 
+/** The look of `like` (arrow ends, colour, line style) for a new connection, so a map stays uniform. */
+function styleLike(edge: CanvasEdge, like: CanvasEdge | undefined): CanvasEdge {
+  if (!like) return edge;
+  const out: CanvasEdge = { ...edge };
+  for (const key of ["fromEnd", "toEnd", "color", "line", "thickness", "route"] as const)
+    if (like[key] !== undefined) Object.assign(out, { [key]: like[key] });
+  return out;
+}
+
 function nodeById(doc: CanvasDoc, id: string): CanvasNode {
   const node = doc.nodes.find((n) => n.id === id);
   if (!node) throw new Error(`No card with id ${id}`);
@@ -63,9 +72,11 @@ export function childPlacement(
       : parent.y + parent.height + STACK_GAP;
     y = clearSpot(doc, { ...rect, y: start });
   }
+  // Styled like the parent's own connections: out of it, else into it.
+  const like = doc.edges.find((e) => e.fromNode === parentId) ?? doc.edges.find((e) => e.toNode === parentId);
   return {
     node: blankLike(parent, newId, x, y),
-    edge: { id: edgeId, fromNode: parentId, toNode: newId, fromSide: "right", toSide: "left" },
+    edge: styleLike({ id: edgeId, fromNode: parentId, toNode: newId, fromSide: "right", toSide: "left" }, like),
   };
 }
 
@@ -85,7 +96,7 @@ export function siblingPlacement(
   const incoming = doc.edges.find((e) => e.toNode === id);
   let edge: CanvasEdge | null = null;
   if (incoming) {
-    edge = { id: edgeId, fromNode: incoming.fromNode, toNode: newId };
+    edge = styleLike({ id: edgeId, fromNode: incoming.fromNode, toNode: newId }, incoming);
     if (incoming.fromSide !== undefined) edge.fromSide = incoming.fromSide;
     if (incoming.toSide !== undefined) edge.toSide = incoming.toSide;
   }

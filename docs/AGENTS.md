@@ -172,9 +172,11 @@ still apply. Unknown placeholders are preserved; supported ones are `{{title}}`,
 - Colours: `"1"` red, `"2"` orange, `"3"` yellow, `"4"` green, `"5"` cyan, `"6"` purple, or `"#rrggbb"`.
 - A group contains the cards whose boxes lie inside it; there is no parent field.
 - Lay cards out on a grid (e.g. 300 px apart) so humans can read the board without rearranging it.
-- Size each text card for its text: about 19 px per line at the default size, plus 24 px of padding
-  above and below (shapes need more: their text area is smaller). The editor grows a card that is
-  too short while it shows it, but other apps and exported images cut the text off.
+- Size each text card for its text: about 7.5 px of width per character and 19 px per line at the
+  default size, plus 16 px of padding left and right and 12 px above and below (shapes need more:
+  their text area is smaller, and an `icon` takes about 48 px above the label). The editor grows a
+  card that is too short while it shows it, but other apps and exported images cut the text off:
+  check with `mosaic render` when in doubt.
 
 **Notes for the AI.** A person reviewing a canvas can leave a note on a card in its `aiNote` field
 (the editor shows a small robot on the card). Treat each note as a request about that card: when

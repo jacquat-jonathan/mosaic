@@ -376,6 +376,14 @@ export function growsToFit(n: CanvasNode): boolean {
 }
 
 /** Flow nodes with the grown heights shown (a grown height the file has caught up with is dropped). */
+/**
+ * A flow node shown `height` tall. React Flow's measured size is set too: it only measures the card
+ * again after the next paint, and a commit before then must not read the old height as a resize.
+ */
+function withHeight(n: FlowNode, height: number): FlowNode {
+  return { ...n, height, ...(n.measured ? { measured: { ...n.measured, height } } : {}) };
+}
+
 function showGrown(nodes: FlowNode[], grown: Map<string, number>): FlowNode[] {
   if (!grown.size) return nodes;
   return nodes.map((n) => {
@@ -385,7 +393,7 @@ function showGrown(nodes: FlowNode[], grown: Map<string, number>): FlowNode[] {
       grown.delete(n.id);
       return n;
     }
-    return { ...n, height: g };
+    return withHeight(n, g);
   });
 }
 
@@ -546,6 +554,8 @@ function CanvasFlow({
     loaded.current = initial;
     docRef.current = initial;
     history.clear();
+    // Changed on disk: growth from now on is only shown, never written for this alone.
+    lastTypedRef.current = null;
     const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
     next.nodes = showGrown(next.nodes, grownRef.current);
     nodesRef.current = next.nodes;
@@ -850,13 +860,13 @@ function CanvasFlow({
     if (grown === height || (grown < height && !grownRef.current.has(id))) return;
     if (grown === f.data.node.height) {
       grownRef.current.delete(id);
-      nodesRef.current = nodesRef.current.map((n) => (n.id === id ? { ...n, height: grown } : n));
+      nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
       setNodes(nodesRef.current);
       return;
     }
     growCountRef.current.set(id, count + 1);
     grownRef.current.set(id, grown);
-    nodesRef.current = nodesRef.current.map((n) => (n.id === id ? { ...n, height: grown } : n));
+    nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
     setNodes(nodesRef.current);
     if (lastTypedRef.current === id) {
       typingRef.current = id;
@@ -868,6 +878,8 @@ function CanvasFlow({
   /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
   const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
     docRef.current = doc;
+    // A new step (undo, redo, a menu action): later growth doesn't join the typing before it.
+    lastTypedRef.current = null;
     let next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(doc, path, onText));
     next = { ...next, nodes: showGrown(next.nodes, grownRef.current) };
     if (select)

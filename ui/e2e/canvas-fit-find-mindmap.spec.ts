@@ -65,6 +65,36 @@ test("a card too short for its text grows in view, and the file isn't written un
   await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "long")?.height).toBeGreaterThan(100);
 });
 
+test("growth is saved with the typing it came from, and one ⌘Z takes both back", async ({ page }) => {
+  await open(page, [
+    { id: "short", type: "text", text: "Short", x: 0, y: 0, width: 220, height: 60 },
+    { id: "other", type: "text", text: "Other", x: 400, y: 0, width: 120, height: 60 },
+  ]);
+  await card(page, "short").locator(".canvas-text").dblclick();
+  const editor = page.locator("textarea.canvas-text-edit");
+  await expect(editor).toBeFocused();
+  await editor.press("End");
+  await page.keyboard.type(` ${LONG}`);
+  await page.keyboard.press("Escape");
+  // The card grows to show the text, and the height is saved with it.
+  await expect
+    .poll(async () => (await saved(page)).nodes.find((n) => n.id === "short"))
+    .toMatchObject({ text: `Short ${LONG}`, height: expect.any(Number) });
+  await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "short")!.height).toBeGreaterThan(100);
+
+  // One ⌘Z takes back the text and the height; the card is short again, and nothing new is
+  // written while it shows its (shorter) text.
+  await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect
+    .poll(async () => (await saved(page)).nodes.find((n) => n.id === "short"))
+    .toMatchObject({ text: "Short", height: 60 });
+  // Redo is still there: the undo wasn't followed by a new step.
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "short")!.text).toBe(`Short ${LONG}`);
+  await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "short")!.height).toBeGreaterThan(100);
+});
+
 test("⌘F finds cards and connection labels, Enter steps through them, Esc closes", async ({ page }) => {
   await open(
     page,

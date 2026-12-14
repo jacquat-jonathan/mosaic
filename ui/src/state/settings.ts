@@ -69,6 +69,8 @@ export interface Prefs {
   shortcuts: Record<string, ShortcutKeys | null>;
   /** Order and visibility of the left bar's items. */
   rail: RailLayout;
+  /** Colours last applied on a canvas, newest first: a preset number ("1"–"6") or a hex colour. */
+  recentColors: string[];
 }
 
 /** Same shape as `Keys` in commands.ts (kept here so settings don't import the command registry). */
@@ -115,7 +117,13 @@ export const DEFAULT_PREFS: Prefs = {
   chatModel: "",
   shortcuts: {},
   rail: DEFAULT_RAIL,
+  recentColors: [],
 };
+
+/** How many recent canvas colours are kept. */
+export const RECENT_COLORS_MAX = 6;
+const isCanvasColor = (v: unknown): v is string =>
+  typeof v === "string" && /^(?:[1-6]|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8}))$/i.test(v);
 
 export const NOTE_SIZE_MIN = 13;
 export const NOTE_SIZE_MAX = 22;
@@ -175,6 +183,9 @@ export function sanitize(raw: unknown): Prefs {
           ) as Prefs["shortcuts"])
         : {},
     rail: sanitizeRail(r.rail),
+    recentColors: Array.isArray(r.recentColors)
+      ? [...new Set(r.recentColors.filter(isCanvasColor).map((c) => c.toLowerCase()))].slice(0, RECENT_COLORS_MAX)
+      : [],
   };
 }
 
@@ -276,4 +287,12 @@ if (typeof window !== "undefined") {
   window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
     if (prefs().theme === "system") applyPrefs(prefs());
   });
+}
+
+/** Puts `color` first in the recent canvas colours. */
+export function rememberColor(color: string) {
+  if (!isCanvasColor(color)) return;
+  const c = color.toLowerCase();
+  const recent = useSettings.getState().recentColors.filter((x) => x !== c);
+  useSettings.getState().set("recentColors", [c, ...recent].slice(0, RECENT_COLORS_MAX));
 }

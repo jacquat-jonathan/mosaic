@@ -4,6 +4,7 @@
 
 import {
   colorOf,
+  rgbOf,
   tintOf,
   type CanvasDoc,
   type CanvasEdge,
@@ -316,9 +317,16 @@ function edgeSvg(
     mid = midpoint(pts);
   }
   let out = `<path d="${pathD}" fill="none" stroke="${color}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ""}${ms ? ` marker-start="${ms}"` : ""}${me ? ` marker-end="${me}"` : ""}/>`;
+  // A label colour (Mosaic's `labelColor`) tints the label's chip and outlines it.
+  const labelRgb = rgbOf(typeof e.labelColor === "string" ? e.labelColor : undefined);
+  const chip = (x: number, y: number, w: number, h: number) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${t.bg}"/>` +
+    (labelRgb
+      ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${labelRgb}24" stroke="${labelRgb}"/>`
+      : "");
   const label = (text: string, x: number, y: number, size: number, fill: string) => {
     const w = text.length * size * 0.56 + 10;
-    return `<rect x="${x - w / 2}" y="${y - size * 0.8}" width="${w}" height="${size * 1.5}" rx="4" fill="${t.bg}"/><text x="${x}" y="${y + size * 0.35}" text-anchor="middle" font-size="${size}" fill="${fill}">${esc(text)}</text>`;
+    return `${chip(x - w / 2, y - size * 0.8, w, size * 1.5)}<text x="${x}" y="${y + size * 0.35}" text-anchor="middle" font-size="${size}" fill="${fill}">${esc(text)}</text>`;
   };
   if (e.label) out += label(e.label, mid.x, mid.y, 13, t.fg);
   const near = (pt: typeof p, beside: number) =>

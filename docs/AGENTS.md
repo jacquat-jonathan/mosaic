@@ -186,6 +186,7 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `line` | edge | `solid` (default), `dashed`, `dotted` |
 | `toEnd`, `fromEnd` | edge | `none`, `arrow`, `triangle` (hollow: inheritance), `open` (dependency), `diamond` (composition), `diamond-open` (aggregation), `circle`. Defaults: `toEnd` `arrow`, `fromEnd` `none` |
 | `fromLabel`, `toLabel` | edge | Short text near each end, e.g. multiplicities `1` and `1..*` |
+| `labelColor` | edge | A colour like `color` that tints and outlines all of the connection's labels, e.g. to tell request and reply labels apart |
 | `icon` | text card | An icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow`, `star`, `heart`, `check`, `alert`, `info`, `lightbulb`, `rocket`, `code`, `terminal`, `git-branch`, `calendar`, `clock`, `settings`, `search`, `zap`, `flag`, `target`, `chart`, `api`, `bot`, `shopping-cart`, `printer` |
 | `fromSide`, `toSide` | edge | `top`, `right`, `bottom`, `left` (JSON Canvas); the nearest sides when absent |
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |

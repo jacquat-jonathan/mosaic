@@ -829,14 +829,23 @@ fn edge_svg(
         let _ = write!(out, r#" marker-end="{me}""#);
     }
     out.push_str("/>");
+    // A label colour (Mosaic's `labelColor`) tints the label's chip and outlines it.
+    let label_rgb = rgb_of(str_of(e, "labelColor"));
     let label = |text: &str, x: f64, y: f64, size: f64, fill: &str| {
         let w = text.chars().count() as f64 * size * 0.56 + 10.0;
+        let (rx, ry, h) = (x - w / 2.0, y - size * 0.8, size * 1.5);
+        let mut chip = format!(
+            r#"<rect x="{rx}" y="{ry}" width="{w}" height="{h}" rx="4" fill="{}"/>"#,
+            t.bg
+        );
+        if let Some(rgb) = &label_rgb {
+            let _ = write!(
+                chip,
+                r#"<rect x="{rx}" y="{ry}" width="{w}" height="{h}" rx="4" fill="{rgb}24" stroke="{rgb}"/>"#
+            );
+        }
         format!(
-            r#"<rect x="{}" y="{}" width="{w}" height="{}" rx="4" fill="{}"/><text x="{x}" y="{}" text-anchor="middle" font-size="{size}" fill="{fill}">{}</text>"#,
-            x - w / 2.0,
-            y - size * 0.8,
-            size * 1.5,
-            t.bg,
+            r#"{chip}<text x="{x}" y="{}" text-anchor="middle" font-size="{size}" fill="{fill}">{}</text>"#,
             y + size * 0.35,
             esc(text)
         )
@@ -1024,6 +1033,23 @@ mod tests {
         assert!(svg.contains(ACTOR_BODY));
         // Short hex colours still give a valid translucent fill.
         assert!(svg.contains(r##"fill="#aabbcc14""##));
+    }
+
+    #[test]
+    fn a_label_colour_tints_and_outlines_every_label_of_a_connection() {
+        let doc = r##"{"nodes":[
+            {"id":"a","type":"text","x":0,"y":0,"width":100,"height":60,"text":"A"},
+            {"id":"b","type":"text","x":300,"y":0,"width":100,"height":60,"text":"B"}],
+            "edges":[{"id":"e","fromNode":"a","toNode":"b","label":"uses","toLabel":"1..*","labelColor":"4"},
+                     {"id":"f","fromNode":"b","toNode":"a","label":"plain","labelColor":"red"}]}"##;
+        let svg = canvas_to_svg(doc, false).unwrap();
+        assert_eq!(
+            svg.matches(r##"fill="#30a46c24" stroke="#30a46c""##)
+                .count(),
+            2
+        );
+        // A value that isn't a colour draws the plain label.
+        assert_eq!(svg.matches(r#"stroke="red""#).count(), 0);
     }
 
     #[test]

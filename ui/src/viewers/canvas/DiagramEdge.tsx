@@ -1,7 +1,7 @@
 // A canvas connection with diagram styles: solid / dashed / dotted lines, UML arrowheads at either
 // end, a middle label and labels near each end (multiplicities like "1..*").
 
-import { useCallback, useDeferredValue, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState, type CSSProperties } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -16,7 +16,7 @@ import {
 } from "@xyflow/react";
 import { midpoint, roundedPath, routeAround, type Box } from "../../diagrams/route";
 import { dashArray, isEnd, markerId, type EndName } from "../../diagrams/shapes";
-import type { CanvasEdge } from "./jsonCanvas";
+import { rgbOf, type CanvasEdge } from "./jsonCanvas";
 
 export type DiagramEdgeData = {
   edge: CanvasEdge;
@@ -130,6 +130,13 @@ export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
   const from = endLabelAt(sourceX, sourceY, sourcePosition, "from");
   const to = endLabelAt(targetX, targetY, targetPosition, "to");
   const cls = flow === "on" ? "edge-flow" : flow === "dim" ? "edge-dim" : undefined;
+  // A label colour tints each label's chip and outlines it (see `.edge-label-colored`).
+  const labelRgb = rgbOf(edge.labelColor);
+  const labelClass = labelRgb ? `${cls ?? ""} edge-label-colored` : (cls ?? "");
+  const labelStyle = (x: number, y: number): CSSProperties => ({
+    transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`,
+    ...(labelRgb ? ({ "--edge-label-color": labelRgb } as CSSProperties) : {}),
+  });
   return (
     <g className={cls} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <BaseEdge
@@ -146,26 +153,17 @@ export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
       />
       <EdgeLabelRenderer>
         {showLabels && typeof label === "string" && label && (
-          <div
-            className={`edge-label nodrag nopan ${cls ?? ""}`}
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-          >
+          <div className={`edge-label nodrag nopan ${labelClass}`} style={labelStyle(labelX, labelY)}>
             {label}
           </div>
         )}
         {showLabels && typeof edge.fromLabel === "string" && edge.fromLabel && (
-          <div
-            className={`edge-end-label ${cls ?? ""}`}
-            style={{ transform: `translate(-50%, -50%) translate(${from.x}px, ${from.y}px)` }}
-          >
+          <div className={`edge-end-label ${labelClass}`} style={labelStyle(from.x, from.y)}>
             {edge.fromLabel}
           </div>
         )}
         {showLabels && typeof edge.toLabel === "string" && edge.toLabel && (
-          <div
-            className={`edge-end-label ${cls ?? ""}`}
-            style={{ transform: `translate(-50%, -50%) translate(${to.x}px, ${to.y}px)` }}
-          >
+          <div className={`edge-end-label ${labelClass}`} style={labelStyle(to.x, to.y)}>
             {edge.toLabel}
           </div>
         )}

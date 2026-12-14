@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -39,14 +40,17 @@ import {
   Network,
   Pipette,
   Plus,
+  Redo2,
   Shapes,
   Smile,
   SquareDashed,
+  Undo2,
 } from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
 import { parentOf, useVault } from "../../state/vault";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
+import { rememberColor, useSettings } from "../../state/settings";
 import { useUi, type MenuItem } from "../../state/ui";
 import { api, fileUrl, openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
@@ -439,6 +443,9 @@ function CanvasFlow({
   const flow = useReactFlow<FlowNode, Edge>();
   const docRef = useRef<CanvasDoc>(initial);
   const history = useRef(new CanvasHistory()).current;
+  useSyncExternalStore(history.subscribe, () => history.version);
+  const canUndo = history.canUndo,
+    canRedo = history.canRedo;
   /** The card the next commit's change was typed in (typing in one card is one undo step). */
   const typingRef = useRef<string | null>(null);
   const onText = useCallback((id: string, text: string) => {
@@ -655,8 +662,29 @@ function CanvasFlow({
   };
   const pasteCount = useRef(0);
 
+  const undoStep = () => {
+    commitRef.current();
+    const doc = history.undo(docRef.current);
+    if (doc) showDoc(doc);
+  };
+  const redoStep = () => {
+    commitRef.current();
+    const doc = history.redo(docRef.current);
+    if (doc) showDoc(doc);
+  };
+  /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
+  const undoKey = (e: ReactKeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return false;
+    const key = e.key.toLowerCase();
+    if (key !== "z" && key !== "y") return false;
+    // Handled here: the menu bar's Edit › Undo mustn't also act on the page.
+    e.preventDefault();
+    if (key === "z" && !e.shiftKey) undoStep();
+    else redoStep();
+    return true;
+  };
   // Keys work only while the canvas has the focus (a card, a connection or the canvas itself), never
-  // while typing in a card or anywhere else in the window.
+  // while typing in a card or anywhere else in the window. The canvas's toolbar takes ⌘Z and ⇧⌘Z too.
   const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (presenting || isTyping(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -668,14 +696,8 @@ function CanvasFlow({
       // The focused card is about to go: keep the keyboard on the canvas for ⌘Z.
       hostRef.current?.focus({ preventScroll: true });
       void flow.deleteElements({ nodes, edges });
-    } else if (mod && key === "z") {
-      commitRef.current();
-      const doc = e.shiftKey ? history.redo(docRef.current) : history.undo(docRef.current);
-      if (doc) showDoc(doc);
-    } else if (mod && key === "y") {
-      commitRef.current();
-      const doc = history.redo(docRef.current);
-      if (doc) showDoc(doc);
+    } else if (undoKey(e)) {
+      return;
     } else if (mod && key === "c") {
       commitRef.current();
       const clip = clipOf(docRef.current, selectedIds());
@@ -836,11 +858,36 @@ function CanvasFlow({
       input.click();
     }
   };
-  const colorItems = (current: string | undefined, apply: (c: string | undefined) => void): MenuItem[] => {
-    const same = (value: string) => current?.toLowerCase() === value.toLowerCase();
-    const custom = current && !COLOR_SWATCHES.some((s) => same(s.value)) ? colorOf(current) : undefined;
+  /**
+   * The Colour menu: recent colours, no colour, the swatches, the current custom colour and the picker.
+   * `uniform` is false when the targets have different colours, so none is ticked.
+   */
+  const colorItems = (
+    current: string | undefined,
+    set: (c: string | undefined) => void,
+    uniform = true,
+    noneLabel = "No colour",
+  ): MenuItem[] => {
+    const apply = (c: string | undefined) => {
+      if (c) rememberColor(c);
+      set(c);
+    };
+    const same = (value: string) => uniform && current?.toLowerCase() === value.toLowerCase();
+    const named = (value: string) => COLOR_SWATCHES.find((s) => s.value.toLowerCase() === value.toLowerCase());
+    const recent = useSettings
+      .getState()
+      .recentColors.map((value) => ({ value, hex: colorOf(value) }))
+      .filter((x): x is { value: string; hex: string } => !!x.hex);
+    const custom = uniform && current && !named(current) ? colorOf(current) : undefined;
     return [
-      { label: "No colour", checked: !colorOf(current), action: () => apply(undefined) },
+      ...(recent.length ? [{ label: "Recent", disabled: true }] : []),
+      ...recent.map((x) => ({
+        label: named(x.value)?.name ?? x.hex,
+        icon: swatch(x.hex),
+        action: () => apply(x.value),
+      })),
+      ...(recent.length ? [{ label: "", separator: true }] : []),
+      { label: noneLabel, checked: uniform && !colorOf(current), action: () => apply(undefined) },
       ...COLOR_SWATCHES.map((s) => ({
         label: s.name,
         icon: swatch(s.hex),
@@ -848,7 +895,8 @@ function CanvasFlow({
         action: () => apply(s.value),
       })),
       ...(custom ? [{ label: custom, icon: swatch(custom), checked: true, action: () => apply(custom) }] : []),
-      { label: "Custom colour…", icon: <Pipette size={14} />, action: () => pickColor(current, apply) },
+      // The picker remembers only the colour it settles on (onChange below), not each one on the way.
+      { label: "Custom colour…", icon: <Pipette size={14} />, action: () => pickColor(current, set) },
     ];
   };
 
@@ -856,11 +904,39 @@ function CanvasFlow({
     e.preventDefault();
     const node = n.data.node;
     const items: MenuItem[] = [];
-    if (node.type === "file" && node.file)
+    // Right-clicking one of several selected cards styles them all (and colours the selected connections).
+    const selected = nodesRef.current.filter((x) => x.selected).map((x) => x.data.node);
+    const many = n.selected && selected.length > 1;
+    const targets = many ? selected : [node];
+    const texts = targets.filter((x) => x.type === "text");
+    const targetEdges = many ? edgesRef.current.filter((x) => x.selected).map((x) => x.id) : [];
+    /** The value every target has, or undefined when they differ. */
+    const shared = <T,>(of: (x: CanvasNode) => T, among: CanvasNode[] = targets): T | undefined => {
+      const first = among.length ? of(among[0]) : undefined;
+      return among.every((x) => of(x) === first) ? first : undefined;
+    };
+    const setTargets = (ids: string[], key: string, value: unknown, fallback?: unknown) => {
+      const set = new Set(ids);
+      setNodes((ns) =>
+        ns.map((x) =>
+          set.has(x.id) ? { ...x, data: { ...x.data, node: withField(x.data.node, key, value, fallback) } } : x,
+        ),
+      );
+      queueMicrotask(() => commitRef.current());
+    };
+    if (many)
+      items.push(
+        {
+          label: `${targets.length} cards${targetEdges.length ? `, ${targetEdges.length} connections` : ""}`,
+          disabled: true,
+        },
+        { label: "", separator: true },
+      );
+    if (!many && node.type === "file" && node.file)
       items.push({ label: "Open file", action: () => void useWorkspace.getState().open(node.file!, { newTab: true }) });
-    if (node.type === "link" && node.url)
+    if (!many && node.type === "link" && node.url)
       items.push({ label: "Open link in browser", action: () => void openExternal(node.url!) });
-    if (node.type === "group")
+    if (!many && node.type === "group")
       items.push({
         label: "Rename group",
         action: async () => {
@@ -868,20 +944,17 @@ function CanvasFlow({
           if (label !== null) setNodeField(node.id, { label });
         },
       });
-    if (node.type === "text") {
-      const shape = isShape(node.shape) ? node.shape : undefined;
-      const setNode = (key: string, value: unknown, fallback?: unknown) => {
-        setNodes((ns) =>
-          ns.map((x) =>
-            x.id === node.id ? { ...x, data: { ...x.data, node: withField(x.data.node, key, value, fallback) } } : x,
-          ),
-        );
-        queueMicrotask(() => commitRef.current());
-      };
+    if (texts.length) {
+      const ids = texts.map((x) => x.id);
+      const setNode = (key: string, value: unknown, fallback?: unknown) => setTargets(ids, key, value, fallback);
+      const shape = shared((x) => (isShape(x.shape) ? x.shape : undefined), texts);
+      const sameShape = texts.every((x) => (isShape(x.shape) ? x.shape : undefined) === shape);
+      const icon = shared((x) => x.icon, texts);
+      const sameIcon = texts.every((x) => x.icon === icon);
       items.push({
         label: "Shape",
         children: [
-          { label: "Card (no shape)", checked: !shape, action: () => setNode("shape", undefined) },
+          { label: "Card (no shape)", checked: sameShape && !shape, action: () => setNode("shape", undefined) },
           ...SHAPE_GROUPS.map((g) => ({
             label: g,
             children: SHAPES.filter((sh) => sh.group === g).map((sh) => ({
@@ -895,65 +968,118 @@ function CanvasFlow({
       items.push({
         label: "Icon",
         children: [
-          { label: "No icon", checked: !node.icon, action: () => setNode("icon", undefined) },
+          { label: "No icon", checked: sameIcon && !icon, action: () => setNode("icon", undefined) },
           ...ICON_NAMES.map((name) => {
             const Glyph = ICONS[name];
             return {
               label: iconLabel(name),
               icon: <Glyph size={16} strokeWidth={1.75} />,
-              checked: node.icon === name,
+              checked: icon === name,
               action: () => setNode("icon", name),
             };
           }),
         ],
       });
-      if (shape)
+      if (texts.some((x) => isShape(x.shape))) {
+        const border = shared((x) => x.border ?? "solid", texts);
         items.push({
           label: "Border",
           children: BORDERS.map((b) => ({
             label: b[0].toUpperCase() + b.slice(1),
-            checked: (node.border ?? "solid") === b,
+            checked: border === b,
             action: () => setNode("border", b, "solid"),
           })),
         });
+      }
     }
+    const color = shared((x) => x.color);
     items.push(
-      { label: "Colour", children: colorItems(node.color, (c) => setNodeField(node.id, { color: c })) },
+      {
+        label: "Colour",
+        children: colorItems(
+          color,
+          (c) => {
+            if (targetEdges.length) setEdgesField(targetEdges, { color: c });
+            setTargets(
+              targets.map((x) => x.id),
+              "color",
+              c,
+            );
+          },
+          targets.every((x) => x.color === color),
+        ),
+      },
       { label: "", separator: true },
     );
-    items.push({ label: "Duplicate", shortcut: "⌘D", action: () => duplicate(new Set([node.id])) });
+    items.push({
+      label: "Duplicate",
+      shortcut: "⌘D",
+      action: () => duplicate(new Set(targets.map((x) => x.id))),
+    });
     items.push({
       label: "Delete",
       danger: true,
-      action: () => onNodesChange(new NodeChangeset<FlowNode>([{ type: "remove", id: node.id }])),
+      action: () =>
+        onNodesChange(new NodeChangeset<FlowNode>(targets.map((x) => ({ type: "remove" as const, id: x.id })))),
     });
     useUi.getState().showMenu(e.clientX, e.clientY, items);
+  };
+
+  /** Sets fields on the connections `ids` in one step; `patch` may depend on each connection. */
+  const setEdgesField = (
+    ids: string[],
+    patch: Partial<CanvasEdge> | ((edge: CanvasEdge) => Partial<CanvasEdge>),
+    fallback?: Record<string, unknown>,
+  ) => {
+    const set = new Set(ids);
+    setEdges((es) =>
+      es.map((x) => {
+        if (!set.has(x.id)) return x;
+        let orig = { ...((x.data?.edge as CanvasEdge) ?? {}) } as CanvasEdge;
+        const fields = typeof patch === "function" ? patch(orig) : patch;
+        for (const [k, v] of Object.entries(fields)) orig = withField(orig, k, v, fallback?.[k]);
+        const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
+        const next = toFlowEdge(orig, byId);
+        const loaded = (x.data as DiagramEdgeData | undefined)?.loaded;
+        return {
+          ...next,
+          data: { ...(next.data as DiagramEdgeData), loaded },
+          sourceHandle: x.sourceHandle,
+          targetHandle: x.targetHandle,
+        };
+      }),
+    );
+    queueMicrotask(() => commitRef.current());
   };
 
   const onEdgeContextMenu = (e: ReactMouseEvent, edge: Edge) => {
     e.preventDefault();
     const current = (edge.data?.edge as CanvasEdge | undefined) ?? ({} as CanvasEdge);
-    const ends = edgeEnds(current);
-    const setEdgeField = (patch: Partial<CanvasEdge>, fallback?: Record<string, unknown>) => {
-      setEdges((es) =>
-        es.map((x) => {
-          if (x.id !== edge.id) return x;
-          let orig = { ...((x.data?.edge as CanvasEdge) ?? {}) } as CanvasEdge;
-          for (const [k, v] of Object.entries(patch)) orig = withField(orig, k, v, fallback?.[k]);
-          const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-          const next = toFlowEdge(orig, byId);
-          const loaded = (x.data as DiagramEdgeData | undefined)?.loaded;
-          return {
-            ...next,
-            data: { ...(next.data as DiagramEdgeData), loaded },
-            sourceHandle: x.sourceHandle,
-            targetHandle: x.targetHandle,
-          };
-        }),
-      );
-      queueMicrotask(() => commitRef.current());
+    // Right-clicking one of several selected connections styles them all.
+    const selected = edgesRef.current.filter((x) => x.selected);
+    const many = !!edge.selected && selected.length > 1;
+    const targets = (many ? selected : [edge]).map(
+      (x) => (x.data?.edge as CanvasEdge | undefined) ?? ({} as CanvasEdge),
+    );
+    const ids = many ? selected.map((x) => x.id) : [edge.id];
+    const setEdgeField = (
+      patch: Partial<CanvasEdge> | ((edge: CanvasEdge) => Partial<CanvasEdge>),
+      fallback?: Record<string, unknown>,
+    ) => setEdgesField(ids, patch, fallback);
+    /** The value every target has, or undefined when they differ. */
+    const shared = <T,>(of: (x: CanvasEdge) => T): T | undefined => {
+      const first = of(targets[0]);
+      return targets.every((x) => of(x) === first) ? first : undefined;
     };
-    useUi.getState().showMenu(e.clientX, e.clientY, [
+    const route = shared((x) => x.route ?? "curved");
+    const line = shared((x) => x.line ?? "solid");
+    const fromEnd = shared((x) => edgeEnds(x).from);
+    const toEnd = shared((x) => edgeEnds(x).to);
+    const thickness = shared((x) => x.thickness ?? 2);
+    const color = shared((x) => x.color);
+    const labelColor = shared((x) => x.labelColor as string | undefined);
+    const hasLabels = targets.some((x) => x.label || x.fromLabel || x.toLabel);
+    const single: MenuItem[] = [
       {
         label: "Edit label",
         action: async () => {
@@ -989,6 +1115,14 @@ function CanvasFlow({
           setEdgeField({ fromLabel: fromLabel || undefined, toLabel: toLabel || undefined });
         },
       },
+    ];
+    useUi.getState().showMenu(e.clientX, e.clientY, [
+      ...(many
+        ? [
+            { label: `${ids.length} connections`, disabled: true },
+            { label: "", separator: true },
+          ]
+        : single),
       {
         label: "Path",
         children: [
@@ -997,7 +1131,7 @@ function CanvasFlow({
           ["Around cards", "orthogonal"],
         ].map(([label, r]) => ({
           label,
-          checked: (current.route ?? "curved") === r,
+          checked: route === r,
           action: () => setEdgeField({ route: r }, { route: "curved" }),
         })),
       },
@@ -1005,7 +1139,7 @@ function CanvasFlow({
         label: "Line",
         children: LINES.map((l) => ({
           label: l[0].toUpperCase() + l.slice(1),
-          checked: (current.line ?? "solid") === l,
+          checked: line === l,
           action: () => setEdgeField({ line: l }, { line: "solid" }),
         })),
       },
@@ -1013,7 +1147,7 @@ function CanvasFlow({
         label: "Start",
         children: ENDS.map((x) => ({
           label: x.label,
-          checked: ends.from === x.name,
+          checked: fromEnd === x.name,
           action: () => setEdgeField({ fromEnd: x.name }, { fromEnd: "none" }),
         })),
       },
@@ -1021,7 +1155,7 @@ function CanvasFlow({
         label: "End",
         children: ENDS.map((x) => ({
           label: x.label,
-          checked: ends.to === x.name,
+          checked: toEnd === x.name,
           action: () => setEdgeField({ toEnd: x.name }, { toEnd: "arrow" }),
         })),
       },
@@ -1029,7 +1163,10 @@ function CanvasFlow({
         label: "Reverse direction",
         action: () =>
           setEdgeField(
-            { fromEnd: ends.to, toEnd: ends.from, fromLabel: current.toLabel, toLabel: current.fromLabel },
+            (x) => {
+              const ends = edgeEnds(x);
+              return { fromEnd: ends.to, toEnd: ends.from, fromLabel: x.toLabel, toLabel: x.fromLabel };
+            },
             { fromEnd: "none", toEnd: "arrow" },
           ),
       },
@@ -1041,16 +1178,36 @@ function CanvasFlow({
           ["Thick", 4],
         ].map(([label, w]) => ({
           label: label as string,
-          checked: (current.thickness ?? 2) === w,
+          checked: thickness === w,
           action: () => setEdgeField({ thickness: w as number }, { thickness: 2 }),
         })),
       },
-      { label: "Colour", children: colorItems(current.color, (c) => setEdgeField({ color: c })) },
+      {
+        label: "Colour",
+        children: colorItems(
+          color,
+          (c) => setEdgeField({ color: c }),
+          targets.every((x) => x.color === color),
+        ),
+      },
+      ...(hasLabels
+        ? [
+            {
+              label: "Label colour",
+              children: colorItems(
+                labelColor,
+                (c) => setEdgeField({ labelColor: c }),
+                targets.every((x) => x.labelColor === labelColor),
+                "Same as text",
+              ),
+            },
+          ]
+        : []),
       { label: "", separator: true },
       {
-        label: "Delete connection",
+        label: many ? "Delete connections" : "Delete connection",
         danger: true,
-        action: () => onEdgesChange(new EdgeChangeset<Edge>([{ type: "remove", id: edge.id }])),
+        action: () => onEdgesChange(new EdgeChangeset<Edge>(ids.map((id) => ({ type: "remove" as const, id })))),
       },
     ]);
   };
@@ -1202,11 +1359,19 @@ function CanvasFlow({
         }}
         onChange={(e) => {
           window.clearTimeout(colorTimer.current);
+          rememberColor(e.currentTarget.value);
           applyColor.current?.(e.currentTarget.value);
         }}
       />
       {tools && (
         <CanvasTools
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={undoStep}
+          onRedo={redoStep}
+          onKeyDown={(e) => {
+            if (!presenting && !isTyping(e.target)) undoKey(e);
+          }}
           onCard={() => addNode({ type: "text", text: "" })}
           onPalette={(item) => {
             const card = paletteCard(item);
@@ -1353,6 +1518,11 @@ function CanvasFlow({
 }
 
 function CanvasTools({
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onKeyDown,
   onCard,
   onPalette,
   onGroup,
@@ -1363,6 +1533,11 @@ function CanvasTools({
   host,
 }: {
   onCard(): void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo(): void;
+  onRedo(): void;
+  onKeyDown(e: ReactKeyboardEvent): void;
   onPalette(item: PaletteItem): void;
   onGroup(): void;
   onFile(): void;
@@ -1377,7 +1552,13 @@ function CanvasTools({
   const toggle = (kind: PaletteKind, button: HTMLElement) =>
     setPalette(palette?.kind === kind ? null : { anchor: button.getBoundingClientRect(), kind });
   return createPortal(
-    <span className="canvas-tools">
+    <span className="canvas-tools" onKeyDown={onKeyDown}>
+      <IconButton label="Undo" title="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
+        <Undo2 size={14} />
+      </IconButton>
+      <IconButton label="Redo" title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}>
+        <Redo2 size={14} />
+      </IconButton>
       <Button onClick={onCard} title="Add a text card (or double-click the canvas)">
         <Plus size={14} /> Card
       </Button>

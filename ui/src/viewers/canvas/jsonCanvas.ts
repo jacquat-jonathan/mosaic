@@ -49,6 +49,8 @@ export interface CanvasEdge {
   thickness?: number;
   /** Mosaic diagrams: "curved" (default), "straight", or "orthogonal" (around other cards). */
   route?: string;
+  /** Mosaic diagrams: a colour (preset or hex) that tints and outlines the connection's labels. */
+  labelColor?: string;
   [extra: string]: unknown;
 }
 

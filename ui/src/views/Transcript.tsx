@@ -2,6 +2,7 @@ import { memo, type MouseEvent } from "react";
 import { Button, Notice } from "../design-system/components";
 import { ToolActivity, TranscriptMessage } from "../design-system/patterns";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
+import { offerIfAmbiguous } from "../linkChoices";
 import { resolveLink } from "../links";
 import type { ChatItem } from "../state/chat";
 import { useVault } from "../state/vault";
@@ -108,6 +109,7 @@ export function openTranscriptLink(e: MouseEvent, onError?: (cause: unknown) => 
   handleRenderedLinkClick(e, {
     resolve: (target, markdown) => resolveLink(target, entries, null, aliases, markdown),
     openNote,
+    onOpen: (target, markdown, path, newTab) => offerIfAmbiguous(target, markdown, null, path, newTab),
     onError,
   });
 }

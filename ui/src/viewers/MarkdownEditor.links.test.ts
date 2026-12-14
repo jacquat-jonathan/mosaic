@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import type { Entry } from "../ipc/types";
+import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { editorContextFor } from "./MarkdownEditor";
@@ -21,6 +22,33 @@ test("a Markdown link click resolves relative to the note and keeps # in file na
   // A wikilink still splits off the heading, and an exact vault path wins for it, as in the index.
   await ctx.openLink("Note#Section", false);
   expect(open).toHaveBeenLastCalledWith("Note.md", expect.anything());
+});
+
+test("an ambiguous wikilink opens the nearest note and offers the others", async () => {
+  useVault.setState({
+    entries: entries("Archive/Plan.md", "Projects/Plan.md", "Projects/Mosaic/Plan.md", "Projects/A.md", "Ideas.md"),
+    aliases: [],
+  });
+  useUi.setState({ message: null, picker: null });
+  const open = vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue(undefined);
+  const ctx = editorContextFor("Projects/A.md");
+  await ctx.openLink("Plan#Goals", false);
+  expect(open).toHaveBeenLastCalledWith("Projects/Plan.md", expect.anything());
+  const message = useUi.getState().message!;
+  expect(message.text).toBe("3 notes are named “Plan” — opened Projects/Plan");
+  expect(message.action?.label).toBe("Open another…");
+  message.action!.run();
+  const picker = useUi.getState().picker!;
+  // Nearest first: Projects/Mosaic is 1 step away, Archive 2.
+  expect(picker.items.map((i) => i.label)).toEqual(["Projects/Mosaic/Plan", "Archive/Plan"]);
+  picker.onPick(picker.items[1]);
+  expect(open).toHaveBeenLastCalledWith("Archive/Plan.md", { newTab: false });
+
+  // An exact path or a unique name opens without a message.
+  useUi.setState({ message: null });
+  await ctx.openLink("Archive/Plan", false);
+  await ctx.openLink("Ideas", false);
+  expect(useUi.getState().message).toBeNull();
 });
 
 test("completion offers a Markdown link for names a wikilink can't hold", () => {

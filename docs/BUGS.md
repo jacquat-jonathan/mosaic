@@ -44,6 +44,7 @@ case ran with `node --experimental-strip-types`.
 | B-14 | Low | Empty frontmatter (`---` / `---`) is not recognised | Fixed in 0.29.0 |
 | B-15 | Low | File names containing a backslash are listed but cannot be read (suspected broader effect) | Fixed by 0.30.0 (no changelog line) |
 | B-16 | Low | ICS export has no line folding and does not escape `\r` (suspected) | Fixed by 0.30.0 (no changelog line) |
+| B-17 | Medium | A wikilink to a name several notes share can open the wrong one (reported after the audit) | Fixed (Unreleased) |
 
 ---
 
@@ -276,6 +277,8 @@ case ran with `node --experimental-strip-types`.
 - **Expected:** Same answer in both.
 - **Actual:** Rust `ab/Same.md`, UI `é/Same.md`. The fixture file has no non-ASCII case, so tests pass.
 - **Confidence:** Confirmed.
+- **Since:** the length tie-break now applies only between notes at the same folder distance (see
+  B-17); both sides count Unicode scalars, then use code point order.
 
 ## B-14 — Empty frontmatter is not recognised
 
@@ -314,6 +317,26 @@ case ran with `node --experimental-strip-types`.
 - **Expected:** Folded lines; no bare CR.
 - **Actual (from reading):** Long single lines; bare CR kept.
 - **Confidence:** Suspected (not run against a third-party importer).
+
+## B-17 — A wikilink to a shared name can open the wrong note
+
+Reported by a user after the audit; not part of the `45ed838` review.
+
+- **Severity:** Medium (a link silently opens, and backlinks and renames follow, a different note)
+- **Location:** `crates/mosaic-core/src/links.rs` (`FileSet::lookup`), `ui/src/links.ts` (`lookup`),
+  `crates/mosaic-core/src/api.rs` (`link_sources`, `rewrite_links`)
+- **What went wrong:** with two notes of the same name, `[[Plan]]` outside the source's own folder went
+  to the shortest path anywhere in the vault, even when the other `Plan` sat right next to the source.
+  A rename or move could also change where an existing link went without rewriting it: renaming an
+  unrelated note to `Plan` in the source's folder captured the link.
+- **Fix:** among same-named notes the one nearest in the folder tree wins (steps up to the common
+  folder, then down; ties: shortest path, then code point order); otherwise resolution still matches
+  Obsidian. Links Mosaic writes use the bare name only when Obsidian's rule picks the same note.
+  Clicking an ambiguous link opens the nearest and offers the others. A move or rename re-checks
+  every link that names a moved file's name and rewrites those it would turn to another note.
+- **Tests:** shared cases in `fixtures/links.json`; `api::tests::renaming_an_unrelated_note_to_a_taken_name_doesnt_capture_its_links`,
+  `moving_a_note_keeps_its_bare_links_on_their_notes_by_distance`,
+  `moving_a_folder_keeps_links_from_outside_on_the_same_notes`.
 
 ---
 

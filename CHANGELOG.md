@@ -4,6 +4,8 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Links to a name several notes share open the nearest one:** when two notes have the same name, `[[Plan]]` now opens the one closest to the note you are in, instead of whichever has the shortest path anywhere in the vault; backlinks, the graph and link updates follow the same rule. Clicking such a link says which one opened and offers **Open another…** to pick a different one. Renaming or moving a note no longer makes existing links quietly point at a different note of the same name: they are rewritten to keep pointing where they did. Links Mosaic writes stay correct in Obsidian.
+
 ## 1.1.1 — 2026-12-11
 
 - **Organise your to-do list into custom sections:** create, rename, collapse, reorder and remove sections in your to-do list, and drag any task row to reorder it or move it into another section. Removing a section moves its tasks back to the unsectioned list instead of deleting them.

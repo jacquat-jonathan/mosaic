@@ -51,6 +51,7 @@ import { useUi, type MenuItem } from "../../state/ui";
 import { api, fileUrl, openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
+import { offerIfAmbiguous } from "../../linkChoices";
 import { handleRenderedLinkClick, renderMarkdown } from "../../markdown";
 import { renderBlocksIn } from "../../editor/blocks";
 import { CodeEditor } from "../CodeEditor";
@@ -1632,6 +1633,7 @@ function useLinkClicks(canvasPath: string) {
     const handled = handleRenderedLinkClick(e, {
       resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, canvasPath, [], markdown),
       openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+      onOpen: (target, markdown, path, newTab) => offerIfAmbiguous(target, markdown, canvasPath, path, newTab),
     });
     if (handled) e.stopPropagation();
   };

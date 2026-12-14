@@ -1,8 +1,13 @@
-//! Obsidian-compatible link resolution. Mirrors `ui/src/links.ts`; keep the two in sync.
+//! Link resolution. Mirrors `ui/src/links.ts`; keep the two in sync (both are tested against
+//! `fixtures/links.json`).
 //!
-//! Rules: case-insensitive; `.md` optional for notes; an exact vault path wins, then a file in the
-//! source note's folder, then the shortest path (fewest Unicode scalars; ties in code point order). Markdown links try the path
-//! relative to the source first. Aliases from frontmatter resolve as a last resort.
+//! It matches Obsidian, except that among several notes with the same name the nearest wins:
+//! case-insensitive; `.md` optional for notes; an exact vault path wins, then, among the files whose
+//! path ends with the target, the one whose folder is fewest steps from the source note's folder in
+//! the folder tree (up to the common ancestor, then down; the root when there is no source), then
+//! the shortest path (fewest Unicode scalars), then code point order. A file in the source's own
+//! folder is distance 0. Markdown links try the path relative to the source first. Aliases from
+//! frontmatter resolve as a last resort.
 
 use std::collections::HashMap;
 
@@ -80,34 +85,73 @@ impl FileSet {
         fs
     }
 
+    /// The same files and aliases with every path passed through `map`: the vault after a move.
+    pub fn mapped(&self, map: impl Fn(&str) -> String) -> FileSet {
+        let paths: Vec<String> = self.by_lower_path.values().map(|p| map(p)).collect();
+        let aliases: Vec<(&str, String)> = self
+            .aliases
+            .iter()
+            .map(|(a, p)| (a.as_str(), map(p)))
+            .collect();
+        FileSet::new(
+            paths.iter().map(String::as_str),
+            aliases.iter().map(|(a, p)| (*a, p.as_str())),
+        )
+    }
+
     pub fn contains(&self, path: &str) -> bool {
         self.by_lower_path.contains_key(&fold(path))
     }
 
-    fn lookup(&self, name: &str, from_dir: &str) -> Option<String> {
+    /// An exact vault path, else the files whose path ends with `/name`, nearest to `from_dir`
+    /// first (see the module comment). With `legacy`, the old order instead: a file in `from_dir`
+    /// first, then the shortest path; links Mosaic writes must read the same under both.
+    fn lookup(&self, name: &str, from_dir: &str, legacy: bool) -> Vec<String> {
         if let Some(p) = self.by_lower_path.get(name) {
-            return Some(p.clone());
+            return vec![p.clone()];
         }
-        let candidates = self.by_name.get(file_name(name))?;
+        let Some(candidates) = self.by_name.get(file_name(name)) else {
+            return Vec::new();
+        };
         let suffix = format!("/{name}");
-        let matches: Vec<&String> = candidates
+        let from_dir = fold(from_dir);
+        // `candidates` is already in shortest-path, then code point, order; a stable sort keeps it.
+        let mut matches: Vec<(usize, &String)> = candidates
             .iter()
             .filter(|p| fold(p).ends_with(&suffix))
+            .map(|p| {
+                let dir = fold(parent(p));
+                let rank = if legacy {
+                    usize::from(dir != from_dir)
+                } else {
+                    folder_distance(&from_dir, &dir)
+                };
+                (rank, p)
+            })
             .collect();
-        let from_dir = fold(from_dir);
-        matches
-            .iter()
-            .find(|p| fold(parent(p)) == from_dir)
-            .or_else(|| matches.first())
-            .map(|p| (*p).clone())
+        matches.sort_by_key(|(rank, _)| *rank);
+        matches.into_iter().map(|(_, p)| p.clone()).collect()
     }
 
-    /// Resolves a link target written in `from` (a vault path), or `None` if unresolved.
-    pub fn resolve(&self, target: &str, from: Option<&str>, markdown: bool) -> Option<String> {
+    /// Every file `target` could mean, the one it resolves to first; empty when it resolves to
+    /// nothing but (perhaps) an alias. More than one only for a name or path suffix that several
+    /// files share.
+    pub fn matches(&self, target: &str, from: Option<&str>, markdown: bool) -> Vec<String> {
+        self.matches_with(target, from, markdown, false).0
+    }
+
+    /// The matches, and the key to look up as an alias when there are none.
+    fn matches_with(
+        &self,
+        target: &str,
+        from: Option<&str>,
+        markdown: bool,
+        legacy: bool,
+    ) -> (Vec<String>, Option<String>) {
         let from_dir = from.map(parent).unwrap_or("");
         let mut t = target.trim().replace('\\', "/");
         if t.is_empty() {
-            return from.map(str::to_string);
+            return (from.map(str::to_string).into_iter().collect(), None);
         }
         if let Some(stripped) = t.strip_prefix("./") {
             t = stripped.to_string();
@@ -119,25 +163,51 @@ impl FileSet {
                 let lower = fold(&rel);
                 for name in candidates(&lower) {
                     if let Some(p) = self.by_lower_path.get(&name) {
-                        return Some(p.clone());
+                        return (vec![p.clone()], None);
                     }
                 }
             }
             if t.starts_with("../") {
-                return None;
+                return (Vec::new(), None);
             }
         }
         let lower = fold(&t);
         for name in candidates(&lower) {
-            if let Some(p) = self.lookup(&name, from_dir) {
-                return Some(p);
+            let found = self.lookup(&name, from_dir, legacy);
+            if !found.is_empty() {
+                return (found, None);
             }
         }
-        if !lower.contains('/') {
-            return self.aliases.get(&lower).cloned();
-        }
-        None
+        (Vec::new(), (!lower.contains('/')).then_some(lower))
     }
+
+    fn resolve_with(
+        &self,
+        target: &str,
+        from: Option<&str>,
+        markdown: bool,
+        legacy: bool,
+    ) -> Option<String> {
+        let (found, alias) = self.matches_with(target, from, markdown, legacy);
+        match found.into_iter().next() {
+            Some(p) => Some(p),
+            None => alias.and_then(|a| self.aliases.get(&a).cloned()),
+        }
+    }
+
+    /// Resolves a link target written in `from` (a vault path), or `None` if unresolved.
+    pub fn resolve(&self, target: &str, from: Option<&str>, markdown: bool) -> Option<String> {
+        self.resolve_with(target, from, markdown, false)
+    }
+}
+
+/// Steps between two folders (folded, `/`-separated, "" for the root) in the folder tree: up from
+/// `a` to their deepest common ancestor, then down to `b`.
+fn folder_distance(a: &str, b: &str) -> usize {
+    let a: Vec<&str> = a.split('/').filter(|s| !s.is_empty()).collect();
+    let b: Vec<&str> = b.split('/').filter(|s| !s.is_empty()).collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    a.len() - common + b.len() - common
 }
 
 fn candidates(lower: &str) -> Vec<String> {
@@ -148,7 +218,9 @@ fn candidates(lower: &str) -> Vec<String> {
     }
 }
 
-/// Link text to write for `path` from `from`: the shortest form that resolves back to it.
+/// Link text to write for `path` from `from`: the bare name when it resolves back to `path` both
+/// under the nearest-note rule and under the older one (same folder, else shortest path), which
+/// Obsidian and earlier Mosaic use; otherwise the vault path.
 pub fn wiki_text_for(files: &FileSet, path: &str, from: Option<&str>) -> String {
     let is_note = path.to_lowercase().ends_with(".md");
     let strip = |s: &str| {
@@ -159,7 +231,9 @@ pub fn wiki_text_for(files: &FileSet, path: &str, from: Option<&str>) -> String 
         }
     };
     let short = strip(file_name(path));
-    if files.resolve(&short, from, false).as_deref() == Some(path) {
+    if files.resolve(&short, from, false).as_deref() == Some(path)
+        && files.resolve_with(&short, from, false, true).as_deref() == Some(path)
+    {
         short
     } else {
         strip(path)

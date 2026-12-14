@@ -201,6 +201,9 @@ export interface RenderedLinkOptions {
   /** Opens a resolved vault path; ⌘-click asks for a new tab. */
   openNote(path: string, newTab: boolean): unknown;
   onError?(cause: unknown): void;
+  /** Called once `openNote` has been asked to open `path` for a link written as `target`, e.g. to
+   * offer the other notes an ambiguous link could mean (`offerIfAmbiguous`). */
+  onOpen?(target: string, markdown: boolean, path: string, newTab: boolean): void;
 }
 
 /**
@@ -210,7 +213,7 @@ export interface RenderedLinkOptions {
  */
 export function handleRenderedLinkClick(
   event: Pick<MouseEvent, "target" | "metaKey" | "preventDefault">,
-  { resolve, openNote, onError }: RenderedLinkOptions,
+  { resolve, openNote, onError, onOpen }: RenderedLinkOptions,
 ): boolean {
   if (!(event.target instanceof Element)) return false;
   const link = event.target.closest("[data-target], a, area");
@@ -221,21 +224,23 @@ export function handleRenderedLinkClick(
   if (target === null && (href === null || link.hasAttribute("download"))) return false;
   event.preventDefault();
   const fail = (cause: unknown) => onError?.(cause);
-  const open = (path: string | null) => {
+  const open = (written: string, markdown: boolean) => {
+    const path = resolve(written, markdown);
     if (path === null) return;
     try {
       const opening = openNote(path, event.metaKey);
       if (opening instanceof Promise) opening.catch(fail);
+      onOpen?.(written, markdown, path, event.metaKey);
     } catch (cause) {
       fail(cause);
     }
   };
-  if (target !== null) open(resolve(target, false));
+  if (target !== null) open(target, false);
   else if (href && /^(https?|mailto):/i.test(href)) void openExternal(href).catch(fail);
   else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("#")) {
     const path = href.replace(/[?#].*$/, "");
     const decoded = decodeLinkUrl(path);
-    if (decoded) open(resolve(decoded, true));
+    if (decoded) open(decoded, true);
   }
   return true;
 }

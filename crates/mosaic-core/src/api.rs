@@ -6,7 +6,9 @@ use crate::history::{Action, History, Source, Version};
 use crate::index::{Backlink, Index, LinkGraph, OutLink, SearchHit, SyncPlan, SyncStats, TagCount};
 use crate::index_health::{Health, IndexHealth, IndexProblem, IndexStatus};
 use crate::kind::FileKind;
-use crate::links::{FileSet, encode_url_text, markdown_url_for, wiki_safe, wiki_text_for};
+use crate::links::{
+    FileSet, encode_url_text, link_key, markdown_url_for, wiki_safe, wiki_text_for,
+};
 use crate::parse::{self, Heading, LinkKind};
 use crate::planner::PlannerService;
 use crate::settings::{Access, AgentRule, Settings, access_for, path_key, rule_covers};
@@ -2102,6 +2104,20 @@ impl LinkService {
     }
 }
 
+/// Where a move of `from` to `to` puts `path`: `to` for `from` itself, the same place under `to`
+/// for what is inside it, and nowhere else for the rest.
+fn move_map<'a>(from: &'a str, to: &'a str) -> impl Fn(&str) -> String + 'a {
+    move |p: &str| {
+        if p == from {
+            to.to_string()
+        } else if let Some(rest) = p.strip_prefix(from).and_then(|r| r.strip_prefix('/')) {
+            format!("{to}/{rest}")
+        } else {
+            p.to_string()
+        }
+    }
+}
+
 impl FileService {
     /// Moves or renames a file or folder. With `update_links`, every link pointing at a moved file
     /// (and relative Markdown links inside moved notes) is rewritten, as Obsidian does.
@@ -2132,16 +2148,43 @@ impl FileService {
         })
     }
 
-    /// The notes whose links a move of `moved` rewrites: their backlinks, and the moved notes.
-    fn link_sources(&self, moved: &[String]) -> Result<BTreeSet<String>> {
+    /// The notes whose links a move of `moved` rewrites: their backlinks, the moved notes, and
+    /// notes with a link that the move would turn to another file. Such a link names a moved
+    /// file's name but meant a note that stays: the moved file may now be the nearest note of that
+    /// name (or the only file of that name, before an alias), so the link is rewritten to keep
+    /// pointing where it did.
+    fn link_sources(
+        &self,
+        moved: &[String],
+        map_path: &dyn Fn(&str) -> String,
+    ) -> Result<BTreeSet<String>> {
         let index = self.index();
         let mut sources = BTreeSet::new();
+        let mut keys = BTreeSet::new();
         for p in moved {
             for b in index.backlinks(p)? {
                 sources.insert(b.source);
             }
             if p.to_lowercase().ends_with(".md") {
                 sources.insert(p.clone());
+            }
+            keys.insert(link_key(p));
+            keys.insert(link_key(&map_path(p)));
+        }
+        let old_set = index.file_set()?;
+        let new_set = old_set.mapped(map_path);
+        for key in keys {
+            for (src, target, markdown) in index.links_with_key(&key)? {
+                if sources.contains(&src) {
+                    continue;
+                }
+                let Some(was) = old_set.resolve(&target, Some(&src), markdown) else {
+                    continue;
+                };
+                let now = new_set.resolve(&target, Some(&map_path(&src)), markdown);
+                if now.as_deref() != Some(map_path(&was).as_str()) {
+                    sources.insert(src);
+                }
             }
         }
         Ok(sources)
@@ -2180,7 +2223,11 @@ impl FileService {
         if self.in_review(from) || self.in_review(to) {
             return self.check_proposable_rename(from, to);
         }
-        self.check_link_sources(from, &self.link_sources(&self.files_moved_by(from)?)?)
+        let map_path = move_map(from, to);
+        self.check_link_sources(
+            from,
+            &self.link_sources(&self.files_moved_by(from)?, &map_path)?,
+        )
     }
 
     /// Applies an already-authorized rename. The returned history id is the rename marker used by
@@ -2194,19 +2241,11 @@ impl FileService {
         actor: Option<&str>,
     ) -> Result<(Renamed, Option<i64>)> {
         let moved = self.files_moved_by(from)?;
-        let map_path = |p: &str| -> String {
-            if p == from {
-                to_n.to_string()
-            } else if let Some(rest) = p.strip_prefix(&format!("{from}/")) {
-                format!("{to_n}/{rest}")
-            } else {
-                p.to_string()
-            }
-        };
+        let map_path = move_map(from, to_n);
 
         // Gather what needs rewriting before anything moves.
         let (old_set, sources, all_paths, aliases) = if update_links {
-            let sources = self.link_sources(&moved)?;
+            let sources = self.link_sources(&moved, &map_path)?;
             self.check_link_sources(from, &sources)?;
             let index = self.index();
             let old_set = index.file_set()?;
@@ -2741,13 +2780,21 @@ impl FileService {
                         continue;
                     };
                     let target_moved = moved.contains_key(&target);
+                    let new_target = map_path(&target);
                     // In a moved note every link is checked: a relative Markdown link breaks even if
                     // its target stayed put, and a wiki link can resolve to another note of the same
                     // name in the new folder (the "still resolves" check below keeps the others).
-                    if !target_moved && !src_moved {
+                    // Elsewhere, a link to a note that stayed is rewritten only when the move turned
+                    // it to another file: a moved file of the same name is now nearer.
+                    if !target_moved
+                        && !src_moved
+                        && new_set
+                            .resolve(&l.target, Some(new_src), markdown)
+                            .as_deref()
+                            == Some(new_target.as_str())
+                    {
                         continue;
                     }
-                    let new_target = map_path(&target);
                     let (range, replacement) = if markdown {
                         (l.target_range, markdown_url_for(&new_target, new_src))
                     } else {

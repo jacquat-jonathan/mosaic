@@ -1,4 +1,5 @@
-// Obsidian-style link parsing and resolution against the vault file list.
+// Link parsing and resolution against the vault file list: Obsidian's rules, except that among
+// several notes with the same name the nearest wins (see `resolveLink`).
 // Mirrors crates/mosaic-core/src/links.rs; both are tested against fixtures/links.json.
 
 import type { Entry } from "./ipc/types";
@@ -104,7 +105,8 @@ const fold = (s: string): string => s.normalize("NFC").toLowerCase().normalize("
 interface FileIndex {
   /** Folded vault path (see `fold`) → the first file with that path. */
   exact: Map<string, string>;
-  /** Folded file name → files with that name, shortest path first (ties in code point order). */
+  /** Folded file name → files with that name, shortest path first (ties in code point order); `lookup`
+   * then orders them by distance. */
   byName: Map<string, string[]>;
 }
 
@@ -130,32 +132,46 @@ function indexFor(entries: Entry[]): FileIndex {
   return index;
 }
 
-/** An exact vault path, else a file whose path ends with `/name`: in `fromDir` first, then the shortest. */
-function lookup(name: string, index: FileIndex, fromDir: string): string | null {
-  const exact = index.exact.get(name);
-  if (exact !== undefined) return exact;
-  const suffix = `/${name}`;
-  const matches = (index.byName.get(fileName(name)) ?? []).filter((p) => fold(p).endsWith(suffix));
-  const dir = fold(fromDir);
-  return matches.find((p) => fold(parentOf(p)) === dir) ?? matches[0] ?? null;
+/** Steps between two folders (folded, "" for the root) in the folder tree: up from `a` to their
+ * deepest common ancestor, then down to `b`. */
+function folderDistance(a: string, b: string): number {
+  const x = a.split("/").filter(Boolean);
+  const y = b.split("/").filter(Boolean);
+  let common = 0;
+  while (common < x.length && common < y.length && x[common] === y[common]) common++;
+  return x.length - common + y.length - common;
 }
 
-/**
- * Resolves a link target to a vault path, or null if unresolved. Rules (Obsidian-compatible):
- * case-insensitive; `.md` optional for notes; an exact vault path wins, then a file in the source's
- * folder, then the shortest path (fewest Unicode scalars; ties in code point order). Markdown links (and `../`) try the path
- * relative to the source first. Aliases from frontmatter resolve as a last resort.
- */
-export function resolveLink(
+/** An exact vault path, else the files whose path ends with `/name`, nearest to `fromDir` first
+ * (ties: shortest path, then code point order). With `legacy`, the old order: a file in `fromDir`
+ * first, then the shortest path; links Mosaic writes must read the same under both. */
+function lookup(name: string, index: FileIndex, fromDir: string, legacy: boolean): string[] {
+  const exact = index.exact.get(name);
+  if (exact !== undefined) return [exact];
+  const suffix = `/${name}`;
+  const dir = fold(fromDir);
+  // The bucket is already shortest first, ties in code point order; `sort` is stable.
+  return (index.byName.get(fileName(name)) ?? [])
+    .filter((p) => fold(p).endsWith(suffix))
+    .map((p) => {
+      const d = fold(parentOf(p));
+      return { p, rank: legacy ? Number(d !== dir) : folderDistance(dir, d) };
+    })
+    .sort((a, b) => a.rank - b.rank)
+    .map((m) => m.p);
+}
+
+/** The matches for `target`, and the key to look up as an alias when there are none. */
+function matchesFor(
   target: string,
   entries: Entry[],
   fromPath: string | null,
-  aliases: [string, string][] = [],
-  markdown = false,
-): string | null {
+  markdown: boolean,
+  legacy: boolean,
+): { found: string[]; alias: string | null } {
   const fromDir = fromPath ? parentOf(fromPath) : "";
   let t = target.trim().replace(/\\/g, "/");
-  if (!t) return fromPath;
+  if (!t) return { found: fromPath === null ? [] : [fromPath], alias: null };
   if (t.startsWith("./")) t = t.slice(2);
   const index = indexFor(entries);
   if (t.startsWith("/")) {
@@ -165,28 +181,71 @@ export function resolveLink(
     if (rel !== null) {
       for (const name of candidates(fold(rel))) {
         const exact = index.exact.get(name);
-        if (exact !== undefined) return exact;
+        if (exact !== undefined) return { found: [exact], alias: null };
       }
     }
-    if (t.startsWith("../")) return null;
+    if (t.startsWith("../")) return { found: [], alias: null };
   }
   const lower = fold(t);
   for (const name of candidates(lower)) {
-    const found = lookup(name, index, fromDir);
-    if (found) return found;
+    const found = lookup(name, index, fromDir, legacy);
+    if (found.length) return { found, alias: null };
   }
-  if (!lower.includes("/")) {
-    const alias = aliases.find(([a]) => fold(a) === lower);
-    if (alias) return alias[1];
-  }
+  return { found: [], alias: lower.includes("/") ? null : lower };
+}
+
+function resolveWith(
+  target: string,
+  entries: Entry[],
+  fromPath: string | null,
+  aliases: [string, string][],
+  markdown: boolean,
+  legacy: boolean,
+): string | null {
+  const { found, alias } = matchesFor(target, entries, fromPath, markdown, legacy);
+  if (found.length) return found[0];
+  if (alias !== null) return aliases.find(([a]) => fold(a) === alias)?.[1] ?? null;
   return null;
 }
 
-/** Link text to write for `path` from `fromPath`: the shortest form that resolves back to it. */
+/**
+ * Resolves a link target to a vault path, or null if unresolved. Rules: Obsidian's, except that among
+ * several same-named notes the nearest wins. Case-insensitive; `.md` optional for notes; an exact
+ * vault path wins, then, among the files whose path ends with the target, the one whose folder is
+ * fewest steps from the source's folder in the folder tree (up to the common ancestor, then down; the
+ * root when there is no source; the source's own folder is 0), then the shortest path (fewest Unicode
+ * scalars), then code point order. Markdown links (and `../`) try the path relative to the source
+ * first. Aliases from frontmatter resolve as a last resort.
+ */
+export function resolveLink(
+  target: string,
+  entries: Entry[],
+  fromPath: string | null,
+  aliases: [string, string][] = [],
+  markdown = false,
+): string | null {
+  return resolveWith(target, entries, fromPath, aliases, markdown, false);
+}
+
+/**
+ * Every file `target` could mean, the one `resolveLink` picks first (nearest first, as it orders
+ * them). Empty when it resolves to nothing, or only to an alias. More than one only when the target
+ * is a name or path suffix several files share, not an exact path: an ambiguous link.
+ */
+export function linkMatches(target: string, entries: Entry[], fromPath: string | null, markdown = false): string[] {
+  return matchesFor(target, entries, fromPath, markdown, false).found;
+}
+
+/** Link text to write for `path` from `fromPath`: the bare name when it resolves back to `path` both
+ * under the nearest-note rule and under the older one (same folder, else shortest path) that
+ * Obsidian and earlier Mosaic use; otherwise the vault path. */
 export function linkTextFor(path: string, entries: Entry[], fromPath: string | null = null): string {
   const strip = (s: string) => (/\.md$/i.test(path) ? s.slice(0, -3) : s);
   const short = strip(fileName(path));
-  return resolveLink(short, entries, fromPath) === path ? short : strip(path);
+  const both =
+    resolveWith(short, entries, fromPath, [], false, false) === path &&
+    resolveWith(short, entries, fromPath, [], false, true) === path;
+  return both ? short : strip(path);
 }
 
 /** Whether `text` can sit inside `[[...]]` and parse back as the same target (`#`, `^`, `|` and brackets can't). */

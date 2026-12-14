@@ -12,6 +12,7 @@ import { useVault } from "../state/vault";
 import { api, fileUrl, openExternal } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { joinRelative, linkTextFor, markdownLinkFor, resolveLink, wikiSafe } from "../links";
+import { offerIfAmbiguous } from "../linkChoices";
 import { droppedItems, embedsFor, importDropped, isFinderDrag, newFileOfKind, newNote } from "../actions";
 import { parentOf, baseName } from "../state/vault";
 import { useUi } from "../state/ui";
@@ -44,9 +45,12 @@ export function editorContextFor(path: string): EditorContext {
     async openLink(target, newTab, markdown = false) {
       newTab ||= prefs().openLinksNewTab;
       // A Markdown link names a path relative to this note, and `#` or `^` can be part of a file name.
-      const resolved = markdown ? resolve(target, true) : resolve(target.split("#")[0].split("^")[0]);
+      const written = markdown ? target : target.split("#")[0].split("^")[0];
+      const resolved = resolve(written, markdown);
       if (resolved) {
         await useWorkspace.getState().open(resolved, { newTab });
+        // Other notes with the same name: the nearest opened; offer the rest.
+        offerIfAmbiguous(written, markdown, path, resolved, newTab);
         return;
       }
       const name = markdown

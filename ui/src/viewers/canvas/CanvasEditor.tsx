@@ -51,6 +51,7 @@ import {
   SquareDashed,
   Undo2,
   X,
+  Bot,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -81,6 +82,7 @@ import {
   isLocked,
   textAlignOf,
   verticalAlignOf,
+  aiNoteOf,
   textSizeOf,
   TEXT_SIZES,
   newId,
@@ -120,6 +122,8 @@ import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
+import { readingOrder } from "./cardTasks";
+import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
@@ -576,6 +580,7 @@ function CanvasFlow({
     };
     return findOnCanvas(doc, findQuery, liveTitles(doc.nodes));
   }, [findQuery, nodes, edges]);
+  const aiNoteCount = useMemo(() => nodes.filter((n) => aiNoteOf(n.data.node) !== undefined).length, [nodes]);
   const findCurrent = findHits.length ? findHits[Math.min(findAt, findHits.length - 1)] : undefined;
   const shownBase = useMemo(() => {
     if (presenting && !pickedFlow)
@@ -909,6 +914,60 @@ function CanvasFlow({
       ...doc,
       nodes: doc.nodes.map((n) => (heights.has(n.id) ? { ...n, height: heights.get(n.id)! } : n)),
     }));
+  };
+  /** Asks for the card's note for the AI (blank removes it), as one step. */
+  const editAiNote = async (id: string, current: string | undefined) => {
+    const text = await useUi.getState().askText({
+      title: "Note for the AI",
+      value: current ?? "",
+      placeholder: "What should the AI change here? E.g. split this service in two",
+    });
+    if (text === null || !open.current) return;
+    setCardsField([id], "aiNote", text.trim() || undefined);
+  };
+  /** The cards with a note for the AI, in reading order. */
+  const aiNoteCards = () => readingOrder(docRef.current.nodes.filter((n) => aiNoteOf(n) !== undefined));
+  /** Selects a card and brings it to the middle of the view. */
+  const showCard = (id: string) => {
+    showDoc(docRef.current, new Set([id]));
+    requestAnimationFrame(() => showHit({ kind: "node", id }));
+  };
+  /** Opens a new chat about this canvas, with a message (not sent) asking to apply its notes. */
+  const askAiToApplyNotes = () => {
+    commitRef.current();
+    const ui = useUi.getState();
+    const id = useChat.getState().create([path]);
+    useChat.getState().update(id, {
+      draft:
+        "Apply the notes for the AI on this canvas: each card's `aiNote` says what to change. " +
+        "Remove each note from its card once you've acted on it, and tell me about any you couldn't apply.",
+    });
+    useUi.setState({ destination: "ai", leftSidebar: true, aiSection: "chats" });
+    ui.openView("chat", id);
+  };
+  const aiNotesMenu = (): MenuItem[] => {
+    const cards = aiNoteCards();
+    const name = (n: CanvasNode) =>
+      (n.type === "text" ? n.text : n.type === "group" ? n.label : n.type === "file" ? n.file : n.url)
+        ?.replace(/[#*_`>[\]]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 48) || "Untitled card";
+    return [
+      ...cards.map((n) => ({ label: name(n), detail: aiNoteOf(n), action: () => showCard(n.id) })),
+      { label: "", separator: true },
+      { label: "Ask AI to apply them…", icon: <Bot size={14} />, action: askAiToApplyNotes },
+      {
+        label: "Remove all notes for AI",
+        danger: true,
+        action: () =>
+          setCardsField(
+            cards.map((n) => n.id),
+            "aiNote",
+            undefined,
+          ),
+      },
+    ];
   };
   /** Sets `key` to `value` on the cards `ids` (removed when it equals `fallback`), as one step. */
   const setCardsField = (ids: Iterable<string>, key: string, value: unknown, fallback?: unknown) => {
@@ -1630,14 +1689,23 @@ function CanvasFlow({
       { label: "Send to back", action: () => editDoc((doc) => reorderNodes(doc, ids, "back")) },
     );
     const anyUnlocked = targets.some((x) => !isLocked(x));
-    items.push(
-      {
-        label: anyUnlocked ? "Lock" : "Unlock",
-        icon: <Lock size={14} />,
-        action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
-      },
-      { label: "", separator: true },
-    );
+    items.push({
+      label: anyUnlocked ? "Lock" : "Unlock",
+      icon: <Lock size={14} />,
+      action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
+    });
+    // A note for the AI: one card at a time (task cards follow their task, so they take none).
+    if (!many && !(node.type === "text" && node.task)) {
+      const note = aiNoteOf(node);
+      items.push({
+        label: note ? "Edit note for AI…" : "Note for AI…",
+        icon: <Bot size={14} />,
+        action: () => void editAiNote(node.id, note),
+      });
+      if (note)
+        items.push({ label: "Remove note for AI", action: () => setCardsField([node.id], "aiNote", undefined) });
+    }
+    items.push({ label: "", separator: true });
     items.push({
       label: "Duplicate",
       shortcut: "⌘D",
@@ -2025,6 +2093,11 @@ function CanvasFlow({
             arrangeItems(nodesRef.current.filter((n) => n.selected && !isLocked(n.data.node)).map((n) => n.data.node))
           }
           onTask={() => void addTaskCard()}
+          aiNotes={aiNoteCount}
+          onAiNotes={(button) => {
+            const r = button.getBoundingClientRect();
+            useUi.getState().showMenu(r.left, r.bottom + 4, aiNotesMenu(), button);
+          }}
           onMore={(button) =>
             useUi.getState().showMenu(
               button.getBoundingClientRect().left,
@@ -2259,6 +2332,8 @@ function CanvasTools({
   arrange,
   onTask,
   onMore,
+  aiNotes,
+  onAiNotes,
   host,
 }: {
   onCard(): void;
@@ -2275,6 +2350,9 @@ function CanvasTools({
   arrange(): MenuItem[];
   onTask(): void;
   onMore(button: HTMLElement): void;
+  /** How many cards hold a note for the AI: a button lists them when there are any. */
+  aiNotes: number;
+  onAiNotes(button: HTMLElement): void;
   host: HTMLElement;
 }) {
   const shapeButton = useRef<HTMLButtonElement>(null);
@@ -2361,6 +2439,16 @@ function CanvasTools({
         <Network size={14} />
         <span className="canvas-tool-label">Layout</span>
       </Button>
+      {aiNotes > 0 && (
+        <Button
+          aria-label={`Notes for the AI: ${aiNotes}`}
+          title="Notes left for the AI on this canvas: go to one, or ask the AI to apply them"
+          onClick={(e) => onAiNotes(e.currentTarget)}
+        >
+          <Bot size={14} />
+          <span className="canvas-tool-label">AI notes · {aiNotes}</span>
+        </Button>
+      )}
       <IconButton label="Fit to view" onClick={onFit}>
         <Maximize size={14} />
       </IconButton>
@@ -2441,6 +2529,17 @@ function textVars(n: CanvasNode): CSSProperties {
   };
 }
 
+/** A card with a note for the AI: a small robot in its corner, the note in its tooltip. */
+function AiNoteBadge({ node }: { node: CanvasNode }) {
+  const note = aiNoteOf(node);
+  if (!note) return null;
+  return (
+    <span className="canvas-ai-note" title={`Note for the AI: ${note}`}>
+      <Bot size={12} aria-label="Note for the AI" />
+    </span>
+  );
+}
+
 function LockBadge() {
   return (
     <span className="canvas-lock" title="Locked: unlock it from its menu to move, resize, edit or delete it">
@@ -2481,6 +2580,7 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
       style={{ ...(color ? { borderColor: color, ["--card-tint" as string]: color } : {}), ...textVars(n) }}
     >
       {locked && <LockBadge />}
+      <AiNoteBadge node={n} />
       <NodeResizer
         isVisible={selected && !locked}
         minWidth={120}
@@ -2560,6 +2660,7 @@ function ShapeCard({
       style={{ ...(css ?? {}), ...(shape === "sticker" ? {} : textVars(n)) }}
     >
       {locked && <LockBadge />}
+      <AiNoteBadge node={n} />
       <NodeResizer
         isVisible={selected && !locked}
         minWidth={60}
@@ -2624,6 +2725,7 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
       style={color ? { borderColor: color, background: tintOf(n.color, "14") } : undefined}
     >
       {isLocked(n) && <LockBadge />}
+      <AiNoteBadge node={n} />
       <NodeResizer
         isVisible={selected && !isLocked(n)}
         minWidth={160}

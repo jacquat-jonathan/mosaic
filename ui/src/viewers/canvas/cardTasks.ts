@@ -47,7 +47,25 @@ export function cardTaskFields(text: string): { title: string; description: stri
   };
 }
 
-/** Top to bottom, then left to right (then by id, so ties are stable). Returns a new array. */
-export function readingOrder<T extends { x: number; y: number; id: string }>(items: T[]): T[] {
-  return [...items].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+/** How far below the top of a row a card can start and still count as on that row. */
+const ROW_SLACK = 24;
+
+/**
+ * Rows from top to bottom, each left to right (then by id, so ties are stable). A card is on the row
+ * of the card above it when it starts less than half that card's height (at least 24) below it, so
+ * cards that are only roughly lined up still read across. Returns a new array.
+ */
+export function readingOrder<T extends { x: number; y: number; id: string; height?: number }>(items: T[]): T[] {
+  const byId = (a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const byY = [...items].sort((a, b) => a.y - b.y || a.x - b.x || byId(a, b));
+  const rows: T[][] = [];
+  let rowEnd = Number.NEGATIVE_INFINITY;
+  for (const item of byY) {
+    if (rows.length && item.y < rowEnd) rows[rows.length - 1].push(item);
+    else {
+      rows.push([item]);
+      rowEnd = item.y + Math.max(ROW_SLACK, (item.height ?? 0) / 2);
+    }
+  }
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x || a.y - b.y || byId(a, b)));
 }

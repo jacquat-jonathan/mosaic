@@ -51,3 +51,20 @@ test("reading order is top to bottom, then left to right, then by id", () => {
   expect(readingOrder(items).map((i) => i.id)).toEqual(["a", "z", "b", "c"]);
   expect(items[0].id).toBe("c");
 });
+
+test("cards roughly on one line read across it", () => {
+  const items = [
+    { id: "db", x: 580, y: -10, height: 130 },
+    { id: "api", x: 280, y: 0, height: 110 },
+    { id: "web", x: 0, y: 0, height: 110 },
+    { id: "below", x: 0, y: 200, height: 60 },
+  ];
+  expect(readingOrder(items).map((i) => i.id)).toEqual(["web", "api", "db", "below"]);
+  // Without heights, a few pixels apart still count as one row.
+  expect(
+    readingOrder([
+      { id: "b", x: 100, y: 0 },
+      { id: "a", x: 0, y: 10 },
+    ]).map((i) => i.id),
+  ).toEqual(["a", "b"]);
+});

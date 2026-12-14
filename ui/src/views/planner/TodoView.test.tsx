@@ -8,11 +8,16 @@ import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { TodoView } from "./TodoView";
 
-const newTask = (title: string, epicId: string | null, status: PlannerTask["status"] = "new") =>
+const newTask = (
+  title: string,
+  epicId: string | null,
+  status: PlannerTask["status"] = "new",
+  parentId: string | null = null,
+) =>
   mockCommands.plannerCreateTask(
     {
       epic_id: epicId,
-      parent_id: null,
+      parent_id: parentId,
       title,
       description: "",
       status,
@@ -120,6 +125,45 @@ describe("to-do list", () => {
     await screen.findByText("Archived");
     expect(within(rowOf("Ship beta 2")).getByText("Epic A")).toBeTruthy();
     expect(within(rowOf("Ship beta 2")).queryByRole("button", { name: /^Rename/ })).toBeNull();
+  });
+
+  it("doesn't offer subtasks of an archived or deleted parent task, at any depth", async () => {
+    const epic = await mockCommands.plannerCreateEpic({ title: "Epic A", description: "", color: "#f00" }, "");
+    const parent = await newTask("Archived parent", epic.id);
+    const child = await newTask("Child step", epic.id, "new", parent.id);
+    await newTask("Grandchild step", epic.id, "in-progress", child.id);
+    const binned = await newTask("Deleted parent", null);
+    await newTask("Binned child", null, "new", binned.id);
+    await newTask("Still open", epic.id);
+    await mockCommands.plannerArchiveTask(parent.id, parent.revision, "");
+    await mockCommands.plannerArchiveTask(binned.id, binned.revision, "");
+    await mockCommands.plannerTrashTask(binned.id, binned.revision + 1, "");
+    render(<TodoView />);
+    await screen.findByText(/Nothing to do yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Add from Board…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Still open")).toBeTruthy();
+    for (const title of ["Archived parent", "Child step", "Grandchild step", "Deleted parent", "Binned child"])
+      expect(within(dialog).queryByText(title)).toBeNull();
+  });
+
+  it("shows a task under an archived or deleted parent task as Archived or Deleted", async () => {
+    const parent = await newTask("Parent", null);
+    const child = await newTask("Child step", null, "in-progress", parent.id);
+    const grandchild = await newTask("Grandchild step", null, "blocked", child.id);
+    const binned = await newTask("Binned parent", null);
+    const binnedChild = await newTask("Binned child", null, "new", binned.id);
+    for (const task of [child, grandchild, binnedChild])
+      await mockCommands.plannerCreateTodo({ title: "", task_id: task.id }, "");
+    await mockCommands.plannerArchiveTask(parent.id, parent.revision, "");
+    await mockCommands.plannerArchiveTask(binned.id, binned.revision, "");
+    await mockCommands.plannerTrashTask(binned.id, binned.revision + 1, "");
+    render(<TodoView />);
+    await screen.findByText("Grandchild step");
+    expect(within(rowOf("Child step")).getByText("Archived")).toBeTruthy();
+    expect(within(rowOf("Child step")).queryByText("In progress")).toBeNull();
+    expect(within(rowOf("Grandchild step")).getByText("Archived")).toBeTruthy();
+    expect(within(rowOf("Binned child")).getByText("Deleted")).toBeTruthy();
   });
 
   it("shows failures and keeps the list as stored", async () => {

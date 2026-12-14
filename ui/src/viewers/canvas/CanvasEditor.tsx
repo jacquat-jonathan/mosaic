@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   memo,
   useCallback,
@@ -1197,7 +1197,8 @@ function CanvasFlow({
           // The system picker reports every colour on the way; apply once it settles.
           const value = e.currentTarget.value;
           window.clearTimeout(colorTimer.current);
-          colorTimer.current = window.setTimeout(() => applyColor.current?.(value), 250);
+          // Outside a React event: render first (flushSync), or the save that follows would write the old nodes.
+          colorTimer.current = window.setTimeout(() => flushSync(() => applyColor.current?.(value)), 250);
         }}
         onChange={(e) => {
           window.clearTimeout(colorTimer.current);

@@ -219,12 +219,12 @@
             "y": 0,
             "width": 100,
             "height": 60,
-            "icon": "rocket"
+            "icon": "spaceship"
           }
         ],
         "edges": []
       },
-      "problem": "node \"a\": \"icon\" must be one of bell, box, building, cloud, container, cpu, credit-card, database, file, globe, hard-drive, key, laptop, lock, mail, message, monitor, network, router, server, shield, smartphone, user, users, wifi, workflow, not \"rocket\"",
+      "problem": "node \"a\": \"icon\" must be one of alert, api, bell, bot, box, building, calendar, chart, check, clock, cloud, code, container, cpu, credit-card, database, file, flag, git-branch, globe, hard-drive, heart, info, key, laptop, lightbulb, lock, mail, message, monitor, network, printer, rocket, router, search, server, settings, shield, shopping-cart, smartphone, star, target, terminal, user, users, wifi, workflow, zap, not \"spaceship\"",
       "editor": "draws"
     },
     {

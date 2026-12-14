@@ -1821,27 +1821,33 @@ function CanvasTools({
       <IconButton label="Redo" title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}>
         <Redo2 size={14} />
       </IconButton>
-      <Button onClick={onCard} title="Add a text card (or double-click the canvas)">
-        <Plus size={14} /> Card
+      <Button aria-label="Card" onClick={onCard} title="Add a text card (or double-click the canvas)">
+        <Plus size={14} />
+        <span className="canvas-tool-label">Card</span>
       </Button>
-      <Button onClick={onTask} title="Add a Board task as a card that follows the task">
-        <KanbanSquare size={14} /> Task
+      <Button aria-label="Task" onClick={onTask} title="Add a Board task as a card that follows the task">
+        <KanbanSquare size={14} />
+        <span className="canvas-tool-label">Task</span>
       </Button>
       <Button
         ref={shapeButton}
+        aria-label="Shape"
         title="Add a shape: click one, or drag it onto the canvas"
         aria-expanded={palette?.kind === "shapes"}
         onClick={(e) => toggle("shapes", e.currentTarget)}
       >
-        <Shapes size={14} /> Shape
+        <Shapes size={14} />
+        <span className="canvas-tool-label">Shape</span>
       </Button>
       <Button
         ref={stickerButton}
+        aria-label="Sticker"
         title="Add a sticker: click one, or drag it onto the canvas"
         aria-expanded={palette?.kind === "stickers"}
         onClick={(e) => toggle("stickers", e.currentTarget)}
       >
-        <Smile size={14} /> Sticker
+        <Smile size={14} />
+        <span className="canvas-tool-label">Sticker</span>
       </Button>
       {palette && (
         <ShapePalette
@@ -1855,13 +1861,16 @@ function CanvasTools({
           }}
         />
       )}
-      <Button onClick={onFile} title="Add a note or file (or drag one from the sidebar)">
-        <FileText size={14} /> File
+      <Button aria-label="File" onClick={onFile} title="Add a note or file (or drag one from the sidebar)">
+        <FileText size={14} />
+        <span className="canvas-tool-label">File</span>
       </Button>
-      <Button onClick={onGroup}>
-        <SquareDashed size={14} /> Group
+      <Button aria-label="Group" title="Add a group (a frame to put cards in)" onClick={onGroup}>
+        <SquareDashed size={14} />
+        <span className="canvas-tool-label">Group</span>
       </Button>
       <Button
+        aria-label="Layout"
         title="Arrange the selected cards (or all) along their connections, or align and distribute them"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -1880,7 +1889,8 @@ function CanvasTools({
             );
         }}
       >
-        <Network size={14} /> Layout
+        <Network size={14} />
+        <span className="canvas-tool-label">Layout</span>
       </Button>
       <IconButton label="Fit to view" onClick={onFit}>
         <Maximize size={14} />

@@ -1,3 +1,13 @@
+/* The canvas tools stay on one line: in a narrow pane the buttons show their icons only (each keeps
+   its name for screen readers and its tooltip), instead of wrapping onto a second row. */
+.mosaic-ds.document-toolbar:has(.canvas-tools) {
+  container-type: inline-size;
+}
+@container (max-width: 860px) {
+  .canvas-tools .canvas-tool-label {
+    display: none;
+  }
+}
 .mosaic-ds.document-toolbar .canvas-tools {
   display: flex;
   flex-wrap: wrap;

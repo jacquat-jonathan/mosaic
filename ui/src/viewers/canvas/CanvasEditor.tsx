@@ -823,6 +823,7 @@ function CanvasFlow({
   const colorInput = useRef<HTMLInputElement>(null);
   const applyColor = useRef<((c: string) => void) | null>(null);
   const colorTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(colorTimer.current), []);
   /** Opens the system colour picker on the hidden input; each colour chosen is applied (debounced). */
   const pickColor = (current: string | undefined, apply: (c: string) => void) => {
     const input = colorInput.current;

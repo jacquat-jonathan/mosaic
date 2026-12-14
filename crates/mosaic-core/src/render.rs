@@ -336,7 +336,15 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
     let (x, y, w, h) = (n.x, n.y, n.w, n.h);
     let color = color_of(str_of(n.v, "color"));
     // A shape may have a border of its own when the card sets none (a sticky note has none).
-    let border = str_of(n.v, "border").or_else(|| draw.get("border").and_then(Value::as_str));
+    // Only a known border counts, as in the editor (`borderOf`); anything else gets the shape's own.
+    let known = |b: &&str| {
+        FORMAT["borders"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|x| x == *b))
+    };
+    let border = str_of(n.v, "border")
+        .filter(known)
+        .or_else(|| draw.get("border").and_then(Value::as_str));
     let stroke = if border == Some("none") {
         "transparent".to_string()
     } else {

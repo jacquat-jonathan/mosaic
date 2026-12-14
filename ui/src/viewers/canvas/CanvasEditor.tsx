@@ -122,6 +122,8 @@ const FIT_PADDING = "8.333%";
 const PASTE_OFFSET = 40;
 
 /** Typing in a field: the canvas leaves the keys to it. */
+/** The canvas the person used last (clicked or focused), for ⌘Z when nothing has the keyboard. */
+let lastCanvas: object | null = null;
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
@@ -673,7 +675,9 @@ function CanvasFlow({
     if (doc) showDoc(doc);
   };
   /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
-  const undoKey = (e: ReactKeyboardEvent) => {
+  const undoKey = (
+    e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "preventDefault">,
+  ) => {
     if (!(e.metaKey || e.ctrlKey) || e.altKey) return false;
     const key = e.key.toLowerCase();
     if (key !== "z" && key !== "y") return false;
@@ -683,8 +687,30 @@ function CanvasFlow({
     else redoStep();
     return true;
   };
-  // Keys work only while the canvas has the focus (a card, a connection or the canvas itself), never
-  // while typing in a card or anywhere else in the window. The canvas's toolbar takes ⌘Z and ⇧⌘Z too.
+  // Undo and redo also work when nothing has the keyboard (after a menu or dialog closes, or a focused
+  // card was deleted), for the canvas used last, as long as it is on screen.
+  const undoKeyRef = useRef(undoKey);
+  undoKeyRef.current = undoKey;
+  const presentingRef = useRef(!!presenting);
+  presentingRef.current = !!presenting;
+  const self = useRef({}).current;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (lastCanvas !== self || e.defaultPrevented || presentingRef.current) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      if (!hostRef.current?.getClientRects().length) return;
+      undoKeyRef.current(e);
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      if (lastCanvas === self) lastCanvas = null;
+    };
+  }, [self]);
+  // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
+  // toolbar, whose events reach the canvas through the portal), never while typing in a card or
+  // anywhere else in the window.
   const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (presenting || isTyping(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -846,6 +872,20 @@ function CanvasFlow({
   const applyColor = useRef<((c: string) => void) | null>(null);
   const colorTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(colorTimer.current), []);
+  // The colour the picker settles on (the native "change" event; React's onChange fires for every
+  // colour on the way): applied at once and kept in the recent colours.
+  useEffect(() => {
+    const input = colorInput.current;
+    if (!input) return;
+    const settled = () => {
+      window.clearTimeout(colorTimer.current);
+      const value = input.value;
+      rememberColor(value);
+      flushSync(() => applyColor.current?.(value));
+    };
+    input.addEventListener("change", settled);
+    return () => input.removeEventListener("change", settled);
+  }, []);
   /** Opens the system colour picker on the hidden input; each colour chosen is applied (debounced). */
   const pickColor = (current: string | undefined, apply: (c: string) => void) => {
     const input = colorInput.current;
@@ -909,7 +949,8 @@ function CanvasFlow({
     const many = n.selected && selected.length > 1;
     const targets = many ? selected : [node];
     const texts = targets.filter((x) => x.type === "text");
-    const targetEdges = many ? edgesRef.current.filter((x) => x.selected).map((x) => x.id) : [];
+    const selectedEdges = many ? edgesRef.current.filter((x) => x.selected) : [];
+    const targetEdges = selectedEdges.map((x) => x.id);
     /** The value every target has, or undefined when they differ. */
     const shared = <T,>(of: (x: CanvasNode) => T, among: CanvasNode[] = targets): T | undefined => {
       const first = among.length ? of(among[0]) : undefined;
@@ -980,14 +1021,21 @@ function CanvasFlow({
           }),
         ],
       });
-      if (texts.some((x) => isShape(x.shape))) {
-        const border = shared((x) => x.border ?? "solid", texts);
+      const shaped = texts.filter((x) => isShape(x.shape));
+      if (shaped.length) {
+        const border = shared((x) => x.border ?? "solid", shaped);
         items.push({
           label: "Border",
           children: BORDERS.map((b) => ({
             label: b[0].toUpperCase() + b.slice(1),
             checked: border === b,
-            action: () => setNode("border", b, "solid"),
+            action: () =>
+              setTargets(
+                shaped.map((x) => x.id),
+                "border",
+                b,
+                "solid",
+              ),
           })),
         });
       }
@@ -1006,7 +1054,8 @@ function CanvasFlow({
               c,
             );
           },
-          targets.every((x) => x.color === color),
+          targets.every((x) => x.color === color) &&
+            selectedEdges.every((x) => (x.data?.edge as CanvasEdge | undefined)?.color === color),
         ),
       },
       { label: "", separator: true },
@@ -1046,6 +1095,8 @@ function CanvasFlow({
           data: { ...(next.data as DiagramEdgeData), loaded },
           sourceHandle: x.sourceHandle,
           targetHandle: x.targetHandle,
+          // Still selected, so the next menu on the selection styles all of it again.
+          selected: x.selected,
         };
       }),
     );
@@ -1067,9 +1118,9 @@ function CanvasFlow({
       fallback?: Record<string, unknown>,
     ) => setEdgesField(ids, patch, fallback);
     /** The value every target has, or undefined when they differ. */
-    const shared = <T,>(of: (x: CanvasEdge) => T): T | undefined => {
-      const first = of(targets[0]);
-      return targets.every((x) => of(x) === first) ? first : undefined;
+    const shared = <T,>(of: (x: CanvasEdge) => T, among: CanvasEdge[] = targets): T | undefined => {
+      const first = among.length ? of(among[0]) : undefined;
+      return among.every((x) => of(x) === first) ? first : undefined;
     };
     const route = shared((x) => x.route ?? "curved");
     const line = shared((x) => x.line ?? "solid");
@@ -1077,8 +1128,8 @@ function CanvasFlow({
     const toEnd = shared((x) => edgeEnds(x).to);
     const thickness = shared((x) => x.thickness ?? 2);
     const color = shared((x) => x.color);
-    const labelColor = shared((x) => x.labelColor as string | undefined);
-    const hasLabels = targets.some((x) => x.label || x.fromLabel || x.toLabel);
+    const labelled = targets.filter((x) => x.label || x.fromLabel || x.toLabel);
+    const labelColor = shared((x) => x.labelColor, labelled);
     const single: MenuItem[] = [
       {
         label: "Edit label",
@@ -1190,14 +1241,18 @@ function CanvasFlow({
           targets.every((x) => x.color === color),
         ),
       },
-      ...(hasLabels
+      ...(labelled.length
         ? [
             {
               label: "Label colour",
               children: colorItems(
                 labelColor,
-                (c) => setEdgeField({ labelColor: c }),
-                targets.every((x) => x.labelColor === labelColor),
+                (c) =>
+                  setEdgesField(
+                    labelled.map((x) => x.id),
+                    { labelColor: c },
+                  ),
+                labelled.every((x) => x.labelColor === labelColor),
                 "Same as text",
               ),
             },
@@ -1327,7 +1382,11 @@ function CanvasFlow({
       // Focusable, so a click on the empty canvas gives it the keyboard for ⌘Z, ⌘V and Delete.
       tabIndex={-1}
       onKeyDown={onCanvasKey}
+      onFocusCapture={() => {
+        lastCanvas = self;
+      }}
       onPointerDownCapture={(e) => {
+        lastCanvas = self;
         if (!isTyping(e.target) && !hostRef.current?.contains(document.activeElement))
           hostRef.current?.focus({ preventScroll: true });
       }}
@@ -1357,11 +1416,6 @@ function CanvasFlow({
           // Outside a React event: render first (flushSync), or the save that follows would write the old nodes.
           colorTimer.current = window.setTimeout(() => flushSync(() => applyColor.current?.(value)), 250);
         }}
-        onChange={(e) => {
-          window.clearTimeout(colorTimer.current);
-          rememberColor(e.currentTarget.value);
-          applyColor.current?.(e.currentTarget.value);
-        }}
       />
       {tools && (
         <CanvasTools
@@ -1369,9 +1423,6 @@ function CanvasFlow({
           canRedo={canRedo}
           onUndo={undoStep}
           onRedo={redoStep}
-          onKeyDown={(e) => {
-            if (!presenting && !isTyping(e.target)) undoKey(e);
-          }}
           onCard={() => addNode({ type: "text", text: "" })}
           onPalette={(item) => {
             const card = paletteCard(item);
@@ -1522,7 +1573,6 @@ function CanvasTools({
   canRedo,
   onUndo,
   onRedo,
-  onKeyDown,
   onCard,
   onPalette,
   onGroup,
@@ -1537,7 +1587,6 @@ function CanvasTools({
   canRedo: boolean;
   onUndo(): void;
   onRedo(): void;
-  onKeyDown(e: ReactKeyboardEvent): void;
   onPalette(item: PaletteItem): void;
   onGroup(): void;
   onFile(): void;
@@ -1552,7 +1601,7 @@ function CanvasTools({
   const toggle = (kind: PaletteKind, button: HTMLElement) =>
     setPalette(palette?.kind === kind ? null : { anchor: button.getBoundingClientRect(), kind });
   return createPortal(
-    <span className="canvas-tools" onKeyDown={onKeyDown}>
+    <span className="canvas-tools">
       <IconButton label="Undo" title="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
         <Undo2 size={14} />
       </IconButton>

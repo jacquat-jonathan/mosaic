@@ -115,11 +115,26 @@ test("the Undo and Redo buttons, and ⌘Z after clicking a toolbar button", asyn
   await expect(cards).toHaveCount(1);
   await expect(redo).toBeDisabled();
 
-  // The keyboard is on a toolbar button now: ⌘Z and ⇧⌘Z still reach the canvas.
-  await page.getByRole("button", { name: "Fit to view", exact: true }).click();
+  // Two steps back to undo (Alpha's and Beta's deletes). With the keyboard on a toolbar button, ⌘Z
+  // and ⇧⌘Z still reach the canvas, one step at a time.
+  await page.locator('[data-id="b"]').click();
+  await page.keyboard.press("Backspace");
+  await expect(cards).toHaveCount(0);
+  const fit = page.getByRole("button", { name: "Fit to view", exact: true });
+  await fit.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cards).toHaveCount(1);
+  await expect(fit).toBeFocused();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(cards).toHaveCount(2);
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(cards).toHaveCount(1);
   await expect.poll(() => saved(page)).toEqual({ cards: ["Beta"], edges: 0 });
+
+  // With nothing holding the keyboard (a menu or dialog closed, or the focused card went), ⌘Z
+  // still undoes in the canvas used last.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cards).toHaveCount(2);
+  await expect.poll(() => saved(page)).toEqual({ cards: ["Alpha", "Beta"], edges: 1 });
 });

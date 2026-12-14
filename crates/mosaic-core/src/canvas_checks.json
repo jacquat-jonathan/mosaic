@@ -185,7 +185,7 @@
         ],
         "edges": []
       },
-      "problem": "node \"a\": \"shape\" must be one of activation, actor, artifact, bar, class, cloud, component, cylinder, diamond, document, ellipse, final, frame, hexagon, initial, lifeline, node, note, package, parallelogram, pill, port, process, rectangle, rounded, timing, not \"toString\"",
+      "problem": "node \"a\": \"shape\" must be one of activation, actor, artifact, bar, block-arrow, class, cloud, comment, component, cylinder, delay, diamond, document, ellipse, final, frame, hexagon, initial, lifeline, node, note, octagon, package, parallelogram, pill, port, process, rectangle, rounded, star, sticker, sticky, timing, trapezoid, triangle, not \"toString\"",
       "editor": "draws"
     },
     {

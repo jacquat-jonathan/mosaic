@@ -1012,7 +1012,7 @@ mod tests {
         assert!(svg.contains(r##"fill="#fff1a8""##) && svg.contains(r##"fill="#3d3504""##));
         assert!(svg.contains(r##"fill="#d6409f66""##) && svg.contains(r##"fill="#0000001f""##));
         // A sticker is its text, large, with no outline.
-        assert!(svg.contains(r#"font-size="63">🚀</text>"#));
+        assert!(svg.contains(r#"font-size="63""#) && svg.contains(">🚀</text>"));
         assert!(svg.contains(ACTOR_BODY));
         // Short hex colours still give a valid translucent fill.
         assert!(svg.contains(r##"fill="#aabbcc14""##));

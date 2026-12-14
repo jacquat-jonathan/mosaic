@@ -73,7 +73,8 @@ test("growth is saved with the typing it came from, and one ⌘Z takes both back
   await card(page, "short").locator(".canvas-text").dblclick();
   const editor = page.locator("textarea.canvas-text-edit");
   await expect(editor).toBeFocused();
-  await editor.press("End");
+  // At the end of the text (End doesn't move there on macOS).
+  await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
   await page.keyboard.type(` ${LONG}`);
   await page.keyboard.press("Escape");
   // The card grows to show the text, and the height is saved with it.

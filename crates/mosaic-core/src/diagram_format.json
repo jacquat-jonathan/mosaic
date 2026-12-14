@@ -1,5 +1,5 @@
 {
-  "about": "Diagram fields Mosaic adds to JSON Canvas, and how to draw them. Read by the write validator (validate.rs), the Rust renderer (render.rs) and the canvas editor (ui/src/diagrams/shapes.tsx), and documented in docs/AGENTS.md. A node without \"shape\" is an ordinary card. \"group\" sorts shapes in the Shape menu. \"draw\": rect (corner radius or \"pill\"), ellipse, or path (100×100 box, stretched; extra = unfilled lines; inset = label margin as a fraction), special figures (timing: lines \"Lane: State@0 Other@5\", optional \"time: 0..20 s\"), solid (filled with the line colour), hollow (no fill), label false (a symbol), behind (drawn under other cards), decor (an 18×18 UML icon top right), compartments (class box), labelBottom (fraction kept free under the label, e.g. a speech bubble's tail), paper (fill when the card has no colour; a colour is then mixed 40% into white), ink (text colour on that paper), shadow (a soft drop shadow), border (the border when the card sets none), special sticker (the card's text, usually an emoji, drawn large with no outline). \"colors\": the JSON Canvas preset colours \"1\"–\"6\"; \"palette\": more swatches the editor offers, stored as their hex value (a card's \"color\" may be any #rgb, #rrggbb or #rrggbbaa). \"icons\": inner SVG of 24×24 Lucide icons for a card's \"icon\". \"routes\": how a connection is drawn (orthogonal = around other cards). \"sides\": the JSON Canvas sides a connection's fromSide / toSide may name.",
+  "about": "Diagram fields Mosaic adds to JSON Canvas, and how to draw them. Read by the write validator (validate.rs), the Rust renderer (render.rs) and the canvas editor (ui/src/diagrams/shapes.tsx), and documented in docs/AGENTS.md. A node without \"shape\" is an ordinary card. \"group\" sorts shapes in the Shape menu. \"draw\": rect (corner radius or \"pill\"), ellipse, or path (100×100 box, stretched; extra = unfilled lines; inset = label margin as a fraction), special figures (timing: lines \"Lane: State@0 Other@5\", optional \"time: 0..20 s\"), solid (filled with the line colour), hollow (no fill), label false (a symbol), behind (drawn under other cards), decor (an 18×18 UML icon top right), compartments (class box), labelBottom (fraction kept free under the label, e.g. a speech bubble's tail), iconTop (fraction of the height kept free above a card's icon, where the outline curves in, e.g. a cylinder's top), paper (fill when the card has no colour; a colour is then mixed 40% into white), ink (text colour on that paper), shadow (a soft drop shadow), border (the border when the card sets none), special sticker (the card's text, usually an emoji, drawn large with no outline). \"colors\": the JSON Canvas preset colours \"1\"–\"6\"; \"palette\": more swatches the editor offers, stored as their hex value (a card's \"color\" may be any #rgb, #rrggbb or #rrggbbaa). \"icons\": inner SVG of 24×24 Lucide icons for a card's \"icon\". \"routes\": how a connection is drawn (orthogonal = around other cards). \"sides\": the JSON Canvas sides a connection's fromSide / toSide may name.",
   "shapes": {
     "rectangle": {
       "label": "Rectangle",
@@ -43,6 +43,7 @@
       "height": 130,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.2,
         "path": "M50,1 L99,50 L50,99 L1,50 Z",
         "inset": 0.22
       }
@@ -73,6 +74,7 @@
       "height": 130,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.22,
         "path": "M1,12 A49,11 0 0 1 99,12 L99,88 A49,11 0 0 1 1,88 Z",
         "extra": "M1,12 A49,11 0 0 0 99,12"
       }
@@ -102,6 +104,7 @@
       "height": 130,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.16,
         "path": "M25,88 C11,88 1,78 1,64 C1,51 10,42 22,40 C25,22 39,10 56,10 C73,10 86,22 89,38 C96,42 99,51 99,62 C99,77 89,88 75,88 Z",
         "inset": 0.12
       }
@@ -131,6 +134,7 @@
       "height": 140,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.34,
         "path": "M50,2 L99,98 L1,98 Z",
         "inset": 0.26
       }
@@ -141,6 +145,7 @@
       "height": 150,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.3,
         "path": "M50.0,5.0 L63.5,35.4 L96.6,38.9 L71.9,61.1 L78.8,93.6 L50.0,77.0 L21.2,93.6 L28.1,61.1 L3.4,38.9 L36.5,35.4 Z",
         "inset": 0.3
       }
@@ -151,6 +156,7 @@
       "height": 150,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.06,
         "path": "M30,1 L70,1 L99,30 L99,70 L70,99 L30,99 L1,70 L1,30 Z",
         "inset": 0.08
       }
@@ -161,6 +167,7 @@
       "height": 100,
       "group": "Basic",
       "draw": {
+        "iconTop": 0.26,
         "path": "M1,26 L64,26 L64,2 L99,50 L64,98 L64,74 L1,74 Z",
         "inset": 0.06
       }
@@ -501,5 +508,14 @@
     "left",
     "center",
     "right"
-  ]
+  ],
+  "verticalAligns": [
+    "top",
+    "middle",
+    "bottom"
+  ],
+  "textPadding": {
+    "card": [12, 16],
+    "shape": [10, 14]
+  }
 }

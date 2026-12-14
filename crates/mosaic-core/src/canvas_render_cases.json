@@ -1,0 +1,181 @@
+{
+  "about": "Where the Rust renderer (render.rs) and the editor's static exporter (ui/src/diagrams/canvasToSvg.ts) put a card's icon and the first line of its text, for one-node canvases. \"icon\" is the top-left of the 34×34 icon <svg> (null when there is none); \"firstLine\" is the x, y and text-anchor of the first <text> (\"start\" when the attribute is left out). Text x and y are written rounded to 0.1 (toFixed(1)); icon x and y are written unrounded. Formulas, for a card at x, y of size w × h: padding [pv, ph] = textPadding.card for plain cards, textPadding.shape for shapes. Icon: iconTop = the shape's draw.iconTop (0 for plain cards and shapes without one); offset = max(10, iconTop × h); icon at (x + w/2 − 17, y + offset); it takes offset + 38, so the text area is (x, y + offset + 38, w, h − offset − 38) — full width, also in shapes with an inset. Without an icon the text area is the card for plain cards and (x + w·inset, y, w·(1 − 2·inset), h·(1 − labelBottom)) for shapes. In a text area (ax, ay, aw, ah): line = 19 × size/14 (size from textSizes, default 14); lines are wrapped to aw − 2·ph (7.2 × size/14 px per character, at least 4) and cut to max(1, floor((ah − pv) / line)) lines (n shown). verticalAlign (default top on plain cards and the sticky shape, middle in other shapes): start = pv (top), (ah − n·line)/2 (middle), ah − pv − n·line (bottom); the first baseline is ay + max(pv, start) + 0.72·line, each next line one line lower. textAlign (default left on plain cards, center in shapes): left x = ax + ph (no text-anchor), center x = ax + aw/2 (middle), right x = ax + aw − ph (end).",
+  "cases": [
+    {
+      "name": "plain card, top (default)",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "Hello",
+            "x": 0,
+            "y": 0,
+            "width": 200,
+            "height": 80
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 16,
+        "y": 25.7,
+        "anchor": "start"
+      }
+    },
+    {
+      "name": "plain card with an icon",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "Hello",
+            "x": 100,
+            "y": 50,
+            "width": 200,
+            "height": 120,
+            "icon": "database"
+          }
+        ],
+        "edges": []
+      },
+      "icon": {
+        "x": 183,
+        "y": 60
+      },
+      "firstLine": {
+        "x": 116,
+        "y": 123.7,
+        "anchor": "start"
+      }
+    },
+    {
+      "name": "cylinder with an icon (iconTop 0.22)",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "DB",
+            "x": 0,
+            "y": 0,
+            "width": 150,
+            "height": 130,
+            "shape": "cylinder",
+            "icon": "database"
+          }
+        ],
+        "edges": []
+      },
+      "icon": {
+        "x": 58,
+        "y": 28.6
+      },
+      "firstLine": {
+        "x": 75,
+        "y": 102.5,
+        "anchor": "middle"
+      }
+    },
+    {
+      "name": "plain card, verticalAlign middle, 2 lines",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "One\nTwo",
+            "x": 0,
+            "y": 0,
+            "width": 200,
+            "height": 100,
+            "verticalAlign": "middle"
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 16,
+        "y": 44.7,
+        "anchor": "start"
+      }
+    },
+    {
+      "name": "rounded shape, verticalAlign bottom",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "Bottom",
+            "x": 0,
+            "y": 0,
+            "width": 180,
+            "height": 100,
+            "shape": "rounded",
+            "verticalAlign": "bottom"
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 90,
+        "y": 84.7,
+        "anchor": "middle"
+      }
+    },
+    {
+      "name": "diamond, textAlign right (inset 0.22)",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "Yes?",
+            "x": 0,
+            "y": 0,
+            "width": 180,
+            "height": 130,
+            "shape": "diamond",
+            "textAlign": "right"
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 126.4,
+        "y": 69.2,
+        "anchor": "end"
+      }
+    },
+    {
+      "name": "sticky note, top by default",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "Buy milk",
+            "x": 0,
+            "y": 0,
+            "width": 180,
+            "height": 180,
+            "shape": "sticky"
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 90,
+        "y": 23.7,
+        "anchor": "middle"
+      }
+    }
+  ]
+}

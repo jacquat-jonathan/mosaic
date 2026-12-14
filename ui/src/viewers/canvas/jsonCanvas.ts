@@ -27,10 +27,14 @@ export interface CanvasNode {
   /** Mosaic: the text's size ("small", "medium", "large", "x-large") and alignment ("left", "center", "right"). */
   textSize?: string;
   textAlign?: string;
+  /** "top" | "middle" | "bottom" (diagram_format.json `verticalAligns`). */
+  verticalAlign?: string;
   /** Mosaic: a locked card can't be moved, resized, edited or deleted until it is unlocked. */
   locked?: boolean;
   /** Mosaic: the id of a Board task the card shows, live; `text` keeps its title for other apps. */
   task?: string;
+  /** A note the person left for the AI: act on it, then remove the field. */
+  aiNote?: string;
   [extra: string]: unknown;
 }
 
@@ -265,5 +269,15 @@ export const textSizeOf = (n: { textSize?: unknown }): number =>
 /** The card's text alignment, or undefined (the default: left on cards, centred in shapes). */
 export const textAlignOf = (n: { textAlign?: unknown }): TextAlign | undefined =>
   TEXT_ALIGNS.find((a) => a === n.textAlign);
+export type VerticalAlign = "top" | "middle" | "bottom";
+export const VERTICAL_ALIGNS = format.verticalAligns as VerticalAlign[];
+/** The card's vertical alignment, or undefined (the default: top on cards, middle in shapes). */
+export const verticalAlignOf = (n: { verticalAlign?: unknown }): VerticalAlign | undefined =>
+  VERTICAL_ALIGNS.find((a) => a === n.verticalAlign);
+/** Space around a card's text in px, [top and bottom, left and right] (diagram_format.json). */
+export const TEXT_PADDING = format.textPadding as { card: [number, number]; shape: [number, number] };
+/** A note the person left for the AI on a card, or undefined. */
+export const aiNoteOf = (n: { aiNote?: unknown }): string | undefined =>
+  typeof n.aiNote === "string" && n.aiNote.trim() ? n.aiNote : undefined;
 /** Only `true` locks a card. */
 export const isLocked = (n: { locked?: unknown }): boolean => n.locked === true;

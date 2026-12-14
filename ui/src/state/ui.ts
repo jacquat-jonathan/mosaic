@@ -36,6 +36,8 @@ export interface PickerItem {
 
 /** A fuzzy-filtered list in a modal: the command palette, "Move to…" and similar. */
 export interface Picker {
+  /** The dialog's title (and the search field's label); the placeholder when absent. */
+  title?: string;
   placeholder: string;
   items: PickerItem[];
   onPick(item: PickerItem): void;

@@ -93,8 +93,9 @@ export function clipOf(doc: CanvasDoc, ids: ReadonlySet<string>): CanvasClip | n
 export function copyOf(clip: CanvasClip, offset: { x: number; y: number }, id: () => string = newId): CanvasClip {
   const ids = new Map(clip.nodes.map((n) => [n.id, id()]));
   return structuredClone({
-    // A copy is a new card to move about: it isn't locked like the card it came from.
-    nodes: clip.nodes.map(({ locked: _locked, ...n }) => ({
+    // A copy is a new card to move about: it isn't locked like the card it came from, and a note
+    // for the AI stays on the card it was left on (the AI would act on it twice).
+    nodes: clip.nodes.map(({ locked: _locked, aiNote: _aiNote, ...n }) => ({
       ...n,
       id: ids.get(n.id)!,
       x: n.x + offset.x,

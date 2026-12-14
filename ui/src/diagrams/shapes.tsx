@@ -26,6 +26,8 @@ interface Draw {
   compartments?: boolean;
   /** Space kept free under the label, as a fraction of the height (a speech bubble's tail). */
   labelBottom?: number;
+  /** Space kept free above a card's icon, as a fraction of the height (a cylinder's top). */
+  iconTop?: number;
   /** The fill when the card has no colour; a colour is then mixed 40 % into white. */
   paper?: string;
   /** The text colour on that paper. */

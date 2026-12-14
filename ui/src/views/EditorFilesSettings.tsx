@@ -20,6 +20,12 @@ const EDITOR_PREFERENCES = [
     label: "Ask before moving to the Trash",
     hint: "Files always go to the macOS Trash, so they can be restored either way.",
   },
+  { name: "canvasMinimap", label: "Canvas minimap", hint: "Show a small map of the whole canvas in its corner." },
+  {
+    name: "canvasSnapToGrid",
+    label: "Snap canvas cards to the grid",
+    hint: "Cards line up on the canvas dots when you move or resize them.",
+  },
 ] as const;
 
 function EditorPreference({ name, label, hint }: (typeof EDITOR_PREFERENCES)[number]) {

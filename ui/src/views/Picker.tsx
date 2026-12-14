@@ -46,13 +46,13 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
     <DesignSystemScope className="search-overlay-scope">
       <Dialog
         open
-        title={spec.placeholder}
+        title={spec.title ?? spec.placeholder}
         initialFocusRef={input}
         onClose={close}
         actions={<Button onClick={close}>Cancel</Button>}
       >
         <TextField
-          label={spec.placeholder}
+          label={spec.title ?? spec.placeholder}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded="true"

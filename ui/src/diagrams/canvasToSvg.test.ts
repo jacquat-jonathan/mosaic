@@ -166,3 +166,45 @@ test("control characters in card text are left out, so the exported SVG stays we
   expect([...svg].some(xmlInvalid)).toBe(false);
   expect(svg).toContain("FAIL");
 });
+
+test("text size and alignment come only from the known values", () => {
+  const card = (extra: Partial<CanvasNode>): CanvasNode => ({
+    id: "a",
+    type: "text",
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 100,
+    text: "Hello",
+    ...extra,
+  });
+  const big = canvasToSvg({ nodes: [card({ textSize: "x-large", textAlign: "right" })], edges: [] });
+  expect(big).toContain('font-size="24"');
+  expect(big).toContain('text-anchor="end"');
+  expect(big).toContain('x="190"');
+  // A shape is centred unless it says otherwise.
+  const shape = canvasToSvg({ nodes: [card({ shape: "rounded", textAlign: "left", textSize: "small" })], edges: [] });
+  expect(shape).toContain('font-size="12"');
+  expect(shape).not.toContain('text-anchor="middle"');
+  // Anything else draws as the default, and never reaches the markup.
+  const bogus = canvasToSvg({
+    nodes: [card({ textSize: '"><script>', textAlign: '" onload="x' })],
+    edges: [],
+  });
+  expect(bogus).toContain('font-size="14"');
+  expect(bogus).not.toContain("script");
+  expect(bogus).not.toContain("onload");
+});
+
+test("cards are drawn in file order, groups and frames beneath them", () => {
+  const svg = canvasToSvg({
+    nodes: [
+      { id: "b", type: "text", x: 0, y: 0, width: 100, height: 60, text: "Second" },
+      { id: "a", type: "text", x: 20, y: 20, width: 100, height: 60, text: "First" },
+      { id: "g", type: "group", x: -20, y: -20, width: 300, height: 200, label: "Team" },
+    ],
+    edges: [],
+  });
+  expect(svg.indexOf("Team")).toBeLessThan(svg.indexOf("Second"));
+  expect(svg.indexOf("Second")).toBeLessThan(svg.indexOf("First"));
+});

@@ -7,6 +7,7 @@ import { errorMessage } from "../ipc/types";
 import { kindOf } from "../ipc/kinds";
 import { resolveLink, parseWikiLink } from "../links";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
+import { offerIfAmbiguous } from "../linkChoices";
 import { decodeLinkUrl, splitFrontmatter } from "../markdownSource";
 import { parse as parseYaml } from "yaml";
 import { propertyText } from "./confluence";
@@ -309,6 +310,7 @@ export async function printNote(path: string): Promise<void> {
         close();
         return useWorkspace.getState().open(note, { newTab });
       },
+      onOpen: (target, markdown, note, newTab) => offerIfAmbiguous(target, markdown, path, note, newTab),
       onError: (err) => useVault.getState().setError(String((err as Error)?.message ?? err)),
     });
     if (linked) return;

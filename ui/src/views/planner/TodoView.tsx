@@ -37,7 +37,7 @@ import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { dayStamp } from "../../daily";
-import { PLANNER_STATUSES } from "./plannerModel";
+import { PLANNER_STATUSES, taskLifecycles, type PlannerLifecycle } from "./plannerModel";
 import { ReminderChip, ReminderPicker } from "./ReminderPicker";
 import "./todoView.css";
 import { vaultStorageKey } from "../../state/vaultStorage";
@@ -58,17 +58,23 @@ interface Shown {
   missing: boolean;
 }
 
-/** What a to-do shows: its own text, or its Board task's live title, epic and state. */
-function describe(todo: PlannerTodo, tasks: Map<string, PlannerTask>, epics: Map<string, PlannerEpic>): Shown {
+/**
+ * What a to-do shows: its own text, or its Board task's live title, epic and state. The state
+ * follows the task's lifecycle, so a task under an archived or deleted parent task (at any depth)
+ * or epic reads as Archived or Deleted, as it does on the Board.
+ */
+function describe(
+  todo: PlannerTodo,
+  tasks: Map<string, PlannerTask>,
+  epics: Map<string, PlannerEpic>,
+  lifecycles: Map<string, PlannerLifecycle>,
+): Shown {
   if (!todo.task_id) return { title: todo.title, task: null, epic: null, state: null, missing: false };
   const task = tasks.get(todo.task_id);
   if (!task) return { title: "Task no longer available", task: null, epic: null, state: null, missing: true };
   const epic = (task.epic_id && epics.get(task.epic_id)) || null;
-  const state = task.trashed_at
-    ? "Deleted"
-    : task.archived_at || epic?.archived_at || epic?.trashed_at
-      ? "Archived"
-      : statusTitle(task);
+  const lifecycle = lifecycles.get(task.id) ?? "active";
+  const state = lifecycle === "trash" ? "Deleted" : lifecycle === "archived" ? "Archived" : statusTitle(task);
   return { title: task.title, task, epic, state, missing: false };
 }
 
@@ -186,7 +192,9 @@ export function TodoView() {
 
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]),
     epicById = useMemo(() => new Map(epics.map((epic) => [epic.id, epic])), [epics]),
-    sectionById = useMemo(() => new Map(sections.map((section) => [section.id, section])), [sections]);
+    sectionById = useMemo(() => new Map(sections.map((section) => [section.id, section])), [sections]),
+    // A task archived or trashed itself, or through its epic or any parent task, as the core hides it.
+    lifecycles = useMemo(() => taskLifecycles(tasks, epics), [tasks, epics]);
   const open = todos.filter((todo) => !todo.completed_at),
     done = todos.filter((todo) => todo.completed_at);
   const reminders = open.filter((todo) => todo.remind_at).length;
@@ -405,7 +413,7 @@ export function TodoView() {
   };
 
   const row = (todo: PlannerTodo) => {
-    const shown = describe(todo, taskById, epicById),
+    const shown = describe(todo, taskById, epicById, lifecycles),
       complete = !!todo.completed_at,
       due = shown.task?.due_date && !complete ? dueLabel(shown.task.due_date, now) : null,
       todoSection = todo.section_id ? sectionById.get(todo.section_id) : null;
@@ -890,11 +898,7 @@ export function TodoView() {
         <BoardTaskPicker
           tasks={tasks.filter(
             (task) =>
-              !task.archived_at &&
-              !task.trashed_at &&
-              task.status !== "done" &&
-              !listedTasks.has(task.id) &&
-              !(task.epic_id && (epicById.get(task.epic_id)?.archived_at || epicById.get(task.epic_id)?.trashed_at)),
+              (lifecycles.get(task.id) ?? "active") === "active" && task.status !== "done" && !listedTasks.has(task.id),
           )}
           epics={epicById}
           sections={sections}

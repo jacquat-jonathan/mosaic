@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useWorkspace, type Buffer } from "../state/workspace";
 import { useVault } from "../state/vault";
 import { handleRenderedLinkClick } from "../markdown";
+import { offerIfAmbiguous } from "../linkChoices";
 import { resolveLink } from "../links";
 import { useVisualTheme } from "../theme";
 import { CodeEditor } from "./CodeEditor";
@@ -87,6 +88,8 @@ export function RenderedSourceViewer({
                 resolve: (target, markdown) =>
                   resolveLink(target, useVault.getState().entries, buffer.path, [], markdown),
                 openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+                onOpen: (target, markdown, path, newTab) =>
+                  offerIfAmbiguous(target, markdown, buffer.path, path, newTab),
                 onError: (cause) => setError(errorMessage(cause)),
               })
             }

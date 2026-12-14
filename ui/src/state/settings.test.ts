@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PREFS, NOTE_SIZE_MAX, sanitize } from "./settings";
+import { DEFAULT_PREFS, NOTE_SIZE_MAX, RECENT_COLORS_MAX, rememberColor, sanitize, useSettings } from "./settings";
 
 describe("settings", () => {
   it("falls back to defaults for missing or malformed storage", () => {
@@ -50,5 +50,18 @@ describe("settings", () => {
       colorTheme: "classic",
       accent: "theme",
     });
+  });
+
+  it("keeps recent canvas colours that are colours, newest first and without repeats", () => {
+    expect(sanitize({ recentColors: ["#ABC", "4", "red", 7, "#abc", "#12345"] }).recentColors).toEqual(["#abc", "4"]);
+    expect(sanitize({ recentColors: "4" }).recentColors).toEqual([]);
+    useSettings.getState().set("recentColors", []);
+    for (const c of ["1", "2", "3", "4", "5", "6", "#000"]) rememberColor(c);
+    rememberColor("3");
+    rememberColor("not a colour");
+    const recent = useSettings.getState().recentColors;
+    expect(recent).toHaveLength(RECENT_COLORS_MAX);
+    expect(recent.slice(0, 3)).toEqual(["3", "#000", "6"]);
+    useSettings.getState().set("recentColors", []);
   });
 });

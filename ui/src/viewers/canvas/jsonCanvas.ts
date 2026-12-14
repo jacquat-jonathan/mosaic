@@ -24,6 +24,13 @@ export interface CanvasNode {
   border?: string;
   /** Mosaic diagrams: a network / cloud icon drawn above the label (see ui/src/diagrams/icons.tsx). */
   icon?: string;
+  /** Mosaic: the text's size ("small", "medium", "large", "x-large") and alignment ("left", "center", "right"). */
+  textSize?: string;
+  textAlign?: string;
+  /** Mosaic: a locked card can't be moved, resized, edited or deleted until it is unlocked. */
+  locked?: boolean;
+  /** Mosaic: the id of a Board task the card shows, live; `text` keeps its title for other apps. */
+  task?: string;
   [extra: string]: unknown;
 }
 
@@ -49,6 +56,8 @@ export interface CanvasEdge {
   thickness?: number;
   /** Mosaic diagrams: "curved" (default), "straight", or "orthogonal" (around other cards). */
   route?: string;
+  /** Mosaic diagrams: a colour (preset or hex) that tints and outlines the connection's labels. */
+  labelColor?: string;
   [extra: string]: unknown;
 }
 
@@ -205,25 +214,56 @@ export function serializeCanvas(doc: CanvasDoc, format: CanvasFormat = DEFAULT_C
   return format.crlf ? out.replace(/\n/g, "\r\n") : out;
 }
 
-/** Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple) or any hex value. */
-export const PRESET_COLORS: Record<string, string> = {
-  "1": "#e5484d",
-  "2": "#f76b15",
-  "3": "#e2b400",
-  "4": "#30a46c",
-  "5": "#05a2c2",
-  "6": "#8e4ec6",
-};
+/** Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple), shared with the Rust renderer. */
+export const PRESET_COLORS: Record<string, string> = Object.fromEntries(
+  Object.entries(format.colors).map(([key, c]) => [key, c.hex]),
+);
+/** Every colour the editor offers: the presets (stored as their key) and more swatches (stored as hex). */
+export const COLOR_SWATCHES: { value: string; name: string; hex: string }[] = [
+  ...Object.entries(format.colors).map(([key, c]) => ({ value: key, name: c.name, hex: c.hex })),
+  ...format.palette.map((c) => ({ value: c.hex, name: c.name, hex: c.hex })),
+];
 
 /** Only real hex colours reach SVG/CSS attributes; anything else falls back to the theme colour. */
 const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+/** The colour lines and text use: a preset resolved, a hex value as written, otherwise undefined. */
 export function colorOf(c: string | undefined): string | undefined {
   if (!c) return undefined;
-  return PRESET_COLORS[c] ?? (HEX_COLOR.test(c) ? c : undefined);
+  // Own keys only: "constructor" must not find a property of every object.
+  if (Object.hasOwn(PRESET_COLORS, c)) return PRESET_COLORS[c];
+  return HEX_COLOR.test(c) ? c : undefined;
+}
+
+/** The colour as #rrggbb (short forms expanded, alpha dropped), to append a fill's own alpha to. */
+export function rgbOf(c: string | undefined): string | undefined {
+  const color = colorOf(c);
+  if (!color) return undefined;
+  const hex = color.slice(1);
+  if (hex.length <= 4) return `#${[...hex.slice(0, 3)].map((d) => d + d).join("")}`;
+  return `#${hex.slice(0, 6)}`;
+}
+
+/** A translucent fill of the colour: `alpha` is a two-digit hex byte ("14" ≈ 8 %). */
+export function tintOf(c: string | undefined, alpha: string): string | undefined {
+  const rgb = rgbOf(c);
+  return rgb && `${rgb}${alpha}`;
 }
 
 export function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/** Text sizes in pixels, by name (diagram_format.json `textSizes`). */
+export const TEXT_SIZES: Record<string, number> = format.textSizes;
+export const TEXT_ALIGNS = format.textAligns as TextAlign[];
+export type TextAlign = "left" | "center" | "right";
+/** The card's text size in pixels: 14 unless `textSize` is one of the sizes. */
+export const textSizeOf = (n: { textSize?: unknown }): number =>
+  typeof n.textSize === "string" && Object.hasOwn(TEXT_SIZES, n.textSize) ? TEXT_SIZES[n.textSize] : 14;
+/** The card's text alignment, or undefined (the default: left on cards, centred in shapes). */
+export const textAlignOf = (n: { textAlign?: unknown }): TextAlign | undefined =>
+  TEXT_ALIGNS.find((a) => a === n.textAlign);
+/** Only `true` locks a card. */
+export const isLocked = (n: { locked?: unknown }): boolean => n.locked === true;

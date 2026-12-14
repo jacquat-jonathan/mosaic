@@ -1611,7 +1611,9 @@ td.csv-rownum {
   flex: 1;
   overflow: auto;
   padding: 10px 14px;
-  font-size: 14px;
+  /* A card's textSize and textAlign (set on the card, see textVars in CanvasEditor.tsx). */
+  font-size: var(--card-text-size, 14px);
+  text-align: var(--card-text-align, left);
   line-height: 1.55;
   cursor: default;
   user-select: text;
@@ -2005,13 +2007,26 @@ button.secondary {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  text-align: center;
+  text-align: var(--card-text-align, center);
   overflow: hidden;
   padding: 8px 12px;
 }
 .shape-text .canvas-text-edit {
   background: transparent;
-  text-align: center;
+  text-align: var(--card-text-align, center);
+}
+/* A locked card: a small lock in its corner. */
+.canvas-lock {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  pointer-events: none;
 }
 /* Keep the label inside the narrower part of the shape. */
 .shape-diamond .canvas-text {
@@ -2031,7 +2046,57 @@ button.secondary {
   padding: 8px 12%;
 }
 .shape-cloud .canvas-text {
-  padding: 16% 18%;
+  padding: 26% 14% 10%;
+}
+.shape-triangle .canvas-text {
+  padding: 42% 26% 6%;
+}
+.shape-star .canvas-text {
+  padding: 30% 30% 22%;
+}
+.shape-octagon .canvas-text {
+  padding: 8px 10%;
+}
+.shape-block-arrow .canvas-text {
+  padding: 8px 38% 8px 6%;
+}
+.shape-trapezoid .canvas-text {
+  padding: 8px 16%;
+}
+.shape-delay .canvas-text {
+  padding: 8px 20% 8px 8px;
+}
+.shape-comment .canvas-text {
+  padding: 8px 8% 24%;
+}
+/* A sticky note: dark ink on light paper in both themes. */
+.shape-sticky .canvas-text,
+.shape-sticky .canvas-text-edit {
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+.shape-sticky .canvas-text {
+  justify-content: flex-start;
+  padding: 12px 14px;
+}
+.canvas-shape.selected.shape-sticker {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+/* A sticker: its text (usually an emoji) fills the card; ShapeCard sets the size. */
+.shape-sticker .canvas-text,
+.shape-sticker .canvas-text-edit {
+  font-size: inherit;
+  line-height: 1;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+}
+.shape-sticker .canvas-text > * {
+  margin: 0;
+  font-size: inherit;
 }
 .shape-note .canvas-text {
   padding-right: 20%;
@@ -2085,6 +2150,11 @@ button.secondary {
   font-size: 12px;
   color: var(--muted);
   padding: 0 3px;
+}
+/* A connection's label colour: a tinted chip with an outline, the text stays readable. */
+.edge-label-colored {
+  background: color-mix(in srgb, var(--edge-label-color) 14%, var(--bg));
+  box-shadow: inset 0 0 0 1px var(--edge-label-color);
 }
 
 /* Hovering a card: its connections flow in their direction, everything else steps back. */

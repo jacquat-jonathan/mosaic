@@ -10,7 +10,7 @@ import { useVault } from "../state/vault";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "../state/vaultPreferences";
 import { parse as parseYaml } from "yaml";
 import type { Agent } from "../ipc/types";
-import { mayChange, WorkflowForm } from "./WorkflowForm";
+import { mayChange, SHELL_WARNING, WorkflowForm } from "./WorkflowForm";
 import { isScopeEntry } from "./workflowPresentation";
 
 beforeEach(() => {
@@ -203,4 +203,56 @@ test("Board tasks without the planner scope says the task can be read but not ch
   expect(screen.getByText(hint)).toBeTruthy();
   await user.click(screen.getByRole("switch", { name: "Can change Board and calendar" }));
   expect(screen.queryByText(hint)).toBeNull();
+});
+
+test("the shell switch writes shell: on and warns what commands can do", async () => {
+  render(<WorkflowForm onDone={vi.fn()} />);
+  const user = await fill();
+  const shell = screen.getByRole("switch", { name: "Shell commands" });
+  expect(shell.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByText(SHELL_WARNING)).toBeNull();
+  await user.click(shell);
+  const warning = screen.getByText(SHELL_WARNING);
+  for (const risk of [
+    "run as you",
+    "any file",
+    "hidden folders",
+    "secrets even with web access off",
+    "Claude Code settings",
+    "folder rules, history, review and Undo",
+  ])
+    expect(warning.textContent).toContain(risk);
+  expect(shell.getAttribute("aria-describedby")).toContain(warning.parentElement!.id);
+  await user.click(screen.getByRole("button", { name: "Create workflow" }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  const content = vi.mocked(api.create).mock.calls[0][1] as string;
+  expect(content).toContain("shell: on");
+  expect(frontOf(content).web).toBeUndefined();
+});
+
+test("the shell switch is off and explained for note-created triggers, and both are refused", async () => {
+  render(<WorkflowForm onDone={vi.fn()} />);
+  const user = await fill();
+  await user.click(screen.getByRole("switch", { name: "Run when a Markdown note is created" }));
+  const shell = screen.getByRole("switch", { name: "Shell commands" });
+  expect(shell).toHaveProperty("disabled", true);
+  expect(screen.getByText(/Not available with “Run when a Markdown note is created”/)).toBeTruthy();
+
+  // A hand-written definition that has both can still be switched off, and isn't saved as it is.
+  cleanup();
+  const agent = existing({ shell: true, on: ["created in Inbox/"] });
+  useAttention.setState({ agents: [agent] });
+  writable("---\nname: a\non: created in Inbox/\nshell: on\n---\nDo it");
+  vi.spyOn(api, "write").mockResolvedValue({ path: agent.path, hash: "n", review: null });
+  render(<WorkflowForm agent={agent} onDone={vi.fn()} />);
+  await waitFor(() => expect(api.read).toHaveBeenCalled());
+  const both = screen.getByRole("switch", { name: "Shell commands" });
+  expect(both).toHaveProperty("disabled", false);
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Turn off shell commands or note-created triggers");
+  expect(api.write).not.toHaveBeenCalled();
+  await user.click(both);
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.write).toHaveBeenCalledOnce());
+  expect(frontOf(vi.mocked(api.write).mock.calls[0][1] as string).shell).toBeUndefined();
 });

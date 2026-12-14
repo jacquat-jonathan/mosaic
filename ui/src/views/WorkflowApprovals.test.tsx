@@ -38,6 +38,9 @@ it("describes what each workflow would do on its own", () => {
   expect(approvalGrants(every)).toBe("can use the web · changes directly: the whole vault, planner (app data), Daily");
   expect(approvalTriggers(pending("manual"))).toBe("Runs only when you or another AI app starts it");
   expect(approvalGrants(pending("manual"))).toBe("no web access · every change goes to review");
+  expect(approvalGrants(pending("serve", { schedule: "daily 08:00", shell: true }))).toBe(
+    "can run shell commands as you, outside folder rules and review · no web access · every change goes to review",
+  );
 });
 
 it("lists the workflows waiting and allows exactly what was shown", async () => {

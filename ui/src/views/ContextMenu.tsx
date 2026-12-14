@@ -190,6 +190,11 @@ function MenuList({
               }}
             >
               <span className="mds-context-check">{item.checked && <Check size={14} aria-hidden="true" />}</span>
+              {item.icon && (
+                <span className="mds-context-icon" aria-hidden="true">
+                  {item.icon}
+                </span>
+              )}
               <span className="mds-context-label">
                 {item.label}
                 {item.detail && <small>{item.detail}</small>}

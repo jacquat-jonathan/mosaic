@@ -794,8 +794,8 @@ function pendingWorkflows(): PendingWorkflow[] {
   return agents.flatMap((a) => {
     const f = files.get(a.path);
     if (!f || workflowApprovals.get(a.path) === hash(f.content)) return [];
-    const { name, title, path, schedule, on, web, may_change } = a;
-    return [{ name, title, path, hash: hash(f.content), schedule, on, web, may_change }];
+    const { name, title, path, schedule, on, web, shell, may_change } = a;
+    return [{ name, title, path, hash: hash(f.content), schedule, on, web, shell, may_change }];
   });
 }
 
@@ -827,6 +827,13 @@ function mockAgents(): Agent[] {
         .filter(Boolean);
       const known = ["note", "selection", "task"] as const;
       const ask = typeof props.ask === "string" ? props.ask.trim() : "";
+      const on = Array.isArray(events) ? events.map(String) : typeof events === "string" ? [events] : [];
+      // As `agents::parse_agent`: a new note must never steer shell commands.
+      const shell = props.shell === true || ["true", "yes", "on"].includes(String(props.shell).trim().toLowerCase());
+      const definitionError =
+        shell && on.length
+          ? "This workflow's settings have a mistake: `shell` can't be on in a workflow with `on` events, since a new note would steer its commands; run it on a schedule or start it yourself instead."
+          : undefined;
       return {
         name: String(props.name ?? title)
           .toLowerCase()
@@ -837,14 +844,16 @@ function mockAgents(): Agent[] {
         skill_folder: skill,
         description: String(props.description ?? body.split("\n").find((l) => l.trim()) ?? title),
         schedule: typeof props.schedule === "string" ? props.schedule : null,
-        on: Array.isArray(events) ? events.map(String) : typeof events === "string" ? [events] : [],
+        on,
         model: typeof props.model === "string" ? props.model : null,
         may_change: Array.isArray(allowed) ? allowed.map(String) : typeof allowed === "string" ? [allowed] : [],
         web: props.web === true || ["true", "yes", "on"].includes(String(props.web).toLowerCase()),
+        shell,
         run_on: known.filter((k) => kinds.some((v) => v.toLowerCase() === k)),
         run_on_unknown: [...new Set(kinds.filter((v) => !known.some((k) => k === v.toLowerCase())))],
         ask: ask || null,
         instructions: body,
+        ...(definitionError ? { definition_error: definitionError } : {}),
       };
     });
 }
@@ -2927,7 +2936,7 @@ export const mockCommands: typeof commands = {
         paused: tesseraPausedAgents.includes(a.name),
         running: workflowRunning(a.name),
         queued: tesseraRuns.filter((r) => r.agent === a.name && r.status === "queued").length,
-        error: null,
+        error: a.definition_error ?? null,
       })),
       // A copy, as over IPC: a run that changes later mustn't change in a status already read. Like
       // `tessera_status`, without transcripts but with each run's failed tool calls.
@@ -3501,7 +3510,8 @@ export const mockCommands: typeof commands = {
         }
       addParents(to);
       track(to, "renamed", null, { from_path: from });
-      // Like the core: wiki links that pointed at a moved file follow it (shortest text that resolves).
+      // Like the core: wiki links that pointed at a moved file follow it (shortest text that resolves),
+      // and a link the move would turn to another note of the same name keeps its note.
       const after = fileEntries();
       const back = (p: string) => (p === to ? from : p.startsWith(`${to}/`) ? `${from}${p.slice(to.length)}` : p);
       const updated: string[] = [];
@@ -3511,8 +3521,9 @@ export const mockCommands: typeof commands = {
         const text = f.content.replace(/(!?\[\[)([^\]\n]+)(\]\])/g, (whole, open, inner, close) => {
           const target = parseWikiLink(inner).target;
           const old = resolveLink(target, before, back(path));
-          if (!old || !under(old) || resolveLink(target, after, path) === move(old)) return whole;
-          return `${open}${linkTextFor(move(old), after, path)}${inner.slice(inner.indexOf(target) + target.length)}${close}`;
+          const meant = old && under(old) ? move(old) : old;
+          if (!meant || resolveLink(target, after, path) === meant) return whole;
+          return `${open}${linkTextFor(meant, after, path)}${inner.slice(inner.indexOf(target) + target.length)}${close}`;
         });
         if (text !== f.content) {
           if (f.unreadable) {

@@ -127,3 +127,18 @@ test("the window's guard cancels links no host handles, but keeps downloads and 
   expect(mocks.openExternal).not.toHaveBeenCalled();
   bare.remove();
 });
+
+test("onOpen hears which link opened which note, so an ambiguous one can offer the others", () => {
+  const onOpen = vi.fn();
+  const other = document.createElement("div");
+  other.innerHTML = '<a data-target="Ideas">Ideas</a><a href="Folder/Note.md">Note</a><a data-target="Nope">x</a>';
+  other.addEventListener("click", (e) => handleRenderedLinkClick(e, { resolve, openNote, onOpen }));
+  document.body.append(other);
+  other.querySelector<HTMLElement>('[data-target="Ideas"]')!.click();
+  expect(onOpen).toHaveBeenLastCalledWith("Ideas", false, "Ideas.md", false);
+  other.querySelector<HTMLElement>('[href="Folder/Note.md"]')!.click();
+  expect(onOpen).toHaveBeenLastCalledWith("Folder/Note.md", true, "Folder/Note.md", false);
+  other.querySelector<HTMLElement>('[data-target="Nope"]')!.click();
+  expect(onOpen).toHaveBeenCalledTimes(2);
+  other.remove();
+});

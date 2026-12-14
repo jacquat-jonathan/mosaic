@@ -184,3 +184,38 @@ test("a file card reads its file again only when that file changes", () => {
   expect(fileStamp([entry("Notes/Plan.md", 1, 11)], "Notes/Plan.md")).not.toBe(before);
   expect(fileStamp([], "Notes/Plan.md")).toBeNull();
 });
+
+test("a locked card can't be dragged or deleted, and the flags never reach the file", () => {
+  const text = JSON.stringify({
+    nodes: [
+      { id: "a", type: "text", text: "A", x: 0, y: 0, width: 100, height: 60, locked: true },
+      { id: "b", type: "text", text: "B", x: 200, y: 0, width: 100, height: 60, locked: "yes" },
+    ],
+    edges: [],
+  });
+  const flow = toFlow(parseCanvas(text), "Board.canvas", () => {});
+  const [a, b] = flow.nodes;
+  expect([a.draggable, a.deletable]).toEqual([false, false]);
+  // Only `true` locks.
+  expect([b.draggable, b.deletable]).toEqual([undefined, undefined]);
+  const saved = save(text);
+  expect(saved).not.toContain("draggable");
+  expect(saved).not.toContain("deletable");
+  expect(JSON.parse(saved).nodes[0].locked).toBe(true);
+});
+
+test("a card locked or unlocked on disk is taken into the open flow with its new flags", () => {
+  const doc = parseCanvas(
+    JSON.stringify({ nodes: [{ id: "a", type: "text", text: "A", x: 0, y: 0, width: 100, height: 60 }], edges: [] }),
+  );
+  const before = toFlow(doc, "Board.canvas", () => {});
+  before.nodes[0].selected = true;
+  const locked = toFlow({ ...doc, nodes: [{ ...doc.nodes[0], locked: true }] }, "Board.canvas", () => {});
+  const next = reconcileFlow(before, locked);
+  expect([next.nodes[0].draggable, next.nodes[0].deletable, next.nodes[0].selected]).toEqual([false, false, true]);
+  const unlocked = reconcileFlow(
+    next,
+    toFlow(doc, "Board.canvas", () => {}),
+  );
+  expect(unlocked.nodes[0].draggable).toBeUndefined();
+});

@@ -26,7 +26,7 @@ replaces a previously read ledger. A failed process can retry at most twice, wit
 two-second delays, only for transient errors, and never once the run may have changed something: a
 write, a review proposal, or a call to any Mosaic tool not on `chat::READ_ONLY_TOOLS` (planner,
 bookmarks, preferences, link repair, undo…) that didn't report a failure, even one cut off before its
-result. An attempt whose `mosaic mcp` server never connected (`Started { mosaic: false }`) and in
+result, or any shell command (`ChatEvent::Tool { shell: true }`), even one that failed. An attempt whose `mosaic mcp` server never connected (`Started { mosaic: false }`) and in
 which no tool call worked fails with that reason and isn't retried. Each `--may-change` entry is
 passed as `--may-change=<entry>`, so one starting with `-` stays a value.
 
@@ -43,6 +43,10 @@ an emit or a signal). A run ends early, with SIGTERM to the group and SIGKILL 5 
   it ends `interrupted`.
 
 A stopped run is never retried, and a stop during the wait before a retry ends the run at once.
+Processes a run with `shell: on` starts are untracked: while the run is going they are in its
+process group (unless they leave it), so Stop, the time limit, quitting and a vault switch signal
+them too; once the run has ended normally, whatever it left running (a server started with
+`nohup … &`) keeps running, and Mosaic never stops it.
 Running records carry the app's process id. Opening a vault ends as `interrupted` the records left
 `running` by a run that can't still be going (not live in this process, and either from a process
 that is gone or older than the time limit allows), and `trim_runs` never drops a `running` record,
@@ -52,7 +56,10 @@ A definition's frontmatter fields are read as values: a number where text belong
 text, a list or mapping there is a mistake, and YAML that can't be read is one too. A mistake is
 kept on the agent (`definition_error`) and reported by `trigger_error`, so the workflow shows an
 error and doesn't run (not even by hand) rather than run with its schedule, events or permissions
-silently gone. `created in` folders compare by `path_key`, like folder rules. A pause is stored
+silently gone. `shell` takes on/off (`true`/`false`, `yes`/`no`, `on`/`off`); any other value is a
+mistake, and so is `shell: on` together with `on` events, since a new note's name and content are
+untrusted and must never steer shell commands (schedules, Run now, `run-on` and requests keep it).
+`workflow::shell_allowed` checks it again, with the cause, at launch. `created in` folders compare by `path_key`, like folder rules. A pause is stored
 under the workflow's name; when Mosaic moves an agent file and its name follows the file name,
 `follow_agent_move` moves the pause too. The workflow form refuses a title whose name another
 agent has (or that has no letter or digit), writes only the keys that changed, without folding
@@ -80,6 +87,18 @@ Claude Code is started with `mosaic_core::chat::claude_args` from a folder of Mo
 (`--setting-sources user`), the permission mode is `default`, and `--tools` lists the only built-in
 tools that exist in the run. The vault's `.claude/` settings, hooks and skills and its `CLAUDE.md`
 don't apply; Mosaic's MCP server gets the vault with `--vault`.
+
+Claude Code's own file tools (Read, Write, Edit, MultiEdit, NotebookEdit, Glob, Grep) are always in
+`--disallowedTools`, the web tools unless `web: true`, and Bash unless the run has the shell. Only a
+workflow run with `shell: on` (as `workflow::shell_allowed` decides; never the chat panel, even for
+a shell workflow) gets Bash in `--tools` and `--allowedTools`, and `chat::shell_prompt` in its system
+prompt: the vault still only through Mosaic's tools, long-running processes detached with their
+output in a file, no secrets in the output. Such a run doesn't start in the shared folder, where
+what a command leaves (a `CLAUDE.md`, a `.claude/`) would steer every later run: it gets a new
+private folder of its own, `<temp>/mosaic-run-<run id>-<random>` (created with mode 0700, never
+reused), removed with its contents when the run ends, best effort. The shell runs as the person:
+it can read and change any file, reach the network and secrets whatever `web` says, and change
+their Claude Code settings, past folder rules, history, review and Undo; the form says so.
 
 For automatic runs (events and requests), paused or busy jobs stay queued, the oldest eligible job
 runs, chain depth and a 20-run ceiling suppress loops, and repeated agent/event/path entries are

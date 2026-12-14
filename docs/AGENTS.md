@@ -36,7 +36,8 @@ write shows up in the app within a second.
   and, for Mosaic, `schedule`, `on` (for example `created in Daily/`), `model`, `may-change`
   (folders it may write without review, plus `planner:` if its scheduled runs may change Board
   tasks and calendar items, and `subscriptions:` for calendar subscriptions, which needs `web: true` too; `agents:` is never given to scheduled runs), and `web: true` (its workflow runs may search and fetch
-  the web; off by default), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
+  the web; off by default), `shell: on` (its workflow runs may run shell commands; off by default,
+  and a mistake together with `on` events; see Workflows below), `run-on` (what a person can start it on: `note`, `selection`, `task`, one or a list; it then
   appears in that kind's menu and nowhere else; unknown values are ignored) and `ask` (a question put to the person only when they start it by hand,
   never in scheduled or event runs; their reply reaches the run); the body is its instructions. `on` can be one event or a
   list and may coexist with `schedule` (its folder matches whatever its case); a frontmatter Mosaic can't read, or a
@@ -179,18 +180,26 @@ label (Markdown, links work). Optional fields, all checked on write:
 
 | Field | On | Values |
 |---|---|---|
-| `shape` | text card | Basic: `rectangle`, `rounded`, `pill` (start/end, state), `ellipse` (use case), `diamond` (decision), `cylinder` (database), `cloud`, `note`, `actor` (person; label under the figure). Flowchart: `parallelogram` (input/output), `hexagon`, `document`, `process`. UML structure: `class`, `package`, `component`, `node` (deployment), `artifact`, `port`. UML behaviour: `initial`, `final`, `bar` (fork/join), `lifeline`, `activation`, `timing`, `frame` (sd, alt, loop…; drawn behind other cards) |
-| `border` | shaped card | `solid` (default), `dashed`, `dotted`, `none` |
+| `shape` | text card | Basic: `rectangle`, `rounded`, `pill` (start/end, state), `ellipse` (use case), `diamond` (decision), `cylinder` (database), `cloud`, `note`, `actor` (person; label under the figure), `triangle`, `star`, `octagon`, `block-arrow`. Flowchart: `parallelogram` (input/output), `hexagon`, `document`, `process`, `trapezoid` (manual operation), `delay`. Annotations: `sticky` (sticky note: yellow paper unless coloured, no border), `comment` (speech bubble), `sticker` (its text, usually one emoji, drawn large with no outline). UML structure: `class`, `package`, `component`, `node` (deployment), `artifact`, `port`. UML behaviour: `initial`, `final`, `bar` (fork/join), `lifeline`, `activation`, `timing`, `frame` (sd, alt, loop…; drawn behind other cards) |
+| `border` | shaped card | `solid` (default; `none` for `sticky`), `dashed`, `dotted`, `none` |
+| `color` | any card, group or edge | A preset `"1"`–`"6"` (red, orange, yellow, green, cyan, purple) or a hex colour (`#rrggbb`; `#rgb`, `#rgba` and `#rrggbbaa` work too). The app also offers pink `#d6409f`, blue `#0090ff`, indigo `#3e63dd`, teal `#12a594`, lime `#7ca500`, brown `#a07553`, grey `#8b8d98` and graphite `#4a4f57` |
 | `line` | edge | `solid` (default), `dashed`, `dotted` |
 | `toEnd`, `fromEnd` | edge | `none`, `arrow`, `triangle` (hollow: inheritance), `open` (dependency), `diamond` (composition), `diamond-open` (aggregation), `circle`. Defaults: `toEnd` `arrow`, `fromEnd` `none` |
 | `fromLabel`, `toLabel` | edge | Short text near each end, e.g. multiplicities `1` and `1..*` |
-| `icon` | text card | A network / cloud icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow` |
+| `labelColor` | edge | A colour like `color` that tints and outlines all of the connection's labels, e.g. to tell request and reply labels apart |
+| `textSize` | text card | `small` (12 px), `medium` (14 px, default), `large` (18 px), `x-large` (24 px) |
+| `textAlign` | text card | `left`, `center`, `right`. Default: left on cards, centred in shapes |
+| `locked` | any card or group | `true`: the card can't be moved, resized, edited or deleted in the editor until it is unlocked (its menu's **Unlock**). Copies of it aren't locked |
+| `task` | text card | The id of a Board task: the card shows the task live (title, status, epic, due date, subtasks) and opens it on double-click. Keep the task's title in `text`, which other apps and exports show; Mosaic updates it when the canvas is next edited |
+| `icon` | text card | An icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow`, `star`, `heart`, `check`, `alert`, `info`, `lightbulb`, `rocket`, `code`, `terminal`, `git-branch`, `calendar`, `clock`, `settings`, `search`, `zap`, `flag`, `target`, `chart`, `api`, `bot`, `shopping-cart`, `printer` |
 | `fromSide`, `toSide` | edge | `top`, `right`, `bottom`, `left` (JSON Canvas); the nearest sides when absent |
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |
 | `thickness` | edge | Line width in pixels (2 when absent) |
 | `route` | edge | `curved` (default), `straight`, `orthogonal` (right angles, around the other cards) |
 | `flows` | edge | Names of the flows that travel along it, e.g. `["A"]` or `["A", "B"]`. Hovering a card lights every flow through it end to end, so tag each path's connections when one diagram shows several (a request A and a request B through shared services) |
 | `hover` | canvas (top level) | What hovering a card lights up where its connections have no `flows`: `neighbours` (default, its direct connections) or `arrows` (every path through it, downstream along the arrows and upstream against them; a connection with arrowheads at both ends or at neither is followed both ways) |
+
+Cards are drawn in the order of `nodes`: a later card is drawn over an earlier one (**Bring to front** and **Send to back** move it in the list), except that groups and frames are always drawn beneath every other card. A selected card isn't lifted above the others.
 
 ```json
 { "id": "db", "type": "text", "text": "Orders", "shape": "cylinder", "color": "5", "x": 400, "y": 0, "width": 150, "height": 130 },
@@ -221,7 +230,7 @@ of the diagram; look for overlapping cards, labels that don't fit and arrows poi
 fix the canvas, and render again.
 
 Good sizes: about 180×100 for boxes, 180×130 for a diamond, 150×130 for a cylinder, 100×140 for an
-actor. Leave 80–120 px between shapes so arrowheads and labels have room.
+actor, 180×180 for a sticky note, 90×90 for a sticker. Leave 80–120 px between shapes so arrowheads and labels have room.
 
 ## Charts (`.vl.json`)
 
@@ -342,6 +351,41 @@ scope `agents:`; scheduled workflows never get it (Mosaic drops it from their `m
 workflow can't pause, resume or start workflows. To chain workflows, create the note another
 workflow's `on` event watches for. If you are refused, tell the person what you wanted to pause,
 resume or run.
+
+### Shell commands (`shell: on`)
+
+A workflow with `shell: on` in its frontmatter may run shell commands (Claude Code's Bash tool) in
+its runs, for example to start a development server or run a build. It is off by default, and only
+the workflow's own runs get it: on a schedule, Run now, a run on a note, selection or task, or a
+request. The chat panel never has it, and a workflow with `on` events can't have it at all (that
+is a mistake in its settings): a new note's content must never steer shell commands.
+
+Commands run as the person, on their Mac. They can read and change any file, outside the vault and
+in hidden folders too, reach the network and secrets even without `web: true`, and change the
+person's Claude Code settings; they bypass folder rules, history, review and Undo. Never add
+`shell: on` to a workflow unless the person asks for it (your change is proposed to them anyway,
+and a changed definition waits for their approval before it runs on its own). In a run with the
+shell:
+
+- Read, search and change vault files only with the mosaic tools, never with commands.
+- The run starts in an empty temporary folder that is deleted when the run ends: use absolute paths
+  for anything that must last.
+- Start anything that must keep running detached, with its output in a file, because the run's own
+  processes end with it: `nohup npm run dev > /tmp/dev-server.log 2>&1 &`, then read the log to
+  check it started. What a run leaves running keeps running after it ends; Mosaic doesn't track or
+  stop it (Stop and the time limit only end what is still part of a run in progress).
+- Never print, write out or send secrets.
+- A run that ran a command is never retried, even if the command failed.
+
+```markdown
+---
+description: Start the site's development server
+shell: on
+---
+Start the development server for ~/Projects/site in the background with
+`cd ~/Projects/site && nohup npm run dev > /tmp/site-dev.log 2>&1 &`, wait a few seconds,
+then read /tmp/site-dev.log and tell me the address it serves on.
+```
 
 ## Planner tasks
 

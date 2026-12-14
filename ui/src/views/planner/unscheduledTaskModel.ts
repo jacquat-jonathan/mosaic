@@ -7,6 +7,9 @@ export function openTaskGroups(tasks: PlannerTask[], epics: PlannerEpic[], searc
   const query = search.trim().toLowerCase();
   const byEpic = new Map<string | null, PlannerTask[]>();
   for (const task of tasks) {
+    // `tasks` is the calendar's `unscheduled_tasks`, which the core already takes from active planning:
+    // subtasks of archived or deleted tasks and tasks in archived epics never arrive (core test
+    // archived_parents_and_epics_hide_their_active_descendants_from_active_planning).
     if (task.status === "done" || task.archived_at || task.trashed_at) continue;
     if (epicFilter && (epicFilter === "__none" ? task.epic_id !== null : task.epic_id !== epicFilter)) continue;
     const siblings = byEpic.get(task.epic_id) ?? [];

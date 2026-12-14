@@ -301,6 +301,7 @@ function WorkflowCatalog({
                     { label: "May change without review", value: allowedFolders(agent).join(", ") || "None" },
                     { label: "Board and calendar", value: canChangePlanner(agent) ? "Can change" : "Can't change" },
                     { label: "Web", value: agent.web ? "Can use the web" : "No web access" },
+                    { label: "Shell", value: agent.shell ? "Can run shell commands" : "No shell commands" },
                     ...(schedule?.queued ? [{ label: "Waiting runs", value: schedule.queued }] : []),
                   ]}
                   notice={

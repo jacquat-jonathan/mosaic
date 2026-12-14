@@ -290,15 +290,13 @@ pub fn chat_send(
             "args": mcp_args(&root, agent.as_ref()),
         }}
     });
-    let args = claude_args(&Launch {
-        mcp_config: &mcp.to_string(),
-        system_prompt: &system_prompt(&name),
-        // A chat is attended, so it keeps the web, unless it runs a workflow that doesn't have it.
-        // It reads the vault only through Mosaic.
-        web: agent.as_ref().is_none_or(|a| a.web),
-        model: model.as_deref().filter(|m| !m.trim().is_empty()),
-        resume: session.as_deref().filter(|s| !s.is_empty()),
-    })
+    let args = chat_args(
+        &mcp.to_string(),
+        &system_prompt(&name),
+        agent.as_ref(),
+        model.as_deref(),
+        session.as_deref(),
+    )
     .map_err(Error::Invalid)?;
     let mut cmd = Command::new(claude);
     cmd.args(args);
@@ -400,6 +398,26 @@ fn mcp_args(root: &std::path::Path, agent: Option<&mosaic_core::agents::Agent>) 
     args
 }
 
+/// The arguments for a chat's `claude`. A chat is attended, so it keeps the web, unless it runs a
+/// workflow that doesn't have it. It never gets the shell, even for a workflow with `shell: on`:
+/// that is for the workflow's own runs. It reads the vault only through Mosaic.
+fn chat_args(
+    mcp_config: &str,
+    system_prompt: &str,
+    agent: Option<&mosaic_core::agents::Agent>,
+    model: Option<&str>,
+    session: Option<&str>,
+) -> Result<Vec<String>, String> {
+    claude_args(&Launch {
+        mcp_config,
+        system_prompt,
+        web: agent.is_none_or(|a| a.web),
+        shell: false,
+        model: model.filter(|m| !m.trim().is_empty()),
+        resume: session.filter(|s| !s.is_empty()),
+    })
+}
+
 /// Stops an answer: kills Claude Code's whole process group.
 #[tauri::command(async)]
 #[specta::specta]
@@ -415,6 +433,28 @@ pub fn chat_stop(chats: State<ChatState>, run: u64) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_never_gets_the_shell_even_for_a_shell_workflow() {
+        let shell = mosaic_core::agents::parse_agent(
+            "Agents/Serve.md",
+            "Serve",
+            false,
+            "---\nshell: on\nweb: on\n---\nStart the server.\n",
+        );
+        assert!(shell.shell);
+        for agent in [None, Some(&shell)] {
+            let args = chat_args("{}", "p", agent, Some(""), None).unwrap();
+            assert!(
+                args.contains(&"--tools=TodoWrite,WebSearch,WebFetch".to_string()),
+                "{args:?}"
+            );
+            let i = args.iter().position(|a| a == "--allowedTools").unwrap();
+            let j = args.iter().position(|a| a == "--disallowedTools").unwrap();
+            assert!(!args[i..j].contains(&"Bash".to_string()), "{args:?}");
+            assert!(args[j..].contains(&"Bash".to_string()), "{args:?}");
+        }
+    }
 
     #[test]
     fn a_workflow_in_the_chat_keeps_its_may_change_limits() {

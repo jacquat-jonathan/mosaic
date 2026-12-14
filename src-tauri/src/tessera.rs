@@ -6,7 +6,7 @@ use chrono::Local;
 use mosaic_core::Error;
 use mosaic_core::agents::{Agent, EventTrigger};
 use mosaic_core::chat::{
-    Launch, RunTranscript, claude_args, event_prompt, parse_line, system_prompt,
+    Launch, RunTranscript, claude_args, event_prompt, parse_line, shell_prompt, system_prompt,
 };
 use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
@@ -14,7 +14,7 @@ use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
     Author, Chain, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunStop, RunSubject,
     VaultView, WorkflowQueue, creation_chain, detect_creations, question_prompt, run_with_retry,
-    scheduled_runs, subject_prompt,
+    scheduled_runs, shell_allowed, subject_prompt,
 };
 use mosaic_core::workflow_approval::{self as approval, PendingWorkflow, WorkflowApproval};
 use std::collections::{HashMap, HashSet};
@@ -1575,6 +1575,8 @@ fn spawn(
     let handle = app.clone();
     std::thread::spawn(move || {
         let ended = watchdog(&handle, id, minutes);
+        // A run with the shell starts in a folder of its own, removed once the run has ended.
+        let folder = shell_allowed(&agent, &cause).then(|| RunFolder::create(id));
         let completed = run_with_retry(&mut DesktopRun {
             app: &handle,
             root: &root,
@@ -1583,7 +1585,9 @@ fn spawn(
             agent: &agent,
             cause: &cause,
             id,
+            folder: folder.as_ref(),
         });
+        drop(folder);
 
         drop(ended);
         let _ = update(&root, |cfg| {
@@ -1658,6 +1662,34 @@ fn run_prompt(agent: &Agent, cause: &RunCause) -> String {
     prompt
 }
 
+/// The working folder of a run with `shell: on`: new, empty and its own, never Mosaic's shared
+/// one, so what its commands leave there (a `CLAUDE.md`, a `.claude/`) configures no later run.
+/// Removed with what it holds when dropped, best effort; links in it are removed, not followed.
+struct RunFolder(PathBuf);
+
+impl RunFolder {
+    fn create(run_id: u64) -> std::io::Result<Self> {
+        Self::create_in(&std::env::temp_dir(), run_id)
+    }
+
+    fn create_in(parent: &Path, run_id: u64) -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = parent.join(format!(
+            "mosaic-run-{run_id}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        // `create`, not `create_all`: a path that is already there, even a link, is never reused.
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for RunFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The arguments of the run's `mosaic mcp` server.
 fn server_args(root: &Path, agent: &Agent) -> Vec<String> {
     let mut args = vec!["--vault".to_string(), root.display().to_string()];
@@ -1670,14 +1702,15 @@ fn server_args(root: &Path, agent: &Agent) -> Vec<String> {
     args
 }
 
-fn launch(
-    claude: &Path,
+/// The arguments for the run's `claude`. `shell` only for a run `shell_allowed` lets have it.
+fn run_args(
     mosaic: &Path,
     root: &Path,
     agent: &Agent,
     cause: &RunCause,
     run_id: u64,
-) -> Result<Child, String> {
+    shell: bool,
+) -> Result<Vec<String>, String> {
     let vault_name = root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1686,19 +1719,42 @@ fn launch(
     // The run's id lets a run this agent requests (M7b) continue this run's workflow chain.
     let env = serde_json::json!({ core::RUN_ENV: run_id.to_string() });
     let mcp = serde_json::json!({"mcpServers":{"mosaic":{"command":mosaic,"args":args,"env":env}}});
-    let args = claude_args(&Launch {
+    let mut prompt = system_prompt(&vault_name);
+    if cause.path().is_some() {
+        prompt.push_str(&event_prompt());
+    }
+    if shell {
+        prompt.push_str(&shell_prompt());
+    }
+    claude_args(&Launch {
         mcp_config: &mcp.to_string(),
-        system_prompt: &(system_prompt(&vault_name)
-            + &cause.path().map(|_| event_prompt()).unwrap_or_default()),
+        system_prompt: &prompt,
         // The web only when the workflow opts in (`web: true`), for every trigger.
         web: agent.web,
+        // Shell commands only when it opts in (`shell: on`), and never for a new note.
+        shell,
         model: agent.model.as_deref(),
         resume: None,
-    })?;
+    })
+}
+
+/// Starts the run's `claude` in `cwd`: Mosaic's own folder, or a shell run's `RunFolder`.
+#[allow(clippy::too_many_arguments)]
+fn launch(
+    claude: &Path,
+    mosaic: &Path,
+    root: &Path,
+    agent: &Agent,
+    cause: &RunCause,
+    run_id: u64,
+    cwd: &Path,
+    shell: bool,
+) -> Result<Child, String> {
+    let args = run_args(mosaic, root, agent, cause, run_id, shell)?;
     let mut command = Command::new(claude);
     command.args(args);
     let mut child = command
-        .current_dir(chat::claude_dir().map_err(|e| e.to_string())?)
+        .current_dir(cwd)
         .env("PATH", chat::path_env())
         .env(
             mosaic_core::api::PROPOSAL_SESSION_ENV,
@@ -1792,6 +1848,8 @@ struct DesktopRun<'a> {
     agent: &'a Agent,
     cause: &'a RunCause,
     id: u64,
+    /// A run with the shell: its own working folder, or why it couldn't be made.
+    folder: Option<&'a std::io::Result<RunFolder>>,
 }
 
 impl RunHost for DesktopRun<'_> {
@@ -1804,14 +1862,23 @@ impl RunHost for DesktopRun<'_> {
             output.stop = Some(stop);
             return output;
         }
-        launch(
-            self.claude,
-            self.mosaic,
-            self.root,
-            self.agent,
-            self.cause,
-            self.id,
-        )
+        let cwd = match self.folder {
+            None => chat::claude_dir().map_err(|e| e.to_string()),
+            Some(Ok(folder)) => Ok(folder.0.clone()),
+            Some(Err(e)) => Err(format!("couldn't make the run's working folder: {e}")),
+        };
+        cwd.and_then(|cwd| {
+            launch(
+                self.claude,
+                self.mosaic,
+                self.root,
+                self.agent,
+                self.cause,
+                self.id,
+                &cwd,
+                self.folder.is_some(),
+            )
+        })
         .map(|child| collect_child(self.app, child, self.id, transcript))
         .unwrap_or_else(RunOutput::failed)
     }
@@ -2548,6 +2615,69 @@ mod tests {
             "{args:?}"
         );
         assert_eq!(args.last().map(String::as_str), Some("mcp"));
+    }
+
+    #[test]
+    fn only_a_shell_run_gets_bash_and_the_shell_prompt() {
+        let v = Open::new();
+        let shell = Agent {
+            shell: true,
+            ..v.agent.clone()
+        };
+        let schedule = RunCause::Schedule {
+            text: "daily 08:00".into(),
+            late: false,
+        };
+        let tools = |args: &[String]| {
+            args.iter()
+                .find(|a| a.starts_with("--tools="))
+                .cloned()
+                .unwrap()
+        };
+        let prompt = |args: &[String]| {
+            args.iter()
+                .find(|a| a.starts_with("--append-system-prompt="))
+                .cloned()
+                .unwrap()
+        };
+        assert!(shell_allowed(&shell, &schedule));
+        let on = run_args(Path::new("/m"), v.root(), &shell, &schedule, 1, true).unwrap();
+        assert_eq!(tools(&on), "--tools=TodoWrite,Bash");
+        assert!(prompt(&on).contains("nohup"));
+        // Without `shell_allowed`, not even a shell workflow gets it.
+        for agent in [&shell, &v.agent] {
+            let off = run_args(Path::new("/m"), v.root(), agent, &schedule, 1, false).unwrap();
+            assert_eq!(tools(&off), "--tools=TodoWrite");
+            assert!(!prompt(&off).contains("nohup"));
+        }
+        // A new note never gets it, whatever the definition says.
+        assert!(!shell_allowed(&shell, &created("In/A.md", "c")));
+    }
+
+    #[test]
+    fn a_shell_run_folder_is_new_private_and_removed_with_its_contents() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("keep.txt"), "kept").unwrap();
+        let a = RunFolder::create_in(parent.path(), 7).unwrap();
+        let b = RunFolder::create_in(parent.path(), 7).unwrap();
+        assert_ne!(a.0, b.0);
+        assert!(a.0.starts_with(parent.path()));
+        assert!(std::fs::read_dir(&a.0).unwrap().next().is_none());
+        let mode = std::fs::metadata(&a.0).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        // What a command leaves behind goes with it; a link is removed, not followed.
+        std::fs::create_dir_all(a.0.join(".claude")).unwrap();
+        std::fs::write(a.0.join("CLAUDE.md"), "steer").unwrap();
+        std::os::unix::fs::symlink(outside.path(), a.0.join("link")).unwrap();
+        let path = a.0.clone();
+        drop(a);
+        assert!(!path.exists());
+        assert!(outside.path().join("keep.txt").exists());
+        assert!(b.0.exists());
+        // A folder that can't be made is an error, which fails the run.
+        assert!(RunFolder::create_in(Path::new("/nonexistent-parent"), 1).is_err());
     }
 
     fn created(path: &str, chain: &str) -> RunCause {

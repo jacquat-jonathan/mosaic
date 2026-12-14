@@ -63,3 +63,32 @@ test("copies get fresh ids, move by the offset and keep only connections inside 
   expect(canvas.nodes[0].text).toBe("A");
   expect(clipOf(canvas, new Set())).toBeNull();
 });
+
+test("the toolbar can tell whether there is a step to undo or redo, and hears of every change", () => {
+  const h = new CanvasHistory();
+  let heard = 0;
+  const stop = h.subscribe(() => heard++);
+  expect([h.canUndo, h.canRedo]).toEqual([false, false]);
+  h.record(doc("1"));
+  expect([h.canUndo, h.canRedo]).toEqual([true, false]);
+  h.undo(doc("2"));
+  expect([h.canUndo, h.canRedo]).toEqual([false, true]);
+  h.redo(doc("1"));
+  h.clear();
+  expect([h.canUndo, h.canRedo]).toEqual([false, false]);
+  expect(heard).toBe(4);
+  const version = h.version;
+  stop();
+  h.record(doc("3"));
+  expect(heard).toBe(4);
+  expect(h.version).toBeGreaterThan(version);
+});
+
+test("a copy of a locked card isn't locked", () => {
+  const copy = copyOf(
+    { nodes: [{ id: "a", type: "text", text: "A", x: 0, y: 0, width: 10, height: 10, locked: true }], edges: [] },
+    { x: 5, y: 5 },
+    () => "b",
+  );
+  expect(copy.nodes[0]).toEqual({ id: "b", type: "text", text: "A", x: 5, y: 5, width: 10, height: 10 });
+});

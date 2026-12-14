@@ -546,6 +546,125 @@ fn moving_a_note_keeps_its_wiki_links_on_the_notes_they_meant() {
 }
 
 #[test]
+fn renaming_an_unrelated_note_to_a_taken_name_doesnt_capture_its_links() {
+    let (_d, w) = empty_ws();
+    for (p, c) in [
+        ("Work/Plan.md", "W"),
+        ("Work/Sub/index.md", "See [[Plan]] and [x](Plan.md).\n"),
+        ("Work/Sub/Draft.md", "D"),
+        ("Home.md", "See [[Plan]].\n"),
+        ("Other.md", "No links.\n"),
+    ] {
+        w.files.write(p, c, None).unwrap();
+    }
+    // Work/Sub/Plan.md is now nearer to index.md than Work/Plan.md; Home's link still finds
+    // Work/Plan.md (1 step down beats 2), so it stays as written.
+    let r = w
+        .files
+        .rename("Work/Sub/Draft.md", "Work/Sub/Plan.md", true)
+        .unwrap();
+    assert_eq!(
+        text(&w, "Work/Sub/index.md"),
+        "See [[Work/Plan]] and [x](../Plan.md).\n"
+    );
+    assert_eq!(text(&w, "Home.md"), "See [[Plan]].\n");
+    assert_eq!(r.updated_links_in, ["Work/Sub/index.md"]);
+    let sources = |p: &str| -> Vec<String> {
+        let mut s: Vec<String> = w
+            .links
+            .backlinks(p)
+            .unwrap()
+            .into_iter()
+            .map(|b| b.source)
+            .collect();
+        s.dedup();
+        s
+    };
+    assert_eq!(sources("Work/Plan.md"), ["Home.md", "Work/Sub/index.md"]);
+    assert!(sources("Work/Sub/Plan.md").is_empty());
+
+    // A note at the root can't be captured: its bare name is its exact path, which always wins.
+    w.files
+        .write("Notes/Daily.md", "See [[Other]].\n", None)
+        .unwrap();
+    w.files.write("Notes/Spare.md", "S", None).unwrap();
+    let r = w
+        .files
+        .rename("Notes/Spare.md", "Notes/Other.md", true)
+        .unwrap();
+    assert_eq!(text(&w, "Notes/Daily.md"), "See [[Other]].\n");
+    assert!(r.updated_links_in.is_empty());
+}
+
+#[test]
+fn moving_a_note_keeps_its_bare_links_on_their_notes_by_distance() {
+    let (_d, w) = empty_ws();
+    for (p, c) in [
+        ("A/Topic.md", "near the source before the move"),
+        ("B/C/Topic.md", "near the source after the move"),
+        ("A/Note.md", "See [[Topic]].\n"),
+    ] {
+        w.files.write(p, c, None).unwrap();
+    }
+    w.files.rename("A/Note.md", "B/C/D/Note.md", true).unwrap();
+    // From B/C/D, B/C/Topic is 1 step away and A/Topic 4: the link names its note's path now.
+    assert_eq!(text(&w, "B/C/D/Note.md"), "See [[A/Topic]].\n");
+    assert!(
+        w.links
+            .backlinks("A/Topic.md")
+            .unwrap()
+            .iter()
+            .any(|b| b.source == "B/C/D/Note.md")
+    );
+}
+
+#[test]
+fn moving_a_folder_keeps_links_from_outside_on_the_same_notes() {
+    let (_d, w) = empty_ws();
+    for (p, c) in [
+        ("Team/Shared/Plan.md", "team"),
+        ("Archive/Old/Plan.md", "old"),
+        ("Team/Shared/Hub.md", "See [[Plan]].\n"),
+        ("Team/Deep/x.md", "See [[Plan]].\n"),
+        ("Archive/Index.md", "See [[Plan]].\n"),
+    ] {
+        w.files.write(p, c, None).unwrap();
+    }
+    let target = |w: &Workspace, p: &str| w.links.outline(p).unwrap().links[0].resolved.clone();
+    assert_eq!(
+        target(&w, "Team/Deep/x.md").as_deref(),
+        Some("Team/Shared/Plan.md")
+    );
+    assert_eq!(
+        target(&w, "Archive/Index.md").as_deref(),
+        Some("Archive/Old/Plan.md")
+    );
+    // The moved Plan lands 1 step from Team/Deep (Team/Shared/Plan is 2), so it would capture
+    // x.md's link; Archive/Index's link would now find Team/Shared/Plan (3 steps, the moved one 4).
+    let r = w
+        .files
+        .rename("Archive/Old", "Team/Deep/Old", true)
+        .unwrap();
+    assert_eq!(text(&w, "Team/Deep/x.md"), "See [[Team/Shared/Plan]].\n");
+    assert_eq!(
+        text(&w, "Archive/Index.md"),
+        "See [[Team/Deep/Old/Plan]].\n"
+    );
+    assert_eq!(text(&w, "Team/Shared/Hub.md"), "See [[Plan]].\n");
+    assert_eq!(
+        target(&w, "Team/Deep/x.md").as_deref(),
+        Some("Team/Shared/Plan.md")
+    );
+    assert_eq!(
+        target(&w, "Archive/Index.md").as_deref(),
+        Some("Team/Deep/Old/Plan.md")
+    );
+    let mut updated = r.updated_links_in.clone();
+    updated.sort();
+    assert_eq!(updated, ["Archive/Index.md", "Team/Deep/x.md"]);
+}
+
+#[test]
 fn toggling_bookmarks_keeps_one_added_meanwhile() {
     let (_d, w) = empty_ws();
     for p in ["A.md", "B.md", "C.md"] {

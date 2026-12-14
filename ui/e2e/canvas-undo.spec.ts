@@ -86,3 +86,55 @@ test("delete, undo, redo, duplicate and paste cards; Backspace elsewhere leaves 
   await expect(cards).toHaveCount(5);
   await expect.poll(() => saved(page)).toEqual({ cards: ["Alpha", "Alpha", "Beta", "Beta", "Beta"], edges: 2 });
 });
+
+test("the Undo and Redo buttons, and ⌘Z after clicking a toolbar button", async ({ page }) => {
+  await page.goto("/");
+  await openMockVault(page);
+  await page.waitForFunction(() => "__mosaic" in window);
+  await page.evaluate(async (content) => {
+    const m = (window as unknown as Mosaic).__mosaic;
+    await m.mockInvoke("write_file", { path: "Undo.canvas", content });
+    await m.useWorkspace.getState().open("Undo.canvas", { newTab: true });
+  }, CANVAS);
+  const cards = page.locator(".react-flow__node");
+  await expect(cards).toHaveCount(2);
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const redo = page.getByRole("button", { name: "Redo", exact: true });
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+
+  await page.locator('[data-id="a"]').click();
+  await page.keyboard.press("Backspace");
+  await expect(cards).toHaveCount(1);
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(cards).toHaveCount(2);
+  await expect.poll(() => saved(page)).toEqual({ cards: ["Alpha", "Beta"], edges: 1 });
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await expect(cards).toHaveCount(1);
+  await expect(redo).toBeDisabled();
+
+  // Two steps back to undo (Alpha's and Beta's deletes). With the keyboard on a toolbar button, ⌘Z
+  // and ⇧⌘Z still reach the canvas, one step at a time.
+  await page.locator('[data-id="b"]').click();
+  await page.keyboard.press("Backspace");
+  await expect(cards).toHaveCount(0);
+  const fit = page.getByRole("button", { name: "Fit to view", exact: true });
+  await fit.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cards).toHaveCount(1);
+  await expect(fit).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cards).toHaveCount(2);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(cards).toHaveCount(1);
+  await expect.poll(() => saved(page)).toEqual({ cards: ["Beta"], edges: 0 });
+
+  // With nothing holding the keyboard (a menu or dialog closed, or the focused card went), ⌘Z
+  // still undoes in the canvas used last.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cards).toHaveCount(2);
+  await expect.poll(() => saved(page)).toEqual({ cards: ["Alpha", "Beta"], edges: 1 });
+});

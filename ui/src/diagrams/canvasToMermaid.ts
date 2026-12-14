@@ -15,12 +15,15 @@ const BRACKETS: Record<string, [string, string] | { shape: string }> = {
   parallelogram: ["[/", "/]"],
   cylinder: ["[(", ")]"],
   process: ["[[", "]]"],
+  trapezoid: ["[/", "\\]"],
   document: { shape: "doc" },
   cloud: { shape: "cloud" },
   note: { shape: "notch-rect" },
   initial: { shape: "sm-circ" },
   final: { shape: "fr-circ" },
   bar: { shape: "fork" },
+  triangle: { shape: "tri" },
+  delay: { shape: "delay" },
 };
 
 /** Plain one-line label: Markdown emphasis removed, line breaks kept as <br>, quotes escaped. */

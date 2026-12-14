@@ -407,6 +407,16 @@ impl RunCause {
     }
 }
 
+/// Whether a run of `agent` for `cause` may run shell commands: only with `shell: on` in a
+/// definition without mistakes, and never for a new note (`parse_agent` already refuses `shell`
+/// with `on` events; this holds even for a definition read some other way).
+pub fn shell_allowed(agent: &Agent, cause: &RunCause) -> bool {
+    agent.shell
+        && agent.definition_error.is_none()
+        && agent.on.is_empty()
+        && !matches!(cause, RunCause::Event { .. })
+}
+
 /// What a run is told about its workflow's question (`ask`), or `None` if it has none. The reply is
 /// the person's own words, so the workflow may follow it.
 pub fn question_prompt(agent: &Agent, cause: &RunCause) -> Option<String> {
@@ -548,6 +558,8 @@ pub struct RunOutput {
     /// Calls that may have changed the vault or app data and didn't report a failure: started ones
     /// count too, since one cut off may still have made its change.
     effects: HashSet<String>,
+    /// A shell command was started: it may have changed anything, even if it failed.
+    ran_command: bool,
     /// Claude Code said Mosaic's server didn't connect.
     no_server: bool,
     /// A tool call succeeded, so the tools were there after all.
@@ -600,7 +612,9 @@ impl RunOutput {
                 path,
                 writes,
                 mutates,
+                shell,
             } => {
+                self.ran_command |= shell;
                 if writes || mutates {
                     self.effects.insert(id.clone());
                 }
@@ -621,10 +635,13 @@ impl RunOutput {
         }
     }
 
-    /// Whether the run may have changed something: a direct change, a proposal, or a call to a
-    /// tool that can change the vault or app data.
+    /// Whether the run may have changed something: a direct change, a proposal, a call to a
+    /// tool that can change the vault or app data, or any shell command, failed or not.
     pub fn changed_something(&self) -> bool {
-        !self.changes.is_empty() || self.proposals > 0 || !self.effects.is_empty()
+        !self.changes.is_empty()
+            || self.proposals > 0
+            || !self.effects.is_empty()
+            || self.ran_command
     }
 }
 
@@ -1021,6 +1038,7 @@ mod tests {
             model: None,
             may_change: vec![],
             web: false,
+            shell: false,
             run_on: vec![],
             run_on_unknown: vec![],
             ask: None,
@@ -1212,6 +1230,7 @@ mod tests {
             path: Some("Daily.md".into()),
             writes: false,
             mutates: false,
+            shell: false,
         });
         out.apply(ChatEvent::ToolDone {
             id: "read".into(),
@@ -1244,6 +1263,7 @@ mod tests {
                 path: Some(path.into()),
                 writes: true,
                 mutates: true,
+                shell: false,
             });
             out.apply(ChatEvent::ToolDone {
                 id: id.into(),
@@ -2029,6 +2049,7 @@ mod tests {
             path: None,
             writes,
             mutates,
+            shell: false,
         }
     }
 
@@ -2067,6 +2088,70 @@ mod tests {
             .is_some()
         );
         assert!(timeout(vec![tool_call("t1", false, false), done("t1", None)]).is_some());
+    }
+
+    #[test]
+    fn a_run_that_ran_a_command_is_never_retried_even_if_it_failed() {
+        let bash = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"npm start"}}]}}"#;
+        let failed = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","is_error":true,"content":"exit 1"}]}}"#;
+        let worked = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"ok"}]}}"#;
+        for lines in [vec![bash], vec![bash, failed], vec![bash, worked]] {
+            let mut output = RunOutput::default();
+            for line in &lines {
+                for event in crate::chat::parse_line(line) {
+                    output.apply(event);
+                }
+            }
+            output.error = Some("API overloaded".into());
+            assert!(output.changed_something(), "{lines:?}");
+            assert_eq!(retry_delay(1, &output), None, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_shell_workflow_run_by_schedule_or_a_person_gets_the_shell() {
+        let shell = Agent {
+            shell: true,
+            ..daily()
+        };
+        let causes = [
+            RunCause::Manual { reply: None },
+            RunCause::Schedule {
+                text: "daily 08:00".into(),
+                late: false,
+            },
+            RunCause::Requested {
+                chain: Chain {
+                    id: "c".into(),
+                    depth: 1,
+                },
+                request: 1,
+            },
+        ];
+        for cause in &causes {
+            assert!(shell_allowed(&shell, cause), "{cause:?}");
+            assert!(!shell_allowed(&daily(), cause), "{cause:?}");
+        }
+        let event = RunCause::Event {
+            trigger: "created in Inbox/".into(),
+            path: "Inbox/New.md".into(),
+            chain: Chain {
+                id: "c".into(),
+                depth: 0,
+            },
+            test: true,
+        };
+        assert!(!shell_allowed(&shell, &event));
+        let with_events = Agent {
+            on: vec!["created in Inbox/".into()],
+            ..shell.clone()
+        };
+        assert!(!shell_allowed(&with_events, &causes[0]));
+        let broken = Agent {
+            definition_error: Some("mistake".into()),
+            ..shell
+        };
+        assert!(!shell_allowed(&broken, &causes[0]));
     }
 
     #[test]

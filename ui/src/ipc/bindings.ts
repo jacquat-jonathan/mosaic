@@ -353,6 +353,11 @@ export type Agent = {
 	may_change: string[],
 	/**  Whether its runs may use web search and fetch (`web: true`). Off unless the person opts in. */
 	web: boolean,
+	/**
+	 *  Whether its workflow runs may run shell commands (`shell: on`). Off unless the person opts in,
+	 *  and a definition mistake together with `on` events: a new note must never steer a shell.
+	 */
+	shell?: boolean,
 	/**  What a person can run it on (`run-on: [note, selection, task]`); it appears in those menus only. */
 	run_on: SubjectKind[],
 	/**  `run-on` values Mosaic doesn't know, kept so the app can say so. They never block a start. */
@@ -479,7 +484,12 @@ writes: boolean;
  *  True for tools that may change the vault or app data (planner, bookmarks, preferences):
  *  `writes`, and every Mosaic tool not known to only read. A run that used one isn't retried.
  */
-mutates?: boolean } |
+mutates?: boolean;
+/**
+ *  True for a shell command (Bash). It may have changed anything, even when it failed, so
+ *  a run that ran one is never retried.
+ */
+shell?: boolean } |
 /**  A tool's outcome: failed, or (in a reviewed folder) became a proposal. */
 { kind: "tool_done"; id: string; error: string | null; review: number | null } |
 /**  The answer is complete. */
@@ -901,6 +911,8 @@ export type PendingWorkflow = {
 	schedule: string | null,
 	on: string[],
 	web: boolean,
+	/**  Whether its runs may run shell commands (`shell: on`). */
+	shell?: boolean,
 	may_change: string[],
 };
 

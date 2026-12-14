@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { linkLabel, linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "./links";
+import { linkLabel, linkMatches, linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "./links";
 import { isTextKind, kindOf } from "./ipc/kinds";
 import type { Entry } from "./ipc/types";
 import shared from "../../fixtures/links.json";
@@ -24,6 +24,30 @@ test("parses target, heading, block and alias", () => {
 
 test.each(shared.resolve.map((c) => [c.why, c] as const))("resolves: %s", (_why, c) => {
   expect(resolveLink(c.target, vault, c.from, aliases, "markdown" in c ? c.markdown : false)).toBe(c.expected);
+});
+
+test("lists every note an ambiguous link could mean, the one it opens first", () => {
+  // Nearest first: Projects/Mosaic is 1 step up, Archive 4 steps away.
+  expect(linkMatches("Plan", vault, "Projects/Mosaic/Notes/X.md")).toEqual([
+    "Projects/Mosaic/Plan.md",
+    "Archive/Plan.md",
+  ]);
+  expect(linkMatches("plan", vault, null)).toEqual(["Archive/Plan.md", "Projects/Mosaic/Plan.md"]);
+  expect(linkMatches("Knot", vault, "Hub/X.md")).toEqual(["Hub/B/Knot.md", "Hub/a/Knot.md", "K/Knot.md"]);
+  // The first match is always what resolveLink opens.
+  for (const c of shared.resolve) {
+    const found = linkMatches(c.target, vault, c.from, "markdown" in c ? c.markdown : false);
+    if (found.length) expect(found[0]).toBe(c.expected);
+  }
+  // An exact path, a unique name, a relative link and a path suffix that only one file has: one match.
+  expect(linkMatches("Archive/Plan", vault, "Home.md")).toEqual(["Archive/Plan.md"]);
+  expect(linkMatches("Ideas", vault, null)).toEqual(["Ideas.md"]);
+  expect(linkMatches("Plan.md", vault, "Archive/Index.md", true)).toEqual(["Archive/Plan.md"]);
+  expect(linkMatches("Mosaic/Plan", vault, null)).toEqual(["Projects/Mosaic/Plan.md"]);
+  // Unresolved, an alias and an empty target with no source: none.
+  expect(linkMatches("Nope", vault, null)).toEqual([]);
+  expect(linkMatches("Start", vault, null)).toEqual([]);
+  expect(linkMatches("../Ideas.md", vault, "Projects/Mosaic/Plan.md")).toEqual([]);
 });
 
 test.each(shared.linkText.map((c) => [c.why, c] as const))("link text: %s", (_why, c) => {

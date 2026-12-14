@@ -50,6 +50,7 @@ export function workflowContent(
   instructions?: string,
   web = false,
   menu?: { runOn: string[]; ask: string },
+  shell = false,
 ): string {
   const fm = AGENT_FRONTMATTER_RE.exec(source);
   const doc = parseDocument(fm?.[1] ?? "");
@@ -85,6 +86,10 @@ export function workflowContent(
     doc.set("may-change", folders);
   }
   if (!(web ? same("web", true) : !doc.has("web"))) put("web", web ? true : null);
+  // Written as `shell: on`; an `on`, `true` or `yes` already there is left as it is.
+  const shellNow = doc.get("shell");
+  const shellOn = shellNow === true || ["true", "yes", "on"].includes(String(shellNow).trim().toLowerCase());
+  if (shell ? !shellOn : doc.has("shell")) put("shell", shell ? "on" : null);
   if (menu) {
     // Known kinds in a fixed order, then the values Mosaic doesn't know, as they were written.
     const known = RUN_ON_KINDS.filter((kind) => menu.runOn.includes(kind));
@@ -112,6 +117,13 @@ export function workflowContent(
   const head = kept ? fm[0] : eol === "\n" ? front : front.replace(/\n/g, eol);
   return `${head}${instructions === undefined && fm ? body : `${eol}${body}`}`;
 }
+/** Why a workflow run by new notes can't have the shell. */
+export const SHELL_EVENTS_REASON = "a new note's content must never steer shell commands.";
+const SHELL_WITH_EVENTS = `Turn off shell commands or note-created triggers: ${SHELL_EVENTS_REASON}`;
+/** What turning shell commands on allows. */
+export const SHELL_WARNING =
+  "Shell commands run as you. They can read and change any file on this Mac, outside the vault and in hidden folders too, reach the network and your secrets even with web access off, and change your Claude Code settings. They bypass folder rules, history, review and Undo. Turn this on only for instructions you trust.";
+
 export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => void }) {
   const agents = useAttention((s) => s.agents);
   const [dirty, setDirty] = useState(false);
@@ -134,6 +146,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
   // App-data scopes in `may-change` (`planner:`), kept apart from the folder picker.
   const [scopes, setScopes] = useState<string[]>([]);
   const [web, setWeb] = useState(false);
+  const [shell, setShell] = useState(false);
   const [runOn, setRunOn] = useState<SubjectKind[]>([]);
   // `run-on` values Mosaic doesn't know: shown as a warning and written back as they were.
   const [unknownRunOn, setUnknownRunOn] = useState<string[]>([]);
@@ -200,6 +213,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
       setScopes([]);
       setReview(true);
       setWeb(false);
+      setShell(false);
       setRunOn([]);
       setUnknownRunOn([]);
       setAsk("");
@@ -213,6 +227,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
     setReview(!folders.length);
     setModel(chosen.model ?? "");
     setWeb(chosen.web);
+    setShell(chosen.shell ?? false);
     setRunOn(chosen.run_on);
     setUnknownRunOn(chosen.run_on_unknown);
     setAsk(chosen.ask ?? "");
@@ -290,6 +305,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
         ...otherEvents,
         ...(eventEnabled ? eventFolders : []).map((folder) => `created in ${folder ? `${folder}/` : "/"}`),
       ];
+      if (shell && events.length) invalid("shell", SHELL_WITH_EVENTS);
       // Left alone unless the person touched this section, so a hand-written `run-on` or `ask` is kept as it is.
       const menu = menuTouched ? { runOn: [...runOn, ...unknownRunOn], ask } : undefined;
       let path: string;
@@ -309,6 +325,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             instructions === chosen.instructions ? undefined : instructions,
             web,
             menu,
+            shell,
           ),
           source.hash,
         );
@@ -342,6 +359,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
             instructions,
             web,
             menu,
+            shell,
           ),
           initialGeneration,
         );
@@ -402,6 +420,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
   };
   const fieldError = (field: string) => (invalidField === field ? (error ?? undefined) : undefined);
   const problem = root !== initialRoot ? "The vault changed. Reopen this form before saving." : error;
+  const hasEvents = eventEnabled || otherEvents.length > 0;
   const toggle = (setter: (checked: boolean) => void) => (checked: boolean) => {
     setter(checked);
     setDirty(true);
@@ -680,6 +699,34 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
                 onCheckedChange={toggle(setWeb)}
               />
             </SettingRow>
+            <SettingRow
+              label="Shell commands"
+              controlId={`${id}-shell-toggle`}
+              hintId={`${id}-shell-hint`}
+              hint={
+                hasEvents && !shell
+                  ? `Not available with “Run when a Markdown note is created”: ${SHELL_EVENTS_REASON}`
+                  : "Off by default. Lets runs use Bash to run commands, for example to start a server. Not available with note-created triggers."
+              }
+            >
+              <Switch
+                id={`${id}-shell-toggle`}
+                label="Shell commands"
+                aria-describedby={[
+                  `${id}-shell-hint`,
+                  ...(shell ? [`${id}-shell-warning`] : []),
+                  ...(invalidField === "shell" ? [`${id}-error`] : []),
+                ].join(" ")}
+                checked={shell}
+                disabled={hasEvents && !shell}
+                onCheckedChange={toggle(setShell)}
+              />
+            </SettingRow>
+            {shell && (
+              <div id={`${id}-shell-warning`}>
+                <Notice tone="warning">{SHELL_WARNING}</Notice>
+              </div>
+            )}
           </section>
           {chosen && (
             <details className="workflow-section">

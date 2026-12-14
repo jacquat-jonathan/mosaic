@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   memo,
   useCallback,
@@ -7,9 +7,11 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type CSSProperties,
 } from "react";
 import {
   ReactFlow,
@@ -31,15 +33,32 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Ellipsis, ExternalLink, FileText, Maximize, Network, Plus, Shapes, SquareDashed } from "lucide-react";
+import {
+  Ellipsis,
+  ExternalLink,
+  FileText,
+  KanbanSquare,
+  Lock,
+  Maximize,
+  Network,
+  Pipette,
+  Plus,
+  Redo2,
+  Shapes,
+  Smile,
+  SquareDashed,
+  Undo2,
+} from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
 import { parentOf, useVault } from "../../state/vault";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
+import { rememberColor, useSettings } from "../../state/settings";
 import { useUi, type MenuItem } from "../../state/ui";
 import { api, fileUrl, openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
+import { offerIfAmbiguous } from "../../linkChoices";
 import { handleRenderedLinkClick, renderMarkdown } from "../../markdown";
 import { renderBlocksIn } from "../../editor/blocks";
 import { CodeEditor } from "../CodeEditor";
@@ -49,9 +68,15 @@ import { DesignSystemScope } from "../../views/DesignSystemScope";
 import "./canvasControls.css";
 import {
   CanvasParseError,
+  COLOR_SWATCHES,
   KNOWN_NODE_TYPES,
-  PRESET_COLORS,
   colorOf,
+  rgbOf,
+  tintOf,
+  isLocked,
+  textAlignOf,
+  textSizeOf,
+  TEXT_SIZES,
   newId,
   parseCanvas,
   serializeCanvas,
@@ -73,19 +98,28 @@ import {
   SHAPES,
   SHAPE_GROUPS,
   ShapeOutline,
+  borderOf,
   cssShape,
   isShape,
+  paperFill,
   type EndName,
   type ShapeName,
 } from "../../diagrams/shapes";
+import { TaskCard } from "./TaskCard";
+import { liveTitles, withLiveTitles } from "./taskCards";
+import { openBoardTask } from "../../state/boardTask";
+import { vaultOperation } from "../../state/vaultSession";
+import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
+import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
-import { align } from "./align";
+import { align, alignBoxes, distributeBoxes, type AlignEdge, type Axis } from "./align";
+import { moveCards, reorderNodes } from "./arrange";
 import { useFollowText } from "./cardText";
 import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
-import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
-import { ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
+import { SHAPE_DRAG, ShapePalette, type PaletteItem, type PaletteKind } from "./ShapePalette";
+import { ICONS, ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
 import { canvasToMermaid } from "../../diagrams/canvasToMermaid";
 import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
@@ -102,6 +136,8 @@ const FIT_PADDING = "8.333%";
 const PASTE_OFFSET = 40;
 
 /** Typing in a field: the canvas leaves the keys to it. */
+/** The canvas the person used last (clicked or focused), for ⌘Z when nothing has the keyboard. */
+let lastCanvas: object | null = null;
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
@@ -204,6 +240,25 @@ const iconCard = (icon: string): Partial<CanvasNode> & Pick<CanvasNode, "type"> 
   height: 110,
 });
 
+/** A sticker: an emoji (or any short text) drawn large, with no outline. */
+const stickerCard = (emoji: string): Partial<CanvasNode> & Pick<CanvasNode, "type"> => {
+  const sh = SHAPES.find((x) => x.name === "sticker")!;
+  return { type: "text", text: emoji, shape: "sticker", width: sh.width, height: sh.height };
+};
+
+/** The card a palette item adds, or null for an item the palette can't have offered. */
+function paletteCard(item: PaletteItem): (Partial<CanvasNode> & Pick<CanvasNode, "type">) | null {
+  if ("shape" in item) {
+    const sh = SHAPES.find((x) => x.name === item.shape);
+    return sh ? { type: "text", text: "", shape: sh.name, width: sh.width, height: sh.height } : null;
+  }
+  if ("icon" in item) return iconOf(item.icon) ? iconCard(item.icon) : null;
+  return typeof item.sticker === "string" && item.sticker.length <= 16 ? stickerCard(item.sticker) : null;
+}
+
+/** A small round swatch of a colour, shown before its name in the Colour menu. */
+const swatch = (color: string) => <span className="canvas-color-swatch" style={{ background: color }} />;
+
 /** Sets an optional field, removing it when the value is the default, so files stay minimal. */
 function withField<T extends object>(item: T, key: string, value: unknown, fallback?: unknown): T {
   const out = { ...item } as Record<string, unknown>;
@@ -211,6 +266,10 @@ function withField<T extends object>(item: T, key: string, value: unknown, fallb
   else out[key] = value;
   return out as T;
 }
+
+/** A locked card can't be dragged or deleted (React Flow's own flags); unlocked cards leave them unset. */
+export const lockFlags = (n: CanvasNode): { draggable?: boolean; deletable?: boolean } =>
+  isLocked(n) ? { draggable: false, deletable: false } : { draggable: undefined, deletable: undefined };
 
 export function toFlow(
   doc: CanvasDoc,
@@ -239,6 +298,7 @@ export function toFlow(
       width: n.width,
       height: n.height,
       zIndex: behind(n) ? -1 : 0,
+      ...lockFlags(n),
       data: { node: n, canvasPath, onText, extraHandles: extra.has(n.id) ? [...extra.get(n.id)!] : undefined },
     })),
     edges,
@@ -404,6 +464,9 @@ function CanvasFlow({
   const flow = useReactFlow<FlowNode, Edge>();
   const docRef = useRef<CanvasDoc>(initial);
   const history = useRef(new CanvasHistory()).current;
+  useSyncExternalStore(history.subscribe, () => history.version);
+  const canUndo = history.canUndo,
+    canRedo = history.canRedo;
   /** The card the next commit's change was typed in (typing in one card is one undo step). */
   const typingRef = useRef<string | null>(null);
   const onText = useCallback((id: string, text: string) => {
@@ -574,9 +637,21 @@ function CanvasFlow({
   /** Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. */
   const commit = useCallback(() => {
     const prev = docRef.current;
-    const next = commitDoc(prev, nodesRef.current, edgesRef.current);
-    const text = serializeCanvas(next, format);
-    if (text !== serializeCanvas(prev, format)) history.record(prev, typingRef.current);
+    let next = commitDoc(prev, nodesRef.current, edgesRef.current);
+    let text = serializeCanvas(next, format);
+    const changed = text !== serializeCanvas(prev, format);
+    // Task cards take their Board task's current title into the file, but only with a change the
+    // person made: opening, copying or undoing never writes the file for this alone.
+    const titles = changed ? liveTitles(next.nodes) : new Map<string, string>();
+    if (titles.size) {
+      next = { ...next, nodes: next.nodes.map((n) => (titles.has(n.id) ? { ...n, text: titles.get(n.id) } : n)) };
+      text = serializeCanvas(next, format);
+      nodesRef.current = nodesRef.current.map((f) =>
+        titles.has(f.id) ? { ...f, data: { ...f.data, node: { ...f.data.node, text: titles.get(f.id) } } } : f,
+      );
+      setNodes(nodesRef.current);
+    }
+    if (changed) history.record(prev, typingRef.current);
     typingRef.current = null;
     docRef.current = next;
     useWorkspace.getState().edit(path, text);
@@ -601,6 +676,108 @@ function CanvasFlow({
     useWorkspace.getState().edit(path, serializeCanvas(doc, format));
   };
 
+  /**
+   * One change to the whole canvas (arrange, lock, layer order, text style): saved, shown, and one
+   * step for ⌘Z. The selection stays as it is unless `select` says otherwise.
+   */
+  const editDoc = (change: (doc: CanvasDoc) => CanvasDoc, select?: ReadonlySet<string>) => {
+    commitRef.current();
+    const before = docRef.current;
+    const changed = change(before);
+    if (serializeCanvas(changed, format) === serializeCanvas(before, format)) return;
+    // A change the person made, so task cards take their Board task's current title with it (one ⌘Z
+    // takes both back). Undo and redo go through showDoc alone and never write titles.
+    const next = withLiveTitles(changed);
+    history.record(before);
+    showDoc(next, select);
+  };
+  /** Sets `key` to `value` on the cards `ids` (removed when it equals `fallback`), as one step. */
+  const setCardsField = (ids: Iterable<string>, key: string, value: unknown, fallback?: unknown) => {
+    const set = new Set(ids);
+    editDoc((doc) => ({
+      ...doc,
+      nodes: doc.nodes.map((n) => (set.has(n.id) ? withField(n, key, value, fallback) : n)),
+    }));
+  };
+
+  // The task picker answers after a load: add only if this editor is still open.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  /** Picks a Board task and adds it as a live card in the middle of the view. */
+  const addTaskCard = async () => {
+    const current = vaultOperation();
+    let tasks: PlannerTask[];
+    let epics: Map<string, PlannerEpic>;
+    try {
+      const [t, e] = await Promise.all([api.plannerTasks(false, false), api.plannerEpics(false, false)]);
+      tasks = t;
+      epics = new Map(e.map((x) => [x.id, x]));
+    } catch (e) {
+      if (current())
+        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
+      return;
+    }
+    if (!current() || !open.current) return;
+    if (!tasks.length) {
+      useUi.getState().showMessage({ text: "There are no tasks on the Board yet.", tone: "info" });
+      return;
+    }
+    const status = (t: PlannerTask) => PLANNER_STATUSES.find((s) => s.id === t.status)?.title ?? t.status;
+    useUi.getState().openPicker({
+      placeholder: "Add a Board task to the canvas…",
+      items: tasks.map((t) => ({
+        id: t.id,
+        label: t.title,
+        detail: [t.epic_id ? epics.get(t.epic_id)?.title : null, status(t), t.due_date ? `due ${t.due_date}` : null]
+          .filter(Boolean)
+          .join(" · "),
+      })),
+      hint: "The card follows the task: its title, status and due date update when the Board changes.",
+      onPick: (item) => {
+        if (!current() || !open.current) return;
+        addNode({ type: "text", text: item.label, task: item.id, width: 260, height: 110 });
+      },
+    });
+  };
+
+  /** Align and Distribute for `cards` (locked cards left out by the caller): disabled with too few. */
+  const arrangeItems = (cards: CanvasNode[]): MenuItem[] => {
+    const ids = new Set(cards.map((c) => c.id));
+    // Positions from the saved canvas (after the commit in editDoc), so a card just moved counts.
+    const boxes = (doc: CanvasDoc) =>
+      doc.nodes.filter((n) => ids.has(n.id)).map(({ id, x, y, width, height }) => ({ id, x, y, width, height }));
+    const align = (edge: AlignEdge) => () => editDoc((doc) => moveCards(doc, alignBoxes(boxes(doc), edge)));
+    const spread = (axis: Axis) => () => editDoc((doc) => moveCards(doc, distributeBoxes(boxes(doc), axis)));
+    return [
+      {
+        label: "Align",
+        disabled: cards.length < 2,
+        children: [
+          { label: "Left edges", action: align("left") },
+          { label: "Centres", action: align("center") },
+          { label: "Right edges", action: align("right") },
+          { label: "", separator: true },
+          { label: "Top edges", action: align("top") },
+          { label: "Middles", action: align("middle") },
+          { label: "Bottom edges", action: align("bottom") },
+        ],
+      },
+      {
+        label: "Distribute",
+        disabled: cards.length < 3,
+        children: [
+          { label: "Horizontally", action: spread("horizontal") },
+          { label: "Vertically", action: spread("vertical") },
+        ],
+      },
+    ];
+  };
+
   /** Adds a copy of `clip` (with new ids, moved by `offset`) and selects it. */
   const addCopy = (clip: CanvasClip, offset: { x: number; y: number }) => {
     commitRef.current();
@@ -608,7 +785,7 @@ function CanvasFlow({
     const copy = copyOf(clip, offset);
     history.record(before);
     showDoc(
-      { ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] },
+      withLiveTitles({ ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] }),
       new Set(copy.nodes.map((n) => n.id)),
     );
   };
@@ -620,8 +797,53 @@ function CanvasFlow({
   };
   const pasteCount = useRef(0);
 
-  // Keys work only while the canvas has the focus (a card, a connection or the canvas itself), never
-  // while typing in a card or anywhere else in the window.
+  const undoStep = () => {
+    commitRef.current();
+    const doc = history.undo(docRef.current);
+    if (doc) showDoc(doc);
+  };
+  const redoStep = () => {
+    commitRef.current();
+    const doc = history.redo(docRef.current);
+    if (doc) showDoc(doc);
+  };
+  /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
+  const undoKey = (
+    e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "preventDefault">,
+  ) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return false;
+    const key = e.key.toLowerCase();
+    if (key !== "z" && key !== "y") return false;
+    // Handled here: the menu bar's Edit › Undo mustn't also act on the page.
+    e.preventDefault();
+    if (key === "z" && !e.shiftKey) undoStep();
+    else redoStep();
+    return true;
+  };
+  // Undo and redo also work when nothing has the keyboard (after a menu or dialog closes, or a focused
+  // card was deleted), for the canvas used last, as long as it is on screen.
+  const undoKeyRef = useRef(undoKey);
+  undoKeyRef.current = undoKey;
+  const presentingRef = useRef(!!presenting);
+  presentingRef.current = !!presenting;
+  const self = useRef({}).current;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (lastCanvas !== self || e.defaultPrevented || presentingRef.current) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      if (!hostRef.current?.getClientRects().length) return;
+      undoKeyRef.current(e);
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      if (lastCanvas === self) lastCanvas = null;
+    };
+  }, [self]);
+  // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
+  // toolbar, whose events reach the canvas through the portal), never while typing in a card or
+  // anywhere else in the window.
   const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (presenting || isTyping(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -633,14 +855,8 @@ function CanvasFlow({
       // The focused card is about to go: keep the keyboard on the canvas for ⌘Z.
       hostRef.current?.focus({ preventScroll: true });
       void flow.deleteElements({ nodes, edges });
-    } else if (mod && key === "z") {
-      commitRef.current();
-      const doc = e.shiftKey ? history.redo(docRef.current) : history.undo(docRef.current);
-      if (doc) showDoc(doc);
-    } else if (mod && key === "y") {
-      commitRef.current();
-      const doc = history.redo(docRef.current);
-      if (doc) showDoc(doc);
+    } else if (undoKey(e)) {
+      return;
     } else if (mod && key === "c") {
       commitRef.current();
       const clip = clipOf(docRef.current, selectedIds());
@@ -765,6 +981,7 @@ function CanvasFlow({
         width,
         height,
         zIndex: node.type === "group" || (isShape(node.shape) && BACKGROUND.has(node.shape)) ? -1 : 0,
+        ...lockFlags(node),
         selected: true,
         data: { node, canvasPath: path, onText, fresh: true },
       };
@@ -785,23 +1002,121 @@ function CanvasFlow({
     queueMicrotask(() => commitRef.current());
   };
 
-  const colorItems = (apply: (c: string | undefined) => void): MenuItem[] => [
-    { label: "No colour", action: () => apply(undefined) },
-    ...Object.keys(PRESET_COLORS).map((k) => ({
-      label: `● ${["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"][Number(k) - 1]}`,
-      action: () => apply(k),
-    })),
-  ];
+  const colorInput = useRef<HTMLInputElement>(null);
+  const applyColor = useRef<((c: string) => void) | null>(null);
+  const colorTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(colorTimer.current), []);
+  // The colour the picker settles on (the native "change" event; React's onChange fires for every
+  // colour on the way): applied at once and kept in the recent colours.
+  useEffect(() => {
+    const input = colorInput.current;
+    if (!input) return;
+    const settled = () => {
+      window.clearTimeout(colorTimer.current);
+      const value = input.value;
+      rememberColor(value);
+      flushSync(() => applyColor.current?.(value));
+    };
+    input.addEventListener("change", settled);
+    return () => input.removeEventListener("change", settled);
+  }, []);
+  /** Opens the system colour picker on the hidden input; each colour chosen is applied (debounced). */
+  const pickColor = (current: string | undefined, apply: (c: string) => void) => {
+    const input = colorInput.current;
+    if (!input) return;
+    input.value = rgbOf(current) ?? "#808080";
+    applyColor.current = apply;
+    try {
+      input.showPicker();
+    } catch {
+      input.click();
+    }
+  };
+  /**
+   * The Colour menu: recent colours, no colour, the swatches, the current custom colour and the picker.
+   * `uniform` is false when the targets have different colours, so none is ticked.
+   */
+  const colorItems = (
+    current: string | undefined,
+    set: (c: string | undefined) => void,
+    uniform = true,
+    noneLabel = "No colour",
+  ): MenuItem[] => {
+    const apply = (c: string | undefined) => {
+      if (c) rememberColor(c);
+      set(c);
+    };
+    const same = (value: string) => uniform && current?.toLowerCase() === value.toLowerCase();
+    const named = (value: string) => COLOR_SWATCHES.find((s) => s.value.toLowerCase() === value.toLowerCase());
+    const recent = useSettings
+      .getState()
+      .recentColors.map((value) => ({ value, hex: colorOf(value) }))
+      .filter((x): x is { value: string; hex: string } => !!x.hex);
+    const custom = uniform && current && !named(current) ? colorOf(current) : undefined;
+    return [
+      ...(recent.length ? [{ label: "Recent", disabled: true }] : []),
+      ...recent.map((x) => ({
+        label: named(x.value)?.name ?? x.hex,
+        icon: swatch(x.hex),
+        action: () => apply(x.value),
+      })),
+      ...(recent.length ? [{ label: "", separator: true }] : []),
+      { label: noneLabel, checked: uniform && !colorOf(current), action: () => apply(undefined) },
+      ...COLOR_SWATCHES.map((s) => ({
+        label: s.name,
+        icon: swatch(s.hex),
+        checked: same(s.value),
+        action: () => apply(s.value),
+      })),
+      ...(custom ? [{ label: custom, icon: swatch(custom), checked: true, action: () => apply(custom) }] : []),
+      // The picker remembers only the colour it settles on (onChange below), not each one on the way.
+      { label: "Custom colour…", icon: <Pipette size={14} />, action: () => pickColor(current, set) },
+    ];
+  };
 
   const onNodeContextMenu = (e: ReactMouseEvent, n: FlowNode) => {
     e.preventDefault();
     const node = n.data.node;
     const items: MenuItem[] = [];
-    if (node.type === "file" && node.file)
+    // Right-clicking one of several selected cards styles them all (and colours the selected connections).
+    const selected = nodesRef.current.filter((x) => x.selected).map((x) => x.data.node);
+    const many = n.selected && selected.length > 1;
+    const targets = many ? selected : [node];
+    // Task cards look like the task: no shape, icon or text style of their own.
+    const texts = targets.filter((x) => x.type === "text" && !x.task);
+    const selectedEdges = many ? edgesRef.current.filter((x) => x.selected) : [];
+    const targetEdges = selectedEdges.map((x) => x.id);
+    /** The value every target has, or undefined when they differ. */
+    const shared = <T,>(of: (x: CanvasNode) => T, among: CanvasNode[] = targets): T | undefined => {
+      const first = among.length ? of(among[0]) : undefined;
+      return among.every((x) => of(x) === first) ? first : undefined;
+    };
+    const setTargets = (ids: string[], key: string, value: unknown, fallback?: unknown) => {
+      const set = new Set(ids);
+      setNodes((ns) =>
+        ns.map((x) =>
+          set.has(x.id) ? { ...x, data: { ...x.data, node: withField(x.data.node, key, value, fallback) } } : x,
+        ),
+      );
+      queueMicrotask(() => commitRef.current());
+    };
+    if (many)
+      items.push(
+        {
+          label: `${targets.length} cards${targetEdges.length ? `, ${targetEdges.length} connections` : ""}`,
+          disabled: true,
+        },
+        { label: "", separator: true },
+      );
+    if (!many && node.type === "file" && node.file)
       items.push({ label: "Open file", action: () => void useWorkspace.getState().open(node.file!, { newTab: true }) });
-    if (node.type === "link" && node.url)
+    if (!many && node.type === "link" && node.url)
       items.push({ label: "Open link in browser", action: () => void openExternal(node.url!) });
-    if (node.type === "group")
+    if (!many && typeof node.task === "string" && node.task) {
+      const id = node.task;
+      items.push({ label: "Open on Board", action: () => openBoardTask(id) });
+    }
+    if (!many && node.type === "group")
       items.push({
         label: "Rename group",
         action: async () => {
@@ -809,20 +1124,17 @@ function CanvasFlow({
           if (label !== null) setNodeField(node.id, { label });
         },
       });
-    if (node.type === "text") {
-      const shape = isShape(node.shape) ? node.shape : undefined;
-      const setNode = (key: string, value: unknown, fallback?: unknown) => {
-        setNodes((ns) =>
-          ns.map((x) =>
-            x.id === node.id ? { ...x, data: { ...x.data, node: withField(x.data.node, key, value, fallback) } } : x,
-          ),
-        );
-        queueMicrotask(() => commitRef.current());
-      };
+    if (texts.length) {
+      const ids = texts.map((x) => x.id);
+      const setNode = (key: string, value: unknown, fallback?: unknown) => setTargets(ids, key, value, fallback);
+      const shape = shared((x) => (isShape(x.shape) ? x.shape : undefined), texts);
+      const sameShape = texts.every((x) => (isShape(x.shape) ? x.shape : undefined) === shape);
+      const icon = shared((x) => x.icon, texts);
+      const sameIcon = texts.every((x) => x.icon === icon);
       items.push({
         label: "Shape",
         children: [
-          { label: "Card (no shape)", checked: !shape, action: () => setNode("shape", undefined) },
+          { label: "Card (no shape)", checked: sameShape && !shape, action: () => setNode("shape", undefined) },
           ...SHAPE_GROUPS.map((g) => ({
             label: g,
             children: SHAPES.filter((sh) => sh.group === g).map((sh) => ({
@@ -836,61 +1148,188 @@ function CanvasFlow({
       items.push({
         label: "Icon",
         children: [
-          { label: "No icon", checked: !node.icon, action: () => setNode("icon", undefined) },
-          ...ICON_NAMES.map((name) => ({
-            label: iconLabel(name),
-            checked: node.icon === name,
-            action: () => setNode("icon", name),
-          })),
+          { label: "No icon", checked: sameIcon && !icon, action: () => setNode("icon", undefined) },
+          ...ICON_NAMES.map((name) => {
+            const Glyph = ICONS[name];
+            return {
+              label: iconLabel(name),
+              icon: <Glyph size={16} strokeWidth={1.75} />,
+              checked: icon === name,
+              action: () => setNode("icon", name),
+            };
+          }),
         ],
       });
-      if (shape)
+      const shaped = texts.filter((x) => isShape(x.shape));
+      if (shaped.length) {
+        const border = shared((x) => x.border ?? "solid", shaped);
         items.push({
           label: "Border",
           children: BORDERS.map((b) => ({
             label: b[0].toUpperCase() + b.slice(1),
-            checked: (node.border ?? "solid") === b,
-            action: () => setNode("border", b, "solid"),
+            checked: border === b,
+            action: () =>
+              setTargets(
+                shaped.map((x) => x.id),
+                "border",
+                b,
+                "solid",
+              ),
           })),
         });
+      }
     }
+    // Text size and alignment: text cards and shapes with a label (not stickers or timing diagrams).
+    const styled = texts.filter(
+      (x) => !(isShape(x.shape) && (LABELLESS.has(x.shape) || x.shape === "sticker" || x.shape === "timing")),
+    );
+    if (styled.length) {
+      const ids = styled.map((x) => x.id);
+      const size = shared((x) => textSizeOf(x), styled);
+      const align = shared((x) => textAlignOf(x) ?? (isShape(x.shape) ? "center" : "left"), styled);
+      items.push({
+        label: "Text",
+        children: [
+          ...[
+            ["Small", "small"],
+            ["Medium", "medium"],
+            ["Large", "large"],
+            ["Extra large", "x-large"],
+          ].map(([label, name]) => ({
+            label,
+            checked: size === TEXT_SIZES[name],
+            action: () => setCardsField(ids, "textSize", name, "medium"),
+          })),
+          { label: "", separator: true },
+          ...[
+            ["Align left", "left"],
+            ["Centre", "center"],
+            ["Align right", "right"],
+          ].map(([label, name]) => ({
+            label,
+            checked: align === name,
+            // The default for the card (left, or centred in a shape) is stored as no field.
+            action: () =>
+              editDoc((doc) => ({
+                ...doc,
+                nodes: doc.nodes.map((x) =>
+                  ids.includes(x.id) ? withField(x, "textAlign", name, isShape(x.shape) ? "center" : "left") : x,
+                ),
+              })),
+          })),
+        ],
+      });
+    }
+    const color = shared((x) => x.color);
     items.push(
-      { label: "Colour", children: colorItems((c) => setNodeField(node.id, { color: c })) },
+      {
+        label: "Colour",
+        children: colorItems(
+          color,
+          (c) => {
+            if (targetEdges.length) setEdgesField(targetEdges, { color: c });
+            setTargets(
+              targets.map((x) => x.id),
+              "color",
+              c,
+            );
+          },
+          targets.every((x) => x.color === color) &&
+            selectedEdges.every((x) => (x.data?.edge as CanvasEdge | undefined)?.color === color),
+        ),
+      },
       { label: "", separator: true },
     );
-    items.push({ label: "Duplicate", shortcut: "⌘D", action: () => duplicate(new Set([node.id])) });
+    // Arrange: only cards that aren't locked move.
+    const movable = targets.filter((x) => !isLocked(x));
+    if (many) items.push(...arrangeItems(movable), { label: "", separator: true });
+    const ids = targets.map((x) => x.id);
+    items.push(
+      { label: "Bring to front", action: () => editDoc((doc) => reorderNodes(doc, ids, "front")) },
+      { label: "Send to back", action: () => editDoc((doc) => reorderNodes(doc, ids, "back")) },
+    );
+    const anyUnlocked = targets.some((x) => !isLocked(x));
+    items.push(
+      {
+        label: anyUnlocked ? "Lock" : "Unlock",
+        icon: <Lock size={14} />,
+        action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
+      },
+      { label: "", separator: true },
+    );
+    items.push({
+      label: "Duplicate",
+      shortcut: "⌘D",
+      action: () => duplicate(new Set(ids)),
+    });
+    const deletable = movable.map((x) => x.id);
     items.push({
       label: "Delete",
       danger: true,
-      action: () => onNodesChange(new NodeChangeset<FlowNode>([{ type: "remove", id: node.id }])),
+      disabled: !deletable.length,
+      action: () =>
+        onNodesChange(new NodeChangeset<FlowNode>(deletable.map((id) => ({ type: "remove" as const, id })))),
     });
     useUi.getState().showMenu(e.clientX, e.clientY, items);
+  };
+
+  /** Sets fields on the connections `ids` in one step; `patch` may depend on each connection. */
+  const setEdgesField = (
+    ids: string[],
+    patch: Partial<CanvasEdge> | ((edge: CanvasEdge) => Partial<CanvasEdge>),
+    fallback?: Record<string, unknown>,
+  ) => {
+    const set = new Set(ids);
+    setEdges((es) =>
+      es.map((x) => {
+        if (!set.has(x.id)) return x;
+        let orig = { ...((x.data?.edge as CanvasEdge) ?? {}) } as CanvasEdge;
+        const fields = typeof patch === "function" ? patch(orig) : patch;
+        for (const [k, v] of Object.entries(fields)) orig = withField(orig, k, v, fallback?.[k]);
+        const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
+        const next = toFlowEdge(orig, byId);
+        const loaded = (x.data as DiagramEdgeData | undefined)?.loaded;
+        return {
+          ...next,
+          data: { ...(next.data as DiagramEdgeData), loaded },
+          sourceHandle: x.sourceHandle,
+          targetHandle: x.targetHandle,
+          // Still selected, so the next menu on the selection styles all of it again.
+          selected: x.selected,
+        };
+      }),
+    );
+    queueMicrotask(() => commitRef.current());
   };
 
   const onEdgeContextMenu = (e: ReactMouseEvent, edge: Edge) => {
     e.preventDefault();
     const current = (edge.data?.edge as CanvasEdge | undefined) ?? ({} as CanvasEdge);
-    const ends = edgeEnds(current);
-    const setEdgeField = (patch: Partial<CanvasEdge>, fallback?: Record<string, unknown>) => {
-      setEdges((es) =>
-        es.map((x) => {
-          if (x.id !== edge.id) return x;
-          let orig = { ...((x.data?.edge as CanvasEdge) ?? {}) } as CanvasEdge;
-          for (const [k, v] of Object.entries(patch)) orig = withField(orig, k, v, fallback?.[k]);
-          const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-          const next = toFlowEdge(orig, byId);
-          const loaded = (x.data as DiagramEdgeData | undefined)?.loaded;
-          return {
-            ...next,
-            data: { ...(next.data as DiagramEdgeData), loaded },
-            sourceHandle: x.sourceHandle,
-            targetHandle: x.targetHandle,
-          };
-        }),
-      );
-      queueMicrotask(() => commitRef.current());
+    // Right-clicking one of several selected connections styles them all.
+    const selected = edgesRef.current.filter((x) => x.selected);
+    const many = !!edge.selected && selected.length > 1;
+    const targets = (many ? selected : [edge]).map(
+      (x) => (x.data?.edge as CanvasEdge | undefined) ?? ({} as CanvasEdge),
+    );
+    const ids = many ? selected.map((x) => x.id) : [edge.id];
+    const setEdgeField = (
+      patch: Partial<CanvasEdge> | ((edge: CanvasEdge) => Partial<CanvasEdge>),
+      fallback?: Record<string, unknown>,
+    ) => setEdgesField(ids, patch, fallback);
+    /** The value every target has, or undefined when they differ. */
+    const shared = <T,>(of: (x: CanvasEdge) => T, among: CanvasEdge[] = targets): T | undefined => {
+      const first = among.length ? of(among[0]) : undefined;
+      return among.every((x) => of(x) === first) ? first : undefined;
     };
-    useUi.getState().showMenu(e.clientX, e.clientY, [
+    const route = shared((x) => x.route ?? "curved");
+    const line = shared((x) => x.line ?? "solid");
+    const fromEnd = shared((x) => edgeEnds(x).from);
+    const toEnd = shared((x) => edgeEnds(x).to);
+    const thickness = shared((x) => x.thickness ?? 2);
+    const color = shared((x) => x.color);
+    const labelled = targets.filter((x) => x.label || x.fromLabel || x.toLabel);
+    const labelColor = shared((x) => x.labelColor, labelled);
+    const single: MenuItem[] = [
       {
         label: "Edit label",
         action: async () => {
@@ -926,6 +1365,14 @@ function CanvasFlow({
           setEdgeField({ fromLabel: fromLabel || undefined, toLabel: toLabel || undefined });
         },
       },
+    ];
+    useUi.getState().showMenu(e.clientX, e.clientY, [
+      ...(many
+        ? [
+            { label: `${ids.length} connections`, disabled: true },
+            { label: "", separator: true },
+          ]
+        : single),
       {
         label: "Path",
         children: [
@@ -934,7 +1381,7 @@ function CanvasFlow({
           ["Around cards", "orthogonal"],
         ].map(([label, r]) => ({
           label,
-          checked: (current.route ?? "curved") === r,
+          checked: route === r,
           action: () => setEdgeField({ route: r }, { route: "curved" }),
         })),
       },
@@ -942,7 +1389,7 @@ function CanvasFlow({
         label: "Line",
         children: LINES.map((l) => ({
           label: l[0].toUpperCase() + l.slice(1),
-          checked: (current.line ?? "solid") === l,
+          checked: line === l,
           action: () => setEdgeField({ line: l }, { line: "solid" }),
         })),
       },
@@ -950,7 +1397,7 @@ function CanvasFlow({
         label: "Start",
         children: ENDS.map((x) => ({
           label: x.label,
-          checked: ends.from === x.name,
+          checked: fromEnd === x.name,
           action: () => setEdgeField({ fromEnd: x.name }, { fromEnd: "none" }),
         })),
       },
@@ -958,7 +1405,7 @@ function CanvasFlow({
         label: "End",
         children: ENDS.map((x) => ({
           label: x.label,
-          checked: ends.to === x.name,
+          checked: toEnd === x.name,
           action: () => setEdgeField({ toEnd: x.name }, { toEnd: "arrow" }),
         })),
       },
@@ -966,7 +1413,10 @@ function CanvasFlow({
         label: "Reverse direction",
         action: () =>
           setEdgeField(
-            { fromEnd: ends.to, toEnd: ends.from, fromLabel: current.toLabel, toLabel: current.fromLabel },
+            (x) => {
+              const ends = edgeEnds(x);
+              return { fromEnd: ends.to, toEnd: ends.from, fromLabel: x.toLabel, toLabel: x.fromLabel };
+            },
             { fromEnd: "none", toEnd: "arrow" },
           ),
       },
@@ -978,16 +1428,40 @@ function CanvasFlow({
           ["Thick", 4],
         ].map(([label, w]) => ({
           label: label as string,
-          checked: (current.thickness ?? 2) === w,
+          checked: thickness === w,
           action: () => setEdgeField({ thickness: w as number }, { thickness: 2 }),
         })),
       },
-      { label: "Colour", children: colorItems((c) => setEdgeField({ color: c })) },
+      {
+        label: "Colour",
+        children: colorItems(
+          color,
+          (c) => setEdgeField({ color: c }),
+          targets.every((x) => x.color === color),
+        ),
+      },
+      ...(labelled.length
+        ? [
+            {
+              label: "Label colour",
+              children: colorItems(
+                labelColor,
+                (c) =>
+                  setEdgesField(
+                    labelled.map((x) => x.id),
+                    { labelColor: c },
+                  ),
+                labelled.every((x) => x.labelColor === labelColor),
+                "Same as text",
+              ),
+            },
+          ]
+        : []),
       { label: "", separator: true },
       {
-        label: "Delete connection",
+        label: many ? "Delete connections" : "Delete connection",
         danger: true,
-        action: () => onEdgesChange(new EdgeChangeset<Edge>([{ type: "remove", id: edge.id }])),
+        action: () => onEdgesChange(new EdgeChangeset<Edge>(ids.map((id) => ({ type: "remove" as const, id })))),
       },
     ]);
   };
@@ -998,11 +1472,13 @@ function CanvasFlow({
       // A shape or icon from the palette, centred where it was dropped.
       e.preventDefault();
       const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      const item = JSON.parse(dropped) as PaletteItem;
-      if ("shape" in item) {
-        const sh = SHAPES.find((x) => x.name === item.shape);
-        if (sh) addNode({ type: "text", text: "", shape: sh.name, width: sh.width, height: sh.height }, at);
-      } else addNode(iconCard(item.icon), at);
+      let card: ReturnType<typeof paletteCard> = null;
+      try {
+        card = paletteCard(JSON.parse(dropped) as PaletteItem);
+      } catch {
+        // Not a palette item after all (another app's data under the same type).
+      }
+      if (card) addNode(card, at);
       return;
     }
     if (isFinderDrag(e.dataTransfer)) {
@@ -1044,8 +1520,12 @@ function CanvasFlow({
 
   /** Lays out the selected cards (or all of them) along their connections. Groups stay where they are. */
   const layoutCards = (direction: "TB" | "LR") => {
+    // Locked cards stay where they are (and keep their size and sides).
+    // The selection (two or more cards) or else every card decides what is laid out; locked ones are
+    // then left out, so selecting a locked card never widens Layout to the whole canvas.
     const cards = nodesRef.current.filter((n) => n.type !== "group-card");
-    let chosen = cards.filter((n) => n.selected).length >= 2 ? cards.filter((n) => n.selected) : cards;
+    const picked = cards.filter((n) => n.selected).length >= 2 ? cards.filter((n) => n.selected) : cards;
+    let chosen = picked.filter((n) => !isLocked(n.data.node));
     if (chosen.length < 2) return;
     // Fork / join bars lie across the flow: upright when it runs left to right, flat when top to bottom.
     chosen = chosen.map((n) => {
@@ -1105,7 +1585,11 @@ function CanvasFlow({
       // Focusable, so a click on the empty canvas gives it the keyboard for ⌘Z, ⌘V and Delete.
       tabIndex={-1}
       onKeyDown={onCanvasKey}
+      onFocusCapture={() => {
+        lastCanvas = self;
+      }}
       onPointerDownCapture={(e) => {
+        lastCanvas = self;
         if (!isTyping(e.target) && !hostRef.current?.contains(document.activeElement))
           hostRef.current?.focus({ preventScroll: true });
       }}
@@ -1122,14 +1606,31 @@ function CanvasFlow({
           addNode({ type: "text", text: "" }, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       }}
     >
+      <input
+        ref={colorInput}
+        type="color"
+        className="canvas-color-input"
+        tabIndex={-1}
+        aria-hidden="true"
+        onInput={(e) => {
+          // The system picker reports every colour on the way; apply once it settles.
+          const value = e.currentTarget.value;
+          window.clearTimeout(colorTimer.current);
+          // Outside a React event: render first (flushSync), or the save that follows would write the old nodes.
+          colorTimer.current = window.setTimeout(() => flushSync(() => applyColor.current?.(value)), 250);
+        }}
+      />
       {tools && (
         <CanvasTools
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={undoStep}
+          onRedo={redoStep}
           onCard={() => addNode({ type: "text", text: "" })}
-          onShape={(shape) => {
-            const sh = SHAPES.find((x) => x.name === shape)!;
-            addNode({ type: "text", text: "", shape, width: sh.width, height: sh.height });
+          onPalette={(item) => {
+            const card = paletteCard(item);
+            if (card) addNode(card);
           }}
-          onIcon={(icon) => addNode(iconCard(icon))}
           onGroup={() => addNode({ type: "group", label: "Group" })}
           onFile={() => void addFile()}
           onFit={() =>
@@ -1139,6 +1640,10 @@ function CanvasFlow({
             })
           }
           onLayout={layoutCards}
+          arrange={() =>
+            arrangeItems(nodesRef.current.filter((n) => n.selected && !isLocked(n.data.node)).map((n) => n.data.node))
+          }
+          onTask={() => void addTaskCard()}
           onMore={(button) =>
             useUi.getState().showMenu(
               button.getBoundingClientRect().left,
@@ -1183,7 +1688,7 @@ function CanvasFlow({
                 ...(["svg", "png"] as const).map((format) => ({
                   label: `Export as ${format.toUpperCase()}`,
                   action: () =>
-                    void exportCanvas(path, docRef.current, format).catch((e) =>
+                    void exportCanvas(path, withLiveTitles(docRef.current), format).catch((e) =>
                       useVault.getState().setError(`Couldn't export: ${errorMessage(e)}`),
                     ),
                 })),
@@ -1227,7 +1732,8 @@ function CanvasFlow({
           const h = n.measured?.height ?? g.height;
           const members = new Map<string, { x: number; y: number }>();
           for (const m of nodesRef.current) {
-            if (m.id === n.id) continue;
+            // A locked card stays where it is when its group moves.
+            if (m.id === n.id || isLocked(m.data.node)) continue;
             const mw = m.measured?.width ?? m.data.node.width;
             const mh = m.measured?.height ?? m.data.node.height;
             if (m.position.x >= x0 && m.position.y >= y0 && m.position.x + mw <= x0 + w && m.position.y + mh <= y0 + h)
@@ -1271,75 +1777,120 @@ function CanvasFlow({
 }
 
 function CanvasTools({
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
   onCard,
-  onShape,
-  onIcon,
+  onPalette,
   onGroup,
   onFile,
   onFit,
   onLayout,
+  arrange,
+  onTask,
   onMore,
   host,
 }: {
   onCard(): void;
-  onShape(shape: ShapeName): void;
-  onIcon(icon: string): void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo(): void;
+  onRedo(): void;
+  onPalette(item: PaletteItem): void;
   onGroup(): void;
   onFile(): void;
   onFit(): void;
   onLayout(direction: "TB" | "LR"): void;
+  /** Align and Distribute for the selected cards. */
+  arrange(): MenuItem[];
+  onTask(): void;
   onMore(button: HTMLElement): void;
   host: HTMLElement;
 }) {
   const shapeButton = useRef<HTMLButtonElement>(null);
-  const [palette, setPalette] = useState<DOMRect | null>(null);
+  const stickerButton = useRef<HTMLButtonElement>(null);
+  const [palette, setPalette] = useState<{ anchor: DOMRect; kind: PaletteKind } | null>(null);
+  const toggle = (kind: PaletteKind, button: HTMLElement) =>
+    setPalette(palette?.kind === kind ? null : { anchor: button.getBoundingClientRect(), kind });
   return createPortal(
     <span className="canvas-tools">
-      <Button onClick={onCard} title="Add a text card (or double-click the canvas)">
-        <Plus size={14} /> Card
+      <IconButton label="Undo" title="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
+        <Undo2 size={14} />
+      </IconButton>
+      <IconButton label="Redo" title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}>
+        <Redo2 size={14} />
+      </IconButton>
+      <Button aria-label="Card" onClick={onCard} title="Add a text card (or double-click the canvas)">
+        <Plus size={14} />
+        <span className="canvas-tool-label">Card</span>
+      </Button>
+      <Button aria-label="Task" onClick={onTask} title="Add a Board task as a card that follows the task">
+        <KanbanSquare size={14} />
+        <span className="canvas-tool-label">Task</span>
       </Button>
       <Button
         ref={shapeButton}
+        aria-label="Shape"
         title="Add a shape: click one, or drag it onto the canvas"
-        aria-expanded={!!palette}
-        onClick={(e) => setPalette(palette ? null : e.currentTarget.getBoundingClientRect())}
+        aria-expanded={palette?.kind === "shapes"}
+        onClick={(e) => toggle("shapes", e.currentTarget)}
       >
-        <Shapes size={14} /> Shape
+        <Shapes size={14} />
+        <span className="canvas-tool-label">Shape</span>
+      </Button>
+      <Button
+        ref={stickerButton}
+        aria-label="Sticker"
+        title="Add a sticker: click one, or drag it onto the canvas"
+        aria-expanded={palette?.kind === "stickers"}
+        onClick={(e) => toggle("stickers", e.currentTarget)}
+      >
+        <Smile size={14} />
+        <span className="canvas-tool-label">Sticker</span>
       </Button>
       {palette && (
         <ShapePalette
-          anchor={palette}
-          returnFocusRef={shapeButton}
+          anchor={palette.anchor}
+          kind={palette.kind}
+          returnFocusRef={palette.kind === "shapes" ? shapeButton : stickerButton}
           onClose={() => setPalette(null)}
           onPick={(item) => {
             setPalette(null);
-            if ("shape" in item) onShape(item.shape);
-            else onIcon(item.icon);
+            onPalette(item);
           }}
         />
       )}
-      <Button onClick={onFile} title="Add a note or file (or drag one from the sidebar)">
-        <FileText size={14} /> File
+      <Button aria-label="File" onClick={onFile} title="Add a note or file (or drag one from the sidebar)">
+        <FileText size={14} />
+        <span className="canvas-tool-label">File</span>
       </Button>
-      <Button onClick={onGroup}>
-        <SquareDashed size={14} /> Group
+      <Button aria-label="Group" title="Add a group (a frame to put cards in)" onClick={onGroup}>
+        <SquareDashed size={14} />
+        <span className="canvas-tool-label">Group</span>
       </Button>
       <Button
-        title="Arrange the selected cards (or all) along their connections"
+        aria-label="Layout"
+        title="Arrange the selected cards (or all) along their connections, or align and distribute them"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          useUi.getState().showMenu(
-            r.left,
-            r.bottom + 4,
-            [
-              { label: "Top to bottom", action: () => onLayout("TB") },
-              { label: "Left to right", action: () => onLayout("LR") },
-            ],
-            e.currentTarget,
-          );
+          useUi
+            .getState()
+            .showMenu(
+              r.left,
+              r.bottom + 4,
+              [
+                { label: "Top to bottom", action: () => onLayout("TB") },
+                { label: "Left to right", action: () => onLayout("LR") },
+                { label: "", separator: true },
+                ...arrange(),
+              ],
+              e.currentTarget,
+            );
         }}
       >
-        <Network size={14} /> Layout
+        <Network size={14} />
+        <span className="canvas-tool-label">Layout</span>
       </Button>
       <IconButton label="Fit to view" onClick={onFit}>
         <Maximize size={14} />
@@ -1378,9 +1929,37 @@ function Handles({ node, extra = [] }: { node: CanvasNode; extra?: string[] }) {
   );
 }
 
+/** The card's text size and alignment as CSS variables (read by `.canvas-text`; see styles.css). */
+function textVars(n: CanvasNode): CSSProperties {
+  const align = textAlignOf(n);
+  return {
+    ...(textSizeOf(n) !== 14 ? { ["--card-text-size" as string]: `${textSizeOf(n)}px` } : {}),
+    ...(align ? { ["--card-text-align" as string]: align } : {}),
+  };
+}
+
+function LockBadge() {
+  return (
+    <span className="canvas-lock" title="Locked: unlock it from its menu to move, resize, edit or delete it">
+      <Lock size={12} aria-label="Locked" />
+    </span>
+  );
+}
+
 const Card = memo(function Card({ data, selected, width, height }: NodeProps<FlowNode>) {
   const n = data.node;
   const color = colorOf(n.color);
+  const locked = isLocked(n);
+  if (n.type === "text" && typeof n.task === "string" && n.task)
+    return (
+      <TaskCard
+        node={n}
+        selected={selected}
+        color={color}
+        locked={locked}
+        handles={<Handles node={n} extra={data.extraHandles} />}
+      />
+    );
   if (n.type === "text" && isShape(n.shape))
     return (
       <ShapeCard
@@ -1396,10 +1975,11 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
   return (
     <div
       className={`canvas-card ${selected ? "selected" : ""}`}
-      style={color ? { borderColor: color, ["--card-tint" as string]: color } : undefined}
+      style={{ ...(color ? { borderColor: color, ["--card-tint" as string]: color } : {}), ...textVars(n) }}
     >
+      {locked && <LockBadge />}
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && !locked}
         minWidth={120}
         minHeight={60}
         lineClassName="canvas-resize-line"
@@ -1414,6 +1994,7 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
           onText={data.onText}
           canvasPath={data.canvasPath}
           startEditing={data.fresh}
+          locked={locked}
         />
       )}
       {n.type === "file" && <FileCard file={n.file ?? ""} subpath={n.subpath} />}
@@ -1458,17 +2039,19 @@ function ShapeCard({
   const n = data.node;
   const style = {
     stroke: color ?? "var(--shape-stroke)",
-    fill: color ? `color-mix(in srgb, ${color} 14%, var(--bg))` : "var(--bg)",
-    border: n.border as string | undefined,
+    fill: paperFill(shape, color) ?? (color ? `color-mix(in srgb, ${color} 14%, var(--bg))` : "var(--bg)"),
+    border: borderOf(shape, n.border),
   };
   const css = cssShape(shape, style);
+  const locked = isLocked(n);
   return (
     <div
       className={`canvas-shape shape-${shape} ${selected ? "selected" : ""} ${css ? "css-shape" : ""}`}
-      style={css ?? undefined}
+      style={{ ...(css ?? {}), ...(shape === "sticker" ? {} : textVars(n)) }}
     >
+      {locked && <LockBadge />}
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && !locked}
         minWidth={60}
         minHeight={40}
         lineClassName="canvas-resize-line"
@@ -1477,8 +2060,31 @@ function ShapeCard({
       <Handles node={n} extra={data.extraHandles} />
       {!css && <ShapeOutline shape={shape} style={style} />}
       {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
-      {shape === "timing" ? (
-        <TimingCard id={n.id} text={n.text ?? ""} width={width} height={height} stroke={color} onText={data.onText} />
+      {shape === "sticker" ? (
+        <div
+          className="shape-text"
+          // The sticker's text scales with the card, like the Rust renderer's (70 % of its smaller side).
+          style={{ fontSize: Math.round(Math.min(width, height) * 0.7), color }}
+        >
+          <TextCard
+            id={n.id}
+            text={n.text ?? ""}
+            onText={data.onText}
+            canvasPath={data.canvasPath}
+            startEditing={data.fresh}
+            locked={locked}
+          />
+        </div>
+      ) : shape === "timing" ? (
+        <TimingCard
+          id={n.id}
+          text={n.text ?? ""}
+          width={width}
+          height={height}
+          stroke={color}
+          onText={data.onText}
+          locked={locked}
+        />
       ) : (
         !LABELLESS.has(shape) && (
           <div className="shape-text">
@@ -1490,6 +2096,7 @@ function ShapeCard({
               compartments={shape === "class"}
               lineBreaks
               startEditing={data.fresh}
+              locked={locked}
             />
           </div>
         )
@@ -1504,10 +2111,11 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
   return (
     <div
       className={`canvas-group ${selected ? "selected" : ""}`}
-      style={color ? { borderColor: color, background: `${color}14` } : undefined}
+      style={color ? { borderColor: color, background: tintOf(n.color, "14") } : undefined}
     >
+      {isLocked(n) && <LockBadge />}
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && !isLocked(n)}
         minWidth={160}
         minHeight={100}
         lineClassName="canvas-resize-line"
@@ -1530,6 +2138,7 @@ function useLinkClicks(canvasPath: string) {
     const handled = handleRenderedLinkClick(e, {
       resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, canvasPath, [], markdown),
       openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+      onOpen: (target, markdown, path, newTab) => offerIfAmbiguous(target, markdown, canvasPath, path, newTab),
     });
     if (handled) e.stopPropagation();
   };
@@ -1556,11 +2165,14 @@ function TextCard({
   compartments = false,
   lineBreaks = false,
   startEditing = false,
+  locked = false,
 }: {
   id: string;
   text: string;
   onText(id: string, t: string): void;
   canvasPath: string;
+  /** A locked card's text can't be edited. */
+  locked?: boolean;
   /** UML class boxes: lines of `---` split the text into compartments (name, attributes, operations). */
   compartments?: boolean;
   /** Shape labels keep every line break, like a label rather than a paragraph. */
@@ -1570,7 +2182,7 @@ function TextCard({
 }) {
   // Only a card added in this session opens for typing: an empty card loaded from the file (or
   // reloaded after a change on disk) must not take the keyboard from wherever the user is typing.
-  const [editing, setEditing] = useState(startEditing && text === "");
+  const [editing, setEditing] = useState(startEditing && text === "" && !locked);
   const ref = useRef<HTMLTextAreaElement>(null);
   const entries = useVault((s) => s.entries);
   const html = useMemo(() => {
@@ -1607,7 +2219,13 @@ function TextCard({
     );
   }
   return (
-    <div className="canvas-text md-render nowheel" onDoubleClick={() => setEditing(true)} onClick={onClick}>
+    <div
+      className="canvas-text md-render nowheel"
+      onDoubleClick={() => {
+        if (!locked) setEditing(true);
+      }}
+      onClick={onClick}
+    >
       {text ? (
         <div
           key={body.key}
@@ -1616,7 +2234,7 @@ function TextCard({
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <span className="canvas-placeholder">Double-click to write</span>
+        <span className="canvas-placeholder">{locked ? "" : "Double-click to write"}</span>
       )}
     </div>
   );
@@ -1630,6 +2248,7 @@ function TimingCard({
   height,
   stroke,
   onText,
+  locked = false,
 }: {
   id: string;
   text: string;
@@ -1637,6 +2256,7 @@ function TimingCard({
   height: number;
   stroke: string | undefined;
   onText(id: string, t: string): void;
+  locked?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -1672,7 +2292,9 @@ function TimingCard({
     <svg
       className="timing-svg"
       viewBox={`0 0 ${width} ${height}`}
-      onDoubleClick={() => setEditing(true)}
+      onDoubleClick={() => {
+        if (!locked) setEditing(true);
+      }}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: timingSvg escapes every label it draws
       dangerouslySetInnerHTML={{ __html: svg }}
     />

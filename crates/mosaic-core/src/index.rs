@@ -1528,6 +1528,22 @@ impl Index {
         Ok(out)
     }
 
+    /// Every link whose key (`links::link_key`: its folded last segment) is `key`, unresolved:
+    /// `(source, target as written, markdown)`. A move checks these for links it would make point
+    /// at another note of the same name.
+    pub fn links_with_key(&self, key: &str) -> Result<Vec<(String, String, bool)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT src, target, markdown FROM links WHERE key = ?1 ORDER BY src")
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(sql_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_err)?;
+        Ok(rows)
+    }
+
     /// Links going out of `path`, resolved.
     pub fn outlinks(&self, path: &str) -> Result<Vec<OutLink>> {
         let files = self.file_set()?;

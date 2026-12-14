@@ -123,6 +123,20 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
         one_of(node, "shape", "shapes", &at)?;
         one_of(node, "border", "borders", &at)?;
         one_of(node, "icon", "icons", &at)?;
+        one_of(node, "textSize", "textSizes", &at)?;
+        one_of(node, "textAlign", "textAligns", &at)?;
+        if let Some(v) = node.get("locked")
+            && !v.is_boolean()
+        {
+            return Err(format!("{at}: \"locked\" must be true or false, not {v}"));
+        }
+        if let Some(v) = node.get("task")
+            && !v.as_str().is_some_and(|t| !t.trim().is_empty())
+        {
+            return Err(format!(
+                "{at}: \"task\" must be the id of a Board task, not {v}"
+            ));
+        }
     }
     for (i, edge) in list("edges")?.iter().enumerate() {
         let at = match edge.get("id").and_then(Value::as_str) {

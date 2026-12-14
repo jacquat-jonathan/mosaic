@@ -11,14 +11,40 @@ export class CanvasHistory {
   private future: CanvasDoc[] = [];
   /** The card whose typing the last step holds: more typing in it joins that step. */
   private typing: string | null = null;
+  private listeners = new Set<() => void>();
+  /** Bumped at each change, for `useSyncExternalStore` (the Undo and Redo buttons). */
+  version = 0;
+
+  get canUndo() {
+    return this.past.length > 0;
+  }
+  get canRedo() {
+    return this.future.length > 0;
+  }
+  /** Calls `listener` after each change; returns the function that stops it. */
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  private changed() {
+    this.version += 1;
+    for (const listener of this.listeners) listener();
+  }
 
   /** Remembers `before`, the canvas as it was before a change. `typing` names the card being typed in. */
   record(before: CanvasDoc, typing: string | null = null) {
+    const hadFuture = this.future.length > 0;
     this.future = [];
-    if (typing !== null && typing === this.typing) return;
+    if (typing !== null && typing === this.typing) {
+      if (hadFuture) this.changed();
+      return;
+    }
     this.typing = typing;
     this.past.push(before);
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
+    this.changed();
   }
 
   /** The canvas one step back, given the current one, or null when there is nothing to undo. */
@@ -27,6 +53,7 @@ export class CanvasHistory {
     if (!doc) return null;
     this.typing = null;
     this.future.push(current);
+    this.changed();
     return doc;
   }
 
@@ -35,6 +62,7 @@ export class CanvasHistory {
     if (!doc) return null;
     this.typing = null;
     this.past.push(current);
+    this.changed();
     return doc;
   }
 
@@ -43,6 +71,7 @@ export class CanvasHistory {
     this.past = [];
     this.future = [];
     this.typing = null;
+    this.changed();
   }
 }
 
@@ -64,7 +93,13 @@ export function clipOf(doc: CanvasDoc, ids: ReadonlySet<string>): CanvasClip | n
 export function copyOf(clip: CanvasClip, offset: { x: number; y: number }, id: () => string = newId): CanvasClip {
   const ids = new Map(clip.nodes.map((n) => [n.id, id()]));
   return structuredClone({
-    nodes: clip.nodes.map((n) => ({ ...n, id: ids.get(n.id)!, x: n.x + offset.x, y: n.y + offset.y })),
+    // A copy is a new card to move about: it isn't locked like the card it came from.
+    nodes: clip.nodes.map(({ locked: _locked, ...n }) => ({
+      ...n,
+      id: ids.get(n.id)!,
+      x: n.x + offset.x,
+      y: n.y + offset.y,
+    })),
     edges: clip.edges.map((e) => ({ ...e, id: id(), fromNode: ids.get(e.fromNode)!, toNode: ids.get(e.toNode)! })),
   });
 }

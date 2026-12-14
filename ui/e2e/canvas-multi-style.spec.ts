@@ -70,7 +70,11 @@ test("a menu on one of several selected cards styles them all, and remembers rec
   await expect.poll(field(page, "color")).toEqual({ a: "#12a594", b: "#12a594", c: "#12a594" });
 
   // A connection with a label offers a label colour, which tints its label.
-  await page.getByTestId("rf__edge-e").click({ button: "right" });
+  // The label covers the middle of the line and the cards its ends: right-click the line just
+  // before it reaches Beta's left side (at the side's middle).
+  const beta = await page.locator('[data-id="b"]').boundingBox();
+  if (!beta) throw new Error("Beta isn't on screen");
+  await page.mouse.click(beta.x - 40, beta.y + beta.height / 2, { button: "right" });
   await page.getByRole("menuitem", { name: "Label colour", exact: true }).hover();
   await page.getByRole("menuitemcheckbox", { name: "Green", exact: true }).click();
   await expect.poll(async () => (await saved(page)).edges[0].labelColor).toBe("4");

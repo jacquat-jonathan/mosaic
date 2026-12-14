@@ -4,6 +4,12 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Canvas: text that fits its card:** a card too short for its text grows to show all of it (the AI's long sentences no longer run off the bottom), cards and shapes have more room around their text, and icons sit lower in a cylinder or diamond. The card menu's **Text** also places text at the top, middle or bottom, and **Fit to text** sizes a card to its text.
+- **Canvas: find with ⌘F:** a find bar outlines the cards and connection labels that match, and Enter and ⇧Enter bring each into view.
+- **Canvas: mind maps from the keyboard:** with a card selected, Tab adds a connected card to its right and Enter one below it, ready to type in; Esc gives the keyboard back to the card. **⋯ › Insert template** adds a mind map, retrospective, Kanban or any diagram template next to what the canvas holds.
+- **Canvas: notes for the AI:** **Note for AI…** in a card's menu leaves a remark for the AI, shown as a small robot on the card. The toolbar's **AI notes** button lists them and opens a chat asking the AI to apply them; it removes each note once it has acted on it.
+- **Canvas: turn sticky notes into Board tasks:** select some cards, right-click and choose **Make Board tasks…**: each becomes a task in the epic you pick (first line the title, the rest the description), and the card then follows the task.
+- **Canvas: match sizes, snap to grid and hide the minimap:** with several cards selected, **Match size** gives them the width, height or size of the one you right-clicked. **⋯ › Snap to grid** keeps cards on the grid and **Show minimap** hides the minimap, which could cover cards. The Board task picker now shows a subtask with its parent.
 - **Canvas: align, distribute and layer order:** right-click one of several selected cards, or open **Layout**, to line them up by their edges or centres or space them out evenly. **Bring to front** and **Send to back** change which card is drawn on top (groups and frames stay beneath).
 - **Canvas: lock cards:** **Lock** in a card's menu keeps it from being moved, resized, edited or deleted, by you or by Layout, Align or its group, until you unlock it. A small lock shows on it.
 - **Canvas: text size and alignment:** the card menu's **Text** sets a card's text small, medium, large or extra large, and aligns it left, centred or right, in the editor and in exported images.

@@ -41,7 +41,9 @@ test("a Board task added to the canvas follows the task", async ({ page }) => {
   })) as Task;
   const content = JSON.stringify({
     nodes: [
-      { id: "gone", type: "text", text: "Lost task", task: "no-such-task", x: 0, y: 300, width: 260, height: 110 },
+      // Top left, away from the middle of the view where the new card goes.
+      { id: "gone", type: "text", text: "Lost task", task: "no-such-task", x: 0, y: 0, width: 260, height: 110 },
+      { id: "far", type: "text", text: "Far", x: 1200, y: 800, width: 160, height: 60 },
     ],
     edges: [],
   });

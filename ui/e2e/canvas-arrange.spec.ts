@@ -8,7 +8,8 @@ const CANVAS = JSON.stringify({
     { id: "in", type: "text", text: "Inside", x: 40, y: 60, width: 120, height: 60 },
     { id: "a", type: "text", text: "Alpha", x: 500, y: 0, width: 120, height: 60 },
     { id: "b", type: "text", text: "Beta", x: 540, y: 150, width: 120, height: 60 },
-    { id: "c", type: "text", text: "Gamma", x: 700, y: 400, width: 120, height: 60 },
+    // Bottom middle: clear of the zoom buttons (bottom left) and the minimap (bottom right).
+    { id: "c", type: "text", text: "Gamma", x: 350, y: 400, width: 120, height: 60 },
   ],
   edges: [],
 });
@@ -68,15 +69,15 @@ test("align, distribute, layer order and text size, each undone with one ⌘Z", 
   await selectABC();
   await menu(page, "a", ["Align", "Left edges"]);
   await expect.poll(at(page, ["a", "b", "c"])).toEqual([
-    [500, 0],
-    [500, 150],
-    [500, 400],
+    [350, 0],
+    [350, 150],
+    [350, 400],
   ]);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(at(page, ["a", "b", "c"])).toEqual([
     [500, 0],
     [540, 150],
-    [700, 400],
+    [350, 400],
   ]);
 
   // Span 0–460, three cards of 60: gaps of 140, so Beta goes to 200.
@@ -85,7 +86,7 @@ test("align, distribute, layer order and text size, each undone with one ⌘Z", 
   await expect.poll(at(page, ["a", "b", "c"])).toEqual([
     [500, 0],
     [540, 200],
-    [700, 400],
+    [350, 400],
   ]);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(at(page, ["b"])).toEqual([[540, 150]]);

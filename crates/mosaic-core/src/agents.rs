@@ -7,6 +7,7 @@
 //! the description to the first line of text), the instructions below. Mosaic's own fields:
 //! `schedule` / `on` (when it runs on its own), `model`, `may-change` (folders it may write
 //! without review), `web` (its workflow runs may use web search and fetch; off by default),
+//! `shell` (its workflow runs may run shell commands; off by default, never with `on` events),
 //! `run-on` (the kinds of thing a person can start it on) and `ask` (a question put to them first).
 //!
 //! So Claude treats them as agents rather than documents, they're published as MCP prompts (slash
@@ -67,6 +68,10 @@ pub struct Agent {
     pub may_change: Vec<String>,
     /// Whether its runs may use web search and fetch (`web: true`). Off unless the person opts in.
     pub web: bool,
+    /// Whether its workflow runs may run shell commands (`shell: on`). Off unless the person opts in,
+    /// and a definition mistake together with `on` events: a new note must never steer a shell.
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub shell: bool,
     /// What a person can run it on (`run-on: [note, selection, task]`); it appears in those menus only.
     pub run_on: Vec<SubjectKind>,
     /// `run-on` values Mosaic doesn't know, kept so the app can say so. They never block a start.
@@ -120,6 +125,7 @@ struct Front {
     may_change: Option<serde_norway::Value>,
     /// A value, not a bool: `web: yes` mustn't make the whole frontmatter unreadable.
     web: Option<serde_norway::Value>,
+    shell: Option<serde_norway::Value>,
     /// Values, not typed fields: an odd `run-on` or `ask` mustn't make the whole frontmatter unreadable.
     #[serde(rename = "run-on", alias = "run_on")]
     run_on: Option<serde_norway::Value>,
@@ -191,6 +197,27 @@ fn text_field(
     }
 }
 
+/// An on/off switch: true/false, or yes/no or on/off as text, any case. Absent or empty is off;
+/// anything else is reported in `problems` under `key` and taken as off.
+fn switch_field(value: Option<serde_norway::Value>, key: &str, problems: &mut Vec<String>) -> bool {
+    match value {
+        None | Some(serde_norway::Value::Null) => false,
+        Some(serde_norway::Value::Bool(b)) => b,
+        Some(serde_norway::Value::String(s)) => match s.trim().to_lowercase().as_str() {
+            "true" | "yes" | "on" => true,
+            "false" | "no" | "off" | "" => false,
+            _ => {
+                problems.push(format!("`{key}` should be on or off"));
+                false
+            }
+        },
+        Some(_) => {
+            problems.push(format!("`{key}` should be on or off"));
+            false
+        }
+    }
+}
+
 fn strings(v: &serde_norway::Value) -> Vec<String> {
     match v {
         serde_norway::Value::String(s) => vec![s.clone()],
@@ -240,6 +267,21 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
     let description = text_field(front.description, "description", &mut problems);
     let schedule = text_field(front.schedule, "schedule", &mut problems);
     let model = text_field(front.model, "model", &mut problems);
+    let on: Vec<String> = front
+        .on
+        .as_ref()
+        .map(strings)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    let shell = switch_field(front.shell, "shell", &mut problems);
+    if shell && !on.is_empty() {
+        // A new note's name and content are untrusted: they must never steer shell commands.
+        problems.push(
+            "`shell` can't be on in a workflow with `on` events, since a new note would steer its commands; run it on a schedule or start it yourself instead".into(),
+        );
+    }
     let instructions = body.trim().to_string();
     let mut run_on = Vec::new();
     let mut run_on_unknown: Vec<String> = Vec::new();
@@ -276,14 +318,7 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
         path: path.to_string(),
         skill_folder,
         schedule: schedule.filter(|s| !s.trim().is_empty()),
-        on: front
-            .on
-            .as_ref()
-            .map(strings)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .collect(),
+        on,
         model: model.filter(|s| !s.trim().is_empty()),
         may_change: front
             .may_change
@@ -300,6 +335,7 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
             }
             _ => false,
         },
+        shell,
         run_on,
         run_on_unknown,
         ask,
@@ -785,6 +821,59 @@ mod tests {
             assert_eq!(agent.definition_error, None, "{text:?}");
             assert_eq!(agent.instructions, "Body", "{text:?}");
         }
+    }
+
+    #[test]
+    fn shell_is_off_unless_switched_on_and_never_with_events() {
+        let parse = |front: &str| {
+            parse_agent(
+                "Agents/S.md",
+                "S",
+                false,
+                &format!("---\n{front}\n---\nStart the server.\n"),
+            )
+        };
+        for front in ["shell: on", "shell: true", "shell: Yes", "shell: \"ON\""] {
+            let a = parse(&format!("schedule: daily 08:00\n{front}"));
+            assert!(a.shell, "{front}");
+            assert_eq!(a.definition_error, None, "{front}");
+        }
+        for front in [
+            "name: s",
+            "shell: off",
+            "shell: false",
+            "shell: no",
+            "shell:",
+            "shell: \"\"",
+        ] {
+            let a = parse(front);
+            assert!(!a.shell, "{front}");
+            assert_eq!(a.definition_error, None, "{front}");
+        }
+        // Not a switch: a mistake, and off.
+        for front in ["shell: maybe", "shell: 1", "shell: [on]", "shell: {a: b}"] {
+            let a = parse(&format!("schedule: daily 08:00\n{front}"));
+            assert!(!a.shell, "{front}");
+            let error = crate::tessera::trigger_error(&a).unwrap();
+            assert!(
+                error.contains("`shell` should be on or off"),
+                "{front}: {error}"
+            );
+            assert_eq!(a.schedule.as_deref(), Some("daily 08:00"));
+        }
+        // A new note must never steer shell commands: with `on` events it is a mistake.
+        for on in ["on: created in Inbox/", "on: [created in Inbox/]"] {
+            let a = parse(&format!("shell: on\n{on}"));
+            let error = crate::tessera::trigger_error(&a).unwrap();
+            assert!(error.contains("`shell` can't be on"), "{error}");
+        }
+        assert_eq!(
+            parse("shell: off\non: created in Inbox/").definition_error,
+            None
+        );
+        // Schedules and person-started runs keep it.
+        let a = parse("shell: on\nschedule: every 2h\nrun-on: note");
+        assert!(a.shell && a.definition_error.is_none());
     }
 
     #[test]

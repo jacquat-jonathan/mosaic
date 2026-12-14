@@ -335,6 +335,18 @@ describe("workflow helpers and detail views", () => {
     rerender(<WorkflowContext name="missing" />);
     expect(screen.getByText("Workflow unavailable.")).toBeTruthy();
   });
+
+  it("says whether a workflow can run shell commands", () => {
+    useAttention.setState({
+      status,
+      agents: [...agents, agent("serve", { schedule: "daily 08:00", shell: true })],
+    });
+    const { rerender } = render(<WorkflowContext name="serve" />);
+    expect(screen.getByText("Can run shell commands")).toBeTruthy();
+    rerender(<WorkflowContext name="queued" />);
+    expect(screen.getByText("No shell commands")).toBeTruthy();
+    expect(screen.queryByText("Can run shell commands")).toBeNull();
+  });
 });
 
 const meeting = { kind: "note", path: "Work/Meeting 12 Dec.md", task_id: null, title: "Meeting 12 Dec" } as const;

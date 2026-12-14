@@ -27,6 +27,9 @@ pub struct PendingWorkflow {
     pub schedule: Option<String>,
     pub on: Vec<String>,
     pub web: bool,
+    /// Whether its runs may run shell commands (`shell: on`).
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub shell: bool,
     pub may_change: Vec<String>,
 }
 
@@ -144,6 +147,7 @@ pub fn pending(ws: &Workspace, state: &VaultState) -> Result<Vec<PendingWorkflow
                 schedule: a.schedule,
                 on: a.on,
                 web: a.web,
+                shell: a.shell,
                 may_change: a.may_change,
             })
         })
@@ -430,6 +434,39 @@ mod tests {
         // A run the person starts uses what they chose, unchecked.
         let manual = runnable(&ws, &state, widened.clone(), &causes()[4].0).unwrap();
         assert_eq!(manual, widened);
+    }
+
+    #[test]
+    fn switching_the_shell_on_needs_approving_again_and_says_so() {
+        let plain = "---\nschedule: every 1m\n---\nGo.\n";
+        let (d, ws) = vault(&[("Agents/W.md", plain)]);
+        let support = tempfile::tempdir().unwrap();
+        let state = VaultState::in_dir(support.path().join("v")).unwrap();
+        let shown = pending(&ws, &state).unwrap().remove(0);
+        assert!(!shown.shell);
+        approve(
+            &ws,
+            &state,
+            &[WorkflowApproval {
+                path: shown.path,
+                hash: shown.hash,
+            }],
+        )
+        .unwrap();
+        let schedule = &causes()[0].0;
+        assert!(check_run(&ws, &state, &ws.agent("w").unwrap(), schedule).is_ok());
+        std::fs::write(
+            d.path().join("Agents/W.md"),
+            "---\nschedule: every 1m\nshell: on\n---\nGo.\n",
+        )
+        .unwrap();
+        let shell = ws.agent("w").unwrap();
+        assert!(shell.shell);
+        assert!(check_run(&ws, &state, &shell, schedule).is_err());
+        let waiting = pending(&ws, &state).unwrap();
+        assert!(waiting.len() == 1 && waiting[0].shell);
+        // Run now needs no approval.
+        assert!(check_run(&ws, &state, &shell, &causes()[4].0).is_ok());
     }
 
     #[test]

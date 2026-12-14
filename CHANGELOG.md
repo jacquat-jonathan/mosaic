@@ -4,6 +4,9 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Canvas: see icons and colours before you pick them, and more to pick from:** the card menu's Icon and Colour lists show each icon and a colour swatch. There are eight more colours and **Custom colour…**, which opens the system colour picker. New shapes: triangle, star, octagon, block arrow, trapezoid and delay, plus sticky notes, comment bubbles and emoji stickers (the new **Sticker** button). The cloud, document and actor shapes have a cleaner look, and there are more icons.
+- **The to-do list no longer offers subtasks of archived tasks:** **Add from Board…** left out tasks that were archived or deleted themselves, but still offered their subtasks, which then couldn't be added. A to-do for such a subtask now shows as Archived or Deleted.
+- **Workflows can run shell commands when you switch it on:** turn on **Shell commands** in a workflow (`shell: on`) to let its runs use Bash, for example to start a development server. It's off by default, never available in the chat or to workflows started by new notes, and the form warns what it allows: commands run as you, outside folder rules, history and Undo.
 - **Links to a name several notes share open the nearest one:** when two notes have the same name, `[[Plan]]` now opens the one closest to the note you are in, instead of whichever has the shortest path anywhere in the vault; backlinks, the graph and link updates follow the same rule. Clicking such a link says which one opened and offers **Open another…** to pick a different one. Renaming or moving a note no longer makes existing links quietly point at a different note of the same name: they are rewritten to keep pointing where they did. Links Mosaic writes stay correct in Obsidian.
 
 ## 1.1.1 — 2026-12-11

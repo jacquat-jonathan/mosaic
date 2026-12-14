@@ -21,6 +21,7 @@ export function approvalGrants(w: PendingWorkflow): string {
     entry === "" ? "the whole vault" : entry.endsWith(":") ? `${entry.slice(0, -1)} (app data)` : entry,
   );
   return [
+    ...(w.shell ? ["can run shell commands as you, outside folder rules and review"] : []),
     w.web ? "can use the web" : "no web access",
     direct.length ? `changes directly: ${direct.join(", ")}` : "every change goes to review",
   ].join(" · ");

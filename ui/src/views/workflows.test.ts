@@ -38,6 +38,19 @@ test("web access is written only when the workflow opts in", () => {
   expect(workflowContent(on, null, [], null, [], undefined, false)).not.toContain("web:");
   expect(workflowContent("---\nname: x\n---\nBody\n", null, [], null, [])).not.toContain("web:");
 });
+test("shell commands are written as shell: on only when the workflow opts in", () => {
+  const src = "---\nname: serve\nschedule: daily 08:00\n---\nBody\n";
+  const on = workflowContent(src, "daily 08:00", [], null, [], undefined, false, undefined, true);
+  expect(on).toContain("shell: on\n");
+  expect(parseYaml(on.split("---")[1]).shell).toBe("on");
+  // Kept as written when it already says so; removed when switched off, whatever it said.
+  expect(workflowContent(on, "daily 08:00", [], null, [], undefined, false, undefined, true)).toBe(on);
+  const yes = "---\nname: serve\nshell: yes\n---\nBody\n";
+  expect(workflowContent(yes, null, [], null, [], undefined, false, undefined, true)).toContain("shell: yes");
+  expect(workflowContent(on, "daily 08:00", [], null, [])).not.toContain("shell:");
+  expect(workflowContent("---\nname: x\nshell: off\n---\nB\n", null, [], null, [])).not.toContain("shell:");
+  expect(workflowContent(src, "daily 08:00", [], null, [])).not.toContain("shell:");
+});
 test("invalid YAML fails rather than silently replacing the agent", () => {
   expect(() => workflowContent("---\nfield: [broken\n---\nBody", null, [], null, [])).toThrow();
 });

@@ -1372,6 +1372,7 @@ mod tests {
             path: Some(path.into()),
             writes,
             mutates: writes,
+            shell: false,
         }
     }
 

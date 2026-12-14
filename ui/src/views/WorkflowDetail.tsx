@@ -97,6 +97,7 @@ function Context({ name, root }: { name: string; root?: string }) {
               ["Allowed folders", allowedFolders(agent).join(", ") || "All changes require review"],
               ["Board and calendar", canChangePlanner(agent) ? "Can change" : "Can't change"],
               ["Web", agent.web ? "Can use the web" : "No web access"],
+              ["Shell", agent.shell ? "Can run shell commands" : "No shell commands"],
             ].map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>

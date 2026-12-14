@@ -114,7 +114,7 @@ import {
   type ShapeName,
 } from "../../diagrams/shapes";
 import { TaskCard } from "./TaskCard";
-import { liveTitles, withLiveTitles } from "./taskCards";
+import { liveTitles, loadBoardTasks, withLiveTitles } from "./taskCards";
 import { openBoardTask } from "../../state/boardTask";
 import { vaultOperation } from "../../state/vaultSession";
 import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
@@ -122,7 +122,7 @@ import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
-import { readingOrder } from "./cardTasks";
+import { cardTaskFields, readingOrder } from "./cardTasks";
 import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
@@ -915,6 +915,103 @@ function CanvasFlow({
       nodes: doc.nodes.map((n) => (heights.has(n.id) ? { ...n, height: heights.get(n.id)! } : n)),
     }));
   };
+  /**
+   * Makes a Board task of each of the cards `ids` that holds text (its first line is the title, the
+   * rest the description), in reading order, in the epic picked; each card then follows its task.
+   */
+  const makeBoardTasks = async (ids: string[]) => {
+    const current = vaultOperation();
+    const wanted = new Set(ids);
+    const cards = docRef.current.nodes.filter((n) => wanted.has(n.id) && growsToFit(n) && cardTaskFields(n.text ?? ""));
+    if (!cards.length) return;
+    let epics: PlannerEpic[];
+    try {
+      epics = await api.plannerEpics(false, false);
+    } catch (e) {
+      if (current())
+        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
+      return;
+    }
+    if (!current() || !open.current) return;
+    const create = async (epicId: string | null) => {
+      const made = new Map<string, { task: string; text: string | undefined; title: string }>();
+      let failure: unknown = null;
+      // One at a time, in reading order, so the Board lists them as they read on the canvas.
+      for (const card of readingOrder(cards)) {
+        const fields = cardTaskFields(card.text ?? "");
+        if (!fields) continue;
+        try {
+          const task = await api.createPlannerTask({
+            epic_id: epicId,
+            parent_id: null,
+            title: fields.title,
+            description: fields.description,
+            status: "new",
+            due_date: null,
+            estimate_minutes: null,
+          });
+          made.set(card.id, { task: task.id, text: card.text, title: task.title });
+        } catch (e) {
+          failure = e;
+          break;
+        }
+        if (!current()) return;
+      }
+      if (!current()) return;
+      const root = useVault.getState().vault?.root;
+      if (root && made.size) void loadBoardTasks(root);
+      const tasks = made.size === 1 ? "1 task" : `${made.size} tasks`;
+      if (!open.current) {
+        if (made.size) useUi.getState().showMessage({ text: `Created ${tasks} on the Board`, tone: "info" });
+        return;
+      }
+      // Each card that still holds the text it was made from becomes a task card: one ⌘Z step.
+      if (made.size)
+        editDoc((doc) => ({
+          ...doc,
+          nodes: doc.nodes.map((n) => {
+            const m = made.get(n.id);
+            if (!m || n.text !== m.text) return n;
+            const {
+              shape: _shape,
+              icon: _icon,
+              textSize: _size,
+              textAlign: _align,
+              verticalAlign: _valign,
+              aiNote: _note,
+              ...rest
+            } = n;
+            grownRef.current.delete(n.id);
+            return {
+              ...rest,
+              text: m.title,
+              task: m.task,
+              width: Math.max(200, n.width),
+              height: Math.max(110, n.height),
+            };
+          }),
+        }));
+      useUi.getState().showMessage(
+        failure
+          ? {
+              text: `Created ${tasks}, then couldn't create the next one: ${errorMessage(failure)}`,
+              tone: "error",
+            }
+          : { text: `Created ${tasks} on the Board`, tone: "info" },
+      );
+    };
+    if (!epics.length) {
+      void create(null);
+      return;
+    }
+    useUi.getState().openPicker({
+      title: cards.length === 1 ? "Make a Board task" : `Make ${cards.length} Board tasks`,
+      placeholder: "Search epics…",
+      items: [{ id: "", label: "No epic" }, ...epics.map((e) => ({ id: e.id, label: e.title }))],
+      hint: "Each card's first line becomes the task's title and the rest its description; the card then follows the task.",
+      onPick: (item) => void create(item.id || null),
+    });
+  };
   /** Asks for the card's note for the AI (blank removes it), as one step. */
   const editAiNote = async (id: string, current: string | undefined) => {
     const text = await useUi.getState().askText({
@@ -1694,6 +1791,14 @@ function CanvasFlow({
       icon: <Lock size={14} />,
       action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
     });
+    // Text cards (sticky notes and the like) can become Board tasks.
+    const taskable = targets.filter((x) => growsToFit(x) && cardTaskFields(x.text ?? ""));
+    if (taskable.length)
+      items.push({
+        label: taskable.length === 1 ? "Make Board task…" : `Make ${taskable.length} Board tasks…`,
+        icon: <KanbanSquare size={14} />,
+        action: () => void makeBoardTasks(taskable.map((x) => x.id)),
+      });
     // A note for the AI: one card at a time (task cards follow their task, so they take none).
     if (!many && !(node.type === "text" && node.task)) {
       const note = aiNoteOf(node);

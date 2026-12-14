@@ -71,3 +71,15 @@ test("a press outside closes the menu without moving focus, and its trigger togg
   fireEvent.keyDown(screen.getByRole("menuitem", { name: "Rename" }), { key: "Escape" });
   expect(useUi.getState().menu).toBeNull();
 });
+
+test("an item's picture shows before its label without changing its name", () => {
+  render(<ContextMenu />);
+  act(() =>
+    useUi
+      .getState()
+      .showMenu(10, 10, [{ label: "Server", icon: <svg data-testid="server-glyph" />, action: () => {} }]),
+  );
+  const item = screen.getByRole("menuitem", { name: "Server" });
+  expect(item.querySelector(".mds-context-icon [data-testid='server-glyph']")).not.toBeNull();
+  expect(item.querySelector(".mds-context-icon")?.getAttribute("aria-hidden")).toBe("true");
+});

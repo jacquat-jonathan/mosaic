@@ -1,9 +1,13 @@
 import { expect, test } from "vitest";
 import checks from "../../../../crates/mosaic-core/src/canvas_checks.json";
+import colors from "../../../../fixtures/colors.json";
 import {
+  COLOR_SWATCHES,
   CanvasParseError,
   DEFAULT_CANVAS_FORMAT,
   colorOf,
+  rgbOf,
+  tintOf,
   detectCanvasFormat,
   parseCanvas,
   serializeCanvas,
@@ -34,16 +38,18 @@ test("unknown card types open and survive a round trip", () => {
   expect(serializeCanvas(parseCanvas(src))).toBe(src);
 });
 
-test("preset and hex colours", () => {
-  expect(colorOf("4")).toBe("#30a46c");
-  expect(colorOf("#123456")).toBe("#123456");
-  expect(colorOf("nope")).toBeUndefined();
+test("colours follow the fixture shared with the Rust renderer", () => {
+  for (const c of colors.cases) {
+    expect(colorOf(c.value) ?? null, c.value).toBe(c.color);
+    expect(rgbOf(c.value) ?? null, c.value).toBe(c.rgb);
+    expect(tintOf(c.value, "14") ?? null, c.value).toBe(c.rgb && `${c.rgb}14`);
+  }
 });
 
-test("colours that could break out of an SVG attribute are refused", () => {
-  expect(colorOf('#fff" onload="alert(1)')).toBeUndefined();
-  expect(colorOf("#12345")).toBeUndefined();
-  expect(colorOf("#abcd")).toBe("#abcd");
+test("the editor offers the six presets by key, then the extra swatches as hex", () => {
+  expect(COLOR_SWATCHES.slice(0, 6).map((s) => s.value)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  for (const s of COLOR_SWATCHES.slice(6)) expect(s.value).toMatch(/^#[0-9a-f]{6}$/);
+  for (const s of COLOR_SWATCHES) expect(colorOf(s.value)).toBe(s.hex);
 });
 
 test("node geometry is always a finite number", () => {

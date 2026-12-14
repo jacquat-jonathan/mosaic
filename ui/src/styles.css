@@ -2031,7 +2031,57 @@ button.secondary {
   padding: 8px 12%;
 }
 .shape-cloud .canvas-text {
-  padding: 16% 18%;
+  padding: 26% 14% 10%;
+}
+.shape-triangle .canvas-text {
+  padding: 42% 26% 6%;
+}
+.shape-star .canvas-text {
+  padding: 30% 30% 22%;
+}
+.shape-octagon .canvas-text {
+  padding: 8px 10%;
+}
+.shape-block-arrow .canvas-text {
+  padding: 8px 38% 8px 6%;
+}
+.shape-trapezoid .canvas-text {
+  padding: 8px 16%;
+}
+.shape-delay .canvas-text {
+  padding: 8px 20% 8px 8px;
+}
+.shape-comment .canvas-text {
+  padding: 8px 8% 24%;
+}
+/* A sticky note: dark ink on light paper in both themes. */
+.shape-sticky .canvas-text,
+.shape-sticky .canvas-text-edit {
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+.shape-sticky .canvas-text {
+  justify-content: flex-start;
+  padding: 12px 14px;
+}
+.canvas-shape.selected.shape-sticker {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+/* A sticker: its text (usually an emoji) fills the card; ShapeCard sets the size. */
+.shape-sticker .canvas-text,
+.shape-sticker .canvas-text-edit {
+  font-size: inherit;
+  line-height: 1;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+}
+.shape-sticker .canvas-text > * {
+  margin: 0;
+  font-size: inherit;
 }
 .shape-note .canvas-text {
   padding-right: 20%;

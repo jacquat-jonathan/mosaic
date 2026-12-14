@@ -17,13 +17,22 @@ interface Draw {
   path?: string;
   extra?: string;
   inset?: number;
-  special?: "actor" | "final" | "lifeline" | "timing";
+  special?: "actor" | "final" | "lifeline" | "timing" | "sticker";
   solid?: boolean;
   hollow?: boolean;
   label?: boolean;
   behind?: boolean;
   decor?: string;
   compartments?: boolean;
+  /** Space kept free under the label, as a fraction of the height (a speech bubble's tail). */
+  labelBottom?: number;
+  /** The fill when the card has no colour; a colour is then mixed 40 % into white. */
+  paper?: string;
+  /** The text colour on that paper. */
+  ink?: string;
+  shadow?: boolean;
+  /** The border when the card sets none. */
+  border?: Border;
 }
 
 export const SHAPES = Object.entries(format.shapes).map(([name, s]) => ({
@@ -75,6 +84,21 @@ export const OUTLINES: Partial<Record<ShapeName, { body: string; extra?: string 
   SHAPES.filter((s) => s.draw.path).map((s) => [s.name, { body: s.draw.path!, extra: s.draw.extra }]),
 );
 
+/** The actor's head and shoulders in a 40×64 box: the same drawing as the Rust renderer's. */
+export const ACTOR_HEAD = { cx: 20, cy: 14, r: 10 };
+export const ACTOR_BODY = "M3,62 C3,43 10,30 20,30 C30,30 37,43 37,62 Z";
+
+/** The border a card is drawn with: its own, else the shape's default (a sticky note has none). */
+export const borderOf = (shape: ShapeName, border: unknown): Border | undefined =>
+  typeof border === "string" && (format.borders as string[]).includes(border) ? (border as Border) : DRAW[shape].border;
+
+/** Fill for a shape drawn on paper (sticky note): the paper, or the colour mixed 40 % into white. */
+export const paperFill = (shape: ShapeName, color: string | undefined): string | undefined => {
+  const paper = DRAW[shape].paper;
+  if (!paper) return undefined;
+  return color ? `color-mix(in srgb, ${color} 40%, #fff)` : paper;
+};
+
 export interface ShapeStyle {
   stroke: string;
   fill: string;
@@ -85,11 +109,14 @@ export interface ShapeStyle {
 export function cssShape(shape: ShapeName, s: ShapeStyle): React.CSSProperties | null {
   const radius = CSS_SHAPES[shape];
   if (radius === undefined) return null;
+  const d = DRAW[shape];
   return {
     borderRadius: radius,
     borderColor: s.border === "none" ? "transparent" : s.stroke,
     borderStyle: s.border === "dashed" || s.border === "dotted" ? s.border : "solid",
-    background: SOLID.has(shape) ? s.stroke : shape === "frame" ? "transparent" : s.fill,
+    background: SOLID.has(shape) ? s.stroke : d.hollow ? "transparent" : s.fill,
+    ...(d.ink ? { color: d.ink } : {}),
+    ...(d.shadow ? { boxShadow: "1.5px 4px 10px rgba(0, 0, 0, 0.16)" } : {}),
   };
 }
 
@@ -98,16 +125,17 @@ export function ShapeOutline({ shape, style }: { shape: ShapeName; style: ShapeS
   const stroke = style.border === "none" ? "transparent" : style.stroke;
   const dash = dashArray(style.border);
   if (shape === "actor") {
-    // A person: kept in proportion at the top of the card; the label goes underneath.
+    // A person (head and shoulders): kept in proportion at the top of the card; the label goes underneath.
     return (
       <svg className="shape-outline shape-actor" viewBox="0 0 40 64" preserveAspectRatio="xMidYMin meet" aria-hidden>
-        <g fill="none" stroke={stroke} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={dash}>
-          <circle cx="20" cy="10" r="8" fill={style.fill} />
-          <path d="M20,18 L20,42 M6,28 L34,28 M20,42 L8,62 M20,42 L32,62" />
+        <g fill={style.fill} stroke={stroke} strokeWidth="2" strokeLinejoin="round" strokeDasharray={dash}>
+          <circle {...ACTOR_HEAD} />
+          <path d={ACTOR_BODY} />
         </g>
       </svg>
     );
   }
+  if (DRAW[shape].special === "sticker") return null;
   if (shape === "final") {
     return (
       <svg className="shape-outline" viewBox="0 0 34 34" aria-hidden>
@@ -158,6 +186,7 @@ export function ShapeOutline({ shape, style }: { shape: ShapeName; style: ShapeS
           fill={style.fill}
           stroke={stroke}
           strokeWidth="2"
+          strokeLinejoin="round"
           strokeDasharray={dash}
           vectorEffect="non-scaling-stroke"
         />
@@ -239,12 +268,16 @@ export function ShapePreview({ shape }: { shape: ShapeName }) {
   let body: ReactElement;
   if (d.special === "actor") {
     body = (
-      <path
-        d="M18,3 a3,3 0 1,0 0.01,0 M18,9 L18,17 M12,12 L24,12 M18,17 L13,23 M18,17 L23,23"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.5}
-      />
+      <g transform="translate(11,1) scale(0.36)">
+        <circle {...ACTOR_HEAD} {...common} strokeLinejoin="round" />
+        <path d={ACTOR_BODY} {...common} strokeLinejoin="round" />
+      </g>
+    );
+  } else if (d.special === "sticker") {
+    body = (
+      <text x="18" y="13.5" textAnchor="middle" dominantBaseline="central" fontSize="20">
+        🙂
+      </text>
     );
   } else if (d.special === "final") {
     body = (
@@ -284,13 +317,14 @@ export function ShapePreview({ shape }: { shape: ShapeName }) {
         rx={d.rect === "pill" ? 9 : Math.min(Number(d.rect) / 3, 5)}
         {...common}
         {...thin}
+        {...(d.paper ? { fill: d.paper, stroke: "#d4c15a", y: 2, height: 22, x: 7, width: 22 } : {})}
         strokeDasharray={d.hollow ? "3 2" : undefined}
       />
     );
   } else {
     body = (
       <g transform="translate(4,3) scale(0.28,0.2)">
-        <path d={d.path} {...common} />
+        <path d={d.path} {...common} strokeLinejoin="round" />
         {d.extra && <path d={d.extra} {...common} fill="none" />}
       </g>
     );

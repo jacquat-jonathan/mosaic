@@ -79,10 +79,47 @@
   overflow-wrap: anywhere;
   color: var(--mds-text);
 }
+.mosaic-ds.canvas-palette .palette-grid.stickers {
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+}
+.mosaic-ds.canvas-palette .palette-grid.stickers .palette-tile > span:not(.palette-emoji) {
+  /* The name is the tile's title and accessible name; the emoji is enough to see. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.mosaic-ds.canvas-palette .palette-emoji {
+  font-size: 24px;
+  line-height: 1;
+}
+.mosaic-ds.canvas-palette .palette-hint {
+  margin: var(--mds-space-6) 0 0;
+  font-size: var(--mds-text-small);
+  color: var(--mds-text-muted);
+}
 .mosaic-ds.canvas-palette .palette-tile:hover {
   background: var(--mds-surface-hover);
 }
 /* The canvas takes the keyboard focus when clicked (for ⌘Z, ⌘V and Delete); no ring around it. */
 .canvas-host:focus {
   outline: none;
+}
+/* The hidden colour input behind Colour › Custom colour…: present for the system picker, never seen. */
+.canvas-color-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+/* A colour swatch in the Colour menu. */
+.canvas-color-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
 }

@@ -31,7 +31,18 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Ellipsis, ExternalLink, FileText, Maximize, Network, Plus, Shapes, SquareDashed } from "lucide-react";
+import {
+  Ellipsis,
+  ExternalLink,
+  FileText,
+  Maximize,
+  Network,
+  Pipette,
+  Plus,
+  Shapes,
+  Smile,
+  SquareDashed,
+} from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
 import { parentOf, useVault } from "../../state/vault";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
@@ -49,9 +60,11 @@ import { DesignSystemScope } from "../../views/DesignSystemScope";
 import "./canvasControls.css";
 import {
   CanvasParseError,
+  COLOR_SWATCHES,
   KNOWN_NODE_TYPES,
-  PRESET_COLORS,
   colorOf,
+  rgbOf,
+  tintOf,
   newId,
   parseCanvas,
   serializeCanvas,
@@ -73,8 +86,10 @@ import {
   SHAPES,
   SHAPE_GROUPS,
   ShapeOutline,
+  borderOf,
   cssShape,
   isShape,
+  paperFill,
   type EndName,
   type ShapeName,
 } from "../../diagrams/shapes";
@@ -84,8 +99,8 @@ import { align } from "./align";
 import { useFollowText } from "./cardText";
 import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
-import { SHAPE_DRAG, ShapePalette, type PaletteItem } from "./ShapePalette";
-import { ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
+import { SHAPE_DRAG, ShapePalette, type PaletteItem, type PaletteKind } from "./ShapePalette";
+import { ICONS, ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
 import { canvasToMermaid } from "../../diagrams/canvasToMermaid";
 import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
@@ -203,6 +218,25 @@ const iconCard = (icon: string): Partial<CanvasNode> & Pick<CanvasNode, "type"> 
   width: 120,
   height: 110,
 });
+
+/** A sticker: an emoji (or any short text) drawn large, with no outline. */
+const stickerCard = (emoji: string): Partial<CanvasNode> & Pick<CanvasNode, "type"> => {
+  const sh = SHAPES.find((x) => x.name === "sticker")!;
+  return { type: "text", text: emoji, shape: "sticker", width: sh.width, height: sh.height };
+};
+
+/** The card a palette item adds, or null for an item the palette can't have offered. */
+function paletteCard(item: PaletteItem): (Partial<CanvasNode> & Pick<CanvasNode, "type">) | null {
+  if ("shape" in item) {
+    const sh = SHAPES.find((x) => x.name === item.shape);
+    return sh ? { type: "text", text: "", shape: sh.name, width: sh.width, height: sh.height } : null;
+  }
+  if ("icon" in item) return iconOf(item.icon) ? iconCard(item.icon) : null;
+  return typeof item.sticker === "string" && item.sticker.length <= 16 ? stickerCard(item.sticker) : null;
+}
+
+/** A small round swatch of a colour, shown before its name in the Colour menu. */
+const swatch = (color: string) => <span className="canvas-color-swatch" style={{ background: color }} />;
 
 /** Sets an optional field, removing it when the value is the default, so files stay minimal. */
 function withField<T extends object>(item: T, key: string, value: unknown, fallback?: unknown): T {
@@ -785,13 +819,36 @@ function CanvasFlow({
     queueMicrotask(() => commitRef.current());
   };
 
-  const colorItems = (apply: (c: string | undefined) => void): MenuItem[] => [
-    { label: "No colour", action: () => apply(undefined) },
-    ...Object.keys(PRESET_COLORS).map((k) => ({
-      label: `● ${["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"][Number(k) - 1]}`,
-      action: () => apply(k),
-    })),
-  ];
+  const colorInput = useRef<HTMLInputElement>(null);
+  const applyColor = useRef<((c: string) => void) | null>(null);
+  const colorTimer = useRef<number | undefined>(undefined);
+  /** Opens the system colour picker on the hidden input; each colour chosen is applied (debounced). */
+  const pickColor = (current: string | undefined, apply: (c: string) => void) => {
+    const input = colorInput.current;
+    if (!input) return;
+    input.value = rgbOf(current) ?? "#808080";
+    applyColor.current = apply;
+    try {
+      input.showPicker();
+    } catch {
+      input.click();
+    }
+  };
+  const colorItems = (current: string | undefined, apply: (c: string | undefined) => void): MenuItem[] => {
+    const same = (value: string) => current?.toLowerCase() === value.toLowerCase();
+    const custom = current && !COLOR_SWATCHES.some((s) => same(s.value)) ? colorOf(current) : undefined;
+    return [
+      { label: "No colour", checked: !colorOf(current), action: () => apply(undefined) },
+      ...COLOR_SWATCHES.map((s) => ({
+        label: s.name,
+        icon: swatch(s.hex),
+        checked: same(s.value),
+        action: () => apply(s.value),
+      })),
+      ...(custom ? [{ label: custom, icon: swatch(custom), checked: true, action: () => apply(custom) }] : []),
+      { label: "Custom colour…", icon: <Pipette size={14} />, action: () => pickColor(current, apply) },
+    ];
+  };
 
   const onNodeContextMenu = (e: ReactMouseEvent, n: FlowNode) => {
     e.preventDefault();
@@ -837,11 +894,15 @@ function CanvasFlow({
         label: "Icon",
         children: [
           { label: "No icon", checked: !node.icon, action: () => setNode("icon", undefined) },
-          ...ICON_NAMES.map((name) => ({
-            label: iconLabel(name),
-            checked: node.icon === name,
-            action: () => setNode("icon", name),
-          })),
+          ...ICON_NAMES.map((name) => {
+            const Glyph = ICONS[name];
+            return {
+              label: iconLabel(name),
+              icon: <Glyph size={16} strokeWidth={1.75} />,
+              checked: node.icon === name,
+              action: () => setNode("icon", name),
+            };
+          }),
         ],
       });
       if (shape)
@@ -855,7 +916,7 @@ function CanvasFlow({
         });
     }
     items.push(
-      { label: "Colour", children: colorItems((c) => setNodeField(node.id, { color: c })) },
+      { label: "Colour", children: colorItems(node.color, (c) => setNodeField(node.id, { color: c })) },
       { label: "", separator: true },
     );
     items.push({ label: "Duplicate", shortcut: "⌘D", action: () => duplicate(new Set([node.id])) });
@@ -982,7 +1043,7 @@ function CanvasFlow({
           action: () => setEdgeField({ thickness: w as number }, { thickness: 2 }),
         })),
       },
-      { label: "Colour", children: colorItems((c) => setEdgeField({ color: c })) },
+      { label: "Colour", children: colorItems(current.color, (c) => setEdgeField({ color: c })) },
       { label: "", separator: true },
       {
         label: "Delete connection",
@@ -998,11 +1059,13 @@ function CanvasFlow({
       // A shape or icon from the palette, centred where it was dropped.
       e.preventDefault();
       const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      const item = JSON.parse(dropped) as PaletteItem;
-      if ("shape" in item) {
-        const sh = SHAPES.find((x) => x.name === item.shape);
-        if (sh) addNode({ type: "text", text: "", shape: sh.name, width: sh.width, height: sh.height }, at);
-      } else addNode(iconCard(item.icon), at);
+      let card: ReturnType<typeof paletteCard> = null;
+      try {
+        card = paletteCard(JSON.parse(dropped) as PaletteItem);
+      } catch {
+        // Not a palette item after all (another app's data under the same type).
+      }
+      if (card) addNode(card, at);
       return;
     }
     if (isFinderDrag(e.dataTransfer)) {
@@ -1122,14 +1185,30 @@ function CanvasFlow({
           addNode({ type: "text", text: "" }, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       }}
     >
+      <input
+        ref={colorInput}
+        type="color"
+        className="canvas-color-input"
+        tabIndex={-1}
+        aria-hidden="true"
+        onInput={(e) => {
+          // The system picker reports every colour on the way; apply once it settles.
+          const value = e.currentTarget.value;
+          window.clearTimeout(colorTimer.current);
+          colorTimer.current = window.setTimeout(() => applyColor.current?.(value), 250);
+        }}
+        onChange={(e) => {
+          window.clearTimeout(colorTimer.current);
+          applyColor.current?.(e.currentTarget.value);
+        }}
+      />
       {tools && (
         <CanvasTools
           onCard={() => addNode({ type: "text", text: "" })}
-          onShape={(shape) => {
-            const sh = SHAPES.find((x) => x.name === shape)!;
-            addNode({ type: "text", text: "", shape, width: sh.width, height: sh.height });
+          onPalette={(item) => {
+            const card = paletteCard(item);
+            if (card) addNode(card);
           }}
-          onIcon={(icon) => addNode(iconCard(icon))}
           onGroup={() => addNode({ type: "group", label: "Group" })}
           onFile={() => void addFile()}
           onFit={() =>
@@ -1272,8 +1351,7 @@ function CanvasFlow({
 
 function CanvasTools({
   onCard,
-  onShape,
-  onIcon,
+  onPalette,
   onGroup,
   onFile,
   onFit,
@@ -1282,8 +1360,7 @@ function CanvasTools({
   host,
 }: {
   onCard(): void;
-  onShape(shape: ShapeName): void;
-  onIcon(icon: string): void;
+  onPalette(item: PaletteItem): void;
   onGroup(): void;
   onFile(): void;
   onFit(): void;
@@ -1292,7 +1369,10 @@ function CanvasTools({
   host: HTMLElement;
 }) {
   const shapeButton = useRef<HTMLButtonElement>(null);
-  const [palette, setPalette] = useState<DOMRect | null>(null);
+  const stickerButton = useRef<HTMLButtonElement>(null);
+  const [palette, setPalette] = useState<{ anchor: DOMRect; kind: PaletteKind } | null>(null);
+  const toggle = (kind: PaletteKind, button: HTMLElement) =>
+    setPalette(palette?.kind === kind ? null : { anchor: button.getBoundingClientRect(), kind });
   return createPortal(
     <span className="canvas-tools">
       <Button onClick={onCard} title="Add a text card (or double-click the canvas)">
@@ -1301,20 +1381,28 @@ function CanvasTools({
       <Button
         ref={shapeButton}
         title="Add a shape: click one, or drag it onto the canvas"
-        aria-expanded={!!palette}
-        onClick={(e) => setPalette(palette ? null : e.currentTarget.getBoundingClientRect())}
+        aria-expanded={palette?.kind === "shapes"}
+        onClick={(e) => toggle("shapes", e.currentTarget)}
       >
         <Shapes size={14} /> Shape
       </Button>
+      <Button
+        ref={stickerButton}
+        title="Add a sticker: click one, or drag it onto the canvas"
+        aria-expanded={palette?.kind === "stickers"}
+        onClick={(e) => toggle("stickers", e.currentTarget)}
+      >
+        <Smile size={14} /> Sticker
+      </Button>
       {palette && (
         <ShapePalette
-          anchor={palette}
-          returnFocusRef={shapeButton}
+          anchor={palette.anchor}
+          kind={palette.kind}
+          returnFocusRef={palette.kind === "shapes" ? shapeButton : stickerButton}
           onClose={() => setPalette(null)}
           onPick={(item) => {
             setPalette(null);
-            if ("shape" in item) onShape(item.shape);
-            else onIcon(item.icon);
+            onPalette(item);
           }}
         />
       )}
@@ -1458,8 +1546,8 @@ function ShapeCard({
   const n = data.node;
   const style = {
     stroke: color ?? "var(--shape-stroke)",
-    fill: color ? `color-mix(in srgb, ${color} 14%, var(--bg))` : "var(--bg)",
-    border: n.border as string | undefined,
+    fill: paperFill(shape, color) ?? (color ? `color-mix(in srgb, ${color} 14%, var(--bg))` : "var(--bg)"),
+    border: borderOf(shape, n.border),
   };
   const css = cssShape(shape, style);
   return (
@@ -1477,7 +1565,21 @@ function ShapeCard({
       <Handles node={n} extra={data.extraHandles} />
       {!css && <ShapeOutline shape={shape} style={style} />}
       {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
-      {shape === "timing" ? (
+      {shape === "sticker" ? (
+        <div
+          className="shape-text"
+          // The sticker's text scales with the card, like the Rust renderer's (70 % of its smaller side).
+          style={{ fontSize: Math.round(Math.min(width, height) * 0.7), color }}
+        >
+          <TextCard
+            id={n.id}
+            text={n.text ?? ""}
+            onText={data.onText}
+            canvasPath={data.canvasPath}
+            startEditing={data.fresh}
+          />
+        </div>
+      ) : shape === "timing" ? (
         <TimingCard id={n.id} text={n.text ?? ""} width={width} height={height} stroke={color} onText={data.onText} />
       ) : (
         !LABELLESS.has(shape) && (
@@ -1504,7 +1606,7 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
   return (
     <div
       className={`canvas-group ${selected ? "selected" : ""}`}
-      style={color ? { borderColor: color, background: `${color}14` } : undefined}
+      style={color ? { borderColor: color, background: tintOf(n.color, "14") } : undefined}
     >
       <NodeResizer
         isVisible={selected}

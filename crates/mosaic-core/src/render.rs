@@ -37,25 +37,40 @@ const PAD: f64 = 40.0;
 /// The family names resvg finds on macOS; browsers fall back along the list.
 const FONT_FAMILY: &str = "Helvetica Neue, Helvetica, Arial, sans-serif";
 
-/// Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple), or a hex colour ("#rgb",
-/// "#rrggbb" or "#rrggbbaa"). Anything else is ignored: the value is written into attributes
-/// unescaped, so it must never carry markup.
+/// Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple, from the format file's
+/// "colors"), or a hex colour ("#rgb", "#rgba", "#rrggbb" or "#rrggbbaa"). Anything else is
+/// ignored: the value is written into attributes unescaped, so it must never carry markup. The
+/// cases are shared with the editor in fixtures/colors.json.
 fn color_of(c: Option<&str>) -> Option<String> {
-    match c? {
-        "1" => Some("#e5484d".into()),
-        "2" => Some("#f76b15".into()),
-        "3" => Some("#e2b400".into()),
-        "4" => Some("#30a46c".into()),
-        "5" => Some("#05a2c2".into()),
-        "6" => Some("#8e4ec6".into()),
-        h if h.strip_prefix('#').is_some_and(|hex| {
-            matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
-        }) =>
-        {
-            Some(h.to_string())
-        }
-        _ => None,
+    let c = c?;
+    if let Some(hex) = FORMAT["colors"].get(c).and_then(|p| p["hex"].as_str()) {
+        return Some(hex.to_string());
     }
+    c.strip_prefix('#')
+        .filter(|hex| {
+            matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .map(|_| c.to_string())
+}
+
+/// The colour as "#rrggbb" (short forms expanded, alpha dropped), to append a fill's own alpha to.
+fn rgb_of(c: Option<&str>) -> Option<String> {
+    let color = color_of(c)?;
+    let hex = &color[1..];
+    Some(if hex.len() <= 4 {
+        hex.chars().take(3).fold(String::from("#"), |mut s, d| {
+            s.push(d);
+            s.push(d);
+            s
+        })
+    } else {
+        format!("#{}", &hex[..6])
+    })
+}
+
+/// A translucent fill of a card's colour: `alpha` is a two-digit hex byte ("14" ≈ 8 %).
+fn tint_of(c: Option<&str>, alpha: &str) -> Option<String> {
+    rgb_of(c).map(|rgb| format!("{rgb}{alpha}"))
 }
 
 /// Text for an SVG attribute or element: XML-escaped, without the characters XML can't hold at all
@@ -314,23 +329,45 @@ fn icon_svg(n: &Node, color: &str) -> (String, f64) {
     )
 }
 
+/// The actor's shoulders, in its 40×64 box under a head at (20, 14) — the same path as the editor's.
+const ACTOR_BODY: &str = "M3,62 C3,43 10,30 20,30 C30,30 37,43 37,62 Z";
+
 fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
     let (x, y, w, h) = (n.x, n.y, n.w, n.h);
     let color = color_of(str_of(n.v, "color"));
-    let border = str_of(n.v, "border");
+    // A shape may have a border of its own when the card sets none (a sticky note has none).
+    let border = str_of(n.v, "border").or_else(|| draw.get("border").and_then(Value::as_str));
     let stroke = if border == Some("none") {
         "transparent".to_string()
     } else {
         color.clone().unwrap_or_else(|| t.stroke.into())
     };
-    let fill = color
-        .as_ref()
-        .map_or_else(|| t.bg.to_string(), |c| format!("{c}24"));
+    let paper = draw.get("paper").and_then(Value::as_str);
+    let fill = match paper {
+        // Paper: its own colour, or the card's colour mixed 40 % into white (drawn over a white sheet).
+        Some(p) => tint_of(str_of(n.v, "color"), "66").unwrap_or_else(|| p.to_string()),
+        None => tint_of(str_of(n.v, "color"), "24").unwrap_or_else(|| t.bg.to_string()),
+    };
     let da = dash(border, 2.0)
         .map(|d| format!(r#" stroke-dasharray="{d}""#))
         .unwrap_or_default();
-    let sw = format!(r#"stroke="{stroke}" stroke-width="2"{da}"#);
+    let sw = format!(r#"stroke="{stroke}" stroke-width="2" stroke-linejoin="round"{da}"#);
     let mut body = String::new();
+    if draw["shadow"] == true {
+        let _ = write!(
+            body,
+            r##"<rect x="{}" y="{}" width="{w}" height="{h}" rx="4" fill="#0000001f"/>"##,
+            x + 1.5,
+            y + 4.0
+        );
+    }
+    if paper.is_some() {
+        let _ = write!(
+            body,
+            r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{}" fill="#ffffff"/>"##,
+            draw["rect"].as_f64().unwrap_or(0.0)
+        );
+    }
     match draw.get("special").and_then(Value::as_str) {
         Some("final") => {
             let r = w.min(h) / 2.0;
@@ -344,13 +381,31 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
             );
         }
         Some("actor") => {
+            // A person: head and shoulders, kept in proportion at the top of the card.
             let s = (w / 40.0).min(h * 0.72 / 64.0);
             let _ = write!(
                 body,
-                r#"<g transform="translate({},{y}) scale({s})" fill="none" stroke="{stroke}" stroke-width="{}" stroke-linecap="round"><circle cx="20" cy="10" r="8" fill="{fill}"/><path d="M20,18 L20,42 M6,28 L34,28 M20,42 L8,62 M20,42 L32,62"/></g>"#,
+                r#"<g transform="translate({},{y}) scale({s})" fill="{fill}" stroke="{stroke}" stroke-width="{}" stroke-linejoin="round"><circle cx="20" cy="14" r="10"/><path d="{ACTOR_BODY}"/></g>"#,
                 x + w / 2.0 - 20.0 * s,
-                2.5 / s
+                2.0 / s
             );
+        }
+        Some("sticker") => {
+            // The card's text (usually an emoji) drawn large, with no outline.
+            let text = plain_lines(str_of(n.v, "text").unwrap_or(""))
+                .into_iter()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or_default();
+            let _ = write!(
+                body,
+                r#"<text x="{}" y="{}" text-anchor="middle" dominant-baseline="central" font-size="{}" fill="{}">{}</text>"#,
+                x + w / 2.0,
+                y + h / 2.0,
+                (w.min(h) * 0.7).round(),
+                color.as_deref().unwrap_or(t.fg),
+                esc(text.trim())
+            );
+            return body;
         }
         Some("timing") => {
             let _ = write!(
@@ -398,7 +453,7 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
             } else if let Some(path) = draw.get("path").and_then(Value::as_str) {
                 let _ = write!(
                     body,
-                    r#"<g transform="translate({x},{y}) scale({},{})"><path d="{path}" fill="{fill}" {sw} vector-effect="non-scaling-stroke"/>"#,
+                    r#"<g transform="translate({x},{y}) scale({},{})"><path d="{path}" fill="{f}" {sw} vector-effect="non-scaling-stroke"/>"#,
                     w / 100.0,
                     h / 100.0
                 );
@@ -434,8 +489,8 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
         return body + &crate::timing::svg(text, x, y, w, h, &c);
     }
     let lines = plain_lines(text);
-    let fg = t.fg;
-    let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(t.fg));
+    let fg = draw.get("ink").and_then(Value::as_str).unwrap_or(t.fg);
+    let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(fg));
     if !icon.is_empty() {
         return body + &icon + &text_block(&lines, x, y + icon_h, w, h - icon_h, fg, true, false);
     }
@@ -494,13 +549,17 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
         Some("actor") => body + &text_block(&lines, x, y + h * 0.72, w, h * 0.28, fg, true, false),
         _ => {
             let inset = draw.get("inset").and_then(Value::as_f64).unwrap_or(0.0);
+            let bottom = draw
+                .get("labelBottom")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             let _ = name;
             body + &text_block(
                 &lines,
                 x + w * inset,
                 y,
                 w * (1.0 - 2.0 * inset),
-                h,
+                h * (1.0 - bottom),
                 fg,
                 true,
                 false,
@@ -531,9 +590,7 @@ fn card_svg(n: &Node, t: &Theme) -> String {
     let color = color_of(str_of(n.v, "color"));
     let frame = format!(
         r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{}" stroke="{}" stroke-width="2"/>"#,
-        color
-            .as_ref()
-            .map_or_else(|| t.bg.to_string(), |c| format!("{c}14")),
+        tint_of(str_of(n.v, "color"), "14").unwrap_or_else(|| t.bg.to_string()),
         color.clone().unwrap_or_else(|| t.card.into())
     );
     match str_of(n.v, "type") {
@@ -595,9 +652,7 @@ fn group_svg(n: &Node, t: &Theme) -> String {
         n.y,
         n.w,
         n.h,
-        color
-            .as_ref()
-            .map_or_else(|| "none".to_string(), |c| format!("{c}14"))
+        tint_of(str_of(n.v, "color"), "14").unwrap_or_else(|| "none".to_string())
     );
     if let Some(label) = str_of(n.v, "label").filter(|l| !l.is_empty()) {
         let _ = write!(
@@ -915,17 +970,25 @@ mod tests {
 
     #[test]
     fn only_hex_colours_reach_the_markup() {
-        assert_eq!(color_of(Some("#abc")).as_deref(), Some("#abc"));
-        assert_eq!(color_of(Some("#A0B1C2")).as_deref(), Some("#A0B1C2"));
-        assert_eq!(color_of(Some("#a0b1c2ff")).as_deref(), Some("#a0b1c2ff"));
-        for bad in [
-            "#",
-            "#ab",
-            "#abcd",
-            "#ggg",
-            "#fff\"/><image href=\"/etc/passwd",
-        ] {
-            assert_eq!(color_of(Some(bad)), None, "{bad}");
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../fixtures/colors.json")).unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let value = case["value"].as_str().unwrap();
+            assert_eq!(
+                color_of(Some(value)).as_deref(),
+                case["color"].as_str(),
+                "{value}"
+            );
+            assert_eq!(
+                rgb_of(Some(value)).as_deref(),
+                case["rgb"].as_str(),
+                "{value}"
+            );
+            assert_eq!(
+                tint_of(Some(value), "14"),
+                case["rgb"].as_str().map(|rgb| format!("{rgb}14")),
+                "{value}"
+            );
         }
         let doc = r##"{"nodes":[
             {"id":"a","type":"text","x":0,"y":0,"width":100,"height":50,"text":"A","color":"#f00\"/><image href=\"/etc/hosts\"/><x a=\""},
@@ -933,6 +996,26 @@ mod tests {
             "edges":[{"id":"e","fromNode":"a","toNode":"b","color":"#0f0\"/><image href=\"/etc/hosts"}]}"##;
         let svg = canvas_to_svg(doc, false).unwrap();
         assert!(!svg.contains("<image") && !svg.contains("/etc/hosts"));
+    }
+
+    #[test]
+    fn sticky_notes_stickers_and_people_draw_like_the_editor() {
+        let doc = r##"{"nodes":[
+            {"id":"s","type":"text","x":0,"y":0,"width":180,"height":180,"text":"Buy milk","shape":"sticky"},
+            {"id":"p","type":"text","x":200,"y":0,"width":180,"height":180,"text":"Pink","shape":"sticky","color":"#d6409f"},
+            {"id":"e","type":"text","x":400,"y":0,"width":90,"height":90,"text":"🚀","shape":"sticker"},
+            {"id":"a","type":"text","x":500,"y":0,"width":100,"height":140,"text":"User","shape":"actor"},
+            {"id":"c","type":"text","x":620,"y":0,"width":200,"height":120,"text":"Hello","shape":"comment"},
+            {"id":"g","type":"group","x":0,"y":200,"width":100,"height":100,"color":"#abc"}]}"##;
+        let svg = canvas_to_svg(doc, true).unwrap();
+        // Paper keeps its colour and dark ink in the dark theme; a colour is mixed into white.
+        assert!(svg.contains(r##"fill="#fff1a8""##) && svg.contains(r##"fill="#3d3504""##));
+        assert!(svg.contains(r##"fill="#d6409f66""##) && svg.contains(r##"fill="#0000001f""##));
+        // A sticker is its text, large, with no outline.
+        assert!(svg.contains(r#"font-size="63">🚀</text>"#));
+        assert!(svg.contains(ACTOR_BODY));
+        // Short hex colours still give a valid translucent fill.
+        assert!(svg.contains(r##"fill="#aabbcc14""##));
     }
 
     #[test]

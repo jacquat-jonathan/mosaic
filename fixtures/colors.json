@@ -1,0 +1,27 @@
+{
+  "about": "Canvas colours, read by crates/mosaic-core/src/render.rs and ui/src/viewers/canvas/jsonCanvas.test.ts. \"color\" is the colour lines and text use (presets resolved, hex kept as written); \"rgb\" is the six-digit form a translucent fill is built from by appending an alpha byte. null: not a colour, so the theme's colour is used and nothing reaches the markup.",
+  "cases": [
+    { "value": "1", "color": "#e5484d", "rgb": "#e5484d" },
+    { "value": "4", "color": "#30a46c", "rgb": "#30a46c" },
+    { "value": "6", "color": "#8e4ec6", "rgb": "#8e4ec6" },
+    { "value": "#abc", "color": "#abc", "rgb": "#aabbcc" },
+    { "value": "#abcd", "color": "#abcd", "rgb": "#aabbcc" },
+    { "value": "#A0B1C2", "color": "#A0B1C2", "rgb": "#A0B1C2" },
+    { "value": "#a0b1c2ff", "color": "#a0b1c2ff", "rgb": "#a0b1c2" },
+    { "value": "#d6409f", "color": "#d6409f", "rgb": "#d6409f" },
+    { "value": "", "color": null, "rgb": null },
+    { "value": "7", "color": null, "rgb": null },
+    { "value": "0", "color": null, "rgb": null },
+    { "value": "red", "color": null, "rgb": null },
+    { "value": "#ggg", "color": null, "rgb": null },
+    { "value": "#12345", "color": null, "rgb": null },
+    { "value": "#1234567", "color": null, "rgb": null },
+    { "value": "abc", "color": null, "rgb": null },
+    { "value": " #abc", "color": null, "rgb": null },
+    { "value": "#abc\" onload=\"x", "color": null, "rgb": null },
+    { "value": "\"/><script>alert(1)</script>", "color": null, "rgb": null },
+    { "value": "constructor", "color": null, "rgb": null },
+    { "value": "__proto__", "color": null, "rgb": null },
+    { "value": "toString", "color": null, "rgb": null }
+  ]
+}

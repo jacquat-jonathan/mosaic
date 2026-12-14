@@ -205,22 +205,40 @@ export function serializeCanvas(doc: CanvasDoc, format: CanvasFormat = DEFAULT_C
   return format.crlf ? out.replace(/\n/g, "\r\n") : out;
 }
 
-/** Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple) or any hex value. */
-export const PRESET_COLORS: Record<string, string> = {
-  "1": "#e5484d",
-  "2": "#f76b15",
-  "3": "#e2b400",
-  "4": "#30a46c",
-  "5": "#05a2c2",
-  "6": "#8e4ec6",
-};
+/** Preset colours "1"–"6" (red, orange, yellow, green, cyan, purple), shared with the Rust renderer. */
+export const PRESET_COLORS: Record<string, string> = Object.fromEntries(
+  Object.entries(format.colors).map(([key, c]) => [key, c.hex]),
+);
+/** Every colour the editor offers: the presets (stored as their key) and more swatches (stored as hex). */
+export const COLOR_SWATCHES: { value: string; name: string; hex: string }[] = [
+  ...Object.entries(format.colors).map(([key, c]) => ({ value: key, name: c.name, hex: c.hex })),
+  ...format.palette.map((c) => ({ value: c.hex, name: c.name, hex: c.hex })),
+];
 
 /** Only real hex colours reach SVG/CSS attributes; anything else falls back to the theme colour. */
 const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+/** The colour lines and text use: a preset resolved, a hex value as written, otherwise undefined. */
 export function colorOf(c: string | undefined): string | undefined {
   if (!c) return undefined;
-  return PRESET_COLORS[c] ?? (HEX_COLOR.test(c) ? c : undefined);
+  // Own keys only: "constructor" must not find a property of every object.
+  if (Object.hasOwn(PRESET_COLORS, c)) return PRESET_COLORS[c];
+  return HEX_COLOR.test(c) ? c : undefined;
+}
+
+/** The colour as #rrggbb (short forms expanded, alpha dropped), to append a fill's own alpha to. */
+export function rgbOf(c: string | undefined): string | undefined {
+  const color = colorOf(c);
+  if (!color) return undefined;
+  const hex = color.slice(1);
+  if (hex.length <= 4) return `#${[...hex.slice(0, 3)].map((d) => d + d).join("")}`;
+  return `#${hex.slice(0, 6)}`;
+}
+
+/** A translucent fill of the colour: `alpha` is a two-digit hex byte ("14" ≈ 8 %). */
+export function tintOf(c: string | undefined, alpha: string): string | undefined {
+  const rgb = rgbOf(c);
+  return rgb && `${rgb}${alpha}`;
 }
 
 export function newId(): string {

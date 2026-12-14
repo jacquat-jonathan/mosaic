@@ -1,5 +1,5 @@
-// The shape palette under the canvas toolbar's Shape button: click a shape to place it in the middle
-// of the view, or drag it to where it should go.
+// The palette under the canvas toolbar's Shape and Sticker buttons: click a shape, icon or sticker to
+// place it in the middle of the view, or drag it to where it should go.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { X } from "lucide-react";
@@ -9,18 +9,23 @@ import { DesignSystemScope } from "../../views/DesignSystemScope";
 import { createPortal } from "react-dom";
 import { SHAPES, SHAPE_GROUPS, ShapePreview, type ShapeName } from "../../diagrams/shapes";
 import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
+import { STICKERS } from "../../diagrams/stickers";
 
 /** Drag data for a shape or icon from the palette onto the canvas. */
 export const SHAPE_DRAG = "application/x-mosaic-shape";
-export type PaletteItem = { shape: ShapeName } | { icon: string };
+export type PaletteItem = { shape: ShapeName } | { icon: string } | { sticker: string };
+/** Which palette: shapes and icons (Shape button), or emoji stickers (Sticker button). */
+export type PaletteKind = "shapes" | "stickers";
 
 export function ShapePalette({
   anchor,
+  kind = "shapes",
   onPick,
   onClose,
   returnFocusRef,
 }: {
   anchor: DOMRect;
+  kind?: PaletteKind;
   onPick(item: PaletteItem): void;
   onClose(): void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
@@ -75,34 +80,54 @@ export function ShapePalette({
       <span>{label.replace(/ \(.*\)$/, "")}</span>
     </Button>
   );
+  const title = kind === "stickers" ? "Stickers" : "Shapes and icons";
   return createPortal(
     <div ref={ref} style={{ position: "fixed", zIndex: 70, ...position }} onKeyDown={dismissOnEscape}>
-      <DesignSystemScope className="canvas-palette" role="dialog" aria-label="Shapes and icons">
+      <DesignSystemScope className="canvas-palette" role="dialog" aria-label={title}>
         <header>
-          <h3>Shapes and icons</h3>
-          <IconButton label="Close shapes" onClick={onClose}>
+          <h3>{title}</h3>
+          <IconButton label={kind === "stickers" ? "Close stickers" : "Close shapes"} onClick={onClose}>
             <X />
           </IconButton>
         </header>
-        {SHAPE_GROUPS.map((g) => (
-          <section key={g}>
-            <h4>{g}</h4>
-            <div className="palette-grid">
-              {SHAPES.filter((s) => s.group === g).map((s) =>
-                tile({ shape: s.name }, s.label, <ShapePreview shape={s.name} />),
+        {kind === "stickers" ? (
+          <section>
+            <div className="palette-grid stickers">
+              {STICKERS.map((s) =>
+                tile(
+                  { sticker: s.emoji },
+                  s.name,
+                  <span className="palette-emoji" aria-hidden="true">
+                    {s.emoji}
+                  </span>,
+                ),
               )}
             </div>
+            <p className="palette-hint">A sticker is a card: double-click it to type any other emoji.</p>
           </section>
-        ))}
-        <section>
-          <h4>Icons (network, cloud)</h4>
-          <div className="palette-grid">
-            {ICON_NAMES.map((name) => {
-              const Icon = ICONS[name];
-              return tile({ icon: name }, iconLabel(name), <Icon size={18} strokeWidth={1.6} />);
-            })}
-          </div>
-        </section>
+        ) : (
+          <>
+            {SHAPE_GROUPS.map((g) => (
+              <section key={g}>
+                <h4>{g}</h4>
+                <div className="palette-grid">
+                  {SHAPES.filter((s) => s.group === g).map((s) =>
+                    tile({ shape: s.name }, s.label, <ShapePreview shape={s.name} />),
+                  )}
+                </div>
+              </section>
+            ))}
+            <section>
+              <h4>Icons</h4>
+              <div className="palette-grid">
+                {ICON_NAMES.map((name) => {
+                  const Icon = ICONS[name];
+                  return tile({ icon: name }, iconLabel(name), <Icon size={18} strokeWidth={1.6} />);
+                })}
+              </div>
+            </section>
+          </>
+        )}
       </DesignSystemScope>
     </div>,
     document.body,

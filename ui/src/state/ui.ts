@@ -1,6 +1,7 @@
 // Transient UI: context menu, confirm dialog, toasts. In-app dialogs only — native alert/confirm block
 // the webview.
 
+import type { ReactNode } from "react";
 import { create } from "zustand";
 import { useWorkspace } from "./workspace";
 import { useChat } from "./chat";
@@ -22,6 +23,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** Small grey text under the label (e.g. a folder path). */
   detail?: string;
+  /** A picture before the label: an icon, or a colour swatch. Decorative; the label names the item. */
+  icon?: ReactNode;
 }
 
 export interface PickerItem {

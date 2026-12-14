@@ -2,10 +2,21 @@
 // It draws the same shapes, connections and arrowheads as the editor, with labels as plain text
 // (Markdown emphasis removed), so the file opens anywhere without fonts or scripts.
 
-import { colorOf, type CanvasDoc, type CanvasEdge, type CanvasNode, type Side } from "../viewers/canvas/jsonCanvas";
 import {
+  colorOf,
+  tintOf,
+  type CanvasDoc,
+  type CanvasEdge,
+  type CanvasNode,
+  type Side,
+} from "../viewers/canvas/jsonCanvas";
+import {
+  ACTOR_BODY,
+  ACTOR_HEAD,
   CSS_SHAPES,
   OUTLINES,
+  borderOf,
+  drawOf,
   SOLID,
   dashArray,
   isEnd,
@@ -117,15 +128,23 @@ function textBlock(
     .join("");
 }
 
-function shapeSvg(n: CanvasNode, shape: ShapeName, t: Theme): string {
+function shapeSvg(n: CanvasNode, shape: ShapeName, theme: Theme): string {
   const { x, y, width: w, height: h } = n;
   const color = colorOf(n.color);
-  const stroke = n.border === "none" ? "transparent" : (color ?? t.stroke);
-  const fill = color ? `${color}24` : t.bg;
-  const dash = dashArray(n.border as string | undefined);
+  const d = drawOf(shape);
+  // Text on paper (a sticky note) is the paper's ink, in both themes.
+  const t = d.ink ? { ...theme, fg: d.ink } : theme;
+  const border = borderOf(shape, n.border);
+  const stroke = border === "none" ? "transparent" : (color ?? t.stroke);
+  // Paper (a sticky note): its own colour, or the card's colour mixed 40 % into white (over a white sheet).
+  const fill = d.paper ? (tintOf(n.color, "66") ?? d.paper) : (tintOf(n.color, "24") ?? t.bg);
+  const dash = dashArray(border);
   const da = dash ? ` stroke-dasharray="${dash}"` : "";
-  const sw = `stroke="${stroke}" stroke-width="2"${da}`;
+  const sw = `stroke="${stroke}" stroke-width="2" stroke-linejoin="round"${da}`;
   let body = "";
+  if (d.shadow) body += `<rect x="${x + 1.5}" y="${y + 4}" width="${w}" height="${h}" rx="4" fill="#0000001f"/>`;
+  if (d.paper)
+    body += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${typeof d.rect === "number" ? d.rect : 0}" fill="#ffffff"/>`;
   const radius = CSS_SHAPES[shape];
   if (shape === "final") {
     const r = Math.min(w, h) / 2;
@@ -133,14 +152,19 @@ function shapeSvg(n: CanvasNode, shape: ShapeName, t: Theme): string {
   } else if (shape === "actor") {
     const s = Math.min(w / 40, (h * 0.72) / 64);
     const ox = x + w / 2 - 20 * s;
-    body = `<g transform="translate(${ox},${y}) scale(${s})" fill="none" stroke="${stroke}" stroke-width="${2.5 / s}" stroke-linecap="round"><circle cx="20" cy="10" r="8" fill="${fill}"/><path d="M20,18 L20,42 M6,28 L34,28 M20,42 L8,62 M20,42 L32,62"/></g>`;
+    const head = ACTOR_HEAD;
+    body = `<g transform="translate(${ox},${y}) scale(${s})" fill="${fill}" stroke="${stroke}" stroke-width="${2 / s}" stroke-linejoin="round"><circle cx="${head.cx}" cy="${head.cy}" r="${head.r}"/><path d="${ACTOR_BODY}"/></g>`;
+  } else if (d.special === "sticker") {
+    // The card's text (usually an emoji) drawn large, with no outline.
+    const text = plainLines(n.text ?? "").find((l) => l.trim()) ?? "";
+    return `<text x="${x + w / 2}" y="${y + h / 2}" text-anchor="middle" dominant-baseline="central" font-size="${Math.round(Math.min(w, h) * 0.7)}" fill="${color ?? t.fg}">${esc(text.trim())}</text>`;
   } else if (shape === "timing") {
     body = `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${sw}/>`;
   } else if (shape === "lifeline") {
     body = `<rect x="${x}" y="${y}" width="${w}" height="44" fill="${fill}" ${sw}/><line x1="${x + w / 2}" y1="${y + 44}" x2="${x + w / 2}" y2="${y + h}" stroke="${stroke}" stroke-width="1.5" stroke-dasharray="6 5"/>`;
   } else if (radius !== undefined) {
     const solid = SOLID.has(shape);
-    const f = solid ? stroke : shape === "frame" ? "none" : fill;
+    const f = solid ? stroke : d.hollow ? "none" : fill;
     if (radius === "50%")
       body = `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${f}" ${sw}/>`;
     else {
@@ -187,15 +211,15 @@ function shapeSvg(n: CanvasNode, shape: ShapeName, t: Theme): string {
   }
   if (shape === "lifeline") return body + textBlock(lines, x, y, w, 44, t, true);
   if (shape === "actor") return body + textBlock(lines, x, y + h * 0.72, w, h * 0.28, t, true);
-  // Keep the label inside the narrower part of pointed shapes.
-  const inset = shape === "diamond" ? 0.22 : shape === "hexagon" || shape === "parallelogram" ? 0.15 : 0;
-  return body + textBlock(lines, x + w * inset, y, w * (1 - 2 * inset), h, t, true);
+  // Keep the label inside the narrower part of pointed shapes, and above a speech bubble's tail.
+  const inset = d.inset ?? 0;
+  return body + textBlock(lines, x + w * inset, y, w * (1 - 2 * inset), h * (1 - (d.labelBottom ?? 0)), t, true);
 }
 
 function cardSvg(n: CanvasNode, t: Theme): string {
   const { x, y, width: w, height: h } = n;
   const color = colorOf(n.color);
-  const frame = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${color ? `${color}14` : t.bg}" stroke="${color ?? t.card}" stroke-width="2"/>`;
+  const frame = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${tintOf(n.color, "14") ?? t.bg}" stroke="${color ?? t.card}" stroke-width="2"/>`;
   if (n.type === "file") {
     const name = (n.file ?? "").split("/").pop()!.replace(/\.md$/, "");
     return (
@@ -213,7 +237,7 @@ function cardSvg(n: CanvasNode, t: Theme): string {
 function groupSvg(n: CanvasNode, t: Theme): string {
   const color = colorOf(n.color);
   const stroke = color ?? t.stroke;
-  return `<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="12" fill="${color ? `${color}14` : "none"}" stroke="${stroke}" stroke-width="2" stroke-dasharray="6 4"/>${n.label ? `<text x="${n.x + 4}" y="${n.y - 8}" font-size="14" font-weight="600" fill="${stroke}">${esc(n.label)}</text>` : ""}`;
+  return `<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="12" fill="${tintOf(n.color, "14") ?? "none"}" stroke="${stroke}" stroke-width="2" stroke-dasharray="6 4"/>${n.label ? `<text x="${n.x + 4}" y="${n.y - 8}" font-size="14" font-weight="600" fill="${stroke}">${esc(n.label)}</text>` : ""}`;
 }
 
 /** Where a connection attaches: a point on a side (lifelines: on their line), and the side's outward direction. */

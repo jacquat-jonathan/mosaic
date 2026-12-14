@@ -44,6 +44,14 @@
   flex: none;
   display: flex;
 }
+.mosaic-ds .mds-context-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .mosaic-ds .mds-context-label {
   flex: 1;
   min-width: 0;

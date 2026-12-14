@@ -683,8 +683,11 @@ function CanvasFlow({
   const editDoc = (change: (doc: CanvasDoc) => CanvasDoc, select?: ReadonlySet<string>) => {
     commitRef.current();
     const before = docRef.current;
-    const next = change(before);
-    if (serializeCanvas(next, format) === serializeCanvas(before, format)) return;
+    const changed = change(before);
+    if (serializeCanvas(changed, format) === serializeCanvas(before, format)) return;
+    // A change the person made, so task cards take their Board task's current title with it (one ⌘Z
+    // takes both back). Undo and redo go through showDoc alone and never write titles.
+    const next = withLiveTitles(changed);
     history.record(before);
     showDoc(next, select);
   };
@@ -782,7 +785,7 @@ function CanvasFlow({
     const copy = copyOf(clip, offset);
     history.record(before);
     showDoc(
-      { ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] },
+      withLiveTitles({ ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] }),
       new Set(copy.nodes.map((n) => n.id)),
     );
   };
@@ -1518,8 +1521,11 @@ function CanvasFlow({
   /** Lays out the selected cards (or all of them) along their connections. Groups stay where they are. */
   const layoutCards = (direction: "TB" | "LR") => {
     // Locked cards stay where they are (and keep their size and sides).
-    const cards = nodesRef.current.filter((n) => n.type !== "group-card" && !isLocked(n.data.node));
-    let chosen = cards.filter((n) => n.selected).length >= 2 ? cards.filter((n) => n.selected) : cards;
+    // The selection (two or more cards) or else every card decides what is laid out; locked ones are
+    // then left out, so selecting a locked card never widens Layout to the whole canvas.
+    const cards = nodesRef.current.filter((n) => n.type !== "group-card");
+    const picked = cards.filter((n) => n.selected).length >= 2 ? cards.filter((n) => n.selected) : cards;
+    let chosen = picked.filter((n) => !isLocked(n.data.node));
     if (chosen.length < 2) return;
     // Fork / join bars lie across the flow: upright when it runs left to right, flat when top to bottom.
     chosen = chosen.map((n) => {

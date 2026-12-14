@@ -60,6 +60,9 @@ async function menu(page: Page, id: string, path: string[], role: "menuitem" | "
 test("align, distribute, layer order and text size, each undone with one ⌘Z", async ({ page }) => {
   const multi = await open(page);
   const selectABC = async () => {
+    // Clear what is selected first: a ⌘-click on a card that is still selected would deselect it.
+    await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+    await expect(page.locator(".react-flow__node.selected")).toHaveCount(0);
     await card(page, "a").click();
     await card(page, "b").click({ modifiers: [multi] });
     await card(page, "c").click({ modifiers: [multi] });
@@ -92,7 +95,9 @@ test("align, distribute, layer order and text size, each undone with one ⌘Z", 
   await expect.poll(at(page, ["b"])).toEqual([[540, 150]]);
 
   // Bring to front moves the card to the end of the file; Send to back to the start.
+  await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
   await card(page, "a").click();
+  await expect(page.locator(".react-flow__node.selected")).toHaveCount(1);
   await menu(page, "a", ["Bring to front"]);
   await expect.poll(async () => (await saved(page)).map((n) => n.id)).toEqual(["g", "in", "b", "c", "a"]);
   await menu(page, "c", ["Send to back"]);
@@ -122,11 +127,12 @@ test("a locked card stays put: no drag, no delete, not moved by its group or Lay
   await page.mouse.up();
   await expect.poll(at(page, ["in"])).toEqual([[40, 60]]);
 
-  // Dragging its group leaves it where it is.
+  // Dragging its group leaves it where it is. Dragging the locked card panned the view, so the
+  // group's bottom may now sit under the canvas controls: take hold of it near its top instead.
   const group = (await card(page, "g").boundingBox())!;
-  await page.mouse.move(group.x + group.width - 30, group.y + group.height - 30);
+  await page.mouse.move(group.x + group.width - 30, group.y + 30);
   await page.mouse.down();
-  await page.mouse.move(group.x + group.width + 30, group.y + group.height - 30, { steps: 8 });
+  await page.mouse.move(group.x + group.width + 30, group.y + 30, { steps: 8 });
   await page.mouse.up();
   await expect.poll(async () => (await at(page, ["g"])())[0]?.[0]).toBeGreaterThan(0);
   await expect.poll(at(page, ["in"])).toEqual([[40, 60]]);
@@ -144,7 +150,22 @@ test("a locked card stays put: no drag, no delete, not moved by its group or Lay
   await page.getByRole("menuitem", { name: "Top to bottom", exact: true }).click();
   await expect.poll(at(page, ["in"])).toEqual([[40, 60]]);
 
+  // With the locked card and one other selected, Layout has nothing to arrange: nothing else moves.
+  // (Wait for the Layout above to be saved first: it moved b.)
+  await expect.poll(at(page, ["b"])).not.toEqual([[540, 150]]);
+  const before = await at(page, ["b", "c"])();
+  await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+  await card(page, "in").click();
+  await card(page, "b").click({ modifiers: [multi] });
+  await expect(page.locator(".react-flow__node.selected")).toHaveCount(2);
+  await page.getByRole("button", { name: /Layout/ }).click();
+  await page.getByRole("menuitem", { name: "Left to right", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  expect(await at(page, ["b", "c"])()).toEqual(before);
+
   // Unlocking takes the field away.
+  await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
   await menu(page, "in", ["Unlock"]);
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBeUndefined();
   await expect(card(page, "in").locator(".canvas-lock")).toHaveCount(0);

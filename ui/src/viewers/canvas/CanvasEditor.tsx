@@ -375,7 +375,6 @@ export function growsToFit(n: CanvasNode): boolean {
   return !isShape(n.shape) || !(LABELLESS.has(n.shape) || n.shape === "sticker" || n.shape === "timing");
 }
 
-/** Flow nodes with the grown heights shown (a grown height the file has caught up with is dropped). */
 /**
  * A flow node shown `height` tall. React Flow's measured size is set too: it only measures the card
  * again after the next paint, and a commit before then must not read the old height as a resize.
@@ -384,6 +383,7 @@ function withHeight(n: FlowNode, height: number): FlowNode {
   return { ...n, height, ...(n.measured ? { measured: { ...n.measured, height } } : {}) };
 }
 
+/** Flow nodes with the grown heights shown (a grown height the file has caught up with is dropped). */
 function showGrown(nodes: FlowNode[], grown: Map<string, number>): FlowNode[] {
   if (!grown.size) return nodes;
   return nodes.map((n) => {

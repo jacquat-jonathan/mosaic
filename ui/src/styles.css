@@ -1611,7 +1611,9 @@ td.csv-rownum {
   flex: 1;
   overflow: auto;
   padding: 10px 14px;
-  font-size: 14px;
+  /* A card's textSize and textAlign (set on the card, see textVars in CanvasEditor.tsx). */
+  font-size: var(--card-text-size, 14px);
+  text-align: var(--card-text-align, left);
   line-height: 1.55;
   cursor: default;
   user-select: text;
@@ -2005,13 +2007,26 @@ button.secondary {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  text-align: center;
+  text-align: var(--card-text-align, center);
   overflow: hidden;
   padding: 8px 12px;
 }
 .shape-text .canvas-text-edit {
   background: transparent;
-  text-align: center;
+  text-align: var(--card-text-align, center);
+}
+/* A locked card: a small lock in its corner. */
+.canvas-lock {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  pointer-events: none;
 }
 /* Keep the label inside the narrower part of the shape. */
 .shape-diamond .canvas-text {

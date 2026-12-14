@@ -4,6 +4,10 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Canvas: align, distribute and layer order:** right-click one of several selected cards, or open **Layout**, to line them up by their edges or centres or space them out evenly. **Bring to front** and **Send to back** change which card is drawn on top (groups and frames stay beneath).
+- **Canvas: lock cards:** **Lock** in a card's menu keeps it from being moved, resized, edited or deleted, by you or by Layout, Align or its group, until you unlock it. A small lock shows on it.
+- **Canvas: text size and alignment:** the card menu's **Text** sets a card's text small, medium, large or extra large, and aligns it left, centred or right, in the editor and in exported images.
+- **Canvas: Board tasks as live cards:** the new **Task** button adds a Board task to the canvas. The card shows the task's title, status, epic, due date and subtasks and keeps up with the Board; double-click it, or use **Open on Board**, to open the task.
 - **Canvas: Undo and Redo buttons, and ⌘Z that always works:** the toolbar has Undo and Redo buttons. ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Shift+Z) now also work after you click a toolbar button; before, they only worked while the canvas itself had the keyboard.
 - **Canvas: style several cards at once:** right-click one of several selected cards to change the colour, shape, icon or border of all of them (selected connections take the colour too), or to duplicate or delete them all. The same works for the path, line, ends, thickness and colour of several selected connections.
 - **Canvas: recent colours and label colours:** the Colour menu lists the colours you used last at the top. A connection with labels has a **Label colour**, which tints and outlines its labels, in the editor and in exported images.

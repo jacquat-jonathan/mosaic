@@ -202,8 +202,8 @@ fn strip_tags(s: &str) -> String {
 }
 
 /// Word-wraps to roughly `width` pixels (about 7.2 px per character at 14 px).
-fn wrap(lines: &[String], width: f64) -> Vec<String> {
-    let max = ((width / 7.2).floor() as usize).max(4);
+fn wrap(lines: &[String], width: f64, size: f64) -> Vec<String> {
+    let max = ((width / (7.2 * size / FONT)).floor() as usize).max(4);
     let mut out = Vec::new();
     for line in lines {
         if line.chars().count() <= max {
@@ -227,6 +227,33 @@ fn wrap(lines: &[String], width: f64) -> Vec<String> {
     out
 }
 
+/// A card's `textSize` and `textAlign`, read through the format's lists: any other value draws as the
+/// default (14 px; left on cards, centred in shapes), so no raw value reaches the markup.
+#[derive(Clone, Copy, Default)]
+struct TextStyle {
+    size: Option<f64>,
+    align: Option<&'static str>,
+}
+
+impl TextStyle {
+    fn of(v: &Value) -> Self {
+        let size = str_of(v, "textSize").and_then(|s| FORMAT["textSizes"].get(s)?.as_f64());
+        let align = match str_of(v, "textAlign") {
+            Some("left") => Some("left"),
+            Some("center") => Some("center"),
+            Some("right") => Some("right"),
+            _ => None,
+        };
+        Self { size, align }
+    }
+    fn size(self) -> f64 {
+        self.size.unwrap_or(FONT)
+    }
+    fn line(self) -> f64 {
+        LINE * self.size() / FONT
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn text_block(
     lines: &[String],
@@ -237,9 +264,11 @@ fn text_block(
     fg: &str,
     centred: bool,
     bold_first: bool,
+    style: TextStyle,
 ) -> String {
-    let fit = (((h - 8.0) / LINE).floor() as usize).max(1);
-    let wrapped = wrap(lines, w - 16.0);
+    let (size, line) = (style.size(), style.line());
+    let fit = (((h - 8.0) / line).floor() as usize).max(1);
+    let wrapped = wrap(lines, w - 16.0, size);
     let n = wrapped.len();
     let shown: Vec<&String> = wrapped
         .iter()
@@ -249,14 +278,17 @@ fn text_block(
         .take(fit)
         .collect();
     let top = if centred {
-        y + h / 2.0 - shown.len() as f64 * LINE / 2.0 + LINE * 0.72
+        y + h / 2.0 - shown.len() as f64 * line / 2.0 + line * 0.72
     } else {
-        y + 8.0 + LINE * 0.72
+        y + 8.0 + line * 0.72
     };
-    let (tx, anchor) = if centred {
-        (x + w / 2.0, " text-anchor=\"middle\"")
-    } else {
-        (x + 10.0, "")
+    let align = style
+        .align
+        .unwrap_or(if centred { "center" } else { "left" });
+    let (tx, anchor) = match align {
+        "center" => (x + w / 2.0, " text-anchor=\"middle\""),
+        "right" => (x + w - 10.0, " text-anchor=\"end\""),
+        _ => (x + 10.0, ""),
     };
     let mut out = String::new();
     for (i, l) in shown.iter().enumerate() {
@@ -267,8 +299,8 @@ fn text_block(
         };
         let _ = write!(
             out,
-            r#"<text x="{tx:.1}" y="{:.1}"{anchor} font-size="{FONT}" fill="{fg}"{weight}>{}</text>"#,
-            top + i as f64 * LINE,
+            r#"<text x="{tx:.1}" y="{:.1}"{anchor} font-size="{size}" fill="{fg}"{weight}>{}</text>"#,
+            top + i as f64 * line,
             esc(l)
         );
     }
@@ -497,10 +529,13 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
         return body + &crate::timing::svg(text, x, y, w, h, &c);
     }
     let lines = plain_lines(text);
+    let style = TextStyle::of(n.v);
     let fg = draw.get("ink").and_then(Value::as_str).unwrap_or(t.fg);
     let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(fg));
     if !icon.is_empty() {
-        return body + &icon + &text_block(&lines, x, y + icon_h, w, h - icon_h, fg, true, false);
+        return body
+            + &icon
+            + &text_block(&lines, x, y + icon_h, w, h - icon_h, fg, true, false, style);
     }
     if draw["compartments"] == true {
         // Name (centred, bold), then members, divided by lines.
@@ -509,14 +544,15 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
             .map(|p| plain_lines(p.trim()))
             .collect();
         let mut cy = y;
+        let line = style.line();
         for (i, p) in parts.iter().enumerate() {
             let len = p.len() as f64;
             let ph = if i == 0 {
-                (len * LINE + 12.0).max(34.0)
+                (len * line + 12.0).max(34.0)
             } else if i + 1 == parts.len() {
                 y + h - cy
             } else {
-                (len * LINE + 10.0).max(LINE + 10.0)
+                (len * line + 10.0).max(line + 10.0)
             };
             if i > 0 {
                 let _ = write!(
@@ -525,7 +561,7 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
                     x + w
                 );
             }
-            body += &text_block(p, x, cy, w, ph, fg, i == 0, i == 0);
+            body += &text_block(p, x, cy, w, ph, fg, i == 0, i == 0, style);
             cy += ph;
         }
         return body;
@@ -553,8 +589,10 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
         return body;
     }
     match draw.get("special").and_then(Value::as_str) {
-        Some("lifeline") => body + &text_block(&lines, x, y, w, 44.0, fg, true, false),
-        Some("actor") => body + &text_block(&lines, x, y + h * 0.72, w, h * 0.28, fg, true, false),
+        Some("lifeline") => body + &text_block(&lines, x, y, w, 44.0, fg, true, false, style),
+        Some("actor") => {
+            body + &text_block(&lines, x, y + h * 0.72, w, h * 0.28, fg, true, false, style)
+        }
         _ => {
             let inset = draw.get("inset").and_then(Value::as_f64).unwrap_or(0.0);
             let bottom = draw
@@ -571,6 +609,7 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
                 fg,
                 true,
                 false,
+                style,
             )
         }
     }
@@ -629,6 +668,7 @@ fn card_svg(n: &Node, t: &Theme) -> String {
                     t.muted,
                     true,
                     false,
+                    TextStyle::default(),
                 )
         }
         _ => {
@@ -646,6 +686,7 @@ fn card_svg(n: &Node, t: &Theme) -> String {
                     t.fg,
                     false,
                     heading,
+                    TextStyle::of(n.v),
                 )
         }
     }
@@ -1050,6 +1091,32 @@ mod tests {
         );
         // A value that isn't a colour draws the plain label.
         assert_eq!(svg.matches(r#"stroke="red""#).count(), 0);
+    }
+
+    #[test]
+    fn text_size_and_alignment_come_only_from_the_known_values() {
+        let doc = r#"{"nodes":[
+            {"id":"a","type":"text","x":0,"y":0,"width":200,"height":100,"text":"Hello","textSize":"x-large","textAlign":"right"},
+            {"id":"b","type":"text","x":0,"y":200,"width":200,"height":100,"text":"Shape","shape":"rounded","textSize":"small","textAlign":"left"},
+            {"id":"c","type":"text","x":0,"y":400,"width":200,"height":100,"text":"Bogus","textSize":"\"><script>","textAlign":"\" onload=\"x"}]}"#;
+        let svg = canvas_to_svg(doc, false).unwrap();
+        assert!(svg.contains(r#"font-size="24""#) && svg.contains(r#"text-anchor="end""#));
+        assert!(svg.contains(r#"x="190.0""#));
+        assert!(svg.contains(r#"font-size="12""#));
+        // The bogus card draws at the default size; none of its values reach the markup.
+        assert!(svg.contains(r#"font-size="14""#));
+        assert!(!svg.contains("script") && !svg.contains("onload"));
+    }
+
+    #[test]
+    fn cards_are_drawn_in_file_order_groups_and_frames_beneath() {
+        let doc = r#"{"nodes":[
+            {"id":"b","type":"text","x":0,"y":0,"width":100,"height":60,"text":"Second"},
+            {"id":"a","type":"text","x":20,"y":20,"width":100,"height":60,"text":"First"},
+            {"id":"g","type":"group","x":-20,"y":-20,"width":300,"height":200,"label":"Team"}]}"#;
+        let svg = canvas_to_svg(doc, false).unwrap();
+        let at = |s: &str| svg.find(s).unwrap();
+        assert!(at("Team") < at("Second") && at("Second") < at("First"));
     }
 
     #[test]

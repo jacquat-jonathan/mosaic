@@ -187,6 +187,10 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `toEnd`, `fromEnd` | edge | `none`, `arrow`, `triangle` (hollow: inheritance), `open` (dependency), `diamond` (composition), `diamond-open` (aggregation), `circle`. Defaults: `toEnd` `arrow`, `fromEnd` `none` |
 | `fromLabel`, `toLabel` | edge | Short text near each end, e.g. multiplicities `1` and `1..*` |
 | `labelColor` | edge | A colour like `color` that tints and outlines all of the connection's labels, e.g. to tell request and reply labels apart |
+| `textSize` | text card | `small` (12 px), `medium` (14 px, default), `large` (18 px), `x-large` (24 px) |
+| `textAlign` | text card | `left`, `center`, `right`. Default: left on cards, centred in shapes |
+| `locked` | any card or group | `true`: the card can't be moved, resized, edited or deleted in the editor until it is unlocked (its menu's **Unlock**). Copies of it aren't locked |
+| `task` | text card | The id of a Board task: the card shows the task live (title, status, epic, due date, subtasks) and opens it on double-click. Keep the task's title in `text`, which other apps and exports show; Mosaic updates it when the canvas is next edited |
 | `icon` | text card | An icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow`, `star`, `heart`, `check`, `alert`, `info`, `lightbulb`, `rocket`, `code`, `terminal`, `git-branch`, `calendar`, `clock`, `settings`, `search`, `zap`, `flag`, `target`, `chart`, `api`, `bot`, `shopping-cart`, `printer` |
 | `fromSide`, `toSide` | edge | `top`, `right`, `bottom`, `left` (JSON Canvas); the nearest sides when absent |
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |
@@ -194,6 +198,8 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `route` | edge | `curved` (default), `straight`, `orthogonal` (right angles, around the other cards) |
 | `flows` | edge | Names of the flows that travel along it, e.g. `["A"]` or `["A", "B"]`. Hovering a card lights every flow through it end to end, so tag each path's connections when one diagram shows several (a request A and a request B through shared services) |
 | `hover` | canvas (top level) | What hovering a card lights up where its connections have no `flows`: `neighbours` (default, its direct connections) or `arrows` (every path through it, downstream along the arrows and upstream against them; a connection with arrowheads at both ends or at neither is followed both ways) |
+
+Cards are drawn in the order of `nodes`: a later card is drawn over an earlier one (**Bring to front** and **Send to back** move it in the list), except that groups and frames are always drawn beneath every other card. A selected card isn't lifted above the others.
 
 ```json
 { "id": "db", "type": "text", "text": "Orders", "shape": "cylinder", "color": "5", "x": 400, "y": 0, "width": 150, "height": 130 },

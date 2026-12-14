@@ -460,6 +460,101 @@
       },
       "problem": "\"hover\" must be one of neighbours, arrows, not \"all\"",
       "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "textSize": "huge"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"textSize\" must be one of large, medium, small, x-large, not \"huge\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "textAlign": "justify"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"textAlign\" must be one of left, center, right, not \"justify\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "locked": "yes"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"locked\" must be true or false, not \"yes\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "task": ""
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"task\" must be the id of a Board task, not \"\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "task": 7
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"task\" must be the id of a Board task, not 7",
+      "editor": "draws"
     }
   ]
 }

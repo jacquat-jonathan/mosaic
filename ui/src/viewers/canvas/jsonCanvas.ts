@@ -24,6 +24,13 @@ export interface CanvasNode {
   border?: string;
   /** Mosaic diagrams: a network / cloud icon drawn above the label (see ui/src/diagrams/icons.tsx). */
   icon?: string;
+  /** Mosaic: the text's size ("small", "medium", "large", "x-large") and alignment ("left", "center", "right"). */
+  textSize?: string;
+  textAlign?: string;
+  /** Mosaic: a locked card can't be moved, resized, edited or deleted until it is unlocked. */
+  locked?: boolean;
+  /** Mosaic: the id of a Board task the card shows, live; `text` keeps its title for other apps. */
+  task?: string;
   [extra: string]: unknown;
 }
 
@@ -247,3 +254,16 @@ export function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/** Text sizes in pixels, by name (diagram_format.json `textSizes`). */
+export const TEXT_SIZES: Record<string, number> = format.textSizes;
+export const TEXT_ALIGNS = format.textAligns as TextAlign[];
+export type TextAlign = "left" | "center" | "right";
+/** The card's text size in pixels: 14 unless `textSize` is one of the sizes. */
+export const textSizeOf = (n: { textSize?: unknown }): number =>
+  typeof n.textSize === "string" && Object.hasOwn(TEXT_SIZES, n.textSize) ? TEXT_SIZES[n.textSize] : 14;
+/** The card's text alignment, or undefined (the default: left on cards, centred in shapes). */
+export const textAlignOf = (n: { textAlign?: unknown }): TextAlign | undefined =>
+  TEXT_ALIGNS.find((a) => a === n.textAlign);
+/** Only `true` locks a card. */
+export const isLocked = (n: { locked?: unknown }): boolean => n.locked === true;

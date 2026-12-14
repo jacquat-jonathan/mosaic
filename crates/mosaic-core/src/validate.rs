@@ -125,6 +125,7 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
         one_of(node, "icon", "icons", &at)?;
         one_of(node, "textSize", "textSizes", &at)?;
         one_of(node, "textAlign", "textAligns", &at)?;
+        one_of(node, "verticalAlign", "verticalAligns", &at)?;
         if let Some(v) = node.get("locked")
             && !v.is_boolean()
         {
@@ -135,6 +136,14 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
         {
             return Err(format!(
                 "{at}: \"task\" must be the id of a Board task, not {v}"
+            ));
+        }
+        // A note the person left for the AI; never drawn.
+        if let Some(v) = node.get("aiNote")
+            && !v.as_str().is_some_and(|t| !t.trim().is_empty())
+        {
+            return Err(format!(
+                "{at}: \"aiNote\" must be a note for the AI (text), not {v}"
             ));
         }
     }
@@ -222,7 +231,7 @@ mod tests {
     #[test]
     fn accepts_good_files_and_ignores_others() {
         let canvas = format!(
-            r#"{{"nodes":[{{"id":"a","type":"text","text":"hi",{NODE}}},{{"id":"b","type":"text","text":"DB","shape":"cylinder","border":"dashed",{NODE}}}],
+            r#"{{"nodes":[{{"id":"a","type":"text","text":"hi",{NODE}}},{{"id":"b","type":"text","text":"DB","shape":"cylinder","border":"dashed","verticalAlign":"bottom","aiNote":"Make this the primary store",{NODE}}}],
                 "edges":[{{"id":"e","fromNode":"a","toNode":"b","line":"dotted","toEnd":"triangle","fromEnd":"diamond-open","toLabel":"1..*"}}]}}"#
         );
         check("Board.canvas", &canvas).unwrap();

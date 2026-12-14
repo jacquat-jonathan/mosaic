@@ -1,0 +1,82 @@
+{
+	"nodes": [
+		{
+			"id": "todo",
+			"type": "group",
+			"x": 0,
+			"y": 0,
+			"width": 300,
+			"height": 560,
+			"label": "To do"
+		},
+		{
+			"id": "todo-1",
+			"type": "text",
+			"x": 20,
+			"y": 50,
+			"width": 260,
+			"height": 90,
+			"text": "**Card title**\n\nA short description"
+		},
+		{
+			"id": "todo-2",
+			"type": "text",
+			"x": 20,
+			"y": 170,
+			"width": 260,
+			"height": 90,
+			"text": "**Another card**"
+		},
+		{
+			"id": "doing",
+			"type": "group",
+			"x": 340,
+			"y": 0,
+			"width": 300,
+			"height": 560,
+			"label": "In progress",
+			"color": "3"
+		},
+		{
+			"id": "doing-1",
+			"type": "text",
+			"x": 360,
+			"y": 50,
+			"width": 260,
+			"height": 90,
+			"text": "**Card title**\n\nA short description",
+			"color": "3"
+		},
+		{
+			"id": "doing-2",
+			"type": "text",
+			"x": 360,
+			"y": 170,
+			"width": 260,
+			"height": 90,
+			"text": "**Another card**",
+			"color": "3"
+		},
+		{
+			"id": "done",
+			"type": "group",
+			"x": 680,
+			"y": 0,
+			"width": 300,
+			"height": 560,
+			"label": "Done",
+			"color": "4"
+		},
+		{
+			"id": "done-1",
+			"type": "text",
+			"x": 700,
+			"y": 50,
+			"width": 260,
+			"height": 90,
+			"text": "**Card title**\n\nA short description",
+			"color": "4"
+		}
+	],
+	"edges": []
+}

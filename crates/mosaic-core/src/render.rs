@@ -227,12 +227,14 @@ fn wrap(lines: &[String], width: f64, size: f64) -> Vec<String> {
     out
 }
 
-/// A card's `textSize` and `textAlign`, read through the format's lists: any other value draws as the
-/// default (14 px; left on cards, centred in shapes), so no raw value reaches the markup.
+/// A card's `textSize`, `textAlign` and `verticalAlign`, read through the format's lists: any other
+/// value draws as the default (14 px; left and top on cards, centred and middle in shapes, though a
+/// sticky note's text starts at the top), so no raw value reaches the markup.
 #[derive(Clone, Copy, Default)]
 struct TextStyle {
     size: Option<f64>,
     align: Option<&'static str>,
+    valign: Option<&'static str>,
 }
 
 impl TextStyle {
@@ -244,7 +246,17 @@ impl TextStyle {
             Some("right") => Some("right"),
             _ => None,
         };
-        Self { size, align }
+        let valign = match str_of(v, "verticalAlign") {
+            Some("top") => Some("top"),
+            Some("middle") => Some("middle"),
+            Some("bottom") => Some("bottom"),
+            _ => None,
+        };
+        Self {
+            size,
+            align,
+            valign,
+        }
     }
     fn size(self) -> f64 {
         self.size.unwrap_or(FONT)
@@ -254,6 +266,26 @@ impl TextStyle {
     }
 }
 
+/// The space kept around a card's text, `[top/bottom, left/right]` in px: the format's
+/// `textPadding` for plain cards ("card") or shapes ("shape").
+fn padding(kind: &str) -> [f64; 2] {
+    let p = &FORMAT["textPadding"][kind];
+    let fallback = if kind == "card" {
+        [12.0, 16.0]
+    } else {
+        [10.0, 14.0]
+    };
+    [
+        p[0].as_f64().unwrap_or(fallback[0]),
+        p[1].as_f64().unwrap_or(fallback[1]),
+    ]
+}
+
+/// The lines of a label in the box `x, y, w, h`, `pad` (`[top/bottom, left/right]`) inside its edges:
+/// wrapped to `w - 2 × left/right`, cut to the lines that start above the bottom padding, and placed at
+/// the top, middle or bottom (`style.valign`; by default middle when `centred`, else top), never
+/// higher than the top padding. Shared with the editor's `textBlock` (canvasToSvg.ts) through
+/// canvas_render_cases.json.
 #[allow(clippy::too_many_arguments)]
 fn text_block(
     lines: &[String],
@@ -265,10 +297,12 @@ fn text_block(
     centred: bool,
     bold_first: bool,
     style: TextStyle,
+    pad: [f64; 2],
 ) -> String {
     let (size, line) = (style.size(), style.line());
-    let fit = (((h - 8.0) / line).floor() as usize).max(1);
-    let wrapped = wrap(lines, w - 16.0, size);
+    let [pv, ph] = pad;
+    let fit = (((h - pv) / line).floor() as usize).max(1);
+    let wrapped = wrap(lines, w - 2.0 * ph, size);
     let n = wrapped.len();
     let shown: Vec<&String> = wrapped
         .iter()
@@ -277,18 +311,23 @@ fn text_block(
         .map(|(_, l)| l)
         .take(fit)
         .collect();
-    let top = if centred {
-        y + h / 2.0 - shown.len() as f64 * line / 2.0 + line * 0.72
-    } else {
-        y + 8.0 + line * 0.72
+    let used = shown.len() as f64 * line;
+    let valign = style
+        .valign
+        .unwrap_or(if centred { "middle" } else { "top" });
+    let start = match valign {
+        "middle" => (h - used) / 2.0,
+        "bottom" => h - pv - used,
+        _ => pv,
     };
+    let top = y + start.max(pv) + line * 0.72;
     let align = style
         .align
         .unwrap_or(if centred { "center" } else { "left" });
     let (tx, anchor) = match align {
         "center" => (x + w / 2.0, " text-anchor=\"middle\""),
-        "right" => (x + w - 10.0, " text-anchor=\"end\""),
-        _ => (x + 10.0, ""),
+        "right" => (x + w - ph, " text-anchor=\"end\""),
+        _ => (x + ph, ""),
     };
     let mut out = String::new();
     for (i, l) in shown.iter().enumerate() {
@@ -343,21 +382,24 @@ impl<'a> Node<'a> {
     }
 }
 
-/// A card's icon centred near the top, and the height it takes.
-fn icon_svg(n: &Node, color: &str) -> (String, f64) {
+/// A card's 34×34 icon, centred across the card, its top `max(10, icon_top × height)` below the
+/// card's top (`icon_top`: the shape's `iconTop`, 0 for plain cards), and the height it takes
+/// (that offset + 38), after which the text starts.
+fn icon_svg(n: &Node, color: &str, icon_top: f64) -> (String, f64) {
     let Some(inner) = str_of(n.v, "icon")
         .and_then(|i| FORMAT["icons"].get(i))
         .and_then(Value::as_str)
     else {
         return (String::new(), 0.0);
     };
+    let top = (icon_top * n.h).max(10.0);
     (
         format!(
             r#"<svg x="{}" y="{}" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"#,
             n.x + n.w / 2.0 - 17.0,
-            n.y + 10.0
+            n.y + top
         ),
-        48.0,
+        top + 38.0,
     )
 }
 
@@ -529,14 +571,37 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
         return body + &crate::timing::svg(text, x, y, w, h, &c);
     }
     let lines = plain_lines(text);
-    let style = TextStyle::of(n.v);
+    let mut style = TextStyle::of(n.v);
+    // A sticky note's text starts at the top, like a plain card's; other shapes centre it.
+    if name == "sticky" && style.valign.is_none() {
+        style.valign = Some("top");
+    }
     let fg = draw.get("ink").and_then(Value::as_str).unwrap_or(t.fg);
-    let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(fg));
+    let pad = padding("shape");
+    let icon_top = draw.get("iconTop").and_then(Value::as_f64).unwrap_or(0.0);
+    let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(fg), icon_top);
     if !icon.is_empty() {
         return body
             + &icon
-            + &text_block(&lines, x, y + icon_h, w, h - icon_h, fg, true, false, style);
+            + &text_block(
+                &lines,
+                x,
+                y + icon_h,
+                w,
+                h - icon_h,
+                fg,
+                true,
+                false,
+                style,
+                pad,
+            );
     }
+    // Labels with a place of their own (class compartments, a lifeline's head, an actor's name)
+    // don't move with `verticalAlign`.
+    let fixed = TextStyle {
+        valign: None,
+        ..style
+    };
     if draw["compartments"] == true {
         // Name (centred, bold), then members, divided by lines.
         let parts: Vec<Vec<String>> = split_compartments(text)
@@ -561,7 +626,7 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
                     x + w
                 );
             }
-            body += &text_block(p, x, cy, w, ph, fg, i == 0, i == 0, style);
+            body += &text_block(p, x, cy, w, ph, fg, i == 0, i == 0, fixed, pad);
             cy += ph;
         }
         return body;
@@ -589,9 +654,20 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
         return body;
     }
     match draw.get("special").and_then(Value::as_str) {
-        Some("lifeline") => body + &text_block(&lines, x, y, w, 44.0, fg, true, false, style),
+        Some("lifeline") => body + &text_block(&lines, x, y, w, 44.0, fg, true, false, fixed, pad),
         Some("actor") => {
-            body + &text_block(&lines, x, y + h * 0.72, w, h * 0.28, fg, true, false, style)
+            body + &text_block(
+                &lines,
+                x,
+                y + h * 0.72,
+                w,
+                h * 0.28,
+                fg,
+                true,
+                false,
+                fixed,
+                pad,
+            )
         }
         _ => {
             let inset = draw.get("inset").and_then(Value::as_f64).unwrap_or(0.0);
@@ -599,7 +675,6 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
                 .get("labelBottom")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
-            let _ = name;
             body + &text_block(
                 &lines,
                 x + w * inset,
@@ -610,6 +685,7 @@ fn shape_svg(n: &Node, name: &str, draw: &Value, t: &Theme) -> String {
                 true,
                 false,
                 style,
+                pad,
             )
         }
     }
@@ -669,12 +745,13 @@ fn card_svg(n: &Node, t: &Theme) -> String {
                     true,
                     false,
                     TextStyle::default(),
+                    padding("card"),
                 )
         }
         _ => {
             let text = str_of(n.v, "text").unwrap_or("");
             let heading = text.trim_start().starts_with('#');
-            let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(t.fg));
+            let (icon, icon_h) = icon_svg(n, color.as_deref().unwrap_or(t.fg), 0.0);
             frame
                 + &icon
                 + &text_block(
@@ -687,6 +764,7 @@ fn card_svg(n: &Node, t: &Theme) -> String {
                     false,
                     heading,
                     TextStyle::of(n.v),
+                    padding("card"),
                 )
         }
     }
@@ -1010,8 +1088,8 @@ mod tests {
     fn draws_shapes_connections_and_escaped_labels() {
         let doc = r#"{"nodes":[
             {"id":"g","type":"group","x":-20,"y":-20,"width":500,"height":200,"label":"Team"},
-            {"id":"a","type":"text","x":0,"y":0,"width":160,"height":80,"text":"A < B & C","shape":"diamond"},
-            {"id":"b","type":"text","x":300,"y":0,"width":160,"height":80,"text":"DB","shape":"cylinder","icon":"database"}],
+            {"id":"a","type":"text","x":0,"y":0,"width":180,"height":80,"text":"A < B & C","shape":"diamond"},
+            {"id":"b","type":"text","x":300,"y":0,"width":180,"height":80,"text":"DB","shape":"cylinder","icon":"database"}],
             "edges":[{"id":"e","fromNode":"a","toNode":"b","toEnd":"triangle","label":"uses","line":"dashed"}]}"#;
         let svg = canvas_to_svg(doc, false).unwrap();
         assert!(svg.starts_with("<svg"));
@@ -1101,11 +1179,107 @@ mod tests {
             {"id":"c","type":"text","x":0,"y":400,"width":200,"height":100,"text":"Bogus","textSize":"\"><script>","textAlign":"\" onload=\"x"}]}"#;
         let svg = canvas_to_svg(doc, false).unwrap();
         assert!(svg.contains(r#"font-size="24""#) && svg.contains(r#"text-anchor="end""#));
-        assert!(svg.contains(r#"x="190.0""#));
+        // Right-aligned text ends the card's left/right padding (16 px) before its edge.
+        assert!(svg.contains(r#"x="184.0""#));
         assert!(svg.contains(r#"font-size="12""#));
         // The bogus card draws at the default size; none of its values reach the markup.
         assert!(svg.contains(r#"font-size="14""#));
         assert!(!svg.contains("script") && !svg.contains("onload"));
+    }
+
+    /// The value of `attr` in the first element that starts with `tag` (e.g. `<text `).
+    fn attr_of(svg: &str, tag: &str, attr: &str) -> Option<String> {
+        let start = svg.find(tag)?;
+        let el = &svg[start..start + svg[start..].find('>')?];
+        let at = el.find(&format!(" {attr}=\""))? + attr.len() + 3;
+        Some(el[at..at + el[at..].find('"')?].to_string())
+    }
+
+    fn first_line(svg: &str) -> (f64, f64, String) {
+        let n = |a| attr_of(svg, "<text ", a).unwrap().parse::<f64>().unwrap();
+        let anchor = attr_of(svg, "<text ", "text-anchor").unwrap_or_else(|| "start".into());
+        (n("x"), n("y"), anchor)
+    }
+
+    /// The icon's top-left: the nested `<svg x=… y=…>` (the outer one starts `<svg xmlns`).
+    fn icon_at(svg: &str) -> Option<(f64, f64)> {
+        let n = |a| attr_of(svg, "<svg x=", a).map(|v| v.parse::<f64>().unwrap());
+        Some((n("x")?, n("y")?))
+    }
+
+    /// The cases in `canvas_render_cases.json`, which the editor's exporter (canvasToSvg.ts) places the same.
+    #[test]
+    fn icons_and_text_sit_where_the_shared_cases_say() {
+        let doc: Value =
+            serde_json::from_str(include_str!("canvas_render_cases.json")).expect("valid fixture");
+        let close = |a: f64, b: &Value| (a - b.as_f64().unwrap()).abs() < 1e-9;
+        for case in doc["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let svg = canvas_to_svg(&case["canvas"].to_string(), false).unwrap();
+            match (icon_at(&svg), &case["icon"]) {
+                (None, Value::Null) => {}
+                (Some((x, y)), want) if close(x, &want["x"]) && close(y, &want["y"]) => {}
+                (got, want) => panic!("{name}: icon at {got:?}, expected {want}"),
+            }
+            let (x, y, anchor) = first_line(&svg);
+            let want = &case["firstLine"];
+            assert!(
+                close(x, &want["x"]) && close(y, &want["y"]) && want["anchor"] == anchor.as_str(),
+                "{name}: first line at ({x}, {y}, {anchor}), expected {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shape_icon_starts_below_where_its_outline_curves_in() {
+        let svg = |shape: &str| {
+            canvas_to_svg(
+                &format!(
+                    r#"{{"nodes":[{{"id":"a","type":"text","x":10,"y":20,"width":150,"height":200,"text":"DB","icon":"database"{shape}}}]}}"#
+                ),
+                false,
+            )
+            .unwrap()
+        };
+        // A cylinder keeps 22 % of its height free above the icon: 0.22 × 200 = 44 > 10.
+        let cylinder = svg(r#","shape":"cylinder""#);
+        assert_eq!(icon_at(&cylinder), Some((68.0, 64.0)));
+        // The text starts under it: area from 20 + 44 + 38 = 102, 118 high; one line in its middle
+        // at 102 + 49.5 + 0.72 × 19.
+        assert_eq!(first_line(&cylinder), (85.0, 165.2, "middle".into()));
+        // Plain cards and shapes without an iconTop keep the icon 10 px down.
+        assert_eq!(icon_at(&svg("")), Some((68.0, 30.0)));
+        assert_eq!(icon_at(&svg(r#","shape":"rounded""#)), Some((68.0, 30.0)));
+    }
+
+    #[test]
+    fn a_card_can_place_its_text_in_the_middle_or_at_the_bottom() {
+        let at = |valign: &str| {
+            first_line(
+                &canvas_to_svg(
+                    &format!(
+                        r#"{{"nodes":[{{"id":"a","type":"text","x":0,"y":0,"width":200,"height":100,"text":"One\nTwo"{valign}}}]}}"#
+                    ),
+                    false,
+                )
+                .unwrap(),
+            )
+            .1
+        };
+        // Two 19 px lines in a 100 px card with 12 px above and below.
+        assert_eq!(at(""), 25.7);
+        assert_eq!(at(r#","verticalAlign":"top""#), 25.7);
+        assert_eq!(at(r#","verticalAlign":"middle""#), 44.7);
+        assert_eq!(at(r#","verticalAlign":"bottom""#), 63.7);
+        // Anything else draws at the default; text that doesn't fit never starts above the padding.
+        assert_eq!(at(r#","verticalAlign":"centre""#), 25.7);
+        let long = canvas_to_svg(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":200,"height":60,"text":"1\n2\n3\n4","verticalAlign":"bottom"}]}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(first_line(&long).1, 25.7);
+        assert_eq!(long.matches("<text ").count(), 2, "{long}");
     }
 
     #[test]

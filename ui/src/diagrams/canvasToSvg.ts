@@ -5,10 +5,13 @@
 import {
   colorOf,
   rgbOf,
+  TEXT_PADDING,
   textAlignOf,
   textSizeOf,
   tintOf,
+  verticalAlignOf,
   type TextAlign,
+  type VerticalAlign,
   type CanvasDoc,
   type CanvasEdge,
   type CanvasNode,
@@ -34,11 +37,16 @@ import { iconMarkup } from "./icons";
 import { midpoint, roundedPath, routeAround } from "./route";
 import { timingSvg } from "./timing";
 
-/** A card's icon, centred near the top; returns the markup and how much height it takes. */
-function iconSvg(n: CanvasNode, color: string): { svg: string; height: number } {
+/**
+ * A card's 34×34 icon, centred across the card, its top `max(10, iconTop × height)` below the card's
+ * top (`iconTop`: the shape's `iconTop`, 0 for plain cards), and the height it takes (that offset +
+ * 38), after which the text starts. Same as `icon_svg` in crates/mosaic-core/src/render.rs.
+ */
+function iconSvg(n: CanvasNode, color: string, iconTop = 0): { svg: string; height: number } {
   const markup = n.icon ? iconMarkup(n.icon, color, 34) : null;
   if (!markup) return { svg: "", height: 0 };
-  return { svg: markup.replace("<svg ", `<svg x="${n.x + n.width / 2 - 17}" y="${n.y + 10}" `), height: 48 };
+  const top = Math.max(10, iconTop * n.height);
+  return { svg: markup.replace("<svg ", `<svg x="${n.x + n.width / 2 - 17}" y="${n.y + top}" `), height: top + 38 };
 }
 
 interface Theme {
@@ -107,6 +115,13 @@ function wrap(lines: string[], width: number, size = FONT): string[] {
   return out;
 }
 
+/**
+ * The lines of a label in the box `x, y, w, h`, `pad` (`[top/bottom, left/right]`) inside its edges:
+ * wrapped to `w - 2 × left/right`, cut to the lines that start above the bottom padding, and placed at
+ * the top, middle or bottom (`style.valign`; by default middle when `centred`, else top), never higher
+ * than the top padding. Same as `text_block` in crates/mosaic-core/src/render.rs, checked against
+ * canvas_render_cases.json.
+ */
 function textBlock(
   lines: string[],
   x: number,
@@ -115,33 +130,46 @@ function textBlock(
   h: number,
   t: Theme,
   centred: boolean,
-  bold = false,
-  style: TextStyle = {},
+  bold: boolean,
+  style: TextStyle,
+  pad: readonly [number, number],
 ): string {
-  // Only known sizes and alignments get here (textSizeOf / textAlignOf), never a raw value.
+  // Only known sizes and alignments get here (textSizeOf / textAlignOf / verticalAlignOf), never a raw value.
   const size = style.size ?? FONT;
   const line = (LINE * size) / FONT;
-  const fit = Math.max(1, Math.floor((h - 8) / line));
-  const shown = wrap(lines, w - 16, size)
+  const [pv, ph] = pad;
+  const fit = Math.max(1, Math.floor((h - pv) / line));
+  const shown = wrap(lines, w - 2 * ph, size)
     .filter((l, i, all) => l !== "" || (i > 0 && i < all.length - 1))
     .slice(0, fit);
-  const top = centred ? y + h / 2 - (shown.length * line) / 2 + line * 0.72 : y + 8 + line * 0.72;
+  const used = shown.length * line;
+  const valign = style.valign ?? (centred ? "middle" : "top");
+  const start = valign === "middle" ? (h - used) / 2 : valign === "bottom" ? h - pv - used : pv;
+  const top = y + Math.max(pv, start) + line * 0.72;
   const align = style.align ?? (centred ? "center" : "left");
-  const anchor = align === "center" ? `text-anchor="middle"` : align === "right" ? `text-anchor="end"` : "";
-  const tx = align === "center" ? x + w / 2 : align === "right" ? x + w - 10 : x + 10;
+  const anchor = align === "center" ? ` text-anchor="middle"` : align === "right" ? ` text-anchor="end"` : "";
+  const tx = align === "center" ? x + w / 2 : align === "right" ? x + w - ph : x + ph;
   return shown
     .map(
       (l, i) =>
-        `<text x="${tx}" y="${(top + i * line).toFixed(1)}" ${anchor} font-size="${size}" fill="${t.fg}"${bold && i === 0 ? ' font-weight="600"' : ""}>${esc(l)}</text>`,
+        `<text x="${tx.toFixed(1)}" y="${(top + i * line).toFixed(1)}"${anchor} font-size="${size}" fill="${t.fg}"${bold && i === 0 ? ' font-weight="600"' : ""}>${esc(l)}</text>`,
     )
     .join("");
 }
 
+/** A card's `textSize`, `textAlign` and `verticalAlign`, each only from the known values. */
 interface TextStyle {
   size?: number;
   align?: TextAlign;
+  valign?: VerticalAlign;
 }
-const styleOf = (n: CanvasNode): TextStyle => ({ size: textSizeOf(n), align: textAlignOf(n) });
+const styleOf = (n: CanvasNode): TextStyle => ({
+  size: textSizeOf(n),
+  align: textAlignOf(n),
+  valign: verticalAlignOf(n),
+});
+/** The space kept around a card's text, `[top/bottom, left/right]`: plain cards ("card") or shapes ("shape"). */
+const padding = (kind: "card" | "shape"): readonly [number, number] => TEXT_PADDING[kind];
 
 function shapeSvg(n: CanvasNode, shape: ShapeName, theme: Theme): string {
   const { x, y, width: w, height: h } = n;
@@ -194,15 +222,21 @@ function shapeSvg(n: CanvasNode, shape: ShapeName, theme: Theme): string {
     }
   }
   if (LABELLESS.has(shape)) return body;
-  const lines = plainLines(n.text ?? "");
-  const icon = iconSvg(n, color ?? t.fg);
-  const style = styleOf(n);
-  if (icon.svg)
-    return body + icon.svg + textBlock(lines, x, y + icon.height, w, h - icon.height, t, true, false, style);
   if (shape === "timing")
     return (
       body + timingSvg(n.text ?? "", x, y, w, h, { stroke: color ?? t.fg, fg: t.fg, muted: t.muted, grid: t.card })
     );
+  const lines = plainLines(n.text ?? "");
+  const style = styleOf(n);
+  // A sticky note's text starts at the top, like a plain card's; other shapes centre it.
+  if (shape === "sticky" && !style.valign) style.valign = "top";
+  const pad = padding("shape");
+  const icon = iconSvg(n, color ?? t.fg, d.iconTop ?? 0);
+  if (icon.svg)
+    return body + icon.svg + textBlock(lines, x, y + icon.height, w, h - icon.height, t, true, false, style, pad);
+  // Labels with a place of their own (class compartments, a lifeline's head, an actor's name) don't
+  // move with `verticalAlign`.
+  const fixed: TextStyle = { ...style, valign: undefined };
   if (shape === "class") {
     // Compartments: name (centred, bold), then members, divided by lines.
     const parts = (n.text ?? "").split(/^[ \t]*-{3,}[ \t]*$/m).map((p) => plainLines(p.trim()));
@@ -217,7 +251,7 @@ function shapeSvg(n: CanvasNode, shape: ShapeName, theme: Theme): string {
             ? y + h - cy
             : Math.max(line + 10, p.length * line + 10);
       if (i > 0) out.push(`<line x1="${x}" y1="${cy}" x2="${x + w}" y2="${cy}" stroke="${stroke}" stroke-width="2"/>`);
-      out.push(textBlock(p, x, cy, w, ph, t, i === 0, i === 0, style));
+      out.push(textBlock(p, x, cy, w, ph, t, i === 0, i === 0, fixed, pad));
       cy += ph;
     });
     return out.join("");
@@ -227,13 +261,13 @@ function shapeSvg(n: CanvasNode, shape: ShapeName, theme: Theme): string {
     const tw = Math.min(w * 0.8, label.length * 7.4 + 28);
     return `${body}<path d="M${x},${y} H${x + tw} V${y + 16} L${x + tw - 10},${y + 26} H${x} Z" fill="${t.bg}" stroke="${stroke}" stroke-width="2"/><text x="${x + 8}" y="${y + 18}" font-size="13" font-weight="600" fill="${t.fg}">${esc(label)}</text>`;
   }
-  if (shape === "lifeline") return body + textBlock(lines, x, y, w, 44, t, true, false, style);
-  if (shape === "actor") return body + textBlock(lines, x, y + h * 0.72, w, h * 0.28, t, true, false, style);
+  if (shape === "lifeline") return body + textBlock(lines, x, y, w, 44, t, true, false, fixed, pad);
+  if (shape === "actor") return body + textBlock(lines, x, y + h * 0.72, w, h * 0.28, t, true, false, fixed, pad);
   // Keep the label inside the narrower part of pointed shapes, and above a speech bubble's tail.
   const inset = d.inset ?? 0;
   return (
     body +
-    textBlock(lines, x + w * inset, y, w * (1 - 2 * inset), h * (1 - (d.labelBottom ?? 0)), t, true, false, style)
+    textBlock(lines, x + w * inset, y, w * (1 - 2 * inset), h * (1 - (d.labelBottom ?? 0)), t, true, false, style, pad)
   );
 }
 
@@ -248,14 +282,15 @@ function cardSvg(n: CanvasNode, t: Theme): string {
       `<text x="${x + 10}" y="${y + 22}" font-size="13" font-weight="600" fill="${t.fg}">${esc(name)}</text><text x="${x + 10}" y="${y + 42}" font-size="12" fill="${t.muted}">${esc(n.file ?? "")}</text>`
     );
   }
-  if (n.type === "link") return frame + textBlock([n.url ?? ""], x, y, w, h, { ...t, fg: t.muted }, true);
+  if (n.type === "link")
+    return frame + textBlock([n.url ?? ""], x, y, w, h, { ...t, fg: t.muted }, true, false, {}, padding("card"));
   const text = n.text ?? "";
   const heading = /^#{1,6}\s/.test(text.trim());
   const icon = iconSvg(n, color ?? t.fg);
   return (
     frame +
     icon.svg +
-    textBlock(plainLines(text), x, y + icon.height, w, h - icon.height, t, false, heading, styleOf(n))
+    textBlock(plainLines(text), x, y + icon.height, w, h - icon.height, t, false, heading, styleOf(n), padding("card"))
   );
 }
 

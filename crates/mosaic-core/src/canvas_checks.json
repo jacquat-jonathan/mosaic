@@ -555,6 +555,63 @@
       },
       "problem": "node \"a\": \"task\" must be the id of a Board task, not 7",
       "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "verticalAlign": "centre"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"verticalAlign\" must be one of top, middle, bottom, not \"centre\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "aiNote": ""
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"aiNote\" must be a note for the AI (text), not \"\"",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "text",
+            "text": "A",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "aiNote": 3
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"aiNote\" must be a note for the AI (text), not 3",
+      "editor": "draws"
     }
   ]
 }

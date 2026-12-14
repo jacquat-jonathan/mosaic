@@ -53,6 +53,10 @@ export interface Prefs {
   newNoteLocation: "root" | "current";
   /** Ask before moving files to the Trash. */
   confirmTrash: boolean;
+  /** Canvases show the minimap (bottom right). */
+  canvasMinimap: boolean;
+  /** Canvas cards snap to the 24px grid when moved or resized. */
+  canvasSnapToGrid: boolean;
   autoCheckUpdates: boolean;
   autoDownloadUpdates: boolean;
   /** A release the person chose to skip: the launch prompt stays quiet for it (newer ones still prompt). */
@@ -108,6 +112,8 @@ export const DEFAULT_PREFS: Prefs = {
   spellcheck: true,
   newNoteLocation: "current",
   confirmTrash: true,
+  canvasMinimap: true,
+  canvasSnapToGrid: false,
   autoCheckUpdates: true,
   autoDownloadUpdates: false,
   skippedUpdateVersion: "",
@@ -169,6 +175,8 @@ export function sanitize(raw: unknown): Prefs {
     spellcheck: pick("spellcheck", (v) => typeof v === "boolean"),
     newNoteLocation: pick("newNoteLocation", (v) => v === "root" || v === "current"),
     confirmTrash: pick("confirmTrash", (v) => typeof v === "boolean"),
+    canvasMinimap: pick("canvasMinimap", (v) => typeof v === "boolean"),
+    canvasSnapToGrid: pick("canvasSnapToGrid", (v) => typeof v === "boolean"),
     autoCheckUpdates: pick("autoCheckUpdates", (v) => typeof v === "boolean"),
     autoDownloadUpdates: pick("autoDownloadUpdates", (v) => typeof v === "boolean"),
     nativeNotifications: pick("nativeNotifications", (v) => typeof v === "boolean"),

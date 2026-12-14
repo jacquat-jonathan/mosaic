@@ -92,3 +92,12 @@ test("a copy of a locked card isn't locked", () => {
   );
   expect(copy.nodes[0]).toEqual({ id: "b", type: "text", text: "A", x: 5, y: 5, width: 10, height: 10 });
 });
+
+test("a copy leaves the note for the AI on the card it was left on", () => {
+  const copy = copyOf(
+    { nodes: [{ id: "a", type: "text", text: "A", x: 0, y: 0, width: 10, height: 10, aiNote: "Split it" }], edges: [] },
+    { x: 5, y: 5 },
+    () => "b",
+  );
+  expect(copy.nodes[0]).toEqual({ id: "b", type: "text", text: "A", x: 5, y: 5, width: 10, height: 10 });
+});

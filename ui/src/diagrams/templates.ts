@@ -6,6 +6,9 @@ import flowchart from "./templates/Flowchart.canvas?raw";
 import fourPlusOne from "./templates/4+1 views.canvas?raw";
 import c4Context from "./templates/C4 context.canvas?raw";
 import c4Container from "./templates/C4 container.canvas?raw";
+import kanban from "./templates/Kanban.canvas?raw";
+import mindMap from "./templates/Mind map.canvas?raw";
+import retrospective from "./templates/Retrospective.canvas?raw";
 
 export interface DiagramTemplate {
   id: string;
@@ -45,6 +48,27 @@ export const DIAGRAM_TEMPLATES: DiagramTemplate[] = [
     detail: "The apps and data stores inside your system",
     stem: "Containers",
     content: c4Container,
+  },
+  {
+    id: "mind-map",
+    label: "Mind map",
+    detail: "A central topic with ideas around it (Tab adds a child, Enter a sibling)",
+    stem: "Mind map",
+    content: mindMap,
+  },
+  {
+    id: "retrospective",
+    label: "Retrospective",
+    detail: "Went well, to improve and actions, with sticky notes",
+    stem: "Retrospective",
+    content: retrospective,
+  },
+  {
+    id: "kanban",
+    label: "Kanban",
+    detail: "To do, in progress and done columns",
+    stem: "Kanban",
+    content: kanban,
   },
   ...umlTemplates(),
 ];

@@ -76,3 +76,21 @@ test("distributing keeps the outer boxes and spaces the others equally", async (
   ];
   expect(distributeBoxes(column, "vertical")).toEqual(new Map([["b", { x: 0, y: 50 }]]));
 });
+
+test("matching size copies the reference's width and/or height and leaves unchanged boxes out", async () => {
+  const { matchSize } = await import("./align");
+  const boxes = [
+    { id: "ref", x: 0, y: 0, width: 200, height: 100 },
+    { id: "a", x: 300, y: 0, width: 120, height: 100 },
+    { id: "b", x: 0, y: 300, width: 200, height: 60 },
+    { id: "same", x: 600, y: 600, width: 200, height: 100 },
+  ];
+  expect(matchSize(boxes, "ref", "width")).toEqual([{ id: "a", width: 200, height: 100 }]);
+  expect(matchSize(boxes, "ref", "height")).toEqual([{ id: "b", width: 200, height: 100 }]);
+  expect(matchSize(boxes, "ref", "both")).toEqual([
+    { id: "a", width: 200, height: 100 },
+    { id: "b", width: 200, height: 100 },
+  ]);
+  expect(matchSize(boxes, "a", "height")).toEqual([{ id: "b", width: 200, height: 100 }]);
+  expect(matchSize(boxes, "missing", "both")).toEqual([]);
+});

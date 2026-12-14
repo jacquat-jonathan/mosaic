@@ -192,3 +192,16 @@ test("a bookmark's actions button toggles its menu, and its row's right-click me
   expect(useUi.getState().menu?.trigger).toBeUndefined();
   useUi.setState({ menu: null });
 });
+
+test("a picker with a title names the dialog and its field with it, not the placeholder", () => {
+  useUi.getState().openPicker({
+    title: "Add a Board task",
+    placeholder: "Search tasks…",
+    items: [{ id: "t", label: "Write release notes › Draft" }],
+    onPick: vi.fn(),
+  });
+  render(<Picker />);
+  expect(screen.getByRole("dialog", { name: "Add a Board task" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Add a Board task" }).getAttribute("placeholder")).toBe("Search tasks…");
+  expect(screen.queryByText("Search tasks…")).toBeNull();
+});

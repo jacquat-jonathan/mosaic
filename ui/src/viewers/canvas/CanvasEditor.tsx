@@ -1,7 +1,9 @@
 import { createPortal, flushSync } from "react-dom";
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -48,6 +50,10 @@ import {
   Smile,
   SquareDashed,
   Undo2,
+  X,
+  Bot,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
 import { parentOf, useVault } from "../../state/vault";
@@ -75,6 +81,8 @@ import {
   tintOf,
   isLocked,
   textAlignOf,
+  verticalAlignOf,
+  aiNoteOf,
   textSizeOf,
   TEXT_SIZES,
   newId,
@@ -106,14 +114,18 @@ import {
   type ShapeName,
 } from "../../diagrams/shapes";
 import { TaskCard } from "./TaskCard";
-import { liveTitles, withLiveTitles } from "./taskCards";
+import { liveTitles, loadBoardTasks, withLiveTitles } from "./taskCards";
 import { openBoardTask } from "../../state/boardTask";
 import { vaultOperation } from "../../state/vaultSession";
 import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
-import { align, alignBoxes, distributeBoxes, type AlignEdge, type Axis } from "./align";
+import { findOnCanvas } from "./canvasFind";
+import { cardTaskFields, readingOrder } from "./cardTasks";
+import { useChat } from "../../state/chat";
+import { childPlacement, siblingPlacement } from "./mindMap";
+import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
 import { useFollowText } from "./cardText";
 import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
@@ -125,6 +137,7 @@ import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
 import { plainLines } from "../../diagrams/canvasToSvg";
 import { timingSvg } from "../../diagrams/timing";
+import { DIAGRAM_TEMPLATES } from "../../diagrams/templates";
 import { errorMessage } from "../../ipc/types";
 
 const TREE_DRAG = "application/x-mosaic-path";
@@ -356,6 +369,43 @@ const keep = (stored: unknown, now: number) =>
  * The canvas as it should be saved: each card is its own data (with every field Mosaic doesn't know),
  * and a connection's side and offset change only when the user reconnected it.
  */
+/** Cards that grow in the view when their text doesn't fit: text cards and shapes with a label. */
+export function growsToFit(n: CanvasNode): boolean {
+  if (n.type !== "text" || isLocked(n) || typeof n.task === "string") return false;
+  return !isShape(n.shape) || !(LABELLESS.has(n.shape) || n.shape === "sticker" || n.shape === "timing");
+}
+
+/**
+ * A flow node shown `height` tall. React Flow's measured size is set too: it only measures the card
+ * again after the next paint, and a commit before then must not read the old height as a resize.
+ */
+function withHeight(n: FlowNode, height: number): FlowNode {
+  return { ...n, height, ...(n.measured ? { measured: { ...n.measured, height } } : {}) };
+}
+
+/** Flow nodes with the grown heights shown (a grown height the file has caught up with is dropped). */
+function showGrown(nodes: FlowNode[], grown: Map<string, number>): FlowNode[] {
+  if (!grown.size) return nodes;
+  return nodes.map((n) => {
+    const g = grown.get(n.id);
+    if (g === undefined) return n;
+    if (g <= n.data.node.height) {
+      grown.delete(n.id);
+      return n;
+    }
+    return withHeight(n, g);
+  });
+}
+
+/** What a card tells the editor: its text is taller than the card (it needs to be `needed` px tall). */
+const CardActions = createContext<{ onOverflow(id: string, needed: number): void } | null>(null);
+
+/** `base` (grown heights put back) with only card `id`'s grown height from `next`. */
+function withGrownOf(base: CanvasDoc, next: CanvasDoc, id: string): CanvasDoc {
+  const grown = next.nodes.find((n) => n.id === id);
+  return grown ? { ...base, nodes: base.nodes.map((n) => (n.id === id ? { ...n, height: grown.height } : n)) } : base;
+}
+
 export function commitDoc(prev: CanvasDoc, flowNodes: FlowNode[], flowEdges: Edge[]): CanvasDoc {
   const prevNodes = new Map(prev.nodes.map((n) => [n.id, n]));
   const prevEdges = new Map(prev.edges.map((e) => [e.id, e]));
@@ -469,8 +519,24 @@ function CanvasFlow({
     canRedo = history.canRedo;
   /** The card the next commit's change was typed in (typing in one card is one undo step). */
   const typingRef = useRef<string | null>(null);
+  /**
+   * Cards grown in the view so all their text shows (see `onOverflow`), by id: the height shown.
+   * Like live task titles, a grown height is saved only with a change the person makes, so opening,
+   * copying or undoing never writes the file for this alone.
+   */
+  const grownRef = useRef(new Map<string, number>());
+  /** The card whose text was just typed: its growth joins that typing step (one ⌘Z for both). */
+  const lastTypedRef = useRef<string | null>(null);
+
+  /** Cards the person resized in this session: they keep that size, even if their text overflows. */
+  const userSizedRef = useRef(new Set<string>());
+  /** How many times each card grew for its current text (a cap, so growing can't loop). */
+  const growCountRef = useRef(new Map<string, number>());
   const onText = useCallback((id: string, text: string) => {
     typingRef.current = id;
+    lastTypedRef.current = id;
+    userSizedRef.current.delete(id);
+    growCountRef.current.delete(id);
     setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, node: { ...n.data.node, text } } } : n)));
     queueMicrotask(() => commitRef.current());
   }, []);
@@ -488,7 +554,10 @@ function CanvasFlow({
     loaded.current = initial;
     docRef.current = initial;
     history.clear();
+    // Changed on disk: growth from now on is only shown, never written for this alone.
+    lastTypedRef.current = null;
     const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
+    next.nodes = showGrown(next.nodes, grownRef.current);
     nodesRef.current = next.nodes;
     edgesRef.current = next.edges;
     setNodes(next.nodes);
@@ -510,7 +579,20 @@ function CanvasFlow({
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoverMode, setHoverMode] = useState<HoverMode>(() => hoverModeOf(initial));
   const [pickedFlow, setPickedFlow] = useState<string | null>(null);
-  const shown = useMemo(() => {
+  // Find (⌘F): the query (null while the bar is closed) and which match is the current one.
+  const [findQuery, setFindQuery] = useState<string | null>(null);
+  const [findAt, setFindAt] = useState(0);
+  const findHits = useMemo(() => {
+    if (!findQuery) return [];
+    const doc = {
+      nodes: nodes.map((n) => ({ ...n.data.node, x: n.position.x, y: n.position.y })),
+      edges: edges.map((e) => (e.data as DiagramEdgeData)?.edge).filter((e): e is CanvasEdge => !!e),
+    };
+    return findOnCanvas(doc, findQuery, liveTitles(doc.nodes));
+  }, [findQuery, nodes, edges]);
+  const aiNoteCount = useMemo(() => nodes.filter((n) => aiNoteOf(n.data.node) !== undefined).length, [nodes]);
+  const findCurrent = findHits.length ? findHits[Math.min(findAt, findHits.length - 1)] : undefined;
+  const shownBase = useMemo(() => {
     if (presenting && !pickedFlow)
       return {
         nodes,
@@ -530,6 +612,26 @@ function CanvasFlow({
       })),
     };
   }, [hovered, nodes, edges, presenting, hoverMode, pickedFlow]);
+  // Find's matches on top of that: marked, the current one more strongly.
+  const shown = useMemo(() => {
+    if (!findHits.length || presenting || findQuery === null) return shownBase;
+    const mark = (kind: "node" | "edge", id: string, className: string | undefined) => {
+      const hit = findHits.some((h) => h.kind === kind && h.id === id);
+      if (!hit) return className;
+      const current = findCurrent?.kind === kind && findCurrent.id === id;
+      return [className, "canvas-find-match", current && "canvas-find-current"].filter(Boolean).join(" ");
+    };
+    return {
+      nodes: shownBase.nodes.map((n) => {
+        const className = mark("node", n.id, n.className);
+        return className === n.className ? n : { ...n, className };
+      }),
+      edges: shownBase.edges.map((e) => {
+        const className = mark("edge", e.id, e.className);
+        return className === e.className ? e : { ...e, className };
+      }),
+    };
+  }, [shownBase, findHits, findCurrent, presenting, findQuery]);
   const flowNames = useMemo(
     () => canvasFlows(edges.map((e) => (e.data as DiagramEdgeData)?.edge).filter((e): e is CanvasEdge => !!e)),
     [edges],
@@ -634,35 +736,152 @@ function CanvasFlow({
     return [...seen.values()];
   }, [edges]);
 
-  /** Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. */
-  const commit = useCallback(() => {
-    const prev = docRef.current;
-    let next = commitDoc(prev, nodesRef.current, edgesRef.current);
-    let text = serializeCanvas(next, format);
-    const changed = text !== serializeCanvas(prev, format);
-    // Task cards take their Board task's current title into the file, but only with a change the
-    // person made: opening, copying or undoing never writes the file for this alone.
-    const titles = changed ? liveTitles(next.nodes) : new Map<string, string>();
-    if (titles.size) {
-      next = { ...next, nodes: next.nodes.map((n) => (titles.has(n.id) ? { ...n, text: titles.get(n.id) } : n)) };
-      text = serializeCanvas(next, format);
-      nodesRef.current = nodesRef.current.map((f) =>
-        titles.has(f.id) ? { ...f, data: { ...f.data, node: { ...f.data.node, text: titles.get(f.id) } } } : f,
-      );
-      setNodes(nodesRef.current);
-    }
-    if (changed) history.record(prev, typingRef.current);
-    typingRef.current = null;
-    docRef.current = next;
-    useWorkspace.getState().edit(path, text);
-  }, [path, format, history]);
+  /**
+   * Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. `fold`
+   * names a card whose grown height is written even when nothing else changed (its text was just
+   * edited, and the growth joins that step).
+   */
+  const commit = useCallback(
+    (opts?: { fold?: string }) => {
+      const prev = docRef.current;
+      let next = commitDoc(prev, nodesRef.current, edgesRef.current);
+      // Grown heights don't count as a change: compare with the stored heights put back.
+      const grown = grownRef.current;
+      let base = next;
+      if (grown.size) {
+        const stored = new Map(prev.nodes.map((n) => [n.id, n]));
+        base = {
+          ...next,
+          nodes: next.nodes.map((n) => {
+            const g = grown.get(n.id);
+            const was = stored.get(n.id);
+            if (g === undefined || !was) return n;
+            // Resized by the person since it grew: that height is theirs.
+            if (n.height !== g) {
+              grown.delete(n.id);
+              return n;
+            }
+            return { ...n, height: was.height };
+          }),
+        };
+      }
+      const changed = serializeCanvas(base, format) !== serializeCanvas(prev, format);
+      const fold = opts?.fold !== undefined && grown.has(opts.fold);
+      if (!changed && !fold) {
+        typingRef.current = null;
+        return;
+      }
+      if (!changed) next = base.nodes === next.nodes ? next : withGrownOf(base, next, opts!.fold!);
+      // Task cards take their Board task's current title into the file, but only with a change the
+      // person made: opening, copying or undoing never writes the file for this alone.
+      const titles = changed ? liveTitles(next.nodes) : new Map<string, string>();
+      if (titles.size) {
+        next = { ...next, nodes: next.nodes.map((n) => (titles.has(n.id) ? { ...n, text: titles.get(n.id) } : n)) };
+        nodesRef.current = nodesRef.current.map((f) =>
+          titles.has(f.id) ? { ...f, data: { ...f.data, node: { ...f.data.node, text: titles.get(f.id) } } } : f,
+        );
+        setNodes(nodesRef.current);
+      }
+      // What was written isn't grown any more: it is the stored height now.
+      for (const n of next.nodes) if (grown.get(n.id) === n.height) grown.delete(n.id);
+      history.record(prev, typingRef.current);
+      if (typingRef.current === null || typingRef.current !== lastTypedRef.current) lastTypedRef.current = null;
+      typingRef.current = null;
+      docRef.current = next;
+      useWorkspace.getState().edit(path, serializeCanvas(next, format));
+    },
+    [path, format, history],
+  );
   const commitRef = useRef(commit);
   commitRef.current = commit;
+
+  const presentingRef = useRef(false);
+  presentingRef.current = !!presenting;
+  const showMinimap = useSettings((s) => s.canvasMinimap);
+  const snapToGrid = useSettings((s) => s.canvasSnapToGrid);
+  const snapRef = useRef(snapToGrid);
+  snapRef.current = snapToGrid;
+
+  /**
+   * Adds a template's cards (new ids), selected, as one step: to the right of what the canvas
+   * already holds (so nothing is covered), or in the middle of the view on an empty canvas.
+   */
+  const insertTemplate = (content: string) => {
+    let doc: CanvasDoc;
+    try {
+      doc = parseCanvas(content);
+    } catch {
+      return;
+    }
+    if (!doc.nodes.length) return;
+    const bounds = (nodes: CanvasNode[]) => ({
+      left: Math.min(...nodes.map((n) => n.x)),
+      top: Math.min(...nodes.map((n) => n.y)),
+      right: Math.max(...nodes.map((n) => n.x + n.width)),
+      bottom: Math.max(...nodes.map((n) => n.y + n.height)),
+    });
+    const t = bounds(doc.nodes);
+    let offset: { x: number; y: number };
+    const existing = docRef.current.nodes;
+    if (existing.length) {
+      const e = bounds(existing);
+      offset = { x: e.right + 120 - t.left, y: e.top - t.top };
+    } else {
+      const box = hostRef.current?.getBoundingClientRect();
+      const centre = box
+        ? flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+        : { x: 0, y: 0 };
+      offset = { x: centre.x - (t.left + t.right) / 2, y: centre.y - (t.top + t.bottom) / 2 };
+    }
+    // On the grid, so a snapped canvas stays snapped.
+    offset = { x: Math.round(offset.x / GRID[0]) * GRID[0], y: Math.round(offset.y / GRID[1]) * GRID[1] };
+    addCopy({ nodes: doc.nodes, edges: doc.edges }, offset);
+    // Show what was added (it may be off screen): the copies are the selection now.
+    requestAnimationFrame(() => {
+      const added = nodesRef.current.filter((n) => n.selected).map((n) => ({ id: n.id }));
+      if (added.length) void flow.fitView({ nodes: added, padding: FIT_PADDING, duration: 0 });
+    });
+  };
+  /**
+   * A card's text needs the card to be `needed` px tall: grow it in the view (never below its size in the file). The
+   * file keeps its size until the person's next change, or right away when the text was just typed
+   * (then the growth is part of that typing step). Reporting the same need twice changes nothing.
+   */
+  const onOverflow = useCallback((id: string, needed: number) => {
+    if (presentingRef.current || userSizedRef.current.has(id)) return;
+    const count = growCountRef.current.get(id) ?? 0;
+    if (count >= 8) return;
+    const f = nodesRef.current.find((n) => n.id === id);
+    if (!f || !growsToFit(f.data.node)) return;
+    const height = f.height ?? f.measured?.height ?? f.data.node.height;
+    // Never smaller than the file says; a card that grew may shrink back (its text was edited, or
+    // the font arrived after the first measure).
+    const grown = Math.max(f.data.node.height, Math.ceil(needed / 4) * 4);
+    if (grown === height || (grown < height && !grownRef.current.has(id))) return;
+    if (grown === f.data.node.height) {
+      grownRef.current.delete(id);
+      nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
+      setNodes(nodesRef.current);
+      return;
+    }
+    growCountRef.current.set(id, count + 1);
+    grownRef.current.set(id, grown);
+    nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
+    setNodes(nodesRef.current);
+    if (lastTypedRef.current === id) {
+      typingRef.current = id;
+      commitRef.current({ fold: id });
+    }
+  }, []);
+  const cardActions = useMemo(() => ({ onOverflow }), [onOverflow]);
 
   /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
   const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
     docRef.current = doc;
+    // A new step (undo, redo, a menu action): later growth doesn't join the typing before it.
+    lastTypedRef.current = null;
     let next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(doc, path, onText));
+    next = { ...next, nodes: showGrown(next.nodes, grownRef.current) };
     if (select)
       next = {
         nodes: next.nodes.map((n) => (!!n.selected === select.has(n.id) ? n : { ...n, selected: select.has(n.id) })),
@@ -690,6 +909,174 @@ function CanvasFlow({
     const next = withLiveTitles(changed);
     history.record(before);
     showDoc(next, select);
+  };
+  /** Sizes cards to their text, up or down, as one step; they then keep that size like a resize. */
+  const fitToText = (ids: string[]) => {
+    const heights = new Map<string, number>();
+    for (const id of ids) {
+      const h = heightForText(hostRef.current, id);
+      if (h !== null) heights.set(id, Math.max(40, h));
+    }
+    if (!heights.size) return;
+    for (const id of heights.keys()) {
+      userSizedRef.current.add(id);
+      grownRef.current.delete(id);
+    }
+    editDoc((doc) => ({
+      ...doc,
+      nodes: doc.nodes.map((n) => (heights.has(n.id) ? { ...n, height: heights.get(n.id)! } : n)),
+    }));
+  };
+  /**
+   * Makes a Board task of each of the cards `ids` that holds text (its first line is the title, the
+   * rest the description), in reading order, in the epic picked; each card then follows its task.
+   */
+  const makeBoardTasks = async (ids: string[]) => {
+    const current = vaultOperation();
+    const wanted = new Set(ids);
+    const cards = docRef.current.nodes.filter((n) => wanted.has(n.id) && growsToFit(n) && cardTaskFields(n.text ?? ""));
+    if (!cards.length) return;
+    let epics: PlannerEpic[];
+    try {
+      epics = await api.plannerEpics(false, false);
+    } catch (e) {
+      if (current())
+        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
+      return;
+    }
+    if (!current() || !open.current) return;
+    const create = async (epicId: string | null) => {
+      const made = new Map<string, { task: string; text: string | undefined; title: string }>();
+      let failure: unknown = null;
+      // One at a time, in reading order, so the Board lists them as they read on the canvas.
+      for (const card of readingOrder(cards)) {
+        const fields = cardTaskFields(card.text ?? "");
+        if (!fields) continue;
+        try {
+          const task = await api.createPlannerTask({
+            epic_id: epicId,
+            parent_id: null,
+            title: fields.title,
+            description: fields.description,
+            status: "new",
+            due_date: null,
+            estimate_minutes: null,
+          });
+          made.set(card.id, { task: task.id, text: card.text, title: task.title });
+        } catch (e) {
+          failure = e;
+          break;
+        }
+        if (!current()) return;
+      }
+      if (!current()) return;
+      const root = useVault.getState().vault?.root;
+      if (root && made.size) void loadBoardTasks(root);
+      const tasks = made.size === 1 ? "1 task" : `${made.size} tasks`;
+      if (!open.current) {
+        if (made.size) useUi.getState().showMessage({ text: `Created ${tasks} on the Board`, tone: "info" });
+        return;
+      }
+      // Each card that still holds the text it was made from becomes a task card: one ⌘Z step.
+      if (made.size)
+        editDoc((doc) => ({
+          ...doc,
+          nodes: doc.nodes.map((n) => {
+            const m = made.get(n.id);
+            if (!m || n.text !== m.text) return n;
+            const {
+              shape: _shape,
+              icon: _icon,
+              textSize: _size,
+              textAlign: _align,
+              verticalAlign: _valign,
+              aiNote: _note,
+              ...rest
+            } = n;
+            grownRef.current.delete(n.id);
+            return {
+              ...rest,
+              text: m.title,
+              task: m.task,
+              width: Math.max(200, n.width),
+              height: Math.max(110, n.height),
+            };
+          }),
+        }));
+      useUi.getState().showMessage(
+        failure
+          ? {
+              text: `Created ${tasks}, then couldn't create the next one: ${errorMessage(failure)}`,
+              tone: "error",
+            }
+          : { text: `Created ${tasks} on the Board`, tone: "info" },
+      );
+    };
+    if (!epics.length) {
+      void create(null);
+      return;
+    }
+    useUi.getState().openPicker({
+      title: cards.length === 1 ? "Make a Board task" : `Make ${cards.length} Board tasks`,
+      placeholder: "Search epics…",
+      items: [{ id: "", label: "No epic" }, ...epics.map((e) => ({ id: e.id, label: e.title }))],
+      hint: "Each card's first line becomes the task's title and the rest its description; the card then follows the task.",
+      onPick: (item) => void create(item.id || null),
+    });
+  };
+  /** Asks for the card's note for the AI (blank removes it), as one step. */
+  const editAiNote = async (id: string, current: string | undefined) => {
+    const text = await useUi.getState().askText({
+      title: "Note for the AI",
+      value: current ?? "",
+      placeholder: "What should the AI change here? E.g. split this service in two",
+    });
+    if (text === null || !open.current) return;
+    setCardsField([id], "aiNote", text.trim() || undefined);
+  };
+  /** The cards with a note for the AI, in reading order. */
+  const aiNoteCards = () => readingOrder(docRef.current.nodes.filter((n) => aiNoteOf(n) !== undefined));
+  /** Selects a card and brings it to the middle of the view. */
+  const showCard = (id: string) => {
+    showDoc(docRef.current, new Set([id]));
+    requestAnimationFrame(() => showHit({ kind: "node", id }));
+  };
+  /** Opens a new chat about this canvas, with a message (not sent) asking to apply its notes. */
+  const askAiToApplyNotes = () => {
+    commitRef.current();
+    const ui = useUi.getState();
+    const id = useChat.getState().create([path]);
+    useChat.getState().update(id, {
+      draft:
+        "Apply the notes for the AI on this canvas: each card's `aiNote` says what to change. " +
+        "Remove each note from its card once you've acted on it, and tell me about any you couldn't apply.",
+    });
+    useUi.setState({ destination: "ai", leftSidebar: true, aiSection: "chats" });
+    ui.openView("chat", id);
+  };
+  const aiNotesMenu = (): MenuItem[] => {
+    const cards = aiNoteCards();
+    const name = (n: CanvasNode) =>
+      (n.type === "text" ? n.text : n.type === "group" ? n.label : n.type === "file" ? n.file : n.url)
+        ?.replace(/[#*_`>[\]]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 48) || "Untitled card";
+    return [
+      ...cards.map((n) => ({ label: name(n), detail: aiNoteOf(n), action: () => showCard(n.id) })),
+      { label: "", separator: true },
+      { label: "Ask AI to apply them…", icon: <Bot size={14} />, action: askAiToApplyNotes },
+      {
+        label: "Remove all notes for AI",
+        danger: true,
+        action: () =>
+          setCardsField(
+            cards.map((n) => n.id),
+            "aiNote",
+            undefined,
+          ),
+      },
+    ];
   };
   /** Sets `key` to `value` on the cards `ids` (removed when it equals `fallback`), as one step. */
   const setCardsField = (ids: Iterable<string>, key: string, value: unknown, fallback?: unknown) => {
@@ -728,11 +1115,14 @@ function CanvasFlow({
       return;
     }
     const status = (t: PlannerTask) => PLANNER_STATUSES.find((s) => s.id === t.status)?.title ?? t.status;
+    const byId = new Map(tasks.map((t) => [t.id, t]));
     useUi.getState().openPicker({
-      placeholder: "Add a Board task to the canvas…",
+      title: "Add a Board task",
+      placeholder: "Search tasks…",
       items: tasks.map((t) => ({
         id: t.id,
-        label: t.title,
+        // A sub-task says whose it is.
+        label: t.parent_id && byId.has(t.parent_id) ? `${byId.get(t.parent_id)!.title} › ${t.title}` : t.title,
         detail: [t.epic_id ? epics.get(t.epic_id)?.title : null, status(t), t.due_date ? `due ${t.due_date}` : null]
           .filter(Boolean)
           .join(" · "),
@@ -740,13 +1130,16 @@ function CanvasFlow({
       hint: "The card follows the task: its title, status and due date update when the Board changes.",
       onPick: (item) => {
         if (!current() || !open.current) return;
-        addNode({ type: "text", text: item.label, task: item.id, width: 260, height: 110 });
+        addNode({ type: "text", text: byId.get(item.id)?.title ?? item.label, task: item.id, width: 260, height: 110 });
       },
     });
   };
 
-  /** Align and Distribute for `cards` (locked cards left out by the caller): disabled with too few. */
-  const arrangeItems = (cards: CanvasNode[]): MenuItem[] => {
+  /**
+   * Align and Distribute for `cards` (locked cards left out by the caller): disabled with too few.
+   * With `refId` (the card right-clicked), also Match size: the others take that card's size.
+   */
+  const arrangeItems = (cards: CanvasNode[], refId?: string): MenuItem[] => {
     const ids = new Set(cards.map((c) => c.id));
     // Positions from the saved canvas (after the commit in editDoc), so a card just moved counts.
     const boxes = (doc: CanvasDoc) =>
@@ -775,8 +1168,45 @@ function CanvasFlow({
           { label: "Vertically", action: spread("vertical") },
         ],
       },
+      ...(refId && ids.has(refId)
+        ? [
+            {
+              label: "Match size",
+              disabled: cards.length < 2,
+              children: (
+                [
+                  ["Width of this card", "width"],
+                  ["Height of this card", "height"],
+                  ["Size of this card", "both"],
+                ] as const
+              ).map(([label, what]) => ({ label, action: () => matchSizes(boxes, refId, what) })),
+            },
+          ]
+        : []),
     ];
   };
+  /** Gives the cards in `boxes` the width and/or height of `refId`, as one step. */
+  const matchSizes = (
+    boxes: (doc: CanvasDoc) => { id: string; x: number; y: number; width: number; height: number }[],
+    refId: string,
+    what: "width" | "height" | "both",
+  ) =>
+    editDoc((doc) => {
+      const sizes = new Map(matchSize(boxes(doc), refId, what).map((s) => [s.id, s]));
+      if (!sizes.size) return doc;
+      for (const id of sizes.keys()) {
+        // A size the person chose: the card no longer grows to fit its text.
+        userSizedRef.current.add(id);
+        grownRef.current.delete(id);
+      }
+      return {
+        ...doc,
+        nodes: doc.nodes.map((n) => {
+          const s = sizes.get(n.id);
+          return s ? { ...n, width: s.width, height: s.height } : n;
+        }),
+      };
+    });
 
   /** Adds a copy of `clip` (with new ids, moved by `offset`) and selects it. */
   const addCopy = (clip: CanvasClip, offset: { x: number; y: number }) => {
@@ -824,8 +1254,7 @@ function CanvasFlow({
   // card was deleted), for the canvas used last, as long as it is on screen.
   const undoKeyRef = useRef(undoKey);
   undoKeyRef.current = undoKey;
-  const presentingRef = useRef(!!presenting);
-  presentingRef.current = !!presenting;
+  const openFindRef = useRef(() => {});
   const self = useRef({}).current;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -833,6 +1262,11 @@ function CanvasFlow({
       const active = document.activeElement;
       if (active && active !== document.body) return;
       if (!hostRef.current?.getClientRects().length) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        openFindRef.current();
+        return;
+      }
       undoKeyRef.current(e);
     };
     window.addEventListener("keydown", key);
@@ -844,6 +1278,87 @@ function CanvasFlow({
   // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
   // toolbar, whose events reach the canvas through the portal), never while typing in a card or
   // anywhere else in the window.
+  const findInput = useRef<HTMLInputElement>(null);
+  /** Opens Find (or selects its text when it is open already). */
+  const openFind = () => {
+    setFindQuery((q) => q ?? "");
+    requestAnimationFrame(() => {
+      findInput.current?.focus();
+      findInput.current?.select();
+    });
+  };
+  const closeFind = () => {
+    setFindQuery(null);
+    setFindAt(0);
+    hostRef.current?.focus({ preventScroll: true });
+  };
+  /** Brings a match to the middle of the view, close enough to read. */
+  const showHit = (hit: { kind: "node" | "edge"; id: string } | undefined) => {
+    if (!hit) return;
+    const centre = (id: string) => {
+      const n = nodesRef.current.find((x) => x.id === id);
+      if (!n) return null;
+      const w = n.measured?.width ?? n.data.node.width;
+      const h = n.measured?.height ?? n.data.node.height;
+      return { x: n.position.x + w / 2, y: n.position.y + h / 2 };
+    };
+    let at = hit.kind === "node" ? centre(hit.id) : null;
+    if (hit.kind === "edge") {
+      const e = edgesRef.current.find((x) => x.id === hit.id);
+      const a = e && centre(e.source);
+      const b = e && centre(e.target);
+      if (a && b) at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    }
+    if (!at) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    void flow.setCenter(at.x, at.y, { zoom: Math.max(flow.getZoom(), 0.8), duration: reduce ? 0 : 200 });
+  };
+  const stepFind = (by: number) => {
+    if (!findHits.length) return;
+    const next = (Math.min(findAt, findHits.length - 1) + by + findHits.length) % findHits.length;
+    setFindAt(next);
+    showHit(findHits[next]);
+  };
+
+  /**
+   * Mind-map keys: Tab adds a child to the right of the selected card, Enter a sibling below it,
+   * connected like the cards around it, then opens it for typing. One step for ⌘Z.
+   */
+  const addMindMapCard = (id: string, kind: "child" | "sibling") => {
+    const nid = newId();
+    const eid = newId();
+    let added: CanvasNode | undefined;
+    editDoc(
+      (doc) => {
+        if (!doc.nodes.some((n) => n.id === id)) return doc;
+        const placed = kind === "child" ? childPlacement(doc, id, nid, eid) : siblingPlacement(doc, id, nid, eid);
+        added = placed.node;
+        return {
+          ...doc,
+          nodes: [...doc.nodes, placed.node],
+          edges: placed.edge ? [...doc.edges, placed.edge] : doc.edges,
+        };
+      },
+      new Set([nid]),
+    );
+    if (!added) return;
+    // Open for typing, like a card added with the toolbar.
+    nodesRef.current = nodesRef.current.map((n) => (n.id === nid ? { ...n, data: { ...n.data, fresh: true } } : n));
+    setNodes(nodesRef.current);
+    // Keep it in view.
+    const box = hostRef.current?.getBoundingClientRect();
+    const corner = flow.flowToScreenPosition({ x: added.x + added.width, y: added.y + added.height });
+    const origin = flow.flowToScreenPosition({ x: added.x, y: added.y });
+    if (box && (origin.x < box.left || origin.y < box.top || corner.x > box.right || corner.y > box.bottom))
+      void flow.setCenter(added.x + added.width / 2, added.y + added.height / 2, { zoom: flow.getZoom(), duration: 0 });
+  };
+  /** Tab and Enter count for the mind map only on the canvas or a card, not on a button or field. */
+  const onCanvasOrCard = (target: EventTarget) =>
+    target === hostRef.current ||
+    (target instanceof HTMLElement &&
+      (target.classList.contains("react-flow__pane") || target.classList.contains("react-flow__node")));
+
+  openFindRef.current = openFind;
   const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (presenting || isTyping(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -870,6 +1385,13 @@ function CanvasFlow({
       addCopy(clip, { x: PASTE_OFFSET * pasteCount.current, y: PASTE_OFFSET * pasteCount.current });
     } else if (mod && key === "d") {
       duplicate(selectedIds());
+    } else if (mod && !e.shiftKey && !e.altKey && key === "f") {
+      openFind();
+    } else if (!mod && !e.shiftKey && !e.altKey && (e.key === "Tab" || e.key === "Enter") && onCanvasOrCard(e.target)) {
+      const selected = nodesRef.current.filter((n) => n.selected);
+      const card = selected.length === 1 ? selected[0].data.node : undefined;
+      if (card?.type !== "text" || card.task || edgesRef.current.some((x) => x.selected)) return;
+      addMindMapCard(card.id, e.key === "Tab" ? "child" : "sibling");
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -893,7 +1415,8 @@ function CanvasFlow({
     // Resizing from the left or top edge moves the card too, without `dragging`: that isn't snapped,
     // or the edge that should stay put would jump.
     const drag = draggedMove(moves);
-    if (drag?.position && !groupDrag.current) {
+    // Snapping to the grid replaces the alignment guides (they would pull cards off the grid).
+    if (drag?.position && !groupDrag.current && !snapRef.current) {
       const size = (n: FlowNode) => ({
         width: n.measured?.width ?? n.data.node.width,
         height: n.measured?.height ?? n.data.node.height,
@@ -924,6 +1447,9 @@ function CanvasFlow({
       }
       return next;
     });
+    // A card the person resizes keeps the size they give it, even if its text then overflows.
+    for (const c of changes.getByType("dimensions"))
+      if (typeof c.resizing === "boolean") userSizedRef.current.add(c.id);
     const removes = changes.getByType("remove");
     const done =
       removes.length > 0 ||
@@ -1187,6 +1713,7 @@ function CanvasFlow({
       const ids = styled.map((x) => x.id);
       const size = shared((x) => textSizeOf(x), styled);
       const align = shared((x) => textAlignOf(x) ?? (isShape(x.shape) ? "center" : "left"), styled);
+      const valign = shared((x) => verticalAlignOf(x) ?? defaultVerticalAlign(x), styled);
       items.push({
         label: "Text",
         children: [
@@ -1217,6 +1744,28 @@ function CanvasFlow({
                 ),
               })),
           })),
+          { label: "", separator: true },
+          ...[
+            ["Top", "top"],
+            ["Middle", "middle"],
+            ["Bottom", "bottom"],
+          ].map(([label, name]) => ({
+            label,
+            checked: valign === name,
+            action: () =>
+              editDoc((doc) => ({
+                ...doc,
+                nodes: doc.nodes.map((x) =>
+                  ids.includes(x.id) ? withField(x, "verticalAlign", name, defaultVerticalAlign(x)) : x,
+                ),
+              })),
+          })),
+          { label: "", separator: true },
+          {
+            label: "Fit to text",
+            disabled: styled.every((x) => isLocked(x)),
+            action: () => fitToText(styled.filter((x) => !isLocked(x)).map((x) => x.id)),
+          },
         ],
       });
     }
@@ -1242,21 +1791,38 @@ function CanvasFlow({
     );
     // Arrange: only cards that aren't locked move.
     const movable = targets.filter((x) => !isLocked(x));
-    if (many) items.push(...arrangeItems(movable), { label: "", separator: true });
+    if (many) items.push(...arrangeItems(movable, node.id), { label: "", separator: true });
     const ids = targets.map((x) => x.id);
     items.push(
       { label: "Bring to front", action: () => editDoc((doc) => reorderNodes(doc, ids, "front")) },
       { label: "Send to back", action: () => editDoc((doc) => reorderNodes(doc, ids, "back")) },
     );
     const anyUnlocked = targets.some((x) => !isLocked(x));
-    items.push(
-      {
-        label: anyUnlocked ? "Lock" : "Unlock",
-        icon: <Lock size={14} />,
-        action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
-      },
-      { label: "", separator: true },
-    );
+    items.push({
+      label: anyUnlocked ? "Lock" : "Unlock",
+      icon: <Lock size={14} />,
+      action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
+    });
+    // Text cards (sticky notes and the like) can become Board tasks.
+    const taskable = targets.filter((x) => growsToFit(x) && cardTaskFields(x.text ?? ""));
+    if (taskable.length)
+      items.push({
+        label: taskable.length === 1 ? "Make Board task…" : `Make ${taskable.length} Board tasks…`,
+        icon: <KanbanSquare size={14} />,
+        action: () => void makeBoardTasks(taskable.map((x) => x.id)),
+      });
+    // A note for the AI: one card at a time (task cards follow their task, so they take none).
+    if (!many && !(node.type === "text" && node.task)) {
+      const note = aiNoteOf(node);
+      items.push({
+        label: note ? "Edit note for AI…" : "Note for AI…",
+        icon: <Bot size={14} />,
+        action: () => void editAiNote(node.id, note),
+      });
+      if (note)
+        items.push({ label: "Remove note for AI", action: () => setCardsField([node.id], "aiNote", undefined) });
+    }
+    items.push({ label: "", separator: true });
     items.push({
       label: "Duplicate",
       shortcut: "⌘D",
@@ -1644,6 +2210,11 @@ function CanvasFlow({
             arrangeItems(nodesRef.current.filter((n) => n.selected && !isLocked(n.data.node)).map((n) => n.data.node))
           }
           onTask={() => void addTaskCard()}
+          aiNotes={aiNoteCount}
+          onAiNotes={(button) => {
+            const r = button.getBoundingClientRect();
+            useUi.getState().showMenu(r.left, r.bottom + 4, aiNotesMenu(), button);
+          }}
           onMore={(button) =>
             useUi.getState().showMenu(
               button.getBoundingClientRect().left,
@@ -1658,6 +2229,30 @@ function CanvasFlow({
                   },
                 },
                 { label: "Present", action: present },
+                {
+                  label: "Insert template",
+                  // Boards first (the ones made for a whiteboard), then the diagrams.
+                  children: [
+                    ...DIAGRAM_TEMPLATES.filter((t) => BOARD_TEMPLATES.includes(t.id)),
+                    ...DIAGRAM_TEMPLATES.filter((t) => t.id !== "blank" && !BOARD_TEMPLATES.includes(t.id)),
+                  ].map((t) => ({
+                    label: t.label,
+                    detail: t.detail,
+                    action: () => insertTemplate(t.content),
+                  })),
+                },
+                { label: "", separator: true },
+                {
+                  label: "Show minimap",
+                  checked: showMinimap,
+                  action: () => useSettings.getState().set("canvasMinimap", !showMinimap),
+                },
+                {
+                  label: "Snap to grid",
+                  checked: snapToGrid,
+                  action: () => useSettings.getState().set("canvasSnapToGrid", !snapToGrid),
+                },
+                { label: "", separator: true },
                 {
                   label: "Hover shows",
                   children: [
@@ -1707,71 +2302,135 @@ function CanvasFlow({
           <span> · ← → to move, Esc to stop</span>
         </DesignSystemScope>
       )}
-      <ReactFlow<FlowNode, Edge>
-        nodes={shown.nodes}
-        edges={shown.edges}
-        nodeTypes={NODE_TYPES}
-        edgeTypes={EDGE_TYPES}
-        onNodeMouseEnter={(_e, n) => !presenting && setHovered(n.id)}
-        onNodeMouseLeave={() => setHovered(null)}
-        // Selecting a card would otherwise lift it above the connections into it.
-        elevateNodesOnSelect={false}
-        elevateEdgesOnSelect={false}
-        nodesDraggable={!presenting}
-        nodesConnectable={!presenting}
-        elementsSelectable={!presenting}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        onNodeDragStart={(_e, n) => {
-          if (n.data.node.type !== "group") return;
-          const g = n.data.node;
-          const x0 = n.position.x;
-          const y0 = n.position.y;
-          const w = n.measured?.width ?? g.width;
-          const h = n.measured?.height ?? g.height;
-          const members = new Map<string, { x: number; y: number }>();
-          for (const m of nodesRef.current) {
-            // A locked card stays where it is when its group moves.
-            if (m.id === n.id || isLocked(m.data.node)) continue;
-            const mw = m.measured?.width ?? m.data.node.width;
-            const mh = m.measured?.height ?? m.data.node.height;
-            if (m.position.x >= x0 && m.position.y >= y0 && m.position.x + mw <= x0 + w && m.position.y + mh <= y0 + h)
-              members.set(m.id, { ...m.position });
-          }
-          groupDrag.current = { id: n.id, start: { ...n.position }, members };
-        }}
-        onNodeDragStop={() => (groupDrag.current = null)}
-        onNodeContextMenu={onNodeContextMenu}
-        onEdgeContextMenu={onEdgeContextMenu}
-        connectionMode={ConnectionMode.Loose}
-        zoomOnDoubleClick={false}
-        // Deleting is handled by the canvas's own key handler, so Backspace elsewhere in the window
-        // never deletes the canvas selection.
-        deleteKeyCode={null}
-        forceColorMode={dark ? "dark" : "light"}
-        minZoom={0.1}
-        maxZoom={4}
-        fitView
-        fitViewOptions={{ padding: FIT_PADDING }}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background gap={24} />
-        <ViewportPortal>
-          {guides.x !== undefined && (
-            <div className="align-guide vertical" style={{ transform: `translateX(${guides.x}px)` }} />
+      <CardActions.Provider value={cardActions}>
+        <ReactFlow<FlowNode, Edge>
+          nodes={shown.nodes}
+          edges={shown.edges}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          onNodeMouseEnter={(_e, n) => !presenting && setHovered(n.id)}
+          onNodeMouseLeave={() => setHovered(null)}
+          // Selecting a card would otherwise lift it above the connections into it.
+          elevateNodesOnSelect={false}
+          elevateEdgesOnSelect={false}
+          nodesDraggable={!presenting}
+          snapToGrid={snapToGrid}
+          snapGrid={GRID}
+          nodesConnectable={!presenting}
+          elementsSelectable={!presenting}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          onNodeDragStart={(_e, n) => {
+            if (n.data.node.type !== "group") return;
+            const g = n.data.node;
+            const x0 = n.position.x;
+            const y0 = n.position.y;
+            const w = n.measured?.width ?? g.width;
+            const h = n.measured?.height ?? g.height;
+            const members = new Map<string, { x: number; y: number }>();
+            for (const m of nodesRef.current) {
+              // A locked card stays where it is when its group moves.
+              if (m.id === n.id || isLocked(m.data.node)) continue;
+              const mw = m.measured?.width ?? m.data.node.width;
+              const mh = m.measured?.height ?? m.data.node.height;
+              if (
+                m.position.x >= x0 &&
+                m.position.y >= y0 &&
+                m.position.x + mw <= x0 + w &&
+                m.position.y + mh <= y0 + h
+              )
+                members.set(m.id, { ...m.position });
+            }
+            groupDrag.current = { id: n.id, start: { ...n.position }, members };
+          }}
+          onNodeDragStop={() => (groupDrag.current = null)}
+          onNodeContextMenu={onNodeContextMenu}
+          onEdgeContextMenu={onEdgeContextMenu}
+          connectionMode={ConnectionMode.Loose}
+          zoomOnDoubleClick={false}
+          // Deleting is handled by the canvas's own key handler, so Backspace elsewhere in the window
+          // never deletes the canvas selection.
+          deleteKeyCode={null}
+          forceColorMode={dark ? "dark" : "light"}
+          minZoom={0.1}
+          maxZoom={4}
+          fitView
+          fitViewOptions={{ padding: FIT_PADDING }}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background gap={GRID[0]} />
+          <ViewportPortal>
+            {guides.x !== undefined && (
+              <div className="align-guide vertical" style={{ transform: `translateX(${guides.x}px)` }} />
+            )}
+            {guides.y !== undefined && (
+              <div className="align-guide horizontal" style={{ transform: `translateY(${guides.y}px)` }} />
+            )}
+          </ViewportPortal>
+          {!presenting && (
+            <DesignSystemScope className="canvas-navigation-controls">
+              <Controls showInteractive={false} />
+            </DesignSystemScope>
           )}
-          {guides.y !== undefined && (
-            <div className="align-guide horizontal" style={{ transform: `translateY(${guides.y}px)` }} />
-          )}
-        </ViewportPortal>
-        {!presenting && (
-          <DesignSystemScope className="canvas-navigation-controls">
-            <Controls showInteractive={false} />
-          </DesignSystemScope>
-        )}
-        {!presenting && <MiniMap pannable zoomable />}
-      </ReactFlow>
+          {!presenting && showMinimap && <MiniMap pannable zoomable />}
+        </ReactFlow>
+      </CardActions.Provider>
+      {findQuery !== null && !presenting && (
+        <DesignSystemScope className="canvas-find-bar" role="search">
+          <input
+            ref={findInput}
+            type="search"
+            aria-label="Find on canvas"
+            placeholder="Find on canvas"
+            value={findQuery}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setFindAt(0);
+              const hits = findOnCanvas(
+                {
+                  nodes: nodesRef.current.map((n) => ({ ...n.data.node, x: n.position.x, y: n.position.y })),
+                  edges: edgesRef.current
+                    .map((x) => (x.data as DiagramEdgeData)?.edge)
+                    .filter((x): x is CanvasEdge => !!x),
+                },
+                e.target.value,
+                liveTitles(nodesRef.current.map((n) => n.data.node)),
+              );
+              showHit(hits[0]);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                stepFind(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeFind();
+              } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+                e.preventDefault();
+                e.currentTarget.select();
+              }
+            }}
+          />
+          <span className="canvas-find-count" aria-live="polite">
+            {findQuery.trim()
+              ? findHits.length
+                ? `${Math.min(findAt, findHits.length - 1) + 1} of ${findHits.length}`
+                : "No matches"
+              : ""}
+          </span>
+          <IconButton label="Previous match" disabled={!findHits.length} onClick={() => stepFind(-1)}>
+            <ChevronUp size={16} aria-hidden />
+          </IconButton>
+          <IconButton label="Next match" disabled={!findHits.length} onClick={() => stepFind(1)}>
+            <ChevronDown size={16} aria-hidden />
+          </IconButton>
+          <IconButton label="Close find" onClick={closeFind}>
+            <X size={16} aria-hidden />
+          </IconButton>
+        </DesignSystemScope>
+      )}
     </div>
   );
 }
@@ -1790,6 +2449,8 @@ function CanvasTools({
   arrange,
   onTask,
   onMore,
+  aiNotes,
+  onAiNotes,
   host,
 }: {
   onCard(): void;
@@ -1806,6 +2467,9 @@ function CanvasTools({
   arrange(): MenuItem[];
   onTask(): void;
   onMore(button: HTMLElement): void;
+  /** How many cards hold a note for the AI: a button lists them when there are any. */
+  aiNotes: number;
+  onAiNotes(button: HTMLElement): void;
   host: HTMLElement;
 }) {
   const shapeButton = useRef<HTMLButtonElement>(null);
@@ -1892,6 +2556,16 @@ function CanvasTools({
         <Network size={14} />
         <span className="canvas-tool-label">Layout</span>
       </Button>
+      {aiNotes > 0 && (
+        <Button
+          aria-label={`Notes for the AI: ${aiNotes}`}
+          title="Notes left for the AI on this canvas: go to one, or ask the AI to apply them"
+          onClick={(e) => onAiNotes(e.currentTarget)}
+        >
+          <Bot size={14} />
+          <span className="canvas-tool-label">AI notes · {aiNotes}</span>
+        </Button>
+      )}
       <IconButton label="Fit to view" onClick={onFit}>
         <Maximize size={14} />
       </IconButton>
@@ -1930,12 +2604,57 @@ function Handles({ node, extra = [] }: { node: CanvasNode; extra?: string[] }) {
 }
 
 /** The card's text size and alignment as CSS variables (read by `.canvas-text`; see styles.css). */
+/** The canvas grid (the background dots): cards snap to it when Snap to grid is on. */
+const GRID: [number, number] = [24, 24];
+/** Templates made for a whiteboard, listed first in Insert template. */
+const BOARD_TEMPLATES = ["mind-map", "retrospective", "kanban"];
+
+/** Where a card's text sits when `verticalAlign` isn't set: middle in shapes, top on cards and sticky notes. */
+export const defaultVerticalAlign = (n: CanvasNode): "top" | "middle" =>
+  isShape(n.shape) && n.shape !== "sticky" ? "middle" : "top";
+
+/**
+ * The height card `id` needs to show its text exactly (larger or smaller than now), from the page,
+ * or null when it isn't shown. In a shape the text has only part of the card, so the change is scaled.
+ */
+function heightForText(host: HTMLElement | null, id: string): number | null {
+  const card = host?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+  const box = card?.querySelector<HTMLElement>(".canvas-text");
+  const content = box?.firstElementChild as HTMLElement | null | undefined;
+  if (!card || !box || !content || box.clientHeight === 0) return null;
+  const style = getComputedStyle(box);
+  const room = box.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
+  const scale = Math.max(1, card.offsetHeight / box.clientHeight);
+  return Math.ceil((card.offsetHeight + (content.offsetHeight - room) * scale) / 4) * 4;
+}
+
+/** Where the free space goes around the text, by vertical alignment: [above, below]. */
+const VALIGN_MARGINS = { top: ["0", "auto"], middle: ["auto", "auto"], bottom: ["auto", "0"] } as const;
+
 function textVars(n: CanvasNode): CSSProperties {
   const align = textAlignOf(n);
+  const valign = verticalAlignOf(n);
   return {
     ...(textSizeOf(n) !== 14 ? { ["--card-text-size" as string]: `${textSizeOf(n)}px` } : {}),
     ...(align ? { ["--card-text-align" as string]: align } : {}),
+    ...(valign
+      ? {
+          ["--card-valign-before" as string]: VALIGN_MARGINS[valign][0],
+          ["--card-valign-after" as string]: VALIGN_MARGINS[valign][1],
+        }
+      : {}),
   };
+}
+
+/** A card with a note for the AI: a small robot in its corner, the note in its tooltip. */
+function AiNoteBadge({ node }: { node: CanvasNode }) {
+  const note = aiNoteOf(node);
+  if (!note) return null;
+  return (
+    <span className="canvas-ai-note" title={`Note for the AI: ${note}`}>
+      <Bot size={12} aria-label="Note for the AI" />
+    </span>
+  );
 }
 
 function LockBadge() {
@@ -1978,6 +2697,7 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
       style={{ ...(color ? { borderColor: color, ["--card-tint" as string]: color } : {}), ...textVars(n) }}
     >
       {locked && <LockBadge />}
+      <AiNoteBadge node={n} />
       <NodeResizer
         isVisible={selected && !locked}
         minWidth={120}
@@ -2011,10 +2731,17 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
   );
 });
 
-function CardIcon({ name, color }: { name: string; color: string | undefined }) {
+/** Space above a card's icon: 10px, or more where the shape's outline curves in (`iconTop`). */
+export function iconTopOf(shape: string | undefined, height: number): number {
+  const draw = isShape(shape) ? SHAPES.find((x) => x.name === shape)?.draw : undefined;
+  const top = draw && "iconTop" in draw && typeof draw.iconTop === "number" ? draw.iconTop : 0;
+  return Math.max(10, Math.round(top * height));
+}
+
+function CardIcon({ name, color, top = 10 }: { name: string; color: string | undefined; top?: number }) {
   const Icon = iconOf(name)!;
   return (
-    <div className="card-icon" aria-hidden>
+    <div className="card-icon" aria-hidden style={top !== 10 ? { paddingTop: top } : undefined}>
       <Icon size={34} strokeWidth={1.75} color={color ?? "currentColor"} />
     </div>
   );
@@ -2050,6 +2777,7 @@ function ShapeCard({
       style={{ ...(css ?? {}), ...(shape === "sticker" ? {} : textVars(n)) }}
     >
       {locked && <LockBadge />}
+      <AiNoteBadge node={n} />
       <NodeResizer
         isVisible={selected && !locked}
         minWidth={60}
@@ -2059,7 +2787,7 @@ function ShapeCard({
       />
       <Handles node={n} extra={data.extraHandles} />
       {!css && <ShapeOutline shape={shape} style={style} />}
-      {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
+      {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} top={iconTopOf(shape, height)} />}
       {shape === "sticker" ? (
         <div
           className="shape-text"
@@ -2114,6 +2842,7 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
       style={color ? { borderColor: color, background: tintOf(n.color, "14") } : undefined}
     >
       {isLocked(n) && <LockBadge />}
+      <AiNoteBadge node={n} />
       <NodeResizer
         isVisible={selected && !isLocked(n)}
         minWidth={160}
@@ -2184,6 +2913,7 @@ function TextCard({
   // reloaded after a change on disk) must not take the keyboard from wherever the user is typing.
   const [editing, setEditing] = useState(startEditing && text === "" && !locked);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const escaped = useRef(false);
   const entries = useVault((s) => s.entries);
   const html = useMemo(() => {
     if (editing) return "";
@@ -2199,6 +2929,28 @@ function TextCard({
   useEffect(() => {
     if (editing) ref.current?.focus();
   }, [editing]);
+  // Text taller than the card: ask the editor to grow the card (it decides whether it may).
+  const actions = useContext(CardActions);
+  const shownRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = shownRef.current;
+    if (editing || !el || !actions || locked) return;
+    // The height the card needs for its text, larger or smaller than now. In a shape the text has
+    // only part of the card (a diamond's middle), so the editor grows it in a few steps.
+    const check = () => {
+      const card = el.closest<HTMLElement>(".react-flow__node");
+      const content = el.firstElementChild as HTMLElement | null;
+      if (!card || !content || el.clientHeight === 0) return;
+      const style = getComputedStyle(el);
+      const room = el.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
+      const delta = content.offsetHeight - room;
+      if (Math.abs(delta) >= 4) actions.onOverflow(id, card.offsetHeight + delta);
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [editing, html, actions, locked, id]);
   useFollowText(ref, text);
   if (editing) {
     return (
@@ -2210,16 +2962,30 @@ function TextCard({
         // Every keystroke goes to the file's buffer, so it autosaves and a change on disk meanwhile
         // asks what to keep instead of replacing what was typed.
         onInput={(e) => onText(id, e.currentTarget.value)}
-        onBlur={() => setEditing(false)}
+        onBlur={(e) => {
+          setEditing(false);
+          // Done typing (Esc, or the window lost the focus): the keyboard goes back to the card, so
+          // Tab and Enter add the next card of a mind map. A click elsewhere keeps its own focus.
+          if (escaped.current || e.relatedTarget === null) {
+            const card = e.currentTarget.closest<HTMLElement>(".react-flow__node");
+            if (escaped.current || document.hasFocus())
+              requestAnimationFrame(() => card?.focus({ preventScroll: true }));
+          }
+          escaped.current = false;
+        }}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
+          if (e.key === "Escape") {
+            escaped.current = true;
+            (e.target as HTMLTextAreaElement).blur();
+          }
         }}
       />
     );
   }
   return (
     <div
+      ref={shownRef}
       className="canvas-text md-render nowheel"
       onDoubleClick={() => {
         if (!locked) setEditing(true);

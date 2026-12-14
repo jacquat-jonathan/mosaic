@@ -93,3 +93,24 @@ export function distributeBoxes(boxes: IdBox[], axis: Axis): Map<string, { x: nu
   }
   return out;
 }
+
+/**
+ * Give the boxes the reference box's width and/or height. Only the boxes whose size changes are
+ * returned, never the reference itself; an unknown reference changes nothing.
+ */
+export function matchSize(
+  boxes: IdBox[],
+  refId: string,
+  what: "width" | "height" | "both",
+): { id: string; width: number; height: number }[] {
+  const ref = boxes.find((b) => b.id === refId);
+  if (!ref) return [];
+  const out: { id: string; width: number; height: number }[] = [];
+  for (const b of boxes) {
+    if (b.id === refId) continue;
+    const width = what === "height" ? b.width : ref.width;
+    const height = what === "width" ? b.height : ref.height;
+    if (width !== b.width || height !== b.height) out.push({ id: b.id, width, height });
+  }
+  return out;
+}

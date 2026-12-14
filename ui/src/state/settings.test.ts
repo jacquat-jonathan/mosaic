@@ -28,6 +28,18 @@ describe("settings", () => {
     expect(sanitize({ chatModel: "unknown" }).chatModel).toBe("");
   });
 
+  it("keeps the canvas minimap and grid choices, on and off by default", () => {
+    expect(DEFAULT_PREFS).toMatchObject({ canvasMinimap: true, canvasSnapToGrid: false });
+    expect(sanitize({ canvasMinimap: false, canvasSnapToGrid: true })).toMatchObject({
+      canvasMinimap: false,
+      canvasSnapToGrid: true,
+    });
+    expect(sanitize({ canvasMinimap: "no", canvasSnapToGrid: 1 })).toMatchObject({
+      canvasMinimap: true,
+      canvasSnapToGrid: false,
+    });
+  });
+
   it("turns the old on/off readable width into a note width", () => {
     expect(sanitize({ readableWidth: false }).noteWidth).toBe("full");
     expect(sanitize({ readableWidth: true }).noteWidth).toBe("medium");

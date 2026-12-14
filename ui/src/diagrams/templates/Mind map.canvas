@@ -1,0 +1,118 @@
+{
+	"nodes": [
+		{
+			"id": "topic",
+			"type": "text",
+			"x": 0,
+			"y": 0,
+			"width": 240,
+			"height": 90,
+			"text": "**Central topic**",
+			"shape": "pill",
+			"color": "6",
+			"textAlign": "center"
+		},
+		{
+			"id": "idea-1",
+			"type": "text",
+			"x": 360,
+			"y": -180,
+			"width": 200,
+			"height": 70,
+			"text": "Idea 1",
+			"shape": "rounded",
+			"color": "1",
+			"textAlign": "center"
+		},
+		{
+			"id": "idea-2",
+			"type": "text",
+			"x": 360,
+			"y": 0,
+			"width": 200,
+			"height": 70,
+			"text": "Idea 2",
+			"shape": "rounded",
+			"color": "4",
+			"textAlign": "center"
+		},
+		{
+			"id": "idea-3",
+			"type": "text",
+			"x": 360,
+			"y": 180,
+			"width": 200,
+			"height": 70,
+			"text": "Idea 3",
+			"shape": "rounded",
+			"color": "5",
+			"textAlign": "center"
+		},
+		{
+			"id": "idea-4",
+			"type": "text",
+			"x": -360,
+			"y": -90,
+			"width": 200,
+			"height": 70,
+			"text": "Idea 4",
+			"shape": "rounded",
+			"color": "2",
+			"textAlign": "center"
+		},
+		{
+			"id": "idea-5",
+			"type": "text",
+			"x": -360,
+			"y": 90,
+			"width": 200,
+			"height": 70,
+			"text": "Idea 5",
+			"shape": "rounded",
+			"color": "3",
+			"textAlign": "center"
+		}
+	],
+	"edges": [
+		{
+			"id": "e-idea-1",
+			"fromNode": "topic",
+			"fromSide": "right",
+			"toNode": "idea-1",
+			"toSide": "left",
+			"toEnd": "none"
+		},
+		{
+			"id": "e-idea-2",
+			"fromNode": "topic",
+			"fromSide": "right",
+			"toNode": "idea-2",
+			"toSide": "left",
+			"toEnd": "none"
+		},
+		{
+			"id": "e-idea-3",
+			"fromNode": "topic",
+			"fromSide": "right",
+			"toNode": "idea-3",
+			"toSide": "left",
+			"toEnd": "none"
+		},
+		{
+			"id": "e-idea-4",
+			"fromNode": "topic",
+			"fromSide": "left",
+			"toNode": "idea-4",
+			"toSide": "right",
+			"toEnd": "none"
+		},
+		{
+			"id": "e-idea-5",
+			"fromNode": "topic",
+			"fromSide": "left",
+			"toNode": "idea-5",
+			"toSide": "right",
+			"toEnd": "none"
+		}
+	]
+}

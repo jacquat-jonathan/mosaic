@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { canvasToSvg, plainLines } from "./canvasToSvg";
 import { ENDS, SHAPES, isEnd, isShape } from "./shapes";
-import type { CanvasEdge, CanvasNode } from "../viewers/canvas/jsonCanvas";
+import type { CanvasDoc, CanvasEdge, CanvasNode } from "../viewers/canvas/jsonCanvas";
+import renderCases from "../../../crates/mosaic-core/src/canvas_render_cases.json";
 
 test("labels lose Markdown but keep their words", () => {
   expect(plainLines("# Title\n**bold** and [[Note|alias]]\n- item <b>x</b>")).toEqual([
@@ -181,7 +182,8 @@ test("text size and alignment come only from the known values", () => {
   const big = canvasToSvg({ nodes: [card({ textSize: "x-large", textAlign: "right" })], edges: [] });
   expect(big).toContain('font-size="24"');
   expect(big).toContain('text-anchor="end"');
-  expect(big).toContain('x="190"');
+  // Right-aligned text ends the card's left/right padding (16 px) before its edge.
+  expect(big).toContain('x="184.0"');
   // A shape is centred unless it says otherwise.
   const shape = canvasToSvg({ nodes: [card({ shape: "rounded", textAlign: "left", textSize: "small" })], edges: [] });
   expect(shape).toContain('font-size="12"');
@@ -207,4 +209,72 @@ test("cards are drawn in file order, groups and frames beneath them", () => {
   });
   expect(svg.indexOf("Team")).toBeLessThan(svg.indexOf("Second"));
   expect(svg.indexOf("Second")).toBeLessThan(svg.indexOf("First"));
+});
+
+/** The value of `attr` in the first element that starts with `tag` (e.g. `<text `), like render.rs's test. */
+function attrOf(svg: string, tag: string, attr: string): string | undefined {
+  const start = svg.indexOf(tag);
+  if (start < 0) return undefined;
+  const el = svg.slice(start, svg.indexOf(">", start));
+  return new RegExp(` ${attr}="([^"]*)"`).exec(el)?.[1];
+}
+
+// Shared with crates/mosaic-core/src/render.rs: the exporter places icons and text like the renderer.
+test("icons and text sit where the shared cases say", () => {
+  const close = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 1e-9;
+  const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+  for (const c of renderCases.cases) {
+    const svg = canvasToSvg(c.canvas as CanvasDoc);
+    // The icon is the nested <svg x=…>; the outer one starts `<svg xmlns`.
+    const icon = { x: num(attrOf(svg, "<svg x=", "x")), y: num(attrOf(svg, "<svg x=", "y")) };
+    if (c.icon === null) expect(icon.x, c.name).toBeUndefined();
+    else
+      expect(close(icon.x, c.icon.x) && close(icon.y, c.icon.y), `${c.name}: icon at ${JSON.stringify(icon)}`).toBe(
+        true,
+      );
+    const first = {
+      x: num(attrOf(svg, "<text ", "x")),
+      y: num(attrOf(svg, "<text ", "y")),
+      anchor: attrOf(svg, "<text ", "text-anchor") ?? "start",
+    };
+    expect(
+      close(first.x, c.firstLine.x) && close(first.y, c.firstLine.y) && first.anchor === c.firstLine.anchor,
+      `${c.name}: first line at ${JSON.stringify(first)}, expected ${JSON.stringify(c.firstLine)}`,
+    ).toBe(true);
+  }
+});
+
+test("a card can place its text in the middle or at the bottom", () => {
+  const at = (extra: Partial<CanvasNode>, height = 100, text = "One\nTwo") => {
+    const svg = canvasToSvg({
+      nodes: [{ id: "a", type: "text", x: 0, y: 0, width: 200, height, text, ...extra }],
+      edges: [],
+    });
+    return { y: Number(attrOf(svg, "<text ", "y")), lines: svg.match(/<text /g)?.length };
+  };
+  // Two 19 px lines in a 100 px card with 12 px above and below.
+  expect(at({}).y).toBe(25.7);
+  expect(at({ verticalAlign: "top" }).y).toBe(25.7);
+  expect(at({ verticalAlign: "middle" }).y).toBe(44.7);
+  expect(at({ verticalAlign: "bottom" }).y).toBe(63.7);
+  // Anything else draws at the default; text that doesn't fit never starts above the padding.
+  expect(at({ verticalAlign: "centre" }).y).toBe(25.7);
+  expect(at({ verticalAlign: "bottom" }, 60, "1\n2\n3\n4")).toEqual({ y: 25.7, lines: 2 });
+});
+
+test("a shape's icon starts below where its outline curves in", () => {
+  const svg = (extra: Partial<CanvasNode>) =>
+    canvasToSvg({
+      nodes: [{ id: "a", type: "text", x: 10, y: 20, width: 150, height: 200, text: "DB", icon: "database", ...extra }],
+      edges: [],
+    });
+  const iconAt = (s: string) => [attrOf(s, "<svg x=", "x"), attrOf(s, "<svg x=", "y")];
+  // A cylinder keeps 22 % of its height free above the icon: 0.22 × 200 = 44 > 10.
+  const cylinder = svg({ shape: "cylinder" });
+  expect(iconAt(cylinder)).toEqual(["68", "64"]);
+  // The text starts under it: area from 20 + 44 + 38 = 102, 118 high; one line in its middle.
+  expect([attrOf(cylinder, "<text ", "x"), attrOf(cylinder, "<text ", "y")]).toEqual(["85.0", "165.2"]);
+  // Plain cards and shapes without an iconTop keep the icon 10 px down.
+  expect(iconAt(svg({}))).toEqual(["68", "30"]);
+  expect(iconAt(svg({ shape: "rounded" }))).toEqual(["68", "30"]);
 });

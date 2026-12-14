@@ -1,0 +1,113 @@
+{
+	"nodes": [
+		{
+			"id": "retro-title",
+			"type": "text",
+			"x": 0,
+			"y": -120,
+			"width": 1020,
+			"height": 60,
+			"text": "# Retrospective",
+			"textAlign": "center",
+			"verticalAlign": "middle",
+			"border": "none"
+		},
+		{
+			"id": "went-well",
+			"type": "group",
+			"x": 0,
+			"y": 0,
+			"width": 300,
+			"height": 520,
+			"label": "Went well",
+			"color": "4"
+		},
+		{
+			"id": "went-well-1",
+			"type": "text",
+			"x": 30,
+			"y": 50,
+			"width": 240,
+			"height": 160,
+			"text": "What helped us this sprint?",
+			"shape": "sticky",
+			"color": "4"
+		},
+		{
+			"id": "went-well-2",
+			"type": "text",
+			"x": 30,
+			"y": 240,
+			"width": 240,
+			"height": 160,
+			"text": "Add a sticky note",
+			"shape": "sticky",
+			"color": "4"
+		},
+		{
+			"id": "to-improve",
+			"type": "group",
+			"x": 360,
+			"y": 0,
+			"width": 300,
+			"height": 520,
+			"label": "To improve",
+			"color": "2"
+		},
+		{
+			"id": "to-improve-1",
+			"type": "text",
+			"x": 390,
+			"y": 50,
+			"width": 240,
+			"height": 160,
+			"text": "What slowed us down?",
+			"shape": "sticky",
+			"color": "2"
+		},
+		{
+			"id": "to-improve-2",
+			"type": "text",
+			"x": 390,
+			"y": 240,
+			"width": 240,
+			"height": 160,
+			"text": "Add a sticky note",
+			"shape": "sticky",
+			"color": "2"
+		},
+		{
+			"id": "actions",
+			"type": "group",
+			"x": 720,
+			"y": 0,
+			"width": 300,
+			"height": 520,
+			"label": "Actions",
+			"color": "5"
+		},
+		{
+			"id": "actions-1",
+			"type": "text",
+			"x": 750,
+			"y": 50,
+			"width": 240,
+			"height": 160,
+			"text": "One concrete change for next time",
+			"shape": "sticky",
+			"color": "5"
+		},
+		{
+			"id": "actions-2",
+			"type": "text",
+			"x": 750,
+			"y": 240,
+			"width": 240,
+			"height": 160,
+			"text": "Add a sticky note",
+			"shape": "sticky",
+			"color": "5"
+		}
+	],
+	"edges": []
+}

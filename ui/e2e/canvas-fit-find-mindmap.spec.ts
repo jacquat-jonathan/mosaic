@@ -112,7 +112,8 @@ test("Tab adds a child and Enter a sibling, connected and ready to type, one ⌘
   await page.keyboard.type("Child");
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
-  // The keyboard is back on the new card: Enter adds its sibling.
+  // The keyboard is back on the new card (a frame later): Enter adds its sibling.
+  await expect(page.locator(".react-flow__node.selected")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(editor).toBeFocused();
   await page.keyboard.type("Sibling");

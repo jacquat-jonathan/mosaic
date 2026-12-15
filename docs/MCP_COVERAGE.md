@@ -64,7 +64,7 @@ per write:
 
 | Class | Tools | Without `--may-change` | With `--may-change` |
 |---|---|---|---|
-| Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_version`, `outline`, `search`, `query`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
+| Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
 | Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
 | Empty folder | `create_folder` (and the destination `move_files` makes) | Direct, unless the folder is read-only or in review: **refused**, since an empty folder can't be proposed (a proposed file brings its folder when accepted) | Direct only inside the listed paths; elsewhere **refused** |
 | Derived index | `rebuild_index` | Direct | Direct (no scope) |
@@ -402,6 +402,7 @@ names in Notes are proposals for the slice, not commitments.
 | `delete_path` | `delete_file` | |
 | `file_history` | `file_history` | |
 | `unlinked_mentions` | `list_unlinked_mentions` | |
+| `similar_notes` | `similar_notes` | |
 | `print_window` | excluded (window: printing) | |
 | `link_mention` | `link_mention` | |
 | `get_agent_rules` | `get_agent_rules` | read only; rules in hidden folders are only counted |

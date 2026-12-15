@@ -676,6 +676,16 @@ fn unlinked_mentions(state: State<AppState>, path: String) -> CmdResult<Vec<Ment
 
 #[tauri::command(async)]
 #[specta::specta]
+fn similar_notes(
+    state: State<AppState>,
+    path: String,
+    limit: Option<usize>,
+) -> CmdResult<Vec<mosaic_core::index::SimilarNote>> {
+    state.get()?.links.similar_notes(&path, limit.unwrap_or(10))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 fn link_mention(
     state: State<AppState>,
     source: String,
@@ -1214,6 +1224,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             delete_path,
             file_history,
             unlinked_mentions,
+            similar_notes,
             print_window,
             link_mention,
             get_agent_rules,

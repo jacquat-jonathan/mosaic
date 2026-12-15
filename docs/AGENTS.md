@@ -134,6 +134,8 @@ still apply. Unknown placeholders are preserved; supported ones are `{{title}}`,
   [[file.pdf#page=2|p. 2]]
   ```
   Keep that shape when you edit the note: the viewer marks each quote on the page its link names.
+  `search` also finds a PDF's text: a hit in a PDF has the `page` of its match, and a hit inside such a
+  quote has the `pdf` and `page` it quotes. Scanned PDFs (no text layer) are found by name only.
 - Tags: `#tag`, nested `#area/work`.
 - Block ids: end a line with ` ^my-id` to make it linkable.
 - Tasks: `- [ ] todo`, `- [x] done`. These are Markdown tasks used by note queries, daily-note tools
@@ -329,6 +331,9 @@ write the annotation by hand.
 ## Links, aliases and moves
 
 - `list_aliases` lists every frontmatter alias and the note it names; `[[Alias]]` opens that note.
+- `similar_notes` ranks notes related to a note (links either way, notes linked from the same note,
+  shared link targets, links of links, shared tags, the same folder, distinctive shared words), each with
+  its first line and the reasons. Notes on the same topic in other words don't rank: compare titles too.
 - `list_unlinked_mentions` finds notes that name a note (its title or an alias) in plain text without
   linking to it. `link_mention` turns one into `[[Note]]` (or `[[Note|words]]`) on that line.
 - `rename` and `move_files` rewrite links to follow a move. If some notes couldn't be updated (or Mosaic

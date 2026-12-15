@@ -17,6 +17,7 @@ pub mod kind;
 pub mod links;
 pub mod mcp_setup;
 pub mod parse;
+pub mod pdf_text;
 pub mod planner;
 pub mod preferences;
 pub mod query;

@@ -152,6 +152,12 @@ enum Cmd {
     Mkdir { path: String },
     /// Notes linking to a file.
     Backlinks { path: String },
+    /// Notes related to a note (links, co-citation, tags, folder, distinctive words), best first.
+    Similar {
+        path: String,
+        #[arg(short, long, default_value_t = 10)]
+        limit: usize,
+    },
     /// All tags with counts.
     Tags,
     /// Title, headings, frontmatter, links and backlinks of a file.
@@ -563,6 +569,7 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Days { .. }
             | Cmd::CarryOver { .. }
             | Cmd::Backlinks { .. }
+            | Cmd::Similar { .. }
             | Cmd::Tags
             | Cmd::Outline { .. }
             | Cmd::Rename { .. }
@@ -620,7 +627,15 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Search { query, limit } => {
             print(json, &marked(ws.search(&query.join(" "), limit)?), |hits| {
                 hits.iter()
-                    .map(|h| format!("{}\n    {}", h.path, h.snippet.replace('\n', " ")))
+                    .map(|h| {
+                        // A PDF's page, or the PDF page a highlight quotes.
+                        let at = match (&h.pdf, h.page) {
+                            (Some(pdf), Some(page)) => format!("  ({pdf}, p. {page})"),
+                            (None, Some(page)) => format!("  (p. {page})"),
+                            _ => String::new(),
+                        };
+                        format!("{}{at}\n    {}", h.path, h.snippet.replace('\n', " "))
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
             })
@@ -846,6 +861,15 @@ fn run(cli: Cli) -> Result<()> {
             ws.files.mkdir(&path)?;
             print(json, &serde_json::json!({ "created": path }), |_| {
                 format!("created folder {path}")
+            })
+        }
+        Cmd::Similar { path, limit } => {
+            print(json, &ws.links.similar_notes(&path, limit)?, |notes| {
+                notes
+                    .iter()
+                    .map(|n| format!("{}  ({})", n.path, n.reasons.join("; ")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
             })
         }
         Cmd::Backlinks { path } => print(json, &ws.links.backlinks(&path)?, |bs| {

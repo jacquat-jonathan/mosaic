@@ -79,3 +79,14 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.mosaic-ds.search-panel .search-result-page {
+  margin-inline-start: var(--mds-space-2);
+  font-weight: normal;
+}
+.mosaic-ds.search-panel .search-result-pdf {
+  margin: 0 var(--mds-space-3) var(--mds-space-2);
+  font-size: var(--mds-text-small);
+  max-width: calc(100% - 2 * var(--mds-space-3));
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

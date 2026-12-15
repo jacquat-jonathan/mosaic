@@ -90,7 +90,7 @@ export class RenderedBlockWidget extends WidgetType {
           markdownLink = markdown;
           return target;
         },
-        openNote: (target, newTab) => this.ctx.openLink(target, newTab, markdownLink),
+        openNote: (target, newTab, subpath) => this.ctx.openLink(target, newTab, markdownLink, subpath),
       });
       if (linked) e.stopPropagation();
     });

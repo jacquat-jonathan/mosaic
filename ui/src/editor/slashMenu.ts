@@ -20,7 +20,51 @@ export interface Insertion {
   inline?: boolean;
   /** A block that starts a line and takes the text after the caret as its content (headings, lists). */
   wraps?: boolean;
+  /** Its own edit, for options that change more than the command's place (a footnote). */
+  edit?: (state: EditorState, slash: number, to: number) => SlashChange;
 }
+
+interface SlashChange {
+  changes: { from: number; to?: number; insert: string } | { from: number; to?: number; insert: string }[];
+  selection: { anchor: number; head?: number };
+}
+
+/**
+ * A footnote: `[^n]` where the command is (n the next number no footnote uses yet), and its definition
+ * `[^n]: ` on a new line at the end of the note, where the caret goes to write it.
+ */
+export function footnoteEdit(state: EditorState, slash: number, to: number): SlashChange {
+  const doc = state.doc.toString();
+  const used = [...doc.matchAll(/\[\^(\d+)\]/g)].map((m) => Number(m[1]));
+  const n = Math.max(0, ...used) + 1;
+  const ref = `[^${n}]`;
+  const after = doc.slice(0, slash) + ref + doc.slice(to);
+  const lastLine = after.trimEnd().split("\n").at(-1) ?? "";
+  // Definitions follow each other line by line; the first one is set off from the text by a blank line.
+  const gap = /^\[\^[^\]]+\]:/.test(lastLine) ? "\n" : "\n\n";
+  const tail = doc.endsWith("\n") ? gap.slice(1) : gap;
+  const def = `${tail}[^${n}]: `;
+  const length = doc.length - (to - slash) + ref.length + def.length;
+  return {
+    changes: [
+      { from: slash, to, insert: ref },
+      { from: doc.length, insert: def },
+    ],
+    selection: { anchor: length },
+  };
+}
+
+const footnote: Insertion = {
+  label: "Footnote",
+  detail: "Add a numbered note at the end",
+  group: "Links & media",
+  icon: "¹",
+  text: "[^1]",
+  cursor: 4,
+  hint: "[^1]",
+  inline: true,
+  edit: footnoteEdit,
+};
 
 const panel = (type: string, label: string, detail: string, icon: string): Insertion => {
   const text = `> [!${type}]\n> `;
@@ -290,8 +334,9 @@ export function slashAt(state: EditorState, pos: number): SlashCommand | null {
 }
 
 /** The text and caret/selection a slash option produces at the command. */
-export function slashEdit(state: EditorState, command: SlashCommand, item: Insertion, to: number) {
+export function slashEdit(state: EditorState, command: SlashCommand, item: Insertion, to: number): SlashChange {
   const { slash, midLine, continuation } = command;
+  if (item.edit) return item.edit(state, slash, to);
   if (item.inline) {
     const selection = item.select
       ? { anchor: slash + item.select[0], head: slash + item.select[1] }
@@ -332,7 +377,7 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
     from: command.slash + 1,
     // Keep the menu open while the filter still is a command; mid-line a leading space closes it.
     validFor: command.midLine ? /^(?:[\w-][\w -]*)?$/ : /^[\w -]*$/,
-    options: [...insertions, ...dateInsertions()].map((item) => ({
+    options: [...insertions, footnote, ...dateInsertions()].map((item) => ({
       label: item.label,
       detail: item.detail,
       section: sections[item.group] ?? item.group,

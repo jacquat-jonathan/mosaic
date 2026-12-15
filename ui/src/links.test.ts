@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { linkLabel, linkMatches, linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "./links";
+import {
+  linkLabel,
+  linkMatches,
+  linkTextFor,
+  markdownUrlFor,
+  parseWikiLink,
+  pdfPage,
+  resolveLink,
+  wikiSafe,
+} from "./links";
 import { isTextKind, kindOf } from "./ipc/kinds";
 import type { Entry } from "./ipc/types";
 import shared from "../../fixtures/links.json";
@@ -104,4 +113,18 @@ test("resolving many links reads the file list once, not once per link", () => {
   expect(reads).toBeLessThanOrEqual(list.length);
   // A new array (the vault changed) is indexed afresh.
   expect(resolveLink("Added", [...list, ...files("Added.md")], null)).toBe("Added.md");
+});
+
+test("a #page=N subpath on a PDF names a page: it resolves to the PDF and labels as the page", () => {
+  const link = parseWikiLink("Docs/sample.pdf#page=2");
+  expect(link).toEqual({ target: "Docs/sample.pdf", heading: "page=2", block: null, alias: null });
+  expect(resolveLink(link.target, files("Docs/sample.pdf"), "Docs/sample highlights.md")).toBe("Docs/sample.pdf");
+  expect(pdfPage(link.heading)).toBe(2);
+  expect(linkLabel(link)).toBe("sample.pdf › p. 2");
+  expect(linkLabel(parseWikiLink("sample.pdf#page=2|p. 2"))).toBe("p. 2");
+  // Anything else stays a heading.
+  expect(linkLabel(parseWikiLink("Note#page=2"))).toBe("Note › page=2");
+  for (const other of [null, "", "page=0", "page=", "page=x", "Page 2", "page=2&zoom=3"])
+    expect(pdfPage(other)).toBeNull();
+  expect(pdfPage("PAGE=12")).toBe(12);
 });

@@ -5,6 +5,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { editorContextFor } from "./MarkdownEditor";
+import { usePdfJumps } from "./pdfJump";
 
 const entries = (...paths: string[]): Entry[] =>
   paths.map((path) => ({ path, name: path.split("/").pop()!, is_dir: false, kind: null, size: 0, mtime: 0 }));
@@ -22,6 +23,23 @@ test("a Markdown link click resolves relative to the note and keeps # in file na
   // A wikilink still splits off the heading, and an exact vault path wins for it, as in the index.
   await ctx.openLink("Note#Section", false);
   expect(open).toHaveBeenLastCalledWith("Note.md", expect.anything());
+});
+
+test("a link to a PDF page opens the PDF there, a Markdown link's #heading still opens the note", async () => {
+  useVault.setState({ entries: entries("Docs/sample.pdf", "Docs/Guide.md", "A.md"), aliases: [] });
+  usePdfJumps.setState({ jumps: {} });
+  const open = vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue(undefined);
+  const ctx = editorContextFor("A.md");
+  await ctx.openLink("Docs/sample.pdf", false, true, "page=2");
+  expect(open).toHaveBeenLastCalledWith("Docs/sample.pdf", expect.anything());
+  expect(usePdfJumps.getState().jumps["Docs/sample.pdf"]?.page).toBe(2);
+  await ctx.openLink("sample.pdf#page=4", false);
+  expect(usePdfJumps.getState().jumps["Docs/sample.pdf"]?.page).toBe(4);
+  usePdfJumps.setState({ jumps: {} });
+  await ctx.openLink("Docs/sample.pdf", false, true, null);
+  await ctx.openLink("Docs/Guide.md", false, true, "page=2");
+  expect(open).toHaveBeenLastCalledWith("Docs/Guide.md", expect.anything());
+  expect(usePdfJumps.getState().jumps).toEqual({});
 });
 
 test("an ambiguous wikilink opens the nearest note and offers the others", async () => {

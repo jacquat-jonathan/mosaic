@@ -3,7 +3,7 @@ import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { CompletionContext, type CompletionSection } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
-import { formatDate, formatDateTime, slashCompletion } from "./slashMenu";
+import { footnoteEdit, formatDate, formatDateTime, slashCompletion } from "./slashMenu";
 
 function completion(doc: string, pos = doc.length, readOnly = false) {
   const state = EditorState.create({
@@ -225,4 +225,20 @@ test("the date options insert the current date, and show it before you choose", 
   expect(run("Meeting on /date|", "Date")).toBe("Meeting on 10.12.2026|");
   expect(run("Sent /date| to Bob", "Date and time")).toBe("Sent 10.12.2026 14:30| to Bob");
   expect(run("/date|", "Date")).toBe("10.12.2026|");
+});
+
+test("Footnote inserts the next free number and its definition at the end, with the caret there", () => {
+  const { state } = apply("Footnote");
+  expect(state.doc.toString()).toBe("Before\n\n[^1]\n\n[^1]: ");
+  expect(state.selection.main.head).toBe(state.doc.length);
+  const edited = (doc: string, at: number) => {
+    const s = EditorState.create({ doc });
+    return s.update(footnoteEdit(s, at, at + 1)).state;
+  };
+  // Mid-line, after earlier footnotes: the next number, its definition under the others.
+  const doc = "Claim[^1] and more /\n\n[^1]: Source\n";
+  const next = edited(doc, doc.indexOf("/"));
+  expect(next.doc.toString()).toBe("Claim[^1] and more [^2]\n\n[^1]: Source\n[^2]: ");
+  expect(next.selection.main.head).toBe(next.doc.length);
+  expect(edited("Text /", 5).doc.toString()).toBe("Text [^1]\n\n[^1]: ");
 });

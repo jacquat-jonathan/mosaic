@@ -151,6 +151,14 @@
   font-family: var(--mds-font-mono, ui-monospace, monospace);
   font-size: var(--mds-text-small);
 }
+/* "AI notes · N": the note's notes for the AI, at the toolbar's end. */
+.mosaic-ds .note-toolbar .note-toolbar-ai-notes {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+  white-space: nowrap;
+}
 .mosaic-ds .note-toolbar-divider {
   flex: none;
   width: 1px;

@@ -3,10 +3,11 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { cursorCharLeft } from "@codemirror/commands";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
 import { blockRenderers } from "./blocks";
-import { livePreview, refreshPreview, selectionTouches } from "./livePreview";
+import { livePreview, pdfEmbed, refreshPreview, selectionTouches } from "./livePreview";
 
 function state(anchor: number, head = anchor) {
   return EditorState.create({ doc: "abcd", selection: { anchor, head } });
@@ -490,10 +491,37 @@ test("clicking a rendered Markdown link opens its decoded path as a Markdown lin
     view.dispatch({ selection: { anchor: doc.indexOf("End") } });
     const link = view.dom.querySelector<HTMLElement>(".cm-link")!;
     link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true);
+    expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true, "Intro");
   } finally {
     view.destroy();
   }
+});
+
+test("clicking a Markdown link to a PDF page passes the page on", () => {
+  const doc = "See [p. 2](Docs/sample.pdf#page=2) and [all](<Docs/sample.pdf>)\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const [page, all] = view.dom.querySelectorAll<HTMLElement>(".cm-link");
+    const openLink = view.state.facet(editorContext).openLink;
+    page.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(openLink).toHaveBeenLastCalledWith("Docs/sample.pdf", false, true, "page=2");
+    all.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(openLink).toHaveBeenLastCalledWith("Docs/sample.pdf", false, true, null);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a PDF embed with #page=N starts at that page; one without starts at the first", () => {
+  const paged = pdfEmbed("Docs/sample.pdf", 2);
+  const plain = pdfEmbed("Docs/sample.pdf", null);
+  expect(paged.render().props).toMatchObject({ path: "Docs/sample.pdf", maxPages: 3, compact: true, startPage: 2 });
+  expect(plain.render().props).toMatchObject({ path: "Docs/sample.pdf", maxPages: 3, compact: true });
+  expect((plain.render().props as { startPage?: number }).startPage).toBeUndefined();
+  // Changing the page redraws the embed.
+  expect(paged.eq(plain)).toBe(false);
+  expect(paged.eq(pdfEmbed("Docs/sample.pdf", 2))).toBe(true);
 });
 
 test("typing above an image, a rendered block or a task keeps their drawing instead of redrawing it", () => {
@@ -582,6 +610,117 @@ test("an inline data: image shows as the image, and a remote one doesn't dump it
     expect(missing.textContent).toContain("Remote image not loaded");
     expect(missing.textContent!.length).toBeLessThan(140);
     expect(view.dom.textContent).not.toContain("iVBORiVBOR");
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a note for the AI shows as a bar with Edit and Remove, and the caret steps over its line", async () => {
+  const { useUi } = await import("../state/ui");
+  const note = "<!-- ai: Make this &gt; shorter -->";
+  const doc = `Intro\n\n${note}\nThe paragraph.\n\nEnd\n`;
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const bar = view.dom.querySelector<HTMLElement>(".cm-ai-note")!;
+    expect(bar.textContent).toContain("Note for the AI:Make this > shorter");
+    expect(view.dom.textContent).not.toContain("<!--");
+    // The note stays drawn with the caret right below it, and arrows skip its source and the line break
+    // before it, so the caret never rests at the start of its line.
+    const below = doc.indexOf("The paragraph.");
+    view.dispatch({ selection: { anchor: below } });
+    expect(view.dom.querySelector(".cm-ai-note")).not.toBeNull();
+    expect(view.moveByChar(EditorSelection.cursor(below), false).head).toBe(doc.indexOf(note) - 1);
+    expect(view.moveByChar(EditorSelection.cursor(doc.indexOf(note) - 1), true).head).toBe(below);
+
+    vi.spyOn(useUi.getState(), "askText").mockResolvedValueOnce("Make it -- punchy");
+    const [edit, remove] = [...view.dom.querySelectorAll<HTMLButtonElement>(".cm-ai-note button")];
+    edit.click();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("<!-- ai: Make it &#45;- punchy -->"));
+    view.dom.querySelector<HTMLButtonElement>(".cm-ai-note button:last-child")!.click();
+    expect(view.state.doc.toString()).toBe("Intro\n\nThe paragraph.\n\nEnd\n");
+    expect(remove.isConnected).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("typing next to a note for the AI's hidden line never changes the note", () => {
+  const note = "<!-- ai: Keep me -->";
+  const type = (view: EditorView, text: string) =>
+    view.dispatch({ ...view.state.replaceSelection(text), userEvent: "input.type" });
+  // ArrowLeft from the block below, then typing: the text goes on the line above.
+  let view = tableView(`Intro\n${note}\nThe paragraph.\n`);
+  try {
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("The paragraph.") } });
+    expect(cursorCharLeft(view)).toBe(true);
+    type(view, "!");
+    expect(view.state.doc.toString()).toBe(`Intro!\n${note}\nThe paragraph.\n`);
+  } finally {
+    view.destroy();
+  }
+  // At the very top of the note the caret can rest before the note: typing gets a line of its own.
+  view = tableView(`${note}\nThe paragraph.\n`);
+  try {
+    view.dispatch({ selection: { anchor: 0 } });
+    type(view, "H");
+    type(view, "i");
+    expect(view.state.doc.toString()).toBe(`Hi\n${note}\nThe paragraph.\n`);
+    expect(view.state.selection.main.head).toBe(2);
+    expect(view.dom.querySelector(".cm-ai-note")).not.toBeNull();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("Add note for the AI puts the note above the block at the caret", async () => {
+  const { useUi } = await import("../state/ui");
+  const { addAiNote } = await import("./aiNotes");
+  const doc = "# Title\n\nFirst line\nsecond line\n\n- one\n- two\n";
+  const view = tableView(doc);
+  try {
+    vi.spyOn(useUi.getState(), "askText").mockResolvedValue("Tighten this");
+    view.dispatch({ selection: { anchor: doc.indexOf("second") + 3 } });
+    expect(addAiNote(view)).toBe(true);
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("Tighten"));
+    expect(view.state.doc.toString()).toBe(
+      "# Title\n\n<!-- ai: Tighten this -->\nFirst line\nsecond line\n\n- one\n- two\n",
+    );
+    // On a blank line, the next block; in a list, the whole list.
+    const next = view.state.doc.toString();
+    view.dispatch({ selection: { anchor: next.indexOf("- two") + 4 } });
+    addAiNote(view);
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("\n<!-- ai: Tighten this -->\n- one"));
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    const message = vi.spyOn(useUi.getState(), "showMessage");
+    expect(addAiNote(view)).toBe(false);
+    expect(message).toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("footnote references show as superscripts with their text, and definitions as muted lines", () => {
+  const doc = "A claim[^src] here.\n\n[^src]: The source, page 4\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const refs = [...view.dom.querySelectorAll<HTMLElement>(".cm-footnote-ref")];
+    expect(refs.map((r) => r.textContent)).toEqual(["src", "src"]);
+    expect(refs[0].title).toBe("The source, page 4");
+    // The definition's `[^`, `]:` and the space after it are hidden: `¹ text`.
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("srcThe source, page 4");
+    expect(view.dom.querySelector(".cm-link")).toBeNull();
+    // The source stays editable: with the caret on it, the brackets show.
+    view.dispatch({ selection: { anchor: doc.indexOf("[^src]") + 2 } });
+    expect(view.dom.querySelector(".cm-footnote-ref")?.textContent).toBe("[^src]");
+    // With the caret anywhere on the definition line, its whole marker shows.
+    view.dispatch({ selection: { anchor: doc.indexOf("page 4") } });
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("[^src]: The source, page 4");
+    view.dispatch({ selection: { anchor: doc.indexOf("page 4") + "page 4".length } });
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("[^src]: The source, page 4");
   } finally {
     view.destroy();
   }

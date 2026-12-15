@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { LinkGraph } from "../ipc/types";
-import { adjacency, filterGraph, LAYOUT_WORK, layout, localGraph } from "./graph";
+import { adjacency, filterGraph, graphFolders, graphTags, LAYOUT_WORK, layout, localGraph } from "./graph";
 
 const note = (id: string) => ({ id, path: id, title: id.replace(/\.md$/, ""), missing: false });
 const graph: LinkGraph = {
@@ -44,6 +44,50 @@ test("filters drop missing notes and notes without links, but never the kept not
   expect(ids(linked)).toEqual(["A.md", "B.md", "C.md", "D.md"]);
   expect(linked.edges).toHaveLength(3);
   expect(ids(filterGraph(graph, { orphans: false, missing: false }, "Lonely.md"))).toContain("Lonely.md");
+});
+
+test("folder and tag filters keep the notes matching both and the links among them", () => {
+  const tagged = (id: string, ...tags: string[]) => ({ ...note(id), tags });
+  const g: LinkGraph = {
+    nodes: [
+      tagged("Work/A.md", "project"),
+      tagged("Work/Deep/B.md", "Project", "idea"),
+      tagged("Home/C.md", "project"),
+      tagged("Workshop/D.md", "project"),
+      tagged("E.md"),
+      { id: "missing:ghost", path: null, title: "Ghost", missing: true, tags: [] },
+    ],
+    edges: [
+      { source: "Work/A.md", target: "Work/Deep/B.md" },
+      { source: "Work/A.md", target: "Home/C.md" },
+      { source: "Work/A.md", target: "missing:ghost" },
+      { source: "E.md", target: "Work/A.md" },
+    ],
+  };
+  expect(graphFolders(g)).toEqual(["Home", "Work", "Work/Deep", "Workshop"]);
+  expect(graphTags(g)).toEqual([
+    { tag: "project", count: 4 },
+    { tag: "idea", count: 1 },
+  ]);
+  const work = filterGraph(g, { orphans: true, missing: true, folder: "Work" });
+  expect(ids(work)).toEqual(["Work/A.md", "Work/Deep/B.md"]);
+  expect(work.edges).toEqual([{ source: "Work/A.md", target: "Work/Deep/B.md" }]);
+  expect(ids(filterGraph(g, { orphans: true, missing: true, tag: "PROJECT" }))).toEqual([
+    "Work/A.md",
+    "Work/Deep/B.md",
+    "Home/C.md",
+    "Workshop/D.md",
+  ]);
+  expect(ids(filterGraph(g, { orphans: true, missing: true, folder: "Work", tag: "idea" }))).toEqual([
+    "Work/Deep/B.md",
+  ]);
+  // Workshop/D has no links, so it goes; the kept note stays although it has no tag.
+  expect(ids(filterGraph(g, { orphans: false, missing: false, tag: "project" }, "E.md"))).toEqual([
+    "Work/A.md",
+    "Work/Deep/B.md",
+    "Home/C.md",
+    "E.md",
+  ]);
 });
 
 test("adjacency ignores direction", () => {

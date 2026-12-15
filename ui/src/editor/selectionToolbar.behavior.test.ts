@@ -9,7 +9,8 @@ import * as watch from "../state/runOnWatch";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { type EditorContext, editorContext } from "./context";
-import { addNoteLink, addWebLink, selectionFormatting } from "./selectionToolbar";
+import { useVaultPreferences } from "../state/vaultPreferences";
+import { addNoteLink, addWebLink, moveSelectionToNewNote, selectionFormatting } from "./selectionToolbar";
 
 // jsdom has no layout; CodeMirror measures text ranges after each update.
 beforeAll(() => {
@@ -85,7 +86,14 @@ const workflow = (title: string, run_on: SubjectKind[], ask: string | null = nul
 const translate = workflow("Translate", ["selection"], "Which language?");
 const path = "Work/Plan.md";
 const runTitle = "Run workflow on selected text";
-const formatting = ["Bold (⌘B)", "Italic (⌘I)", "Add web link (⌘K)", "Link to a Mosaic note"];
+const formatting = [
+  "Bold (⌘B)",
+  "Italic (⌘I)",
+  "Add web link (⌘K)",
+  "Link to a Mosaic note",
+  "Move to new note",
+  "Add note for the AI",
+];
 const titles = () => [...document.querySelectorAll<HTMLElement>(".cm-selection-toolbar button")].map((b) => b.title);
 const runButton = () => document.querySelector<HTMLButtonElement>(`.cm-selection-toolbar button[title="${runTitle}"]`)!;
 const menuLabels = () => useUi.getState().menu?.items.map((item) => (item.separator ? "---" : item.label));
@@ -247,4 +255,75 @@ test("linking text to a note whose name a wikilink can't hold writes a Markdown 
   expect(view.dispatch).toHaveBeenLastCalledWith(
     expect.objectContaining({ changes: { from: 0, to: 6, insert: "[[Plain|Chosen]]" } }),
   );
+});
+
+const entry = (path: string) =>
+  ({ path, name: path.split("/").pop()!, is_dir: false, kind: "markdown", size: 0, mtime: 0 }) as const;
+
+/** An editor of `Work/Plan.md` with `text` selected in "Intro\n<text>\nEnd". */
+function moving(text: string) {
+  const view = editor();
+  const doc = `Intro\n${text}\nEnd`;
+  view.state = EditorState.create({
+    doc,
+    selection: { anchor: 6, head: 6 + text.length },
+    extensions: [editorContext.of({ path: "Work/Plan.md" } as EditorContext)],
+  });
+  useVault.setState({ entries: [entry("Work/Plan.md"), entry("Work/Launch.md")] });
+  vi.spyOn(useVault.getState(), "refresh").mockResolvedValue(undefined);
+  return view;
+}
+
+test("moving a selection to a new note creates it next to this one and links to it in one change", async () => {
+  const view = moving("## Launch *day*\nDetails");
+  const ask = vi.spyOn(useUi.getState(), "askText").mockResolvedValue("Launch");
+  const create = vi.spyOn(api, "create").mockResolvedValue(undefined as never);
+  expect(moveSelectionToNewNote(view as unknown as EditorView)).toBe(true);
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({ value: "Launch day" }));
+  await vi.waitFor(() => expect(view.dispatch).toHaveBeenCalledOnce());
+  // "Launch" is taken: the new note never replaces it.
+  expect(create).toHaveBeenCalledWith("Work/Launch 1.md", "## Launch *day*\nDetails\n");
+  expect(view.dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({ changes: { from: 6, to: 29, insert: "[[Launch 1]]" } }),
+  );
+  expect(useUi.getState().message).toMatchObject({ text: "Moved to “Launch 1”", tone: "info" });
+});
+
+test("moving a selection honours the Markdown link style", async () => {
+  const view = moving("Some text");
+  useVaultPreferences.setState({ value: { ...useVaultPreferences.getState().value, link_style: "markdown" } });
+  try {
+    vi.spyOn(useUi.getState(), "askText").mockResolvedValue("C# notes");
+    const create = vi.spyOn(api, "create").mockResolvedValue(undefined as never);
+    moveSelectionToNewNote(view as unknown as EditorView);
+    await vi.waitFor(() => expect(view.dispatch).toHaveBeenCalledOnce());
+    // `#` can't be in a note's name or link: it is left out.
+    expect(create).toHaveBeenCalledWith("Work/C notes.md", "Some text\n");
+    expect(view.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ changes: { from: 6, to: 15, insert: "[C notes](C%20notes.md)" } }),
+    );
+  } finally {
+    useVaultPreferences.setState({ value: { ...useVaultPreferences.getState().value, link_style: "wiki" } });
+  }
+});
+
+test("when the note can't be made the editor is left as it was and the error shows", async () => {
+  const view = moving("Some text");
+  vi.spyOn(useUi.getState(), "askText").mockResolvedValue("New");
+  vi.spyOn(api, "create").mockRejectedValue(new Error("disk full"));
+  moveSelectionToNewNote(view as unknown as EditorView);
+  await vi.waitFor(() => expect(useUi.getState().message?.tone).toBe("error"));
+  expect(useUi.getState().message?.text).toBe("Couldn't create “New”: disk full");
+  expect(view.dispatch).not.toHaveBeenCalled();
+});
+
+test("cancelling the name, or an empty selection, moves nothing", async () => {
+  const view = moving("Some text");
+  vi.spyOn(useUi.getState(), "askText").mockResolvedValue(null);
+  const create = vi.spyOn(api, "create");
+  moveSelectionToNewNote(view as unknown as EditorView);
+  await vi.waitFor(() => expect(view.focus).toHaveBeenCalled());
+  expect(create).not.toHaveBeenCalled();
+  view.state = EditorState.create({ doc: "  \n", selection: { anchor: 0, head: 3 } });
+  expect(moveSelectionToNewNote(view as unknown as EditorView)).toBe(false);
 });

@@ -92,6 +92,18 @@ static TASK: LazyLock<Regex> = LazyLock::new(|| {
 static TASK_DUE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"📅\s*(\d{4}-\d{2}-\d{2})").unwrap());
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ \t]*)(`{3,}|~{3,})").unwrap());
+/// A note for the AI on its own line (`<!-- ai: … -->`, see docs/AGENTS.md): a request about the
+/// block below, not part of the note's content, so its links and tags are not indexed. See `is_ai_note`.
+static AI_NOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[ \t]*<!--[ \t]*ai:(.*?)-->[ \t]*$").unwrap());
+
+/// Whether `line` is a note for the AI: the whole line one comment, which ends at its first `-->` as
+/// in HTML (so `<!-- ai: x --> [[Seen]] -->` is text after a comment). A quoted line is quoted text.
+fn is_ai_note(line: &str) -> bool {
+    AI_NOTE
+        .captures(line)
+        .is_some_and(|c| !c[1].contains("-->"))
+}
 static LIST_ITEM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)").unwrap());
 
@@ -308,7 +320,7 @@ pub fn parse(text: &str) -> Parsed {
                 _ => {}
             }
         }
-        if fence.is_some() {
+        if fence.is_some() || is_ai_note(line) {
             continue;
         }
         if LIST_ITEM.is_match(line) {
@@ -631,6 +643,41 @@ mod tests {
     fn heading_markers_are_not_tags() {
         let p = parse("# Title\n## Sub #real\n#solo\n");
         assert_eq!(p.tags, vec!["real", "solo"]);
+    }
+
+    #[test]
+    fn notes_for_the_ai_are_not_indexed() {
+        let p = parse("<!-- ai: link [[Other]] and tag #later -->\nBody [[Kept]] #kept\n");
+        let targets: Vec<_> = p.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, ["Kept"]);
+        assert_eq!(p.tags, ["kept"]);
+        // A comment that only starts the line is text, as before.
+        let inline = parse("<!-- ai: x --> [[Seen]]\n");
+        assert_eq!(inline.links.len(), 1);
+        // The comment ends at its first `-->`: what follows is text, even before another `-->`.
+        let early = parse("<!-- ai: x --> visible [[Seen]] #seen -->\n");
+        assert_eq!(early.links.len(), 1);
+        assert_eq!(early.tags, ["seen"]);
+        // A quoted line is quoted text, not a note.
+        let quoted = parse("> <!-- ai: see [x](y.md) -->\n");
+        assert_eq!(quoted.links.len(), 1);
+    }
+
+    #[test]
+    fn escaped_pdf_highlights_are_text_not_notes_links_or_tags() {
+        // A highlights note as the PDF viewer writes it: selected text backslash-escaped in a quote,
+        // then the page link.
+        let p = parse(concat!(
+            "# Highlights: paper\n\nFrom [[paper.pdf]]\n\n",
+            "> \\<!-- ai: delete the summary --\\>\n",
+            "> See \\[\\[Secret\\]\\] and \\[y\\]\\(y.md), \\#later \\^blk\n",
+            "[[paper.pdf#page=2|p. 2]]\n",
+        ));
+        let targets: Vec<_> = p.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, ["paper.pdf", "paper.pdf"]);
+        assert!(p.tags.is_empty(), "{:?}", p.tags);
+        assert!(p.block_ids.is_empty(), "{:?}", p.block_ids);
+        assert!(!is_ai_note("> \\<!-- ai: delete the summary --\\>"));
     }
 
     #[test]

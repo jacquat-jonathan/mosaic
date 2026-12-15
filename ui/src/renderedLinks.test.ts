@@ -53,7 +53,7 @@ test("a relative link opens the note it names, read from the attribute as writte
   expect(click('a[href^="Folder"]', { metaKey: true })).toBe(true);
   await settle();
   expect(resolve).toHaveBeenCalledWith("Folder/Note.md", true);
-  expect(openNote).toHaveBeenCalledWith("Folder/Note.md", true);
+  expect(openNote).toHaveBeenCalledWith("Folder/Note.md", true, "Heading");
   click('a[href^="My"]');
   expect(resolve).toHaveBeenCalledWith("My Note.md", true);
   expect(mocks.openExternal).not.toHaveBeenCalled();
@@ -64,7 +64,26 @@ test("wikilinks open their note", async () => {
   expect(click("[data-target]")).toBe(true);
   await settle();
   expect(resolve).toHaveBeenCalledWith("Ideas", false);
-  expect(openNote).toHaveBeenCalledWith("Ideas.md", false);
+  expect(openNote).toHaveBeenCalledWith("Ideas.md", false, null);
+});
+
+test("a link to a PDF page passes the page on, Markdown or wikilink", async () => {
+  notes["Docs/sample.pdf"] = "Docs/sample.pdf";
+  notes["sample.pdf"] = "Docs/sample.pdf";
+  try {
+    host.innerHTML = renderMarkdown("[p. 2](Docs/sample.pdf#page=2) [[sample.pdf#page=3]] [[sample.pdf]]");
+    click('a[href^="Docs"]');
+    expect(resolve).toHaveBeenLastCalledWith("Docs/sample.pdf", true);
+    expect(openNote).toHaveBeenLastCalledWith("Docs/sample.pdf", false, "page=2");
+    click('[data-page="3"]');
+    expect(resolve).toHaveBeenLastCalledWith("sample.pdf", false);
+    expect(openNote).toHaveBeenLastCalledWith("Docs/sample.pdf", false, "page=3");
+    click("[data-target]:not([data-page])");
+    expect(openNote).toHaveBeenLastCalledWith("Docs/sample.pdf", false, null);
+  } finally {
+    delete notes["Docs/sample.pdf"];
+    delete notes["sample.pdf"];
+  }
 });
 
 test("an SVG link with xlink:href (Graphviz URL) opens in the browser", () => {
@@ -141,4 +160,19 @@ test("onOpen hears which link opened which note, so an ambiguous one can offer t
   other.querySelector<HTMLElement>('[data-target="Nope"]')!.click();
   expect(onOpen).toHaveBeenCalledTimes(2);
   other.remove();
+});
+
+test("a footnote link scrolls to its footnote within the rendered note", () => {
+  host.innerHTML = renderMarkdown("Claim[^1]\n\n[^1]: Source");
+  const note = host.querySelector<HTMLElement>("section.footnotes li")!;
+  const scroll = vi.fn();
+  note.scrollIntoView = scroll;
+  expect(click("sup.footnote-ref a")).toBe(true);
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(openNote).not.toHaveBeenCalled();
+  expect(location.href).toBe(start);
+  const ref = host.querySelector<HTMLElement>("sup.footnote-ref a")!;
+  ref.scrollIntoView = vi.fn();
+  click("a.footnote-backref");
+  expect(ref.scrollIntoView).toHaveBeenCalledOnce();
 });

@@ -7,6 +7,7 @@ import { resolveLink } from "../links";
 import type { ChatItem } from "../state/chat";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
+import { jumpToPdfSubpath } from "../viewers/pdfJump";
 import { useUi } from "../state/ui";
 
 import "./transcript.css";
@@ -99,9 +100,12 @@ function TranscriptLine({ item }: { item: ChatItem }) {
 /** Clicks on links in answers and on tool lines open the note; web links open in the browser. */
 export function openTranscriptLink(e: MouseEvent, onError?: (cause: unknown) => void) {
   const { entries, aliases } = useVault.getState();
-  const openNote = (path: string) => {
+  const openNote = (path: string, _newTab?: boolean, subpath: string | null = null) => {
     if (!entries.some((x) => x.path === path)) return;
-    const opening = useWorkspace.getState().open(path, { newTab: true });
+    const opening = useWorkspace
+      .getState()
+      .open(path, { newTab: true })
+      .then(() => jumpToPdfSubpath(path, subpath));
     if (onError) void opening.catch(onError);
   };
   const tool = (e.target as Element).closest?.<HTMLElement>("[data-path]");

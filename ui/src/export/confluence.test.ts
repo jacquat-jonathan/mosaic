@@ -321,3 +321,12 @@ test("frontmatter is split off the body", () => {
   expect(splitFrontmatter("---\n---\nBody")).toEqual({ yaml: "", body: "Body" });
   expect(splitFrontmatter("No frontmatter\n---\n")).toEqual({ yaml: null, body: "No frontmatter\n---\n" });
 });
+
+test("footnotes become plain superscripts and a numbered list; notes for the AI are left out", () => {
+  const md = "<!-- ai: Shorten -->\nFirst[^b] and second[^a], missing[^x].\n\n[^a]: Alpha\n[^b]: Beta *bold*\n";
+  for (const html of [storage(md), paste(md)]) {
+    expect(html).toContain("First<sup>1</sup> and second<sup>2</sup>, missing[^x].");
+    expect(html).toMatch(/<hr\/?><ol><li>Beta <em>bold<\/em><\/li><li>Alpha<\/li><\/ol>$/);
+    expect(html).not.toContain("Shorten");
+  }
+});

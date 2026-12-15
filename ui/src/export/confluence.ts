@@ -20,7 +20,7 @@ import { parse as parseYaml } from "yaml";
 import { type CalloutHeader, type CalloutKind, parseCalloutHeader } from "../callouts";
 import { kindOf } from "../ipc/kinds";
 import { linkLabel, parseWikiLink } from "../links";
-import { highlight, mathBlock, mathInline } from "../markdown";
+import { aiNote, footnoteDef, footnoteRef, highlight, mathBlock, mathInline } from "../markdown";
 import { decodeLinkUrl, splitFrontmatter as splitNoteFrontmatter } from "../markdownSource";
 
 export type ConfluenceFlavor = "storage" | "paste";
@@ -61,7 +61,11 @@ const wikiLink: TokenizerAndRendererExtension = {
   renderer: () => "",
 };
 
-const lexer = new Marked({ gfm: true, breaks: false, extensions: [mathBlock, mathInline, highlight, wikiLink] });
+const lexer = new Marked({
+  gfm: true,
+  breaks: false,
+  extensions: [aiNote, footnoteDef, mathBlock, mathInline, highlight, footnoteRef, wikiLink],
+});
 
 const ENTITIES: Record<string, string> = {
   amp: "&",
@@ -193,11 +197,33 @@ const stripTags = (html: string) => decodeEntities(html.replace(/<!--[\s\S]*?-->
 class Writer {
   private readonly files: string[] = [];
   private taskId = 0;
+  /** Footnote definitions by lower-cased label, and the labels in order of first reference. */
+  private readonly notes = new Map<string, Token[]>();
+  private readonly noteOrder: string[] = [];
 
   constructor(
     private readonly flavor: ConfluenceFlavor,
     private readonly options: ConfluenceOptions,
   ) {}
+
+  /** Reads the footnote definitions first: a reference may come before its definition. */
+  collectFootnotes(tokens: Token[]) {
+    lexer.walkTokens(tokens, (t) => {
+      if (t.type !== "footnoteDef") return;
+      const def = t as Tokens.Generic;
+      const label = String(def.id).toLowerCase();
+      if (!this.notes.has(label)) this.notes.set(label, def.tokens ?? []);
+    });
+  }
+
+  /** The referenced footnotes as a numbered list after a rule, or "" when there are none. */
+  footnotes(): string {
+    const items: string[] = [];
+    // A footnote that references another adds it to the list.
+    for (let i = 0; i < this.noteOrder.length; i++)
+      items.push(`<li>${this.inline(this.notes.get(this.noteOrder[i]))}</li>`);
+    return items.length ? `${this.storage ? "<hr/>" : "<hr>"}<ol>${items.join("")}</ol>` : "";
+  }
 
   get attachments() {
     return [...this.files];
@@ -250,6 +276,10 @@ class Writer {
         return this.table(t as Tokens.Table);
       case "hr":
         return this.storage ? "<hr/>" : "<hr>";
+      // Listed at the end (`footnotes`); notes for the AI aren't for the page's readers.
+      case "footnoteDef":
+      case "aiNote":
+        return "";
       case "html": {
         const text = stripTags((t as Tokens.HTML).text).trim();
         return text ? `<p>${escapeText(text)}</p>` : "";
@@ -413,6 +443,13 @@ class Writer {
         return this.image(t as Tokens.Image);
       case "wikiLink":
         return this.wiki(t as unknown as WikiToken);
+      case "footnoteRef": {
+        const label = String((t as Tokens.Generic).id).toLowerCase();
+        if (!this.notes.has(label)) return escapeText(t.raw);
+        let n = this.noteOrder.indexOf(label) + 1;
+        if (!n) n = this.noteOrder.push(label);
+        return `<sup>${n}</sup>`;
+      }
       case "html":
         // Raw HTML could leave the page's XHTML unbalanced: only line breaks are kept; text between
         // tags is its own token.
@@ -567,6 +604,8 @@ export function toConfluence(
   const props = yaml ? writer.properties(yaml) : "";
   // Storage format puts each top-level block on its own line; Confluence ignores the line breaks.
   const separator = flavor === "storage" ? "\n" : "";
-  const html = [props, writer.blocks(lexer.lexer(body), separator)].filter(Boolean).join(separator);
+  const tokens = lexer.lexer(body);
+  writer.collectFootnotes(tokens);
+  const html = [props, writer.blocks(tokens, separator), writer.footnotes()].filter(Boolean).join(separator);
   return { html, attachments: writer.attachments };
 }

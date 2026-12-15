@@ -146,7 +146,7 @@ test("rendered blocks handle links, source replacement, async success and errors
   const widget = new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, 2);
   const element = widget.toDOM(view);
   element.querySelector("button")?.click();
-  expect(context.openLink).toHaveBeenCalledWith("Target", false, false);
+  expect(context.openLink).toHaveBeenCalledWith("Target", false, false, null);
   expect(view.dispatch).toHaveBeenCalledWith({ changes: { from: 2, to: 9, insert: "replacement" } });
   expect(widget.eq(new RenderedBlockWidget("coverage-sync", "diagram", context, false, undefined, 2))).toBe(true);
   expect(widget.ignoreEvent()).toBe(true);
@@ -361,7 +361,7 @@ test("links in a rendered block open Markdown links as Markdown links", () => {
   });
   const element = new RenderedBlockWidget("coverage-sync", "links", context, false).toDOM(view);
   element.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  expect(context.openLink).toHaveBeenLastCalledWith("C# tips.md", false, true);
+  expect(context.openLink).toHaveBeenLastCalledWith("C# tips.md", false, true, "Intro");
   element.querySelector("span")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  expect(context.openLink).toHaveBeenLastCalledWith("Note#Part", false, false);
+  expect(context.openLink).toHaveBeenLastCalledWith("Note#Part", false, false, null);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { decodeLinkUrl, markdownLinkPath, splitFrontmatter } from "./markdownSource";
+import { decodeLinkUrl, markdownLinkPath, markdownLinkSubpath, splitFrontmatter } from "./markdownSource";
 import { encodeUrlText } from "./links";
 import shared from "../../fixtures/links.json";
 
@@ -28,6 +28,10 @@ test("link URLs: every escape is decoded and malformed ones never throw", () => 
   expect(decodeLinkUrl("Notes/%E2%9C%93 done.md")).toBe("Notes/✓ done.md");
   expect(markdownLinkPath("<Sales 50%.png>")).toBe("Sales 50%.png");
   expect(markdownLinkPath("C%23%20tips.md#Heading")).toBe("C# tips.md");
+  expect(markdownLinkSubpath("C%23%20tips.md#My%20Heading")).toBe("My Heading");
+  expect(markdownLinkSubpath("<Docs/sample.pdf#page=2>")).toBe("page=2");
+  expect(markdownLinkSubpath("Docs/sample.pdf")).toBeNull();
+  expect(markdownLinkSubpath("Docs/sample.pdf#")).toBeNull();
 });
 
 test("decoding undoes the encoding links are written with", () => {

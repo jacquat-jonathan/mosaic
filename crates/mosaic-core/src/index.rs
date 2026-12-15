@@ -196,6 +196,10 @@ pub struct GraphNode {
     pub path: Option<String>,
     pub title: String,
     pub missing: bool,
+    /// The note's tags (frontmatter and inline, without `#`), each once whatever its case, as first
+    /// written; empty for a missing note.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// A link from one note to another (one edge however many times it links).
@@ -1582,6 +1586,29 @@ impl Index {
         let files = self.file_set()?;
         let mut nodes = Vec::new();
         let mut notes = HashSet::new();
+        let mut tags: HashMap<String, Vec<String>> = HashMap::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT path, tag, key FROM tags ORDER BY path, rowid")
+                .map_err(sql_err)?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(sql_err)?;
+            let mut seen = HashSet::new();
+            for row in rows {
+                let (path, tag, key) = row.map_err(sql_err)?;
+                if seen.insert((path.clone(), key)) {
+                    tags.entry(path).or_default().push(tag);
+                }
+            }
+        }
         {
             let mut stmt = self
                 .conn
@@ -1598,6 +1625,7 @@ impl Index {
                 notes.insert(path.clone());
                 nodes.push(GraphNode {
                     id: path.clone(),
+                    tags: tags.remove(&path).unwrap_or_default(),
                     path: Some(path),
                     title,
                     missing: false,
@@ -1659,6 +1687,7 @@ impl Index {
             path: None,
             title,
             missing: true,
+            tags: Vec::new(),
         }));
         Ok(LinkGraph {
             nodes,

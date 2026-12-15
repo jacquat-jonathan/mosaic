@@ -34,6 +34,12 @@
   color: var(--mds-text-muted);
 }
 
+.graph-options .graph-select {
+  width: auto;
+  max-width: 220px;
+  min-width: 0;
+}
+
 .graph-options .graph-filter {
   flex: 0 1 200px;
   width: 200px;

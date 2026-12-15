@@ -2,7 +2,7 @@
 // selection is, so the file on disk stays plain Markdown while the screen reads like a document.
 
 import {
-  type EditorState,
+  EditorState,
   Prec,
   StateEffect,
   StateField,
@@ -16,12 +16,12 @@ import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { editorContext, type EditorContext } from "./context";
 import { onVisualThemeChange } from "../theme";
-import { parseWikiLink, linkLabel, TAG_RE, WIKI_RE } from "../links";
+import { parseWikiLink, linkLabel, pdfPage, TAG_RE, WIKI_RE } from "../links";
 import { kindOf } from "../ipc/kinds";
 import { blockRenderers } from "./blocks";
 import { outlineNumber } from "./outline";
 import { MATH_INLINE_RE } from "../markdown";
-import { FRONTMATTER_RE, markdownLinkPath, splitFrontmatter } from "../markdownSource";
+import { FRONTMATTER_RE, markdownLinkPath, markdownLinkSubpath, splitFrontmatter } from "../markdownSource";
 import {
   BulletWidget,
   CalloutMarkerWidget,
@@ -45,6 +45,8 @@ import { focusTableAtSelection } from "./TableWidget";
 import { parseWidths } from "./tableWidths";
 import { rowPrefix } from "./tableEdit";
 import { CALLOUT_KINDS, parseCalloutHeader } from "../callouts";
+import { aiNoteText } from "../aiNotes";
+import { AiNoteWidget } from "./aiNotes";
 
 const hide = Decoration.replace({});
 /** Hides a task's `<!-- mosaic:state=… -->` marker, which the caret skips as a unit (see `hiddenMarkers`). */
@@ -129,8 +131,28 @@ interface Blocks {
   /** Frontmatter, code, math and tables: no wikilink/tag/math parsing inside. */
   code: Span[];
   bodyStart: number;
-  /** Rendered tables (with their widths line): the caret never rests inside their source. */
+  /** Rendered tables (with their widths line) and notes for the AI: the caret never rests inside their source. */
   atomic: DecorationSet;
+  /** Where each note for the AI's line starts. */
+  noteStarts: number[];
+}
+
+/** A footnote reference `[^id]`, or a definition `[^id]:` when it starts a line. */
+export const FOOTNOTE_RE = /\[\^([^\]\s^]+)\](:?)/g;
+
+/** Footnote definitions (`[^id]: text`) by lower-cased label, per document. */
+const footnoteDefsCache = new WeakMap<EditorState["doc"], Map<string, string>>();
+function footnoteDefs(doc: EditorState["doc"]): Map<string, string> {
+  let defs = footnoteDefsCache.get(doc);
+  if (!defs) {
+    defs = new Map();
+    for (const text of doc.iterLines()) {
+      const m = /^\[\^([^\]\s^]+)\]:[ \t]*(.*)$/.exec(text);
+      if (m && !defs.has(m[1].toLowerCase())) defs.set(m[1].toLowerCase(), m[2].trim());
+    }
+    footnoteDefsCache.set(doc, defs);
+  }
+  return defs;
 }
 
 /**
@@ -144,6 +166,13 @@ function buildBlocks(state: EditorState): Blocks {
   const out: Range<Decoration>[] = [];
   const blocked: Span[] = [];
   const code: Span[] = [];
+  /**
+   * Notes for the AI: their line with the line breaks around it move as one unit, so the caret steps from
+   * the line above to the line below and never rests at the start of the note, where typing would turn
+   * it into text.
+   */
+  const notes: Range<Decoration>[] = [];
+  const noteStarts: number[] = [];
 
   let bodyStart = 0;
   const head = doc.sliceString(0, Math.min(doc.length, 64 * 1024));
@@ -274,9 +303,23 @@ function buildBlocks(state: EditorState): Blocks {
           }
           return false;
         }
+        case "CommentBlock": {
+          code.push({ from, to });
+          // A note for the AI on its own line: a slim bar with the note, whatever the caret does.
+          const first = doc.lineAt(from);
+          const text = first.to >= to - 1 && from >= bodyStart ? aiNoteText(first.text) : null;
+          if (text !== null && !inside(blocked, first.from, first.to)) {
+            out.push(Decoration.replace({ widget: new AiNoteWidget(text), block: true }).range(first.from, first.to));
+            blocked.push({ from: first.from, to: first.to });
+            // Not over the line break that ends frontmatter: the caret would rest on its closing fence.
+            const start = first.from > bodyStart ? first.from - 1 : first.from;
+            notes.push(hide.range(start, Math.min(doc.length, first.to + 1)));
+            noteStarts.push(first.from);
+          }
+          return false;
+        }
         case "CodeBlock":
         case "HTMLBlock":
-        case "CommentBlock":
           code.push({ from, to });
           return false;
         default:
@@ -285,10 +328,10 @@ function buildBlocks(state: EditorState): Blocks {
     }),
   });
   const decorations = Decoration.set(out, true);
-  const tables: Range<Decoration>[] = [];
+  const atomic: Range<Decoration>[] = [...notes];
   for (const iter = decorations.iter(); iter.value; iter.next())
-    if (iter.value.spec.widget instanceof TableWidget) tables.push(iter.value.range(iter.from, iter.to));
-  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(tables) };
+    if (iter.value.spec.widget instanceof TableWidget) atomic.push(iter.value.range(iter.from, iter.to));
+  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(atomic, true), noteStarts };
 }
 
 /**
@@ -359,6 +402,17 @@ function buildInline(
     to: from0 + m.index! + m[0].length,
   }));
   const wikiSpans: Span[] = wikiMatches.map(({ from, to }) => ({ from, to }));
+  // Footnotes look like reference links too: the tree pass leaves `[^id]` and `[^id]: …` to the pass below.
+  const footnoteMatches = text.includes("[^")
+    ? [...text.matchAll(FOOTNOTE_RE)].map((m) => ({
+        m,
+        from: from0 + m.index!,
+        to: from0 + m.index! + m[0].length,
+        // A definition: `[^id]:` at the start of a line.
+        def: m[2] === ":" && (m.index === 0 || text[m.index! - 1] === "\n"),
+      }))
+    : [];
+  const footnoteSpans: Span[] = footnoteMatches.map(({ from, to }) => ({ from, to }));
   const lines = (from: number, to: number, cls: string) => {
     for (let p = Math.max(from, from0); p <= Math.min(to, to0); ) {
       const l = doc.lineAt(p);
@@ -419,8 +473,12 @@ function buildInline(
           return false;
         case "Link":
           if (inside(wikiSpans, from, to)) return false;
+          if (/^\[\^[^\]\s^]+\]$/.test(doc.sliceString(from, to))) return false;
           decorateLink(state, node, out, code);
           return false;
+        case "LinkReference":
+          if (inside(footnoteSpans, from, from + 2)) return false;
+          return undefined;
         case "Image":
           if (inside(wikiSpans, from, to)) return false;
           decorateImage(state, ctx, node, out, code, resolve);
@@ -565,11 +623,7 @@ function buildInline(
               text: doc.sliceString(from, to),
             })
           : kind === "pdf" && resolved
-            ? new ReactWidget(
-                `pdf:${resolved}`,
-                () => createElement(PdfViewer, { path: resolved, maxPages: 3, compact: true }),
-                "cm-embed-pdf",
-              )
+            ? pdfEmbed(resolved, pdfPage(link.heading))
             : kind === "canvas" && resolved
               ? new CanvasEmbedWidget(resolved, link.target, ctx)
               : new NoteEmbedWidget(resolved, link.target, ctx);
@@ -595,6 +649,28 @@ function buildInline(
     if (selectionTouches(state, from, to)) out.push(mark("cm-math-src").range(from, to));
     else out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
   }
+  const defs = footnoteMatches.length ? footnoteDefs(doc) : null;
+  for (const f of footnoteMatches) {
+    if (skip(f.from, f.to)) continue;
+    const label = f.m[1];
+    const close = f.from + 2 + label.length;
+    if (f.def) {
+      // A definition line reads `¹ text`: `[^`, `]:` and the space after it show while the caret is on the line.
+      const l = doc.lineAt(f.from);
+      out.push(line("cm-footnote-def").range(l.from));
+      if (state.selection.ranges.some((r) => r.from <= l.to && r.to >= l.from)) {
+        out.push(mark("cm-footnote-ref").range(f.from, close + 1));
+      } else {
+        const after = f.to + (/^[ \t]*/.exec(doc.sliceString(f.to, l.to))?.[0].length ?? 0);
+        out.push(mark("cm-footnote-ref cm-footnote-label").range(f.from + 2, close));
+        out.push(hide.range(f.from, f.from + 2), hide.range(close, after));
+      }
+      continue;
+    }
+    const definition = defs?.get(label.toLowerCase());
+    out.push(mark("cm-footnote-ref", definition ? { title: definition } : undefined).range(f.from, close + 1));
+    if (!selectionTouches(state, f.from, f.to)) out.push(hide.range(f.from, f.from + 2), hide.range(close, close + 1));
+  }
   for (const m of text.matchAll(HIGHLIGHT_RE)) {
     const from = from0 + m.index!;
     const to = from + m[0].length;
@@ -602,6 +678,16 @@ function buildInline(
     out.push(mark("cm-highlight").range(from, to));
     if (!selectionTouches(state, from, to)) out.push(hide.range(from, from + 2), hide.range(to - 2, to));
   }
+}
+
+/** `![[file.pdf]]` shows its first pages; `![[file.pdf#page=N]]` shows pages from N. */
+export function pdfEmbed(path: string, page: number | null) {
+  const startPage = page ?? undefined;
+  return new ReactWidget(
+    `pdf:${path}#${page ?? 1}`,
+    () => createElement(PdfViewer, { path, maxPages: 3, compact: true, startPage }),
+    "cm-embed-pdf",
+  );
 }
 
 function decorateLink(state: EditorState, node: SyntaxNode, out: Range<Decoration>[], code: Span[]) {
@@ -709,7 +795,7 @@ const linkClicks = EditorView.domEventHandlers({
     else if (el.dataset.href) {
       const href = el.dataset.href;
       if (isExternal(href)) ctx.openExternal(href);
-      else ctx.openLink(markdownLinkPath(href), e.metaKey, true);
+      else ctx.openLink(markdownLinkPath(href), e.metaKey, true, markdownLinkSubpath(href));
     }
     return true;
   },
@@ -746,6 +832,24 @@ const tableKeyboardFocus = ViewPlugin.define((view) => {
  */
 const hiddenSource = EditorView.atomicRanges.of((view) => view.state.field(blockField).atomic);
 const hiddenMarkers = EditorView.atomicRanges.of((view) => view.plugin(inlinePlugin)?.markers ?? Decoration.none);
+
+/**
+ * Input at the very start of a note for the AI's line (where the caret can still rest at the top of the
+ * note or right after frontmatter) would make the note part of a paragraph: it gets a line of its own
+ * above the note instead, with the caret at its end.
+ */
+const keepNotesWhole = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent("input")) return tr;
+  const starts = tr.startState.field(blockField, false)?.noteStarts;
+  if (!starts?.length) return tr;
+  const breaks: number[] = [];
+  tr.changes.iterChanges((fromA, toA, _fromB, toB, inserted) => {
+    if (fromA !== toA || !inserted.length || !starts.includes(fromA)) return;
+    if (inserted.sliceString(inserted.length - 1) !== "\n") breaks.push(toB);
+  });
+  if (!breaks.length) return tr;
+  return [tr, { changes: breaks.map((at) => ({ from: at, insert: "\n" })), sequential: true }];
+});
 
 /** The hidden state marker that ends (`side` -1) or starts (`side` 1) at the caret, if any. */
 function markerAtCaret(view: EditorView, side: -1 | 1): Span | null {
@@ -792,6 +896,7 @@ export function livePreview(): Extension {
     inlinePlugin,
     hiddenSource,
     hiddenMarkers,
+    keepNotesWhole,
     markerKeys,
     linkClicks,
     themeRedraw,

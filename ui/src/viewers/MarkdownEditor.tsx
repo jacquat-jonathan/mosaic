@@ -11,7 +11,8 @@ import { useWorkspace, type Buffer } from "../state/workspace";
 import { useVault } from "../state/vault";
 import { api, fileUrl, openExternal } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
-import { joinRelative, linkTextFor, markdownLinkFor, resolveLink, wikiSafe } from "../links";
+import { joinRelative, linkTextFor, markdownLinkFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
+import { jumpToPdfSubpath } from "./pdfJump";
 import { offerIfAmbiguous } from "../linkChoices";
 import { droppedItems, embedsFor, importDropped, isFinderDrag, newFileOfKind, newNote } from "../actions";
 import { parentOf, baseName } from "../state/vault";
@@ -19,6 +20,8 @@ import { useUi } from "../state/ui";
 import { prefs } from "../state/settings";
 import { Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
+import { countAiNotes } from "../aiNotes";
+import { aiNotesMayChange, aiNotesMenu } from "../editor/aiNotes";
 import { attachmentDir, importPastedImages, pastedImages } from "./paste";
 import "./sourceControls.css";
 import "../editor/editorControls.css";
@@ -33,13 +36,15 @@ export function editorContextFor(path: string): EditorContext {
   return {
     path,
     resolve,
-    async openLink(target, newTab, markdown = false) {
+    async openLink(target, newTab, markdown = false, subpath = null) {
       newTab ||= prefs().openLinksNewTab;
       // A Markdown link names a path relative to this note, and `#` or `^` can be part of a file name.
       const written = markdown ? target : target.split("#")[0].split("^")[0];
       const resolved = resolve(written, markdown);
       if (resolved) {
         await useWorkspace.getState().open(resolved, { newTab });
+        // `[[file.pdf#page=N]]` and `[p. N](file.pdf#page=N)` open the PDF at that page.
+        jumpToPdfSubpath(resolved, subpath ?? (markdown ? null : parseWikiLink(target).heading));
         // Other notes with the same name: the nearest opened; offer the rest.
         offerIfAmbiguous(written, markdown, path, resolved, newTab);
         return;
@@ -129,6 +134,7 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
   const view = useRef<EditorView | null>(null);
   const [toolbarView, setToolbarView] = useState<EditorView | null>(null);
   const [toolbar, setToolbar] = useState<ToolbarState>({ block: 0, list: null });
+  const [aiNotes, setAiNotes] = useState(0);
   const extensions = useMemo(
     () => [
       markdownExtensions(editorContextFor(path), (text, v) => useWorkspace.getState().edit(path, text, v), readOnly),
@@ -136,6 +142,8 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
       EditorView.updateListener.of((update) => {
         // With the note in two panes, commands act on the one used last.
         if (update.focusChanged && update.view.hasFocus) setNoteView(path, update.view);
+        if (update.docChanged && aiNotesMayChange(update.changes, update.startState.doc, update.state.doc))
+          setAiNotes(countAiNotes(update.state.doc.toString()));
         if (!update.docChanged && !update.selectionSet) return;
         const next = toolbarState(update.state);
         setToolbar((current) => (current.block === next.block && current.list === next.list ? current : next));
@@ -157,7 +165,18 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
           <Notice tone="warning">This file is larger than 5 MB and opened read-only.</Notice>
         </DesignSystemScope>
       )}
-      {!readOnly && <NoteToolbar view={toolbarView} state={toolbar} />}
+      {!readOnly && (
+        <NoteToolbar
+          view={toolbarView}
+          state={toolbar}
+          aiNotes={aiNotes}
+          onAiNotes={(button) => {
+            if (!view.current) return;
+            const r = button.getBoundingClientRect();
+            useUi.getState().showMenu(r.left, r.bottom + 4, aiNotesMenu(view.current, path), button);
+          }}
+        />
+      )}
       <CodeMirror
         className="md-editor"
         doc={buffer.content ?? ""}
@@ -169,6 +188,7 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
           view.current = v;
           setToolbarView(v);
           if (v) setToolbar(toolbarState(v.state));
+          if (v) setAiNotes(countAiNotes(v.state.doc.toString()));
           if (v) setNoteView(path, v);
           // Start below the properties block so it opens rendered, like Obsidian.
           const fm = v && FRONTMATTER_RE.exec(v.state.doc.toString());

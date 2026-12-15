@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
-import { cursorCharLeft } from "@codemirror/commands";
+import { cursorCharLeft, history, undo } from "@codemirror/commands";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
 import { blockRenderers } from "./blocks";
@@ -245,7 +245,7 @@ test("a caret anywhere on a list, heading, quote or task line leaves its markup 
   }
 });
 
-function tableView(doc: string) {
+function tableView(doc: string, extra: Extension[] = []) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -271,7 +271,7 @@ function tableView(doc: string) {
     state: EditorState.create({
       doc,
       selection: { anchor: 0 },
-      extensions: [editorContext.of(context), markdown({ base: markdownLanguage }), livePreview()],
+      extensions: [editorContext.of(context), markdown({ base: markdownLanguage }), livePreview(), extra],
     }),
   });
   forceParsing(view, doc.length, 1000);
@@ -642,6 +642,79 @@ test("a note for the AI shows as a bar with Edit and Remove, and the caret steps
     expect(remove.isConnected).toBe(false);
   } finally {
     vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("Backspace below a note for the AI, or Delete above it, selects the note, then deletes only its line", () => {
+  const note = "<!-- ai: Keep me short -->";
+  const doc = `Intro\n${note}\nThe paragraph.\n`;
+  const view = tableView(doc, [history()]);
+  const press = (key: string) =>
+    runScopeHandlers(
+      view,
+      new KeyboardEvent("keydown", { key, keyCode: key === "Delete" ? 46 : 8, bubbles: true, cancelable: true }),
+      "editor",
+    );
+  const from = doc.indexOf(note);
+  const selected = () => view.dom.querySelector(".cm-ai-note")?.classList.contains("cm-ai-note-selected");
+  try {
+    // Backspace at the start of the line below: the note is selected, nothing is deleted.
+    view.dispatch({ selection: { anchor: doc.indexOf("The paragraph.") } });
+    expect(selected()).toBe(false);
+    expect(press("Backspace")).toBe(true);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(view.state.selection.main).toMatchObject({ from, to: from + note.length });
+    expect(selected()).toBe(true);
+    // The second Backspace deletes the note's line; the lines around it stay apart.
+    expect(press("Backspace")).toBe(true);
+    expect(view.state.doc.toString()).toBe("Intro\nThe paragraph.\n");
+    expect(view.state.selection.main.head).toBe("Intro\n".length);
+    // One step to undo, back to exactly the text before.
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(doc);
+
+    // Delete at the end of the line above does the same, the caret staying on that line.
+    view.dispatch({ selection: { anchor: "Intro".length } });
+    expect(press("Delete")).toBe(true);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(selected()).toBe(true);
+    expect(press("Delete")).toBe(true);
+    expect(view.state.doc.toString()).toBe("Intro\nThe paragraph.\n");
+    expect(view.state.selection.main.head).toBe("Intro".length);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(doc);
+
+    // Moving away unselects it, and Backspace elsewhere deletes text as always.
+    view.dispatch({ selection: { anchor: doc.indexOf("The paragraph.") } });
+    press("Backspace");
+    view.dispatch({ selection: { anchor: doc.indexOf("paragraph") } });
+    expect(selected()).toBe(false);
+    expect(press("Backspace")).toBe(false);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a note for the AI on the last line is selected, then deleted with the line break before it", () => {
+  const note = "<!-- ai: Last -->";
+  const doc = `Intro\n${note}`;
+  const view = tableView(doc, [history()]);
+  const press = () =>
+    runScopeHandlers(
+      view,
+      new KeyboardEvent("keydown", { key: "Backspace", keyCode: 8, bubbles: true, cancelable: true }),
+      "editor",
+    );
+  try {
+    view.dispatch({ selection: { anchor: doc.length } });
+    expect(press()).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ from: doc.indexOf(note), to: doc.length });
+    expect(press()).toBe(true);
+    expect(view.state.doc.toString()).toBe("Intro");
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(doc);
+  } finally {
     view.destroy();
   }
 });

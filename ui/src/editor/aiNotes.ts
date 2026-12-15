@@ -79,15 +79,20 @@ export function aiNotesMayChange(changes: ChangeSet, before: Text, after: Text):
 
 /** A `<!-- ai: … -->` line in live preview: the note, with Edit and Remove. */
 export class AiNoteWidget extends WidgetType {
-  constructor(readonly text: string) {
+  /** `selected`: the selection is the note's line, as Backspace or Delete next to it leaves it. */
+  constructor(
+    readonly text: string,
+    readonly selected = false,
+  ) {
     super();
   }
   eq(other: AiNoteWidget) {
-    return other.text === this.text;
+    return other.text === this.text && other.selected === this.selected;
   }
   toDOM(view: EditorView) {
     const dom = editorScope(document.createElement("div"));
-    dom.className += " cm-ai-note";
+    dom.className += this.selected ? " cm-ai-note cm-ai-note-selected" : " cm-ai-note";
+    if (this.selected) dom.title = "Selected: press Backspace or Delete again to remove this note for the AI";
     dom.setAttribute("role", "note");
     dom.setAttribute("aria-label", `Note for the AI: ${this.text}`);
     const icon = document.createElement("span");

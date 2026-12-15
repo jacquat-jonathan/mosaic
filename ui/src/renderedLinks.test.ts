@@ -142,3 +142,18 @@ test("onOpen hears which link opened which note, so an ambiguous one can offer t
   expect(onOpen).toHaveBeenCalledTimes(2);
   other.remove();
 });
+
+test("a footnote link scrolls to its footnote within the rendered note", () => {
+  host.innerHTML = renderMarkdown("Claim[^1]\n\n[^1]: Source");
+  const note = host.querySelector<HTMLElement>("section.footnotes li")!;
+  const scroll = vi.fn();
+  note.scrollIntoView = scroll;
+  expect(click("sup.footnote-ref a")).toBe(true);
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(openNote).not.toHaveBeenCalled();
+  expect(location.href).toBe(start);
+  const ref = host.querySelector<HTMLElement>("sup.footnote-ref a")!;
+  ref.scrollIntoView = vi.fn();
+  click("a.footnote-backref");
+  expect(ref.scrollIntoView).toHaveBeenCalledOnce();
+});

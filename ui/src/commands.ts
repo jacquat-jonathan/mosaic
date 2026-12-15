@@ -3,7 +3,9 @@
 
 import { showBoard } from "./state/boardViews";
 import { useUi } from "./state/ui";
-import { addProperty, noteSelection } from "./editor/noteViews";
+import { addProperty, noteSelection, noteView } from "./editor/noteViews";
+import { moveSelectionToNewNote } from "./editor/selectionToolbar";
+import { addAiNote } from "./editor/aiNotes";
 import { parentOf, useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import {
@@ -263,6 +265,28 @@ const buildCommands = (): Command[] => [
     run: () => {
       const selection = activeSelection();
       if (selection) void pickWorkflow({ kind: "selection", path: selection.path, text: selection.text });
+    },
+  },
+  {
+    id: "move-to-new-note",
+    label: "Move selection to new note",
+    when: () => kindOf(active() ?? "") === "markdown" && !!activeSelection(),
+    run: () => {
+      const view = noteView(active()!);
+      if (view) moveSelectionToNewNote(view);
+    },
+  },
+  {
+    id: "add-ai-note",
+    label: "Add note for the AI",
+    when: () => {
+      const path = active();
+      const view = path && kindOf(path) === "markdown" ? noteView(path) : null;
+      return !!view && !view.state.readOnly;
+    },
+    run: () => {
+      const view = noteView(active()!);
+      if (view) addAiNote(view);
     },
   },
   {

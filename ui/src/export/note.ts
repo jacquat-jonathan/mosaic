@@ -57,6 +57,9 @@ const RULES: [selector: string, declarations: string][] = [
   [".properties dd", "margin: 0 0 0 130px"],
   [".embed-note", "border-left: 3px solid #d0d7de; padding-left: 1em; margin: 1em 0"],
   [".missing", "color: #8a8f9c; font-style: italic"],
+  [".footnote-ref a, .footnote-backref", "text-decoration: none"],
+  [".footnotes", "margin-top: 2em; font-size: 0.9em; color: #57606a"],
+  [".footnotes hr", "border: none; border-top: 1px solid #d0d7de"],
 ];
 
 /** The page's CSS for a standalone file, or scoped under `prefix` (the print preview inside the app). */
@@ -178,7 +181,8 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
   const host = document.createElement("div");
   // Laid out off screen: Mermaid measures text while drawing.
   host.style.cssText = "position:fixed;left:-10000px;top:0;width:760px";
-  host.innerHTML = renderMarkdown(body, (t) => resolveLink(t, entries, path));
+  // Notes for the AI are for the person and the AI working on the note, not for its readers.
+  host.innerHTML = renderMarkdown(body, (t) => resolveLink(t, entries, path), false, { aiNotes: "strip" });
   document.body.appendChild(host);
   try {
     await renderBlocksAll(host, path);

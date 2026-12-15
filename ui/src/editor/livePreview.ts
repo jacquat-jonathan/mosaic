@@ -45,6 +45,8 @@ import { focusTableAtSelection } from "./TableWidget";
 import { parseWidths } from "./tableWidths";
 import { rowPrefix } from "./tableEdit";
 import { CALLOUT_KINDS, parseCalloutHeader } from "../callouts";
+import { aiNoteText } from "../aiNotes";
+import { AiNoteWidget } from "./aiNotes";
 
 const hide = Decoration.replace({});
 /** Hides a task's `<!-- mosaic:state=… -->` marker, which the caret skips as a unit (see `hiddenMarkers`). */
@@ -129,8 +131,26 @@ interface Blocks {
   /** Frontmatter, code, math and tables: no wikilink/tag/math parsing inside. */
   code: Span[];
   bodyStart: number;
-  /** Rendered tables (with their widths line): the caret never rests inside their source. */
+  /** Rendered tables (with their widths line) and notes for the AI: the caret never rests inside their source. */
   atomic: DecorationSet;
+}
+
+/** A footnote reference `[^id]`, or a definition `[^id]:` when it starts a line. */
+export const FOOTNOTE_RE = /\[\^([^\]\s^]+)\](:?)/g;
+
+/** Footnote definitions (`[^id]: text`) by lower-cased label, per document. */
+const footnoteDefsCache = new WeakMap<EditorState["doc"], Map<string, string>>();
+function footnoteDefs(doc: EditorState["doc"]): Map<string, string> {
+  let defs = footnoteDefsCache.get(doc);
+  if (!defs) {
+    defs = new Map();
+    for (const text of doc.iterLines()) {
+      const m = /^\[\^([^\]\s^]+)\]:[ \t]*(.*)$/.exec(text);
+      if (m && !defs.has(m[1].toLowerCase())) defs.set(m[1].toLowerCase(), m[2].trim());
+    }
+    footnoteDefsCache.set(doc, defs);
+  }
+  return defs;
 }
 
 /**
@@ -144,6 +164,8 @@ function buildBlocks(state: EditorState): Blocks {
   const out: Range<Decoration>[] = [];
   const blocked: Span[] = [];
   const code: Span[] = [];
+  /** Notes for the AI: their line and its line break move as one unit. */
+  const notes: Range<Decoration>[] = [];
 
   let bodyStart = 0;
   const head = doc.sliceString(0, Math.min(doc.length, 64 * 1024));
@@ -274,9 +296,20 @@ function buildBlocks(state: EditorState): Blocks {
           }
           return false;
         }
+        case "CommentBlock": {
+          code.push({ from, to });
+          // A note for the AI on its own line: a slim bar with the note, whatever the caret does.
+          const first = doc.lineAt(from);
+          const text = first.to >= to - 1 && from >= bodyStart ? aiNoteText(first.text) : null;
+          if (text !== null && !inside(blocked, first.from, first.to)) {
+            out.push(Decoration.replace({ widget: new AiNoteWidget(text), block: true }).range(first.from, first.to));
+            blocked.push({ from: first.from, to: first.to });
+            notes.push(hide.range(first.from, Math.min(doc.length, first.to + 1)));
+          }
+          return false;
+        }
         case "CodeBlock":
         case "HTMLBlock":
-        case "CommentBlock":
           code.push({ from, to });
           return false;
         default:
@@ -285,10 +318,10 @@ function buildBlocks(state: EditorState): Blocks {
     }),
   });
   const decorations = Decoration.set(out, true);
-  const tables: Range<Decoration>[] = [];
+  const atomic: Range<Decoration>[] = [...notes];
   for (const iter = decorations.iter(); iter.value; iter.next())
-    if (iter.value.spec.widget instanceof TableWidget) tables.push(iter.value.range(iter.from, iter.to));
-  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(tables) };
+    if (iter.value.spec.widget instanceof TableWidget) atomic.push(iter.value.range(iter.from, iter.to));
+  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(atomic, true) };
 }
 
 /**
@@ -359,6 +392,17 @@ function buildInline(
     to: from0 + m.index! + m[0].length,
   }));
   const wikiSpans: Span[] = wikiMatches.map(({ from, to }) => ({ from, to }));
+  // Footnotes look like reference links too: the tree pass leaves `[^id]` and `[^id]: …` to the pass below.
+  const footnoteMatches = text.includes("[^")
+    ? [...text.matchAll(FOOTNOTE_RE)].map((m) => ({
+        m,
+        from: from0 + m.index!,
+        to: from0 + m.index! + m[0].length,
+        // A definition: `[^id]:` at the start of a line.
+        def: m[2] === ":" && (m.index === 0 || text[m.index! - 1] === "\n"),
+      }))
+    : [];
+  const footnoteSpans: Span[] = footnoteMatches.map(({ from, to }) => ({ from, to }));
   const lines = (from: number, to: number, cls: string) => {
     for (let p = Math.max(from, from0); p <= Math.min(to, to0); ) {
       const l = doc.lineAt(p);
@@ -419,8 +463,12 @@ function buildInline(
           return false;
         case "Link":
           if (inside(wikiSpans, from, to)) return false;
+          if (/^\[\^[^\]\s^]+\]$/.test(doc.sliceString(from, to))) return false;
           decorateLink(state, node, out, code);
           return false;
+        case "LinkReference":
+          if (inside(footnoteSpans, from, from + 2)) return false;
+          return undefined;
         case "Image":
           if (inside(wikiSpans, from, to)) return false;
           decorateImage(state, ctx, node, out, code, resolve);
@@ -594,6 +642,16 @@ function buildInline(
     if (skip(from, to)) continue;
     if (selectionTouches(state, from, to)) out.push(mark("cm-math-src").range(from, to));
     else out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
+  }
+  const defs = footnoteMatches.length ? footnoteDefs(doc) : null;
+  for (const f of footnoteMatches) {
+    if (skip(f.from, f.to)) continue;
+    const label = f.m[1];
+    const close = f.from + 2 + label.length;
+    if (f.def) out.push(line("cm-footnote-def").range(doc.lineAt(f.from).from));
+    const definition = f.def ? undefined : defs?.get(label.toLowerCase());
+    out.push(mark("cm-footnote-ref", definition ? { title: definition } : undefined).range(f.from, close + 1));
+    if (!selectionTouches(state, f.from, f.to)) out.push(hide.range(f.from, f.from + 2), hide.range(close, close + 1));
   }
   for (const m of text.matchAll(HIGHLIGHT_RE)) {
     const from = from0 + m.index!;

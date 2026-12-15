@@ -32,6 +32,9 @@ export function dropNoteView(path: string, view: EditorView) {
   else views.delete(path);
 }
 
+/** The editor of `path` used last, for commands that act on the active note (e.g. "Add note for the AI"). */
+export const noteView = (path: string): EditorView | null => viewOf(path) ?? null;
+
 /** The current source position, including the new heading position after a section move. */
 export function noteCursorPosition(path: string): number | null {
   return viewOf(path)?.state.selection.main.head ?? null;

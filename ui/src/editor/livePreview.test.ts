@@ -586,3 +586,79 @@ test("an inline data: image shows as the image, and a remote one doesn't dump it
     view.destroy();
   }
 });
+
+test("a note for the AI shows as a bar with Edit and Remove, and the caret steps over its line", async () => {
+  const { useUi } = await import("../state/ui");
+  const note = "<!-- ai: Make this &gt; shorter -->";
+  const doc = `Intro\n\n${note}\nThe paragraph.\n\nEnd\n`;
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const bar = view.dom.querySelector<HTMLElement>(".cm-ai-note")!;
+    expect(bar.textContent).toContain("Note for the AI:Make this > shorter");
+    expect(view.dom.textContent).not.toContain("<!--");
+    // The note stays drawn with the caret right below it, and arrows skip its source.
+    const below = doc.indexOf("The paragraph.");
+    view.dispatch({ selection: { anchor: below } });
+    expect(view.dom.querySelector(".cm-ai-note")).not.toBeNull();
+    expect(view.moveByChar(EditorSelection.cursor(below), false).head).toBe(doc.indexOf(note));
+    expect(view.moveByChar(EditorSelection.cursor(doc.indexOf(note)), true).head).toBe(below);
+
+    vi.spyOn(useUi.getState(), "askText").mockResolvedValueOnce("Make it -- punchy");
+    const [edit, remove] = [...view.dom.querySelectorAll<HTMLButtonElement>(".cm-ai-note button")];
+    edit.click();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("<!-- ai: Make it &#45;- punchy -->"));
+    view.dom.querySelector<HTMLButtonElement>(".cm-ai-note button:last-child")!.click();
+    expect(view.state.doc.toString()).toBe("Intro\n\nThe paragraph.\n\nEnd\n");
+    expect(remove.isConnected).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("Add note for the AI puts the note above the block at the caret", async () => {
+  const { useUi } = await import("../state/ui");
+  const { addAiNote } = await import("./aiNotes");
+  const doc = "# Title\n\nFirst line\nsecond line\n\n- one\n- two\n";
+  const view = tableView(doc);
+  try {
+    vi.spyOn(useUi.getState(), "askText").mockResolvedValue("Tighten this");
+    view.dispatch({ selection: { anchor: doc.indexOf("second") + 3 } });
+    expect(addAiNote(view)).toBe(true);
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("Tighten"));
+    expect(view.state.doc.toString()).toBe(
+      "# Title\n\n<!-- ai: Tighten this -->\nFirst line\nsecond line\n\n- one\n- two\n",
+    );
+    // On a blank line, the next block; in a list, the whole list.
+    const next = view.state.doc.toString();
+    view.dispatch({ selection: { anchor: next.indexOf("- two") + 4 } });
+    addAiNote(view);
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("\n<!-- ai: Tighten this -->\n- one"));
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    const message = vi.spyOn(useUi.getState(), "showMessage");
+    expect(addAiNote(view)).toBe(false);
+    expect(message).toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("footnote references show as superscripts with their text, and definitions as muted lines", () => {
+  const doc = "A claim[^src] here.\n\n[^src]: The source, page 4\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const refs = [...view.dom.querySelectorAll<HTMLElement>(".cm-footnote-ref")];
+    expect(refs.map((r) => r.textContent)).toEqual(["src", "src"]);
+    expect(refs[0].title).toBe("The source, page 4");
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("src: The source, page 4");
+    expect(view.dom.querySelector(".cm-link")).toBeNull();
+    // The source stays editable: with the caret on it, the brackets show.
+    view.dispatch({ selection: { anchor: doc.indexOf("[^src]") + 2 } });
+    expect(view.dom.querySelector(".cm-footnote-ref")?.textContent).toBe("[^src]");
+  } finally {
+    view.destroy();
+  }
+});

@@ -3,9 +3,13 @@ import { type EditorView, keymap, repositionTooltips, showTooltip, type Tooltip 
 import { useAttention } from "../state/attention";
 import { runWorkflowItem, workflowsFor } from "../state/runOn";
 import { showMenuWhenReady, useUi } from "../state/ui";
-import { useVault } from "../state/vault";
+import { baseName, parentOf, uniquePath, useVault } from "../state/vault";
+import { vaultPrefs } from "../state/vaultPreferences";
 import { linkTextFor, markdownLinkFor, wikiSafe } from "../links";
+import { api } from "../ipc/api";
+import { errorMessage } from "../ipc/types";
 import { editorContext } from "./context";
+import { addAiNote } from "./aiNotes";
 import { APP_THEME_TOKENS } from "../design-system/appTheme";
 import { useSettings } from "../state/settings";
 import "../design-system/tokens.css";
@@ -134,6 +138,97 @@ export function addNoteLink(view: EditorView): boolean {
   return true;
 }
 
+/**
+ * A note name from text: without Markdown markup and the characters a file name or a link can't hold,
+ * at most 60 characters, cut at a word where it can be.
+ */
+export function cleanNoteName(text: string): string {
+  const plain = text
+    .replace(/^[ \t>]*(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/, "")
+    .replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|==|[*`])/g, "")
+    .replace(/[\\/:*?"<>|#^[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+/, "")
+    .trim();
+  if (plain.length <= 60) return plain;
+  const cut = plain.slice(0, 60);
+  const space = cut.lastIndexOf(" ");
+  return (space > 30 ? cut.slice(0, space) : cut).trim();
+}
+
+/** The name offered for a note made from `text`: its first heading, else its first line. */
+export function suggestNoteName(text: string): string {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const heading = lines.find((l) => /^[ \t>]*#{1,6}[ \t]/.test(l));
+  return cleanNoteName(heading ?? lines[0] ?? "");
+}
+
+/** A link to `path` from `fromPath`, in the vault's link style: the shortest `[[link]]`, or a Markdown link. */
+function linkTo(path: string, fromPath: string) {
+  const name = baseName(path).replace(/\.md$/i, "");
+  if (vaultPrefs().link_style === "markdown") return markdownLinkFor(name, path, fromPath);
+  // The new note counts even if the tree hasn't listed it yet.
+  const entries = useVault.getState().entries;
+  const listed = entries.some((e) => e.path === path)
+    ? entries
+    : [...entries, { path, name: baseName(path), is_dir: false, kind: "markdown" as const, size: 0, mtime: 0 }];
+  const target = linkTextFor(path, listed, fromPath);
+  return wikiSafe(target) ? `[[${target}]]` : markdownLinkFor(name, path, fromPath);
+}
+
+/**
+ * Asks for a name, makes a note of that name next to this one holding the selected text, and replaces
+ * the selection with a link to it in one editor change. Nothing in the editor changes if the note can't
+ * be made; undo brings the text back and leaves the new note.
+ */
+export function moveSelectionToNewNote(view: EditorView): boolean {
+  const capture = selected(view);
+  if (!capture?.text.trim() || view.state.readOnly) return false;
+  const fromPath = view.state.facet(editorContext).path;
+  const root = useVault.getState().vault?.root;
+  const ui = useUi.getState();
+  void ui
+    .askText({ title: "Move to new note", value: suggestNoteName(capture.text), placeholder: "Name of the new note" })
+    .then(async (answer) => {
+      const current = () => view.dom.isConnected && useVault.getState().vault?.root === root;
+      if (!current()) return;
+      const name = cleanNoteName(answer ?? "");
+      if (!name) return view.focus();
+      if (view.state.sliceDoc(capture.from, capture.to) !== capture.text) {
+        useUi.getState().showMessage({ text: "The selected text changed: select it again to move it.", tone: "error" });
+        return;
+      }
+      const vault = useVault.getState();
+      const taken = new Set(vault.entries.map((e) => e.path.toLowerCase()));
+      const path = uniquePath(taken, parentOf(fromPath), name, "md");
+      try {
+        await api.create(path, capture.text.endsWith("\n") ? capture.text : `${capture.text}\n`);
+      } catch (e) {
+        if (current())
+          useUi.getState().showMessage({ text: `Couldn't create “${name}”: ${errorMessage(e)}`, tone: "error" });
+        return;
+      }
+      if (!current()) return;
+      await useVault
+        .getState()
+        .refresh()
+        .catch(() => {});
+      if (!current()) return;
+      const title = baseName(path).replace(/\.md$/i, "");
+      if (replaceCaptured(view, capture, linkTo(path, fromPath)))
+        useUi.getState().showMessage({ text: `Moved to “${title}”`, tone: "info" });
+      else
+        useUi.getState().showMessage({
+          text: `Created “${title}”, but the selected text changed meanwhile, so it stays here too.`,
+          tone: "error",
+        });
+    });
+  return true;
+}
+
 /** Opens the workflows for the selected text as a menu under the button. The text is the one selected now. */
 function runOnSelection(view: EditorView, trigger: HTMLElement) {
   const capture = selected(view);
@@ -147,11 +242,11 @@ function runOnSelection(view: EditorView, trigger: HTMLElement) {
   void showMenuWhenReady(bounds.left, bounds.bottom + 4, build, trigger);
 }
 
-function button(label: string, title: string, action: () => void, className = "") {
+function button(label: string | Node, title: string, action: () => void, className = "") {
   const element = document.createElement("button");
   element.type = "button";
   element.className = `mds-button mds-button--quiet ${className}`;
-  element.textContent = label;
+  element.append(label);
   element.title = title;
   element.setAttribute("aria-label", title);
   element.addEventListener("mousedown", (event) => event.preventDefault());
@@ -178,6 +273,8 @@ function toolbar(view: EditorView) {
     button("I", "Italic (⌘I)", () => void toggleSelectionMark(view, "*"), "emphasis"),
     button("↗", "Add web link (⌘K)", () => void addWebLink(view)),
     button("[[ ]]", "Link to a Mosaic note", () => void addNoteLink(view), "note-link"),
+    button("Move", "Move to new note", () => void moveSelectionToNewNote(view), "move-note"),
+    button("AI", "Add note for the AI", () => void addAiNote(view), "ai-note"),
   );
   const run = button("Run", "Run workflow on selected text", () => runOnSelection(view, run));
   run.setAttribute("aria-haspopup", "menu");

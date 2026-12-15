@@ -818,6 +818,68 @@ button.secondary {
 .md-render .callout-body > :last-child {
   margin-bottom: 0;
 }
+/* Notes for the AI (`<!-- ai: … -->`): a slim bar in the editor, an aside where the note is rendered. */
+:is(.cm-ai-note, .md-render .md-ai-note) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  padding: 3px 8px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--muted);
+  font: 12px / 1.4 var(--font-ui);
+}
+.md-render .md-ai-note {
+  display: block;
+  margin: 0.5em 0;
+}
+:is(.cm-ai-note-label, .md-ai-note-label) {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cm-ai-note-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.cm-ai-note svg {
+  flex: none;
+  color: var(--accent);
+}
+.cm-ai-note .mds-button {
+  min-height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+/* Footnotes: superscript references, a muted definition line in the editor, a list under a rendered note. */
+.cm-footnote-ref {
+  vertical-align: super;
+  font-size: 0.75em;
+  line-height: 0;
+  color: var(--accent);
+}
+.cm-footnote-def {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+.md-render .footnote-ref a {
+  text-decoration: none;
+}
+.md-render .footnotes {
+  margin-top: 1.5em;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.md-render .footnotes hr {
+  border: none;
+  border-top: 1px solid var(--border);
+}
+.md-render .footnote-backref {
+  text-decoration: none;
+}
 .cm-bullet {
   color: var(--muted);
   display: inline-block;

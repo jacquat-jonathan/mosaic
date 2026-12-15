@@ -8,6 +8,7 @@ import { renderMath } from "./editor/render";
 import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
 import { openExternal } from "./ipc/api";
 import { decodeLinkUrl } from "./markdownSource";
+import { unescapeAiNote } from "./aiNotes";
 
 /**
  * Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. No regex
@@ -102,6 +103,106 @@ const callout: RendererExtension = {
   },
 };
 
+/** How the render in progress shows notes for the AI (`<!-- ai: … -->` lines). */
+let aiNotesShown = true;
+
+/**
+ * A note for the AI: a `<!-- ai: … -->` line (see aiNotes.ts). The app shows it as an aside, so it stays
+ * visible wherever the note is read; exports leave it out (`RenderOptions.aiNotes`).
+ */
+export const aiNote: TokenizerAndRendererExtension = {
+  name: "aiNote",
+  level: "block",
+  start: (src) => src.match(/^[ \t]*<!--[ \t]*ai:/m)?.index,
+  tokenizer(src) {
+    const m = /^[ \t]{0,3}<!--[ \t]*ai:[ \t]*(.*?)[ \t]*-->[ \t]*(?:\n|$)/.exec(src);
+    return m ? { type: "aiNote", raw: m[0], text: unescapeAiNote(m[1]) } : undefined;
+  },
+  renderer: (t) =>
+    aiNotesShown
+      ? `<aside class="md-ai-note"><span class="md-ai-note-label">Note for the AI</span> ${escapeText(t.text)}</aside>\n`
+      : "",
+};
+
+/** The footnotes of the render in progress: ids are prefixed per render so pages can show several. */
+interface FootnoteState {
+  prefix: string;
+  /** Definitions by lower-cased label. */
+  defs: Map<string, Token[]>;
+  /** Labels in order of first reference: a footnote's number is its place here, from 1. */
+  order: string[];
+  /** References drawn so far per label, for their ids and back-links. */
+  refs: Map<string, number>;
+}
+let footnotes: FootnoteState | undefined;
+let footnoteRenders = 0;
+
+const footnoteLabel = (id: string) => id.toLowerCase();
+
+/** `[^id]`: a superscript number linking to its footnote; text as written when nothing defines it. */
+export const footnoteRef: TokenizerAndRendererExtension = {
+  name: "footnoteRef",
+  level: "inline",
+  start: (src) => {
+    const at = src.indexOf("[^");
+    return at < 0 ? undefined : at;
+  },
+  tokenizer(src) {
+    const m = /^\[\^([^\]\s^]+)\]/.exec(src);
+    return m ? { type: "footnoteRef", raw: m[0], id: m[1] } : undefined;
+  },
+  renderer(t) {
+    const fn = footnotes;
+    const label = footnoteLabel(t.id);
+    if (!fn?.defs.has(label)) return escapeText(t.raw);
+    let n = fn.order.indexOf(label) + 1;
+    if (!n) n = fn.order.push(label);
+    const k = (fn.refs.get(label) ?? 0) + 1;
+    fn.refs.set(label, k);
+    const id = `${fn.prefix}ref-${n}${k > 1 ? `-${k}` : ""}`;
+    return `<sup class="footnote-ref"><a href="#${fn.prefix}${n}" id="${id}" data-footnote-ref="">${n}</a></sup>`;
+  },
+};
+
+/**
+ * `[^id]: text`, with continuation lines indented four spaces: taken out of the flow and listed in the
+ * footnotes section at the end of the render.
+ */
+export const footnoteDef: TokenizerAndRendererExtension = {
+  name: "footnoteDef",
+  level: "block",
+  start: (src) => src.match(/^\[\^[^\]\s^]+\]:/m)?.index,
+  tokenizer(src) {
+    const m = /^\[\^([^\]\s^]+)\]:[ \t]*([^\n]*(?:\n(?: {4}|\t)[^\n]*)*)(?:\n|$)/.exec(src);
+    if (!m) return undefined;
+    const text = m[2]
+      .split("\n")
+      .map((l) => l.replace(/^(?: {4}|\t)/, ""))
+      .join("\n")
+      .trim();
+    return { type: "footnoteDef", raw: m[0], id: m[1], text, tokens: this.lexer.inlineTokens(text) };
+  },
+  renderer: () => "",
+};
+
+/** The numbered footnotes with back-links to each reference, or "" when nothing was referenced. */
+function footnoteSection(fn: FootnoteState, breaks: boolean): string {
+  const items: string[] = [];
+  // A footnote may reference another one, which then joins the list.
+  for (let i = 0; i < fn.order.length; i++) {
+    const label = fn.order[i];
+    const n = i + 1;
+    const body = marked.Parser.parseInline(fn.defs.get(label) ?? [], { ...marked.defaults, breaks });
+    const count = fn.refs.get(label) ?? 1;
+    const backs = Array.from({ length: count }, (_, k) => {
+      const ref = `${fn.prefix}ref-${n}${k ? `-${k + 1}` : ""}`;
+      return `<a href="#${ref}" class="footnote-backref" aria-label="Back to reference ${n}${count > 1 ? `-${k + 1}` : ""}">↩${k ? `<sup>${k + 1}</sup>` : ""}</a>`;
+    }).join(" ");
+    items.push(`<li id="${fn.prefix}${n}"><p>${body} ${backs}</p></li>`);
+  }
+  return items.length ? `<section class="footnotes" data-footnotes=""><hr><ol>${items.join("")}</ol></section>\n` : "";
+}
+
 /** The link check for the render in progress; parsing is synchronous, so one slot is enough. */
 let resolveLinks: ((target: string) => string | null) | undefined;
 
@@ -155,8 +256,14 @@ const marked = new Marked({
       `<input ${checked ? 'checked="" ' : ""}disabled="" type="checkbox" ${TASK_BOX_ATTR}=""> `,
     html: ({ text }) => text.replace(TASK_BOX_IN_HTML, "data-html-task"),
   },
-  extensions: [mathBlock, mathInline, highlight, wikiLink, callout],
+  extensions: [aiNote, footnoteDef, mathBlock, mathInline, highlight, footnoteRef, wikiLink, callout],
   walkTokens(token) {
+    if (token.type === "footnoteDef" && footnotes) {
+      const def = token as Tokens.Generic;
+      const label = footnoteLabel(def.id);
+      if (!footnotes.defs.has(label)) footnotes.defs.set(label, def.tokens ?? []);
+      return;
+    }
     if (token.type !== "blockquote") return;
     for (const child of (token as Tokens.Blockquote).tokens)
       if (child.type === "blockquote") (child as Tokens.Blockquote & { nested?: boolean }).nested = true;
@@ -174,14 +281,37 @@ function withResolver<T>(resolve: ((target: string) => string | null) | undefine
   }
 }
 
+export interface RenderOptions {
+  /** Notes for the AI: shown as an aside (the default, in the app) or left out (exports). */
+  aiNotes?: "aside" | "strip";
+}
+
 /** Markdown → HTML, not yet sanitised. Use `renderMarkdown`; this is exported for tests. */
-export function markdownToHtml(src: string, resolve?: (target: string) => string | null, breaks = false): string {
-  return withResolver(resolve, () => marked.parse(src, { async: false, breaks }));
+export function markdownToHtml(
+  src: string,
+  resolve?: (target: string) => string | null,
+  breaks = false,
+  options: RenderOptions = {},
+): string {
+  const outer = { footnotes, aiNotesShown };
+  const fn: FootnoteState = { prefix: `fn${++footnoteRenders}-`, defs: new Map(), order: [], refs: new Map() };
+  footnotes = fn;
+  aiNotesShown = options.aiNotes !== "strip";
+  try {
+    return withResolver(resolve, () => marked.parse(src, { async: false, breaks }) + footnoteSection(fn, breaks));
+  } finally {
+    ({ footnotes, aiNotesShown } = outer);
+  }
 }
 
 /** `breaks`: every line break is kept (diagram shape labels are written line by line). */
-export function renderMarkdown(src: string, resolve?: (target: string) => string | null, breaks = false): string {
-  return DOMPurify.sanitize(markdownToHtml(src, resolve, breaks), {
+export function renderMarkdown(
+  src: string,
+  resolve?: (target: string) => string | null,
+  breaks = false,
+  options: RenderOptions = {},
+): string {
+  return DOMPurify.sanitize(markdownToHtml(src, resolve, breaks, options), {
     ADD_ATTR: ["data-target", "data-callout"],
     FORBID_TAGS: ["style", "iframe", "form"],
   });
@@ -210,6 +340,21 @@ export const renderInlineTokens = (tokens: Token[]): string =>
   });
 
 const XLINK = "http://www.w3.org/1999/xlink";
+
+/**
+ * A `#id` link (footnotes and their back-links) scrolls to that id within the rendered HTML it sits in:
+ * the nearest container around the link that holds it.
+ */
+function scrollToAnchor(link: Element, id: string) {
+  const selector = `[id="${id.replace(/["\\]/g, "\\$&")}"]`;
+  for (let box = link.parentElement; box; box = box.parentElement) {
+    const target = box.querySelector(selector);
+    if (target) {
+      target.scrollIntoView({ block: "nearest" });
+      return;
+    }
+  }
+}
 
 export interface RenderedLinkOptions {
   /** A `[[wikilink]]` target (`markdown` false) or a relative href (`markdown` true) → vault path. */
@@ -252,6 +397,7 @@ export function handleRenderedLinkClick(
     }
   };
   if (target !== null) open(target, false);
+  else if (href?.startsWith("#") && href.length > 1) scrollToAnchor(link, href.slice(1));
   else if (href && /^(https?|mailto):/i.test(href)) void openExternal(href).catch(fail);
   else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("#")) {
     const path = href.replace(/[?#].*$/, "");

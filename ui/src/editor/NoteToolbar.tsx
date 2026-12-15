@@ -3,6 +3,7 @@
 
 import type { EditorView } from "@codemirror/view";
 import type { KeyboardEvent, ReactNode } from "react";
+import { Bot } from "lucide-react";
 import { addWebLink } from "./selectionToolbar";
 import { type ListKind, setBlockType, toggleInline, toggleList, type ToolbarState } from "./formatCommands";
 
@@ -37,7 +38,18 @@ function ToolButton(props: {
   );
 }
 
-export function NoteToolbar({ view, state }: { view: EditorView | null; state: ToolbarState }) {
+export function NoteToolbar({
+  view,
+  state,
+  aiNotes = 0,
+  onAiNotes,
+}: {
+  view: EditorView | null;
+  state: ToolbarState;
+  /** How many notes for the AI the note holds: "AI notes · N" shows while there are some. */
+  aiNotes?: number;
+  onAiNotes?: (button: HTMLElement) => void;
+}) {
   const act = (command: (view: EditorView) => boolean) => () => {
     if (view) command(view);
   };
@@ -106,6 +118,20 @@ export function NoteToolbar({ view, state }: { view: EditorView | null; state: T
       <ToolButton label="Checklist" pressed={state.list === "task"} onRun={list("task")}>
         ☑
       </ToolButton>
+      {aiNotes > 0 && onAiNotes && (
+        <button
+          type="button"
+          className="mds-button mds-button--quiet note-toolbar-button note-toolbar-ai-notes"
+          aria-label={`Notes for the AI: ${aiNotes}`}
+          aria-haspopup="menu"
+          title="Notes left for the AI in this note: go to one, or ask the AI to apply them"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => onAiNotes(event.currentTarget)}
+        >
+          <Bot size={14} aria-hidden="true" />
+          AI notes · {aiNotes}
+        </button>
+      )}
     </div>
   );
 }

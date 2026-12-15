@@ -92,6 +92,10 @@ static TASK: LazyLock<Regex> = LazyLock::new(|| {
 static TASK_DUE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"📅\s*(\d{4}-\d{2}-\d{2})").unwrap());
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ \t]*)(`{3,}|~{3,})").unwrap());
+/// A note for the AI on its own line (`<!-- ai: … -->`, see docs/AGENTS.md): a request about the
+/// block below, not part of the note's content, so its links and tags are not indexed.
+static AI_NOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[ \t>]*<!--[ \t]*ai:.*-->[ \t]*$").unwrap());
 static LIST_ITEM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)").unwrap());
 
@@ -308,7 +312,7 @@ pub fn parse(text: &str) -> Parsed {
                 _ => {}
             }
         }
-        if fence.is_some() {
+        if fence.is_some() || AI_NOTE.is_match(line) {
             continue;
         }
         if LIST_ITEM.is_match(line) {
@@ -631,6 +635,19 @@ mod tests {
     fn heading_markers_are_not_tags() {
         let p = parse("# Title\n## Sub #real\n#solo\n");
         assert_eq!(p.tags, vec!["real", "solo"]);
+    }
+
+    #[test]
+    fn notes_for_the_ai_are_not_indexed() {
+        let p = parse(
+            "<!-- ai: link [[Other]] and tag #later -->\nBody [[Kept]] #kept\n> <!-- ai: see [x](y.md) -->\n",
+        );
+        let targets: Vec<_> = p.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, ["Kept"]);
+        assert_eq!(p.tags, ["kept"]);
+        // A comment that only starts the line is text, as before.
+        let inline = parse("<!-- ai: x --> [[Seen]]\n");
+        assert_eq!(inline.links.len(), 1);
     }
 
     #[test]

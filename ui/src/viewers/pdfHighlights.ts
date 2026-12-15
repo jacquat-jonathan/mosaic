@@ -62,12 +62,14 @@ export function highlightsHeader(pdf: string, note: string, entries: Entry[], ma
  * that would make an escaped `]` a link's end for indexers that don't read escapes.
  */
 export function escapeQuoteLine(line: string): string {
-  return line
-    .replace(/[\\`*_[\]<>#|~=$&^]/g, "\\$&")
-    // `](` would start a link: escape its `(` too. No lookbehind, which WebKit 15 lacks.
-    .replace(/\\\]\(/g, "\\]\\(")
-    .replace(/^[-+]/, "\\$&")
-    .replace(/^(\d+)([.)])/, "$1\\$2");
+  return (
+    line
+      .replace(/[\\`*_[\]<>#|~=$&^]/g, "\\$&")
+      // `](` would start a link: escape its `(` too. No lookbehind, which WebKit 15 lacks.
+      .replace(/\\\]\(/g, "\\]\\(")
+      .replace(/^[-+]/, "\\$&")
+      .replace(/^(\d+)([.)])/, "$1\\$2")
+  );
 }
 
 /** The text of a quote line: Markdown's backslash escapes of ASCII punctuation undone. */

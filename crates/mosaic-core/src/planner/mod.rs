@@ -157,12 +157,15 @@ pub struct PlannerTask {
     pub remind_at: Option<String>,
     /// The tasks this one waits on (their ids, sorted). A blocker stops holding it up once it is
     /// done, archived or in Trash; the Board derives "blocks" from the other tasks' lists.
+    #[serde(default)]
     pub blocked_by: Vec<String>,
     /// How a top-level task repeats: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY` with optional `INTERVAL`,
     /// `BYDAY` (weekly) or one `BYMONTHDAY` (monthly). Completing it creates the next task.
+    #[serde(default)]
     pub recurrence_rule: Option<String>,
     /// The task created when this repeating task was completed, so completing it again after
     /// reopening doesn't create a second one.
+    #[serde(default)]
     pub repeated_as: Option<String>,
 }
 

@@ -457,7 +457,7 @@ export function TaskEditor({
     const candidates = tasks.filter(
       (item) =>
         item.id !== task.id &&
-        !task.blocked_by.includes(item.id) &&
+        !task.blocked_by?.includes(item.id) &&
         !ancestors.has(item.id) &&
         !below.has(item.id) &&
         !item.archived_at &&
@@ -839,7 +839,7 @@ export function TaskEditor({
             disabled={disabled || readOnly}
             onChange={(event) => void decide(() => repeat(event.target.value))}
           >
-            {repeatChoices(due || isoDay(new Date()), latest.recurrence_rule).map((choice) => (
+            {repeatChoices(due || isoDay(new Date()), latest.recurrence_rule ?? null).map((choice) => (
               <option key={choice.rule} value={choice.rule}>
                 {choice.label}
               </option>
@@ -850,12 +850,12 @@ export function TaskEditor({
           )}
         </>
       )}
-      {(!readOnly || task.blocked_by.length > 0) && (
+      {(!readOnly || (task.blocked_by ?? []).length > 0) && (
         <section className="task-editor-dependencies" aria-label="Blocked by">
           <h3>Blocked by</h3>
-          {task.blocked_by.length > 0 ? (
+          {(task.blocked_by ?? []).length > 0 ? (
             <ul className="task-editor-chips">
-              {task.blocked_by.map((id) => {
+              {(task.blocked_by ?? []).map((id) => {
                 const blocker = tasks.find((item) => item.id === id),
                   name = blocker?.title ?? "Archived or deleted task",
                   statusTitle = blocker

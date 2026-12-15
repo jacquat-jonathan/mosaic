@@ -776,6 +776,15 @@ struct TaskRule {
     month_day: Option<u32>,
 }
 
+/// A number written only with ASCII digits: `str::parse` would also take a leading `+`, which the
+/// UI's rule parser (`ui/src/views/planner/taskRepeat.ts`) refuses.
+fn parse_digits(field: &str) -> Option<u32> {
+    if field.is_empty() || !field.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    field.parse().ok()
+}
+
 fn parse_task_rule(value: &str) -> Result<TaskRule> {
     let value = value.trim().to_ascii_uppercase();
     let value = value.strip_prefix("RRULE:").unwrap_or(&value);
@@ -806,9 +815,7 @@ fn parse_task_rule(value: &str) -> Result<TaskRule> {
                 }
             }
             "INTERVAL" => {
-                let parsed = field
-                    .parse::<u32>()
-                    .ok()
+                let parsed = parse_digits(field)
                     .filter(|value| (1..=366).contains(value))
                     .ok_or_else(|| Error::Invalid("repeat INTERVAL must be 1–366".into()))?;
                 if interval.replace(parsed).is_some() {
@@ -833,9 +840,7 @@ fn parse_task_rule(value: &str) -> Result<TaskRule> {
                 }
             }
             "BYMONTHDAY" => {
-                let parsed = field
-                    .parse::<u32>()
-                    .ok()
+                let parsed = parse_digits(field)
                     .filter(|day| (1..=31).contains(day))
                     .ok_or_else(|| {
                         Error::Invalid("repeat BYMONTHDAY must be one day, 1–31".into())
@@ -1608,6 +1613,8 @@ mod task_rule_tests {
             ("FREQ=MONTHLY;BYMONTHDAY=1,15", "one day"),
             ("FREQ=MONTHLY;BYMONTHDAY=-1", "one day"),
             ("FREQ=DAILY;INTERVAL=0", "INTERVAL"),
+            ("FREQ=DAILY;INTERVAL=+3", "INTERVAL"),
+            ("FREQ=MONTHLY;BYMONTHDAY=+3", "one day"),
             ("FREQ=DAILY;FREQ=WEEKLY", "twice"),
             ("INTERVAL=2", "needs FREQ"),
             ("FREQ=DAILY;BYSETPOS=1", "BYSETPOS isn't supported"),

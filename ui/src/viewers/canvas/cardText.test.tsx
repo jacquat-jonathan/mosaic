@@ -96,3 +96,17 @@ test("only canvas cards get clickable boxes", () => {
     ["1", true, true],
   ]);
 });
+
+test("a checkbox written as HTML is not numbered, so the task boxes after it keep their places", () => {
+  const text =
+    '<input type="checkbox" checked>\n\nRaw <input type=checkbox data-md-task> too\n\n- [ ] first\n- [ ] second\n';
+  const div = document.createElement("div");
+  div.innerHTML = clickableTasks(renderMarkdown(text));
+  const inputs = [...div.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+  expect(inputs.map((b) => b.dataset.task ?? null)).toEqual([null, null, "0", "1"]);
+  // The raw boxes stay as written: not clickable, and they can't pass for a task item's box.
+  expect(inputs[0].classList.contains("canvas-task-box")).toBe(false);
+  expect(inputs[1].hasAttribute("data-md-task")).toBe(false);
+  // Ticking box 1 ticks the second task item, not the one before it.
+  expect(toggleTaskAt(text, Number(inputs[3].dataset.task))).toBe(text.replace("- [ ] second", "- [x] second"));
+});

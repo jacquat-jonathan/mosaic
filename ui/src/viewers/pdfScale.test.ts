@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MAX_PAGE_PIXELS, MAX_PAGE_ZOOM, pageResolution, zoomStep } from "./pdfScale";
+import { cardDrawZoom, MAX_PAGE_PIXELS, MAX_PAGE_ZOOM, pageResolution, zoomStep } from "./pdfScale";
 
 describe("zoomStep", () => {
   test("is 1 at or below 100%, and for zooms that aren't numbers", () => {
@@ -44,5 +44,17 @@ describe("pageResolution", () => {
     expect(pageResolution(0, 1, 300, 400)).toBe(1);
     expect(pageResolution(2, Number.NaN, 300, 400)).toBe(2);
     expect(pageResolution(2, 1, 0, 0)).toBe(2);
+  });
+});
+
+describe("cardDrawZoom", () => {
+  test("is the zoom's step for a card in view", () => {
+    expect(cardDrawZoom(1.5, true)).toBe(2);
+    expect(cardDrawZoom(3.5, true)).toBe(4);
+    expect(cardDrawZoom(0.5, true)).toBe(1);
+  });
+
+  test("is 1 for a card out of view, however far the canvas is zoomed in", () => {
+    for (const zoom of [0.5, 1, 1.5, 2, 4]) expect(cardDrawZoom(zoom, false)).toBe(1);
   });
 });

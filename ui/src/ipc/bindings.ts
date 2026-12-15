@@ -21,6 +21,7 @@ export const commands = {
 	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
 	plannerCreateEpic: (input: CreateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_create_epic", { input, generation }),
 	plannerUpdateEpic: (id: string, input: UpdateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_update_epic", { id, input, generation }),
+	/**  Archives an epic; tasks in Blocked whose last blocker sat in it move to New and are announced. */
 	plannerArchiveEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_archive_epic", { id, expectedRevision, generation }),
 	plannerRestoreEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_restore_epic", { id, expectedRevision, generation }),
 	plannerTrashEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_trash_epic", { id, expectedRevision, generation }),
@@ -988,17 +989,17 @@ export type PlannerTask = {
 	 *  The tasks this one waits on (their ids, sorted). A blocker stops holding it up once it is
 	 *  done, archived or in Trash; the Board derives "blocks" from the other tasks' lists.
 	 */
-	blocked_by: string[],
+	blocked_by?: string[],
 	/**
 	 *  How a top-level task repeats: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY` with optional `INTERVAL`,
 	 *  `BYDAY` (weekly) or one `BYMONTHDAY` (monthly). Completing it creates the next task.
 	 */
-	recurrence_rule: string | null,
+	recurrence_rule?: string | null,
 	/**
 	 *  The task created when this repeating task was completed, so completing it again after
 	 *  reopening doesn't create a second one.
 	 */
-	repeated_as: string | null,
+	repeated_as?: string | null,
 };
 
 /**  A stable, machine-readable explanation of partial workspace availability. */

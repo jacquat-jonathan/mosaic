@@ -86,6 +86,82 @@ test("copied cards still paste with ⌘V when the clipboard holds no image", asy
   await expect.poll(async () => (await saved(page)).nodes.filter((n) => n.text === "Copy me").length).toBe(2);
 });
 
+/** Dispatches a paste on the canvas `delay` ms from now; its clipboard holds `types` and, with `png`, an image. */
+const pasteLater = (page: Page, delay: number, types: Record<string, string> = {}, png?: string) =>
+  page.locator(".canvas-host").evaluate(
+    (el, [delay, types, png]) =>
+      new Promise<void>((done) =>
+        setTimeout(() => {
+          const data = new DataTransfer();
+          for (const [type, value] of Object.entries(types)) data.setData(type, value);
+          if (png) {
+            const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+            data.items.add(new File([bytes], "image.png", { type: "image/png" }));
+          }
+          el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+          done();
+        }, delay),
+      ),
+    [delay, types, png] as const,
+  );
+/** The canvas's node count once it has settled: what it is half a second after reaching `count`. */
+async function settlesAt(page: Page, count: number) {
+  await expect.poll(async () => (await saved(page)).nodes.length).toBe(count);
+  await page.waitForTimeout(500);
+  expect((await saved(page)).nodes.length).toBe(count);
+  await expect(page.locator(".react-flow__node")).toHaveCount(count);
+}
+
+test("one ⌘V pastes the copied cards once, also when its paste event comes late", async ({ page }) => {
+  // In the app an unhandled ⌘V goes to the menu bar and comes back as a paste event: before the
+  // key's own fallback has pasted the cards, or after it.
+  const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
+  await card(page, "a").click();
+  await page.keyboard.press(`${mod}+c`);
+  await page.keyboard.press(`${mod}+v`);
+  await pasteLater(page, 50);
+  await settlesAt(page, 2);
+  await page.keyboard.press(`${mod}+v`);
+  await pasteLater(page, 300);
+  await settlesAt(page, 3);
+  // A paste with no key press (Edit › Paste) still pastes.
+  await pasteLater(page, 0);
+  await settlesAt(page, 4);
+  expect((await saved(page)).nodes.every((n) => n.text === "Copy me")).toBe(true);
+});
+
+test("⌘C puts the cards on the system clipboard, so ⌘V pastes them rather than an older image", async ({ page }) => {
+  const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
+  await card(page, "a").click();
+  await page.keyboard.press(`${mod}+c`);
+  // The copy event that follows the key: it gets the cards' text and Mosaic's mark.
+  const copied = await page.locator(".canvas-host").evaluate((el) => {
+    const data = new DataTransfer();
+    const copy = new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true });
+    el.dispatchEvent(copy);
+    return {
+      cancelled: copy.defaultPrevented,
+      types: Object.fromEntries([...data.types].map((type) => [type, data.getData(type)])),
+    };
+  });
+  expect(copied.cancelled).toBe(true);
+  expect(copied.types["text/plain"]).toBe("Copy me");
+  expect(copied.types["application/x-mosaic-canvas-cards"]).toBeTruthy();
+
+  // The clipboard still offers an image (a screenshot from before): the mark wins.
+  await page.keyboard.press(`${mod}+v`);
+  await pasteLater(page, 0, copied.types, PNG);
+  await settlesAt(page, 2);
+  expect((await saved(page)).nodes.map((n) => [n.type, n.text])).toEqual([
+    ["text", "Copy me"],
+    ["text", "Copy me"],
+  ]);
+  // Without the mark, the image still goes in.
+  await pasteLater(page, 0, {}, PNG);
+  await settlesAt(page, 3);
+  expect((await saved(page)).nodes.filter((n) => n.type === "file")).toHaveLength(1);
+});
+
 test("a PDF card shows its first page, turns pages when selected and remembers the page", async ({ page }) => {
   const mod = await open(page, [
     { id: "pdf", type: "file", file: "Docs/sample.pdf", x: 0, y: 0, width: 320, height: 320 },
@@ -124,6 +200,32 @@ test("a PDF card shows its first page, turns pages when selected and remembers t
   await dialog.getByRole("button", { name: "OK", exact: true }).click();
   await expect(pdf.locator(".canvas-pdf")).toHaveAttribute("data-page", "2");
   await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "pdf")?.page).toBe(2);
+});
+
+test("zoomed in, only the PDF cards in view are drawn finer", async ({ page }) => {
+  // The canvas opens fitted to all three: zooming in on the middle leaves the other two off screen.
+  await open(page, [
+    { id: "near", type: "file", file: "Docs/sample.pdf", x: 0, y: 0, width: 320, height: 320 },
+    { id: "left", type: "file", file: "Docs/sample.pdf", x: -3000, y: 0, width: 320, height: 320 },
+    { id: "right", type: "file", file: "Docs/sample.pdf", x: 3000, y: 0, width: 320, height: 320 },
+  ]);
+  const ids = ["near", "left", "right"];
+  for (const id of ids) await expect(card(page, id).locator(".canvas-pdf")).toHaveAttribute("data-page", "1");
+  const widths = () =>
+    Promise.all(
+      ids.map((id) =>
+        card(page, id)
+          .locator("canvas")
+          .evaluate((c: HTMLCanvasElement) => c.width),
+      ),
+    );
+  const before = await widths();
+  const zoomIn = page.locator(".react-flow__controls-zoomin");
+  for (let i = 0; i < 40 && !(await zoomIn.isDisabled()); i++) await zoomIn.click();
+  await expect.poll(async () => (await widths())[0]).toBeGreaterThan(before[0]);
+  await page.waitForTimeout(500);
+  const after = await widths();
+  expect(after.slice(1)).toEqual(before.slice(1));
 });
 
 test("checkboxes in a text card tick and clear with a click, also on a locked card", async ({ page }) => {

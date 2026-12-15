@@ -4422,3 +4422,19 @@ fn only_top_level_tasks_repeat_and_rules_are_validated() {
         .unwrap();
     assert_eq!(kept.recurrence_rule.as_deref(), Some("FREQ=DAILY"));
 }
+
+#[test]
+fn a_task_written_before_dependencies_and_repeats_still_reads() {
+    // Snapshots and activity entries from older versions have no blocked_by, recurrence_rule or
+    // repeated_as.
+    let task: PlannerTask = serde_json::from_value(serde_json::json!({
+        "id": "t1", "epic_id": null, "parent_id": null, "title": "Old", "description": "",
+        "status": "new", "due_date": null, "estimate_minutes": null, "position": 1024,
+        "revision": 1, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        "completed_at": null, "archived_at": null, "trashed_at": null, "remind_at": null
+    }))
+    .unwrap();
+    assert!(task.blocked_by.is_empty());
+    assert_eq!(task.recurrence_rule, None);
+    assert_eq!(task.repeated_as, None);
+}

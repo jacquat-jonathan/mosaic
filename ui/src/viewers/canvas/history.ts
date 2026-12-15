@@ -105,11 +105,30 @@ export function copyOf(clip: CanvasClip, offset: { x: number; y: number }, id: (
   });
 }
 
-/** Cards copied in this window (⌘C), for ⌘V in any canvas. */
-let clipboard: CanvasClip | null = null;
+/**
+ * The clipboard type a canvas copy writes next to its text: it says the system clipboard holds the
+ * cards copied in Mosaic (the value is the copy's `canvasClipboard.id()`), so ⌘V pastes them rather
+ * than an image left there by an earlier copy.
+ */
+export const CANVAS_CLIP_TYPE = "application/x-mosaic-canvas-cards";
+
+/** The copied cards as plain text, for other apps: each card's text, file, link or group label. */
+export function clipText(clip: CanvasClip): string {
+  return clip.nodes
+    .map((n) => (n.type === "file" ? n.file : n.type === "link" ? n.url : n.type === "group" ? n.label : n.text))
+    .filter((text): text is string => typeof text === "string" && text.trim() !== "")
+    .join("\n\n");
+}
+
+/** Cards copied in this window (⌘C), for ⌘V in any canvas, and an id for each copy. */
+let clipboard: { clip: CanvasClip; id: string } | null = null;
+let copies = 0;
 export const canvasClipboard = {
-  get: () => clipboard,
-  set: (clip: CanvasClip | null) => {
-    clipboard = clip;
+  get: (): CanvasClip | null => clipboard?.clip ?? null,
+  id: (): string | null => clipboard?.id ?? null,
+  /** Keeps `clip` as the copied cards; returns the copy's id. */
+  set: (clip: CanvasClip | null): string | null => {
+    clipboard = clip && { clip, id: `${Date.now().toString(36)}-${++copies}` };
+    return clipboard?.id ?? null;
   },
 };

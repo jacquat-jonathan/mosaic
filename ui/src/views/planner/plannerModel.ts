@@ -170,14 +170,14 @@ export function subtaskProgress(tasks: PlannerTask[], parentId: string): { done:
  */
 export function openBlockers(task: PlannerTask, tasks: PlannerTask[]): PlannerTask[] {
   const byId = new Map(tasks.map((item) => [item.id, item]));
-  return task.blocked_by
+  return (task.blocked_by ?? [])
     .map((id) => byId.get(id))
     .filter((item): item is PlannerTask => !!item && item.status !== "done" && !item.archived_at && !item.trashed_at);
 }
 
 /** The tasks that wait on the task `id`. */
 export function tasksWaitingOn(id: string, tasks: PlannerTask[]): PlannerTask[] {
-  return tasks.filter((item) => item.blocked_by.includes(id));
+  return tasks.filter((item) => item.blocked_by?.includes(id));
 }
 
 /** "Parent › Child" for a sub-task, the title for a top-level task. */

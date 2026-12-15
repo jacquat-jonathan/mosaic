@@ -255,7 +255,7 @@ function mockTaskHidden(id: string): boolean {
   return false;
 }
 /** A copy of a planner task to hand out: its `blocked_by` list isn't shared with the store. */
-const plannerTaskCopy = (task: PlannerTask): PlannerTask => ({ ...task, blocked_by: [...task.blocked_by] });
+const plannerTaskCopy = (task: PlannerTask): PlannerTask => ({ ...task, blocked_by: [...(task.blocked_by ?? [])] });
 /** Like core's `normalize_task_rule`: a repeat rule as stored, or null; refused as `invalid`. */
 function mockTaskRule(value: string | null | undefined): string | null {
   try {
@@ -275,9 +275,9 @@ function mockUnblock(cleared: string[], because: string, at: string): string[] {
   for (const task of plannerTasks) {
     if (
       task.status !== "blocked" ||
-      !task.blocked_by.some((id) => cleared.includes(id)) ||
+      !task.blocked_by?.some((id) => cleared.includes(id)) ||
       mockTaskHidden(task.id) ||
-      !task.blocked_by.every(mockBlockerCleared)
+      !(task.blocked_by ?? []).every(mockBlockerCleared)
     )
       continue;
     if (!task.parent_id)
@@ -2136,7 +2136,7 @@ export const mockCommands: typeof commands = {
       blocker = plannerTasks.find((item) => item.id === blockedBy);
     if (!task) throw err("not_found", `planner task/${taskId}`);
     if (!blocker) throw err("not_found", `planner task/${blockedBy}`);
-    if (task.blocked_by.includes(blockedBy)) return plannerTaskCopy(task);
+    if (task.blocked_by?.includes(blockedBy)) return plannerTaskCopy(task);
     if (mockInTree(taskId, "trashed_at") || mockInTree(blockedBy, "trashed_at"))
       throw err("invalid", "a task in Trash can't wait on or block another task; restore it first");
     if (mockDescendants(taskId).includes(blockedBy) || mockDescendants(blockedBy).includes(taskId))
@@ -2156,7 +2156,7 @@ export const mockCommands: typeof commands = {
         "invalid",
         `"${task.title}" can't wait on "${blocker.title}", because "${blocker.title}" already waits on "${task.title}"`,
       );
-    task.blocked_by = [...task.blocked_by, blockedBy].sort();
+    task.blocked_by = [...(task.blocked_by ?? []), blockedBy].sort();
     plannerRecord("task", task.id, "dependency-added", `Task "${task.title}" now waits on task "${blocker.title}"`);
     plannerChanged([taskId, blockedBy]);
     return plannerTaskCopy(task);
@@ -2165,9 +2165,9 @@ export const mockCommands: typeof commands = {
     checkGeneration(generation);
     const task = plannerTasks.find((item) => item.id === taskId);
     if (!task) throw err("not_found", `planner task/${taskId}`);
-    if (!task.blocked_by.includes(blockedBy)) return plannerTaskCopy(task);
+    if (!task.blocked_by?.includes(blockedBy)) return plannerTaskCopy(task);
     const blocker = plannerTasks.find((item) => item.id === blockedBy);
-    task.blocked_by = task.blocked_by.filter((id) => id !== blockedBy);
+    task.blocked_by = (task.blocked_by ?? []).filter((id) => id !== blockedBy);
     plannerRecord(
       "task",
       task.id,

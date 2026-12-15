@@ -15,6 +15,9 @@ describe("task repeat rules", () => {
       ["FREQ=WEEKLY;WKST=SU", "WKST isn't supported"],
       ["FREQ=MONTHLY;BYDAY=MO", "BYDAY needs FREQ=WEEKLY"],
       ["FREQ=MONTHLY;BYMONTHDAY=1,15", "one day"],
+      ["FREQ=DAILY;INTERVAL=0", "INTERVAL"],
+      ["FREQ=DAILY;INTERVAL=+3", "INTERVAL"],
+      ["FREQ=MONTHLY;BYMONTHDAY=+3", "one day"],
       ["FREQ=DAILY;FREQ=WEEKLY", "twice"],
       ["INTERVAL=2", "needs FREQ"],
     ])

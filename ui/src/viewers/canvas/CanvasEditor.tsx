@@ -14,6 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import {
   ReactFlow,
@@ -130,7 +131,7 @@ import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
 import { clickableTasks, toggleTaskAt, useFollowText } from "./cardText";
-import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
+import { CANVAS_CLIP_TYPE, CanvasHistory, canvasClipboard, clipOf, clipText, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem, type PaletteKind } from "./ShapePalette";
 import { ICONS, ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
@@ -143,7 +144,7 @@ import { DIAGRAM_TEMPLATES } from "../../diagrams/templates";
 import { errorMessage } from "../../ipc/types";
 import type { pdfjs } from "../pdfEngine";
 import { openPdf, PdfStale, renderPdfPage } from "../pdfRender";
-import { zoomStep } from "../pdfScale";
+import { cardDrawZoom } from "../pdfScale";
 import { attachmentDir, importPastedImages, pastedImages } from "../paste";
 
 const TREE_DRAG = "application/x-mosaic-path";
@@ -153,6 +154,13 @@ const DEFAULT_EDGE_COLOR = "#8a8f9c";
 const FIT_PADDING = "8.333%";
 /** How far a duplicated or pasted card lands from the original. */
 const PASTE_OFFSET = 40;
+/**
+ * How long ⌘V waits for its paste event before the copied cards go in without one, in ms. In the app
+ * the event comes back from the menu bar a moment after the key; an image it brings must win.
+ */
+const PASTE_FALLBACK_MS = 100;
+/** How long after a ⌘V a paste event still counts as that key's (see `keyPaste`), in ms. */
+const PASTE_ECHO_MS = 1000;
 
 /** Typing in a field: the canvas leaves the keys to it. */
 /** The canvas the person used last (clicked or focused), for ⌘Z when nothing has the keyboard. */
@@ -1318,6 +1326,33 @@ function CanvasFlow({
   /** Copied cards waiting to go in with ⌘V, unless the paste brings an image (see onCanvasKey). */
   const cardPaste = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(cardPaste.current), []);
+  /**
+   * The last ⌘V on this canvas (`performance.now()`), and whether its paste is done: by its paste
+   * event, or by the fallback when none came in time. In the app an unhandled ⌘V goes to the menu
+   * bar and its paste event comes back later, so one key press can bring a late second paste.
+   */
+  const keyPaste = useRef<{ at: number; done: boolean } | null>(null);
+  /** Keeps the selected cards as the copied ones; null when none are selected. */
+  const copyCards = (): CanvasClip | null => {
+    commitRef.current();
+    const clip = clipOf(docRef.current, selectedIds());
+    if (!clip) return null;
+    canvasClipboard.set(clip);
+    pasteCount.current = 0;
+    return clip;
+  };
+  /**
+   * A copy (⌘C or Edit › Copy) on this canvas: the selected cards are copied, and the system
+   * clipboard gets their text and a mark saying it holds them, replacing what was there (an older
+   * screenshot would otherwise win the next ⌘V).
+   */
+  const onCopy = (e: ClipboardEvent) => {
+    const clip = copyCards();
+    if (!clip || !e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", clipText(clip));
+    e.clipboardData.setData(CANVAS_CLIP_TYPE, canvasClipboard.id() ?? "");
+  };
   /** Adds a copy of the copied cards, a little further each time; false when none were copied. */
   const pasteCards = () => {
     const clip = canvasClipboard.get();
@@ -1327,16 +1362,29 @@ function CanvasFlow({
     return true;
   };
   /**
-   * A paste on this canvas: images on the clipboard (a screenshot, an image copied elsewhere) are
-   * saved where dropped files go, then become one file card each where the pointer is (else the
-   * middle of the view), fanned out, as one step. Without an image, the copied cards go in.
+   * A paste on this canvas. A clipboard a canvas copy wrote (see onCopy) brings the copied cards.
+   * Images on the clipboard (a screenshot, an image copied elsewhere) are saved where dropped files
+   * go, then become one file card each where the pointer is (else the middle of the view), fanned
+   * out, as one step. Without either, the copied cards go in. A ⌘V pastes once: a second paste event
+   * for the same key press (see keyPaste) adds nothing more, unless it brings an image.
    */
   const onPaste = (e: ClipboardEvent) => {
-    const images = pastedImages(e.clipboardData);
+    const data = e.clipboardData;
+    const copied = !!data && [...data.types].includes(CANVAS_CLIP_TYPE);
+    const images = copied ? [] : pastedImages(data);
     const waiting = cardPaste.current !== undefined;
     window.clearTimeout(cardPaste.current);
     cardPaste.current = undefined;
-    if (images.length) {
+    const key = keyPaste.current;
+    const fromKey = !!key && performance.now() - key.at < PASTE_ECHO_MS;
+    if (fromKey && key.done && !images.length) {
+      // This key press has pasted already (its fallback, or an earlier paste event).
+      e.preventDefault();
+      return;
+    }
+    if (fromKey) key.done = true;
+    if (copied && pasteCards()) e.preventDefault();
+    else if (images.length) {
       e.preventDefault();
       void pasteImages(images, flow.screenToFlowPosition(lastPointer.current ?? viewCentre()));
     } else if (pasteCards() || waiting) e.preventDefault();
@@ -1418,11 +1466,13 @@ function CanvasFlow({
       if (lastCanvas === self) lastCanvas = null;
     };
   }, [self]);
-  // Paste (⌘V or Edit › Paste) on this canvas: while it has the focus, or nothing has and it was
-  // used last. WebKit sends the paste to the page's body when the focus isn't in a text field, and
+  // Paste (⌘V or Edit › Paste) and copy on this canvas: while it has the focus, or nothing has and it
+  // was used last. WebKit sends the paste to the page's body when the focus isn't in a text field, and
   // enables Paste only if a `beforepaste` is cancelled, so both are heard on the document.
   const onPasteRef = useRef(onPaste);
   onPasteRef.current = onPaste;
+  const onCopyRef = useRef(onCopy);
+  onCopyRef.current = onCopy;
   useEffect(() => {
     const ours = (e: Event) => {
       if (e.defaultPrevented || presentingRef.current) return false;
@@ -1438,11 +1488,28 @@ function CanvasFlow({
     const paste = (e: Event) => {
       if (ours(e)) onPasteRef.current(e as ClipboardEvent);
     };
+    // Copy likewise: WebKit enables Copy without a text selection only if `beforecopy` is cancelled.
+    // Text chosen outside the canvas is copied as text.
+    const copiesCards = (e: Event) => {
+      if (!ours(e)) return false;
+      const chosen = document.getSelection();
+      return !chosen || chosen.isCollapsed || !!hostRef.current?.contains(chosen.anchorNode);
+    };
+    const beforeCopy = (e: Event) => {
+      if (copiesCards(e) && nodesRef.current.some((n) => n.selected)) e.preventDefault();
+    };
+    const copy = (e: Event) => {
+      if (copiesCards(e)) onCopyRef.current(e as ClipboardEvent);
+    };
     document.addEventListener("beforepaste", before);
     document.addEventListener("paste", paste);
+    document.addEventListener("beforecopy", beforeCopy);
+    document.addEventListener("copy", copy);
     return () => {
       document.removeEventListener("beforepaste", before);
       document.removeEventListener("paste", paste);
+      document.removeEventListener("beforecopy", beforeCopy);
+      document.removeEventListener("copy", copy);
     };
   }, [self]);
   // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
@@ -1543,21 +1610,26 @@ function CanvasFlow({
     } else if (undoKey(e)) {
       return;
     } else if (mod && key === "c") {
-      commitRef.current();
-      const clip = clipOf(docRef.current, selectedIds());
-      if (!clip) return;
-      canvasClipboard.set(clip);
-      pasteCount.current = 0;
+      // The cards are copied now; the key isn't cancelled, so the copy event that follows (see
+      // onCopy) puts them on the system clipboard too.
+      if (!copyCards()) return;
+      e.stopPropagation();
+      return;
     } else if (mod && key === "v") {
-      // The paste event that follows brings any image on the clipboard (see onPaste): it goes in
-      // instead. Only without one do the copied cards go in, so the key's paste isn't cancelled here.
-      if (!canvasClipboard.get()) return;
+      // The paste event that follows brings what the system clipboard holds (see onPaste): copied
+      // cards, or an image. So the key's paste isn't cancelled here.
+      const press = { at: performance.now(), done: false };
+      keyPaste.current = press;
       window.clearTimeout(cardPaste.current);
-      // No paste event came (the system had nothing to paste): the cards go in all the same.
+      cardPaste.current = undefined;
+      if (!canvasClipboard.get()) return;
+      // No paste event came in time (the system had nothing to paste): the cards go in all the same.
       cardPaste.current = window.setTimeout(() => {
         cardPaste.current = undefined;
-        if (open.current) pasteCards();
-      }, 0);
+        if (press.done || !open.current) return;
+        press.done = true;
+        pasteCards();
+      }, PASTE_FALLBACK_MS);
       return;
     } else if (mod && key === "d") {
       duplicate(selectedIds());
@@ -3439,6 +3511,38 @@ function FileCard({
 const PDF_REDRAW_DELAY = 150;
 
 /**
+ * Whether the element is in the canvas's view (`null` until first known): in once it comes within
+ * 10% of the view's size of the canvas's edge, out once it is more than 50% away, so a card at the
+ * edge isn't redrawn on every small pan. Always in where IntersectionObserver is missing.
+ */
+function useInCanvasView(ref: RefObject<HTMLElement | null>): boolean | null {
+  const [inView, setInView] = useState<boolean | null>(() =>
+    typeof IntersectionObserver === "undefined" ? true : null,
+  );
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const root = el.closest<HTMLElement>(".react-flow");
+    // A card between the two bounds when first seen counts as out of view.
+    const near = new IntersectionObserver(
+      (es) => setInView((was) => (es.some((e) => e.isIntersecting) ? true : (was ?? false))),
+      { root, rootMargin: "10%" },
+    );
+    const far = new IntersectionObserver((es) => es.every((e) => !e.isIntersecting) && setInView(false), {
+      root,
+      rootMargin: "50%",
+    });
+    near.observe(el);
+    far.observe(el);
+    return () => {
+      near.disconnect();
+      far.disconnect();
+    };
+  }, [ref]);
+  return inView;
+}
+
+/**
  * One page of a PDF, fitted to the card's width. The selected card shows ‹ › and "p. N / M" to turn
  * pages; each turn is one step, saved as the card's `page`. A page past the end shows the last one.
  */
@@ -3491,18 +3595,25 @@ function PdfCardPage({
     return () => observer.disconnect();
   }, []);
   // Drawn for the canvas's zoom so the page stays sharp zoomed in: redrawn only when the zoom crosses
-  // a step, once it has settled there for a moment, not on every frame of a zoom.
-  const step = useViewportStore((s) => zoomStep(s.transform[2]));
-  const [zoom, setZoom] = useState(step);
+  // a step, once it has settled there for a moment, not on every frame of a zoom. Only a card in view
+  // is drawn finer; one out of view is drawn (or drops back) at 100%, so a canvas of PDFs doesn't
+  // hold a large bitmap for each. Nothing is drawn until it is known whether the card is in view.
+  const inView = useInCanvasView(holder);
+  const step = useViewportStore((s) => (inView === null ? null : cardDrawZoom(s.transform[2], inView)));
+  const [zoom, setZoom] = useState<number | null>(step);
   useEffect(() => {
-    if (step === zoom) return;
+    if (step === zoom || step === null) return;
+    if (zoom === null) {
+      setZoom(step);
+      return;
+    }
     const timer = setTimeout(() => setZoom(step), PDF_REDRAW_DELAY);
     return () => clearTimeout(timer);
   }, [step, zoom]);
   const count = doc?.numPages ?? 0;
   const shown = count ? Math.min(page, count) : page;
   useEffect(() => {
-    if (!doc || width < 1) return;
+    if (!doc || width < 1 || zoom === null) return;
     let live = true;
     setError(null);
     const job = renderPdfPage(doc, shown, () => (live ? canvas.current : null), width, undefined, {

@@ -17,6 +17,15 @@ export function zoomStep(zoom: number): number {
 }
 
 /**
+ * The zoom a canvas PDF card draws for: the zoom's step (`zoomStep`) while the card is in view, and
+ * 1 while it isn't, so zooming in redraws only the cards on screen at the finer resolution, not every
+ * PDF card on the canvas at up to `MAX_PAGE_PIXELS`.
+ */
+export function cardDrawZoom(zoom: number, inView: boolean): number {
+  return inView ? zoomStep(zoom) : 1;
+}
+
+/**
  * Device pixels per CSS pixel to draw a `cssWidth` × `cssHeight` page at, on a screen with pixel
  * ratio `dpr` seen at `zoom`: `dpr × zoom`, with the zoom at most `MAX_PAGE_ZOOM`, and low enough
  * that the page holds at most `MAX_PAGE_PIXELS`.

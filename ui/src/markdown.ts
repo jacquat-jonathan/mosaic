@@ -139,9 +139,22 @@ const wikiLink: TokenizerAndRendererExtension = {
   },
 };
 
+/**
+ * Marks the checkboxes Markdown draws for task items (`- [ ]`), so canvas cards number only those
+ * (`clickableTasks`), never an `<input type="checkbox">` written as HTML in the text. Raw HTML can't
+ * carry the mark: it is renamed there.
+ */
+export const TASK_BOX_ATTR = "data-md-task";
+const TASK_BOX_IN_HTML = new RegExp(TASK_BOX_ATTR, "gi");
+
 const marked = new Marked({
   gfm: true,
   breaks: false,
+  renderer: {
+    checkbox: ({ checked }) =>
+      `<input ${checked ? 'checked="" ' : ""}disabled="" type="checkbox" ${TASK_BOX_ATTR}=""> `,
+    html: ({ text }) => text.replace(TASK_BOX_IN_HTML, "data-html-task"),
+  },
   extensions: [mathBlock, mathInline, highlight, wikiLink, callout],
   walkTokens(token) {
     if (token.type !== "blockquote") return;

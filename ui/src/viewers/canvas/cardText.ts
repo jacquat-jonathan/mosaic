@@ -1,6 +1,6 @@
 import { useLayoutEffect, type RefObject } from "react";
 import type { Token, Tokens } from "marked";
-import { markdownTokens } from "../../markdown";
+import { markdownTokens, TASK_BOX_ATTR } from "../../markdown";
 
 /**
  * Keeps a card's open text box in step with the card's text in the file. Every keystroke is sent to
@@ -80,15 +80,19 @@ export function toggleTaskAt(text: string, index: number): string | null {
   return text.slice(0, at) + (text[at] === " " ? "x" : " ") + text.slice(at + 1);
 }
 
+/** A task item's box as `renderMarkdown` draws it (see `TASK_BOX_ATTR`). */
+const TASK_BOX = new RegExp(`\\s${TASK_BOX_ATTR}(?:="[^"]*")?(?=[\\s/]|$)`);
+
 /**
  * A card's rendered Markdown with its checkboxes made clickable: enabled, numbered in drawing order
- * (`data-task`) and kept from dragging the card. Only canvas cards do this; notes' rendered views
- * keep their boxes read-only.
+ * (`data-task`, the order of `taskBoxOffsets`) and kept from dragging the card. Only the boxes of
+ * task items count: a checkbox written as HTML in the card stays as it is and doesn't shift the
+ * numbers. Only canvas cards do this; notes' rendered views keep their boxes read-only.
  */
 export function clickableTasks(html: string): string {
   let n = 0;
   return html.replace(/<input\b([^>]*)>/g, (tag, attrs: string) => {
-    if (!/\btype="checkbox"/.test(attrs)) return tag;
+    if (!/\btype="checkbox"/.test(attrs) || !TASK_BOX.test(attrs)) return tag;
     const rest = attrs.replace(/\s+disabled(?:="[^"]*")?/, "");
     return `<input class="nodrag canvas-task-box" data-task="${n++}"${rest}>`;
   });

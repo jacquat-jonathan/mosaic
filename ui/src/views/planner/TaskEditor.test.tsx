@@ -1225,3 +1225,67 @@ describe("dependencies and repeating", () => {
     expect(screen.queryByLabelText("Repeat")).toBeNull();
   });
 });
+
+describe("a Blocked task unblocked elsewhere while it is open", () => {
+  // Core's auto-unblock (a blocker done, archived or trashed) moves the task to New in a new
+  // revision; the Board reloads on `planner-changed` and hands the editor that revision.
+  const props = { epics: [epic()], onChanged: vi.fn(), onClose: vi.fn(), onReload: vi.fn() };
+  const blocker = task({ id: "blocker", title: "Blocker", status: "in-progress" });
+  const blocked = task({ status: "blocked", blocked_by: ["blocker"] });
+  const unblocked = task({ status: "new", blocked_by: ["blocker"], revision: 4 });
+  const typed = "Check every platform and the notes";
+
+  test("with no unsaved edits it takes the change, without a conflict", () => {
+    const view = render(<TaskEditor task={blocked} tasks={[blocker, blocked]} {...props} />);
+    expect(screen.getByLabelText("Status")).toHaveProperty("value", "blocked");
+    const done = { ...blocker, status: "done" as const, revision: 2 };
+    view.rerender(<TaskEditor task={unblocked} tasks={[done, unblocked]} {...props} />);
+    expect(screen.getByLabelText("Status")).toHaveProperty("value", "new");
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", "Check every platform");
+    expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
+    expect(screen.getByText(/Revision 4/)).toBeTruthy();
+  });
+
+  test("with unsaved edits a save that lost the race shows the conflict, and the reload keeps the edits", async () => {
+    const user = userEvent.setup();
+    const update = vi
+      .spyOn(api, "updatePlannerTask")
+      .mockRejectedValueOnce({ code: "conflict", message: "revision changed", current_hash: null })
+      .mockResolvedValueOnce({ ...unblocked, revision: 5, description: typed });
+    const view = render(<TaskEditor task={blocked} tasks={[blocker, blocked]} {...props} />);
+    await user.type(screen.getByLabelText("Description"), " and the notes");
+    // The save expects revision 3, which auto-unblock has just replaced.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 3 }), ""),
+    );
+    expect(await screen.findByText("revision changed")).toBeTruthy();
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+
+    // The reload brings the unblocked revision: it changed only the status, so the edits stay and
+    // apply to it unchanged.
+    view.rerender(<TaskEditor task={unblocked} tasks={[blocker, unblocked]} {...props} />);
+    expect(screen.getByLabelText("Status")).toHaveProperty("value", "new");
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+    expect(screen.queryByText("This task changed elsewhere.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith(
+        "task-1",
+        expect.objectContaining({ expected_revision: 4, description: typed }),
+        "",
+      ),
+    );
+  });
+
+  test("with unsaved edits to a field the other change also touched it shows the conflict", async () => {
+    const user = userEvent.setup();
+    const view = render(<TaskEditor task={blocked} tasks={[blocker, blocked]} {...props} />);
+    await user.type(screen.getByLabelText("Description"), " and the notes");
+    const theirs = { ...unblocked, description: "Unblocked by an agent" };
+    view.rerender(<TaskEditor task={theirs} tasks={[blocker, theirs]} {...props} />);
+    expect(screen.getByLabelText("Status")).toHaveProperty("value", "new");
+    expect(screen.getByLabelText("Description")).toHaveProperty("value", typed);
+    expect(screen.getByText("This task changed elsewhere.")).toBeTruthy();
+  });
+});

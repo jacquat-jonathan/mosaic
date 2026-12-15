@@ -1774,7 +1774,21 @@ fn run_args(
         shell,
         model: agent.model.as_deref(),
         resume: None,
+        // A shell run's folder is removed when it ends: nothing may stay behind for it under
+        // `~/.claude/projects` (see `RUN_FOLDER_ENV` too).
+        ephemeral: shell,
     })
+}
+
+/// The environment a shell run's `claude` gets on top of Mosaic's: no auto memory, which would
+/// otherwise make `~/.claude/projects/<the run's folder>/memory` for a folder that is gone once the
+/// run ends. With `--no-session-persistence` (`run_args`), Claude Code then keeps nothing about
+/// the run's folder.
+const RUN_FOLDER_ENV: &[(&str, &str)] = &[("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")];
+
+/// `RUN_FOLDER_ENV` for a shell run, nothing for the others (they share Mosaic's own folder).
+fn run_env(shell: bool) -> &'static [(&'static str, &'static str)] {
+    if shell { RUN_FOLDER_ENV } else { &[] }
 }
 
 /// Starts the run's `claude` in `cwd`: Mosaic's own folder, or a shell run's `RunFolder`.
@@ -1792,7 +1806,7 @@ fn launch(
 ) -> Result<Child, String> {
     let args = run_args(mosaic, root, agent, cause, run_id, shell)?;
     let mut command = Command::new(claude);
-    command.args(args);
+    command.args(args).envs(run_env(shell).iter().copied());
     let mut child = command
         .current_dir(cwd)
         .env("PATH", chat::path_env())
@@ -2695,6 +2709,27 @@ mod tests {
         }
         // A new note never gets it, whatever the definition says.
         assert!(!shell_allowed(&shell, &created("In/A.md", "c")));
+    }
+
+    #[test]
+    fn a_shell_run_leaves_nothing_for_its_folder_in_claude_codes_settings() {
+        let v = Open::new();
+        let shell = Agent {
+            shell: true,
+            ..v.agent.clone()
+        };
+        let schedule = RunCause::Schedule {
+            text: "daily 08:00".into(),
+            late: false,
+        };
+        let flag = "--no-session-persistence".to_string();
+        let on = run_args(Path::new("/m"), v.root(), &shell, &schedule, 1, true).unwrap();
+        assert!(on.contains(&flag), "{on:?}");
+        assert!(run_env(true).contains(&("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")));
+        // Other runs share Mosaic's own folder, which stays: they change nothing here.
+        let off = run_args(Path::new("/m"), v.root(), &shell, &schedule, 1, false).unwrap();
+        assert!(!off.contains(&flag), "{off:?}");
+        assert!(run_env(false).is_empty());
     }
 
     #[test]

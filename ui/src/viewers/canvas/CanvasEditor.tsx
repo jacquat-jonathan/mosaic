@@ -1328,11 +1328,12 @@ function CanvasFlow({
   const cardPaste = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(cardPaste.current), []);
   /**
-   * The last ⌘V on this canvas (`performance.now()`), and whether its paste is done: by its paste
-   * event, or by the fallback when none came in time. In the app an unhandled ⌘V goes to the menu
-   * bar and its paste event comes back later, so one key press can bring a late second paste.
+   * The last ⌘V on this canvas (`performance.now()`), whether its paste is done (by its paste event,
+   * or by the fallback when none came in time) and whether its paste event has come. In the app an
+   * unhandled ⌘V goes to the menu bar and its paste event comes back later, after the fallback may
+   * have pasted. A key press has one paste event: a further one (Edit › Paste) is a paste of its own.
    */
-  const keyPaste = useRef<{ at: number; done: boolean } | null>(null);
+  const keyPaste = useRef<{ at: number; done: boolean; heard: boolean } | null>(null);
   /** Keeps the selected cards as the copied ones; null when none are selected. */
   const copyCards = (): CanvasClip | null => {
     commitRef.current();
@@ -1377,7 +1378,8 @@ function CanvasFlow({
     window.clearTimeout(cardPaste.current);
     cardPaste.current = undefined;
     const key = keyPaste.current;
-    const fromKey = !!key && performance.now() - key.at < PASTE_ECHO_MS;
+    const fromKey = !!key && !key.heard && performance.now() - key.at < PASTE_ECHO_MS;
+    if (fromKey) key.heard = true;
     if (fromKey && key.done && !images.length) {
       // This key press has pasted already (its fallback, or an earlier paste event).
       e.preventDefault();
@@ -1619,7 +1621,7 @@ function CanvasFlow({
     } else if (mod && key === "v") {
       // The paste event that follows brings what the system clipboard holds (see onPaste): copied
       // cards, or an image. So the key's paste isn't cancelled here.
-      const press = { at: performance.now(), done: false };
+      const press = { at: performance.now(), done: false, heard: false };
       keyPaste.current = press;
       window.clearTimeout(cardPaste.current);
       cardPaste.current = undefined;
@@ -3032,45 +3034,49 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
         height={height ?? n.height}
       />
     );
+  // The connection points sit outside the card's box, which clips its content (see TaskCard too):
+  // inside it, their outer half would be cut off and couldn't be grabbed.
   return (
-    <div
-      className={`canvas-card ${selected ? "selected" : ""}`}
-      style={{ ...(color ? { borderColor: color, ["--card-tint" as string]: color } : {}), ...textVars(n) }}
-    >
-      {locked && <LockBadge />}
-      <AiNoteBadge node={n} />
-      <NodeResizer
-        isVisible={selected && !locked}
-        minWidth={120}
-        minHeight={60}
-        lineClassName="canvas-resize-line"
-        handleClassName="canvas-resize-handle"
-      />
-      <Handles node={n} extra={data.extraHandles} />
-      {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
-      {n.type === "text" && (
-        <TextCard
-          id={n.id}
-          text={n.text ?? ""}
-          onText={data.onText}
-          canvasPath={data.canvasPath}
-          startEditing={data.fresh}
-          locked={locked}
+    <>
+      <div
+        className={`canvas-card ${selected ? "selected" : ""}`}
+        style={{ ...(color ? { borderColor: color, ["--card-tint" as string]: color } : {}), ...textVars(n) }}
+      >
+        {locked && <LockBadge />}
+        <AiNoteBadge node={n} />
+        <NodeResizer
+          isVisible={selected && !locked}
+          minWidth={120}
+          minHeight={60}
+          lineClassName="canvas-resize-line"
+          handleClassName="canvas-resize-handle"
         />
-      )}
-      {n.type === "file" && (
-        <FileCard id={n.id} file={n.file ?? ""} subpath={n.subpath} page={pageOf(n)} selected={selected} />
-      )}
-      {n.type === "link" && <LinkCard url={n.url ?? ""} />}
-      {!KNOWN_NODE_TYPES.includes(n.type) && (
-        <div
-          className="canvas-unknown"
-          title="Mosaic can't show this card yet. It is kept as is when the canvas is saved."
-        >
-          Unsupported card type “{n.type}”
-        </div>
-      )}
-    </div>
+        {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
+        {n.type === "text" && (
+          <TextCard
+            id={n.id}
+            text={n.text ?? ""}
+            onText={data.onText}
+            canvasPath={data.canvasPath}
+            startEditing={data.fresh}
+            locked={locked}
+          />
+        )}
+        {n.type === "file" && (
+          <FileCard id={n.id} file={n.file ?? ""} subpath={n.subpath} page={pageOf(n)} selected={selected} />
+        )}
+        {n.type === "link" && <LinkCard url={n.url ?? ""} />}
+        {!KNOWN_NODE_TYPES.includes(n.type) && (
+          <div
+            className="canvas-unknown"
+            title="Mosaic can't show this card yet. It is kept as is when the canvas is saved."
+          >
+            Unsupported card type “{n.type}”
+          </div>
+        )}
+      </div>
+      <Handles node={n} extra={data.extraHandles} />
+    </>
   );
 });
 

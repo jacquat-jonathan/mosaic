@@ -51,56 +51,59 @@ export function TaskCard({
             : "Archived"
           : null;
   return (
-    <div
-      className={`canvas-card canvas-task-card ${selected ? "selected" : ""} ${note ? "task-card-gone" : ""}`}
-      style={color ? { borderColor: color, ["--card-tint" as string]: color } : undefined}
-      title="Double-click to open on the Board"
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        openBoardTask(id);
-      }}
-    >
-      {locked && (
-        <span className="canvas-lock" title="Locked: unlock it from its menu to move, resize or delete it">
-          <Lock size={12} aria-label="Locked" />
-        </span>
-      )}
-      <NodeResizer
-        isVisible={selected && !locked}
-        minWidth={160}
-        minHeight={80}
-        lineClassName="canvas-resize-line"
-        handleClassName="canvas-resize-handle"
-      />
-      {handles}
-      <div className="task-card-head">
-        <KanbanSquare size={13} aria-hidden="true" />
-        {view.kind === "task" && view.epic ? (
-          <span className="task-card-epic" style={view.epic.color ? { color: view.epic.color } : undefined}>
-            {view.epic.title}
+    <>
+      <div
+        className={`canvas-card canvas-task-card ${selected ? "selected" : ""} ${note ? "task-card-gone" : ""}`}
+        style={color ? { borderColor: color, ["--card-tint" as string]: color } : undefined}
+        title="Double-click to open on the Board"
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          openBoardTask(id);
+        }}
+      >
+        {locked && (
+          <span className="canvas-lock" title="Locked: unlock it from its menu to move, resize or delete it">
+            <Lock size={12} aria-label="Locked" />
           </span>
-        ) : (
-          <span className="task-card-epic">Board task</span>
         )}
-      </div>
-      <div className="task-card-title">{title}</div>
-      <div className="task-card-meta">
-        {note ? (
-          <span className="task-card-note">{note}</span>
-        ) : view.kind === "task" ? (
-          <>
-            <span className="task-card-status" data-status={view.task.status}>
-              {PLANNER_STATUSES.find((s) => s.id === view.task.status)?.title ?? view.task.status}
+        <NodeResizer
+          isVisible={selected && !locked}
+          minWidth={160}
+          minHeight={80}
+          lineClassName="canvas-resize-line"
+          handleClassName="canvas-resize-handle"
+        />
+        <div className="task-card-head">
+          <KanbanSquare size={13} aria-hidden="true" />
+          {view.kind === "task" && view.epic ? (
+            <span className="task-card-epic" style={view.epic.color ? { color: view.epic.color } : undefined}>
+              {view.epic.title}
             </span>
-            {view.task.due_date && <span className="task-card-due">Due {dueLabel(view.task.due_date)}</span>}
-            {view.subtasks.total > 0 && (
-              <span className="task-card-subtasks">
-                {view.subtasks.done}/{view.subtasks.total} subtasks
+          ) : (
+            <span className="task-card-epic">Board task</span>
+          )}
+        </div>
+        <div className="task-card-title">{title}</div>
+        <div className="task-card-meta">
+          {note ? (
+            <span className="task-card-note">{note}</span>
+          ) : view.kind === "task" ? (
+            <>
+              <span className="task-card-status" data-status={view.task.status}>
+                {PLANNER_STATUSES.find((s) => s.id === view.task.status)?.title ?? view.task.status}
               </span>
-            )}
-          </>
-        ) : null}
+              {view.task.due_date && <span className="task-card-due">Due {dueLabel(view.task.due_date)}</span>}
+              {view.subtasks.total > 0 && (
+                <span className="task-card-subtasks">
+                  {view.subtasks.done}/{view.subtasks.total} subtasks
+                </span>
+              )}
+            </>
+          ) : null}
+        </div>
       </div>
-    </div>
+      {/* Outside the card's box, which clips: see Card in CanvasEditor. */}
+      {handles}
+    </>
   );
 }

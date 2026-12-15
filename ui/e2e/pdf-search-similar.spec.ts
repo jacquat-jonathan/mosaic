@@ -47,7 +47,8 @@ test("search finds a PDF's text and opens it at the page; a highlight's quote of
   await writeFiles(page, [
     ["Docs/sample highlights.md", "# Highlights: sample\n\n> Second page\n[[sample.pdf#page=2|p. 2]]\n"],
   ]);
-  await page.getByRole("tab", { name: "Find", exact: true }).click();
+  // The Find sidebar is still open (clicking its tab again would close it): search again.
+  await input.fill("");
   await input.fill("second page");
   const quote = panel.getByRole("listitem").filter({ hasText: "sample highlights" });
   // The note opens as a note; its button opens the quoted page.

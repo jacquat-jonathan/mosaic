@@ -66,6 +66,13 @@ export class CanvasHistory {
     return doc;
   }
 
+  /** Forgets the steps redo would bring back, as a new change does (they would undo it). */
+  dropFuture() {
+    if (!this.future.length) return;
+    this.future = [];
+    this.changed();
+  }
+
   /** Forgets every step (the file changed on disk: older snapshots would undo that change too). */
   clear() {
     this.past = [];

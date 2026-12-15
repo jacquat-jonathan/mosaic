@@ -310,3 +310,23 @@
 .canvas-text .canvas-task-box {
   cursor: pointer;
 }
+
+/* After undoing Make Board tasks: the tasks are still on the Board (see trashStrayTasks). */
+.canvas-stray-tasks {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+}

@@ -224,6 +224,55 @@ test("selected sticky notes become Board tasks and task cards, one ⌘Z back", a
   await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await saved(page)).nodes.filter((n) => n.task).length).toBe(0);
+
+  // Undo changes only the canvas: it says the tasks are still on the Board. Redo hides that again.
+  const notice = page.getByRole("status").filter({ hasText: "still on the Board" });
+  await expect(notice).toHaveText(/2 Board tasks made from these notes are still on the Board/);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(page.locator(".canvas-task-card")).toHaveCount(2);
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(notice).toBeVisible();
+
+  // Move to trash: both go to the Board's trash, where they can be restored, and redo can't bring
+  // back cards of trashed tasks.
+  await notice.getByRole("button", { name: "Move to trash" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      ((await page.evaluate(() =>
+        (window as unknown as Mosaic).__mosaic.mockInvoke("planner_tasks", {
+          includeArchived: true,
+          includeTrashed: true,
+        }),
+      )) as { title: string; trashed_at: string | null }[])
+        .filter((t) => t.trashed_at)
+        .map((t) => t.title)
+        .sort(),
+    )
+    .toEqual(["Warm the cache", "Write the review"]);
+  await expect(page.getByRole("button", { name: "Redo", exact: true })).toBeDisabled();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(page.locator(".canvas-task-card")).toHaveCount(0);
+});
+
+test("the notice after undoing Make Board tasks can be dismissed, leaving the task", async ({ page }) => {
+  await open(page, [
+    { id: "s1", type: "text", text: "Only one", shape: "sticky", x: 0, y: 0, width: 220, height: 160 },
+  ]);
+  await card(page, "s1").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Make Board task…", exact: true }).click();
+  await expect(page.locator(".canvas-task-card")).toHaveCount(1);
+  await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("ControlOrMeta+z");
+  const notice = page.getByRole("status").filter({ hasText: "still on the Board" });
+  await expect(notice).toHaveText(/1 Board task made from this note is still on the Board/);
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+  const tasks = (await page.evaluate(() =>
+    (window as unknown as Mosaic).__mosaic.mockInvoke("planner_tasks", { includeArchived: true, includeTrashed: true }),
+  )) as { title: string; archived_at: string | null }[];
+  expect(tasks.filter((t) => t.title === "Only one" && !t.archived_at)).toHaveLength(1);
 });
 
 test("a template goes next to the cards, and Match size gives cards one card's size", async ({ page }) => {

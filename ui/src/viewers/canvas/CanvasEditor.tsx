@@ -564,6 +564,11 @@ function CanvasFlow({
   useSyncExternalStore(history.subscribe, () => history.version);
   const canUndo = history.canUndo,
     canRedo = history.canRedo;
+  /** Board tasks this editor made from cards (Make Board tasks), by id. */
+  const madeTasks = useRef(new Set<string>());
+  /** Tasks made here that an undo took off the canvas while they stay on the Board: the notice's. */
+  const [strayTasks, setStrayTasks] = useState<string[]>([]);
+  const [trashingStray, setTrashingStray] = useState(false);
   /** The card the next commit's change was typed in (typing in one card is one undo step). */
   const typingRef = useRef<string | null>(null);
   /**
@@ -1028,6 +1033,7 @@ function CanvasFlow({
             estimate_minutes: null,
           });
           made.set(card.id, { task: task.id, text: card.text, title: task.title });
+          madeTasks.current.add(task.id);
         } catch (e) {
           failure = e;
           break;
@@ -1421,15 +1427,75 @@ function CanvasFlow({
     editDoc((doc) => ({ ...doc, nodes: [...doc.nodes, ...cards] }), new Set(cards.map((c) => c.id)));
   };
 
+  /**
+   * After an undo or redo from `before` to `after`: an undo that takes the cards of tasks made here
+   * off the canvas says those tasks are still on the Board (undo changes only the canvas), and the
+   * notice forgets each task a card shows again.
+   */
+  const noticeStrayTasks = (before: CanvasDoc, after: CanvasDoc, undone: boolean) => {
+    const shown = (doc: CanvasDoc) => new Set(doc.nodes.flatMap((n) => (typeof n.task === "string" ? [n.task] : [])));
+    const now = shown(after);
+    const was = shown(before);
+    const gone = undone ? [...madeTasks.current].filter((id) => was.has(id) && !now.has(id)) : [];
+    setStrayTasks((stray) => {
+      const next = [...new Set([...stray, ...gone])].filter((id) => !now.has(id));
+      return next.length === stray.length && next.every((id, i) => id === stray[i]) ? stray : next;
+    });
+  };
   const undoStep = () => {
     commitRef.current();
-    const doc = history.undo(docRef.current);
-    if (doc) showDoc(doc);
+    const before = docRef.current;
+    const doc = history.undo(before);
+    if (!doc) return;
+    showDoc(doc);
+    noticeStrayTasks(before, doc, true);
   };
   const redoStep = () => {
     commitRef.current();
-    const doc = history.redo(docRef.current);
-    if (doc) showDoc(doc);
+    const before = docRef.current;
+    const doc = history.redo(before);
+    if (!doc) return;
+    showDoc(doc);
+    noticeStrayTasks(before, doc, false);
+  };
+  /**
+   * Moves the tasks of the notice to the Board's trash (archiving them first, as the Board does),
+   * where they can be restored. Redo would bring back cards of tasks in the trash: it is forgotten,
+   * as after any other change.
+   */
+  const trashStrayTasks = async () => {
+    const ids = strayTasks;
+    const current = vaultOperation();
+    const moved: string[] = [];
+    let failure: unknown = null;
+    setTrashingStray(true);
+    try {
+      const tasks = new Map((await api.plannerTasks(true, true)).map((t) => [t.id, t]));
+      for (const id of ids) {
+        let task = tasks.get(id);
+        if (task && !task.trashed_at) {
+          if (!task.archived_at) task = await api.archivePlannerTask(task.id, task.revision);
+          await api.trashPlannerTask(task.id, task.revision);
+        }
+        moved.push(id);
+      }
+    } catch (e) {
+      failure = e;
+    } finally {
+      if (open.current) setTrashingStray(false);
+    }
+    if (!current()) return;
+    const root = useVault.getState().vault?.root;
+    if (root) void loadBoardTasks(root);
+    for (const id of moved) madeTasks.current.delete(id);
+    if (moved.length) history.dropFuture();
+    if (open.current) setStrayTasks((stray) => stray.filter((id) => !moved.includes(id)));
+    const tasks = moved.length === 1 ? "1 task" : `${moved.length} tasks`;
+    useUi.getState().showMessage(
+      failure
+        ? { text: `Couldn't move the tasks to the Board's trash: ${errorMessage(failure)}`, tone: "error" }
+        : { text: `Moved ${tasks} to the Board's trash: restore them from Deleted on the Board`, tone: "info" },
+    );
   };
   /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
   const undoKey = (
@@ -2770,6 +2836,25 @@ function CanvasFlow({
             <ChevronDown size={16} aria-hidden />
           </IconButton>
           <IconButton label="Close find" onClick={closeFind}>
+            <X size={16} aria-hidden />
+          </IconButton>
+        </DesignSystemScope>
+      )}
+      {strayTasks.length > 0 && !presenting && (
+        <DesignSystemScope className="canvas-stray-tasks" role="status">
+          <span>
+            {strayTasks.length === 1
+              ? "1 Board task made from this note is still on the Board"
+              : `${strayTasks.length} Board tasks made from these notes are still on the Board`}
+          </span>
+          <Button
+            disabled={trashingStray}
+            title="Move them to the Board's trash, where they can be restored"
+            onClick={() => void trashStrayTasks()}
+          >
+            Move to trash
+          </Button>
+          <IconButton label="Dismiss" disabled={trashingStray} onClick={() => setStrayTasks([])}>
             <X size={16} aria-hidden />
           </IconButton>
         </DesignSystemScope>

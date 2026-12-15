@@ -152,7 +152,9 @@ test("every card's resize handles show whole and resize from their outer half", 
   for (const id of ["text", "task"]) {
     const before = (await card(page, id)).width;
     await page.locator(`[data-id="${id}"]`).click({ position: { x: 30, y: 30 } });
-    const box = (await page.locator(`[data-id="${id}"] .react-flow__resize-control.handle.bottom.right`).boundingBox())!;
+    const box = (await page
+      .locator(`[data-id="${id}"] .react-flow__resize-control.handle.bottom.right`)
+      .boundingBox())!;
     const [x, y] = [box.x + box.width * 0.85, box.y + box.height * 0.85];
     await page.mouse.move(x, y);
     await page.mouse.down();

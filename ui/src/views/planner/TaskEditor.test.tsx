@@ -342,7 +342,9 @@ test("a subtask of an archived task is read-only, and Restore parent task restor
       onReload={vi.fn()}
     />,
   );
-  expect(screen.getByText(/Its parent task “Launch” is archived\. Restore the parent task to edit this subtask\./)).toBeTruthy();
+  expect(
+    screen.getByText(/Its parent task “Launch” is archived\. Restore the parent task to edit this subtask\./),
+  ).toBeTruthy();
   expect(screen.getByLabelText("Title")).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", true);
   expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();

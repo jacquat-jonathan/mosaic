@@ -606,6 +606,9 @@ function CanvasFlow({
     loaded.current = initial;
     docRef.current = initial;
     history.clear();
+    // Tasks the reloaded canvas shows again are no longer off it.
+    const shown = new Set(initial.nodes.map((n) => n.task));
+    setStrayTasks((stray) => (stray.some((id) => shown.has(id)) ? stray.filter((id) => !shown.has(id)) : stray));
     // Changed on disk: growth from now on is only shown, never written for this alone.
     lastTypedRef.current = null;
     const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
@@ -1464,7 +1467,9 @@ function CanvasFlow({
    * as after any other change.
    */
   const trashStrayTasks = async () => {
-    const ids = strayTasks;
+    // Not a task a card shows again (the file changed on disk meanwhile, say).
+    const shown = new Set(docRef.current.nodes.map((n) => n.task));
+    const ids = strayTasks.filter((id) => !shown.has(id));
     const current = vaultOperation();
     const moved: string[] = [];
     let failure: unknown = null;
@@ -1489,13 +1494,15 @@ function CanvasFlow({
     if (root) void loadBoardTasks(root);
     for (const id of moved) madeTasks.current.delete(id);
     if (moved.length) history.dropFuture();
-    if (open.current) setStrayTasks((stray) => stray.filter((id) => !moved.includes(id)));
+    if (open.current) setStrayTasks((stray) => stray.filter((id) => !moved.includes(id) && !shown.has(id)));
     const tasks = moved.length === 1 ? "1 task" : `${moved.length} tasks`;
-    useUi.getState().showMessage(
-      failure
-        ? { text: `Couldn't move the tasks to the Board's trash: ${errorMessage(failure)}`, tone: "error" }
-        : { text: `Moved ${tasks} to the Board's trash: restore them from Deleted on the Board`, tone: "info" },
-    );
+    useUi
+      .getState()
+      .showMessage(
+        failure
+          ? { text: `Couldn't move the tasks to the Board's trash: ${errorMessage(failure)}`, tone: "error" }
+          : { text: `Moved ${tasks} to the Board's trash: restore them from Deleted on the Board`, tone: "info" },
+      );
   };
   /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
   const undoKey = (

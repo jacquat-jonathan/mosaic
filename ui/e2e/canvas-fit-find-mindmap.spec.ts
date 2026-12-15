@@ -240,12 +240,14 @@ test("selected sticky notes become Board tasks and task cards, one ⌘Z back", a
   await expect(notice).toHaveCount(0);
   await expect
     .poll(async () =>
-      ((await page.evaluate(() =>
-        (window as unknown as Mosaic).__mosaic.mockInvoke("planner_tasks", {
-          includeArchived: true,
-          includeTrashed: true,
-        }),
-      )) as { title: string; trashed_at: string | null }[])
+      (
+        (await page.evaluate(() =>
+          (window as unknown as Mosaic).__mosaic.mockInvoke("planner_tasks", {
+            includeArchived: true,
+            includeTrashed: true,
+          }),
+        )) as { title: string; trashed_at: string | null }[]
+      )
         .filter((t) => t.trashed_at)
         .map((t) => t.title)
         .sort(),

@@ -1,0 +1,271 @@
+# Refactoring plan
+
+A ranked list of refactors that would make Mosaic easier to change, safer to ship and faster to
+check. It comes from a read-only survey of `main` at `ed02473` (December 2026), after the canvas,
+Board, notes and workflow work of PRs #213–#217. Line numbers point into that commit and move as
+the code changes: find the code by the names given, not by the numbers.
+
+Nothing here changes what a person sees in the app, except step 2, which removes a silent
+fall-back to the in-memory vault.
+
+## How to use this document
+
+- Do one step per pull request, in the order below. Each step should leave every check green
+  and be small enough to review on its own.
+- Follow [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md): have the reviewer subagent
+  approve the plan before coding and the final diff before opening the pull request.
+- A refactor moves code; it doesn't change behaviour. If a step finds a real bug or a real
+  difference between two copies of the same logic, fix it in its own commit with a test, and say
+  so in the pull request.
+- Run the end-to-end specs that cover the code you move (WebKit here, see CLAUDE.md), and compare
+  failures with `main` before blaming the change.
+- When a step is done, mark it **Done** here, with the pull request, in the same pull request.
+
+## Order
+
+| Phase | Steps | Why this order |
+|---|---|---|
+| 1 | 1, 2, 4, 11 | Small, low risk, and independent of feature work in progress. |
+| 2 | 3, 10 | Shared Rust/TypeScript test cases and tidy e2e helpers: the safety net for phase 3. |
+| 3 | 5, 6, 7, 8, 9 | The big splits, one pull request each. |
+| Any time | 12 | Small follow-ups. |
+
+Steps 3 and 5 touch files that feature branches often change (the canvas editor, notes for the
+AI, task repeat rules). Start them when no open pull request edits those files, or merge `main`
+into the feature branches right after.
+
+## Phase 1
+
+### Step 1 — Instrument only the e2e spec that collects coverage (CI speed; S, low risk)
+
+- **Where:** `.github/workflows/check.yml`, the e2e job (`pnpm --dir ui coverage e2e
+  --project=chrome --shard=… --workers=1`); `ui/scripts/coverage.sh` (around line 30);
+  `ui/e2e/flows.spec.ts` (its `afterEach` writes `__coverage__`).
+- **Evidence:** Chrome runs all ~268 tests in 66 specs against a Babel/Istanbul-instrumented dev
+  server with one worker. Only `flows.spec.ts` (34 tests) collects coverage; the workflow says so
+  in a comment ("Only flows.spec.ts collects browser coverage"). The two Chrome shards take about
+  570 s and 600 s (`docs/ci-timing-baseline.md`).
+- **Steps:**
+  1. Choose: (a) run `flows.spec.ts` instrumented and every other spec uninstrumented with more
+     workers, or (b) move the coverage `afterEach` into a shared fixture so every spec
+     contributes. (b) keeps one Chrome run and raises browser coverage; (a) is the faster CI.
+  2. Keep "UI coverage" and the coverage policy (`coverage-policy.json`, `docs/COVERAGE.md`)
+     passing; update `docs/COVERAGE.md` and `docs/ci-timing-baseline.md` with the new timings.
+  3. Check that sharding still splits work evenly.
+- **Done when:** the Chrome shards are clearly faster on a pull request and coverage numbers
+  don't drop.
+
+### Step 2 — Keep the in-memory mock out of the shipped app (safety and size; S–M, low risk)
+
+- **Where:** `ui/src/ipc/api.ts` imports `mockCommands, mockInvoke` from `./mock` statically
+  (line 14) and chooses at run time: `const cmd = inTauri ? commands : mockCommands` (line 36),
+  plus `if (!inTauri) return mockInvoke(…)` in several functions.
+- **Evidence:** because the choice is made at run time, the bundler can't drop the mock. The
+  release app ships ~4,200 lines of fake backend, its sample vault and what it imports (yaml,
+  taskRepeat, taskBoardModel, daily). If `__TAURI_INTERNALS__` were ever missing, the app would
+  quietly read and write an in-memory vault instead of the person's files.
+  `scripts/check-ui-bundle.mjs` doesn't check for it.
+- **Steps:**
+  1. Choose the backend at build time: `import.meta.env.DEV` (or a `VITE_MOCK` define used by
+     the dev server and e2e) and a dynamic `import("./mock")` behind it.
+  2. In a production build outside Tauri, fail loudly (an error screen), never fall back.
+  3. Add a check to `scripts/check-ui-bundle.mjs` that fails when the production bundle contains
+     the mock (for example the `/mock/vault` string).
+  4. Make sure the dev server, Vitest and Playwright still get the mock.
+- **Done when:** the production bundle has no mock code, the bundle check proves it, and all
+  e2e specs still pass.
+
+### Step 4 — Small clean-ups (S each, low risk)
+
+Each bullet can be its own commit.
+
+- **Planner activity rows:** `Some(serde_json::to_value(&x).unwrap())` appears 49 times (in
+  `crates/mosaic-core/src/planner/` tasks.rs 21, calendar.rs 20, epics.rs 5, ical.rs 3) and is
+  most of the non-test `unwrap`s in core. Make `record_activity` (`planner/mod.rs`, around line
+  817) take `Option<&impl Serialize>` and serialize inside.
+- **One "follow a move" path helper per language.** Rust copies: `templates.rs:86`,
+  `preferences.rs:248`, `vault_state.rs:702`, `api.rs:1610`, `move_map` at `api.rs:2114`.
+  TypeScript copies: `ui/src/state/vault.ts:38`, `ui/src/state/workspace.ts:241`, plus about six
+  inline ``startsWith(`${from}/`)`` checks. They disagree on letter case, which matters on APFS
+  (case-insensitive by default). Write one helper per language with shared test cases (a JSON
+  file both sides read, like `fixtures/links.json`) and use it everywhere.
+- **Date helpers:** `ui/src/views/calendar.ts` and `ui/src/views/planner/calendarModel.ts` both
+  define `atNoon`, `addDays` and `startOfWeek`. Keep one.
+- **Error codes:** `Error::Planner { code: &'static str }` (`crates/mosaic-core/src/error.rs`)
+  duplicates the `ErrorCode` enum; use `ErrorCode`. The MCP server returns `Result<_, String>`
+  (127 `.map_err(err)`) and has an ad-hoc `"vault_changed"` code (`mcp.rs:62`) missing from
+  `ErrorCode`; add it there.
+- **Stale docs:**
+  - `docs/STATE_OWNERSHIP.md` (the UI-per-vault row and the first "What follows" bullet) still
+    says per-vault storage, templates and preferences follow the vault path and are lost when the
+    vault moves. Since commit cb8270d they follow the vault id (`ui/src/state/vaultStorage.ts`,
+    `Settings::adopt_moved_vault`), as `docs/CALENDAR_IDENTITY.md` says.
+  - `coverage-policy.json` names `ui/src/ipc/mockPlanner`, which doesn't exist (until step 6).
+- **Dead code:** `docs/DEAD_CODE.md` lists removals that were never done (`DAY_MS`, `drawOf`,
+  `@lezer/markdown`, `@types/katex`, `@vitest/coverage-v8`) and its line numbers have moved
+  (`minute_start` is now around `schedule.rs:168`, `with_index_file` around `api.rs:514`). Check
+  each is still unused, remove it, and update the document.
+
+### Step 11 — CI structure (S–M, low risk)
+
+- **Where:** `.github/workflows/check.yml` and the scripts it mirrors.
+- **Evidence:**
+  - Checkout, pnpm, Node, install and the lockfile check are copied into five jobs.
+  - The macOS packaged-smoke job builds the workspace three times: `tauri build --debug
+    --features native-smoke`, then `clippy --all-targets`, then a full `cargo test --workspace`,
+    which repeats what the Linux Rust job already ran.
+  - The CI `ui` job copies the steps of `scripts/check-ui.sh` inline, and `scripts/check.sh`
+    skips `build-inputs.test.mjs` and `test_coverage_feedback.py`, which CI runs.
+- **Steps:** a composite action for the shared setup; limit the macOS job's tests to what needs
+  macOS/APFS (see `docs/NATIVE_SMOKE.md` for what it must keep covering) or reuse its build; make
+  CI call `scripts/check-ui.sh` (or the reverse) so local and CI checks are the same list.
+- **Done when:** the job list and required checks are unchanged (the `main` ruleset requires
+  "Rust" and "UI coverage"), and the macOS job is faster.
+
+## Phase 2
+
+### Step 3 — Shared test cases for logic written in both Rust and TypeScript (S each, low risk)
+
+The repo already shares JSON case files between Rust and TypeScript: `fixtures/markdown.json`
+(parse.rs ↔ parse.test.ts), `links.json`, `colors.json`, `contract.json`, `events.json`, and
+`crates/mosaic-core/src/{canvas_checks,canvas_render_cases,route_cases,diagram_format}.json`.
+Do the same for these, one file and one commit each:
+
+- **Task repeat rules:** `ui/src/views/planner/taskRepeat.ts` says it mirrors
+  `normalize_task_rule` and `next_occurrence` in `crates/mosaic-core/src/planner/recurrence.rs`;
+  neither side reads shared cases. Include month ends, 29 February, weekdays and every N weeks.
+- **Daily-note naming:** written four times: `ui/src/daily.ts:27` (`dailyPath`),
+  `crates/mosaic-core/src/workflow.rs:466`, `days.rs:143` and `:260`, `preferences.rs:230`.
+  Cases: each format (YYYY-MM-DD, DD-MM-YYYY, YYYYMMDD), the vault root as folder, nested
+  folders.
+- **"Note for the AI" lines** (`<!-- ai: … -->`): the TypeScript regex (`ui/src/aiNotes.ts:9`)
+  and Rust (`parse.rs:97`, `is_ai_note`) are already worded differently, and `markdown.json` has
+  no `ai:` cases. Cover: a note ends at the first `-->`, a line inside a quote is not a note,
+  indentation, empty notes.
+- **Task checkboxes:** at least seven TypeScript regexes accept only `[ ]`, `[x]` and `[X]`
+  (`formatCommands.ts:13,15`, `slashMenu.ts:293`, `blockRanges.ts:224`,
+  `viewers/canvas/cardText.ts:22`, `selectionToolbar.ts:147`, `aiNotes.ts:57`), while Rust and
+  the mock (`mock.ts:811`) also know `[>]` (moved) and `[-]` (cancelled). Decide which markers
+  each place should accept, write it down here and in a shared case file, and use one helper.
+- **Event recurrence in the mock:** `ui/src/ipc/mock.ts:471-540` is regex-based, has no YEARLY,
+  COUNT or BYMONTHDAY, and computes weekly intervals as `floor(days / 7)`. The contract covers
+  only weekly BYDAY with UNTIL and monthly all-day. Add contract scenarios for the rest, then fix
+  the mock where they fail.
+
+### Step 10 — End-to-end test tidy-up (S–M, low risk)
+
+- One typed helper (or fixture) for the 125 copies of `window as unknown as { __mosaic: … }`.
+- A `test.extend` fixture for opening the mock vault: `openMockVault` is called 56 times, and
+  `flows.spec.ts:18` has its own `openVault`. Only four spec files use fixtures or `beforeEach`.
+- Split the catch-all specs (`final-audit.spec.ts`, and `flows.spec.ts` at ~1,150 lines) by
+  feature. Rename `ui/src/state/m24.test.ts` after what it tests, not after a milestone.
+- Replace the ten `waitForTimeout` calls (`flows.spec.ts:316,1023,1043`,
+  `update-prompt.spec.ts:60` waits 1.5 s, and 300–500 ms waits in the canvas task, paste and
+  arrange specs) with waits on a visible state.
+- Keep test names and counts stable apart from the splits, so CI history stays comparable.
+
+## Phase 3
+
+One pull request per step. Each moves code without changing behaviour; the existing unit and
+e2e tests are the net, so run the specs for the area you move.
+
+### Step 5 — Split the canvas editor (L, medium risk)
+
+`ui/src/viewers/canvas/CanvasEditor.tsx` is ~3,700 lines; `CanvasFlow` alone is ~2,230, with 32
+`useRef`, 9 `useState`, 9 `useEffect` and two `useExhaustiveDependencies` suppressions. Its
+behaviour can only be tested through e2e. Seams (line ranges at `ed02473`):
+
+| Lines | What | Move to |
+|---|---|---|
+| 169–500 | document ↔ flow model (`toFlow`, `reconcileFlow`, `commitDoc`; tested in `canvasSave.test.ts`) | `canvasModel.ts` |
+| 629–688, 1523–1566 | find (⌘F) | `useCanvasFind` |
+| 616–750 | presenting and hover | `usePresent` |
+| 999–1092, 1179–1230, 1724–1780 | Board task cards and dependencies | `useCanvasTasks` |
+| 1093–1170 | notes for the AI | `useCanvasAiNotes` |
+| 1301–1423, 1472–1517 | clipboard, paste and images | `useCanvasClipboard` |
+| 1424–1471 | undo | `useCanvasHistory` |
+| 1518–1650 | keyboard | `useCanvasKeys` |
+| 1932–2173, 2202–2369 | card and connection context menus | `canvasMenus.ts` |
+| 2781–2922 | `CanvasTools` toolbar | `CanvasTools.tsx` |
+| 3011–3702 | card renderers (Card, ShapeCard, GroupCard, TextCard, TimingCard, FileCard, PdfCardPage, LinkCard) | `cards/` |
+
+Steps: move the pure model first (with its tests), then the card renderers, then one hook at a
+time, running the canvas e2e specs after each. Give each hook unit tests where it becomes
+testable on its own.
+
+### Step 6 — Split the in-memory mock and contract the rest of the commands (M, low risk)
+
+`ui/src/ipc/mock.ts` is ~4,240 lines. Sections: module state 60–230; planner 225–680; updater
+687–740; history 741–770; days and carry-over 770–930; agents and workflows 931–1279; vault
+switching and hidden files 1279–1500; the `commands` object 1673–4072 (~2,400 lines); binding
+table 4072–4130; query subset 4148–4237.
+
+- Split by area into `ui/src/ipc/mock/` (`mockPlanner.ts`, which `coverage-policy.json` already
+  expects, plus vault, history, days, workflows, query), keeping `mock.ts` as the entry point
+  typed as `typeof commands`.
+- `fixtures/contract-uncovered.json` lists 69 commands as `not_contracted` (search, backlinks,
+  link graph, tags, most to-do/epic/event lifecycle, iCal). Add contract scenarios for them,
+  most-used first, so the mock can't drift from Rust unnoticed.
+- Do step 2 first, so the split never reaches the shipped app.
+
+### Step 7 — Split the MCP server and the workflow runner (M–L, medium risk)
+
+- **`crates/mosaic-cli/src/mcp.rs`** (~1,950 lines): split by domain the way `mcp/planner.rs`
+  already is — files, links, history and proposals, templates, workflows (tessera), days. The
+  tool router is at 801–1626 (56 tools), argument structs at 82–320 and 556–680, an inline test
+  module in the middle at 364–526, `ServerHandler` at 1626–1854, logging at 1879–1934. Keep tool
+  names, argument schemas and descriptions byte-for-byte (the MCP tests and the README tool list
+  check them).
+- **`src-tauri/src/tessera.rs`** (~2,960 lines, ~1,940 without tests): seams are helpers
+  34–228, Tauri commands 229–590, vault-event triggers and moves 589–840, `impl TesseraState`
+  (queue, reservations, pauses, seeding) 841–1236, tick, dispatch and skip records 1236–1527,
+  process launch and supervision (spawn, watchdog, `end_group`, `collect_child`, `DesktopRun`)
+  1528–1942, tests 1943–2959. Move the queue and scheduler state, which are pure, into
+  `crates/mosaic-core/src/tessera.rs` (it already has a `RunHost` trait) so they can be tested
+  without building Tauri; keep process launch in the app.
+- **`crates/mosaic-core/src/api.rs`** (~2,940 lines; tests already in `api/tests.rs`): move the
+  `FileService` (around 1328–1847 and 2126–2870), `LinkService` and `Context` impls into
+  `api/files.rs`, `api/links.rs` and `api/context.rs`.
+
+### Step 8 — Untangle the UI stores (M, medium risk)
+
+- Import cycles: vault ↔ workspace (`state/vault.ts:7`, `workspace.ts:10`), workspace ↔ ui
+  (`ui.ts:6`, `workspace.ts:16`), ui → chat → transcript → chat, unsaved → journal → vault →
+  unsaved.
+- Move the path helpers (`parentOf`, `baseName`, `joinPath`, `remapPath`, `uniquePath`) out of
+  `state/vault.ts` (lines 15–40) into a plain module; 14+ files import `parentOf` and pull in the
+  whole store graph with it. Use the step 4 helper for remapping.
+- Split `state/workspace.ts` into the save pipeline (`buffers.ts`; the module-level maps at
+  163–212) and panes and layout (`layout.ts`).
+- Reduce the 57 module-level `let`s (attention.ts 6, vault.ts 5, chat.ts 4) that make test
+  resets fragile: put them in the store or behind a reset function the tests call.
+
+### Step 9 — Slim the planner views (M each, medium risk)
+
+`AvailableBoardView` (`ui/src/views/planner/BoardView.tsx` 80–1116, 20 `useState`), `TodoView`
+(`TodoView.tsx` 109–924, 29 `useState`) and `AvailableCalendarView` (`CalendarView.tsx` from 103,
+21 `useState`). Move drag-and-drop, filtering and persistence into hooks or model files, the way
+`plannerModel.ts` and `calendarModel.ts` already do, and unit-test them there. One view per pull
+request.
+
+## Step 12 — Small follow-ups (any time)
+
+- Keep `docs/DEAD_CODE.md` current after each phase.
+- Re-run the survey after phase 3 and update this document's numbers.
+
+## Status
+
+| Step | Status | Pull request |
+|---|---|---|
+| 1 | Not started | |
+| 2 | Not started | |
+| 3 | Not started | |
+| 4 | Not started | |
+| 5 | Not started | |
+| 6 | Not started | |
+| 7 | Not started | |
+| 8 | Not started | |
+| 9 | Not started | |
+| 10 | Not started | |
+| 11 | Not started | |
+| 12 | Ongoing | |

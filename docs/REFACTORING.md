@@ -122,8 +122,8 @@ Each bullet can be its own commit.
 
 - **Where:** `.github/workflows/check.yml` and the scripts it mirrors.
 - **Evidence:**
-  - pnpm, Node, install and the lockfile check are copied into four jobs (ui, e2e, ui-coverage,
-    native-smoke); checkout into six.
+  - pnpm, Node and install are copied into four jobs (ui, e2e, ui-coverage, native-smoke), the
+    lockfile check into five (the Rust job has it too), checkout into six.
   - The macOS packaged-smoke job builds the workspace three times: `tauri build --debug
     --features native-smoke`, then `clippy --all-targets`, then `cargo test --workspace`. That
     test run is **needed**: the Linux Rust job doesn't compile macOS-only code, and some tests
@@ -131,8 +131,8 @@ Each bullet can be its own commit.
     20–21, 246, 280–281 and 294). Only the portable tests overlap with Linux.
   - The CI `ui` job copies the steps of `scripts/check-ui.sh` inline, and `scripts/check.sh`
     skips `build-inputs.test.mjs` and `test_coverage_feedback.py`, which CI runs.
-- **Steps:** a composite action for the shared setup; make the macOS job build once and reuse
-  it for clippy and tests (for example one `cargo test --no-run` shared by both), and only then
+- **Steps:** a composite action for the shared setup; find a way for the macOS job to build
+  less often (clippy and `cargo test` don't share one build out of the box; measure first), and only then
   consider skipping portable tests there — never drop the macOS-only ones (see
   `docs/NATIVE_SMOKE.md` for what it must keep covering); make CI call `scripts/check-ui.sh` (or
   the reverse) so local and CI checks are the same list.

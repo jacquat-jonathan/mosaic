@@ -312,16 +312,17 @@
 }
 
 /* After undoing Make Board tasks: the tasks are still on the Board (see trashStrayTasks). */
+/* Top left, clear of the app's status messages at the bottom; under the find bar when it is open. */
 .canvas-stray-tasks {
   position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
+  top: 12px;
+  left: 12px;
   z-index: 10;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - 24px);
   padding: 6px 6px 6px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -329,4 +330,7 @@
   color: var(--fg);
   font-size: 13px;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+}
+.canvas-find-bar ~ .canvas-stray-tasks {
+  top: 60px;
 }

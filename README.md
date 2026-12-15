@@ -243,7 +243,8 @@ The server's tools (a test checks this list against the server):
   `get_planner_task`, `planner_task_history`, `create_planner_task`, `update_planner_task`,
   `move_planner_task`, `complete_planner_task`, `reopen_planner_task`, `archive_planner_task`,
   `restore_planner_task`, `trash_planner_task`, `set_planner_task_reminder`,
-  `clear_planner_task_reminder`, `export_planner` (the backup as JSON or CSV, returned in pages).
+  `clear_planner_task_reminder`, `add_planner_task_dependency`, `remove_planner_task_dependency`
+  (one task waits on another), `export_planner` (the backup as JSON or CSV, returned in pages).
 - To-do list (the person's list of what to do next, revision-safe): `list_planner_todos`,
   `add_planner_todo` (text or a Board task, optionally with a reminder), `update_planner_todo`,
   `complete_planner_todo`, `reopen_planner_todo`, `remove_planner_todo`, `move_planner_todo`,

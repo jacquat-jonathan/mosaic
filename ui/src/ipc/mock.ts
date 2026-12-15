@@ -48,6 +48,7 @@ import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
 import { dailyPath, fillTemplate } from "../daily";
 import { openSubtaskCount } from "../views/planner/plannerModel";
+import { nextOccurrence, normalizeTaskRule } from "../views/planner/taskRepeat";
 
 interface MockFile {
   content: string;
@@ -252,6 +253,134 @@ function mockTaskHidden(id: string): boolean {
     task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
   }
   return false;
+}
+/** A copy of a planner task to hand out: its `blocked_by` list isn't shared with the store. */
+const plannerTaskCopy = (task: PlannerTask): PlannerTask => ({ ...task, blocked_by: [...task.blocked_by] });
+/** Like core's `normalize_task_rule`: a repeat rule as stored, or null; refused as `invalid`. */
+function mockTaskRule(value: string | null | undefined): string | null {
+  try {
+    return normalizeTaskRule(value ?? "");
+  } catch (e) {
+    throw err("invalid", (e as Error).message);
+  }
+}
+const ONLY_TOP_LEVEL_REPEATS = "only a top-level task can repeat; its sub-tasks are copied with it";
+/** Like core's `blocker_cleared`: done, or hidden from planning. */
+const mockBlockerCleared = (id: string) =>
+  plannerTasks.find((task) => task.id === id)?.status === "done" || mockTaskHidden(id);
+/** Like core's `unblock_dependents`: moves to New each Blocked task waiting on one of `cleared` whose
+ *  blockers are all cleared now. Returns their ids. */
+function mockUnblock(cleared: string[], because: string, at: string): string[] {
+  const unblocked: string[] = [];
+  for (const task of plannerTasks) {
+    if (
+      task.status !== "blocked" ||
+      !task.blocked_by.some((id) => cleared.includes(id)) ||
+      mockTaskHidden(task.id) ||
+      !task.blocked_by.every(mockBlockerCleared)
+    )
+      continue;
+    if (!task.parent_id)
+      task.position =
+        Math.max(
+          0,
+          ...plannerTasks
+            .filter((item) => item.epic_id === task.epic_id && !item.parent_id && item.status === "new")
+            .map((item) => item.position),
+        ) + 1024;
+    task.status = "new";
+    task.revision++;
+    task.updated_at = at;
+    plannerRecord("task", task.id, "unblocked", `Moved task "${task.title}" from Blocked to New: ${because}`);
+    unblocked.push(task.id);
+  }
+  return unblocked;
+}
+/** Like core's `repeat_completed`: the next task of a repeating task just completed, with copies of
+ *  its direct sub-tasks. Returns the ids it created. */
+function mockRepeat(task: PlannerTask, at: string): string[] {
+  if (!task.recurrence_rule || task.repeated_as || task.parent_id) return [];
+  const now = new Date(),
+    today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  let due: string;
+  try {
+    if (mockTaskHidden(task.id)) throw new Error("it is archived or in Trash, or its epic is");
+    due = nextOccurrence(task.recurrence_rule, task.due_date ?? today, today);
+  } catch (e) {
+    plannerRecord(
+      "task",
+      task.id,
+      "repeat-skipped",
+      `Didn't create the next repeat of task "${task.title}": ${(e as Error).message}`,
+    );
+    return [];
+  }
+  const fresh = (fields: Partial<PlannerTask>): PlannerTask => ({
+    id: nextPlannerId("task"),
+    epic_id: task.epic_id,
+    parent_id: null,
+    title: task.title,
+    description: task.description,
+    status: "new",
+    due_date: null,
+    estimate_minutes: task.estimate_minutes,
+    position: 1024,
+    revision: 1,
+    created_at: at,
+    updated_at: at,
+    completed_at: null,
+    archived_at: null,
+    trashed_at: null,
+    remind_at: null,
+    blocked_by: [],
+    recurrence_rule: null,
+    repeated_as: null,
+    ...fields,
+  });
+  const next = fresh({
+    due_date: due,
+    recurrence_rule: task.recurrence_rule,
+    position:
+      Math.max(
+        0,
+        ...plannerTasks
+          .filter((item) => item.epic_id === task.epic_id && !item.parent_id && item.status === "new")
+          .map((item) => item.position),
+      ) + 1024,
+  });
+  plannerTasks.push(next);
+  plannerRecord(
+    "task",
+    next.id,
+    "created",
+    `Created task "${next.title}" due ${due}, the next repeat of task ${task.id}`,
+  );
+  const created = [next.id];
+  for (const child of plannerTasks
+    .filter((item) => item.parent_id === task.id && !item.archived_at && !item.trashed_at)
+    .sort((x, y) => x.position - y.position)) {
+    const copy = fresh({
+      parent_id: next.id,
+      title: child.title,
+      description: child.description,
+      estimate_minutes: child.estimate_minutes,
+      position: child.position,
+    });
+    plannerTasks.push(copy);
+    plannerRecord("task", copy.id, "created", `Created sub-task "${copy.title}" of the next repeat of task ${task.id}`);
+    created.push(copy.id);
+  }
+  task.repeated_as = next.id;
+  return created;
+}
+/** Ids of the task's sub-tasks at any depth. */
+function mockDescendants(id: string): string[] {
+  const out: string[] = [];
+  for (let index = -1; index < out.length; index++) {
+    const parent = index < 0 ? id : out[index];
+    for (const task of plannerTasks) if (task.parent_id === parent) out.push(task.id);
+  }
+  return out;
 }
 /** Whether the task sits in core's `archived_tree` or `trashed_tree` (`HIDDEN_TASK_TREES`): it, a
  *  parent task or its epic has that flag. */
@@ -1650,7 +1779,7 @@ export const mockCommands: typeof commands = {
           (a.includeTrashed || !mockInTree(task.id, "trashed_at")),
       )
       .sort((x, y) => x.position - y.position)
-      .map((task) => ({ ...task }));
+      .map(plannerTaskCopy);
   },
   plannerCreateEpic: async (input, generation) => {
     checkGeneration(generation);
@@ -1818,6 +1947,8 @@ export const mockCommands: typeof commands = {
       const parent = input.parent_id ? plannerTasks.find((task) => task.id === input.parent_id) : null;
       if (input.parent_id && !parent) throw err("not_found", "Planner parent task not found");
       if (parent && parent.epic_id !== input.epic_id) throw err("invalid", "A subtask must use its parent's epic");
+      const recurrence_rule = mockTaskRule(input.recurrence_rule);
+      if (recurrence_rule && input.parent_id) throw err("invalid", ONLY_TOP_LEVEL_REPEATS);
       const at = plannerNow(),
         task: PlannerTask = {
           id: nextPlannerId("task"),
@@ -1848,11 +1979,14 @@ export const mockCommands: typeof commands = {
           archived_at: null,
           trashed_at: null,
           remind_at: null,
+          blocked_by: [],
+          recurrence_rule,
+          repeated_as: null,
         };
       plannerTasks.push(task);
       plannerRecord("task", task.id, "created", "Created task");
       plannerChanged([task.id]);
-      return { ...task };
+      return plannerTaskCopy(task);
     }
   },
   plannerUpdateTask: async (id, input, generation) => {
@@ -1863,8 +1997,15 @@ export const mockCommands: typeof commands = {
       if (!task) throw err("not_found", "Planner task not found");
       const input = a.input as UpdatePlannerTask;
       plannerConflict(task, input.expected_revision);
+      if (typeof input.title === "string" && !input.title.trim()) throw err("invalid", "Task title cannot be empty");
+      const rule =
+        typeof input.recurrence_rule === "string"
+          ? mockTaskRule(input.recurrence_rule)
+          : input.clear_recurrence
+            ? null
+            : task.recurrence_rule;
+      if (rule && task.parent_id) throw err("invalid", ONLY_TOP_LEVEL_REPEATS);
       if (typeof input.title === "string") {
-        if (!input.title.trim()) throw err("invalid", "Task title cannot be empty");
         task.title = input.title.trim();
       }
       if (typeof input.description === "string") task.description = input.description;
@@ -1872,11 +2013,12 @@ export const mockCommands: typeof commands = {
       else if (typeof input.due_date === "string") task.due_date = input.due_date;
       if (input.clear_estimate) task.estimate_minutes = null;
       else if (typeof input.estimate_minutes === "number") task.estimate_minutes = input.estimate_minutes;
+      task.recurrence_rule = rule;
       task.revision++;
       task.updated_at = plannerNow();
       plannerRecord("task", task.id, "updated", "Updated task");
       plannerChanged([task.id]);
-      return { ...task };
+      return plannerTaskCopy(task);
     }
   },
   plannerMoveTask: async (id, input, generation) => {
@@ -1890,6 +2032,8 @@ export const mockCommands: typeof commands = {
       plannerConflict(task, input.expected_revision);
       if ((task.status === "done") !== (input.status === "done"))
         throw err("invalid", "Use the complete or reopen operation when crossing the Done boundary");
+      if (input.parent_id && task.recurrence_rule)
+        throw err("invalid", "a repeating task can't become a sub-task; turn off repeating first");
       const descendants = new Set<string>();
       let changed = true;
       while (changed) {
@@ -1942,7 +2086,7 @@ export const mockCommands: typeof commands = {
       }
       plannerRecord("task", task.id, "moved", "Moved task");
       plannerChanged([task.id, ...descendants]);
-      return { ...task };
+      return plannerTaskCopy(task);
     }
   },
   plannerCompleteTask: async (id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation) => {
@@ -1971,10 +2115,60 @@ export const mockCommands: typeof commands = {
             session.revision++;
             session.updated_at = at;
           }
+      const repeated = mockRepeat(task, at);
       plannerRecord("task", task.id, "completed", "Completed task");
-      plannerChanged([task.id]);
-      return { ...task };
+      const unblocked = mockUnblock([task.id], `"${task.title}" is done`, at);
+      plannerChanged([task.id, ...repeated, ...unblocked]);
+      return plannerTaskCopy(task);
     }
+  },
+  plannerAddTaskDependency: async (taskId, blockedBy, generation) => {
+    checkGeneration(generation);
+    if (taskId === blockedBy) throw err("invalid", "a task can't wait on itself");
+    const task = plannerTasks.find((item) => item.id === taskId),
+      blocker = plannerTasks.find((item) => item.id === blockedBy);
+    if (!task) throw err("not_found", `planner task/${taskId}`);
+    if (!blocker) throw err("not_found", `planner task/${blockedBy}`);
+    if (task.blocked_by.includes(blockedBy)) return plannerTaskCopy(task);
+    if (mockInTree(taskId, "trashed_at") || mockInTree(blockedBy, "trashed_at"))
+      throw err("invalid", "a task in Trash can't wait on or block another task; restore it first");
+    if (mockDescendants(taskId).includes(blockedBy) || mockDescendants(blockedBy).includes(taskId))
+      throw err("invalid", `"${task.title}" can't wait on "${blocker.title}": one is a sub-task of the other`);
+    // Like core: refused when the blocker already waits on the task, directly or through others.
+    const waits = new Set<string>();
+    for (const pending = [blockedBy]; pending.length; ) {
+      const next = pending.pop();
+      for (const id of plannerTasks.find((item) => item.id === next)?.blocked_by ?? [])
+        if (!waits.has(id)) {
+          waits.add(id);
+          pending.push(id);
+        }
+    }
+    if (waits.has(taskId))
+      throw err(
+        "invalid",
+        `"${task.title}" can't wait on "${blocker.title}", because "${blocker.title}" already waits on "${task.title}"`,
+      );
+    task.blocked_by = [...task.blocked_by, blockedBy].sort();
+    plannerRecord("task", task.id, "dependency-added", `Task "${task.title}" now waits on task "${blocker.title}"`);
+    plannerChanged([taskId, blockedBy]);
+    return plannerTaskCopy(task);
+  },
+  plannerRemoveTaskDependency: async (taskId, blockedBy, generation) => {
+    checkGeneration(generation);
+    const task = plannerTasks.find((item) => item.id === taskId);
+    if (!task) throw err("not_found", `planner task/${taskId}`);
+    if (!task.blocked_by.includes(blockedBy)) return plannerTaskCopy(task);
+    const blocker = plannerTasks.find((item) => item.id === blockedBy);
+    task.blocked_by = task.blocked_by.filter((id) => id !== blockedBy);
+    plannerRecord(
+      "task",
+      task.id,
+      "dependency-removed",
+      `Task "${task.title}" no longer waits on task "${blocker?.title ?? blockedBy}"`,
+    );
+    plannerChanged([taskId, blockedBy]);
+    return plannerTaskCopy(task);
   },
   plannerReopenTask: async (id, expectedRevision, generation) => {
     checkGeneration(generation);
@@ -2018,7 +2212,7 @@ export const mockCommands: typeof commands = {
               : "Trashed task",
       );
       plannerChanged([task.id]);
-      return { ...task };
+      return plannerTaskCopy(task);
     }
   },
   plannerArchiveTask: async (id, expectedRevision, generation) => {
@@ -2061,8 +2255,9 @@ export const mockCommands: typeof commands = {
               ? "Restored task"
               : "Trashed task",
       );
-      plannerChanged([task.id]);
-      return { ...task };
+      const unblocked = mockUnblock([task.id, ...mockDescendants(task.id)], `"${task.title}" was archived`, at);
+      plannerChanged([task.id, ...unblocked]);
+      return plannerTaskCopy(task);
     }
   },
   plannerSetTaskReminder: async (id, expectedRevision, remindAt, generation) => {
@@ -2083,7 +2278,7 @@ export const mockCommands: typeof commands = {
         : `Removed the reminder from task "${task.title}"`,
     );
     plannerChanged([task.id]);
-    return { ...task };
+    return plannerTaskCopy(task);
   },
   plannerSetTodoReminder: async (id, expectedRevision, remindAt, generation) => {
     checkGeneration(generation);
@@ -2319,7 +2514,7 @@ export const mockCommands: typeof commands = {
               : "Trashed task",
       );
       plannerChanged([task.id]);
-      return { ...task };
+      return plannerTaskCopy(task);
     }
   },
   plannerTrashTask: async (id, expectedRevision, generation) => {
@@ -2362,8 +2557,9 @@ export const mockCommands: typeof commands = {
               ? "Restored task"
               : "Trashed task",
       );
-      plannerChanged([task.id]);
-      return { ...task };
+      const unblocked = mockUnblock([task.id, ...mockDescendants(task.id)], `"${task.title}" was moved to Trash`, at);
+      plannerChanged([task.id, ...unblocked]);
+      return plannerTaskCopy(task);
     }
   },
   plannerWorkSessions: async (taskId, includeCancelled, generation) => {
@@ -2487,7 +2683,7 @@ export const mockCommands: typeof commands = {
         }));
       const unscheduled_tasks = plannerTasks
         .filter((task) => task.status !== "done" && !task.archived_at && !task.trashed_at)
-        .map((task) => ({ ...task }));
+        .map(plannerTaskCopy);
       const workload = [];
       for (let day = from; day <= to; day = plusDays(day, 1)) {
         let minutes = 0;

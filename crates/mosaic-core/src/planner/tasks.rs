@@ -1,3 +1,4 @@
+use super::recurrence::{next_occurrence, normalize_task_rule};
 use super::service::PlannerService;
 use super::{
     CreateTask, FutureSessionPolicy, MoveTask, PlannerStore, PlannerTask, TaskStatus, UpdateTask,
@@ -9,8 +10,21 @@ use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::collections::HashMap;
 
+/// The columns `row_to_task` reads, in order. `blocked_by` comes from `task_dependencies` (a
+/// comma-separated list; ids are UUIDs).
+pub(super) const TASK_COLUMNS: &str = "id, epic_id, parent_id, title, description, status,
+    due_date, estimate_minutes, position, revision, created_at, updated_at, completed_at,
+    archived_at, trashed_at, remind_at, recurrence_rule, repeated_as,
+    (SELECT GROUP_CONCAT(blocked_by) FROM task_dependencies
+     WHERE task_dependencies.task_id = tasks.id)";
+
 pub(super) fn row_to_task(row: &Row<'_>) -> rusqlite::Result<PlannerTask> {
     let status: String = row.get(5)?;
+    let blocked_by: Option<String> = row.get(18)?;
+    let mut blocked_by: Vec<String> = blocked_by
+        .map(|ids| ids.split(',').map(str::to_string).collect())
+        .unwrap_or_default();
+    blocked_by.sort();
     Ok(PlannerTask {
         id: row.get(0)?,
         epic_id: row.get(1)?,
@@ -34,15 +48,15 @@ pub(super) fn row_to_task(row: &Row<'_>) -> rusqlite::Result<PlannerTask> {
         archived_at: row.get(13)?,
         trashed_at: row.get(14)?,
         remind_at: row.get(15)?,
+        recurrence_rule: row.get(16)?,
+        repeated_as: row.get(17)?,
+        blocked_by,
     })
 }
 
-pub(super) fn task_in(tx: &Transaction<'_>, id: &str) -> Result<PlannerTask> {
-    tx.query_row(
-        "SELECT id, epic_id, parent_id, title, description, status, due_date, estimate_minutes,
-                position, revision, created_at, updated_at, completed_at, archived_at, trashed_at,
-                remind_at
-         FROM tasks WHERE id = ?1",
+pub(super) fn task_in(conn: &Connection, id: &str) -> Result<PlannerTask> {
+    conn.query_row(
+        &format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1"),
         [id],
         row_to_task,
     )
@@ -295,9 +309,7 @@ impl PlannerStore {
             .conn
             .prepare(&format!(
                 "{HIDDEN_TASK_TREES}
-                 SELECT id, epic_id, parent_id, title, description, status, due_date, estimate_minutes,
-                        position, revision, created_at, updated_at, completed_at, archived_at, trashed_at,
-                        remind_at
+                 SELECT {TASK_COLUMNS}
                  FROM tasks
                  -- Trash keeps `archived_at`, so the archived filter covers only what isn't trashed.
                  WHERE (?1 OR id NOT IN (SELECT id FROM archived_tree)
@@ -316,6 +328,10 @@ impl PlannerStore {
         let title = required_title(&input.title, "task")?;
         let due_date = validate_due_date(input.due_date)?;
         let estimate_minutes = validate_estimate(input.estimate_minutes)?;
+        let recurrence_rule = validate_repeat(input.recurrence_rule.as_deref())?;
+        if recurrence_rule.is_some() && input.parent_id.is_some() {
+            return Err(Error::Invalid(ONLY_TOP_LEVEL_REPEATS.into()));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let at = now();
         let tx = super::write_transaction(&mut self.conn)?;
@@ -338,8 +354,9 @@ impl PlannerStore {
         let completed_at = (input.status == TaskStatus::Done).then_some(at.clone());
         tx.execute(
             "INSERT INTO tasks(id, epic_id, parent_id, title, description, status, due_date,
-                               estimate_minutes, position, revision, created_at, updated_at, completed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10, ?11)",
+                               estimate_minutes, position, revision, created_at, updated_at, completed_at,
+                               recurrence_rule)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10, ?11, ?12)",
             params![
                 id,
                 input.epic_id,
@@ -351,7 +368,8 @@ impl PlannerStore {
                 estimate_minutes,
                 position,
                 at,
-                completed_at
+                completed_at,
+                recurrence_rule
             ],
         )
         .map_err(sql_error)?;
@@ -388,10 +406,18 @@ impl PlannerStore {
             (None, true) => None,
             (None, false) => before.estimate_minutes,
         };
+        let recurrence_rule = match (input.recurrence_rule, input.clear_recurrence) {
+            (Some(value), _) => validate_repeat(Some(&value))?,
+            (None, true) => None,
+            (None, false) => before.recurrence_rule.clone(),
+        };
+        if recurrence_rule.is_some() && before.parent_id.is_some() {
+            return Err(Error::Invalid(ONLY_TOP_LEVEL_REPEATS.into()));
+        }
         let at = now();
         tx.execute(
             "UPDATE tasks SET title = ?2, description = ?3, due_date = ?4, estimate_minutes = ?5,
-                    revision = revision + 1, updated_at = ?6 WHERE id = ?1",
+                    revision = revision + 1, updated_at = ?6, recurrence_rule = ?7 WHERE id = ?1",
             params![
                 id,
                 title,
@@ -400,7 +426,8 @@ impl PlannerStore {
                     .unwrap_or_else(|| before.description.clone()),
                 due_date,
                 estimate_minutes,
-                at
+                at,
+                recurrence_rule
             ],
         )
         .map_err(sql_error)?;
@@ -483,6 +510,11 @@ impl PlannerStore {
         ensure_epic(&tx, input.epic_id.as_deref())?;
         if input.parent_id.as_deref() == Some(id) {
             return Err(Error::Invalid("a task cannot be its own parent".into()));
+        }
+        if input.parent_id.is_some() && current.recurrence_rule.is_some() {
+            return Err(Error::Invalid(
+                "a repeating task can't become a sub-task; turn off repeating first".into(),
+            ));
         }
         if let Some(parent_id) = input.parent_id.as_deref() {
             let parent = task_in(&tx, parent_id)?;
@@ -624,6 +656,24 @@ impl PlannerStore {
         allow_incomplete_subtasks: bool,
         future_sessions: FutureSessionPolicy,
     ) -> Result<PlannerTask> {
+        self.complete_task_changing(
+            id,
+            expected_revision,
+            allow_incomplete_subtasks,
+            future_sessions,
+        )
+        .map(|(task, _)| task)
+    }
+
+    /// `complete_task`, also returning the id of every task it changed: the task, the tasks it
+    /// unblocked and, for a repeating task, the next one and its copied sub-tasks.
+    pub fn complete_task_changing(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+        allow_incomplete_subtasks: bool,
+        future_sessions: FutureSessionPolicy,
+    ) -> Result<(PlannerTask, Vec<String>)> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         // Completing again would log a second completion and cancel sessions kept the first time.
@@ -694,6 +744,8 @@ impl PlannerStore {
                 )?;
             }
         }
+        let mut changed = vec![id.to_string()];
+        changed.extend(repeat_completed(&tx, id, &at)?);
         let after = task_in(&tx, id)?;
         record_activity(
             &tx,
@@ -708,9 +760,16 @@ impl PlannerStore {
             Some(serde_json::to_value(&before).unwrap()),
             Some(serde_json::to_value(&after).unwrap()),
         )?;
+        changed.extend(unblock_dependents(
+            &tx,
+            &[id.to_string()],
+            &format!("{:?} is done", after.title),
+            &format!("task {id} was completed"),
+            &at,
+        )?);
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
-        Ok(after)
+        Ok((after, changed))
     }
 
     pub fn reopen_task(&mut self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
@@ -745,14 +804,35 @@ impl PlannerStore {
     }
 
     pub fn archive_task(&mut self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
+        self.archive_task_changing(id, expected_revision)
+            .map(|(task, _)| task)
+    }
+
+    /// `archive_task`, also returning the ids of the task and of the tasks it unblocked.
+    pub fn archive_task_changing(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<(PlannerTask, Vec<String>)> {
         self.set_task_lifecycle(id, expected_revision, "archived")
     }
 
     pub fn restore_task(&mut self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
         self.set_task_lifecycle(id, expected_revision, "restored")
+            .map(|(task, _)| task)
     }
 
     pub fn trash_task(&mut self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
+        self.trash_task_changing(id, expected_revision)
+            .map(|(task, _)| task)
+    }
+
+    /// `trash_task`, also returning the ids of the task and of the tasks it unblocked.
+    pub fn trash_task_changing(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<(PlannerTask, Vec<String>)> {
         self.set_task_lifecycle(id, expected_revision, "trashed")
     }
 
@@ -761,7 +841,7 @@ impl PlannerStore {
         id: &str,
         expected_revision: i64,
         action: &str,
-    ) -> Result<PlannerTask> {
+    ) -> Result<(PlannerTask, Vec<String>)> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
         let before = task_in(&tx, id)?;
@@ -803,10 +883,385 @@ impl PlannerStore {
             Some(serde_json::to_value(&before).unwrap()),
             Some(serde_json::to_value(&after).unwrap()),
         )?;
+        let mut changed = vec![id.to_string()];
+        if action != "restored" {
+            // Archiving or trashing a task hides its sub-tasks too, so theirs stop blocking.
+            let mut hidden = vec![id.to_string()];
+            hidden.extend(descendant_ids(&tx, id)?);
+            let (because, reason) = if action == "archived" {
+                (format!("{:?} was archived", after.title), "archived")
+            } else {
+                (format!("{:?} was moved to Trash", after.title), "trashed")
+            };
+            changed.extend(unblock_dependents(
+                &tx,
+                &hidden,
+                &because,
+                &format!("task {id} was {reason}"),
+                &at,
+            )?);
+        }
+        bump_store_revision(&tx, &at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok((after, changed))
+    }
+
+    /// Makes `task_id` wait on `blocked_by`. Refuses a task waiting on itself, on its own parent
+    /// or sub-task (they are already related), on or from a task in Trash, and a loop of waits.
+    /// Adding a pair that exists changes nothing. Neither task's revision changes, so an open
+    /// editor doesn't conflict; the planner revision does.
+    pub fn add_task_dependency(&mut self, task_id: &str, blocked_by: &str) -> Result<PlannerTask> {
+        if task_id == blocked_by {
+            return Err(Error::Invalid("a task can't wait on itself".into()));
+        }
+        let tx = super::write_transaction(&mut self.conn)?;
+        let before = task_in(&tx, task_id)?;
+        let blocker = task_in(&tx, blocked_by)?;
+        if before.blocked_by.iter().any(|id| id == blocked_by) {
+            return Ok(before);
+        }
+        if in_trash(&tx, task_id)? || in_trash(&tx, blocked_by)? {
+            return Err(Error::Invalid(
+                "a task in Trash can't wait on or block another task; restore it first".into(),
+            ));
+        }
+        let related = descendant_ids(&tx, task_id)?
+            .iter()
+            .chain(descendant_ids(&tx, blocked_by)?.iter())
+            .any(|id| id == task_id || id == blocked_by);
+        if related {
+            return Err(Error::Invalid(format!(
+                "{:?} can't wait on {:?}: one is a sub-task of the other",
+                before.title, blocker.title
+            )));
+        }
+        let loops: bool = tx
+            .query_row(
+                "WITH RECURSIVE waits(id) AS (
+                    SELECT blocked_by FROM task_dependencies WHERE task_id = ?1
+                    UNION
+                    SELECT d.blocked_by FROM task_dependencies d JOIN waits ON d.task_id = waits.id
+                 ) SELECT EXISTS(SELECT 1 FROM waits WHERE id = ?2)",
+                params![blocked_by, task_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if loops {
+            return Err(Error::Invalid(format!(
+                "{:?} can't wait on {:?}, because {:?} already waits on {:?}",
+                before.title, blocker.title, blocker.title, before.title
+            )));
+        }
+        let at = now();
+        tx.execute(
+            "INSERT INTO task_dependencies(task_id, blocked_by, created_at) VALUES (?1, ?2, ?3)",
+            params![task_id, blocked_by, at],
+        )
+        .map_err(sql_error)?;
+        let after = task_in(&tx, task_id)?;
+        record_activity(
+            &tx,
+            ("task", task_id),
+            &at,
+            "dependency-added",
+            &format!(
+                "Task {:?} now waits on task {:?}",
+                after.title, blocker.title
+            ),
+            Some(serde_json::to_value(&before).unwrap()),
+            Some(serde_json::to_value(&after).unwrap()),
+        )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
         Ok(after)
     }
+
+    /// Stops `task_id` waiting on `blocked_by`; a pair that doesn't exist changes nothing. The
+    /// task keeps its status: a Blocked task stays Blocked until it is moved.
+    pub fn remove_task_dependency(
+        &mut self,
+        task_id: &str,
+        blocked_by: &str,
+    ) -> Result<PlannerTask> {
+        let tx = super::write_transaction(&mut self.conn)?;
+        let before = task_in(&tx, task_id)?;
+        if !before.blocked_by.iter().any(|id| id == blocked_by) {
+            return Ok(before);
+        }
+        let blocker_title: String = tx
+            .query_row(
+                "SELECT title FROM tasks WHERE id = ?1",
+                [blocked_by],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        let at = now();
+        tx.execute(
+            "DELETE FROM task_dependencies WHERE task_id = ?1 AND blocked_by = ?2",
+            params![task_id, blocked_by],
+        )
+        .map_err(sql_error)?;
+        let after = task_in(&tx, task_id)?;
+        record_activity(
+            &tx,
+            ("task", task_id),
+            &at,
+            "dependency-removed",
+            &format!(
+                "Task {:?} no longer waits on task {:?}",
+                after.title, blocker_title
+            ),
+            Some(serde_json::to_value(&before).unwrap()),
+            Some(serde_json::to_value(&after).unwrap()),
+        )?;
+        bump_store_revision(&tx, &at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(after)
+    }
+}
+
+const ONLY_TOP_LEVEL_REPEATS: &str =
+    "only a top-level task can repeat; its sub-tasks are copied with it";
+
+fn validate_repeat(value: Option<&str>) -> Result<Option<String>> {
+    value
+        .map(normalize_task_rule)
+        .transpose()
+        .map(Option::flatten)
+}
+
+/// Whether the task, a parent task or its epic is in Trash.
+fn in_trash(conn: &Connection, id: &str) -> Result<bool> {
+    conn.query_row(
+        &format!("{HIDDEN_TASK_TREES} SELECT ?1 IN (SELECT id FROM trashed_tree)"),
+        [id],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
+}
+
+/// Whether a blocker no longer holds anything up: it is done, or it is hidden from planning
+/// (archived or in Trash, itself or through its parent task or epic).
+fn blocker_cleared(conn: &Connection, id: &str) -> Result<bool> {
+    let done: bool = conn
+        .query_row(
+            "SELECT status = 'done' FROM tasks WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    Ok(done || hidden_from_planning(conn, id)?)
+}
+
+/// Moves to New every Blocked task that waits on one of `cleared` and has no blocker left, with
+/// an activity entry saying why (`because`, e.g. `"Write spec" is done`). Returns their ids.
+/// Nothing ever moves a task into Blocked automatically.
+fn unblock_dependents(
+    tx: &Transaction<'_>,
+    cleared: &[String],
+    because: &str,
+    reason: &str,
+    at: &str,
+) -> Result<Vec<String>> {
+    let mut dependents: Vec<String> = Vec::new();
+    {
+        let mut stmt = tx
+            .prepare(
+                "SELECT DISTINCT task_id FROM task_dependencies WHERE blocked_by = ?1
+                 ORDER BY task_id",
+            )
+            .map_err(sql_error)?;
+        for blocker in cleared {
+            for dependent in stmt
+                .query_map([blocker], |row| row.get::<_, String>(0))
+                .map_err(sql_error)?
+            {
+                let dependent = dependent.map_err(sql_error)?;
+                if !dependents.contains(&dependent) {
+                    dependents.push(dependent);
+                }
+            }
+        }
+    }
+    let mut unblocked = Vec::new();
+    for dependent in dependents {
+        let before = task_in(tx, &dependent)?;
+        if before.status != TaskStatus::Blocked || hidden_from_planning(tx, &dependent)? {
+            continue;
+        }
+        let mut all_clear = true;
+        for blocker in &before.blocked_by {
+            if !blocker_cleared(tx, blocker)? {
+                all_clear = false;
+                break;
+            }
+        }
+        if !all_clear {
+            continue;
+        }
+        // A top-level task goes to the end of New; a sub-task keeps its place under its parent.
+        let position = match before.parent_id {
+            None => next_position(tx, before.epic_id.as_deref(), None, TaskStatus::New)?,
+            Some(_) => before.position,
+        };
+        tx.execute(
+            "UPDATE tasks SET status = 'new', position = ?2, revision = revision + 1,
+                    updated_at = ?3 WHERE id = ?1",
+            params![dependent, position, at],
+        )
+        .map_err(sql_error)?;
+        let after = task_in(tx, &dependent)?;
+        record_activity_because(
+            tx,
+            ("task", &dependent),
+            at,
+            "unblocked",
+            &format!(
+                "Moved task {:?} from Blocked to New: {because}",
+                after.title
+            ),
+            Some(reason),
+            Some(serde_json::to_value(&before).unwrap()),
+            Some(serde_json::to_value(&after).unwrap()),
+        )?;
+        unblocked.push(dependent);
+    }
+    Ok(unblocked)
+}
+
+/// For a repeating task that was just completed and hasn't repeated yet: creates the next one in
+/// the same epic (status New, due on the rule's next date, same title, description, estimate and
+/// rule) with copies of its direct sub-tasks, and records it in `repeated_as`. Dependencies are
+/// not copied. When the task or its epic is archived or in Trash the copy is skipped with an
+/// activity entry saying why. Returns the ids of the tasks it created.
+fn repeat_completed(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Vec<String>> {
+    let task = task_in(tx, id)?;
+    let Some(rule) = task.recurrence_rule.clone() else {
+        return Ok(Vec::new());
+    };
+    if task.repeated_as.is_some() || task.parent_id.is_some() {
+        return Ok(Vec::new());
+    }
+    let today = chrono::Local::now().date_naive();
+    let anchor = task
+        .due_date
+        .as_deref()
+        .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+        .unwrap_or(today);
+    let next_due = if hidden_from_planning(tx, id)? {
+        Err("it is archived or in Trash, or its epic is".to_string())
+    } else {
+        next_occurrence(&rule, anchor, today).map_err(|error| error.to_string())
+    };
+    let next_due = match next_due {
+        Ok(date) => date.to_string(),
+        Err(why) => {
+            record_activity(
+                tx,
+                ("task", id),
+                at,
+                "repeat-skipped",
+                &format!(
+                    "Didn't create the next repeat of task {:?}: {why}",
+                    task.title
+                ),
+                None,
+                None,
+            )?;
+            return Ok(Vec::new());
+        }
+    };
+    let next_id = uuid::Uuid::new_v4().to_string();
+    let position = next_position(tx, task.epic_id.as_deref(), None, TaskStatus::New)?;
+    tx.execute(
+        "INSERT INTO tasks(id, epic_id, parent_id, title, description, status, due_date,
+                           estimate_minutes, position, revision, created_at, updated_at,
+                           recurrence_rule)
+         VALUES (?1, ?2, NULL, ?3, ?4, 'new', ?5, ?6, ?7, 1, ?8, ?8, ?9)",
+        params![
+            next_id,
+            task.epic_id,
+            task.title,
+            task.description,
+            next_due,
+            task.estimate_minutes,
+            position,
+            at,
+            rule
+        ],
+    )
+    .map_err(sql_error)?;
+    let because = format!("task {id} repeats and was completed");
+    let next = task_in(tx, &next_id)?;
+    record_activity_because(
+        tx,
+        ("task", &next_id),
+        at,
+        "created",
+        &format!(
+            "Created task {:?} due {next_due}, the next repeat of task {id}",
+            next.title
+        ),
+        Some(&because),
+        None,
+        Some(serde_json::to_value(&next).unwrap()),
+    )?;
+    let mut created = vec![next_id.clone()];
+    let subtasks: Vec<(String, String, Option<i64>, i64)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT title, description, estimate_minutes, position FROM tasks
+                 WHERE parent_id = ?1 AND archived_at IS NULL AND trashed_at IS NULL
+                 ORDER BY position, id",
+            )
+            .map_err(sql_error)?;
+        stmt.query_map([id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .map_err(sql_error)?
+        .collect::<std::result::Result<_, _>>()
+        .map_err(sql_error)?
+    };
+    for (title, description, estimate_minutes, position) in subtasks {
+        let sub_id = uuid::Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO tasks(id, epic_id, parent_id, title, description, status,
+                               estimate_minutes, position, revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'new', ?6, ?7, 1, ?8, ?8)",
+            params![
+                sub_id,
+                task.epic_id,
+                next_id,
+                title,
+                description,
+                estimate_minutes,
+                position,
+                at
+            ],
+        )
+        .map_err(sql_error)?;
+        let sub = task_in(tx, &sub_id)?;
+        record_activity_because(
+            tx,
+            ("task", &sub_id),
+            at,
+            "created",
+            &format!(
+                "Created sub-task {:?} of the next repeat of task {id}",
+                sub.title
+            ),
+            Some(&because),
+            None,
+            Some(serde_json::to_value(&sub).unwrap()),
+        )?;
+        created.push(sub_id);
+    }
+    tx.execute(
+        "UPDATE tasks SET repeated_as = ?2 WHERE id = ?1",
+        params![id, next_id],
+    )
+    .map_err(sql_error)?;
+    Ok(created)
 }
 
 impl PlannerService {
@@ -859,8 +1314,50 @@ impl PlannerService {
         )
     }
 
+    pub fn complete_task_changing(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        allow_incomplete_subtasks: bool,
+        future_sessions: FutureSessionPolicy,
+    ) -> Result<(PlannerTask, Vec<String>)> {
+        self.write_store()?.complete_task_changing(
+            id,
+            expected_revision,
+            allow_incomplete_subtasks,
+            future_sessions,
+        )
+    }
+
     pub fn reopen_task(&self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
         self.write_store()?.reopen_task(id, expected_revision)
+    }
+
+    pub fn archive_task_changing(
+        &self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<(PlannerTask, Vec<String>)> {
+        self.write_store()?
+            .archive_task_changing(id, expected_revision)
+    }
+
+    pub fn trash_task_changing(
+        &self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<(PlannerTask, Vec<String>)> {
+        self.write_store()?
+            .trash_task_changing(id, expected_revision)
+    }
+
+    pub fn add_task_dependency(&self, task_id: &str, blocked_by: &str) -> Result<PlannerTask> {
+        self.write_store()?.add_task_dependency(task_id, blocked_by)
+    }
+
+    pub fn remove_task_dependency(&self, task_id: &str, blocked_by: &str) -> Result<PlannerTask> {
+        self.write_store()?
+            .remove_task_dependency(task_id, blocked_by)
     }
 
     pub fn archive_task(&self, id: &str, expected_revision: i64) -> Result<PlannerTask> {

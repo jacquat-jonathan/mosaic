@@ -2,6 +2,7 @@
 // development and tests) it falls back to an in-memory mock vault.
 
 import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject } from "./types";
+import { errorMessage, isCoreError } from "./types";
 import {
   assetGeneration,
   vaultOperation,
@@ -40,6 +41,15 @@ async function importFile(path: string, bytes: Uint8Array, generation = sessionG
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<Written>("import_file", bytes, {
     headers: { "x-path": encodeURIComponent(path), "x-generation": generation },
+  });
+}
+
+/** Rethrows a command's failure as an `Error` with a message for people, keeping the core's `code`
+ *  (so `isCoreError` and `errorMessage` still work), with the first letter capitalized. */
+function readableError(e: unknown): never {
+  const message = errorMessage(e);
+  throw Object.assign(new Error(message.charAt(0).toUpperCase() + message.slice(1)), {
+    code: isCoreError(e) ? e.code : "invalid",
   });
 }
 
@@ -191,6 +201,13 @@ export const api = {
     futureSessions: "cancel" | "keep" = "cancel",
     generation = sessionGeneration(),
   ) => cmd.plannerCompleteTask(id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation),
+  /** Makes `taskId` wait on `blockedById`. Rejects with an Error (also carrying the core `code`)
+   *  whose message can be shown as is, e.g. when it would make a loop. */
+  plannerAddTaskDependency: (taskId: string, blockedById: string, generation = sessionGeneration()) =>
+    cmd.plannerAddTaskDependency(taskId, blockedById, generation).catch(readableError),
+  /** Stops `taskId` waiting on `blockedById`; nothing changes when it didn't. */
+  plannerRemoveTaskDependency: (taskId: string, blockedById: string, generation = sessionGeneration()) =>
+    cmd.plannerRemoveTaskDependency(taskId, blockedById, generation).catch(readableError),
   reopenPlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>
     cmd.plannerReopenTask(id, expectedRevision, generation),
   archivePlannerTask: (id: string, expectedRevision: number, generation = sessionGeneration()) =>

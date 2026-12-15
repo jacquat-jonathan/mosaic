@@ -162,3 +162,31 @@ export function subtaskProgress(tasks: PlannerTask[], parentId: string): { done:
   const nested = descendants(tasks, parentId);
   return { done: nested.filter((task) => task.status === "done").length, total: nested.length };
 }
+
+/**
+ * The tasks `task` still waits on, in its `blocked_by` order. A blocker that is done, archived or
+ * deleted no longer holds it up, and neither does one missing from `tasks` (the Board lists only
+ * active tasks, so an archived or deleted blocker is not there).
+ */
+export function openBlockers(task: PlannerTask, tasks: PlannerTask[]): PlannerTask[] {
+  const byId = new Map(tasks.map((item) => [item.id, item]));
+  return task.blocked_by
+    .map((id) => byId.get(id))
+    .filter((item): item is PlannerTask => !!item && item.status !== "done" && !item.archived_at && !item.trashed_at);
+}
+
+/** The tasks that wait on the task `id`. */
+export function tasksWaitingOn(id: string, tasks: PlannerTask[]): PlannerTask[] {
+  return tasks.filter((item) => item.blocked_by.includes(id));
+}
+
+/** "Parent › Child" for a sub-task, the title for a top-level task. */
+export function taskPath(task: PlannerTask, tasks: PlannerTask[]): string {
+  const byId = new Map(tasks.map((item) => [item.id, item])),
+    names = [task.title];
+  for (let parent = byId.get(task.parent_id ?? ""), depth = 0; parent && depth < 20; depth++) {
+    names.unshift(parent.title);
+    parent = byId.get(parent.parent_id ?? "");
+  }
+  return names.join(" › ");
+}

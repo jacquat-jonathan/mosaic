@@ -237,13 +237,50 @@ pub(crate) fn planner_complete_task(
     generation: String,
 ) -> CmdResult<PlannerTask> {
     let workspace = state.get_for(&generation)?;
-    let task = workspace.planner.complete_task(
+    let (task, affected) = workspace.planner.complete_task_changing(
         &id,
         expected_revision,
         allow_incomplete_subtasks,
         future_sessions,
     )?;
-    changed(&app, &workspace, vec![task.id.clone()])?;
+    changed(&app, &workspace, affected)?;
+    Ok(task)
+}
+
+/// Makes task `task_id` wait on task `blocked_by` (refused for a loop, a task's own parent or
+/// sub-task, or a task in Trash). Returns the waiting task with its new `blocked_by`.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_add_task_dependency(
+    app: AppHandle,
+    state: State<AppState>,
+    task_id: String,
+    blocked_by: String,
+    generation: String,
+) -> CmdResult<PlannerTask> {
+    let workspace = state.get_for(&generation)?;
+    let task = workspace
+        .planner
+        .add_task_dependency(&task_id, &blocked_by)?;
+    changed(&app, &workspace, vec![task_id, blocked_by])?;
+    Ok(task)
+}
+
+/// Stops task `task_id` waiting on task `blocked_by`. Returns the task.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_remove_task_dependency(
+    app: AppHandle,
+    state: State<AppState>,
+    task_id: String,
+    blocked_by: String,
+    generation: String,
+) -> CmdResult<PlannerTask> {
+    let workspace = state.get_for(&generation)?;
+    let task = workspace
+        .planner
+        .remove_task_dependency(&task_id, &blocked_by)?;
+    changed(&app, &workspace, vec![task_id, blocked_by])?;
     Ok(task)
 }
 
@@ -267,6 +304,26 @@ pub(crate) fn planner_set_task_reminder(
     Ok(task)
 }
 
+/// Archiving or trashing can unblock tasks waiting on this one: they are announced too.
+macro_rules! task_lifecycle_changing {
+    ($name:ident, $method:ident) => {
+        #[tauri::command(async)]
+        #[specta::specta]
+        pub(crate) fn $name(
+            app: AppHandle,
+            state: State<AppState>,
+            id: String,
+            expected_revision: i64,
+            generation: String,
+        ) -> CmdResult<PlannerTask> {
+            let workspace = state.get_for(&generation)?;
+            let (task, affected) = workspace.planner.$method(&id, expected_revision)?;
+            changed(&app, &workspace, affected)?;
+            Ok(task)
+        }
+    };
+}
+
 macro_rules! task_lifecycle {
     ($name:ident, $method:ident) => {
         #[tauri::command(async)]
@@ -287,9 +344,9 @@ macro_rules! task_lifecycle {
 }
 
 task_lifecycle!(planner_reopen_task, reopen_task);
-task_lifecycle!(planner_archive_task, archive_task);
+task_lifecycle_changing!(planner_archive_task, archive_task_changing);
 task_lifecycle!(planner_restore_task, restore_task);
-task_lifecycle!(planner_trash_task, trash_task);
+task_lifecycle_changing!(planner_trash_task, trash_task_changing);
 
 #[tauri::command(async)]
 #[specta::specta]

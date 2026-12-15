@@ -1117,6 +1117,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             planner::planner_update_task,
             planner::planner_move_task,
             planner::planner_complete_task,
+            planner::planner_add_task_dependency,
+            planner::planner_remove_task_dependency,
             planner::planner_reopen_task,
             planner::planner_archive_task,
             planner::planner_restore_task,
@@ -1462,6 +1464,7 @@ mod planner_availability_tests {
                     status: mosaic_core::planner::TaskStatus::New,
                     due_date: None,
                     estimate_minutes: None,
+                    recurrence_rule: None,
                 })
                 .is_err()
         );

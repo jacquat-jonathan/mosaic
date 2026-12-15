@@ -80,6 +80,11 @@ struct CreatePlannerTaskArgs {
     due_date: Option<String>,
     #[serde(default)]
     estimate_minutes: Option<i64>,
+    /// Make a top-level task repeat: FREQ=DAILY, WEEKLY, MONTHLY or YEARLY, with optional
+    /// INTERVAL, BYDAY (weekly, e.g. FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR) or one BYMONTHDAY
+    /// (monthly). COUNT and UNTIL are refused. Completing the task creates the next one.
+    #[serde(default)]
+    recurrence_rule: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -102,6 +107,21 @@ struct UpdatePlannerTaskArgs {
     estimate_minutes: Option<i64>,
     #[serde(default)]
     clear_estimate: bool,
+    /// New repeat rule for a top-level task (same form as in create_planner_task). Use
+    /// clear_recurrence to stop it repeating.
+    #[serde(default)]
+    recurrence_rule: Option<String>,
+    #[serde(default)]
+    clear_recurrence: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlannerTaskDependencyArgs {
+    /// UUID of the task that waits.
+    task_id: String,
+    /// UUID of the task it waits on.
+    blocked_by: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -793,7 +813,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested."
+        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), the tasks each one waits on (blocked_by), its repeat rule (recurrence_rule, with repeated_as once its next task exists), board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested."
     )]
     async fn list_planner_tasks(&self, Parameters(a): Parameters<PlannerListArgs>) -> ToolResult {
         self.ws()
@@ -841,7 +861,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Create an app-owned planner task or subtask. Use list_planner_epics for epic IDs and list_planner_tasks for parent IDs. Returns the created task and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Create an app-owned planner task or subtask. Use list_planner_epics for epic IDs and list_planner_tasks for parent IDs. A top-level task can repeat (recurrence_rule). Returns the created task and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
     )]
     async fn create_planner_task(
         &self,
@@ -857,13 +877,14 @@ impl MosaicMcp {
                 status: a.status.unwrap_or(PlannerTaskStatusArg::New).into(),
                 due_date: a.due_date,
                 estimate_minutes: a.estimate_minutes,
+                recurrence_rule: a.recurrence_rule,
             })
             .map_err(err)
             .and_then(ok)
     }
 
     #[tool(
-        description = "Edit an app-owned planner task's title, description, due date or estimate. Pass the latest expected_revision from get/list; a stale revision returns conflict. This does not move, complete or archive the task. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Edit an app-owned planner task's title, description, due date, estimate or repeat rule. Pass the latest expected_revision from get/list; a stale revision returns conflict. This does not move, complete or archive the task. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
     )]
     async fn update_planner_task(
         &self,
@@ -881,6 +902,8 @@ impl MosaicMcp {
                     clear_due_date: a.clear_due_date,
                     estimate_minutes: a.estimate_minutes,
                     clear_estimate: a.clear_estimate,
+                    recurrence_rule: a.recurrence_rule,
+                    clear_recurrence: a.clear_recurrence,
                 },
             )
             .map_err(err)
@@ -933,7 +956,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Complete an app-owned planner task. By default this refuses incomplete subtasks and cancels future work sessions. Set the confirmation/policy fields deliberately when another outcome is intended. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Complete an app-owned planner task. By default this refuses incomplete subtasks and cancels future work sessions. Set the confirmation/policy fields deliberately when another outcome is intended. Tasks in Blocked that wait only on done, archived or trashed tasks move to New. A repeating task creates its next task (with copies of its sub-tasks) once; list_planner_tasks shows it. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
     )]
     async fn complete_planner_task(
         &self,
@@ -949,6 +972,34 @@ impl MosaicMcp {
                     .unwrap_or(FutureSessionPolicyArg::Cancel)
                     .into(),
             )
+            .map_err(err)
+            .and_then(ok)
+    }
+
+    #[tool(
+        description = "Make one app-owned planner task wait on another (task_id waits on blocked_by). Refused for a task waiting on itself, on its own parent or sub-task, on or from a task in Trash, and when it would make a loop. Adding an existing pair changes nothing; task revisions don't change. Returns the waiting task with its blocked_by list. When every blocker is done, archived or trashed, a task in Blocked moves to New. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn add_planner_task_dependency(
+        &self,
+        Parameters(a): Parameters<PlannerTaskDependencyArgs>,
+    ) -> ToolResult {
+        self.ws()
+            .planner
+            .add_task_dependency(&a.task_id, &a.blocked_by)
+            .map_err(err)
+            .and_then(ok)
+    }
+
+    #[tool(
+        description = "Stop one app-owned planner task waiting on another. The task keeps its status. Removing a pair that isn't there changes nothing. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+    )]
+    async fn remove_planner_task_dependency(
+        &self,
+        Parameters(a): Parameters<PlannerTaskDependencyArgs>,
+    ) -> ToolResult {
+        self.ws()
+            .planner
+            .remove_task_dependency(&a.task_id, &a.blocked_by)
             .map_err(err)
             .and_then(ok)
     }

@@ -32,6 +32,7 @@ fn task(
             status: TaskStatus::New,
             due_date: None,
             estimate_minutes: None,
+            recurrence_rule: None,
         })
         .unwrap()
 }
@@ -107,6 +108,8 @@ fn domain_revisions_hierarchy_completion_and_history_are_atomic() {
             clear_due_date: false,
             estimate_minutes: None,
             clear_estimate: false,
+            recurrence_rule: None,
+            clear_recurrence: false,
         },
     );
     assert!(matches!(stale, Err(Error::Conflict { .. })));
@@ -615,6 +618,8 @@ fn calendar_expands_recurrence_sessions_due_dates_and_exceptions() {
                 clear_due_date: false,
                 estimate_minutes: Some(90),
                 clear_estimate: false,
+                recurrence_rule: None,
+                clear_recurrence: false,
             },
         )
         .unwrap();
@@ -1448,6 +1453,7 @@ fn new_task_in(epic_id: Option<&str>, parent_id: Option<&str>) -> CreateTask {
         status: TaskStatus::New,
         due_date: None,
         estimate_minutes: None,
+        recurrence_rule: None,
     }
 }
 
@@ -1723,6 +1729,7 @@ fn a_closed_vault_copy_keeps_planner_content_and_history() {
             status: TaskStatus::New,
             due_date: None,
             estimate_minutes: Some(30),
+            recurrence_rule: None,
         })
         .unwrap();
     drop(source_workspace);
@@ -2426,6 +2433,8 @@ fn activity_records_actor_field_changes_and_readable_text() {
                 clear_due_date: false,
                 estimate_minutes: None,
                 clear_estimate: false,
+                recurrence_rule: None,
+                clear_recurrence: false,
             },
         )
         .unwrap();
@@ -2558,6 +2567,7 @@ fn workspace_source_and_actor_reach_planner_activity() {
             status: TaskStatus::New,
             due_date: None,
             estimate_minutes: None,
+            recurrence_rule: None,
         })
         .unwrap();
     let entry = ws.planner.activity("task", &created.id).unwrap().remove(0);
@@ -2597,6 +2607,7 @@ fn agent_task() -> CreateTask {
         status: TaskStatus::New,
         due_date: None,
         estimate_minutes: None,
+        recurrence_rule: None,
     }
 }
 
@@ -3275,7 +3286,9 @@ fn a_version_3_planner_gains_an_empty_todo_list() {
     let database = dir.path().join(".mosaic/planner.sqlite3");
     let conn = rusqlite::Connection::open(&database).unwrap();
     conn.execute_batch(
-        "DROP TABLE todos; DROP TABLE todo_sections; PRAGMA user_version = 3;
+        "DROP TABLE task_dependencies; ALTER TABLE tasks DROP COLUMN recurrence_rule;
+         ALTER TABLE tasks DROP COLUMN repeated_as;
+         DROP TABLE todos; DROP TABLE todo_sections; PRAGMA user_version = 3;
          DROP INDEX tasks_remind_at; ALTER TABLE tasks DROP COLUMN remind_at;
          UPDATE planner_meta SET schema_version = 3;",
     )
@@ -3307,7 +3320,9 @@ fn a_version_4_planner_keeps_its_tasks_and_todos_without_reminders() {
     let database = dir.path().join(".mosaic/planner.sqlite3");
     let conn = rusqlite::Connection::open(&database).unwrap();
     conn.execute_batch(
-        "DROP INDEX todos_section; ALTER TABLE todos DROP COLUMN section_id;
+        "DROP TABLE task_dependencies; ALTER TABLE tasks DROP COLUMN recurrence_rule;
+         ALTER TABLE tasks DROP COLUMN repeated_as;
+         DROP INDEX todos_section; ALTER TABLE todos DROP COLUMN section_id;
          DROP TABLE todo_sections;
          DROP INDEX tasks_remind_at; DROP INDEX todos_remind_at;
          ALTER TABLE tasks DROP COLUMN remind_at; ALTER TABLE todos DROP COLUMN remind_at;
@@ -3886,6 +3901,7 @@ fn calendar_ranges_with_unpadded_dates_still_show_due_dates() {
             status: TaskStatus::New,
             due_date: Some("2026-03-15".into()),
             estimate_minutes: None,
+            recurrence_rule: None,
         })
         .unwrap();
     let range = store.calendar_range("2026-3-1", "2026-3-31").unwrap();
@@ -3960,4 +3976,376 @@ fn an_export_never_gives_two_events_the_same_uid() {
     let exported = store.export_ical().unwrap();
     assert_eq!(exported.matches("UID:twice@x").count(), 0, "{exported}");
     assert_eq!(exported.matches("@local").count(), 2);
+}
+
+fn blocked_task(store: &mut PlannerStore, title: &str) -> PlannerTask {
+    store
+        .create_task(CreateTask {
+            epic_id: None,
+            parent_id: None,
+            title: title.into(),
+            description: String::new(),
+            status: TaskStatus::Blocked,
+            due_date: None,
+            estimate_minutes: None,
+            recurrence_rule: None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn dependencies_refuse_self_family_trash_and_loops_without_touching_task_revisions() {
+    let mut store = in_memory();
+    let a = task(&mut store, None, None, "A");
+    let b = task(&mut store, None, None, "B");
+    let c = task(&mut store, None, None, "C");
+    let child = task(&mut store, None, Some(a.id.clone()), "A child");
+    let grandchild = task(&mut store, None, Some(child.id.clone()), "A grandchild");
+
+    let revision = store.summary().unwrap().revision;
+    let b_waits = store.add_task_dependency(&b.id, &a.id).unwrap();
+    assert_eq!(b_waits.blocked_by, vec![a.id.clone()]);
+    assert_eq!(
+        b_waits.revision, b.revision,
+        "an open editor must not conflict"
+    );
+    assert_eq!(store.summary().unwrap().revision, revision + 1);
+    let history = store.activity("task", &b.id).unwrap();
+    let added = history.last().unwrap();
+    assert_eq!(added.action, "dependency-added");
+    assert_eq!(added.summary, "Task \"B\" now waits on task \"A\"");
+    assert_eq!(added.changes[0].field, "blocked_by");
+
+    // Adding it again changes nothing.
+    store.add_task_dependency(&b.id, &a.id).unwrap();
+    assert_eq!(store.summary().unwrap().revision, revision + 1);
+    assert_eq!(store.activity("task", &b.id).unwrap().len(), history.len());
+
+    store.add_task_dependency(&c.id, &b.id).unwrap();
+    let both = store.add_task_dependency(&c.id, &a.id).unwrap();
+    let mut sorted = vec![a.id.clone(), b.id.clone()];
+    sorted.sort();
+    assert_eq!(both.blocked_by, sorted);
+
+    let refused = |store: &mut PlannerStore, task: &str, on: &str| {
+        store.add_task_dependency(task, on).unwrap_err().to_string()
+    };
+    let looped = refused(&mut store, &a.id, &c.id);
+    assert_eq!(
+        looped,
+        "\"A\" can't wait on \"C\", because \"C\" already waits on \"A\""
+    );
+    assert!(refused(&mut store, &a.id, &a.id).contains("itself"));
+    assert!(refused(&mut store, &a.id, &grandchild.id).contains("sub-task"));
+    assert!(refused(&mut store, &grandchild.id, &a.id).contains("sub-task"));
+    assert!(matches!(
+        store.add_task_dependency(&a.id, "missing"),
+        Err(Error::NotFound(_))
+    ));
+
+    let archived = store
+        .archive_task(&c.id, fresh_task(&store, &c.id).revision)
+        .unwrap();
+    store.trash_task(&c.id, archived.revision).unwrap();
+    assert!(refused(&mut store, &c.id, &child.id).contains("Trash"));
+    assert!(refused(&mut store, &child.id, &c.id).contains("Trash"));
+
+    let removed = store.remove_task_dependency(&b.id, &a.id).unwrap();
+    assert!(removed.blocked_by.is_empty());
+    assert_eq!(
+        store
+            .activity("task", &b.id)
+            .unwrap()
+            .last()
+            .unwrap()
+            .summary,
+        "Task \"B\" no longer waits on task \"A\""
+    );
+    // Removing a pair that isn't there changes nothing.
+    let revision = store.summary().unwrap().revision;
+    store.remove_task_dependency(&b.id, &a.id).unwrap();
+    assert_eq!(store.summary().unwrap().revision, revision);
+}
+
+#[test]
+fn a_blocked_task_moves_to_new_once_every_blocker_is_done_archived_or_trashed() {
+    let mut store = in_memory();
+    let first = task(&mut store, None, None, "Write spec");
+    let second = task(&mut store, None, None, "Get approval");
+    let waiting = blocked_task(&mut store, "Build it");
+    let busy = task(&mut store, None, None, "Already started");
+    store.add_task_dependency(&waiting.id, &first.id).unwrap();
+    store.add_task_dependency(&waiting.id, &second.id).unwrap();
+    store.add_task_dependency(&busy.id, &first.id).unwrap();
+
+    let (_, changed) = store
+        .complete_task_changing(&first.id, first.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    assert_eq!(changed, vec![first.id.clone()], "one blocker is still open");
+    assert_eq!(fresh_task(&store, &waiting.id).status, TaskStatus::Blocked);
+
+    let (_, changed) = store
+        .archive_task_changing(&second.id, second.revision)
+        .unwrap();
+    assert_eq!(changed, vec![second.id.clone(), waiting.id.clone()]);
+    let unblocked = fresh_task(&store, &waiting.id);
+    assert_eq!(unblocked.status, TaskStatus::New);
+    assert!(unblocked.revision > waiting.revision);
+    assert_eq!(
+        unblocked.position,
+        busy.position + 1024,
+        "at the end of New"
+    );
+    let entry = store.activity("task", &waiting.id).unwrap().pop().unwrap();
+    assert_eq!(entry.action, "unblocked");
+    assert_eq!(
+        entry.summary,
+        "Moved task \"Build it\" from Blocked to New: \"Get approval\" was archived"
+    );
+    assert_eq!(
+        entry.reason.as_deref(),
+        Some(&*format!("task {} was archived", second.id))
+    );
+    // Nothing moves a task that isn't Blocked, or into Blocked.
+    assert_eq!(fresh_task(&store, &busy.id).status, TaskStatus::New);
+
+    // Trash counts too, and a blocker's sub-task going with its archived parent clears it.
+    let parent = task(&mut store, None, None, "Parent");
+    let sub = task(&mut store, None, Some(parent.id.clone()), "Sub");
+    let after_sub = blocked_task(&mut store, "After sub");
+    store.add_task_dependency(&after_sub.id, &sub.id).unwrap();
+    let (_, changed) = store
+        .archive_task_changing(&parent.id, parent.revision)
+        .unwrap();
+    assert!(changed.contains(&after_sub.id));
+    let late = blocked_task(&mut store, "Late");
+    let gone = task(&mut store, None, None, "Gone");
+    let gone = store.archive_task(&gone.id, gone.revision).unwrap();
+    store.add_task_dependency(&late.id, &gone.id).unwrap();
+    let (_, changed) = store.trash_task_changing(&gone.id, gone.revision).unwrap();
+    assert_eq!(changed, vec![gone.id.clone(), late.id.clone()]);
+    assert!(
+        store
+            .activity("task", &late.id)
+            .unwrap()
+            .last()
+            .unwrap()
+            .summary
+            .ends_with("\"Gone\" was moved to Trash")
+    );
+}
+
+fn repeating(
+    store: &mut PlannerStore,
+    epic_id: Option<String>,
+    rule: &str,
+    due: &str,
+) -> PlannerTask {
+    store
+        .create_task(CreateTask {
+            epic_id,
+            parent_id: None,
+            title: "Water plants".into(),
+            description: "Both rooms".into(),
+            status: TaskStatus::InProgress,
+            due_date: Some(due.into()),
+            estimate_minutes: Some(15),
+            recurrence_rule: Some(rule.into()),
+        })
+        .unwrap()
+}
+
+#[test]
+fn completing_a_repeating_task_creates_the_next_one_with_its_subtasks_once() {
+    let mut store = in_memory();
+    let home = epic(&mut store, "Home");
+    let task_ = repeating(
+        &mut store,
+        Some(home.id.clone()),
+        "freq=weekly",
+        "2099-01-05",
+    );
+    assert_eq!(task_.recurrence_rule.as_deref(), Some("FREQ=WEEKLY"));
+    let kitchen = task(
+        &mut store,
+        Some(home.id.clone()),
+        Some(task_.id.clone()),
+        "Kitchen",
+    );
+    let old = task(
+        &mut store,
+        Some(home.id.clone()),
+        Some(task_.id.clone()),
+        "Old room",
+    );
+    store.archive_task(&old.id, old.revision).unwrap();
+    let other = task(&mut store, None, None, "Other");
+    store.add_task_dependency(&task_.id, &other.id).unwrap();
+
+    let task_ = fresh_task(&store, &task_.id);
+    let (done, changed) = store
+        .complete_task_changing(&task_.id, task_.revision, true, FutureSessionPolicy::Keep)
+        .unwrap();
+    assert_eq!(
+        changed.len(),
+        3,
+        "the task, the next one and one copied sub-task"
+    );
+    let next = fresh_task(&store, &changed[1]);
+    assert_eq!(done.repeated_as.as_deref(), Some(&*next.id));
+    assert_eq!(next.status, TaskStatus::New);
+    assert_eq!(next.epic_id, Some(home.id.clone()));
+    assert_eq!(next.parent_id, None);
+    assert_eq!(next.title, "Water plants");
+    assert_eq!(next.description, "Both rooms");
+    assert_eq!(next.estimate_minutes, Some(15));
+    assert_eq!(next.due_date.as_deref(), Some("2099-01-12"));
+    assert_eq!(next.recurrence_rule.as_deref(), Some("FREQ=WEEKLY"));
+    assert!(next.blocked_by.is_empty(), "dependencies are not copied");
+    let copy = fresh_task(&store, &changed[2]);
+    assert_eq!(copy.parent_id.as_deref(), Some(&*next.id));
+    assert_eq!(copy.title, kitchen.title);
+    assert_eq!(
+        (copy.status, copy.due_date.clone()),
+        (TaskStatus::New, None)
+    );
+    let created = store.activity("task", &next.id).unwrap();
+    assert_eq!(
+        created[0].summary,
+        format!(
+            "Created task \"Water plants\" due 2099-01-12, the next repeat of task {}",
+            task_.id
+        )
+    );
+
+    // Reopening and completing again doesn't make a second copy.
+    let count = store.list_tasks(true, true).unwrap().len();
+    let reopened = store.reopen_task(&task_.id, done.revision).unwrap();
+    let (_, changed) = store
+        .complete_task_changing(
+            &task_.id,
+            reopened.revision,
+            true,
+            FutureSessionPolicy::Keep,
+        )
+        .unwrap();
+    assert_eq!(changed, vec![task_.id.clone()]);
+    assert_eq!(store.list_tasks(true, true).unwrap().len(), count);
+}
+
+#[test]
+fn a_repeat_in_an_archived_epic_is_skipped_but_the_task_still_completes() {
+    let mut store = in_memory();
+    let old = epic(&mut store, "Old");
+    let task_ = repeating(&mut store, Some(old.id.clone()), "FREQ=DAILY", "2099-01-05");
+    store.archive_epic(&old.id, old.revision).unwrap();
+    let count = store.list_tasks(true, true).unwrap().len();
+    let (done, changed) = store
+        .complete_task_changing(&task_.id, task_.revision, false, FutureSessionPolicy::Keep)
+        .unwrap();
+    assert_eq!(done.status, TaskStatus::Done);
+    assert_eq!(done.repeated_as, None);
+    assert_eq!(changed, vec![task_.id.clone()]);
+    assert_eq!(store.list_tasks(true, true).unwrap().len(), count);
+    let skipped = store
+        .activity("task", &task_.id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.action == "repeat-skipped")
+        .unwrap();
+    assert!(
+        skipped
+            .summary
+            .starts_with("Didn't create the next repeat of task \"Water plants\"")
+    );
+}
+
+#[test]
+fn only_top_level_tasks_repeat_and_rules_are_validated() {
+    let mut store = in_memory();
+    let parent = task(&mut store, None, None, "Parent");
+    let sub = task(&mut store, None, Some(parent.id.clone()), "Sub");
+    let refused = store
+        .create_task(CreateTask {
+            epic_id: None,
+            parent_id: Some(parent.id.clone()),
+            title: "Repeating sub".into(),
+            description: String::new(),
+            status: TaskStatus::New,
+            due_date: None,
+            estimate_minutes: None,
+            recurrence_rule: Some("FREQ=DAILY".into()),
+        })
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("only a top-level task can repeat")
+    );
+    let update = |rule: Option<&str>, clear: bool, revision: i64| UpdateTask {
+        expected_revision: revision,
+        title: None,
+        description: None,
+        due_date: None,
+        clear_due_date: false,
+        estimate_minutes: None,
+        clear_estimate: false,
+        recurrence_rule: rule.map(str::to_string),
+        clear_recurrence: clear,
+    };
+    assert!(
+        store
+            .update_task(&sub.id, update(Some("FREQ=DAILY"), false, sub.revision))
+            .is_err()
+    );
+    let counted = store
+        .update_task(
+            &parent.id,
+            update(Some("FREQ=DAILY;COUNT=2"), false, parent.revision),
+        )
+        .unwrap_err();
+    assert!(counted.to_string().contains("COUNT isn't supported"));
+    let set = store
+        .update_task(
+            &parent.id,
+            update(Some("FREQ=MONTHLY;BYMONTHDAY=31"), false, parent.revision),
+        )
+        .unwrap();
+    assert_eq!(
+        set.recurrence_rule.as_deref(),
+        Some("FREQ=MONTHLY;BYMONTHDAY=31")
+    );
+    let other = task(&mut store, None, None, "Other");
+    let moved = store.move_task(
+        &parent.id,
+        MoveTask {
+            expected_revision: set.revision,
+            epic_id: None,
+            parent_id: Some(other.id.clone()),
+            status: TaskStatus::New,
+            position: 1024,
+            before_id: None,
+        },
+    );
+    assert!(
+        moved
+            .unwrap_err()
+            .to_string()
+            .contains("can't become a sub-task")
+    );
+    let cleared = store
+        .update_task(&parent.id, update(None, true, set.revision))
+        .unwrap();
+    assert_eq!(cleared.recurrence_rule, None);
+    // Leaving the fields out keeps the rule as it is.
+    let set = store
+        .update_task(
+            &parent.id,
+            update(Some("FREQ=DAILY"), false, cleared.revision),
+        )
+        .unwrap();
+    let kept = store
+        .update_task(&parent.id, update(None, false, set.revision))
+        .unwrap();
+    assert_eq!(kept.recurrence_rule.as_deref(), Some("FREQ=DAILY"));
 }

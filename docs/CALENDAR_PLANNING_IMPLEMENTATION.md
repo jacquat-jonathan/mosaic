@@ -74,7 +74,9 @@ Suggested tables:
 - `planner_meta(schema_version, revision, created_at, updated_at)`
 - `epics(id, title, description, color, state, position, revision, created_at, updated_at, archived_at)`
 - `tasks(id, epic_id, parent_id, title, description, status, due_date, estimate_minutes, position,
-  revision, created_at, updated_at, completed_at, archived_at, trashed_at, remind_at)`
+  revision, created_at, updated_at, completed_at, archived_at, trashed_at, remind_at, recurrence_rule,
+  repeated_as)` (`recurrence_rule` and `repeated_as`, the next task a completed repeat created, since v7)
+- `task_dependencies(task_id, blocked_by, created_at)`: `task_id` waits on `blocked_by` (schema v7)
 - `todos(id, title, task_id, position, revision, created_at, updated_at, completed_at, remind_at)`
   (schema v4; `remind_at` on tasks and to-dos since v5, a UTC instant that notifies once)
 - `work_sessions(id, task_id, start_utc, end_utc, timezone, state, revision, created_at, updated_at)`
@@ -170,14 +172,26 @@ Keep date expansion and domain validation in Rust. TypeScript helpers should be 
 - Selecting a card opens a task editor in the contextual right panel. Edits save explicitly; stale
   revisions show a conflict and reload option.
 - Completing a parent with incomplete subtasks prompts before proceeding.
+- A task can wait on other tasks (the editor's **Blocked by** and **Add…**; **Blocks** lists the
+  tasks waiting on it). Core refuses a task waiting on itself, on its parent or subtask, on a task in
+  Trash, and loops. Adding or removing a dependency changes no task revision. Once every task a Blocked
+  task waits on is done, archived or trashed, it moves to the end of New with an `unblocked` activity
+  entry whose reason names the change. Restoring a blocker doesn't block the task again. The card
+  shows **Waiting on N** while some of them are open.
+- A top-level task can repeat (the editor's **Repeat**: Never, Daily, Weekdays, Weekly on the due
+  date's weekday, Every 2 weeks, Monthly on its day). See Task recurrence below.
 
 ### Calendar
 
 - Toolbar: Today, previous/next, Month/Week/Day, visible-calendar chooser, New event and Refresh.
 - Week is the default planning view. It has an all-day row and a scrollable time grid.
 - The unscheduled tray sits beside Week/Day and collapses in compact layouts. It filters by epic and
-  search. Dragging a task to the grid creates a one-hour work session; dragging to the all-day row
-  creates an all-day session.
+  search. Dragging a task to the grid creates a work session as long as its estimate (one hour
+  without one); dragging to the all-day row, or to a Month day, creates an all-day session.
+- A Board card dragged from a Board in another split pane drops the same way (MIME
+  `application/x-mosaic-planner-task`, also read by Week, Day and Month). The drop resolves the task
+  from `planner_tasks`, so it isn't limited to the tray's unscheduled tasks; a done, archived or
+  deleted task is refused with a message. The card stays on the Board.
 - Month shows all-day items, due markers, first timed items and a workload indicator; selecting a day
   opens Day view rather than a daily note.
 - Empty-grid click creates an event; dragging an empty time range creates an event with that duration.
@@ -202,6 +216,19 @@ Keep date expansion and domain validation in Rust. TypeScript helpers should be 
 - Use the RFC 5545 recurrence representation internally, constrained to the supported UI subset.
 - Editing or deleting a generated occurrence asks: This occurrence or Entire series.
 - “This and following” and arbitrary advanced recurrence rules are deferred.
+
+### Task recurrence
+
+- Tasks use their own smaller rule (`recurrence::normalize_task_rule`, mirrored in
+  `ui/src/views/planner/taskRepeat.ts`): `FREQ` (DAILY/WEEKLY/MONTHLY/YEARLY), `INTERVAL` 1–366,
+  plain-weekday `BYDAY` only with WEEKLY, one `BYMONTHDAY` only with MONTHLY. `COUNT`, `UNTIL` and
+  other parts are refused. Only top-level tasks repeat; a repeating task can't become a subtask.
+- Completing a repeating task creates the next one in the same transaction: due on the first date of
+  the rule after the old due date (or today without one) and not before today; weekly intervals count
+  from the due date's week; a monthly or yearly day past the month's end falls on its last day
+  (31 → 30 April, 29 February → 28 February). It copies the task's non-archived subtasks (without due
+  dates) and records `repeated_as` on the completed task, so reopening and completing again makes no
+  second copy. In an archived or trashed epic no copy is made; a `repeat-skipped` activity says why.
 
 ## Existing Markdown task transition
 

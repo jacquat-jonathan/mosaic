@@ -28,7 +28,7 @@ pub use ical::{
 };
 pub use service::{PlannerService, PlannerUnavailable};
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 #[derive(Debug)]
 pub struct PlannerStore {
@@ -155,6 +155,15 @@ pub struct PlannerTask {
     /// `2026-12-10T08:00:00Z`, or `None`. The app notifies once when it passes, unless the task is
     /// done, archived or trashed by then.
     pub remind_at: Option<String>,
+    /// The tasks this one waits on (their ids, sorted). A blocker stops holding it up once it is
+    /// done, archived or in Trash; the Board derives "blocks" from the other tasks' lists.
+    pub blocked_by: Vec<String>,
+    /// How a top-level task repeats: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY` with optional `INTERVAL`,
+    /// `BYDAY` (weekly) or one `BYMONTHDAY` (monthly). Completing it creates the next task.
+    pub recurrence_rule: Option<String>,
+    /// The task created when this repeating task was completed, so completing it again after
+    /// reopening doesn't create a second one.
+    pub repeated_as: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -171,6 +180,10 @@ pub struct CreateTask {
     pub due_date: Option<String>,
     #[serde(default)]
     pub estimate_minutes: Option<i64>,
+    /// Repeat rule for a top-level task (see [`PlannerTask::recurrence_rule`]); empty or `None`
+    /// for a task that doesn't repeat.
+    #[serde(default)]
+    pub recurrence_rule: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -187,6 +200,11 @@ pub struct UpdateTask {
     #[serde(default)]
     pub estimate_minutes: Option<i64>,
     pub clear_estimate: bool,
+    /// New repeat rule (top-level tasks only). Use `clear_recurrence` to stop repeating.
+    #[serde(default)]
+    pub recurrence_rule: Option<String>,
+    #[serde(default)]
+    pub clear_recurrence: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

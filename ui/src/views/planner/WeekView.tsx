@@ -29,6 +29,7 @@ import {
 } from "./calendarModel";
 import { SubscribedMark } from "./SubscribedMark";
 import { TASK_DRAG, type TaskDragPreview } from "./UnscheduledTray";
+import { BOARD_TASK_DRAG, boardTaskDrag, isTaskDrag } from "./taskDrag";
 import { CalendarEventTitle } from "./CalendarEventTitle";
 
 const MIN_HOUR_HEIGHT = 40;
@@ -189,7 +190,7 @@ export function WeekView({
   const drop = (event: DragEvent, day: string, hour: number | null) => {
     event.preventDefault();
     event.stopPropagation();
-    const task = event.dataTransfer.getData(TASK_DRAG),
+    const task = event.dataTransfer.getData(TASK_DRAG) || event.dataTransfer.getData(BOARD_TASK_DRAG),
       sessionId = event.dataTransfer.getData(SESSION_DRAG),
       eventKey = event.dataTransfer.getData(EVENT_DRAG);
     if (task) onTaskDrop(task, day, hour);
@@ -212,24 +213,26 @@ export function WeekView({
   };
   const previewDrop = (event: DragEvent, day: string, hour: number | null) => {
     event.preventDefault();
+    const taskPreview = taskDragPreview ?? boardTaskDrag(event.dataTransfer.types);
+    // A task (from Open tasks or a Board card) is copied into the calendar as a work session.
+    if (isTaskDrag(event.dataTransfer.types, TASK_DRAG)) event.dataTransfer.dropEffect = "copy";
     setDropPreview((current) => ({
-      ...(taskDragPreview
-        ? { label: taskDragPreview.label, color: taskDragPreview.color, durationHours: taskDragPreview.durationHours }
+      ...(taskPreview
+        ? { label: taskPreview.label, color: taskPreview.color, durationHours: taskPreview.durationHours }
         : (current ?? { label: "New work session", color: "var(--accent)", durationHours: 1 })),
       targetDay: day,
       targetHour: hour,
     }));
   };
   const hourAtPointer = (event: DragEvent<HTMLDivElement>) => {
+    const taskPreview = taskDragPreview ?? boardTaskDrag(event.dataTransfer.types);
     const rect = event.currentTarget.getBoundingClientRect(),
       renderedHourHeight = rect.height / HOURS.length || hourHeight,
       raw =
         CALENDAR_START_HOUR +
         (event.clientY - rect.top) / renderedHourHeight -
-        (taskDragPreview
-          ? taskDragPreview.grabOffsetPx / renderedHourHeight
-          : (dragPreview.current?.grabOffsetHours ?? 0)),
-      duration = taskDragPreview?.durationHours ?? dragPreview.current?.durationHours ?? 1;
+        (taskPreview ? taskPreview.grabOffsetPx / renderedHourHeight : (dragPreview.current?.grabOffsetHours ?? 0)),
+      duration = taskPreview?.durationHours ?? dragPreview.current?.durationHours ?? 1;
     return Math.max(
       CALENDAR_START_HOUR,
       Math.min(CALENDAR_END_HOUR - Math.min(duration, HOURS.length), Math.round(raw * 4) / 4),

@@ -156,6 +156,9 @@ fn migrate(conn: &mut Connection, existed: bool, backup_path: &Path) -> Result<(
     if version < 6 {
         migrate_v6(conn)?;
     }
+    if version < 7 {
+        migrate_v7(conn)?;
+    }
     Ok(())
 }
 
@@ -446,6 +449,37 @@ fn migrate_v6(conn: &mut Connection) -> Result<()> {
     tx.commit().map_err(sql_error)
 }
 
+/// Board task dependencies and repeating tasks: `task_dependencies` holds "task waits on
+/// blocked_by" pairs (removed with either task's row), `tasks.recurrence_rule` how a top-level task
+/// repeats, and `tasks.repeated_as` the task its completion created (cleared if that row goes).
+/// Existing tasks keep NULLs: no dependencies, no repeat.
+fn migrate_v7(conn: &mut Connection) -> Result<()> {
+    let Some(tx) = begin_migration(conn, 7)? else {
+        return Ok(());
+    };
+    tx.execute_batch(
+        "CREATE TABLE task_dependencies (
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            blocked_by TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(task_id, blocked_by),
+            CHECK(task_id <> blocked_by)
+         );
+         CREATE INDEX task_dependencies_blocked_by ON task_dependencies(blocked_by);
+         ALTER TABLE tasks ADD COLUMN recurrence_rule TEXT;
+         ALTER TABLE tasks ADD COLUMN repeated_as TEXT REFERENCES tasks(id) ON DELETE SET NULL;",
+    )
+    .map_err(sql_error)?;
+    tx.execute(
+        "UPDATE planner_meta SET schema_version = 7, updated_at = ?1 WHERE id = 1",
+        [now()],
+    )
+    .map_err(sql_error)?;
+    tx.pragma_update(None, "user_version", 7)
+        .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)
+}
+
 fn migrate_v2(conn: &mut Connection) -> Result<()> {
     let Some(tx) = begin_migration(conn, 2)? else {
         return Ok(());
@@ -698,19 +732,26 @@ pub(super) fn restore_last_backup(vault_root: &Path) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
+    /// A planner database as an older Mosaic left it: migrated up to `version` only.
+    fn planner_at_version(vault: &Path, version: i64) -> PathBuf {
+        let hidden = vault.join(DIRECTORY);
+        fs::create_dir_all(&hidden).unwrap();
+        let db = hidden.join(DATABASE);
+        let mut conn = Connection::open(&db).unwrap();
+        configure(&conn).unwrap();
+        let steps: [fn(&mut Connection) -> Result<()>; 6] = [
+            migrate_v1, migrate_v2, migrate_v3, migrate_v4, migrate_v5, migrate_v6,
+        ];
+        for step in &steps[..version as usize] {
+            step(&mut conn).unwrap();
+        }
+        db
+    }
+
     #[test]
     fn a_migration_another_process_already_applied_is_skipped() {
         let dir = tempfile::tempdir().unwrap();
-        drop(open(dir.path()).unwrap());
-        let db = dir.path().join(DIRECTORY).join(DATABASE);
-        let old = Connection::open(&db).unwrap();
-        old.execute_batch(
-            "DROP INDEX todos_section; ALTER TABLE todos DROP COLUMN section_id;
-             DROP TABLE todo_sections;
-             PRAGMA user_version = 5;",
-        )
-        .unwrap();
-        drop(old);
+        let db = planner_at_version(dir.path(), 5);
         // Both read version 5; the app migrates first, then `mosaic mcp` gets the lock.
         let mut late = Connection::open(&db).unwrap();
         let (app, _) = open(dir.path()).unwrap();
@@ -720,6 +761,48 @@ mod tests {
                 .unwrap(),
             SCHEMA_VERSION
         );
+    }
+
+    /// A v6 planner (before dependencies and repeating tasks) keeps its tasks and gains the new
+    /// table and columns; running v7 again once another process applied it changes nothing.
+    #[test]
+    fn v7_adds_dependencies_and_repeats_to_a_v6_planner_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = planner_at_version(dir.path(), 6);
+        let old = Connection::open(&db).unwrap();
+        old.execute(
+            "INSERT INTO tasks(id, title, description, status, position, revision, created_at,
+                               updated_at)
+             VALUES ('old', 'Old task', '', 'new', 1024, 1, ?1, ?1)",
+            [now()],
+        )
+        .unwrap();
+        drop(old);
+        let mut late = Connection::open(&db).unwrap();
+        let (app, _) = open(dir.path()).unwrap();
+        assert_eq!(
+            app.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            7
+        );
+        let (rule, repeated, dependencies): (Option<String>, Option<String>, i64) = app
+            .query_row(
+                "SELECT recurrence_rule, repeated_as,
+                        (SELECT COUNT(*) FROM task_dependencies) FROM tasks WHERE id = 'old'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((rule, repeated, dependencies), (None, None, 0));
+        // Already applied by the app: the late process skips it instead of failing on the
+        // existing table.
+        migrate_v7(&mut late).unwrap();
+        let schema: i64 = app
+            .query_row("SELECT schema_version FROM planner_meta", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(schema, 7);
     }
 
     #[test]

@@ -16,7 +16,17 @@ import {
 } from "../../ipc/types";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
-import { openSubtaskCount, PLANNER_STATUSES, reorderTasks, taskChildren, taskLifecycles } from "./plannerModel";
+import {
+  descendants,
+  openSubtaskCount,
+  PLANNER_STATUSES,
+  reorderTasks,
+  taskChildren,
+  taskLifecycles,
+  taskPath,
+  tasksWaitingOn,
+} from "./plannerModel";
+import { repeatChoices } from "./taskRepeat";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 import { ReminderPicker } from "./ReminderPicker";
@@ -422,6 +432,50 @@ export function TaskEditor({
   /** Sets or removes the reminder. */
   const remind = (remindAt: string | null) =>
     writeFrom((from) => api.setPlannerTaskReminder(from.id, from.revision, remindAt, generation));
+  /** Sets the repeat rule, or stops the task repeating with "". */
+  const repeat = (rule: string) =>
+    writeFrom((from) =>
+      api.updatePlannerTask(
+        from.id,
+        {
+          expected_revision: from.revision,
+          clear_due_date: false,
+          clear_estimate: false,
+          ...(rule ? { recurrence_rule: rule } : { clear_recurrence: true }),
+        },
+        generation,
+      ),
+    );
+  /** Asks which task this one waits on. Waiting doesn't change the task's revision. */
+  const addBlocker = () => {
+    const ancestors = new Set<string>();
+    for (let parent = tasks.find((item) => item.id === task.parent_id); parent; ) {
+      ancestors.add(parent.id);
+      parent = tasks.find((item) => item.id === parent!.parent_id);
+    }
+    const below = new Set(descendants(tasks, task.id).map((item) => item.id));
+    const candidates = tasks.filter(
+      (item) =>
+        item.id !== task.id &&
+        !task.blocked_by.includes(item.id) &&
+        !ancestors.has(item.id) &&
+        !below.has(item.id) &&
+        !item.archived_at &&
+        !item.trashed_at,
+    );
+    useUi.getState().openPicker({
+      title: `${task.title} waits on`,
+      placeholder: "Find a task…",
+      hint: "This task waits until the one you pick is done.",
+      items: candidates.map((item) => ({
+        id: item.id,
+        label: taskPath(item, tasks),
+        detail: PLANNER_STATUSES.find((status) => status.id === item.status)?.title,
+      })),
+      onPick: (item) => void run(() => api.plannerAddTaskDependency(task.id, item.id, generation)),
+    });
+  };
+  const removeBlocker = (id: string) => void run(() => api.plannerRemoveTaskDependency(task.id, id, generation));
   const moveEpic = async (epicId: string | null) => {
     let parent = task.parent_id;
     if (parent && epicId !== task.epic_id) {
@@ -777,6 +831,100 @@ export function TaskEditor({
         />
         {latest.remind_at && task.status === "done" && <span className="mds-hint">Done tasks don't remind you.</span>}
       </div>
+      {!task.parent_id && (
+        <>
+          <Select
+            label="Repeat"
+            value={latest.recurrence_rule ?? ""}
+            disabled={disabled || readOnly}
+            onChange={(event) => void decide(() => repeat(event.target.value))}
+          >
+            {repeatChoices(due || isoDay(new Date()), latest.recurrence_rule).map((choice) => (
+              <option key={choice.rule} value={choice.rule}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+          {latest.recurrence_rule && !readOnly && (
+            <p className="mds-hint task-editor-repeat-hint">Completing it creates the next task.</p>
+          )}
+        </>
+      )}
+      {(!readOnly || task.blocked_by.length > 0) && (
+        <section className="task-editor-dependencies" aria-label="Blocked by">
+          <h3>Blocked by</h3>
+          {task.blocked_by.length > 0 ? (
+            <ul className="task-editor-chips">
+              {task.blocked_by.map((id) => {
+                const blocker = tasks.find((item) => item.id === id),
+                  name = blocker?.title ?? "Archived or deleted task",
+                  statusTitle = blocker
+                    ? (PLANNER_STATUSES.find((item) => item.id === blocker.status)?.title ?? blocker.status)
+                    : "Archived or deleted";
+                return (
+                  <li key={id} className="task-editor-chip">
+                    <span
+                      className="task-editor-status-dot"
+                      data-status={blocker?.status ?? "gone"}
+                      title={statusTitle}
+                      aria-hidden="true"
+                    />
+                    <Button
+                      className="task-editor-chip-title"
+                      aria-label={`${name}, ${statusTitle}`}
+                      disabled={disabled || !blocker || !onSelect}
+                      onClick={() => onSelect?.(id)}
+                    >
+                      {blocker ? taskPath(blocker, tasks) : name}
+                    </Button>
+                    {!readOnly && (
+                      <IconButton
+                        label={`Stop waiting on ${name}`}
+                        disabled={disabled}
+                        onClick={() => removeBlocker(id)}
+                      >
+                        <X size={12} />
+                      </IconButton>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mds-hint">Not waiting on another task.</p>
+          )}
+          {!readOnly && (
+            <Button
+              disabled={disabled}
+              onClick={(event) => {
+                event.currentTarget.focus();
+                addBlocker();
+              }}
+            >
+              Add…
+            </Button>
+          )}
+        </section>
+      )}
+      {tasksWaitingOn(task.id, tasks).length > 0 && (
+        <section className="task-editor-dependencies" aria-label="Blocks">
+          <h3>Blocks</h3>
+          <ul className="task-editor-chips">
+            {tasksWaitingOn(task.id, tasks).map((item) => (
+              <li key={item.id} className="task-editor-chip">
+                <span className="task-editor-status-dot" data-status={item.status} aria-hidden="true" />
+                <Button
+                  className="task-editor-chip-title"
+                  disabled={disabled || !onSelect}
+                  onClick={() => onSelect?.(item.id)}
+                >
+                  {taskPath(item, tasks)}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {(hierarchy.get(task.id)?.length ?? 0) > 0 && (
         <section className="task-editor-subtasks" aria-label="Subtasks">
           <h3>Subtasks</h3>

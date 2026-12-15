@@ -9,6 +9,8 @@ import type {
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG, isoDay } from "./calendarModel";
 import { SubscribedMark } from "./SubscribedMark";
+import { BOARD_TASK_DRAG, boardTaskDrag, isTaskDrag } from "./taskDrag";
+import { TASK_DRAG } from "./UnscheduledTray";
 import { toZoned, viewerZone } from "./zonedTime";
 
 type MonthEntry =
@@ -36,6 +38,7 @@ export function MonthView({
   onSessionMove,
   onEventDelete,
   onSessionDelete,
+  onTaskDrop,
 }: {
   days: Date[];
   anchor: Date;
@@ -51,10 +54,22 @@ export function MonthView({
   onSessionMove(session: PlannerWorkSession, day: string): void;
   onEventDelete(event: EventOccurrence): void;
   onSessionDelete(session: PlannerWorkSession): void;
+  /** A Board card dropped on a day: an all-day work session there. */
+  onTaskDrop?(taskId: string, day: string): void;
 }) {
   const [dragPreview, setDragPreview] = useState<DragPreview>(null),
     [contextTarget, setContextTarget] = useState<ContextTarget | null>(null);
   const contextMenu = useRef<HTMLDivElement>(null);
+  // A task dragged in from another pane ends there: its preview goes with it.
+  useEffect(() => {
+    const clear = () => setDragPreview((current) => (current?.day === "" ? null : current));
+    window.addEventListener("dragend", clear);
+    window.addEventListener("drop", clear);
+    return () => {
+      window.removeEventListener("dragend", clear);
+      window.removeEventListener("drop", clear);
+    };
+  }, []);
   useDismissLayer({
     open: !!contextTarget,
     inside: () => [contextMenu.current],
@@ -150,6 +165,18 @@ export function MonthView({
             }}
             onDragOver={(event) => {
               event.preventDefault();
+              const types = event.dataTransfer.types;
+              if (isTaskDrag(types, TASK_DRAG)) {
+                event.dataTransfer.dropEffect = "copy";
+                const task = boardTaskDrag(types);
+                setDragPreview({
+                  day: "",
+                  targetDay: day,
+                  label: `◷ ${task?.label ?? "Work session"}`,
+                  color: task?.color ?? "var(--accent)",
+                });
+                return;
+              }
               setDragPreview((current) => (current ? { ...current, targetDay: day } : current));
             }}
             onDrop={(event) => {
@@ -157,8 +184,10 @@ export function MonthView({
               event.stopPropagation();
               setDragPreview(null);
               const eventKey = event.dataTransfer.getData(EVENT_DRAG),
-                sessionId = event.dataTransfer.getData(SESSION_DRAG);
-              if (eventKey) {
+                sessionId = event.dataTransfer.getData(SESSION_DRAG),
+                taskId = event.dataTransfer.getData(BOARD_TASK_DRAG) || event.dataTransfer.getData(TASK_DRAG);
+              if (taskId) onTaskDrop?.(taskId, day);
+              else if (eventKey) {
                 try {
                   const key = JSON.parse(eventKey) as { seriesId: string; occurrenceKey: string };
                   const occurrence = data.events.find(

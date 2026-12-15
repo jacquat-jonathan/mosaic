@@ -14,6 +14,7 @@ publishing; a browser mock is useful evidence, but does not replace native file 
 | Open a corrupt planner database | Opening fails; no database is silently replaced | `recovery_from_the_last_valid_backup_is_explicit` |
 | Confirm planner recovery | The last valid backup becomes active, the damaged database is retained as `planner-corrupt-<timestamp>.sqlite3`, and Markdown is untouched | Core recovery test plus native confirmation flow |
 | Copy a closed vault | Planner objects and activity history travel with the copy | `a_closed_vault_copy_keeps_planner_content_and_history` |
+| Open a planner from before task dependencies (schema v6) | Dependencies and repeat rules are added once, existing tasks are unchanged, and a second process finding the migration done skips it | `v7_adds_dependencies_and_repeats_to_a_v6_planner_once` |
 | CLI/MCP note-task workflows | `query task:…`, `days` and `carry-over` retain their pre-planner behavior | Full Rust regression suite |
 
 ## Performance budgets
@@ -36,6 +37,9 @@ to catch accidental quadratic queries.
   reachable. Copying one creates a new local event; it never changes the source feed.
 - Archive and Trash are named views with explicit restore controls. Historical editors disable normal
   mutation fields while keeping history and restore actions available.
+- A card's **Waiting on N** and repeat badges carry text for screen readers. Dragging a Board card
+  into a Calendar pane has a keyboard equivalent in the Calendar's Open tasks tray, where a task's
+  button schedules it.
 - Status is never conveyed only by epic color: labels, lifecycle text, task state and event source are
   present in text.
 - Dialogs have accessible names, labelled close buttons and in-app confirmations for destructive or

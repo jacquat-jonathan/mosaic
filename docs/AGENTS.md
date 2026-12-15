@@ -202,7 +202,8 @@ label (Markdown, links work). Optional fields, all checked on write:
 | `verticalAlign` | text card | `top`, `middle`, `bottom`. Default: top on cards and sticky notes, middle in other shapes. Use `middle` for a title card |
 | `aiNote` | any card or group | A note for the AI, left by a person reviewing the canvas, e.g. `"Split this service in two"`. See **Notes for the AI** below |
 | `locked` | any card or group | `true`: the card can't be moved, resized, edited or deleted in the editor until it is unlocked (its menu's **Unlock**). Copies of it aren't locked |
-| `task` | text card | The id of a Board task: the card shows the task live (title, status, epic, due date, subtasks) and opens it on double-click. Keep the task's title in `text`, which other apps and exports show; Mosaic updates it when the canvas is next edited |
+| `task` | text card | The id of a Board task: the card shows the task live (title, status, epic, due date, subtasks) and opens it on double-click. Keep the task's title in `text`, which other apps and exports show; Mosaic updates it when the canvas is next edited. An arrow between two task cards is only an arrow: a person makes the arrow's target task wait on its source task from the arrow's menu, and that dependency lives on the Board, not in the canvas (deleting the arrow, undo and redo leave it). To make a task wait on another, use the planner tools, not an arrow |
+| `page` | file card of a PDF | The page the card shows, from 1 (the first when absent). Exports and `mosaic render` show "Page N" under the file name |
 | `icon` | text card | An icon above the label: `server`, `database`, `cloud`, `laptop`, `smartphone`, `monitor`, `router`, `network`, `wifi`, `globe`, `shield`, `lock`, `key`, `user`, `users`, `building`, `mail`, `message`, `bell`, `credit-card`, `cpu`, `hard-drive`, `container`, `box`, `file`, `workflow`, `star`, `heart`, `check`, `alert`, `info`, `lightbulb`, `rocket`, `code`, `terminal`, `git-branch`, `calendar`, `clock`, `settings`, `search`, `zap`, `flag`, `target`, `chart`, `api`, `bot`, `shopping-cart`, `printer` |
 | `fromSide`, `toSide` | edge | `top`, `right`, `bottom`, `left` (JSON Canvas); the nearest sides when absent |
 | `fromOffset`, `toOffset` | edge | Where along `fromSide` / `toSide` it attaches, 0–1 (middle when absent). Sequence messages use them to leave a lifeline at a given height |
@@ -425,6 +426,25 @@ be kept.
 instant with its offset, returned in UTC): once that time has passed, the app shows a notification,
 unless the task is done, archived or trashed by then. A new time notifies again;
 `clear_planner_task_reminder` removes it.
+
+A task can wait on other tasks. `add_planner_task_dependency` with `task_id` and `blocked_by` makes
+`task_id` wait on `blocked_by`; `remove_planner_task_dependency` undoes it. Every task lists the ids it
+waits on in `blocked_by`. Mosaic refuses a task waiting on itself, on its own parent or subtask, on a
+task in Trash, and any dependency that would make a loop; the error says which tasks are involved.
+Adding or removing a dependency doesn't change either task's `revision`. Waiting doesn't change a
+task's status by itself: set `blocked` when the task can't start. Once every task a Blocked task
+waits on is done, archived or trashed, Mosaic moves it to New and its history entry (`unblocked`)
+gives the reason.
+
+A top-level task can repeat. Pass `recurrence_rule` to `create_planner_task` or
+`update_planner_task` (`clear_recurrence: true` turns it off). The rule is a small RRULE: `FREQ`
+(`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`), an optional `INTERVAL`, `BYDAY` with plain weekdays for
+`WEEKLY` (for example `FREQ=WEEKLY;BYDAY=MO,WE,FR`) and one `BYMONTHDAY` for `MONTHLY`; `COUNT` and
+`UNTIL` are refused. Completing a repeating task creates the next one, due on the next date of the
+rule after the old due date (and not before today), with copies of its subtasks that aren't
+archived or trashed. The completed task's `repeated_as` names the new one, so reopening and
+completing it again creates no second copy. In an archived epic no copy is made and the history says
+why.
 
 The to-do list is the person's short list of what to do next (Plan › To-do list in the app), kept
 apart from the Board. `list_planner_todos` returns it in its order, open to-dos only unless

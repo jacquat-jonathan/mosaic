@@ -31,6 +31,9 @@ const task = (overrides: Partial<PlannerTask> = {}): PlannerTask => ({
   archived_at: null,
   trashed_at: null,
   remind_at: null,
+  blocked_by: [],
+  recurrence_rule: null,
+  repeated_as: null,
   ...overrides,
 });
 
@@ -1053,4 +1056,172 @@ test("Reload after a conflict with the same text as the other change saves on th
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4 }), ""),
   );
+});
+
+describe("dependencies and repeating", () => {
+  const spec = task({ id: "spec", title: "Write spec", status: "in-progress", epic_id: null });
+  const done = task({ id: "done", title: "Old work", status: "done" });
+  const parent = task({ id: "parent", title: "Launch" });
+  const child = task({ id: "child", title: "Draft notes", parent_id: "parent" });
+
+  test("lists blockers and the tasks it blocks, opens one and stops waiting on another", async () => {
+    const user = userEvent.setup();
+    const remove = vi.spyOn(api, "plannerRemoveTaskDependency").mockResolvedValue(task({ blocked_by: ["done"] }));
+    const changed = vi.fn(),
+      select = vi.fn();
+    const waiter = task({ id: "waiter", title: "Publish", blocked_by: ["task-1"] });
+    render(
+      <TaskEditor
+        task={task({ blocked_by: ["child", "done", "gone"] })}
+        epics={[epic()]}
+        tasks={[parent, child, done, waiter]}
+        onChanged={changed}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+        onSelect={select}
+      />,
+    );
+    const blockedBy = screen.getByRole("region", { name: "Blocked by" });
+    await user.click(within(blockedBy).getByRole("button", { name: "Draft notes, In progress" }));
+    expect(select).toHaveBeenCalledWith("child");
+    expect(within(blockedBy).getByText("Launch › Draft notes")).toBeTruthy();
+    expect(
+      within(blockedBy).getByRole("button", { name: "Archived or deleted task, Archived or deleted" }),
+    ).toHaveProperty("disabled", true);
+    await user.click(within(blockedBy).getByRole("button", { name: "Stop waiting on Draft notes" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("task-1", "child", ""));
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ blocked_by: ["done"] }));
+    const blocks = screen.getByRole("region", { name: "Blocks" });
+    expect(within(blocks).getByRole("button", { name: "Publish" })).toBeTruthy();
+  });
+
+  test("picks a blocker among the other tasks, leaving out itself, its family and its blockers", async () => {
+    const user = userEvent.setup();
+    const add = vi.spyOn(api, "plannerAddTaskDependency").mockResolvedValue(task({ blocked_by: ["done", "spec"] }));
+    const sub = task({ id: "sub", title: "Own subtask", parent_id: "task-1" });
+    const changed = vi.fn();
+    render(
+      <TaskEditor
+        task={task({ blocked_by: ["done"] })}
+        epics={[epic()]}
+        tasks={[task(), sub, spec, done, parent, child]}
+        onChanged={changed}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+    await user.click(within(screen.getByRole("region", { name: "Blocked by" })).getByRole("button", { name: "Add…" }));
+    const picker = useUi.getState().picker!;
+    expect(picker.title).toBe("Ship release waits on");
+    expect(picker.items.map((item) => [item.id, item.label, item.detail])).toEqual([
+      ["spec", "Write spec", "In progress"],
+      ["parent", "Launch", "In progress"],
+      ["child", "Launch › Draft notes", "In progress"],
+    ]);
+    act(() => picker.onPick(picker.items[0]));
+    await waitFor(() => expect(add).toHaveBeenCalledWith("task-1", "spec", ""));
+    await waitFor(() =>
+      expect(changed).toHaveBeenCalledWith(expect.objectContaining({ blocked_by: ["done", "spec"] })),
+    );
+  });
+
+  test("a refused dependency shows why", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "plannerAddTaskDependency").mockRejectedValue(
+      Object.assign(
+        new Error('"Ship release" can\'t wait on "Write spec", because "Write spec" already waits on "Ship release"'),
+        {
+          code: "invalid",
+        },
+      ),
+    );
+    render(
+      <TaskEditor
+        task={task()}
+        epics={[epic()]}
+        tasks={[task(), spec]}
+        onChanged={vi.fn()}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Add…" }));
+    const picker = useUi.getState().picker!;
+    act(() => picker.onPick(picker.items[0]));
+    expect(await screen.findByText(/already waits on "Ship release"/)).toBeTruthy();
+  });
+
+  test("Repeat offers choices for the due date and writes the rule on the task's revision", async () => {
+    const user = userEvent.setup();
+    const update = vi
+      .spyOn(api, "updatePlannerTask")
+      .mockResolvedValue(
+        task({ revision: 4, due_date: "2026-12-16", recurrence_rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" }),
+      );
+    render(
+      <TaskEditor
+        task={task({ due_date: "2026-12-16" })}
+        epics={[epic()]}
+        tasks={[]}
+        onChanged={vi.fn()}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+    const repeat = screen.getByLabelText("Repeat");
+    expect(
+      within(repeat)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Never", "Daily", "Weekdays", "Weekly on Wednesday", "Every 2 weeks", "Monthly on day 16"]);
+    await user.selectOptions(repeat, "Weekdays");
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        "task-1",
+        {
+          expected_revision: 3,
+          clear_due_date: false,
+          clear_estimate: false,
+          recurrence_rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+        },
+        "",
+      ),
+    );
+    expect(await screen.findByText("Completing it creates the next task.")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Repeat"), "Never");
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith(
+        "task-1",
+        { expected_revision: 4, clear_due_date: false, clear_estimate: false, clear_recurrence: true },
+        "",
+      ),
+    );
+  });
+
+  test("a rule set elsewhere shows as Custom, and sub-tasks don't repeat", () => {
+    const { unmount } = render(
+      <TaskEditor
+        task={task({ recurrence_rule: "FREQ=DAILY;INTERVAL=3" })}
+        epics={[epic()]}
+        tasks={[]}
+        onChanged={vi.fn()}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+    const repeat = screen.getByLabelText("Repeat") as HTMLSelectElement;
+    expect(repeat.selectedOptions[0].textContent).toBe("Custom: Repeats every 3 days");
+    unmount();
+    render(
+      <TaskEditor
+        task={child}
+        epics={[epic()]}
+        tasks={[parent]}
+        onChanged={vi.fn()}
+        onClose={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText("Repeat")).toBeNull();
+  });
 });

@@ -23,6 +23,7 @@ import {
 } from "./actions";
 import { kindOf } from "./ipc/kinds";
 import { pickWorkflow } from "./state/runOn";
+import { openWorkflowGallery } from "./workflows/galleryPicker";
 import { graphTab, isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useFeedback } from "./feedback/store";
@@ -374,6 +375,7 @@ const buildCommands = (): Command[] => [
     run: () => (kind === "board" ? showBoard() : useUi.getState().openView(kind)),
   })),
   { id: "create-workflow", label: "Create workflow", run: () => useUi.getState().openView("new-workflow") },
+  { id: "workflow-gallery", label: "Start from a ready-made workflow…", run: openWorkflowGallery },
   { id: "move-file", label: "Move current file…", when: hasActive, run: () => pickFolderAndMove([active()!]) },
   { id: "show-files", label: "Show files", run: () => useUi.getState().setSidebarTab("files") },
   { id: "show-bookmarks", label: "Show bookmarks", run: () => useUi.getState().setSidebarTab("bookmarks") },

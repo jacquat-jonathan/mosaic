@@ -81,6 +81,16 @@ definition when the person saves it in the editor or the workflow form, or allow
 only the app can approve. Run now, run on an item and test events need no approval. Changes by
 agents and the CLI under the agents folder (or to the root `CLAUDE.md`) are always proposals
 (`Context::steers_agents`), whatever `may-change` allows, and accepting one doesn't approve it.
+Ready-made workflows (`ui/src/workflows/gallery.ts`, **Start from a ready-made workflow…**) are not a
+second path: picking one only fills the workflow form, and what the person saves there is an ordinary
+definition, approved by that save like any other. No template turns on `shell`; the dev-server one
+says in the form that it needs **Shell commands**, which the person switches on before saving.
+
+A workflow run's prompt (`run_prompt`) starts like a chat's (`agents::agent_prompt`), with the
+date block of `workflow::date_prompt` at the end of its first section: the local day, time, UTC
+offset and ISO week the run started at, whether daily notes are on, their folder, name format and
+template, and today's daily note (the one there is, else where the app would create it; never one
+hidden from AI). Chats and MCP prompts don't get it.
 
 Claude Code is started with `mosaic_core::chat::claude_args` from a folder of Mosaic's own
 (`<Application Support>/claude`), never the vault: only the person's own settings load

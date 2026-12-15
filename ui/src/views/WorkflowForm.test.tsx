@@ -12,6 +12,7 @@ import { parse as parseYaml } from "yaml";
 import type { Agent } from "../ipc/types";
 import { mayChange, SHELL_WARNING, WorkflowForm } from "./WorkflowForm";
 import { isScopeEntry } from "./workflowPresentation";
+import { galleryWorkflow } from "../workflows/gallery";
 
 beforeEach(() => {
   useAttention.setState({ agents: [], refresh: vi.fn().mockResolvedValue(undefined) });
@@ -255,4 +256,86 @@ test("the shell switch is off and explained for note-created triggers, and both 
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(api.write).toHaveBeenCalledOnce());
   expect(frontOf(vi.mocked(api.write).mock.calls[0][1] as string).shell).toBeUndefined();
+});
+
+test("a ready-made workflow fills in every field, and saves as the person left it", async () => {
+  const approve = vi.spyOn(api, "tesseraApprove").mockResolvedValue(undefined as never);
+  const template = galleryWorkflow("weekly-review")!;
+  render(<WorkflowForm template={template} onDone={vi.fn()} />);
+  expect(screen.getByText(/Starts from the ready-made workflow/).textContent).toContain("Weekly review");
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "Weekly review");
+  expect(screen.getByLabelText("Instructions")).toHaveProperty("value", template.instructions);
+  expect(screen.getByRole("switch", { name: "Run on a schedule" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByLabelText("Schedule")).toHaveProperty("value", "fri");
+  expect(screen.getByLabelText("Local time")).toHaveProperty("value", "16:00");
+  expect(screen.getByLabelText("Review behavior")).toHaveProperty("value", "folders");
+  expect(screen.getByRole("switch", { name: "Shell commands" }).getAttribute("aria-checked")).toBe("false");
+  const user = userEvent.setup();
+  // The person changes what they like before saving.
+  await user.selectOptions(screen.getByLabelText("Schedule"), "thu");
+  await user.click(screen.getByRole("button", { name: "Create workflow" }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  const [path, content] = vi.mocked(api.create).mock.calls[0] as [string, string];
+  expect(path).toBe("Agents/Weekly review.md");
+  const props = frontOf(content);
+  expect(props).toEqual({
+    description: template.description,
+    schedule: "thu 16:00",
+    "may-change": ["Reviews"],
+  });
+  expect(content.slice(content.indexOf("\n---\n") + 5).trim()).toBe(template.instructions);
+  await waitFor(() => expect(approve).toHaveBeenCalledOnce());
+});
+
+test("ready-made workflows fill in the menu, the question, the planner and the daily notes folder", () => {
+  useVaultPreferences.setState({ value: { ...DEFAULT_VAULT_PREFS, daily_folder: "Journal" } });
+  const { unmount } = render(<WorkflowForm template={galleryWorkflow("morning-plan")!} />);
+  expect(screen.getByLabelText("Review behavior")).toHaveProperty("value", "folders");
+  expect(screen.getByRole("group", { name: "May change without review" }).textContent).toContain("Journal");
+  expect(screen.getByLabelText("Schedule")).toHaveProperty("value", "weekdays");
+  unmount();
+  render(<WorkflowForm template={galleryWorkflow("rewrite-selection")!} />);
+  expect(screen.getByRole("checkbox", { name: "Selected text" })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: "Notes" })).toHaveProperty("checked", false);
+  expect(screen.getByLabelText("Question to ask first (optional)")).toHaveProperty(
+    "value",
+    "Shorter, clearer or more formal?",
+  );
+  expect(screen.getByLabelText("Review behavior")).toHaveProperty("value", "all");
+  cleanup();
+  render(<WorkflowForm template={galleryWorkflow("break-down-task")!} />);
+  expect(screen.getByRole("checkbox", { name: "Board tasks" })).toHaveProperty("checked", true);
+  expect(screen.getByRole("switch", { name: "Can change Board and calendar" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  cleanup();
+  render(<WorkflowForm template={galleryWorkflow("inbox-triage")!} />);
+  expect(screen.getByRole("switch", { name: "Run when a Markdown note is created" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+});
+
+test("the dev-server workflow says it needs shell commands, which stay off until the person turns them on", async () => {
+  render(<WorkflowForm template={galleryWorkflow("dev-server")!} onDone={vi.fn()} />);
+  const note = screen.getByText(/This workflow needs Shell commands/);
+  expect(note.textContent).toContain("Mosaic never stops the server");
+  const shell = screen.getByRole("switch", { name: "Shell commands" });
+  expect(shell.getAttribute("aria-checked")).toBe("false");
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create workflow" }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  const content = vi.mocked(api.create).mock.calls[0][1] as string;
+  expect(frontOf(content).shell).toBeUndefined();
+  expect(frontOf(content).ask).toBe("Which project folder (full path) and start command?");
+});
+
+test("the dev-server workflow saves shell: on once the person turns it on", async () => {
+  render(<WorkflowForm template={galleryWorkflow("dev-server")!} onDone={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("switch", { name: "Shell commands" }));
+  expect(screen.queryByText(/This workflow needs Shell commands/)).toBeNull();
+  expect(screen.getByText(SHELL_WARNING)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Create workflow" }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  expect(vi.mocked(api.create).mock.calls[0][1]).toContain("shell: on");
 });

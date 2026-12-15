@@ -138,6 +138,31 @@ fn sql_err(e: rusqlite::Error) -> Error {
     }
 }
 
+/// A `since` for `activity_since`, in milliseconds since the Unix epoch: a local date like
+/// `2026-10-04` (its first moment here), or an RFC 3339 time like `2026-10-04T09:00:00+02:00`.
+pub fn parse_since(since: &str) -> Result<i64> {
+    parse_since_in(since, &chrono::Local)
+}
+
+/// `parse_since`, with a date's first moment taken in `zone`.
+pub fn parse_since_in<Tz: chrono::TimeZone>(since: &str, zone: &Tz) -> Result<i64> {
+    let since = since.trim();
+    if let Ok(time) = chrono::DateTime::parse_from_rfc3339(since) {
+        return Ok(time.timestamp_millis());
+    }
+    let day = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d").map_err(|_| {
+        Error::Invalid(format!(
+            "{since:?} isn't a date like 2026-10-04 or a time like 2026-10-04T09:00:00+02:00"
+        ))
+    })?;
+    // The day's first moment that exists there: a clock change can skip midnight.
+    (0..24)
+        .filter_map(|hour| day.and_hms_opt(hour, 0, 0))
+        .find_map(|t| zone.from_local_datetime(&t).earliest())
+        .map(|t| t.timestamp_millis())
+        .ok_or_else(|| Error::Invalid(format!("{since:?} has no start in this time zone")))
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -809,14 +834,19 @@ impl History {
 
     /// Changes made by agents and the command line, newest first: the AI activity log.
     pub fn activity(&self, limit: usize) -> Result<Vec<Version>> {
+        self.activity_since(limit, None)
+    }
+
+    /// `activity`, only the changes made at or after `since` (milliseconds since the Unix epoch).
+    pub fn activity_since(&self, limit: usize, since: Option<i64>) -> Result<Vec<Version>> {
         let mut stmt = self
             .conn
             .prepare_cached(&format!(
-                "SELECT {} FROM versions WHERE source IN ('agent', 'cli') AND action != 'before' ORDER BY id DESC LIMIT ?1",
+                "SELECT {} FROM versions WHERE source IN ('agent', 'cli') AND action != 'before' AND (?2 IS NULL OR time >= ?2) ORDER BY id DESC LIMIT ?1",
                 Self::COLUMNS
             ))
             .map_err(sql_err)?;
-        stmt.query_map([limit as i64], Self::row)
+        stmt.query_map(params![limit as i64, since], Self::row)
             .map_err(sql_err)?
             .collect::<rusqlite::Result<_>>()
             .map_err(sql_err)
@@ -1523,6 +1553,69 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b.md", "deleted"), ("a.md", "edited")]
         );
+    }
+
+    #[test]
+    fn activity_since_leaves_out_older_changes() {
+        let h = h();
+        h.record(
+            "a.md",
+            Some("1"),
+            "1",
+            &Source::Agent,
+            None,
+            Action::Created,
+            None,
+        )
+        .unwrap();
+        h.record(
+            "b.md",
+            Some("2"),
+            "2",
+            &Source::Cli,
+            None,
+            Action::Created,
+            None,
+        )
+        .unwrap();
+        h.conn
+            .execute("UPDATE versions SET time = 1000 WHERE path = 'a.md'", [])
+            .unwrap();
+        h.conn
+            .execute("UPDATE versions SET time = 5000 WHERE path = 'b.md'", [])
+            .unwrap();
+        let paths = |since| {
+            h.activity_since(10, since)
+                .unwrap()
+                .into_iter()
+                .map(|v| v.path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(paths(None), ["b.md", "a.md"]);
+        assert_eq!(paths(Some(1000)), ["b.md", "a.md"]);
+        assert_eq!(paths(Some(1001)), ["b.md"]);
+        assert_eq!(paths(Some(5001)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn since_is_a_local_date_or_an_rfc_3339_time() {
+        let plus_two = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        assert_eq!(
+            parse_since_in("2026-10-04", &plus_two).unwrap(),
+            parse_since_in("2026-10-04T00:00:00+02:00", &chrono::Utc).unwrap()
+        );
+        assert_eq!(
+            parse_since_in("2026-10-04T09:00:00Z", &plus_two).unwrap(),
+            chrono::DateTime::parse_from_rfc3339("2026-10-04T09:00:00Z")
+                .unwrap()
+                .timestamp_millis()
+        );
+        for bad in ["yesterday", "2026-13-01", "04-10-2026", ""] {
+            assert!(
+                matches!(parse_since_in(bad, &chrono::Utc), Err(Error::Invalid(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

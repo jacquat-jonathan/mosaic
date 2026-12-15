@@ -2894,6 +2894,16 @@ fn links_index_and_task_tools_work_end_to_end() {
         (&link["action"], &link["source"], &link["actor"]),
         (&json!("edited"), &json!("agent"), &json!("test"))
     );
+    // `since`: a local date or an RFC 3339 time; changes before it are left out.
+    let (err, all) = c.call("list_ai_activity", json!({ "since": "2000-01-01" }));
+    assert!(!err && all == activity, "{all}");
+    let (err, none) = c.call(
+        "list_ai_activity",
+        json!({ "since": "2999-01-01T00:00:00Z" }),
+    );
+    assert!(!err && none == json!([]), "{none}");
+    let (err, bad) = c.call("list_ai_activity", json!({ "since": "last week" }));
+    assert!(err && bad["code"] == "invalid", "{bad}");
     let (_, versions) = c.call("file_history", json!({ "path": "Tasks.md" }));
     let oldest = versions.as_array().unwrap().last().unwrap()["id"].clone();
     let (err, old) = c.call("read_version", json!({ "id": oldest }));

@@ -7,6 +7,7 @@ import { ChatPanel } from "./ChatPanel";
 import { ChatHistoryPage } from "./ChatHistory";
 import { Workflows, WorkflowForm, RunDetail } from "./Workflows";
 import { ActivityPanel } from "./ActivityPanel";
+import { galleryWorkflow } from "../workflows/gallery";
 import { useEffect } from "react";
 import { useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
@@ -39,7 +40,7 @@ export function SpecialView({ path }: { path: string }) {
     case "workflow":
       return <Workflows name={id} />;
     case "new-workflow":
-      return <WorkflowForm />;
+      return <WorkflowForm key={id} template={id ? galleryWorkflow(id) : undefined} />;
     case "runs":
       return <Workflows runsOnly />;
     case "run":

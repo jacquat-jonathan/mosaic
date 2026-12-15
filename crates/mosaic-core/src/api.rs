@@ -1713,8 +1713,13 @@ impl FileService {
 
     /// Changes made by agents and the command line, newest first.
     pub fn activity(&self, limit: usize) -> Result<Vec<Version>> {
+        self.activity_since(limit, None)
+    }
+
+    /// `activity`, only the changes made at or after `since` (milliseconds since the Unix epoch).
+    pub fn activity_since(&self, limit: usize, since: Option<i64>) -> Result<Vec<Version>> {
         let rules = self.rules()?;
-        let mut list = self.hist().activity(limit)?;
+        let mut list = self.hist().activity_since(limit, since)?;
         list.retain(|v| Context::visible(&rules, &v.path));
         self.hide_origins(&mut list)?;
         Ok(list)

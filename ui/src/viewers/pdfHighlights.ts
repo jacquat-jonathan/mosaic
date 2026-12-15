@@ -63,7 +63,9 @@ export function highlightsHeader(pdf: string, note: string, entries: Entry[], ma
  */
 export function escapeQuoteLine(line: string): string {
   return line
-    .replace(/[\\`*_[\]<>#|~=$&^]|(?<=\])\(/g, "\\$&")
+    .replace(/[\\`*_[\]<>#|~=$&^]/g, "\\$&")
+    // `](` would start a link: escape its `(` too. No lookbehind, which WebKit 15 lacks.
+    .replace(/\\\]\(/g, "\\]\\(")
     .replace(/^[-+]/, "\\$&")
     .replace(/^(\d+)([.)])/, "$1\\$2");
 }

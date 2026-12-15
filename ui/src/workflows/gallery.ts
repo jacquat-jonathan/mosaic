@@ -31,9 +31,11 @@ export interface WorkflowTemplate {
   needsShell?: string;
 }
 
-/** The daily note block every run gets, as the instructions refer to it. */
-const DATE = "the date at the top of this prompt";
-const DAILY = "today's daily note (its path is at the top of this prompt)";
+/** The date block a workflow run gets at the top of its prompt. The same definition can also be used as
+ * an MCP prompt or in a chat, which get no date block: each reference says what to do then. */
+const DATE = "the date at the top of this prompt (if there is none, today's local date)";
+const DAILY =
+  "today's daily note (its path is at the top of this prompt; if it isn't there, tasks_by_day with from and to set to today gives the day's note, and if it has none, name it from get_vault_preferences: daily_folder and daily_format)";
 
 export const WORKFLOW_GALLERY: readonly WorkflowTemplate[] = [
   {
@@ -83,7 +85,7 @@ Change nothing else.`,
     mayChange: ["Reviews"],
     review: false,
     shell: false,
-    instructions: `Write this week's review in the note Reviews/<YYYY>-W<ww>.md, using the ISO week given at the top of this prompt (for example Reviews/2026-W51.md). If it already exists, update it instead of making another.
+    instructions: `Write this week's review in the note Reviews/<YYYY>-W<ww>.md, using the ISO week given at the top of this prompt (if there is none, work it out from today's local date), for example Reviews/2026-W51.md. If it already exists, update it instead of making another.
 
 1. Done this week: list_planner_tasks, the tasks with completed_at in this week (Monday to today); and notes changed this week (query \`modified>=today-7\`), the important ones only.
 2. Still open: tasks not done, grouped by status (new, in-progress, in-qa, blocked).
@@ -96,7 +98,7 @@ Link tasks' related notes as [[Note name]]. Write only in Reviews/.`,
     id: "inbox-triage",
     title: "Inbox triage",
     description:
-      "When a note lands in Inbox/, suggests a folder, tags and links, then moves it. Every change is reviewed.",
+      "When a note lands in Inbox/, adds tags and links to related notes and suggests a folder for it. Every change is reviewed.",
     on: ["created in Inbox/"],
     mayChange: [],
     review: true,
@@ -107,7 +109,8 @@ Link tasks' related notes as [[Note name]]. Write only in Reviews/.`,
 2. Choose the folder it belongs in: look at the vault's folders (list_files) and at where similar notes are (search, query). Prefer an existing folder; never invent a deep new structure.
 3. Choose up to three tags, reusing existing ones (list_tags).
 4. Find up to five related notes (search, get_backlinks) and add a "Related" line with [[links]] to them at the end of the note.
-5. Add the tags to its frontmatter, then move it with move_files into the chosen folder.
+5. Add the tags to its frontmatter.
+6. Don't move the note yourself: your edits wait for my review, and a move of the same note can't be proposed while they do. End your reply with the folder you chose and why, so I can move it when I accept the edits. If the note needs no tags or links, propose the move instead with move_files (paths: the note, folder: the chosen one).
 Don't rewrite the note's text. Every change you make is proposed to me for review.`,
   },
   {
@@ -137,7 +140,7 @@ If there are no action items, change nothing and say so.`,
     shell: false,
     instructions: `Break the Board task this run was started on into sub-tasks.
 
-1. Read it with get_planner_task, and its existing sub-tasks with list_planner_tasks (parent_id).
+1. Read it with get_planner_task. Find the sub-tasks it already has: list_planner_tasks, then keep the tasks whose parent_id is this task.
 2. Split the work into 3 to 8 concrete steps, each finishable in one sitting.
 3. Create each step with create_planner_task, parent_id set to the task, in order, with estimate_minutes. Don't repeat sub-tasks it already has.
 4. Don't change the task itself. Reply with the steps and the total estimate.`,
@@ -157,7 +160,7 @@ Read the Board with list_planner_tasks and list:
 1. In progress (status in-progress or in-qa) and untouched for 14 days or more (updated_at older than 14 days), with how long.
 2. Overdue: not done, due_date before today, oldest first.
 3. Blocked with no reason: status blocked, nothing in blocked_by and nothing in the description that says why.
-For each task give its title, epic and dates, and one suggestion (finish, split, drop, or ask someone). If nothing is stale, write that in one line.`,
+For each task give its title, its epic (named by list_planner_epics) and dates, and one suggestion (finish, split, drop, or ask someone). If nothing is stale, write that in one line.`,
   },
   {
     id: "link-note",
@@ -170,8 +173,9 @@ For each task give its title, epic and dates, and one suggestion (finish, split,
     instructions: `Add links and tags to the note this run was started on.
 
 1. Read it with read_file.
-2. Find mentions of other notes: list_unlinked_mentions, search and list_aliases. Link the first mention of each with [[Note name]] (or [[Note name|the words used]]), using link_mention or patch_file.
-3. Add up to three existing tags (list_tags) that fit to its frontmatter.
+2. Find the notes it talks about: search for its key words and names, and compare with the vault's note names (list_files) and aliases (list_aliases).
+3. In this note only, link the first mention of each with [[Note name]] (or [[Note name|the words used]]), one patch_file per mention. Never change other notes.
+4. Add up to three existing tags (list_tags) that fit to its frontmatter, with patch_file.
 Never rewrite, reorder or remove the note's text; only add links and tags. Every change is proposed to me for review.`,
   },
   {

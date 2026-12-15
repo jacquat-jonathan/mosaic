@@ -1651,19 +1651,39 @@ fn update_attempts(root: &Path, id: u64, attempts: u8) {
 }
 
 /// What a workflow run starting `now` is told about it: the date and time, and today's daily note.
-/// A daily note hidden from AI is never named; the one the app would create is, in its place.
 fn run_date(ws: &mosaic_core::Workspace, now: chrono::DateTime<chrono::FixedOffset>) -> String {
-    let day = now.date_naive();
-    let daily = ws.vault_preferences().ok().map(|preferences| {
-        let rules = store(ws.vault.root()).and_then(|state| state.rules()).ok();
-        let existing = ws
-            .daily_note(day)
-            .ok()
-            .flatten()
-            .filter(|path| !chat::hidden_from_ai(ws, rules.as_deref(), path));
-        DailyNotes::new(&preferences, day, existing)
-    });
-    date_prompt(&now, daily.as_ref())
+    date_prompt(&now, run_daily_note(ws, now.date_naive()).as_ref())
+}
+
+/// Today's daily note for a run's prompt: the preferred one of the notes for `day` that AI may
+/// see, else where the app would create it. `None` (no daily-note sentence at all) when that place
+/// is hidden from AI, or the rules or preferences can't be read: a run never learns of a hidden note.
+fn run_daily_note(ws: &mosaic_core::Workspace, day: chrono::NaiveDate) -> Option<DailyNotes> {
+    let preferences = ws.vault_preferences().ok()?;
+    let rules = store(ws.vault.root())
+        .and_then(|state| state.rules())
+        .ok()?;
+    // While a ruled folder is missing (see `rule_folder_vanished`), every note counts as hidden.
+    if ws.rule_folder_vanished(&rules) {
+        return None;
+    }
+    let existing = ws
+        .daily_notes_of(day)
+        .ok()?
+        .into_iter()
+        .find(|path| !chat::hidden_from_ai(ws, Some(&rules), path));
+    let daily = DailyNotes::new(&preferences, day, existing);
+    if !daily.exists {
+        // Not there yet, so `hidden_from_ai` can't resolve it: check where it would be.
+        let path = mosaic_core::vault::normalize(&daily.today).ok()?;
+        if mosaic_core::vault::is_hidden_path(&path)
+            || mosaic_core::settings::access_for(&rules, &path)
+                == Some(mosaic_core::settings::Access::Hidden)
+        {
+            return None;
+        }
+    }
+    Some(daily)
 }
 
 /// What the run is asked to do, with `date` (`run_date`) in its first section. The subject is a
@@ -2897,5 +2917,43 @@ mod tests {
         let date = run_date(&v.ws, now);
         assert!(!date.contains("Private"), "{date}");
         assert!(date.contains(r#""Daily/2026-12-15.md""#), "{date}");
+    }
+
+    #[test]
+    fn a_run_is_never_told_of_a_daily_note_hidden_from_ai() {
+        let v = Open::new();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T08:30:00+01:00").unwrap();
+        let hide = |folder: &str| {
+            v.stored
+                .set_rules(vec![AgentRule {
+                    path: folder.into(),
+                    access: Access::Hidden,
+                    written_as: None,
+                }])
+                .unwrap();
+        };
+        // Today's note in a hidden daily folder: no daily-note path at all, not "create it there".
+        v.ws.files.create("Daily/2026-12-15.md", "# Today").unwrap();
+        hide("Daily");
+        let date = run_date(&v.ws, now);
+        assert!(date.starts_with("Today is Tuesday 2026-12-15"), "{date}");
+        assert!(!date.contains("Daily notes"), "{date}");
+        assert!(!date.contains("2026-12-15.md"), "{date}");
+        // The same with no note there yet.
+        v.ws.files.delete("Daily/2026-12-15.md").unwrap();
+        let date = run_date(&v.ws, now);
+        assert!(!date.contains("2026-12-15.md"), "{date}");
+
+        // The preferred note (in the daily folder) is hidden, another for the day isn't: that one.
+        v.ws.files.create("Daily/2026-12-15.md", "# Today").unwrap();
+        v.ws.files
+            .create("Work/2026-12-15.md", "# Also today")
+            .unwrap();
+        let date = run_date(&v.ws, now);
+        assert!(
+            date.contains(r#"Today's daily note is "Work/2026-12-15.md": it exists."#),
+            "{date}"
+        );
+        assert!(!date.contains("Daily/2026-12-15.md"), "{date}");
     }
 }

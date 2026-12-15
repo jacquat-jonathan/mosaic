@@ -89,8 +89,9 @@ says in the form that it needs **Shell commands**, which the person switches on 
 A workflow run's prompt (`run_prompt`) starts like a chat's (`agents::agent_prompt`), with the
 date block of `workflow::date_prompt` at the end of its first section: the local day, time, UTC
 offset and ISO week the run started at, whether daily notes are on, their folder, name format and
-template, and today's daily note (the one there is, else where the app would create it; never one
-hidden from AI). Chats and MCP prompts don't get it.
+template, and today's daily note: the preferred one of the day's notes AI may see, else where the
+app would create it. When that place is hidden from AI, or the rules can't be read, the daily-note
+sentence is left out. Chats and MCP prompts don't get it.
 
 Claude Code is started with `mosaic_core::chat::claude_args` from a folder of Mosaic's own
 (`<Application Support>/claude`), never the vault: only the person's own settings load

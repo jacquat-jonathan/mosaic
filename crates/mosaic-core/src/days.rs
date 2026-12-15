@@ -150,12 +150,9 @@ impl Workspace {
         Ok(out)
     }
 
-    /// The note that is `day`'s daily note (the preferred one of several), if any.
-    pub fn daily_note(&self, day: NaiveDate) -> Result<Option<String>> {
-        Ok(self
-            .daily_notes()?
-            .remove(&day)
-            .and_then(|paths| paths.into_iter().next()))
+    /// The notes named after `day`, the preferred daily note first (as `days` picks it).
+    pub fn daily_notes_of(&self, day: NaiveDate) -> Result<Vec<String>> {
+        Ok(self.daily_notes()?.remove(&day).unwrap_or_default())
     }
 
     /// Each day from `from` to `to` (inclusive, at most 62 days) with its tasks, and the dated tasks

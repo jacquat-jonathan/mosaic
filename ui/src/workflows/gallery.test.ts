@@ -70,6 +70,14 @@ describe("ready-made workflows", () => {
     expect(text("dev-server")).toContain("nohup");
     expect(text("dev-server")).toContain("kill <PID>");
     expect(galleryWorkflow("dev-server")!.needsShell).toContain("Mosaic never stops the server");
+    // Only this note is changed, and list_planner_tasks gets no arguments it doesn't take.
+    expect(text("link-note")).not.toMatch(/link_mention|list_unlinked_mentions/);
+    expect(text("break-down-task")).not.toContain("list_planner_tasks (");
+    // Outside a workflow run (an MCP prompt, a chat) there is no date block: each says what to do then.
+    for (const t of WORKFLOW_GALLERY)
+      if (t.instructions.includes("top of this prompt"))
+        expect(t.instructions, t.id).toMatch(/if (there is none|it isn't there)/);
+    expect(text("morning-plan")).toContain("get_vault_preferences");
   });
 
   it("fill in the daily notes folder, and review everything when it is the vault root", () => {

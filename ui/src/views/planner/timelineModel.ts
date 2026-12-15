@@ -164,8 +164,11 @@ export function timelineSections(
   return { sections: sections.filter((section) => section.rows.length), undated };
 }
 
-/** The days the axis covers: every bar and today, with a little room on each side. */
-export function timelineBounds(rows: TimelineRow[], today: string, zoom: TimelineZoom) {
+/**
+ * The days the axis covers: every bar and today, with a little room on each side, and at least
+ * `minDays` (enough to fill the width on screen, and to show the last label drawn after its bar).
+ */
+export function timelineBounds(rows: TimelineRow[], today: string, zoom: TimelineZoom, minDays = 0) {
   let from = today,
     to = today;
   for (const { range } of rows) {
@@ -178,8 +181,12 @@ export function timelineBounds(rows: TimelineRow[], today: string, zoom: Timelin
   // Start on a Monday (week) or the 1st (month), so the ticks line up with the grid.
   if (zoom === "week") from = addDay(from, -((noon(from).getDay() + 6) % 7));
   if (zoom === "month") from = `${from.slice(0, 7)}-01`;
+  if (daysBetween(from, to) + 1 < minDays) to = addDay(from, minDays - 1);
   return { from, to };
 }
+
+/** About how wide a bar's title is drawn (the timeline's 12px text), to tell whether it fits in its bar. */
+export const labelWidth = (title: string) => Math.ceil(title.length * 6.8) + 12;
 
 export interface TimelineTick {
   day: string;

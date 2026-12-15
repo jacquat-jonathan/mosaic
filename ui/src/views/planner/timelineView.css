@@ -88,7 +88,7 @@
 .mosaic-ds .board-timeline-arrows {
   position: absolute;
   top: 0;
-  z-index: 2;
+  z-index: 1;
   pointer-events: none;
   overflow: visible;
 }
@@ -166,6 +166,7 @@
 }
 .mosaic-ds .board-timeline-bar {
   position: absolute;
+  z-index: 1;
   top: 6px;
   height: 22px;
   box-sizing: border-box;
@@ -205,7 +206,25 @@
   box-shadow: 0 0 0 2px var(--mds-accent);
 }
 .mosaic-ds .board-timeline-bar-text {
-  pointer-events: none;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+/* A title that doesn't fit is drawn just after the bar, in the body colour; it stays part of the
+   button, so it opens the task too. */
+.mosaic-ds .board-timeline-bar.outside {
+  overflow: visible;
+}
+.mosaic-ds .board-timeline-bar.outside .board-timeline-bar-text {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 0;
+  overflow: visible;
+  color: var(--mds-text);
+}
+.mosaic-ds .board-timeline-bar.done.outside .board-timeline-bar-text {
+  color: var(--mds-text-muted);
 }
 .mosaic-ds .board-timeline-undated h3 {
   margin: 0;

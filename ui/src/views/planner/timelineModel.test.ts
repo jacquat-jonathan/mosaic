@@ -4,6 +4,7 @@ import {
   addDay,
   daysBetween,
   lateBlockers,
+  labelWidth,
   lateText,
   taskRange,
   timelineBounds,
@@ -161,6 +162,12 @@ describe("axis", () => {
     // 2026-12-08 is a Tuesday: the week axis starts on Monday the 7th.
     expect(timelineBounds(rows, TODAY, "week")).toEqual({ from: "2026-12-07", to: "2027-01-17" });
     expect(timelineBounds(rows, TODAY, "month").from).toBe("2026-11-01");
+  });
+
+  it("stretches to fill the width on screen", () => {
+    expect(timelineBounds([], TODAY, "week", 60)).toEqual({ from: "2026-12-07", to: "2027-02-04" });
+    expect(timelineBounds([], TODAY, "week", 3)).toEqual({ from: "2026-12-07", to: "2026-12-22" });
+    expect(labelWidth("Design")).toBeGreaterThan(36);
   });
 
   it("labels days, Mondays or months", () => {

@@ -59,6 +59,20 @@ test("the Board's timeline shows bars, a late task, dependencies and the tasks w
   await expect(view.getByRole("button", { name: /^Design, .*overdue/ })).toHaveClass(/overdue/);
   await expect(view.getByRole("button", { name: /^Ship, / })).not.toHaveClass(/late/);
   await expect(view.locator("[data-arrow]")).toHaveCount(2);
+  // Design's one-day bar is too short for its title, which is drawn after the bar, inside the button.
+  const design = view.getByRole("button", { name: /^Design, / });
+  await expect(design).toHaveClass(/outside/);
+  const [bar, title] = await Promise.all([
+    design.boundingBox(),
+    design.locator(".board-timeline-bar-text").boundingBox(),
+  ]);
+  expect(title!.x).toBeGreaterThanOrEqual(bar!.x + bar!.width);
+  await expect(build).not.toHaveClass(/outside/);
+  // The axis fills the width on screen.
+  const scroll = view.locator(".board-timeline-scroll");
+  expect(await view.locator(".board-timeline-canvas").evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(
+    await scroll.evaluate((el) => el.clientWidth - 2),
+  );
   await expect(view.getByRole("heading", { name: "No dates (1)" })).toBeVisible();
   await expect(view.getByRole("button", { name: /Write docs/ })).toBeVisible();
 
@@ -71,7 +85,6 @@ test("the Board's timeline shows bars, a late task, dependencies and the tasks w
   expect(await width()).toBeLessThan(week);
 
   // The keyboard moves between bars and opens one.
-  const design = view.getByRole("button", { name: /^Design, / });
   await design.focus();
   await page.keyboard.press("ArrowDown");
   await expect(build).toBeFocused();

@@ -18,6 +18,7 @@ import {
   timelineBounds,
   timelineSections,
   timelineTicks,
+  labelWidth,
   type TimelineGroup,
   type TimelineRow,
   type TimelineZoom,
@@ -107,8 +108,39 @@ export function TimelineView({
     [epics, tasks, spans, group, today, filters],
   );
   const rows = sections.flatMap((section) => section.rows);
-  const { from, to } = timelineBounds(rows, today, zoom);
   const dayWidth = DAY_WIDTH[zoom];
+  // The width on screen for the days, so the axis fills it.
+  const region = useRef<HTMLElement>(null);
+  const [available, setAvailable] = useState(0);
+  useLayoutEffect(() => {
+    const element = region.current;
+    if (!element) return;
+    const measure = () => setAvailable(element.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // A title that doesn't fit in its bar is drawn just after it, and arrows leave from after the title.
+  const barDays = (row: TimelineRow) => daysBetween(row.range.start, row.range.end) + 1;
+  const outside = (row: TimelineRow) => labelWidth(row.task.title) > Math.max(1, barDays(row)) * dayWidth;
+  const first = timelineBounds(rows, today, zoom);
+  const lastLabel = Math.max(
+    0,
+    ...rows.map(
+      (row) =>
+        daysBetween(first.from, row.range.end) +
+        1 +
+        (outside(row) ? Math.ceil((labelWidth(row.task.title) + 16) / dayWidth) : 0),
+    ),
+  );
+  const { from, to } = timelineBounds(
+    rows,
+    today,
+    zoom,
+    Math.max(Math.ceil(Math.max(0, available - LABEL - 2) / dayWidth), lastLabel),
+  );
   const width = (daysBetween(from, to) + 1) * dayWidth;
   const ticks = timelineTicks(from, to, zoom);
   const x = (day: string) => daysBetween(from, day) * dayWidth;
@@ -129,7 +161,7 @@ export function TimelineView({
       const from = places.get(blockerId);
       const toPlace = places.get(row.task.id);
       if (!from || !toPlace) return [];
-      const x1 = x(from.row.range.end) + dayWidth,
+      const x1 = x(from.row.range.end) + dayWidth + (outside(from.row) ? labelWidth(from.row.task.title) + 4 : 0),
         x2 = x(row.range.start),
         late = row.late.some((item) => item.task.id === blockerId);
       const bend = Math.max(16, Math.abs(x2 - x1) / 2);
@@ -188,7 +220,7 @@ export function TimelineView({
   const statusTitle = (id: string) => PLANNER_STATUSES.find((status) => status.id === id)?.title ?? id;
 
   return (
-    <section className="board-timeline" aria-label="Timeline">
+    <section className="board-timeline" aria-label="Timeline" ref={region}>
       <div className="board-timeline-tools" role="group" aria-label="Timeline options">
         <SegmentedControl<TimelineZoom>
           label="Timeline zoom"
@@ -338,6 +370,7 @@ export function TimelineView({
                           className={[
                             "board-timeline-bar",
                             row.late.length ? "late" : "",
+                            outside(row) ? "outside" : "",
                             row.overdue ? "overdue" : "",
                             task.status === "done" ? "done" : "",
                             selectedId === task.id ? "selected" : "",
@@ -356,7 +389,7 @@ export function TimelineView({
                           onClick={() => onOpen(task.id)}
                           onKeyDown={(event) => onKeyDown(event, task.id)}
                         >
-                          {zoom !== "month" && <span className="board-timeline-bar-text">{task.title}</span>}
+                          <span className="board-timeline-bar-text">{task.title}</span>
                         </button>
                       </div>
                     );

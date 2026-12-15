@@ -967,16 +967,15 @@ function CanvasFlow({
     if (!epicRequest) return;
     const request = takeEpicCanvasRequest(path);
     if (!request) return;
-    const added = new Set<string>();
     let cards = 0,
       arrows = 0;
+    // Nothing is selected after: a canvas full of selected cards looks busy.
     editDocRef.current((doc) => {
       const merge = mergeEpic(doc, request.tasks);
       cards = merge.cards.length;
       arrows = merge.arrows.length;
-      for (const id of merge.cards) added.add(id);
       return merge.doc;
-    }, added);
+    }, new Set());
     const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
     useUi.getState().showMessage({
       text:

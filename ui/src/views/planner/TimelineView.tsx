@@ -152,11 +152,13 @@ export function TimelineView({
 
   // Show today when the timeline opens or the zoom changes.
   const scroller = useRef<HTMLDivElement>(null);
+  // (and when the first bars appear), not on every reload.
+  const hasRows = rows.length > 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls on a zoom change only, not on every reload
   useLayoutEffect(() => {
     const box = scroller.current;
     if (box) box.scrollLeft = Math.max(0, x(today) - (box.clientWidth - LABEL) / 3);
-  }, [zoom]);
+  }, [zoom, hasRows]);
 
   const bars = useRef(new Map<string, HTMLButtonElement>());
   const order = [...rows.map((row) => row.task.id), ...undated.map((task) => task.id)];

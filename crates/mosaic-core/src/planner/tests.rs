@@ -2678,6 +2678,7 @@ fn every_planner_write_goes_through_write_store() {
         "todos",
         "todo_sections",
         "work_sessions",
+        "task_spans",
         "events",
         "calendar_range",
         "preview_ical_import",

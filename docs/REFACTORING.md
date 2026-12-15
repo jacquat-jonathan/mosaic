@@ -52,8 +52,13 @@ into the feature branches right after.
   2. Keep "UI coverage" and the coverage policy (`coverage-policy.json`, `docs/COVERAGE.md`)
      passing; update `docs/COVERAGE.md` and `docs/ci-timing-baseline.md` with the new timings.
   3. Check that sharding still splits work evenly.
-- **Done when:** the Chrome shards are clearly faster on a pull request and coverage numbers
-  don't drop.
+  4. Keep the e2e job names plain matrix substitutions: `scripts/tests/ci-workflows.test.mjs`
+     derives the release preflight's list of required jobs from them (see the comment in
+     `check.yml` around line 117). If the job list changes, update that test, the release
+     preflight, the `Required checks` job and the README's CI paragraph (four E2E jobs today).
+- **Done when:** the Chrome shards are clearly faster on a pull request, coverage numbers don't
+  drop, and the job list and required checks are unchanged (or every dependant above is updated
+  in the same pull request).
 
 ### Step 2 — Keep the in-memory mock out of the shipped app (safety and size; S–M, low risk)
 
@@ -81,8 +86,9 @@ Each bullet can be its own commit.
 
 - **Planner activity rows:** `Some(serde_json::to_value(&x).unwrap())` appears 49 times (in
   `crates/mosaic-core/src/planner/` tasks.rs 21, calendar.rs 20, epics.rs 5, ical.rs 3) and is
-  most of the non-test `unwrap`s in core. Make `record_activity` (`planner/mod.rs`, around line
-  817) take `Option<&impl Serialize>` and serialize inside.
+  most of the non-test `unwrap`s in core. Make `record_activity` and `record_activity_because`
+  (`planner/mod.rs`, around lines 817 and 832; the first forwards to the second) take
+  `Option<&impl Serialize>` and serialize inside.
 - **One "follow a move" path helper per language.** Rust copies: `templates.rs:86`,
   `preferences.rs:248`, `vault_state.rs:702`, `api.rs:1610`, `move_map` at `api.rs:2114`.
   TypeScript copies: `ui/src/state/vault.ts:38`, `ui/src/state/workspace.ts:241`, plus about six
@@ -95,11 +101,17 @@ Each bullet can be its own commit.
   duplicates the `ErrorCode` enum; use `ErrorCode`. The MCP server returns `Result<_, String>`
   (127 `.map_err(err)`) and has an ad-hoc `"vault_changed"` code (`mcp.rs:62`) missing from
   `ErrorCode`; add it there.
-- **Stale docs:**
-  - `docs/STATE_OWNERSHIP.md` (the UI-per-vault row and the first "What follows" bullet) still
-    says per-vault storage, templates and preferences follow the vault path and are lost when the
-    vault moves. Since commit cb8270d they follow the vault id (`ui/src/state/vaultStorage.ts`,
-    `Settings::adopt_moved_vault`), as `docs/CALENDAR_IDENTITY.md` says.
+- **Stale docs:** `docs/STATE_OWNERSHIP.md` says the UI's per-vault localStorage, templates and
+  vault preferences follow the vault path and are lost when the vault moves. Since commit cb8270d
+  (see the "Remaining path-keyed state" table in `docs/CALENDAR_IDENTITY.md`):
+  - the UI's per-vault localStorage is keyed by vault id (`ui/src/state/vaultStorage.ts`), copied
+    once from the older path key;
+  - templates and vault preferences are still keyed by path in `Settings`, but
+    `Workspace::open` copies them once from the vault's previous folder
+    (`Settings::adopt_moved_vault`), so a move no longer loses them.
+
+  Fix all the stale spots: the "UI per vault" row, the "Settings" row, the first "What follows
+  from it" bullet, and the "Known gaps" bullet about path-keyed stores.
   - `coverage-policy.json` names `ui/src/ipc/mockPlanner`, which doesn't exist (until step 6).
 - **Dead code:** `docs/DEAD_CODE.md` lists removals that were never done (`DAY_MS`, `drawOf`,
   `@lezer/markdown`, `@types/katex`, `@vitest/coverage-v8`) and its line numbers have moved
@@ -110,17 +122,24 @@ Each bullet can be its own commit.
 
 - **Where:** `.github/workflows/check.yml` and the scripts it mirrors.
 - **Evidence:**
-  - Checkout, pnpm, Node, install and the lockfile check are copied into five jobs.
+  - pnpm, Node, install and the lockfile check are copied into four jobs (ui, e2e, ui-coverage,
+    native-smoke); checkout into six.
   - The macOS packaged-smoke job builds the workspace three times: `tauri build --debug
-    --features native-smoke`, then `clippy --all-targets`, then a full `cargo test --workspace`,
-    which repeats what the Linux Rust job already ran.
+    --features native-smoke`, then `clippy --all-targets`, then `cargo test --workspace`. That
+    test run is **needed**: the Linux Rust job doesn't compile macOS-only code, and some tests
+    (APFS, macOS paths) only compile on macOS (see the comments in `check.yml` around lines
+    20–21, 246, 280–281 and 294). Only the portable tests overlap with Linux.
   - The CI `ui` job copies the steps of `scripts/check-ui.sh` inline, and `scripts/check.sh`
     skips `build-inputs.test.mjs` and `test_coverage_feedback.py`, which CI runs.
-- **Steps:** a composite action for the shared setup; limit the macOS job's tests to what needs
-  macOS/APFS (see `docs/NATIVE_SMOKE.md` for what it must keep covering) or reuse its build; make
-  CI call `scripts/check-ui.sh` (or the reverse) so local and CI checks are the same list.
-- **Done when:** the job list and required checks are unchanged (the `main` ruleset requires
-  "Rust" and "UI coverage"), and the macOS job is faster.
+- **Steps:** a composite action for the shared setup; make the macOS job build once and reuse
+  it for clippy and tests (for example one `cargo test --no-run` shared by both), and only then
+  consider skipping portable tests there — never drop the macOS-only ones (see
+  `docs/NATIVE_SMOKE.md` for what it must keep covering); make CI call `scripts/check-ui.sh` (or
+  the reverse) so local and CI checks are the same list.
+- **Done when:** the job list and required checks are unchanged and the macOS job is faster. In
+  December 2026 the `main` ruleset required the "Rust" and "UI coverage" checks (read from the
+  GitHub API), while the workflow's comments say it should require "Required checks": confirm
+  in the repository's rules before relying on either.
 
 ## Phase 2
 

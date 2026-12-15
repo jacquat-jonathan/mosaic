@@ -3034,8 +3034,8 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
         height={height ?? n.height}
       />
     );
-  // The connection points sit outside the card's box, which clips its content (see TaskCard too):
-  // inside it, their outer half would be cut off and couldn't be grabbed.
+  // The resize and connection points sit outside the card's box, which clips its content (see
+  // TaskCard too): inside it, their outer half would be cut off and couldn't be grabbed.
   return (
     <>
       <div
@@ -3044,13 +3044,6 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
       >
         {locked && <LockBadge />}
         <AiNoteBadge node={n} />
-        <NodeResizer
-          isVisible={selected && !locked}
-          minWidth={120}
-          minHeight={60}
-          lineClassName="canvas-resize-line"
-          handleClassName="canvas-resize-handle"
-        />
         {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
         {n.type === "text" && (
           <TextCard
@@ -3075,6 +3068,13 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
           </div>
         )}
       </div>
+      <NodeResizer
+        isVisible={selected && !locked}
+        minWidth={120}
+        minHeight={60}
+        lineClassName="canvas-resize-line"
+        handleClassName="canvas-resize-handle"
+      />
       <Handles node={n} extra={data.extraHandles} />
     </>
   );
@@ -3127,14 +3127,6 @@ function ShapeCard({
     >
       {locked && <LockBadge />}
       <AiNoteBadge node={n} />
-      <NodeResizer
-        isVisible={selected && !locked}
-        minWidth={60}
-        minHeight={40}
-        lineClassName="canvas-resize-line"
-        handleClassName="canvas-resize-handle"
-      />
-      <Handles node={n} extra={data.extraHandles} />
       {!css && <ShapeOutline shape={shape} style={style} />}
       {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} top={iconTopOf(shape, height)} />}
       {shape === "sticker" ? (
@@ -3178,6 +3170,15 @@ function ShapeCard({
           </div>
         )
       )}
+      {/* After the outline and text, so neither paints over the inner half of a handle. */}
+      <NodeResizer
+        isVisible={selected && !locked}
+        minWidth={60}
+        minHeight={40}
+        lineClassName="canvas-resize-line"
+        handleClassName="canvas-resize-handle"
+      />
+      <Handles node={n} extra={data.extraHandles} />
     </div>
   );
 }
@@ -3192,6 +3193,11 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
     >
       {isLocked(n) && <LockBadge />}
       <AiNoteBadge node={n} />
+      {n.label && (
+        <div className="canvas-group-label" style={color ? { color } : undefined}>
+          {n.label}
+        </div>
+      )}
       <NodeResizer
         isVisible={selected && !isLocked(n)}
         minWidth={160}
@@ -3200,11 +3206,6 @@ const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode
         handleClassName="canvas-resize-handle"
       />
       <Handles node={n} extra={data.extraHandles} />
-      {n.label && (
-        <div className="canvas-group-label" style={color ? { color } : undefined}>
-          {n.label}
-        </div>
-      )}
     </div>
   );
 });

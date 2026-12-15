@@ -66,13 +66,6 @@ export function TaskCard({
             <Lock size={12} aria-label="Locked" />
           </span>
         )}
-        <NodeResizer
-          isVisible={selected && !locked}
-          minWidth={160}
-          minHeight={80}
-          lineClassName="canvas-resize-line"
-          handleClassName="canvas-resize-handle"
-        />
         <div className="task-card-head">
           <KanbanSquare size={13} aria-hidden="true" />
           {view.kind === "task" && view.epic ? (
@@ -103,6 +96,13 @@ export function TaskCard({
         </div>
       </div>
       {/* Outside the card's box, which clips: see Card in CanvasEditor. */}
+      <NodeResizer
+        isVisible={selected && !locked}
+        minWidth={160}
+        minHeight={80}
+        lineClassName="canvas-resize-line"
+        handleClassName="canvas-resize-handle"
+      />
       {handles}
     </>
   );

@@ -104,6 +104,14 @@ const pasteLater = (page: Page, delay: number, types: Record<string, string> = {
       ),
     [delay, types, png] as const,
   );
+/**
+ * Holds back the paste event the browser sends by itself for ⌘V (Chrome sends one at once, Linux
+ * WebKit none), so that the test sends the key's paste event itself, when it chooses (pasteLater).
+ */
+const holdBackKeyPaste = (page: Page) =>
+  page.evaluate(() =>
+    window.addEventListener("paste", (e) => e.isTrusted && e.stopImmediatePropagation(), { capture: true }),
+  );
 /** The canvas's node count once it has settled: what it is half a second after reaching `count`. */
 async function settlesAt(page: Page, count: number) {
   await expect.poll(async () => (await saved(page)).nodes.length).toBe(count);
@@ -116,6 +124,7 @@ test("one ⌘V pastes the copied cards once, also when its paste event comes lat
   // In the app an unhandled ⌘V goes to the menu bar and comes back as a paste event: before the
   // key's own fallback has pasted the cards, or after it.
   const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
+  await holdBackKeyPaste(page);
   await card(page, "a").click();
   await page.keyboard.press(`${mod}+c`);
   await page.keyboard.press(`${mod}+v`);
@@ -124,7 +133,7 @@ test("one ⌘V pastes the copied cards once, also when its paste event comes lat
   await page.keyboard.press(`${mod}+v`);
   await pasteLater(page, 300);
   await settlesAt(page, 3);
-  // A paste with no key press (Edit › Paste) still pastes.
+  // A paste with no key press (Edit › Paste) still pastes, also soon after a key's own paste event.
   await pasteLater(page, 0);
   await settlesAt(page, 4);
   expect((await saved(page)).nodes.every((n) => n.text === "Copy me")).toBe(true);
@@ -132,6 +141,7 @@ test("one ⌘V pastes the copied cards once, also when its paste event comes lat
 
 test("⌘C puts the cards on the system clipboard, so ⌘V pastes them rather than an older image", async ({ page }) => {
   const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
+  await holdBackKeyPaste(page);
   await card(page, "a").click();
   await page.keyboard.press(`${mod}+c`);
   // The copy event that follows the key: it gets the cards' text and Mosaic's mark.

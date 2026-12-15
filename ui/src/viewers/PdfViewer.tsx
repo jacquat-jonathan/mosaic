@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { pdfjs } from "./pdfEngine";
-import { pdfDataOptions } from "./pdfData";
-import { fileUrl } from "../ipc/api";
+import type { pdfjs } from "./pdfEngine";
+import { openPdf, PdfStale, renderPdfPage } from "./pdfRender";
 import { Button, Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import { useVault } from "../state/vault";
@@ -19,25 +18,18 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
     let live = true;
     setDoc(null);
     setError(null);
-    let task: pdfjs.PDFDocumentLoadingTask | null = null;
-    (async () => {
-      try {
-        const url = await fileUrl(path);
-        if (!live || useVault.getState().vault?.root !== root) return;
-        const data = url.startsWith("data:")
-          ? Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0))
-          : undefined;
-        // Without these, scans (CCITT fax, JBIG2), JPEG 2000 images and CJK text render blank.
-        task = pdfjs.getDocument({ ...(data ? { data } : { url }), ...pdfDataOptions(document.baseURI) });
-        const loaded = await task.promise;
+    const pdf = openPdf(path, String(retry));
+    pdf.promise.then(
+      (loaded) => {
         if (live) setDoc(loaded);
-      } catch (e) {
-        if (live) setError(errorMessage(e));
-      }
-    })();
+      },
+      (e) => {
+        if (live && !(e instanceof PdfStale)) setError(errorMessage(e));
+      },
+    );
     return () => {
       live = false;
-      void task?.destroy();
+      pdf.release();
     };
   }, [path, root, retry]);
 
@@ -141,39 +133,27 @@ function PdfPage({ doc, number }: { doc: pdfjs.PDFDocumentProxy; number: number 
     if (!visible || width < 1) return;
     setError(null);
     setRendered(false);
-    let task: pdfjs.RenderTask | null = null;
     let live = true;
-    void doc
-      .getPage(number)
-      .then((page) => {
-        const c = canvas.current;
-        const el = holder.current;
-        if (!live || !c || !el) return;
-        const base = page.getViewport({ scale: 1 });
-        const cssWidth = Math.min(width, 900);
-        const scale = (cssWidth / base.width) * (window.devicePixelRatio || 1);
-        const viewport = page.getViewport({ scale });
+    const job = renderPdfPage(
+      doc,
+      number,
+      () => (live && holder.current ? canvas.current : null),
+      Math.min(width, 900),
+      () => {
         drawn.current = true;
-        c.width = viewport.width;
-        c.height = viewport.height;
-        c.style.width = `${cssWidth}px`;
-        c.style.height = `${(cssWidth / base.width) * base.height}px`;
-        task = page.render({ canvas: c, canvasContext: c.getContext("2d")!, viewport });
-        task.promise.then(
-          () => {
-            if (live) setRendered(true);
-          },
-          (cause) => {
-            if (live) setError(errorMessage(cause));
-          },
-        );
-      })
-      .catch((cause) => {
+      },
+    );
+    job.done.then(
+      (drew) => {
+        if (live && drew) setRendered(true);
+      },
+      (cause) => {
         if (live) setError(errorMessage(cause));
-      });
+      },
+    );
     return () => {
       live = false;
-      task?.cancel();
+      job.cancel();
     };
   }, [doc, number, visible, width, retry]);
 

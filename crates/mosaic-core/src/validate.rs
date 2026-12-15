@@ -138,6 +138,15 @@ fn canvas(v: &Value) -> std::result::Result<(), String> {
                 "{at}: \"task\" must be the id of a Board task, not {v}"
             ));
         }
+        // The page a PDF file card shows, from 1.
+        if ty == "file"
+            && let Some(v) = node.get("page")
+            && !v.as_u64().is_some_and(|p| p >= 1)
+        {
+            return Err(format!(
+                "{at}: \"page\" must be a page number from 1, not {v}"
+            ));
+        }
         // A note the person left for the AI; never drawn.
         if let Some(v) = node.get("aiNote")
             && !v.as_str().is_some_and(|t| !t.trim().is_empty())

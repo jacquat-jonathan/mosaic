@@ -241,6 +241,11 @@ test("icons and text sit where the shared cases say", () => {
       close(first.x, c.firstLine.x) && close(first.y, c.firstLine.y) && first.anchor === c.firstLine.anchor,
       `${c.name}: first line at ${JSON.stringify(first)}, expected ${JSON.stringify(c.firstLine)}`,
     ).toBe(true);
+    if ("texts" in c)
+      expect(
+        [...svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((m) => m[1]),
+        c.name,
+      ).toEqual(c.texts);
   }
 });
 

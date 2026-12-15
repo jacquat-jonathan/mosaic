@@ -1,5 +1,5 @@
 {
-  "about": "Where the Rust renderer (render.rs) and the editor's static exporter (ui/src/diagrams/canvasToSvg.ts) put a card's icon and the first line of its text, for one-node canvases. \"icon\" is the top-left of the 34×34 icon <svg> (null when there is none); \"firstLine\" is the x, y and text-anchor of the first <text> (\"start\" when the attribute is left out). Text x and y are written rounded to 0.1 (toFixed(1)); icon x and y are written unrounded. Formulas, for a card at x, y of size w × h: padding [pv, ph] = textPadding.card for plain cards, textPadding.shape for shapes. Icon: iconTop = the shape's draw.iconTop (0 for plain cards and shapes without one); offset = max(10, iconTop × h); icon at (x + w/2 − 17, y + offset); it takes offset + 38, so the text area is (x, y + offset + 38, w, h − offset − 38) — full width, also in shapes with an inset. Without an icon the text area is the card for plain cards and (x + w·inset, y, w·(1 − 2·inset), h·(1 − labelBottom)) for shapes. In a text area (ax, ay, aw, ah): line = 19 × size/14 (size from textSizes, default 14); lines are wrapped to aw − 2·ph (7.2 × size/14 px per character, at least 4) and cut to max(1, floor((ah − pv) / line)) lines (n shown). verticalAlign (default top on plain cards and the sticky shape, middle in other shapes): start = pv (top), (ah − n·line)/2 (middle), ah − pv − n·line (bottom); the first baseline is ay + max(pv, start) + 0.72·line, each next line one line lower. textAlign (default left on plain cards, center in shapes): left x = ax + ph (no text-anchor), center x = ax + aw/2 (middle), right x = ax + aw − ph (end).",
+  "about": "Where the Rust renderer (render.rs) and the editor's static exporter (ui/src/diagrams/canvasToSvg.ts) put a card's icon and the first line of its text, for one-node canvases. \"icon\" is the top-left of the 34×34 icon <svg> (null when there is none); \"firstLine\" is the x, y and text-anchor of the first <text> (\"start\" when the attribute is left out). Text x and y are written rounded to 0.1 (toFixed(1)); icon x and y are written unrounded. Formulas, for a card at x, y of size w × h: padding [pv, ph] = textPadding.card for plain cards, textPadding.shape for shapes. Icon: iconTop = the shape's draw.iconTop (0 for plain cards and shapes without one); offset = max(10, iconTop × h); icon at (x + w/2 − 17, y + offset); it takes offset + 38, so the text area is (x, y + offset + 38, w, h − offset − 38) — full width, also in shapes with an inset. Without an icon the text area is the card for plain cards and (x + w·inset, y, w·(1 − 2·inset), h·(1 − labelBottom)) for shapes. In a text area (ax, ay, aw, ah): line = 19 × size/14 (size from textSizes, default 14); lines are wrapped to aw − 2·ph (7.2 × size/14 px per character, at least 4) and cut to max(1, floor((ah − pv) / line)) lines (n shown). verticalAlign (default top on plain cards and the sticky shape, middle in other shapes): start = pv (top), (ah − n·line)/2 (middle), ah − pv − n·line (bottom); the first baseline is ay + max(pv, start) + 0.72·line, each next line one line lower. textAlign (default left on plain cards, center in shapes): left x = ax + ph (no text-anchor), center x = ax + aw/2 (middle), right x = ax + aw − ph (end). \"texts\", when given, is the content of every <text> in order (a file card: its name, its path, then \"Page N\" for a PDF card with \"page\" set).",
   "cases": [
     {
       "name": "plain card, top (default)",
@@ -176,6 +176,90 @@
         "y": 23.7,
         "anchor": "middle"
       }
+    },
+    {
+      "name": "PDF card showing page 2",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "x": 0,
+            "y": 0,
+            "width": 260,
+            "height": 300,
+            "file": "Docs/sample.pdf",
+            "page": 2
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 10,
+        "y": 22,
+        "anchor": "start"
+      },
+      "texts": [
+        "sample.pdf",
+        "Docs/sample.pdf",
+        "Page 2"
+      ]
+    },
+    {
+      "name": "PDF card on its first page (no page field)",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "x": 0,
+            "y": 0,
+            "width": 260,
+            "height": 300,
+            "file": "Docs/sample.pdf"
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 10,
+        "y": 22,
+        "anchor": "start"
+      },
+      "texts": [
+        "sample.pdf",
+        "Docs/sample.pdf"
+      ]
+    },
+    {
+      "name": "a page on a card that isn't a PDF says nothing",
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "x": 0,
+            "y": 0,
+            "width": 260,
+            "height": 300,
+            "file": "Notes/Plan.md",
+            "page": 3
+          }
+        ],
+        "edges": []
+      },
+      "icon": null,
+      "firstLine": {
+        "x": 10,
+        "y": 22,
+        "anchor": "start"
+      },
+      "texts": [
+        "Plan",
+        "Notes/Plan.md"
+      ]
     }
   ]
 }

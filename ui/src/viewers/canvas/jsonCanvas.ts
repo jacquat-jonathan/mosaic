@@ -35,6 +35,8 @@ export interface CanvasNode {
   task?: string;
   /** A note the person left for the AI: act on it, then remove the field. */
   aiNote?: string;
+  /** Mosaic: the page a PDF file card shows (from 1; the first when absent). */
+  page?: number;
   [extra: string]: unknown;
 }
 
@@ -281,3 +283,6 @@ export const aiNoteOf = (n: { aiNote?: unknown }): string | undefined =>
   typeof n.aiNote === "string" && n.aiNote.trim() ? n.aiNote : undefined;
 /** Only `true` locks a card. */
 export const isLocked = (n: { locked?: unknown }): boolean => n.locked === true;
+/** The page a PDF card shows: `page` when it is a whole number from 1, else the first. */
+export const pageOf = (n: { page?: unknown }): number =>
+  typeof n.page === "number" && Number.isInteger(n.page) && n.page >= 1 ? n.page : 1;

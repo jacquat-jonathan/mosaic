@@ -174,6 +174,9 @@ export function renderMarkdown(src: string, resolve?: (target: string) => string
   });
 }
 
+/** The block tokens `renderMarkdown` draws `src` from (same extensions and options). */
+export const markdownTokens = (src: string): Token[] => marked.lexer(src, { ...marked.defaults });
+
 /** Inline Markdown for table cells and labels, without a wrapping paragraph. */
 export const inlineMarkdownToHtml = (src: string, resolve?: (target: string) => string | null) =>
   withResolver(resolve, () => marked.parseInline(src, { async: false }));

@@ -80,6 +80,7 @@ import {
   rgbOf,
   tintOf,
   isLocked,
+  pageOf,
   textAlignOf,
   verticalAlignOf,
   aiNoteOf,
@@ -114,7 +115,7 @@ import {
   type ShapeName,
 } from "../../diagrams/shapes";
 import { TaskCard } from "./TaskCard";
-import { liveTitles, loadBoardTasks, withLiveTitles } from "./taskCards";
+import { liveTitles, loadBoardTasks, useBoardTasks, withLiveTitles } from "./taskCards";
 import { openBoardTask } from "../../state/boardTask";
 import { vaultOperation } from "../../state/vaultSession";
 import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
@@ -127,7 +128,7 @@ import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
-import { useFollowText } from "./cardText";
+import { clickableTasks, toggleTaskAt, useFollowText } from "./cardText";
 import { CanvasHistory, canvasClipboard, clipOf, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem, type PaletteKind } from "./ShapePalette";
@@ -139,6 +140,9 @@ import { plainLines } from "../../diagrams/canvasToSvg";
 import { timingSvg } from "../../diagrams/timing";
 import { DIAGRAM_TEMPLATES } from "../../diagrams/templates";
 import { errorMessage } from "../../ipc/types";
+import type { pdfjs } from "../pdfEngine";
+import { openPdf, PdfStale, renderPdfPage } from "../pdfRender";
+import { attachmentDir, importPastedImages, pastedImages } from "../paste";
 
 const TREE_DRAG = "application/x-mosaic-path";
 const DEFAULT_EDGE_COLOR = "#8a8f9c";
@@ -269,6 +273,31 @@ function paletteCard(item: PaletteItem): (Partial<CanvasNode> & Pick<CanvasNode,
   return typeof item.sticker === "string" && item.sticker.length <= 16 ? stickerCard(item.sticker) : null;
 }
 
+/** An arrow's two Board task cards: `to`'s task would wait on `from`'s. */
+type TaskPair = { from: string; to: string; fromCard: CanvasNode; toCard: CanvasNode };
+
+/** The Board tasks of an arrow's ends, when both are task cards of different tasks. */
+function taskPair(from: CanvasNode | undefined, to: CanvasNode | undefined): TaskPair | null {
+  const task = (n: CanvasNode | undefined) => (n?.type === "text" && typeof n.task === "string" && n.task) || null;
+  const a = task(from);
+  const b = task(to);
+  return a && b && a !== b && from && to ? { from: a, to: b, fromCard: from, toCard: to } : null;
+}
+
+/** A file card for a pasted image: 320 px wide, as tall as the image needs under the card's title. */
+async function cardSizeFor(image: Blob): Promise<{ width: number; height: number }> {
+  try {
+    const bitmap = await createImageBitmap(image);
+    const ratio = bitmap.height / bitmap.width;
+    bitmap.close();
+    if (!Number.isFinite(ratio) || ratio <= 0) throw new Error("no size");
+    // The image is 296 px wide inside the card's padding; the title and padding take about 50 px.
+    return { width: 320, height: Math.round(Math.min(560, Math.max(120, 296 * ratio + 50))) };
+  } catch {
+    return { width: 260, height: 300 };
+  }
+}
+
 /** A small round swatch of a colour, shown before its name in the Colour menu. */
 const swatch = (color: string) => <span className="canvas-color-swatch" style={{ background: color }} />;
 
@@ -397,8 +426,15 @@ function showGrown(nodes: FlowNode[], grown: Map<string, number>): FlowNode[] {
   });
 }
 
-/** What a card tells the editor: its text is taller than the card (it needs to be `needed` px tall). */
-const CardActions = createContext<{ onOverflow(id: string, needed: number): void } | null>(null);
+/**
+ * What a card tells the editor: its text is taller than the card (it needs to be `needed` px tall),
+ * a checkbox in its text was ticked (`setText`), or its PDF page was turned; each change is one step.
+ */
+const CardActions = createContext<{
+  onOverflow(id: string, needed: number): void;
+  setText(id: string, text: string): void;
+  setPage(id: string, page: number): void;
+} | null>(null);
 
 /** `base` (grown heights put back) with only card `id`'s grown height from `next`. */
 function withGrownOf(base: CanvasDoc, next: CanvasDoc, id: string): CanvasDoc {
@@ -873,7 +909,6 @@ function CanvasFlow({
       commitRef.current({ fold: id });
     }
   }, []);
-  const cardActions = useMemo(() => ({ onOverflow }), [onOverflow]);
 
   /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
   const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
@@ -910,6 +945,25 @@ function CanvasFlow({
     history.record(before);
     showDoc(next, select);
   };
+  const editDocRef = useRef(editDoc);
+  editDocRef.current = editDoc;
+  /** Sets one card's field (removed when it equals `fallback`) as one step, for the cards themselves. */
+  const setCardField = useCallback(
+    (id: string, key: string, value: unknown, fallback?: unknown) =>
+      editDocRef.current((doc) => ({
+        ...doc,
+        nodes: doc.nodes.map((n) => (n.id === id ? withField(n, key, value, fallback) : n)),
+      })),
+    [],
+  );
+  const cardActions = useMemo(
+    () => ({
+      onOverflow,
+      setText: (id: string, text: string) => setCardField(id, "text", text),
+      setPage: (id: string, page: number) => setCardField(id, "page", page, 1),
+    }),
+    [onOverflow, setCardField],
+  );
   /** Sizes cards to their text, up or down, as one step; they then keep that size like a resize. */
   const fitToText = (ids: string[]) => {
     const heights = new Map<string, number>();
@@ -1023,6 +1077,30 @@ function CanvasFlow({
       hint: "Each card's first line becomes the task's title and the rest its description; the card then follows the task.",
       onPick: (item) => void create(item.id || null),
     });
+  };
+  /** Asks which page of its PDF a file card shows (1 to the PDF's page count), as one step. */
+  const askPage = async (id: string, file: string, current: number) => {
+    const ui = useUi.getState();
+    const pdf = openPdf(file, fileStamp(useVault.getState().entries, file) ?? "");
+    let count: number;
+    try {
+      count = (await pdf.promise).numPages;
+    } catch (e) {
+      if (!(e instanceof PdfStale))
+        ui.showMessage({ text: `Couldn't open this PDF: ${errorMessage(e)}`, tone: "error" });
+      return;
+    } finally {
+      pdf.release();
+    }
+    if (!open.current) return;
+    const text = await ui.askText({ title: `Show page (1–${count})`, value: String(Math.min(current, count)) });
+    if (text === null || !open.current) return;
+    const page = /^\s*\d+\s*$/.test(text) ? Number(text) : Number.NaN;
+    if (!(page >= 1 && page <= count)) {
+      ui.showMessage({ text: `There is no page “${text.trim()}”: this PDF has pages 1 to ${count}.`, tone: "error" });
+      return;
+    }
+    setCardField(id, "page", page, 1);
   };
   /** Asks for the card's note for the AI (blank removes it), as one step. */
   const editAiNote = async (id: string, current: string | undefined) => {
@@ -1226,6 +1304,69 @@ function CanvasFlow({
     if (clip) addCopy(clip, { x: PASTE_OFFSET, y: PASTE_OFFSET });
   };
   const pasteCount = useRef(0);
+  /** The pointer's last place over the canvas (screen coordinates), for pasted images and menus. */
+  const lastPointer = useRef<{ x: number; y: number } | null>(null);
+  /** The middle of the canvas on screen. */
+  const viewCentre = () => {
+    const box = hostRef.current?.getBoundingClientRect();
+    return box
+      ? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  };
+  /** Copied cards waiting to go in with ⌘V, unless the paste brings an image (see onCanvasKey). */
+  const cardPaste = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(cardPaste.current), []);
+  /** Adds a copy of the copied cards, a little further each time; false when none were copied. */
+  const pasteCards = () => {
+    const clip = canvasClipboard.get();
+    if (!clip) return false;
+    pasteCount.current += 1;
+    addCopy(clip, { x: PASTE_OFFSET * pasteCount.current, y: PASTE_OFFSET * pasteCount.current });
+    return true;
+  };
+  /**
+   * A paste on this canvas: images on the clipboard (a screenshot, an image copied elsewhere) are
+   * saved where dropped files go, then become one file card each where the pointer is (else the
+   * middle of the view), fanned out, as one step. Without an image, the copied cards go in.
+   */
+  const onPaste = (e: ClipboardEvent) => {
+    const images = pastedImages(e.clipboardData);
+    const waiting = cardPaste.current !== undefined;
+    window.clearTimeout(cardPaste.current);
+    cardPaste.current = undefined;
+    if (images.length) {
+      e.preventDefault();
+      void pasteImages(images, flow.screenToFlowPosition(lastPointer.current ?? viewCentre()));
+    } else if (pasteCards() || waiting) e.preventDefault();
+  };
+  const pasteImages = async (images: File[], at: { x: number; y: number }) => {
+    const current = vaultOperation();
+    let paths: string[];
+    let sizes: { width: number; height: number }[];
+    try {
+      [paths, sizes] = await Promise.all([
+        importPastedImages(images, attachmentDir(path)),
+        Promise.all(images.map(cardSizeFor)),
+      ]);
+    } catch (e) {
+      if (current())
+        useUi.getState().showMessage({ text: `Couldn't save the pasted image: ${errorMessage(e)}`, tone: "error" });
+      return;
+    }
+    if (!current()) return;
+    // The cards find their files in the vault's list.
+    await useVault.getState().refresh();
+    if (!current() || !open.current) return;
+    const cards: CanvasNode[] = paths.map((file, i) => ({
+      id: newId(),
+      type: "file",
+      file,
+      x: Math.round(at.x - sizes[i].width / 2 + i * PASTE_OFFSET),
+      y: Math.round(at.y - sizes[i].height / 2 + i * PASTE_OFFSET),
+      ...sizes[i],
+    }));
+    editDoc((doc) => ({ ...doc, nodes: [...doc.nodes, ...cards] }), new Set(cards.map((c) => c.id)));
+  };
 
   const undoStep = () => {
     commitRef.current();
@@ -1273,6 +1414,33 @@ function CanvasFlow({
     return () => {
       window.removeEventListener("keydown", key);
       if (lastCanvas === self) lastCanvas = null;
+    };
+  }, [self]);
+  // Paste (⌘V or Edit › Paste) on this canvas: while it has the focus, or nothing has and it was
+  // used last. WebKit sends the paste to the page's body when the focus isn't in a text field, and
+  // enables Paste only if a `beforepaste` is cancelled, so both are heard on the document.
+  const onPasteRef = useRef(onPaste);
+  onPasteRef.current = onPaste;
+  useEffect(() => {
+    const ours = (e: Event) => {
+      if (e.defaultPrevented || presentingRef.current) return false;
+      const host = hostRef.current;
+      const active = document.activeElement;
+      if (!host?.getClientRects().length || isTyping(e.target) || isTyping(active)) return false;
+      if (active && host.contains(active)) return true;
+      return lastCanvas === self && (!active || active === document.body);
+    };
+    const before = (e: Event) => {
+      if (ours(e)) e.preventDefault();
+    };
+    const paste = (e: Event) => {
+      if (ours(e)) onPasteRef.current(e as ClipboardEvent);
+    };
+    document.addEventListener("beforepaste", before);
+    document.addEventListener("paste", paste);
+    return () => {
+      document.removeEventListener("beforepaste", before);
+      document.removeEventListener("paste", paste);
     };
   }, [self]);
   // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
@@ -1379,10 +1547,16 @@ function CanvasFlow({
       canvasClipboard.set(clip);
       pasteCount.current = 0;
     } else if (mod && key === "v") {
-      const clip = canvasClipboard.get();
-      if (!clip) return;
-      pasteCount.current += 1;
-      addCopy(clip, { x: PASTE_OFFSET * pasteCount.current, y: PASTE_OFFSET * pasteCount.current });
+      // The paste event that follows brings any image on the clipboard (see onPaste): it goes in
+      // instead. Only without one do the copied cards go in, so the key's paste isn't cancelled here.
+      if (!canvasClipboard.get()) return;
+      window.clearTimeout(cardPaste.current);
+      // No paste event came (the system had nothing to paste): the cards go in all the same.
+      cardPaste.current = window.setTimeout(() => {
+        cardPaste.current = undefined;
+        if (open.current) pasteCards();
+      }, 0);
+      return;
     } else if (mod && key === "d") {
       duplicate(selectedIds());
     } else if (mod && !e.shiftKey && !e.altKey && key === "f") {
@@ -1469,6 +1643,64 @@ function CanvasFlow({
     if (changes.getByType("remove").length) queueMicrotask(() => commitRef.current());
   }, []);
 
+  /** A Board task's title as the cards show it (the live title, else the one the card stored). */
+  const taskTitle = (task: string, card: CanvasNode | undefined) =>
+    useBoardTasks.getState().tasks.get(task)?.title ?? (card?.text?.trim() || "Board task");
+  /**
+   * Makes the task `pair.to` wait on `pair.from` on the Board (`wait` false: stops it waiting), and
+   * says so. Only these menu items change the Board: deleting the arrow, undo and redo never do.
+   */
+  const changeDependency = async (pair: TaskPair, wait: boolean) => {
+    const current = vaultOperation();
+    const waiter = taskTitle(pair.to, pair.toCard);
+    const blocker = taskTitle(pair.from, pair.fromCard);
+    try {
+      if (wait) await api.plannerAddTaskDependency(pair.to, pair.from);
+      else await api.plannerRemoveTaskDependency(pair.to, pair.from);
+    } catch (e) {
+      if (current())
+        useUi.getState().showMessage({
+          text: `${wait ? `Couldn't make “${waiter}” wait on` : `Couldn't stop “${waiter}” waiting on`} “${blocker}”: ${errorMessage(e)}`,
+          tone: "error",
+        });
+      return;
+    }
+    if (!current()) return;
+    const root = useVault.getState().vault?.root;
+    if (root) void loadBoardTasks(root);
+    useUi.getState().showMessage({
+      text: wait ? `“${waiter}” now waits on “${blocker}”` : `“${waiter}” no longer waits on “${blocker}”`,
+      tone: "info",
+    });
+  };
+  /** Whether the Board says `pair.to` waits on `pair.from`. */
+  const waitsOn = (pair: TaskPair) =>
+    useBoardTasks.getState().tasks.get(pair.to)?.blocked_by?.includes(pair.from) ?? false;
+  /** The menu item that adds or removes the dependency an arrow between two task cards stands for. */
+  const dependencyItem = (pair: TaskPair): MenuItem => {
+    const waiter = taskTitle(pair.to, pair.toCard);
+    const blocker = taskTitle(pair.from, pair.fromCard);
+    return waitsOn(pair)
+      ? {
+          label: `Stop “${waiter}” waiting on “${blocker}”`,
+          icon: <KanbanSquare size={14} />,
+          action: () => void changeDependency(pair, false),
+        }
+      : {
+          label: `Make “${waiter}” wait on “${blocker}”`,
+          icon: <KanbanSquare size={14} />,
+          action: () => void changeDependency(pair, true),
+        };
+  };
+  /** Right after an arrow joins two task cards: make it a dependency on the Board, or just an arrow. */
+  const offerDependency = (pair: TaskPair, at?: { x: number; y: number }) => {
+    if (!open.current || waitsOn(pair)) return;
+    const { x, y } = at ?? lastPointer.current ?? viewCentre();
+    useUi.getState().showMenu(x, y, [dependencyItem(pair), { label: "Just an arrow", action: () => {} }]);
+  };
+  const offerDependencyRef = useRef(offerDependency);
+  offerDependencyRef.current = offerDependency;
+
   const onConnect = useCallback((c: Connection) => {
     if (!c.source || !c.target || c.source === c.target) return;
     const src = parseHandle(c.sourceHandle);
@@ -1485,6 +1717,26 @@ function CanvasFlow({
     const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
     setEdges((es) => [...es, toFlowEdge(edge, byId)]);
     queueMicrotask(() => commitRef.current());
+    // Between two Board task cards: offer to make the target's task wait on the source's (where
+    // the drag ended, see onConnectEnd). The arrow stays either way.
+    const tasks = taskPair(byId.get(c.source), byId.get(c.target));
+    connectedTasks.current = tasks;
+    if (tasks)
+      window.setTimeout(() => {
+        // onConnectEnd didn't come (a click-to-connect): ask where the pointer last was.
+        if (connectedTasks.current !== tasks) return;
+        connectedTasks.current = null;
+        offerDependencyRef.current(tasks);
+      }, 0);
+  }, []);
+  /** The two task cards just connected, until the menu that offers the dependency opens. */
+  const connectedTasks = useRef<TaskPair | null>(null);
+  const onConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
+    const tasks = connectedTasks.current;
+    if (!tasks) return;
+    connectedTasks.current = null;
+    const point = "changedTouches" in e ? e.changedTouches[0] : e;
+    offerDependencyRef.current(tasks, point && { x: point.clientX, y: point.clientY });
   }, []);
 
   const addNode = useCallback(
@@ -1636,6 +1888,8 @@ function CanvasFlow({
       );
     if (!many && node.type === "file" && node.file)
       items.push({ label: "Open file", action: () => void useWorkspace.getState().open(node.file!, { newTab: true }) });
+    if (!many && node.type === "file" && node.file && kindOf(node.file) === "pdf")
+      items.push({ label: "Show page…", action: () => void askPage(node.id, node.file!, pageOf(node)) });
     if (!many && node.type === "link" && node.url)
       items.push({ label: "Open link in browser", action: () => void openExternal(node.url!) });
     if (!many && typeof node.task === "string" && node.task) {
@@ -1932,7 +2186,11 @@ function CanvasFlow({
         },
       },
     ];
+    // An arrow between two Board task cards can stand for a dependency on the Board.
+    const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
+    const pair = many ? null : taskPair(byId.get(edge.source), byId.get(edge.target));
     useUi.getState().showMenu(e.clientX, e.clientY, [
+      ...(pair ? [dependencyItem(pair), { label: "", separator: true }] : []),
       ...(many
         ? [
             { label: `${ids.length} connections`, disabled: true },
@@ -2151,6 +2409,12 @@ function CanvasFlow({
       // Focusable, so a click on the empty canvas gives it the keyboard for ⌘Z, ⌘V and Delete.
       tabIndex={-1}
       onKeyDown={onCanvasKey}
+      onPointerMove={(e) => {
+        lastPointer.current = { x: e.clientX, y: e.clientY };
+      }}
+      onPointerLeave={() => {
+        lastPointer.current = null;
+      }}
       onFocusCapture={() => {
         lastCanvas = self;
       }}
@@ -2321,6 +2585,8 @@ function CanvasFlow({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onConnectEnd={onConnectEnd}
+          onClickConnectEnd={onConnectEnd}
           onNodeDragStart={(_e, n) => {
             if (n.data.node.type !== "group") return;
             const g = n.data.node;
@@ -2717,7 +2983,9 @@ const Card = memo(function Card({ data, selected, width, height }: NodeProps<Flo
           locked={locked}
         />
       )}
-      {n.type === "file" && <FileCard file={n.file ?? ""} subpath={n.subpath} />}
+      {n.type === "file" && (
+        <FileCard id={n.id} file={n.file ?? ""} subpath={n.subpath} page={pageOf(n)} selected={selected} />
+      )}
       {n.type === "link" && <LinkCard url={n.url ?? ""} />}
       {!KNOWN_NODE_TYPES.includes(n.type) && (
         <div
@@ -2886,6 +3154,10 @@ function useRenderedBlocks(html: string, path: string) {
   return { ref, key: dark ? "dark" : "light" };
 }
 
+/** The clickable checkbox an event happened on, if any (see `clickableTasks`). */
+const taskBox = (target: EventTarget | null): HTMLInputElement | null =>
+  target instanceof HTMLInputElement && target.dataset.task !== undefined ? target : null;
+
 function TextCard({
   id,
   text,
@@ -2918,19 +3190,33 @@ function TextCard({
   const html = useMemo(() => {
     if (editing) return "";
     const render = (t: string) => renderMarkdown(t, (target) => resolveLink(target, entries, canvasPath), lineBreaks);
-    if (!compartments) return render(text);
+    // Checkboxes can be ticked (class boxes split their text, so theirs stay as drawn).
+    if (!compartments) return clickableTasks(render(text));
     return text
       .split(/^[ \t]*-{3,}[ \t]*$/m)
       .map((part) => `<div class="compartment">${render(part.trim())}</div>`)
       .join("");
   }, [editing, text, entries, canvasPath, compartments, lineBreaks]);
-  const onClick = useLinkClicks(canvasPath);
+  const onLinkClick = useLinkClicks(canvasPath);
+  const actions = useContext(CardActions);
+  /** A ticked or cleared checkbox changes the card's text, as one step (also on locked cards). */
+  const onClick = (e: ReactMouseEvent) => {
+    const box = taskBox(e.target);
+    if (!box) {
+      onLinkClick(e);
+      return;
+    }
+    // The text redraws the box; until then it keeps its state.
+    e.preventDefault();
+    e.stopPropagation();
+    const next = toggleTaskAt(text, Number(box.dataset.task));
+    if (next !== null) actions?.setText(id, next);
+  };
   const body = useRenderedBlocks(html, canvasPath);
   useEffect(() => {
     if (editing) ref.current?.focus();
   }, [editing]);
   // Text taller than the card: ask the editor to grow the card (it decides whether it may).
-  const actions = useContext(CardActions);
   const shownRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = shownRef.current;
@@ -2987,8 +3273,9 @@ function TextCard({
     <div
       ref={shownRef}
       className="canvas-text md-render nowheel"
-      onDoubleClick={() => {
-        if (!locked) setEditing(true);
+      onDoubleClick={(e) => {
+        // Ticking a box quickly twice isn't a double-click to edit.
+        if (!locked && !taskBox(e.target)) setEditing(true);
       }}
       onClick={onClick}
     >
@@ -3073,7 +3360,20 @@ export function fileStamp(entries: readonly { path: string; mtime: number; size:
   return entry ? `${entry.mtime}:${entry.size}` : null;
 }
 
-function FileCard({ file, subpath }: { file: string; subpath?: string }) {
+function FileCard({
+  id,
+  file,
+  subpath,
+  page,
+  selected,
+}: {
+  id: string;
+  file: string;
+  subpath?: string;
+  /** The page a PDF shows (see `pageOf`). */
+  page: number;
+  selected: boolean;
+}) {
   const kind = kindOf(file);
   // Read again only when this file changes (its time or size), not on every change in the vault,
   // such as the canvas's own autosave.
@@ -3122,10 +3422,131 @@ function FileCard({ file, subpath }: { file: string; subpath?: string }) {
             dangerouslySetInnerHTML={{ __html: preview.html }}
           />
         )}
-        {exists && !preview && kind !== "image" && kind !== "markdown" && (
+        {exists && kind === "pdf" && (
+          <PdfCardPage id={id} file={file} version={stamp ?? ""} page={page} selected={selected} />
+        )}
+        {exists && !preview && kind !== "image" && kind !== "markdown" && kind !== "pdf" && (
           <span className="canvas-placeholder">{kind} file</span>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * One page of a PDF, fitted to the card's width. The selected card shows ‹ › and "p. N / M" to turn
+ * pages; each turn is one step, saved as the card's `page`. A page past the end shows the last one.
+ */
+function PdfCardPage({
+  id,
+  file,
+  version,
+  page,
+  selected,
+}: {
+  id: string;
+  file: string;
+  /** The file's time and size: the PDF loads again when it changes. */
+  version: string;
+  page: number;
+  selected: boolean;
+}) {
+  const actions = useContext(CardActions);
+  const holder = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [width, setWidth] = useState(0);
+  const [drawn, setDrawn] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setDoc(null);
+    setError(null);
+    const pdf = openPdf(file, version);
+    pdf.promise.then(
+      (loaded) => {
+        if (live) setDoc(loaded);
+      },
+      (e) => {
+        if (live && !(e instanceof PdfStale)) setError(errorMessage(e));
+      },
+    );
+    return () => {
+      live = false;
+      pdf.release();
+    };
+  }, [file, version]);
+  useEffect(() => {
+    const el = holder.current;
+    if (!el) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const count = doc?.numPages ?? 0;
+  const shown = count ? Math.min(page, count) : page;
+  useEffect(() => {
+    if (!doc || width < 1) return;
+    let live = true;
+    setError(null);
+    const job = renderPdfPage(doc, shown, () => (live ? canvas.current : null), width);
+    job.done.then(
+      (drew) => {
+        if (live && drew) setDrawn(shown);
+      },
+      (cause) => {
+        if (live) setError(errorMessage(cause));
+      },
+    );
+    return () => {
+      live = false;
+      job.cancel();
+    };
+  }, [doc, shown, width]);
+  const turn = (to: number) => {
+    if (to >= 1 && to <= count && to !== shown) actions?.setPage(id, to);
+  };
+  return (
+    <div ref={holder} className="canvas-pdf" data-page={drawn || undefined}>
+      {error ? (
+        <span className="canvas-placeholder">Couldn't show this PDF: {error}</span>
+      ) : (
+        !doc && <span className="canvas-placeholder">Loading PDF…</span>
+      )}
+      <canvas ref={canvas} hidden={!!error || !doc} role="img" aria-label={`${file}, page ${shown}`} />
+      {selected && count > 0 && !error && (
+        <div className="canvas-pdf-pager nodrag" role="group" aria-label="Page">
+          <button
+            type="button"
+            className="nodrag"
+            aria-label="Previous page"
+            disabled={shown <= 1}
+            onClick={(e) => {
+              e.stopPropagation();
+              turn(shown - 1);
+            }}
+          >
+            ‹
+          </button>
+          <span aria-live="polite">
+            p. {shown} / {count}
+          </span>
+          <button
+            type="button"
+            className="nodrag"
+            aria-label="Next page"
+            disabled={shown >= count}
+            onClick={(e) => {
+              e.stopPropagation();
+              turn(shown + 1);
+            }}
+          >
+            ›
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -27,7 +27,9 @@ import "./timelineView.css";
 
 const ROW = 34,
   SECTION = 30,
-  LABEL = 240;
+  LABEL = 240,
+  /** Room for a vertical scrollbar, so filling the width never adds a horizontal one. */
+  SCROLLBAR = 16;
 
 interface Settings {
   zoom: TimelineZoom;
@@ -139,7 +141,7 @@ export function TimelineView({
     rows,
     today,
     zoom,
-    Math.max(Math.ceil(Math.max(0, available - LABEL - 2) / dayWidth), lastLabel),
+    Math.max(Math.floor(Math.max(0, available - LABEL - 2 - SCROLLBAR) / dayWidth), lastLabel),
   );
   const width = (daysBetween(from, to) + 1) * dayWidth;
   const ticks = timelineTicks(from, to, zoom);

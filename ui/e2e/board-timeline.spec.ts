@@ -68,11 +68,15 @@ test("the Board's timeline shows bars, a late task, dependencies and the tasks w
   ]);
   expect(title!.x).toBeGreaterThanOrEqual(bar!.x + bar!.width);
   await expect(build).not.toHaveClass(/outside/);
-  // The axis fills the width on screen.
+  // The axis fills the width on screen (to within a day and a scrollbar's width), without scrolling sideways.
   const scroll = view.locator(".board-timeline-scroll");
-  expect(await view.locator(".board-timeline-canvas").evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(
-    await scroll.evaluate((el) => el.clientWidth - 2),
-  );
+  const [canvasWidth, visible, scrollWidth] = await scroll.evaluate((el) => [
+    el.querySelector(".board-timeline-canvas")!.clientWidth,
+    el.clientWidth,
+    el.scrollWidth,
+  ]);
+  expect(canvasWidth).toBeGreaterThanOrEqual(visible - 40);
+  expect(scrollWidth).toBeLessThanOrEqual(visible);
   await expect(view.getByRole("heading", { name: "No dates (1)" })).toBeVisible();
   await expect(view.getByRole("button", { name: /Write docs/ })).toBeVisible();
 

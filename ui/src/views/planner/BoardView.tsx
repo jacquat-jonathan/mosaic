@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import { Badge, Button, Notice, Select, TextField } from "../../design-system/components";
+import { Badge, Button, Notice, SegmentedControl, Select, TextField } from "../../design-system/components";
 import {
   BoardCard,
   BoardColumn,
@@ -39,7 +39,9 @@ import { registerDraft } from "../../state/drafts";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
-import { activeView, hasFilters, useBoardViews } from "../../state/boardViews";
+import { activeView, hasFilters, useBoardViews, type BoardLayout } from "../../state/boardViews";
+import { openEpicAsCanvas } from "../../state/epicCanvas";
+import { TimelineView } from "./TimelineView";
 import { TaskEditor, type TaskDraft } from "./TaskEditor";
 import { ReminderChip } from "./ReminderPicker";
 import { viewPath } from "../specialTabs";
@@ -103,11 +105,12 @@ function AvailableBoardView() {
   useEffect(() => saveCollapsedLanes(root, collapsed), [root, collapsed]);
   // Search and filters live in a store shared with the Board's sidebar of saved views.
   useLayoutEffect(() => useBoardViews.getState().use(root), [root]);
-  const { search, status: statusFilter, epic: epicFilter } = useBoardViews((state) => state.filters);
+  const filters = useBoardViews((state) => state.filters);
+  const { search, status: statusFilter, epic: epicFilter, layout } = filters;
   const savedViews = useBoardViews((state) => state.views);
   const epicNames = useBoardViews((state) => state.epicNames);
   const setFilters = useBoardViews.getState().setFilters;
-  const currentView = activeView(savedViews, { search, status: statusFilter, epic: epicFilter });
+  const currentView = activeView(savedViews, filters);
   const saveCurrentView = async () => {
     const name = await useUi
       .getState()
@@ -321,7 +324,9 @@ function AvailableBoardView() {
   }, [root, load]);
   const focusTask = (id: string) =>
     requestAnimationFrame(() => {
-      const target = [...(boardScrollRef.current?.querySelectorAll<HTMLElement>("[data-task-id]") ?? [])].find(
+      // The card, or the timeline's bar, of the task.
+      const page = document.getElementById(boardId);
+      const target = [...(page?.querySelectorAll<HTMLElement>("[data-task-id]") ?? [])].find(
         (element) => element.dataset.taskId === id,
       );
       (target ?? boardHeading.current)?.focus();
@@ -675,6 +680,15 @@ function AvailableBoardView() {
             <h1 ref={boardHeading} tabIndex={-1}>
               Board
             </h1>
+            <SegmentedControl<BoardLayout>
+              label="Board layout"
+              value={layout}
+              onChange={(value) => setFilters({ layout: value })}
+              options={[
+                { value: "board", label: "Board" },
+                { value: "timeline", label: "Timeline" },
+              ]}
+            />
             <div className="board-actions" role="group" aria-label="Board actions">
               {lifecycle === "active" && (
                 <>
@@ -764,7 +778,7 @@ function AvailableBoardView() {
               <Button
                 variant="secondary"
                 className="board-save-view"
-                disabled={!hasFilters({ search, status: statusFilter, epic: epicFilter })}
+                disabled={!hasFilters(filters)}
                 title="Save this search and these filters as a view in the Board's sidebar"
                 onClick={() => void saveCurrentView()}
               >
@@ -804,139 +818,146 @@ function AvailableBoardView() {
             Loading planner…
           </p>
         )}
-        <div
-          ref={boardScrollRef}
-          className="board-scroll"
-          role="region"
-          aria-label="Board lanes"
-          tabIndex={0}
-          onDragOverCapture={(event) => {
-            if (draggedEpicId && event.dataTransfer.types.includes(EPIC_DRAG_TYPE)) updateEpicAutoScroll(event.clientY);
-            else stopEpicAutoScroll();
-          }}
-          onDragLeaveCapture={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) stopEpicAutoScroll();
-          }}
-          onDropCapture={stopEpicAutoScroll}
-          onDragEnd={stopEpicAutoScroll}
-        >
-          <div className="board-grid planner-grid">
-            {lanes.map((lane, laneIndex) => {
-              const key = lane.id ?? "__unassigned",
-                closed = collapsed.has(key),
-                orderedEpics = [...epics].sort((a, b) => a.position - b.position),
-                epicIndex = lane.id ? orderedEpics.findIndex((item) => item.id === lane.id) : -1,
-                nextLaneId = lanes[laneIndex + 1]?.id ?? null,
-                epicInView =
-                  lane.epic &&
-                  (lifecycle === "active"
-                    ? !lane.epic.archived_at && !lane.epic.trashed_at
-                    : lifecycle === "archived"
-                      ? !!lane.epic.archived_at && !lane.epic.trashed_at
-                      : !!lane.epic.trashed_at);
-              return (
-                <EpicLane
-                  key={key}
-                  title={lane.title}
-                  draggable={lifecycle === "active" && !!lane.epic && !epicFilter && !epicsBusy}
-                  dragging={!!draggedEpicId && draggedEpicId === lane.id}
-                  dropPosition={
-                    epicDropTarget === lane.id
-                      ? "before"
-                      : epicDropTarget === nextLaneId && draggedEpicId !== lane.id
-                        ? "after"
-                        : undefined
-                  }
-                  onDragStart={(event) => {
-                    if (!lane.epic) {
-                      event.preventDefault();
-                      return;
-                    }
-                    event.dataTransfer.setData(EPIC_DRAG_TYPE, lane.epic.id);
-                    event.dataTransfer.effectAllowed = "move";
-                    setDraggedEpicId(lane.epic.id);
-                  }}
-                  onDragEnd={() => {
-                    setDraggedEpicId(null);
-                    setEpicDropTarget(undefined);
-                  }}
-                  onDragOver={(event) => {
-                    if (draggedEpicId && event.dataTransfer.types.includes(EPIC_DRAG_TYPE)) {
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = "move";
-                      const bounds = event.currentTarget.getBoundingClientRect();
-                      setEpicDropTarget(event.clientY < bounds.top + bounds.height / 2 ? lane.id : nextLaneId);
-                    }
-                  }}
-                  onDrop={(event) => {
-                    const movedId = event.dataTransfer.getData(EPIC_DRAG_TYPE);
-                    if (!movedId) return;
-                    event.preventDefault();
-                    const bounds = event.currentTarget.getBoundingClientRect(),
-                      beforeId = event.clientY < bounds.top + bounds.height / 2 ? lane.id : nextLaneId;
-                    void moveEpic(movedId, beforeId);
-                  }}
-                >
-                  <EpicHeader
+        {layout === "timeline" ? (
+          <TimelineView
+            root={root}
+            epics={epics}
+            tasks={tasks}
+            filters={filters}
+            selectedId={selectedId}
+            onOpen={(id) => choose(id)}
+          />
+        ) : (
+          <div
+            ref={boardScrollRef}
+            className="board-scroll"
+            role="region"
+            aria-label="Board lanes"
+            tabIndex={0}
+            onDragOverCapture={(event) => {
+              if (draggedEpicId && event.dataTransfer.types.includes(EPIC_DRAG_TYPE))
+                updateEpicAutoScroll(event.clientY);
+              else stopEpicAutoScroll();
+            }}
+            onDragLeaveCapture={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) stopEpicAutoScroll();
+            }}
+            onDropCapture={stopEpicAutoScroll}
+            onDragEnd={stopEpicAutoScroll}
+          >
+            <div className="board-grid planner-grid">
+              {lanes.map((lane, laneIndex) => {
+                const key = lane.id ?? "__unassigned",
+                  closed = collapsed.has(key),
+                  orderedEpics = [...epics].sort((a, b) => a.position - b.position),
+                  epicIndex = lane.id ? orderedEpics.findIndex((item) => item.id === lane.id) : -1,
+                  nextLaneId = lanes[laneIndex + 1]?.id ?? null,
+                  epicInView =
+                    lane.epic &&
+                    (lifecycle === "active"
+                      ? !lane.epic.archived_at && !lane.epic.trashed_at
+                      : lifecycle === "archived"
+                        ? !!lane.epic.archived_at && !lane.epic.trashed_at
+                        : !!lane.epic.trashed_at);
+                return (
+                  <EpicLane
+                    key={key}
                     title={lane.title}
-                    count={lane.tasks.length}
-                    color={lane.color ?? "var(--mds-border)"}
-                    headingLevel={2}
-                    expanded={!closed}
-                    onExpandedChange={(expanded) =>
-                      setCollapsed((current) => {
-                        const next = new Set(current);
-                        if (expanded) next.delete(key);
-                        else next.add(key);
-                        return next;
-                      })
+                    draggable={lifecycle === "active" && !!lane.epic && !epicFilter && !epicsBusy}
+                    dragging={!!draggedEpicId && draggedEpicId === lane.id}
+                    dropPosition={
+                      epicDropTarget === lane.id
+                        ? "before"
+                        : epicDropTarget === nextLaneId && draggedEpicId !== lane.id
+                          ? "after"
+                          : undefined
                     }
-                    onCreateTask={lifecycle === "active" ? () => void createTask(lane.id) : undefined}
-                    reorderDisabled={!!epicFilter || epicsBusy}
-                    onMoveUp={
-                      lifecycle === "active" && lane.epic && epicIndex > 0
-                        ? () => void moveEpic(lane.epic!.id, orderedEpics[epicIndex - 1]?.id ?? null)
-                        : undefined
-                    }
-                    onMoveDown={
-                      lifecycle === "active" && lane.epic && epicIndex < orderedEpics.length - 1
-                        ? () => void moveEpic(lane.epic!.id, orderedEpics[epicIndex + 2]?.id ?? null)
-                        : undefined
-                    }
-                    actions={
-                      epicInView ? (
-                        <>
-                          <Button
-                            onClick={(event) => {
-                              historyReturn.current = event.currentTarget;
-                              setHistoryEpic(lane.epic!);
-                            }}
-                          >
-                            History
-                          </Button>
-                          {lifecycle === "active" && (
+                    onDragStart={(event) => {
+                      if (!lane.epic) {
+                        event.preventDefault();
+                        return;
+                      }
+                      event.dataTransfer.setData(EPIC_DRAG_TYPE, lane.epic.id);
+                      event.dataTransfer.effectAllowed = "move";
+                      setDraggedEpicId(lane.epic.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedEpicId(null);
+                      setEpicDropTarget(undefined);
+                    }}
+                    onDragOver={(event) => {
+                      if (draggedEpicId && event.dataTransfer.types.includes(EPIC_DRAG_TYPE)) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                        const bounds = event.currentTarget.getBoundingClientRect();
+                        setEpicDropTarget(event.clientY < bounds.top + bounds.height / 2 ? lane.id : nextLaneId);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      const movedId = event.dataTransfer.getData(EPIC_DRAG_TYPE);
+                      if (!movedId) return;
+                      event.preventDefault();
+                      const bounds = event.currentTarget.getBoundingClientRect(),
+                        beforeId = event.clientY < bounds.top + bounds.height / 2 ? lane.id : nextLaneId;
+                      void moveEpic(movedId, beforeId);
+                    }}
+                  >
+                    <EpicHeader
+                      title={lane.title}
+                      count={lane.tasks.length}
+                      color={lane.color ?? "var(--mds-border)"}
+                      headingLevel={2}
+                      expanded={!closed}
+                      onExpandedChange={(expanded) =>
+                        setCollapsed((current) => {
+                          const next = new Set(current);
+                          if (expanded) next.delete(key);
+                          else next.add(key);
+                          return next;
+                        })
+                      }
+                      onCreateTask={lifecycle === "active" ? () => void createTask(lane.id) : undefined}
+                      reorderDisabled={!!epicFilter || epicsBusy}
+                      onMoveUp={
+                        lifecycle === "active" && lane.epic && epicIndex > 0
+                          ? () => void moveEpic(lane.epic!.id, orderedEpics[epicIndex - 1]?.id ?? null)
+                          : undefined
+                      }
+                      onMoveDown={
+                        lifecycle === "active" && lane.epic && epicIndex < orderedEpics.length - 1
+                          ? () => void moveEpic(lane.epic!.id, orderedEpics[epicIndex + 2]?.id ?? null)
+                          : undefined
+                      }
+                      actions={
+                        epicInView ? (
+                          <>
                             <Button
                               onClick={(event) => {
-                                epicReturn.current = event.currentTarget;
-                                setEpicEditor(lane.epic!);
+                                historyReturn.current = event.currentTarget;
+                                setHistoryEpic(lane.epic!);
                               }}
                             >
-                              Edit
+                              History
                             </Button>
-                          )}
-                          {lane.epic!.trashed_at ? (
-                            <Button
-                              onClick={() =>
-                                void api.restorePlannerEpic(lane.epic!.id, lane.epic!.revision).then(
-                                  () => load(),
-                                  (e) => setError(errorMessage(e)),
-                                )
-                              }
-                            >
-                              Restore
-                            </Button>
-                          ) : lane.epic!.archived_at ? (
-                            <>
+                            {lifecycle === "active" && (
+                              <Button
+                                onClick={(event) => {
+                                  epicReturn.current = event.currentTarget;
+                                  setEpicEditor(lane.epic!);
+                                }}
+                              >
+                                Edit
+                              </Button>
+                            )}
+                            {lifecycle === "active" && (
+                              <Button
+                                title={`Open “${lane.title}.canvas” with a live card for each task and an arrow for each dependency`}
+                                onClick={() => void openEpicAsCanvas(lane.epic!)}
+                              >
+                                Open as canvas
+                              </Button>
+                            )}
+                            {lane.epic!.trashed_at ? (
                               <Button
                                 onClick={() =>
                                   void api.restorePlannerEpic(lane.epic!.id, lane.epic!.revision).then(
@@ -947,117 +968,134 @@ function AvailableBoardView() {
                               >
                                 Restore
                               </Button>
-                              <Button onClick={() => void trashEpic(lane.epic!)}>Delete</Button>
-                            </>
-                          ) : (
-                            <Button onClick={() => void archiveEpic(lane.epic!)}>Archive</Button>
-                          )}
-                        </>
-                      ) : undefined
-                    }
-                  />
-                  {!closed && (
-                    <BoardGrid label={`${lane.title} tasks`}>
-                      {PLANNER_STATUSES.map((status) => {
-                        const target = `${key}:${status.id}`,
-                          columnTasks = lane.tasks.filter((task) => task.status === status.id);
-                        return (
-                          <BoardColumn
-                            key={status.id}
-                            title={status.title}
-                            label={`${lane.title}: ${status.title}`}
-                            headingLevel={3}
-                            count={columnTasks.length}
-                            dropTarget={dropTarget === target}
-                            actions={
-                              lifecycle === "active" && columnTasks.length > 0 ? (
+                            ) : lane.epic!.archived_at ? (
+                              <>
                                 <Button
-                                  className="board-column-select"
-                                  aria-label={`Select tasks in ${lane.title}: ${status.title}`}
-                                  title="Select tasks to archive or add to your to-do list"
-                                  onClick={(event) => {
-                                    columnReturn.current = event.currentTarget;
-                                    setColumnPick({ title: `${lane.title}: ${status.title}`, tasks: columnTasks });
-                                  }}
+                                  onClick={() =>
+                                    void api.restorePlannerEpic(lane.epic!.id, lane.epic!.revision).then(
+                                      () => load(),
+                                      (e) => setError(errorMessage(e)),
+                                    )
+                                  }
                                 >
-                                  Select…
+                                  Restore
                                 </Button>
-                              ) : undefined
-                            }
-                            onDragOver={(event) => {
-                              if (lifecycle === "active" && draggedId && event.dataTransfer.types.includes(DRAG_TYPE)) {
+                                <Button onClick={() => void trashEpic(lane.epic!)}>Delete</Button>
+                              </>
+                            ) : (
+                              <Button onClick={() => void archiveEpic(lane.epic!)}>Archive</Button>
+                            )}
+                          </>
+                        ) : undefined
+                      }
+                    />
+                    {!closed && (
+                      <BoardGrid label={`${lane.title} tasks`}>
+                        {PLANNER_STATUSES.map((status) => {
+                          const target = `${key}:${status.id}`,
+                            columnTasks = lane.tasks.filter((task) => task.status === status.id);
+                          return (
+                            <BoardColumn
+                              key={status.id}
+                              title={status.title}
+                              label={`${lane.title}: ${status.title}`}
+                              headingLevel={3}
+                              count={columnTasks.length}
+                              dropTarget={dropTarget === target}
+                              actions={
+                                lifecycle === "active" && columnTasks.length > 0 ? (
+                                  <Button
+                                    className="board-column-select"
+                                    aria-label={`Select tasks in ${lane.title}: ${status.title}`}
+                                    title="Select tasks to archive or add to your to-do list"
+                                    onClick={(event) => {
+                                      columnReturn.current = event.currentTarget;
+                                      setColumnPick({ title: `${lane.title}: ${status.title}`, tasks: columnTasks });
+                                    }}
+                                  >
+                                    Select…
+                                  </Button>
+                                ) : undefined
+                              }
+                              onDragOver={(event) => {
+                                if (
+                                  lifecycle === "active" &&
+                                  draggedId &&
+                                  event.dataTransfer.types.includes(DRAG_TYPE)
+                                ) {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  event.dataTransfer.dropEffect = "move";
+                                  setDropTarget(target);
+                                }
+                              }}
+                              onDragLeave={(event) => {
+                                if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                                  setDropTarget(null);
+                              }}
+                              onDrop={(event) => {
+                                if (lifecycle !== "active" || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
                                 event.preventDefault();
                                 event.stopPropagation();
-                                event.dataTransfer.dropEffect = "move";
-                                setDropTarget(target);
-                              }
-                            }}
-                            onDragLeave={(event) => {
-                              if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                                setDropTarget(null);
-                            }}
-                            onDrop={(event) => {
-                              if (lifecycle !== "active" || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              const task = tasks.find((item) => item.id === event.dataTransfer.getData(DRAG_TYPE));
-                              if (task) void act(task, lane.id, status.id);
-                            }}
-                          >
-                            {columnTasks.map((task) => (
-                              <TaskCard
-                                key={task.id}
-                                task={task}
-                                allTasks={tasks}
-                                hierarchy={hierarchy}
-                                busy={busy.has(task.id)}
-                                readOnly={lifecycle !== "active"}
-                                dragging={draggedId === task.id}
-                                onDragEnd={() => {
-                                  setDraggedId(null);
-                                  setDropTarget(null);
-                                  setBoardTaskDrag(null);
-                                }}
-                                onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
-                                selected={selectedId === task.id}
-                                onSelect={(id) => choose(id)}
-                                onToggleDone={(child) =>
-                                  void act(child, child.epic_id, child.status === "done" ? "new" : "done")
-                                }
-                                onDropBefore={(target, dragged) => void dropBefore(target, dragged)}
-                                onDragStart={(event) => {
-                                  event.dataTransfer.setData(DRAG_TYPE, task.id);
-                                  // Moved within the Board; copied into the calendar as a work session.
-                                  event.dataTransfer.effectAllowed = "copyMove";
-                                  setBoardTaskDrag({
-                                    label: task.title,
-                                    color: epics.find((epic) => epic.id === task.epic_id)?.color ?? "var(--accent)",
-                                    grabOffsetPx: Math.max(
-                                      0,
-                                      event.clientY - event.currentTarget.getBoundingClientRect().top,
-                                    ),
-                                    durationHours: sessionHours(task.estimate_minutes),
-                                  });
-                                  setDraggedId(task.id);
-                                }}
-                              />
-                            ))}
-                            {!lane.tasks.some((task) => task.status === status.id) && (
-                              <BoardDropIndicator
-                                active={dropTarget === target}
-                                label={dropTarget === target ? "Drop task here" : "No tasks"}
-                              />
-                            )}
-                          </BoardColumn>
-                        );
-                      })}
-                    </BoardGrid>
-                  )}
-                </EpicLane>
-              );
-            })}
+                                const task = tasks.find((item) => item.id === event.dataTransfer.getData(DRAG_TYPE));
+                                if (task) void act(task, lane.id, status.id);
+                              }}
+                            >
+                              {columnTasks.map((task) => (
+                                <TaskCard
+                                  key={task.id}
+                                  task={task}
+                                  allTasks={tasks}
+                                  hierarchy={hierarchy}
+                                  busy={busy.has(task.id)}
+                                  readOnly={lifecycle !== "active"}
+                                  dragging={draggedId === task.id}
+                                  onDragEnd={() => {
+                                    setDraggedId(null);
+                                    setDropTarget(null);
+                                    setBoardTaskDrag(null);
+                                  }}
+                                  onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
+                                  selected={selectedId === task.id}
+                                  onSelect={(id) => choose(id)}
+                                  onToggleDone={(child) =>
+                                    void act(child, child.epic_id, child.status === "done" ? "new" : "done")
+                                  }
+                                  onDropBefore={(target, dragged) => void dropBefore(target, dragged)}
+                                  onDragStart={(event) => {
+                                    event.dataTransfer.setData(DRAG_TYPE, task.id);
+                                    // Moved within the Board; copied into the calendar as a work session.
+                                    event.dataTransfer.effectAllowed = "copyMove";
+                                    setBoardTaskDrag({
+                                      label: task.title,
+                                      color: epics.find((epic) => epic.id === task.epic_id)?.color ?? "var(--accent)",
+                                      grabOffsetPx: Math.max(
+                                        0,
+                                        event.clientY - event.currentTarget.getBoundingClientRect().top,
+                                      ),
+                                      durationHours: sessionHours(task.estimate_minutes),
+                                    });
+                                    setDraggedId(task.id);
+                                  }}
+                                />
+                              ))}
+                              {!lane.tasks.some((task) => task.status === status.id) && (
+                                <BoardDropIndicator
+                                  active={dropTarget === target}
+                                  label={dropTarget === target ? "Drop task here" : "No tasks"}
+                                />
+                              )}
+                            </BoardColumn>
+                          );
+                        })}
+                      </BoardGrid>
+                    )}
+                  </EpicLane>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
         {lifecycle === "active" && summary && !tasks.length && !loading && (
           <p className="planner-empty">No planner tasks yet. Use New task or add one inside an epic.</p>
         )}

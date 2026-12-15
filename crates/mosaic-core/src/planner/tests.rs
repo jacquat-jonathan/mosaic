@@ -4438,3 +4438,79 @@ fn a_task_written_before_dependencies_and_repeats_still_reads() {
     assert_eq!(task.recurrence_rule, None);
     assert_eq!(task.repeated_as, None);
 }
+
+#[test]
+fn task_spans_cover_planned_session_days_in_each_sessions_timezone() {
+    let mut store = in_memory();
+    let a = task(&mut store, None, None, "A");
+    let b = task(&mut store, None, None, "B");
+    let gone = task(&mut store, None, None, "Gone");
+    let quiet = task(&mut store, None, None, "No sessions");
+    let session =
+        |task_id: &str, all_day: bool, start: &str, end: &str, tz: &str| CreateWorkSession {
+            task_id: task_id.into(),
+            all_day,
+            start_value: start.into(),
+            end_value: end.into(),
+            timezone: tz.into(),
+        };
+    // 23:30 UTC on the 9th is already the 10th in Zurich, and the session ends at local midnight
+    // (exclusive), so it covers the 10th alone.
+    store
+        .create_work_session(session(
+            &a.id,
+            false,
+            "2026-03-09T23:30:00Z",
+            "2026-03-10T23:00:00Z",
+            "Europe/Zurich",
+        ))
+        .unwrap();
+    // An all-day session's end date is exclusive: the 12th to the 13th.
+    store
+        .create_work_session(session(
+            &a.id,
+            true,
+            "2026-03-12",
+            "2026-03-14",
+            "Europe/Zurich",
+        ))
+        .unwrap();
+    // A cancelled session that would have widened the span.
+    let cancelled = store
+        .create_work_session(session(&a.id, true, "2026-04-01", "2026-04-02", "UTC"))
+        .unwrap();
+    store
+        .cancel_work_session(&cancelled.id, cancelled.revision)
+        .unwrap();
+    store
+        .create_work_session(session(
+            &b.id,
+            false,
+            "2026-05-01T22:00:00-07:00",
+            "2026-05-01T23:00:00-07:00",
+            "America/Los_Angeles",
+        ))
+        .unwrap();
+    store
+        .create_work_session(session(&gone.id, true, "2026-06-01", "2026-06-02", "UTC"))
+        .unwrap();
+    let gone = store.archive_task(&gone.id, gone.revision).unwrap();
+    store.trash_task(&gone.id, gone.revision).unwrap();
+
+    let spans = store.task_spans().unwrap();
+    let by_task: std::collections::HashMap<_, _> =
+        spans.iter().map(|s| (s.task_id.as_str(), s)).collect();
+    assert_eq!(spans.len(), 2, "{spans:?}");
+    let a_span = by_task[a.id.as_str()];
+    assert_eq!(
+        (a_span.first_day.as_str(), a_span.last_day.as_str()),
+        ("2026-03-10", "2026-03-13")
+    );
+    assert_eq!(a_span.sessions, 2);
+    let b_span = by_task[b.id.as_str()];
+    assert_eq!(
+        (b_span.first_day.as_str(), b_span.last_day.as_str()),
+        ("2026-05-01", "2026-05-01")
+    );
+    assert!(!by_task.contains_key(quiet.id.as_str()));
+}

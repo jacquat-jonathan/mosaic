@@ -14,7 +14,11 @@ export interface BoardFilters {
   status: PlannerTaskStatus | "";
   /** An epic id, "__unassigned", or "" for every epic. */
   epic: string;
+  /** How the Board shows its tasks: status columns per epic, or bars on a timeline. */
+  layout: BoardLayout;
 }
+
+export type BoardLayout = "board" | "timeline";
 
 export interface BoardView extends BoardFilters {
   id: string;
@@ -23,13 +27,13 @@ export interface BoardView extends BoardFilters {
   epicTitle?: string;
 }
 
-export const NO_FILTERS: BoardFilters = { search: "", status: "", epic: "" };
+export const NO_FILTERS: BoardFilters = { search: "", status: "", epic: "", layout: "board" };
 const STATUSES: string[] = PLANNER_STATUSES.map((item) => item.id);
 const storageKey = (root: string) => vaultStorageKey("board-views", root);
 
-export const hasFilters = (f: BoardFilters) => !!(f.search.trim() || f.status || f.epic);
+export const hasFilters = (f: BoardFilters) => !!(f.search.trim() || f.status || f.epic || f.layout === "timeline");
 export const sameFilters = (a: BoardFilters, b: BoardFilters) =>
-  a.search.trim() === b.search.trim() && a.status === b.status && a.epic === b.epic;
+  a.search.trim() === b.search.trim() && a.status === b.status && a.epic === b.epic && a.layout === b.layout;
 
 function sanitize(raw: unknown): BoardView[] {
   if (!Array.isArray(raw)) return [];
@@ -46,6 +50,8 @@ function sanitize(raw: unknown): BoardView[] {
         search: typeof v.search === "string" ? v.search : "",
         status: STATUSES.includes(String(v.status)) ? (v.status as PlannerTaskStatus) : "",
         epic: typeof v.epic === "string" ? v.epic : "",
+        // Views saved before the timeline existed show the Board's columns.
+        layout: v.layout === "timeline" ? "timeline" : "board",
         ...(typeof v.epicTitle === "string" && v.epicTitle ? { epicTitle: v.epicTitle.slice(0, 200) } : {}),
       },
     ];
@@ -92,6 +98,7 @@ interface BoardViewsState {
   rename(id: string, name: string): boolean;
   remove(id: string): void;
   move(id: string, step: -1 | 1): void;
+  /** Applies a saved view; `null` clears the search and filters but keeps the layout. */
   apply(id: string | null): void;
 }
 
@@ -145,7 +152,11 @@ export const useBoardViews = create<BoardViewsState>((set, get) => {
     },
     apply: (id) => {
       const view = id ? get().views.find((other) => other.id === id) : null;
-      set({ filters: view ? { search: view.search, status: view.status, epic: view.epic } : NO_FILTERS });
+      set({
+        filters: view
+          ? { search: view.search, status: view.status, epic: view.epic, layout: view.layout }
+          : { ...NO_FILTERS, layout: get().filters.layout },
+      });
     },
   };
 });
@@ -154,7 +165,7 @@ export const useBoardViews = create<BoardViewsState>((set, get) => {
 export const activeView = (views: BoardView[], filters: BoardFilters) =>
   hasFilters(filters) ? (views.find((view) => sameFilters(view, filters)) ?? null) : null;
 
-/** What a view filters, in words: "Blocked · “login” · Epic: Billing". */
+/** What a view filters, in words: "Timeline · Blocked · “login” · Epic: Billing". */
 export function describeView(view: BoardFilters & { epicTitle?: string }): string {
   const status = PLANNER_STATUSES.find((item) => item.id === view.status)?.title ?? "";
   const epic = !view.epic
@@ -162,7 +173,14 @@ export function describeView(view: BoardFilters & { epicTitle?: string }): strin
     : view.epic === "__unassigned"
       ? "Unassigned"
       : `Epic: ${view.epicTitle ?? "another epic"}`;
-  return [status, view.search.trim() ? `“${view.search.trim()}”` : "", epic].filter(Boolean).join(" · ");
+  return [
+    view.layout === "timeline" ? "Timeline" : "",
+    status,
+    view.search.trim() ? `“${view.search.trim()}”` : "",
+    epic,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Shows the Board with its sidebar of saved views, applying `viewId` first when given (`null` clears the

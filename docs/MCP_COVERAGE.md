@@ -325,6 +325,7 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_move_todo_section` | excluded (personal UI grouping of the to-do list) | |
 | `planner_delete_todo_section` | excluded (personal UI grouping of the to-do list) | |
 | `planner_work_sessions` | `list_planner_work_sessions` |  |
+| `planner_task_spans` | excluded (the Board timeline's summary of each task's planned session days; agents read the sessions themselves with `list_planner_work_sessions`) | |
 | `planner_create_work_session` | `create_planner_work_session` |  |
 | `planner_update_work_session` | `update_planner_work_session` |  |
 | `planner_cancel_work_session` | `cancel_planner_work_session` |  |

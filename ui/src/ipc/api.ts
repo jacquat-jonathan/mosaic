@@ -258,6 +258,8 @@ export const api = {
     remindAt: string | null,
     generation = sessionGeneration(),
   ) => cmd.plannerSetTodoReminder(id, expectedRevision, remindAt, generation),
+  /** Days covered by each task's planned work sessions (the Board's timeline). */
+  plannerTaskSpans: (generation = sessionGeneration()) => cmd.plannerTaskSpans(generation),
   plannerWorkSessions: (taskId: string | null = null, includeCancelled = false, generation = sessionGeneration()) =>
     cmd.plannerWorkSessions(taskId, includeCancelled, generation),
   createPlannerWorkSession: (input: CreatePlannerWorkSession, generation = sessionGeneration()) =>

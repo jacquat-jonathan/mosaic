@@ -1261,3 +1261,43 @@ describe("browser mock planner vault sessions", () => {
     expect(await mockCommands.plannerTasks(true, true, current)).toHaveLength(before + 2);
   });
 });
+
+describe("planner task spans", () => {
+  it("cover each task's planned sessions on the days of their own timezone, like core", async () => {
+    const make = (title: string) =>
+      invoke<PlannerTask>("planner_create_task", {
+        input: {
+          epic_id: null,
+          parent_id: null,
+          title,
+          description: "",
+          status: "new",
+          due_date: null,
+          estimate_minutes: null,
+        },
+      });
+    const session = (task_id: string, all_day: boolean, start_value: string, end_value: string, timezone: string) =>
+      invoke<{ id: string; revision: number }>("planner_create_work_session", {
+        input: { task_id, all_day, start_value, end_value, timezone },
+      });
+    const a = await make("Spans A"),
+      b = await make("Spans B");
+    await session(a.id, false, "2026-03-09T23:30:00Z", "2026-03-10T23:00:00Z", "Europe/Zurich");
+    await session(a.id, true, "2026-03-12", "2026-03-14", "Europe/Zurich");
+    const cancelled = await session(a.id, true, "2026-04-01", "2026-04-02", "UTC");
+    await invoke("planner_cancel_work_session", { id: cancelled.id, expectedRevision: cancelled.revision });
+    await session(b.id, false, "2026-05-01T22:00:00-07:00", "2026-05-01T23:00:00-07:00", "America/Los_Angeles");
+    const spans =
+      await invoke<{ task_id: string; first_day: string; last_day: string; sessions: number }[]>("planner_task_spans");
+    expect(spans.find((span) => span.task_id === a.id)).toEqual({
+      task_id: a.id,
+      first_day: "2026-03-10",
+      last_day: "2026-03-13",
+      sessions: 2,
+    });
+    expect(spans.find((span) => span.task_id === b.id)).toMatchObject({
+      first_day: "2026-05-01",
+      last_day: "2026-05-01",
+    });
+  });
+});

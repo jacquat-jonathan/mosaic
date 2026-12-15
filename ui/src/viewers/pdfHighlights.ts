@@ -55,9 +55,25 @@ export function highlightsHeader(pdf: string, note: string, entries: Entry[], ma
   return `# Highlights: ${stemOf(pdf)}\n\nFrom ${link}\n\n`;
 }
 
+/**
+ * A quote line as Markdown that reads as the same text: what the PDF holds (its text layer can hold
+ * invisible text too) never becomes a link, tag, block id, HTML or a note for the AI, nor formatting.
+ * Characters that start such syntax are backslash-escaped, as are a leading list marker and the `(`
+ * that would make an escaped `]` a link's end for indexers that don't read escapes.
+ */
+export function escapeQuoteLine(line: string): string {
+  return line
+    .replace(/[\\`*_[\]<>#|~=$&^]|(?<=\])\(/g, "\\$&")
+    .replace(/^[-+]/, "\\$&")
+    .replace(/^(\d+)([.)])/, "$1\\$2");
+}
+
+/** The text of a quote line: Markdown's backslash escapes of ASCII punctuation undone. */
+export const unescapeQuoteLine = (line: string) => line.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+
 /** One highlight as written to the note: the quote, the page link, and a blank line. */
 export function highlightEntry(lines: string[], link: string): string {
-  return `${lines.map((line) => `> ${line}`).join("\n")}\n${link}\n\n`;
+  return `${lines.map((line) => `> ${escapeQuoteLine(line)}`).join("\n")}\n${link}\n\n`;
 }
 
 /** The highlights in a note: each quote whose next line links to a `#page=N`. */
@@ -67,7 +83,7 @@ export function parseHighlights(content: string): Highlight[] {
   for (const line of content.split(/\r\n?|\n/)) {
     const q = /^ {0,3}>\s?(.*)$/.exec(line);
     if (q) {
-      quote.push(q[1]);
+      quote.push(unescapeQuoteLine(q[1]));
       continue;
     }
     if (quote.length) {

@@ -6,7 +6,6 @@ import {
   countAiNotes,
   escapeAiNote,
   parseAiNotes,
-  stripAiNotes,
   unescapeAiNote,
 } from "./aiNotes";
 
@@ -19,13 +18,16 @@ test("a note is stored on one trimmed line that its text can never close", () =>
   expect(aiNoteText(line)).toBe("Shorten this --> and <!-- that -- a->b &gt; second line");
   expect(unescapeAiNote(escapeAiNote("a&#45;b"))).toBe("a&#45;b");
   expect(aiNoteLine("   ")).toBeNull();
-  expect(aiNoteLine("Quote it", "> ")).toBe("> <!-- ai: Quote it -->");
+  expect(aiNoteLine("Indented", "  ")).toBe("  <!-- ai: Indented -->");
 });
 
 test("only a whole comment line starting with ai: is a note", () => {
   expect(aiNoteText("<!-- ai: Fix the dates -->")).toBe("Fix the dates");
   expect(aiNoteText("  <!--ai:x-->  ")).toBe("x");
-  expect(aiNoteText("> <!-- ai: in a quote -->")).toBe("in a quote");
+  // A quoted line is quoted text, not a note.
+  expect(aiNoteText("> <!-- ai: in a quote -->")).toBeNull();
+  // The comment ends at its first `-->`: what follows is text, so the line is no note.
+  expect(aiNoteText("<!-- ai: x --> visible [[Link]] -->")).toBeNull();
   expect(aiNoteText("<!-- note: not for the AI -->")).toBeNull();
   expect(aiNoteText("Text <!-- ai: inline -->")).toBeNull();
   expect(aiNoteText("<!-- ai: x --> and more")).toBeNull();
@@ -56,7 +58,6 @@ test("notes are found with their line and the block they are above, not in code 
   expect(doc.slice(notes[0].from, notes[0].to)).toBe("<!-- ai: First -->");
   expect(countAiNotes(doc)).toBe(3);
   expect(countAiNotes("No notes")).toBe(0);
-  expect(stripAiNotes("<!-- ai: x -->\nKeep\n<!-- ai: y -->")).toBe("Keep\n");
 });
 
 test("the chat draft quotes the notes as data in a fence their text can't close", () => {

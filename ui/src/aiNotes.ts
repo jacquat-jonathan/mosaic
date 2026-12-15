@@ -1,8 +1,12 @@
 // Notes for the AI in a Markdown note: a line `<!-- ai: text -->` directly above the block it is about.
 // An HTML comment, so other Markdown apps hide it; Mosaic shows it as a slim "Note for the AI" bar.
 
-/** A whole line holding one note (inside a quote too): its markup before the comment, and the text. */
-export const AI_NOTE_LINE_RE = /^([ \t>]*)<!--[ \t]*ai:[ \t]*(.*?)[ \t]*-->[ \t]*$/;
+/**
+ * A whole line holding one note: its indentation before the comment, and the text. The comment ends at
+ * its first `-->`, as in HTML, so a line with text after that is no note. A line in a quote is quoted
+ * text (a PDF highlight, say), not a note.
+ */
+export const AI_NOTE_LINE_RE = /^([ \t]*)<!--[ \t]*ai:[ \t]*((?:(?!-->).)*?)[ \t]*-->[ \t]*$/;
 
 /**
  * Note text as it can sit inside the comment: one line, trimmed, and never `--` or `>`, which could
@@ -21,7 +25,7 @@ export function unescapeAiNote(text: string): string {
   return text.replace(/&#45;/g, "-").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
-/** The line that stores `text`, or null when there is no text. `prefix` keeps a quote's `> ` markup. */
+/** The line that stores `text`, or null when there is no text. `prefix` keeps the line's indentation. */
 export function aiNoteLine(text: string, prefix = ""): string | null {
   const escaped = escapeAiNote(text);
   return escaped ? `${prefix}<!-- ai: ${escaped} -->` : null;
@@ -95,18 +99,6 @@ export function parseAiNotes(doc: string): AiNote[] {
 
 /** How many notes for the AI `doc` holds; cheap when it holds none. */
 export const countAiNotes = (doc: string) => (doc.includes("<!--") ? parseAiNotes(doc).length : 0);
-
-/** The text of `doc` with every note line removed (with its line break). */
-export function stripAiNotes(doc: string): string {
-  const notes = parseAiNotes(doc);
-  let out = "";
-  let at = 0;
-  for (const n of notes) {
-    out += doc.slice(at, n.from);
-    at = Math.min(doc.length, n.to + 1);
-  }
-  return out + doc.slice(at);
-}
 
 /** A fence for quoting `text` that no backtick run inside it can close. */
 function fenceFor(text: string): string {

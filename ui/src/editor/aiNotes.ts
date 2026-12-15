@@ -2,7 +2,7 @@
 // adding, editing and removing notes, and the note toolbar's "AI notes" menu.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
+import type { ChangeSet, EditorState, Text } from "@codemirror/state";
 import { EditorView, WidgetType } from "@codemirror/view";
 import { createElement } from "react";
 import { Bot } from "lucide-react";
@@ -58,6 +58,23 @@ export function removeAiNoteAt(view: EditorView, from: number): boolean {
   removeLine(view, note.from, note.to);
   view.focus();
   return true;
+}
+
+/** Markup that makes or unmakes a note for the AI: a comment, or a fence or frontmatter line around it. */
+const NOTE_MARKUP_RE = /<!--|-->|```|~~~|^(?:---|\.\.\.)/m;
+
+/**
+ * Whether `changes` (from `before` to `after`) can have added or removed a note for the AI: some line
+ * they touched holds note, fence or frontmatter markup before or after. Typing elsewhere can't, so the
+ * note needn't be scanned again on every key.
+ */
+export function aiNotesMayChange(changes: ChangeSet, before: Text, after: Text): boolean {
+  const lines = (doc: Text, from: number, to: number) => doc.sliceString(doc.lineAt(from).from, doc.lineAt(to).to);
+  let may = false;
+  changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    may ||= NOTE_MARKUP_RE.test(lines(before, fromA, toA)) || NOTE_MARKUP_RE.test(lines(after, fromB, toB));
+  });
+  return may;
 }
 
 /** A `<!-- ai: … -->` line in live preview: the note, with Edit and Remove. */

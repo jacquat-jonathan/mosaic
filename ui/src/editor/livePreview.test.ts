@@ -3,6 +3,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { cursorCharLeft } from "@codemirror/commands";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
 import { blockRenderers } from "./blocks";
@@ -624,12 +625,13 @@ test("a note for the AI shows as a bar with Edit and Remove, and the caret steps
     const bar = view.dom.querySelector<HTMLElement>(".cm-ai-note")!;
     expect(bar.textContent).toContain("Note for the AI:Make this > shorter");
     expect(view.dom.textContent).not.toContain("<!--");
-    // The note stays drawn with the caret right below it, and arrows skip its source.
+    // The note stays drawn with the caret right below it, and arrows skip its source and the line break
+    // before it, so the caret never rests at the start of its line.
     const below = doc.indexOf("The paragraph.");
     view.dispatch({ selection: { anchor: below } });
     expect(view.dom.querySelector(".cm-ai-note")).not.toBeNull();
-    expect(view.moveByChar(EditorSelection.cursor(below), false).head).toBe(doc.indexOf(note));
-    expect(view.moveByChar(EditorSelection.cursor(doc.indexOf(note)), true).head).toBe(below);
+    expect(view.moveByChar(EditorSelection.cursor(below), false).head).toBe(doc.indexOf(note) - 1);
+    expect(view.moveByChar(EditorSelection.cursor(doc.indexOf(note) - 1), true).head).toBe(below);
 
     vi.spyOn(useUi.getState(), "askText").mockResolvedValueOnce("Make it -- punchy");
     const [edit, remove] = [...view.dom.querySelectorAll<HTMLButtonElement>(".cm-ai-note button")];
@@ -640,6 +642,34 @@ test("a note for the AI shows as a bar with Edit and Remove, and the caret steps
     expect(remove.isConnected).toBe(false);
   } finally {
     vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+
+test("typing next to a note for the AI's hidden line never changes the note", () => {
+  const note = "<!-- ai: Keep me -->";
+  const type = (view: EditorView, text: string) =>
+    view.dispatch({ ...view.state.replaceSelection(text), userEvent: "input.type" });
+  // ArrowLeft from the block below, then typing: the text goes on the line above.
+  let view = tableView(`Intro\n${note}\nThe paragraph.\n`);
+  try {
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("The paragraph.") } });
+    expect(cursorCharLeft(view)).toBe(true);
+    type(view, "!");
+    expect(view.state.doc.toString()).toBe(`Intro!\n${note}\nThe paragraph.\n`);
+  } finally {
+    view.destroy();
+  }
+  // At the very top of the note the caret can rest before the note: typing gets a line of its own.
+  view = tableView(`${note}\nThe paragraph.\n`);
+  try {
+    view.dispatch({ selection: { anchor: 0 } });
+    type(view, "H");
+    type(view, "i");
+    expect(view.state.doc.toString()).toBe(`Hi\n${note}\nThe paragraph.\n`);
+    expect(view.state.selection.main.head).toBe(2);
+    expect(view.dom.querySelector(".cm-ai-note")).not.toBeNull();
+  } finally {
     view.destroy();
   }
 });

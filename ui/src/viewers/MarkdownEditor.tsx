@@ -21,7 +21,7 @@ import { prefs } from "../state/settings";
 import { Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import { countAiNotes } from "../aiNotes";
-import { aiNotesMenu } from "../editor/aiNotes";
+import { aiNotesMayChange, aiNotesMenu } from "../editor/aiNotes";
 import { attachmentDir, importPastedImages, pastedImages } from "./paste";
 import "./sourceControls.css";
 import "../editor/editorControls.css";
@@ -142,7 +142,8 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
       EditorView.updateListener.of((update) => {
         // With the note in two panes, commands act on the one used last.
         if (update.focusChanged && update.view.hasFocus) setNoteView(path, update.view);
-        if (update.docChanged) setAiNotes(countAiNotes(update.state.doc.toString()));
+        if (update.docChanged && aiNotesMayChange(update.changes, update.startState.doc, update.state.doc))
+          setAiNotes(countAiNotes(update.state.doc.toString()));
         if (!update.docChanged && !update.selectionSet) return;
         const next = toolbarState(update.state);
         setToolbar((current) => (current.block === next.block && current.list === next.list ? current : next));

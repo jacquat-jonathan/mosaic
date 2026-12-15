@@ -242,6 +242,9 @@ test("note formatting preserves selection, undo, toolbar keys and cancelled-link
   await page.keyboard.press("ArrowRight");
   await expect(toolbar.getByRole("button", { name: "Italic (⌘I)", exact: true })).toBeFocused();
   await page.keyboard.press("End");
+  await expect(toolbar.getByRole("button", { name: "Add note for the AI", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
   await expect(toolbar.getByRole("button", { name: "Link to a Mosaic note", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(editor).toBeFocused();

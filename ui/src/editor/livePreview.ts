@@ -2,7 +2,7 @@
 // selection is, so the file on disk stays plain Markdown while the screen reads like a document.
 
 import {
-  type EditorState,
+  EditorState,
   Prec,
   StateEffect,
   StateField,
@@ -133,6 +133,8 @@ interface Blocks {
   bodyStart: number;
   /** Rendered tables (with their widths line) and notes for the AI: the caret never rests inside their source. */
   atomic: DecorationSet;
+  /** Where each note for the AI's line starts. */
+  noteStarts: number[];
 }
 
 /** A footnote reference `[^id]`, or a definition `[^id]:` when it starts a line. */
@@ -164,8 +166,13 @@ function buildBlocks(state: EditorState): Blocks {
   const out: Range<Decoration>[] = [];
   const blocked: Span[] = [];
   const code: Span[] = [];
-  /** Notes for the AI: their line and its line break move as one unit. */
+  /**
+   * Notes for the AI: their line with the line breaks around it move as one unit, so the caret steps from
+   * the line above to the line below and never rests at the start of the note, where typing would turn
+   * it into text.
+   */
   const notes: Range<Decoration>[] = [];
+  const noteStarts: number[] = [];
 
   let bodyStart = 0;
   const head = doc.sliceString(0, Math.min(doc.length, 64 * 1024));
@@ -304,7 +311,10 @@ function buildBlocks(state: EditorState): Blocks {
           if (text !== null && !inside(blocked, first.from, first.to)) {
             out.push(Decoration.replace({ widget: new AiNoteWidget(text), block: true }).range(first.from, first.to));
             blocked.push({ from: first.from, to: first.to });
-            notes.push(hide.range(first.from, Math.min(doc.length, first.to + 1)));
+            // Not over the line break that ends frontmatter: the caret would rest on its closing fence.
+            const start = first.from > bodyStart ? first.from - 1 : first.from;
+            notes.push(hide.range(start, Math.min(doc.length, first.to + 1)));
+            noteStarts.push(first.from);
           }
           return false;
         }
@@ -321,7 +331,7 @@ function buildBlocks(state: EditorState): Blocks {
   const atomic: Range<Decoration>[] = [...notes];
   for (const iter = decorations.iter(); iter.value; iter.next())
     if (iter.value.spec.widget instanceof TableWidget) atomic.push(iter.value.range(iter.from, iter.to));
-  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(atomic, true) };
+  return { decorations, blocked, code, bodyStart, atomic: Decoration.set(atomic, true), noteStarts };
 }
 
 /**
@@ -823,6 +833,24 @@ const tableKeyboardFocus = ViewPlugin.define((view) => {
 const hiddenSource = EditorView.atomicRanges.of((view) => view.state.field(blockField).atomic);
 const hiddenMarkers = EditorView.atomicRanges.of((view) => view.plugin(inlinePlugin)?.markers ?? Decoration.none);
 
+/**
+ * Input at the very start of a note for the AI's line (where the caret can still rest at the top of the
+ * note or right after frontmatter) would make the note part of a paragraph: it gets a line of its own
+ * above the note instead, with the caret at its end.
+ */
+const keepNotesWhole = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent("input")) return tr;
+  const starts = tr.startState.field(blockField, false)?.noteStarts;
+  if (!starts?.length) return tr;
+  const breaks: number[] = [];
+  tr.changes.iterChanges((fromA, toA, _fromB, toB, inserted) => {
+    if (fromA !== toA || !inserted.length || !starts.includes(fromA)) return;
+    if (inserted.sliceString(inserted.length - 1) !== "\n") breaks.push(toB);
+  });
+  if (!breaks.length) return tr;
+  return [tr, { changes: breaks.map((at) => ({ from: at, insert: "\n" })), sequential: true }];
+});
+
 /** The hidden state marker that ends (`side` -1) or starts (`side` 1) at the caret, if any. */
 function markerAtCaret(view: EditorView, side: -1 | 1): Span | null {
   const range = view.state.selection.main;
@@ -868,6 +896,7 @@ export function livePreview(): Extension {
     inlinePlugin,
     hiddenSource,
     hiddenMarkers,
+    keepNotesWhole,
     markerKeys,
     linkClicks,
     themeRedraw,

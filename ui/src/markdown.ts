@@ -113,9 +113,16 @@ let aiNotesShown = true;
 export const aiNote: TokenizerAndRendererExtension = {
   name: "aiNote",
   level: "block",
-  start: (src) => src.match(/^[ \t]*<!--[ \t]*ai:/m)?.index,
+  // Where a paragraph's text gives way to a note: only at a line start. marked passes the text from its
+  // second character, so a match at 0 would split `\<!-- ai: …` or `x<!-- ai: …` after one character.
+  start: (src) => {
+    const at = src.search(/\n[ \t]*<!--[ \t]*ai:/);
+    return at < 0 ? undefined : at + 1;
+  },
   tokenizer(src) {
-    const m = /^[ \t]{0,3}<!--[ \t]*ai:[ \t]*(.*?)[ \t]*-->[ \t]*(?:\n|$)/.exec(src);
+    // Not in a quote, where it is quoted text (see AI_NOTE_LINE_RE); the comment ends at its first `-->`.
+    if (this.lexer.state.inBlockquote) return undefined;
+    const m = /^[ \t]{0,3}<!--[ \t]*ai:[ \t]*((?:(?!-->).)*?)[ \t]*-->[ \t]*(?:\n|$)/.exec(src);
     return m ? { type: "aiNote", raw: m[0], text: unescapeAiNote(m[1]) } : undefined;
   },
   renderer: (t) =>
@@ -148,7 +155,9 @@ export const footnoteRef: TokenizerAndRendererExtension = {
     return at < 0 ? undefined : at;
   },
   tokenizer(src) {
-    const m = /^\[\^([^\]\s^]+)\]/.exec(src);
+    // Not the text of a link (`[^x](url)`, `[^x][ref]`): marked's link tokenizer takes those. Another
+    // reference right after (`[^1][^2]`) is no link.
+    const m = /^\[\^([^\]\s^]+)\](?!\(|\[(?!\^))/.exec(src);
     return m ? { type: "footnoteRef", raw: m[0], id: m[1] } : undefined;
   },
   renderer(t) {

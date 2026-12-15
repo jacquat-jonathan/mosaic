@@ -61,3 +61,27 @@ test("notes for the AI show as an aside in the app and are left out of exports",
   // Other comments stay comments.
   expect(markdownToHtml("<!-- plain -->\nText")).not.toContain("aside");
 });
+
+test("a note for the AI ends at its first `-->`, and a quoted one is quoted text", () => {
+  const early = dom(renderMarkdown("<!-- ai: x --> visible [[Link]] -->\n\nAfter."));
+  expect(early.querySelector("aside")).toBeNull();
+  const quoted = dom(renderMarkdown("> <!-- ai: quoted -->\n> Quote."));
+  expect(quoted.querySelector("aside")).toBeNull();
+  expect(quoted.querySelector("blockquote")?.textContent).toContain("Quote.");
+  // Only a whole line: text before the comment keeps it in the paragraph.
+  expect(dom(renderMarkdown("x<!-- ai: y -->\nMore")).querySelector("aside")).toBeNull();
+  expect(dom(renderMarkdown("Text\n<!-- ai: y -->\nMore")).querySelector("aside")?.textContent).toContain("y");
+});
+
+test("a reference that is a link's text stays a link; adjacent references both count", () => {
+  const md =
+    "See [^caret](https://example.test/c) and [^x][ref], then a[^1][^2].\n\n" +
+    "[ref]: https://example.test/r\n[^caret]: C\n[^x]: X\n[^1]: One\n[^2]: Two";
+  const host = dom(renderMarkdown(md));
+  const links = [...host.querySelectorAll(":scope > p a:not([data-footnote-ref])")];
+  expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    ["^caret", "https://example.test/c"],
+    ["^x", "https://example.test/r"],
+  ]);
+  expect([...host.querySelectorAll("sup.footnote-ref a")].map((a) => a.textContent)).toEqual(["1", "2"]);
+});

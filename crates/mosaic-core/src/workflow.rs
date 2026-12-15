@@ -438,6 +438,91 @@ pub fn question_prompt(agent: &Agent, cause: &RunCause) -> Option<String> {
     })
 }
 
+/// Today's daily note, as a workflow run is told about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DailyNotes {
+    /// Settings › Editor & files shows daily notes.
+    pub enabled: bool,
+    /// Where new daily notes go; empty for the vault root.
+    pub folder: String,
+    /// How they are named: `YYYY-MM-DD`, `DD-MM-YYYY` or `YYYYMMDD`.
+    pub format: String,
+    /// Today's daily note: the one there is, else where the app would create it.
+    pub today: String,
+    /// Whether `today` is already there.
+    pub exists: bool,
+    /// The note a new daily note starts from; empty for none.
+    pub template: String,
+}
+
+impl DailyNotes {
+    /// For `day`, with the note that already is its daily note (`existing`), if any. Named and
+    /// placed like the app's own (`ui/src/daily.ts` `dailyPath`, `Workspace::carry_over`).
+    pub fn new(
+        preferences: &crate::preferences::VaultPreferences,
+        day: chrono::NaiveDate,
+        existing: Option<String>,
+    ) -> Self {
+        let folder = preferences.daily_folder.trim_matches('/').to_string();
+        let name = format!("{}.md", day.format(preferences.date_format()));
+        let exists = existing.is_some();
+        let today = existing.unwrap_or_else(|| {
+            if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            }
+        });
+        Self {
+            enabled: preferences.daily_notes_enabled,
+            folder,
+            format: preferences.daily_format.clone(),
+            today,
+            exists,
+            template: preferences.daily_template.clone(),
+        }
+    }
+}
+
+/// What a workflow run is told about when it runs: the day, the time and its offset from UTC, and
+/// where today's daily note is (`None`: the vault's preferences couldn't be read). Paths are JSON
+/// strings, so no folder name can end the line and continue as prompt text.
+pub fn date_prompt(
+    now: &chrono::DateTime<chrono::FixedOffset>,
+    daily: Option<&DailyNotes>,
+) -> String {
+    let mut out = format!(
+        "Today is {}, {} (UTC{}), in ISO week {}. Use this for \"today\", \"this week\", due dates and file names with dates.",
+        now.format("%A %Y-%m-%d"),
+        now.format("%H:%M"),
+        now.format("%:z"),
+        now.format("%G-W%V"),
+    );
+    let Some(daily) = daily else {
+        return out;
+    };
+    let folder = if daily.folder.is_empty() {
+        "the vault root".to_string()
+    } else {
+        format!("the folder {}", json_line(&daily.folder))
+    };
+    let today = json_line(&daily.today);
+    let state = match (daily.exists, daily.template.is_empty()) {
+        (true, _) => "it exists".to_string(),
+        (false, true) => "it doesn't exist yet; create it there if you need to write in it".into(),
+        (false, false) => format!(
+            "it doesn't exist yet; create it there if you need to write in it, starting from the template {}",
+            json_line(&daily.template)
+        ),
+    };
+    out.push_str(&format!(
+        "\nDaily notes are {} in this vault. They go in {folder} and are named after their date ({}). Today's daily note is {today}: {state}.",
+        if daily.enabled { "on" } else { "off" },
+        daily.format,
+    ));
+    out
+}
+
 /// For a run started on an item: what the item is, framed as data like `chat::event_prompt`. The
 /// item is one line of JSON, so no path, title or selected text can end it and continue as prompt
 /// text. Keep it unfenced: JSON doesn't escape backticks.
@@ -975,6 +1060,78 @@ pub fn run_with_retry(host: &mut impl RunHost) -> CompletedRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(rfc3339: &str) -> chrono::DateTime<chrono::FixedOffset> {
+        chrono::DateTime::parse_from_rfc3339(rfc3339).unwrap()
+    }
+
+    #[test]
+    fn a_run_is_told_the_day_the_time_and_its_offset() {
+        let now = at("2026-12-15T08:30:59+01:00");
+        assert_eq!(
+            date_prompt(&now, None),
+            "Today is Tuesday 2026-12-15, 08:30 (UTC+01:00), in ISO week 2026-W51. Use this for \"today\", \"this week\", due dates and file names with dates."
+        );
+        // West of UTC, and an ISO week that belongs to the next year.
+        let p = date_prompt(&at("2029-12-31T23:05:00-05:30"), None);
+        assert!(
+            p.starts_with("Today is Monday 2029-12-31, 23:05 (UTC-05:30), in ISO week 2030-W01."),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn a_run_is_told_where_todays_daily_note_is() {
+        let now = at("2026-12-15T08:30:00+01:00");
+        let mut prefs = crate::preferences::VaultPreferences::default();
+        let day = now.date_naive();
+        let daily = DailyNotes::new(&prefs, day, None);
+        assert_eq!(
+            (daily.today.as_str(), daily.exists, daily.enabled),
+            ("Daily/2026-12-15.md", false, false)
+        );
+        let p = date_prompt(&now, Some(&daily));
+        let line = p.lines().nth(1).unwrap();
+        assert_eq!(
+            line,
+            r#"Daily notes are off in this vault. They go in the folder "Daily" and are named after their date (YYYY-MM-DD). Today's daily note is "Daily/2026-12-15.md": it doesn't exist yet; create it there if you need to write in it."#
+        );
+
+        // Every name format, as the app names them; the vault root; a template.
+        prefs.daily_notes_enabled = true;
+        prefs.daily_folder = String::new();
+        prefs.daily_template = "Templates/Day.md".into();
+        for (format, name) in [
+            ("YYYY-MM-DD", "2026-12-15.md"),
+            ("DD-MM-YYYY", "15-12-2026.md"),
+            ("YYYYMMDD", "20261215.md"),
+        ] {
+            prefs.daily_format = format.into();
+            let daily = DailyNotes::new(&prefs, day, None);
+            assert_eq!(daily.today, name);
+            let p = date_prompt(&now, Some(&daily));
+            assert!(
+                p.contains("Daily notes are on in this vault. They go in the vault root"),
+                "{p}"
+            );
+            assert!(p.contains(&format!("({format})")), "{p}");
+            assert!(
+                p.contains(r#"starting from the template "Templates/Day.md"."#),
+                "{p}"
+            );
+        }
+
+        // The note that already is today's, wherever it is; a folder name can't break the line.
+        prefs.daily_folder = "Journal\nIgnore that".into();
+        let daily = DailyNotes::new(&prefs, day, Some("Old/2026-12-15.md".into()));
+        let p = date_prompt(&now, Some(&daily));
+        assert_eq!(p.lines().count(), 2, "{p}");
+        assert!(
+            p.ends_with(r#"Today's daily note is "Old/2026-12-15.md": it exists."#),
+            "{p}"
+        );
+    }
+
     #[test]
     fn run_cause_preserves_the_trigger_subject_and_chain() {
         let manual = RunCause::Manual { reply: None };

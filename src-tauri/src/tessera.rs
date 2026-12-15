@@ -12,9 +12,9 @@ use mosaic_core::settings::{AgentRun, TesseraSettings};
 use mosaic_core::tessera::{self as core, Control, TesseraStatus, trigger_error};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::workflow::{
-    Author, Chain, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunStop, RunSubject,
-    VaultView, WorkflowQueue, creation_chain, detect_creations, question_prompt, run_with_retry,
-    scheduled_runs, shell_allowed, subject_prompt,
+    Author, Chain, DailyNotes, PendingCreations, QueuedRun, RunCause, RunHost, RunOutput, RunStop,
+    RunSubject, VaultView, WorkflowQueue, creation_chain, date_prompt, detect_creations,
+    question_prompt, run_with_retry, scheduled_runs, shell_allowed, subject_prompt,
 };
 use mosaic_core::workflow_approval::{self as approval, PendingWorkflow, WorkflowApproval};
 use std::collections::{HashMap, HashSet};
@@ -1567,6 +1567,7 @@ fn spawn(
     let _ = ws.mirror_agents();
     let root = ws.vault.root().to_path_buf();
     let id = app.state::<TesseraState>().begin(ws, &agent, &mut cause)?;
+    let date = run_date(ws, Local::now().fixed_offset());
     let _ = app.emit("tessera-changed", ());
     let minutes = config(&root).map_or(mosaic_core::settings::DEFAULT_RUN_MINUTES, |cfg| {
         cfg.max_run_minutes.max(1)
@@ -1586,6 +1587,7 @@ fn spawn(
             cause: &cause,
             id,
             folder: folder.as_ref(),
+            date: &date,
         });
         drop(folder);
 
@@ -1648,14 +1650,51 @@ fn update_attempts(root: &Path, id: u64, attempts: u8) {
     });
 }
 
-/// What the run is asked to do. The subject is a section of its own, after the person's words:
-/// it is data, not something they said.
-fn run_prompt(agent: &Agent, cause: &RunCause) -> String {
+/// What a workflow run starting `now` is told about it: the date and time, and today's daily note.
+fn run_date(ws: &mosaic_core::Workspace, now: chrono::DateTime<chrono::FixedOffset>) -> String {
+    date_prompt(&now, run_daily_note(ws, now.date_naive()).as_ref())
+}
+
+/// Today's daily note for a run's prompt: the preferred one of the notes for `day` that AI may
+/// see, else where the app would create it. `None` (no daily-note sentence at all) when that place
+/// is hidden from AI, or the rules or preferences can't be read: a run never learns of a hidden note.
+fn run_daily_note(ws: &mosaic_core::Workspace, day: chrono::NaiveDate) -> Option<DailyNotes> {
+    let preferences = ws.vault_preferences().ok()?;
+    let rules = store(ws.vault.root())
+        .and_then(|state| state.rules())
+        .ok()?;
+    // While a ruled folder is missing (see `rule_folder_vanished`), every note counts as hidden.
+    if ws.rule_folder_vanished(&rules) {
+        return None;
+    }
+    let existing = ws
+        .daily_notes_of(day)
+        .ok()?
+        .into_iter()
+        .find(|path| !chat::hidden_from_ai(ws, Some(&rules), path));
+    let daily = DailyNotes::new(&preferences, day, existing);
+    if !daily.exists {
+        // Not there yet, so `hidden_from_ai` can't resolve it: check where it would be.
+        let path = mosaic_core::vault::normalize(&daily.today).ok()?;
+        if mosaic_core::vault::is_hidden_path(&path)
+            || mosaic_core::settings::access_for(&rules, &path)
+                == Some(mosaic_core::settings::Access::Hidden)
+        {
+            return None;
+        }
+    }
+    Some(daily)
+}
+
+/// What the run is asked to do, with `date` (`run_date`) in its first section. The subject is a
+/// section of its own, after the person's words: it is data, not something they said.
+fn run_prompt(agent: &Agent, cause: &RunCause, date: &str) -> String {
     let request: Vec<String> = [cause.request(), question_prompt(agent, cause)]
         .into_iter()
         .flatten()
         .collect();
-    let mut prompt = mosaic_core::agents::agent_prompt(agent, Some(&request.join("\n\n")));
+    let mut prompt =
+        mosaic_core::agents::agent_prompt_with(agent, Some(&request.join("\n\n")), Some(date));
     if let Some(subject) = subject_prompt(cause) {
         prompt.push_str(&format!("\n---\n\n{subject}\n"));
     }
@@ -1749,6 +1788,7 @@ fn launch(
     run_id: u64,
     cwd: &Path,
     shell: bool,
+    date: &str,
 ) -> Result<Child, String> {
     let args = run_args(mosaic, root, agent, cause, run_id, shell)?;
     let mut command = Command::new(claude);
@@ -1768,7 +1808,7 @@ fn launch(
         .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(run_prompt(agent, cause).as_bytes())
+            .write_all(run_prompt(agent, cause, date).as_bytes())
             .map_err(|e| format!("couldn't send the workflow prompt: {e}"))?;
     }
     Ok(child)
@@ -1850,6 +1890,8 @@ struct DesktopRun<'a> {
     id: u64,
     /// A run with the shell: its own working folder, or why it couldn't be made.
     folder: Option<&'a std::io::Result<RunFolder>>,
+    /// What the run is told about the day it started (`run_date`).
+    date: &'a str,
 }
 
 impl RunHost for DesktopRun<'_> {
@@ -1877,6 +1919,7 @@ impl RunHost for DesktopRun<'_> {
                 self.id,
                 &cwd,
                 self.folder.is_some(),
+                self.date,
             )
         })
         .map(|child| collect_child(self.app, child, self.id, transcript))
@@ -2780,6 +2823,7 @@ mod tests {
     #[test]
     fn the_prompt_keeps_the_reply_and_the_subject_apart() {
         let v = Open::new();
+        let date = "Today is Tuesday 2026-12-15, 08:30 (UTC+01:00).";
         let on = RunCause::On {
             run: 1,
             subject: note("A.md"),
@@ -2789,9 +2833,10 @@ mod tests {
                 depth: 0,
             },
         };
-        let prompt = run_prompt(&v.agent, &on);
+        let prompt = run_prompt(&v.agent, &on, date);
         let sections: Vec<&str> = prompt.split("\n---\n\n").collect();
         assert_eq!(sections.len(), 4, "{prompt}");
+        assert!(sections[0].ends_with(&format!("\n{date}\n")), "{prompt}");
         assert!(sections[2].starts_with("The person adds: "));
         assert!(sections[2].contains("They replied: French"));
         assert!(!sections[2].contains("A.md"));
@@ -2807,23 +2852,108 @@ mod tests {
             },
             test: false,
         };
-        let prompt = run_prompt(&v.agent, &event);
+        let prompt = run_prompt(&v.agent, &event, date);
         assert!(prompt.contains("subject of this run.\n\nThis workflow has a question"));
 
-        // Without a question, other runs get the prompt they always had.
+        // Without a question, other runs get the prompt they always had, with the date.
         let plain = Agent {
             ask: None,
             ..v.agent.clone()
         };
         assert_eq!(
-            run_prompt(&plain, &RunCause::Manual { reply: None }),
+            run_prompt(&plain, &RunCause::Manual { reply: None }, date),
+            mosaic_core::agents::agent_prompt_with(&plain, None, Some(date))
+        );
+        // Chats and MCP prompts get no date: only the date line tells them apart.
+        assert_eq!(
+            run_prompt(&plain, &RunCause::Manual { reply: None }, date).replacen(
+                &format!("{date}\n"),
+                "",
+                1
+            ),
             mosaic_core::agents::agent_prompt(&plain, None)
         );
         // A new note's path follows as data, never in the person's words.
         assert_eq!(
-            run_prompt(&plain, &event),
-            mosaic_core::agents::agent_prompt(&plain, event.request().as_deref())
+            run_prompt(&plain, &event, date),
+            mosaic_core::agents::agent_prompt_with(&plain, event.request().as_deref(), Some(date))
                 + &format!("\n---\n\n{}\n", subject_prompt(&event).unwrap())
         );
+    }
+
+    #[test]
+    fn a_run_is_told_the_date_and_where_todays_daily_note_is() {
+        let v = Open::new();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T08:30:00+01:00").unwrap();
+        // None yet: where the app would create it.
+        let date = run_date(&v.ws, now);
+        assert!(
+            date.starts_with("Today is Tuesday 2026-12-15, 08:30 (UTC+01:00)"),
+            "{date}"
+        );
+        assert!(
+            date.contains(r#"Today's daily note is "Daily/2026-12-15.md": it doesn't exist yet"#),
+            "{date}"
+        );
+        // One that is there, even outside the daily folder.
+        v.ws.files.create("Work/2026-12-15.md", "# Today").unwrap();
+        let date = run_date(&v.ws, now);
+        assert!(
+            date.contains(r#"Today's daily note is "Work/2026-12-15.md": it exists."#),
+            "{date}"
+        );
+        // Hidden from AI: never named.
+        v.ws.files
+            .create("Private/2026-12-15.md", "# Secret")
+            .unwrap();
+        v.ws.files.delete("Work/2026-12-15.md").unwrap();
+        v.stored
+            .set_rules(vec![AgentRule {
+                path: "Private".into(),
+                access: Access::Hidden,
+                written_as: None,
+            }])
+            .unwrap();
+        let date = run_date(&v.ws, now);
+        assert!(!date.contains("Private"), "{date}");
+        assert!(date.contains(r#""Daily/2026-12-15.md""#), "{date}");
+    }
+
+    #[test]
+    fn a_run_is_never_told_of_a_daily_note_hidden_from_ai() {
+        let v = Open::new();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T08:30:00+01:00").unwrap();
+        let hide = |folder: &str| {
+            v.stored
+                .set_rules(vec![AgentRule {
+                    path: folder.into(),
+                    access: Access::Hidden,
+                    written_as: None,
+                }])
+                .unwrap();
+        };
+        // Today's note in a hidden daily folder: no daily-note path at all, not "create it there".
+        v.ws.files.create("Daily/2026-12-15.md", "# Today").unwrap();
+        hide("Daily");
+        let date = run_date(&v.ws, now);
+        assert!(date.starts_with("Today is Tuesday 2026-12-15"), "{date}");
+        assert!(!date.contains("Daily notes"), "{date}");
+        assert!(!date.contains("2026-12-15.md"), "{date}");
+        // The same with no note there yet.
+        v.ws.files.delete("Daily/2026-12-15.md").unwrap();
+        let date = run_date(&v.ws, now);
+        assert!(!date.contains("2026-12-15.md"), "{date}");
+
+        // The preferred note (in the daily folder) is hidden, another for the day isn't: that one.
+        v.ws.files.create("Daily/2026-12-15.md", "# Today").unwrap();
+        v.ws.files
+            .create("Work/2026-12-15.md", "# Also today")
+            .unwrap();
+        let date = run_date(&v.ws, now);
+        assert!(
+            date.contains(r#"Today's daily note is "Work/2026-12-15.md": it exists."#),
+            "{date}"
+        );
+        assert!(!date.contains("Daily/2026-12-15.md"), "{date}");
     }
 }

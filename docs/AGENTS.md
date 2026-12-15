@@ -343,7 +343,8 @@ write the annotation by hand.
 
 `file_history` lists the versions Mosaic kept of a file; `read_version` shows one without restoring it,
 and `restore_version` puts it back. `list_ai_activity` is the person's AI activity log: changes made by
-agents and the command line, newest first. `undo_change` reverses one of them (an edit, a new file, a
+agents and the command line, newest first; with `since` (a date like `2026-10-04`, from its start in
+local time, or an RFC 3339 time), only those made at or after it. `undo_change` reverses one of them (an edit, a new file, a
 deletion or a move). Undoing is a change like any other: in a folder the person reviews, or outside the
 folders you may change, it becomes a proposal. It is refused with `conflict` when the file changed
 again since.
@@ -360,6 +361,10 @@ Tessera runs the person's workflows (agents with a `schedule` or `on` events) in
 A workflow runs on its own (schedule, event or `run_agent` request) only after the person allowed its
 definition in the app on this Mac; until then, and after any change made outside their own edits in
 Mosaic, those runs are skipped, while the person can still start it by hand.
+A workflow run's prompt starts with the date and time it started (with the offset from UTC and the
+ISO week, e.g. 2026-W51) and today's daily note: whether daily notes are on, their folder, how they
+are named, and the path of today's (it may not exist yet). Use them for "today", "this week" and
+dated file names instead of guessing.
 `get_tessera_status` needs the `mosaic` command at the app's version to see the run history (an
 older one shows no runs). It shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run

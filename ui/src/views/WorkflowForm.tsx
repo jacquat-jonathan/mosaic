@@ -22,6 +22,7 @@ import {
 } from "./workflowPresentation";
 import { viewPath } from "./specialTabs";
 import { DesignSystemScope } from "./DesignSystemScope";
+import { templatePermissions, templateSource, type WorkflowTemplate } from "../workflows/gallery";
 import "./workflowEditor.css";
 
 // Unlike the editor's FRONTMATTER_RE, this also matches fences with nothing between them.
@@ -124,7 +125,34 @@ const SHELL_WITH_EVENTS = `Turn off shell commands or note-created triggers: ${S
 export const SHELL_WARNING =
   "Shell commands run as you. They can read and change any file on this Mac, outside the vault and in hidden folders too, reach the network and your secrets even with web access off, and change your Claude Code settings. They bypass folder rules, history, review and Undo. Turn this on only for instructions you trust.";
 
-export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => void }) {
+/** The form's schedule fields for a `schedule` value. */
+function scheduleFields(schedule: string | null | undefined): {
+  kind: string;
+  time?: string;
+  interval?: number;
+  custom?: string;
+} {
+  const parts = /^(daily|weekdays|mon|tue|wed|thu|fri|sat|sun) (\d{2}:\d{2})$/.exec(schedule ?? "");
+  const every = /^every (\d+)h$/.exec(schedule ?? "");
+  if (parts) return { kind: parts[1], time: parts[2] };
+  if (every) return { kind: "every", interval: Number(every[1]) };
+  if (schedule) return { kind: "custom", custom: schedule };
+  return { kind: "daily" };
+}
+
+/**
+ * Creates a workflow, or edits `agent`'s. With `template` (a ready-made workflow), a new one starts
+ * filled in from it; the person can change every field before saving, which approves it as usual.
+ */
+export function WorkflowForm({
+  agent,
+  template,
+  onDone,
+}: {
+  agent?: Agent;
+  template?: WorkflowTemplate;
+  onDone?: () => void;
+}) {
   const agents = useAttention((s) => s.agents);
   const [dirty, setDirty] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -164,7 +192,9 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
   const [initialRoot] = useState(root);
   // Changes go to the activation the form was opened in, even if the same vault is reopened.
   const [initialGeneration] = useState(sessionGeneration);
-  const [draftPath] = useState(() => (agent ? viewPath("workflow", agent.name) : "mosaic:new-workflow"));
+  // The tab this form is in, when it creates a workflow.
+  const [newTab] = useState(() => viewPath("new-workflow", template?.id));
+  const [draftPath] = useState(() => (agent ? viewPath("workflow", agent.name) : newTab));
   const unregister = useRef<(() => void) | null>(null);
   const discard = async (opener = document.activeElement as HTMLElement | null) => {
     if (saveLock.current) return false;
@@ -202,22 +232,31 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
     setSource(null);
     setError(null);
     if (!chosen) {
-      setInstructions("");
-      setScheduleEnabled(false);
-      setScheduleKind("daily");
-      setEventEnabled(false);
-      setEventFolders([]);
-      setOtherEvents([]);
+      // A new workflow: empty, or as the ready-made one it starts from.
+      const permissions = template && templatePermissions(template, vaultPrefs().daily_folder);
+      const events = (template?.on ?? []).map((raw) => [raw, eventFolder(raw)] as const);
+      const fields = scheduleFields(template?.schedule);
+      setTitle((current) => current || template?.title || "");
+      setInstructions(template?.instructions ?? "");
+      setScheduleEnabled(!!template?.schedule);
+      setScheduleKind(fields.kind);
+      if (fields.time) setTime(fields.time);
+      if (fields.interval) setInterval(fields.interval);
+      if (fields.custom) setCustom(fields.custom);
+      setEventEnabled(events.some(([, folder]) => folder !== null));
+      setEventFolders(events.map(([, folder]) => folder).filter((f): f is string => f !== null));
+      setOtherEvents(events.filter(([, folder]) => folder === null).map(([raw]) => raw));
       setModel("");
-      setAllowed([]);
-      setScopes([]);
-      setReview(true);
+      setAllowed(permissions?.folders ?? []);
+      setScopes(permissions?.scopes ?? []);
+      setReview(permissions?.review ?? true);
       setWeb(false);
       setShell(false);
-      setRunOn([]);
+      setRunOn(template?.runOn ?? []);
       setUnknownRunOn([]);
-      setAsk("");
-      setMenuTouched(false);
+      setAsk(template?.ask ?? "");
+      // A template's menu settings are written like ones the person chose.
+      setMenuTouched(!!template);
       return;
     }
     setInstructions(chosen.instructions);
@@ -236,19 +275,12 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
     setEventFolders(parsedEvents.map(([, folder]) => folder).filter((f): f is string => f !== null));
     setEventEnabled(parsedEvents.some(([, folder]) => folder !== null));
     setOtherEvents(parsedEvents.filter(([, folder]) => folder === null).map(([raw]) => raw));
-    const parts = /^(daily|weekdays|mon|tue|wed|thu|fri|sat|sun) (\d{2}:\d{2})$/.exec(chosen.schedule ?? "");
-    const every = /^every (\d+)h$/.exec(chosen.schedule ?? "");
+    const fields = scheduleFields(chosen.schedule);
     setScheduleEnabled(!!chosen.schedule);
-    if (parts) {
-      setScheduleKind(parts[1]);
-      setTime(parts[2]);
-    } else if (every) {
-      setScheduleKind("every");
-      setInterval(Number(every[1]));
-    } else if (chosen.schedule) {
-      setScheduleKind("custom");
-      setCustom(chosen.schedule);
-    } else setScheduleKind("daily");
+    setScheduleKind(fields.kind);
+    if (fields.time) setTime(fields.time);
+    if (fields.interval) setInterval(fields.interval);
+    if (fields.custom) setCustom(fields.custom);
     void api.read(chosen.path).then(
       (f) => {
         if (live) setSource({ path: chosen.path, content: f.content ?? "", hash: f.hash });
@@ -351,7 +383,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
         const created = await api.create(
           path,
           workflowContent(
-            "",
+            template ? templateSource(template) : "",
             schedule,
             events,
             model || null,
@@ -387,7 +419,7 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
       if (onDone) onDone();
       else {
         const ws = useWorkspace.getState();
-        for (const p of ws.panes) if (p.tabs.includes("mosaic:new-workflow")) ws.closeTab(p.id, "mosaic:new-workflow");
+        for (const p of ws.panes) if (p.tabs.includes(newTab)) ws.closeTab(p.id, newTab);
       }
     } catch (e) {
       if (isCoreError(e) && e.code === "conflict" && chosen) {
@@ -431,6 +463,16 @@ export function WorkflowForm({ agent, onDone }: { agent?: Agent; onDone?: () => 
         <p className="mds-hint">WORKFLOW · {agent ? "EDIT" : "NEW"}</p>
         <h1>{agent ? "Edit workflow" : "Create workflow"}</h1>
         <p>Describe the work, choose when it runs, and keep control of every change.</p>
+        {template && !choice && (
+          <Notice>
+            Starts from the ready-made workflow <strong>{template.title}</strong>. Change anything before you save it.
+          </Notice>
+        )}
+        {template?.needsShell && !choice && !shell && (
+          <div id={`${id}-needs-shell`}>
+            <Notice tone="warning">{template.needsShell}</Notice>
+          </div>
+        )}
       </header>
       <form
         ref={form}

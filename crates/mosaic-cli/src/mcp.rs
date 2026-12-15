@@ -669,6 +669,9 @@ struct MoveIdArg {
 struct ActivityArgs {
     /// Maximum changes (default 50), newest first.
     limit: Option<usize>,
+    /// Only changes made at or after this: a local date like `2026-10-04` (from its start), or an
+    /// RFC 3339 time like `2026-10-04T09:00:00+02:00`.
+    since: Option<String>,
 }
 
 /// Which vault the server works on: one given on the command line, or whichever is open in the app.
@@ -1526,12 +1529,18 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Changes made by AI agents and the command line, newest first, as the person sees them under AI activity: id, path, time, source (agent or cli), actor (the agent's name), action (created, edited, deleted, renamed, restored) and from_path for renames. Undo one with undo_change."
+        description = "Changes made by AI agents and the command line, newest first, as the person sees them under AI activity: id, path, time (milliseconds since 1970), source (agent or cli), actor (the agent's name), action (created, edited, deleted, renamed, restored) and from_path for renames. With since (a local date like 2026-10-04, or an RFC 3339 time), only changes made at or after it. Undo one with undo_change."
     )]
     async fn list_ai_activity(&self, Parameters(a): Parameters<ActivityArgs>) -> ToolResult {
+        let since = a
+            .since
+            .as_deref()
+            .map(mosaic_core::history::parse_since)
+            .transpose()
+            .map_err(err)?;
         self.ws()
             .files
-            .activity(a.limit.unwrap_or(50))
+            .activity_since(a.limit.unwrap_or(50), since)
             .map_err(err)
             .and_then(ok)
     }

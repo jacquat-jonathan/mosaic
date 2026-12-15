@@ -28,6 +28,7 @@ import {
   workflowRunState,
 } from "./workflowPresentation";
 import { viewPath } from "./specialTabs";
+import { openWorkflowGallery } from "../workflows/galleryPicker";
 import "../design-system/patterns.css";
 import "./workflowList.css";
 import "./workflowStatus.css";
@@ -184,6 +185,17 @@ function WorkflowCatalog({
           >
             {name ? "Edit workflow" : "Create workflow"}
           </Button>
+          {!name && (
+            <Button
+              variant="secondary"
+              disabled={!root || busy}
+              onClick={() => {
+                if (current()) openWorkflowGallery();
+              }}
+            >
+              Start from a ready-made workflow…
+            </Button>
+          )}
           {!name && !agentsOnly && (
             <Button
               disabled={busy || !status || !root}

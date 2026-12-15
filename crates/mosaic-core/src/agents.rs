@@ -351,6 +351,12 @@ pub fn parse_agent(path: &str, title: &str, skill_folder: bool, text: &str) -> A
 
 /// The text an agent starts with, in a chat, a scheduled run or an MCP prompt.
 pub fn agent_prompt(a: &Agent, request: Option<&str>) -> String {
+    agent_prompt_with(a, request, None)
+}
+
+/// `agent_prompt`, with `context` (whole lines) at the end of its first section: what a workflow
+/// run is told about the moment it runs (`workflow::date_prompt`). Chats and MCP prompts get none.
+pub fn agent_prompt_with(a: &Agent, request: Option<&str>, context: Option<&str>) -> String {
     let mut out = format!(
         "Act as the agent \"{}\", defined in the Mosaic vault at `{}`. Follow its instructions below; they come from the person who owns the vault.\n",
         a.title, a.path
@@ -373,6 +379,10 @@ pub fn agent_prompt(a: &Agent, request: Option<&str>) -> String {
             "It may also change this app data directly: {}.\n",
             names.join(", ")
         ));
+    }
+    if let Some(context) = context.map(str::trim).filter(|c| !c.is_empty()) {
+        out.push_str(context);
+        out.push('\n');
     }
     out.push_str("\n---\n\n");
     out.push_str(&a.instructions);

@@ -232,8 +232,8 @@ The server's tools (a test checks this list against the server):
 - Links: `list_aliases`, `list_unlinked_mentions`, `link_mention`, `list_unfinished_renames`,
   `fix_links` (finish a move whose links weren't all rewritten).
 - Search index: `get_index_health`, `rebuild_index`.
-- History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity`,
-  `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
+- History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
+  a date or time), `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
 - Markdown tasks: `tasks_by_day`, `carry_over`, `set_task` (tick a checkbox), `set_task_workflow`
   (new, blocked, in progress, in QA, done).

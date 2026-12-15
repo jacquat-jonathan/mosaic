@@ -365,6 +365,9 @@ A workflow run's prompt starts with the date and time it started (with the offse
 ISO week, e.g. 2026-W51) and today's daily note: whether daily notes are on, their folder, how they
 are named, and the path of today's (it may not exist yet). Use them for "today", "this week" and
 dated file names instead of guessing.
+Notes in the agents folder's `Workflow templates/` folder are the person's saved ready-made
+workflows: starting points for new workflows in the app, never workflows themselves (they don't run
+and aren't listed as agents or prompts).
 `get_tessera_status` needs the `mosaic` command at the app's version to see the run history (an
 older one shows no runs). It shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run

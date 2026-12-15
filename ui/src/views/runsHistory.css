@@ -28,3 +28,7 @@
 .mosaic-ds.workflow-list-recent[data-density="compact"] .mds-runs-table td {
   padding-block: var(--mds-space-6);
 }
+.mosaic-ds.runs-history .runs-history-ledger-heading {
+  font-size: var(--mds-text-heading);
+  margin: 0 0 var(--mds-space-6);
+}

@@ -5,6 +5,7 @@ import { useReview } from "../state/review";
 import { useVault } from "../state/vault";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { RunsLedger } from "./RunsLedger";
+import { RunResults } from "./RunResults";
 import "./runsHistory.css";
 
 export function RunsHistory({ name }: { name?: string }) {
@@ -41,12 +42,16 @@ export function RunsHistory({ name }: { name?: string }) {
     >
       <header className="runs-history-heading">
         <h1>{selected?.title ?? "Runs"}</h1>
-        <p className="mds-hint">Workflow history, newest first.</p>
+        <p className="mds-hint">
+          {name ? "Workflow history, newest first." : "Workflow results and history, newest first."}
+        </p>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
       {status?.paused && (
         <Notice tone="warning">All automatic workflows are paused. Manual runs and test triggers are available.</Notice>
       )}
+      {!name && status && <RunResults runs={runs} pending={pending} />}
+      {!name && status && <h2 className="runs-history-ledger-heading">Every run</h2>}
       <section aria-label="Run history" aria-busy={!status && !error}>
         {!status ? (
           <Notice>{error ? "Run history could not be loaded." : "Loading runs…"}</Notice>

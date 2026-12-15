@@ -246,11 +246,13 @@ export function WorkflowForm({
       setEventEnabled(events.some(([, folder]) => folder !== null));
       setEventFolders(events.map(([, folder]) => folder).filter((f): f is string => f !== null));
       setOtherEvents(events.filter(([, folder]) => folder === null).map(([raw]) => raw));
-      setModel("");
+      setModel(template?.model ?? "");
       setAllowed(permissions?.folders ?? []);
       setScopes(permissions?.scopes ?? []);
       setReview(permissions?.review ?? true);
-      setWeb(false);
+      setWeb(!!template?.web);
+      // Never carried over as on: a template saved from a workflow that ran shell commands says so
+      // with `needsShell`, and the person switches them on again.
       setShell(false);
       setRunOn(template?.runOn ?? []);
       setUnknownRunOn([]);

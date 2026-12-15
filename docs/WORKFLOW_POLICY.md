@@ -85,6 +85,12 @@ Ready-made workflows (`ui/src/workflows/gallery.ts`, **Start from a ready-made w
 second path: picking one only fills the workflow form, and what the person saves there is an ordinary
 definition, approved by that save like any other. No template turns on `shell`; the dev-server one
 says in the form that it needs **Shell commands**, which the person switches on before saving.
+The person's own ready-made workflows (**Save as ready-made workflow…**, `ui/src/workflows/userTemplates.ts`)
+are notes in `<agents folder>/Workflow templates/`. `agents::agent_file` ignores that folder (a
+`SKILL.md` in it too), so they are never listed as agents: never run, scheduled, approved, published
+as MCP prompts or mirrored into `.claude/skills`. Saving drops `shell` (and `name`) and writes
+`needs-shell: true` when the workflow had shell on; the form then starts with **Shell commands** off
+and says so. Like the built-in ones, picking one only fills the form.
 
 A workflow run's prompt (`run_prompt`) starts like a chat's (`agents::agent_prompt`), with the
 date block of `workflow::date_prompt` at the end of its first section: the local day, time, UTC

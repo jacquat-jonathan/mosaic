@@ -32,8 +32,62 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
   const results = useMemo(() => filterItems(spec.items, q), [spec.items, q]);
 
   useEffect(() => {
-    list.current?.children[sel]?.scrollIntoView({ block: "nearest" });
-  }, [sel, results]);
+    list.current?.querySelector(`[id="${listId}-${sel}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [sel, results, listId]);
+  // Headings only while nothing is typed: a search ranks across groups.
+  const grouped = !q.trim() && results.some((it) => it.group);
+  const groups: { name: string; items: { it: PickerItem; i: number }[] }[] = [];
+  results.forEach((it, i) => {
+    const name = grouped ? (it.group ?? "") : "";
+    const last = groups[groups.length - 1];
+    if (last && last.name === name) last.items.push({ it, i });
+    else groups.push({ name, items: [{ it, i }] });
+  });
+  const remove = (i: number) => {
+    const item = results[i];
+    if (!item?.removable || !spec.remove) return;
+    close();
+    spec.remove.run(item);
+  };
+  const option = (it: PickerItem, i: number) => {
+    const button = (
+      <button
+        key={it.id}
+        type="button"
+        id={`${listId}-${i}`}
+        tabIndex={-1}
+        onMouseDown={(e) => e.preventDefault()}
+        role="option"
+        aria-selected={i === sel}
+        className={i === sel ? "selected" : ""}
+        onMouseEnter={() => setSel(i)}
+        onClick={() => choose(i)}
+      >
+        <span className="search-overlay-main">
+          <span className="search-overlay-name">{it.label}</span>
+          {it.detail && <span className="search-overlay-detail">{it.detail}</span>}
+        </span>
+        {it.shortcut && <kbd className="search-overlay-kbd">{it.shortcut}</kbd>}
+      </button>
+    );
+    if (!it.removable || !spec.remove) return button;
+    return (
+      <div key={it.id} className="search-overlay-row" role="none" onMouseEnter={() => setSel(i)}>
+        {button}
+        <button
+          type="button"
+          className="search-overlay-remove"
+          tabIndex={-1}
+          aria-label={spec.remove.label(it)}
+          title={spec.remove.label(it)}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => remove(i)}
+        >
+          Remove
+        </button>
+      </div>
+    );
+  };
 
   const choose = (i: number) => {
     const item = results[i];
@@ -76,30 +130,26 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
             } else if (e.key === "Enter") {
               e.preventDefault();
               choose(sel);
+            } else if ((e.key === "Backspace" || e.key === "Delete") && (e.metaKey || e.ctrlKey) && spec.remove) {
+              if (!results[sel]?.removable) return;
+              e.preventDefault();
+              remove(sel);
             }
           }}
         />
         <div id={listId} className="search-overlay-results" ref={list} role="listbox" aria-label="Matches">
-          {results.map((it, i) => (
-            <button
-              key={it.id}
-              type="button"
-              id={`${listId}-${i}`}
-              tabIndex={-1}
-              onMouseDown={(e) => e.preventDefault()}
-              role="option"
-              aria-selected={i === sel}
-              className={i === sel ? "selected" : ""}
-              onMouseEnter={() => setSel(i)}
-              onClick={() => choose(i)}
-            >
-              <span className="search-overlay-main">
-                <span className="search-overlay-name">{it.label}</span>
-                {it.detail && <span className="search-overlay-detail">{it.detail}</span>}
-              </span>
-              {it.shortcut && <kbd className="search-overlay-kbd">{it.shortcut}</kbd>}
-            </button>
-          ))}
+          {groups.map((group) =>
+            group.name ? (
+              <div key={`group:${group.name}`} role="group" aria-labelledby={`${listId}-g-${group.name}`}>
+                <div id={`${listId}-g-${group.name}`} role="presentation" className="search-overlay-group">
+                  {group.name}
+                </div>
+                {group.items.map(({ it, i }) => option(it, i))}
+              </div>
+            ) : (
+              group.items.map(({ it, i }) => option(it, i))
+            ),
+          )}
           {results.length === 0 && <p className="search-overlay-empty">No matches</p>}
         </div>
         {spec.hint && <div className="mds-hint">{spec.hint}</div>}

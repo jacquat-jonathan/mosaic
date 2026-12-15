@@ -94,6 +94,11 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
     if (task_id) openBoardTask(task_id);
     else if (path) openFile(path);
   };
+  const unread = useAttention((state) => !!run && state.unreadResultIds.includes(run.id));
+  // Seeing a run's result here reads it, as in All runs › Latest results.
+  useEffect(() => {
+    if (unread && run) useAttention.getState().markResultsRead([run.id]);
+  }, [unread, run]);
   const neverStarted = run?.status === "queued" || run?.status === "cancelled";
   const proposals = pendingForRun(run, pending);
   const items = useMemo(() => (events ?? []).reduce<ChatItem[]>(appendTranscriptEvent, []), [events]);

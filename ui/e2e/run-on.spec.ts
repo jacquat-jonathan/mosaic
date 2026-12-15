@@ -61,7 +61,7 @@ test("run a workflow on selected text from the toolbar and the palette", async (
   await selectFirstLine();
   const toolbar = page.getByRole("toolbar", { name: "Format selected text", exact: true });
   const run = toolbar.getByRole("button", { name: "Run workflow on selected text", exact: true });
-  await expect(toolbar.getByRole("button")).toHaveCount(4);
+  await expect(toolbar.getByRole("button")).toHaveCount(6);
   await expect(run).toHaveCount(0);
 
   await page.getByRole("tab", { name: "AI", exact: true }).click();

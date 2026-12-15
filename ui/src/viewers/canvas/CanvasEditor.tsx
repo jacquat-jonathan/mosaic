@@ -27,6 +27,7 @@ import {
   ConnectionMode,
   ViewportPortal,
   useReactFlow,
+  useViewportStore,
   NodeChangeset,
   EdgeChangeset,
   type Node,
@@ -142,6 +143,7 @@ import { DIAGRAM_TEMPLATES } from "../../diagrams/templates";
 import { errorMessage } from "../../ipc/types";
 import type { pdfjs } from "../pdfEngine";
 import { openPdf, PdfStale, renderPdfPage } from "../pdfRender";
+import { zoomStep } from "../pdfScale";
 import { attachmentDir, importPastedImages, pastedImages } from "../paste";
 
 const TREE_DRAG = "application/x-mosaic-path";
@@ -3433,6 +3435,9 @@ function FileCard({
   );
 }
 
+/** How long the canvas's zoom stays on a new step before PDF cards redraw for it, in ms. */
+const PDF_REDRAW_DELAY = 150;
+
 /**
  * One page of a PDF, fitted to the card's width. The selected card shows ‹ › and "p. N / M" to turn
  * pages; each turn is one step, saved as the card's `page`. A page past the end shows the last one.
@@ -3485,13 +3490,25 @@ function PdfCardPage({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  // Drawn for the canvas's zoom so the page stays sharp zoomed in: redrawn only when the zoom crosses
+  // a step, once it has settled there for a moment, not on every frame of a zoom.
+  const step = useViewportStore((s) => zoomStep(s.transform[2]));
+  const [zoom, setZoom] = useState(step);
+  useEffect(() => {
+    if (step === zoom) return;
+    const timer = setTimeout(() => setZoom(step), PDF_REDRAW_DELAY);
+    return () => clearTimeout(timer);
+  }, [step, zoom]);
   const count = doc?.numPages ?? 0;
   const shown = count ? Math.min(page, count) : page;
   useEffect(() => {
     if (!doc || width < 1) return;
     let live = true;
     setError(null);
-    const job = renderPdfPage(doc, shown, () => (live ? canvas.current : null), width);
+    const job = renderPdfPage(doc, shown, () => (live ? canvas.current : null), width, undefined, {
+      zoom,
+      offscreen: true,
+    });
     job.done.then(
       (drew) => {
         if (live && drew) setDrawn(shown);
@@ -3504,7 +3521,7 @@ function PdfCardPage({
       live = false;
       job.cancel();
     };
-  }, [doc, shown, width]);
+  }, [doc, shown, width, zoom]);
   const turn = (to: number) => {
     if (to >= 1 && to <= count && to !== shown) actions?.setPage(id, to);
   };

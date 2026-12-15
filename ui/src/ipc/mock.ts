@@ -1865,7 +1865,14 @@ export const mockCommands: typeof commands = {
             ? "Restored epic"
             : "Trashed epic",
       );
-      plannerChanged([epic.id]);
+      // Like core: the epic's tasks are hidden from planning now, so theirs stop blocking.
+      const inEpic = plannerTasks.filter((task) => task.epic_id === epic.id).map((task) => task.id);
+      const unblocked = mockUnblock(
+        [...new Set([...inEpic, ...inEpic.flatMap(mockDescendants)])],
+        `epic "${epic.title}" was archived`,
+        at,
+      );
+      plannerChanged([epic.id, ...unblocked]);
       return { ...epic };
     }
   },

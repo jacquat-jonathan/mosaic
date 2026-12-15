@@ -199,6 +199,23 @@ fn descendant_ids(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>> {
         .map_err(sql_error)
 }
 
+/// Every task in epic `epic_id`, with the sub-tasks under them (whatever epic those name).
+pub(super) fn epic_task_ids(tx: &Transaction<'_>, epic_id: &str) -> Result<Vec<String>> {
+    let mut stmt = tx
+        .prepare(
+            "WITH RECURSIVE in_epic(id) AS (
+                SELECT id FROM tasks WHERE epic_id = ?1
+                UNION
+                SELECT tasks.id FROM tasks JOIN in_epic ON tasks.parent_id = in_epic.id
+             ) SELECT id FROM in_epic ORDER BY id",
+        )
+        .map_err(sql_error)?;
+    stmt.query_map([epic_id], |row| row.get(0))
+        .map_err(sql_error)?
+        .collect::<std::result::Result<_, _>>()
+        .map_err(sql_error)
+}
+
 /// Tasks hidden from active planning: `archived_tree` holds every task that is archived, sits in
 /// an archived epic or under an archived task, and `trashed_tree` the same for trash.
 const HIDDEN_TASK_TREES: &str = "WITH RECURSIVE
@@ -1056,7 +1073,7 @@ fn blocker_cleared(conn: &Connection, id: &str) -> Result<bool> {
 /// Moves to New every Blocked task that waits on one of `cleared` and has no blocker left, with
 /// an activity entry saying why (`because`, e.g. `"Write spec" is done`). Returns their ids.
 /// Nothing ever moves a task into Blocked automatically.
-fn unblock_dependents(
+pub(super) fn unblock_dependents(
     tx: &Transaction<'_>,
     cleared: &[String],
     because: &str,

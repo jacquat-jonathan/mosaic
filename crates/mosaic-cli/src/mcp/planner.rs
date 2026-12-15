@@ -1304,7 +1304,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Archive a planner epic: it leaves the Board but stays recoverable; its tasks are untouched. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Archive a planner epic: it leaves the Board but stays recoverable; its tasks are untouched, except that tasks in Blocked waiting only on done, archived or trashed tasks (its tasks now count as archived) move to New. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
     )]
     async fn archive_planner_epic(
         &self,

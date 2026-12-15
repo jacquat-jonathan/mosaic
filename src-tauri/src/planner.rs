@@ -177,7 +177,24 @@ macro_rules! epic_lifecycle {
     };
 }
 
-epic_lifecycle!(planner_archive_epic, archive_epic);
+/// Archives an epic; tasks in Blocked whose last blocker sat in it move to New and are announced.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_archive_epic(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    expected_revision: i64,
+    generation: String,
+) -> CmdResult<Epic> {
+    let workspace = state.get_for(&generation)?;
+    let (epic, affected) = workspace
+        .planner
+        .archive_epic_changing(&id, expected_revision)?;
+    changed(&app, &workspace, affected)?;
+    Ok(epic)
+}
+
 epic_lifecycle!(planner_restore_epic, restore_epic);
 epic_lifecycle!(planner_trash_epic, trash_epic);
 

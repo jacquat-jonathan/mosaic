@@ -4135,6 +4135,79 @@ fn a_blocked_task_moves_to_new_once_every_blocker_is_done_archived_or_trashed() 
     );
 }
 
+#[test]
+fn archiving_an_epic_unblocks_tasks_that_wait_on_its_tasks() {
+    let mut store = in_memory();
+    let research = epic(&mut store, "Research");
+    let build = epic(&mut store, "Build");
+    let survey = task(&mut store, Some(research.id.clone()), None, "Survey");
+    let notes = task(
+        &mut store,
+        Some(research.id.clone()),
+        Some(survey.id.clone()),
+        "Notes",
+    );
+    let open = task(&mut store, Some(build.id.clone()), None, "Still open");
+    let blocked_in = |store: &mut PlannerStore, epic_id: &str, title: &str| {
+        store
+            .create_task(CreateTask {
+                epic_id: Some(epic_id.into()),
+                parent_id: None,
+                title: title.into(),
+                description: String::new(),
+                status: TaskStatus::Blocked,
+                due_date: None,
+                estimate_minutes: None,
+                recurrence_rule: None,
+            })
+            .unwrap()
+    };
+    let design = blocked_in(&mut store, &build.id, "Design");
+    let write_up = blocked_in(&mut store, &build.id, "Write up");
+    let still = blocked_in(&mut store, &build.id, "Still waiting");
+    let inside = blocked_in(&mut store, &research.id, "Inside");
+    store.add_task_dependency(&design.id, &survey.id).unwrap();
+    store.add_task_dependency(&write_up.id, &notes.id).unwrap();
+    store.add_task_dependency(&still.id, &survey.id).unwrap();
+    store.add_task_dependency(&still.id, &open.id).unwrap();
+    store.add_task_dependency(&inside.id, &survey.id).unwrap();
+    let revision = store.summary().unwrap().revision;
+
+    let (archived, changed) = store
+        .archive_epic_changing(&research.id, research.revision)
+        .unwrap();
+    assert!(archived.archived_at.is_some());
+    assert_eq!(store.summary().unwrap().revision, revision + 1, "one write");
+    assert_eq!(changed[0], research.id);
+    let mut unblocked = changed[1..].to_vec();
+    unblocked.sort();
+    let mut expected = vec![design.id.clone(), write_up.id.clone()];
+    expected.sort();
+    assert_eq!(unblocked, expected, "a sub-task in the epic clears too");
+    assert_eq!(fresh_task(&store, &design.id).status, TaskStatus::New);
+    assert_eq!(fresh_task(&store, &write_up.id).status, TaskStatus::New);
+    assert_eq!(
+        fresh_task(&store, &still.id).status,
+        TaskStatus::Blocked,
+        "another blocker is still open"
+    );
+    assert_eq!(
+        fresh_task(&store, &inside.id).status,
+        TaskStatus::Blocked,
+        "a task archived with the epic stays as it was"
+    );
+    let entry = store.activity("task", &design.id).unwrap().pop().unwrap();
+    assert_eq!(entry.action, "unblocked");
+    assert_eq!(
+        entry.summary,
+        "Moved task \"Design\" from Blocked to New: epic \"Research\" was archived"
+    );
+    assert_eq!(
+        entry.reason.as_deref(),
+        Some(&*format!("epic {} was archived", research.id))
+    );
+}
+
 fn repeating(
     store: &mut PlannerStore,
     epic_id: Option<String>,

@@ -4,6 +4,7 @@ import { pdfjs } from "./pdfEngine";
 import { pdfDataOptions } from "./pdfData";
 import { fileUrl } from "../ipc/api";
 import { useVault } from "../state/vault";
+import { pageResolution } from "./pdfScale";
 
 /** The vault changed while the PDF was being fetched: nothing was loaded. */
 export class PdfStale extends Error {}
@@ -65,10 +66,22 @@ export function openPdf(path: string, version = ""): { promise: Promise<pdfjs.PD
   };
 }
 
+/** How `renderPdfPage` draws. */
+export type PageDrawing = {
+  /** The zoom the page is seen at (default 1): drawn with that many more pixels, within a budget. */
+  zoom?: number;
+  /**
+   * Draw off screen and copy the page in once drawn, so the canvas keeps showing what it had until
+   * then (a redraw at a new zoom doesn't blank it). Holds two copies of the page while drawing.
+   */
+  offscreen?: boolean;
+};
+
 /**
  * Draws page `number` (from 1) of `doc` into the canvas `target()` gives once the page is ready
- * (none: nothing is drawn), `cssWidth` pixels wide at the screen's resolution. `onDraw` runs as the
- * canvas takes the page's size. `done` says whether the page was drawn; `cancel` stops it.
+ * (none: nothing is drawn), `cssWidth` pixels wide at the screen's resolution times `zoom` (see
+ * `pageResolution`). `onDraw` runs as the canvas takes the page's size. `done` says whether the page
+ * was drawn; `cancel` stops it.
  */
 export function renderPdfPage(
   doc: pdfjs.PDFDocumentProxy,
@@ -76,6 +89,7 @@ export function renderPdfPage(
   target: () => HTMLCanvasElement | null,
   cssWidth: number,
   onDraw?: () => void,
+  { zoom = 1, offscreen = false }: PageDrawing = {},
 ): { done: Promise<boolean>; cancel(): void } {
   let task: pdfjs.RenderTask | null = null;
   let cancelled = false;
@@ -83,15 +97,39 @@ export function renderPdfPage(
     const c = target();
     if (cancelled || !c) return false;
     const base = page.getViewport({ scale: 1 });
-    const scale = (cssWidth / base.width) * (window.devicePixelRatio || 1);
+    const fit = cssWidth / base.width;
+    const cssHeight = fit * base.height;
+    const scale = fit * pageResolution(window.devicePixelRatio || 1, zoom, cssWidth, cssHeight);
     const viewport = page.getViewport({ scale });
-    onDraw?.();
-    c.width = viewport.width;
-    c.height = viewport.height;
-    c.style.width = `${cssWidth}px`;
-    c.style.height = `${(cssWidth / base.width) * base.height}px`;
-    task = page.render({ canvas: c, canvasContext: c.getContext("2d")!, viewport });
-    return task.promise.then(() => true);
+    const show = (into: HTMLCanvasElement) => {
+      onDraw?.();
+      into.width = viewport.width;
+      into.height = viewport.height;
+      into.style.width = `${cssWidth}px`;
+      into.style.height = `${cssHeight}px`;
+    };
+    if (!offscreen) {
+      show(c);
+      task = page.render({ canvas: c, canvasContext: c.getContext("2d")!, viewport });
+      return task.promise.then(() => true);
+    }
+    const scratch = document.createElement("canvas");
+    scratch.width = viewport.width;
+    scratch.height = viewport.height;
+    task = page.render({ canvas: scratch, canvasContext: scratch.getContext("2d")!, viewport });
+    return task.promise
+      .then(() => {
+        const now = target();
+        if (cancelled || !now) return false;
+        show(now);
+        now.getContext("2d")!.drawImage(scratch, 0, 0);
+        return true;
+      })
+      .finally(() => {
+        // Free the scratch copy's pixels now rather than whenever it is collected.
+        scratch.width = 0;
+        scratch.height = 0;
+      });
   });
   return {
     done,

@@ -583,6 +583,58 @@ describe("browser mock planner behavior", () => {
     ).not.toHaveLength(0);
   });
 
+  it("archiving an epic unblocks tasks elsewhere that wait on its tasks, and announces them", async () => {
+    const blocked = (title: string, epic_id: string) =>
+      invoke<PlannerTask>("planner_create_task", {
+        input: { epic_id, parent_id: null, title, description: "", status: "blocked" },
+      });
+    const research = await makeEpic("Research archive");
+    const build = await makeEpic("Build archive");
+    const survey = await makeTask("Survey", research.id);
+    const notes = await makeTask("Survey notes", research.id, survey.id);
+    const open = await makeTask("Still open", build.id);
+    const design = await blocked("Design", build.id);
+    const writeUp = await blocked("Write up", build.id);
+    const still = await blocked("Still waiting", build.id);
+    const inside = await blocked("Inside", research.id);
+    for (const [taskId, blockedBy] of [
+      [design.id, survey.id],
+      [writeUp.id, notes.id],
+      [still.id, survey.id],
+      [still.id, open.id],
+      [inside.id, survey.id],
+    ])
+      await invoke("planner_add_task_dependency", { taskId, blockedBy });
+
+    const announced: string[][] = [];
+    const listener = (event: Event) =>
+      announced.push((event as CustomEvent<{ affected_ids: string[] }>).detail.affected_ids);
+    window.addEventListener("mock-planner-changed", listener);
+    try {
+      await invoke("planner_archive_epic", { id: research.id, expectedRevision: research.revision });
+    } finally {
+      window.removeEventListener("mock-planner-changed", listener);
+    }
+    expect(announced).toHaveLength(1);
+    expect(announced[0][0]).toBe(research.id);
+    expect([...announced[0].slice(1)].sort()).toEqual([design.id, writeUp.id].sort());
+
+    const tasks = await invoke<PlannerTask[]>("planner_tasks", { includeArchived: true, includeTrashed: true });
+    const status = (id: string) => tasks.find((task) => task.id === id)?.status;
+    expect(status(design.id)).toBe("new");
+    expect(status(writeUp.id)).toBe("new");
+    expect(status(still.id)).toBe("blocked");
+    expect(status(inside.id)).toBe("blocked");
+    const history = await invoke<Array<{ action: string; summary: string }>>("planner_activity", {
+      entityKind: "task",
+      entityId: design.id,
+    });
+    expect(history.at(-1)).toMatchObject({
+      action: "unblocked",
+      summary: 'Moved task "Design" from Blocked to New: epic "Research archive" was archived',
+    });
+  });
+
   it("validates work sessions and covers scheduled, cancelled and all-day workload", async () => {
     const task = await makeTask("Session task");
     await rejects(

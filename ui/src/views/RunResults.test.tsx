@@ -21,9 +21,9 @@ const run = (id: number, extra: Partial<AgentRun> = {}): AgentRun => ({
 });
 const proposal = { id: 9, path: "Inbox/Idea.md", status: "pending" } as Proposal;
 
-let markResultsRead: ReturnType<typeof vi.fn>;
+let markResultsRead: ReturnType<typeof vi.fn<(ids: number[]) => void>>;
 beforeEach(() => {
-  markResultsRead = vi.fn();
+  markResultsRead = vi.fn<(ids: number[]) => void>();
   useAttention.setState({ unreadResultIds: [2, 3], markResultsRead });
 });
 afterEach(() => {

@@ -28,7 +28,12 @@ export function userTemplatesFolder(agentsFolder = vaultPrefs().agents_folder): 
 }
 
 const truthy = (value: unknown) =>
-  value === true || ["true", "yes", "on"].includes(String(value ?? "").trim().toLowerCase());
+  value === true ||
+  ["true", "yes", "on"].includes(
+    String(value ?? "")
+      .trim()
+      .toLowerCase(),
+  );
 const list = (value: unknown): string[] =>
   (Array.isArray(value) ? value : value == null ? [] : [value]).map((v) => String(v).trim()).filter(Boolean);
 
@@ -106,7 +111,9 @@ export function userTemplatePaths(): string[] {
     .getState()
     .entries.filter((entry) => {
       const path = entry.path.toLowerCase();
-      return !entry.is_dir && path.startsWith(folder) && !path.slice(folder.length).includes("/") && path.endsWith(".md");
+      return (
+        !entry.is_dir && path.startsWith(folder) && !path.slice(folder.length).includes("/") && path.endsWith(".md")
+      );
     })
     .map((entry) => entry.path)
     .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));

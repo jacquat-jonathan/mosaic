@@ -18,7 +18,10 @@ function when(run: AgentRun) {
     day === "Today" || day === "Yesterday"
       ? day
       : at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
-  return { label: `${date}, ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, iso: at.toISOString() };
+  return {
+    label: `${date}, ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+    iso: at.toISOString(),
+  };
 }
 
 const noteName = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
@@ -57,9 +60,7 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
               <li key={run.id} className="run-result" data-unread={isUnread || undefined}>
                 <article aria-label={`${run.title}, ${at.label}${isUnread ? ", unread" : ""}`}>
                   <header className="run-result-header">
-                    {isUnread && (
-                      <span className="run-result-dot" role="img" aria-label="Unread" title="Unread" />
-                    )}
+                    {isUnread && <span className="run-result-dot" role="img" aria-label="Unread" title="Unread" />}
                     <h3>{run.title}</h3>
                     <StatusLabel state={workflowRunState(run, reviews.length > 0)} />
                     <time dateTime={at.iso} className="mds-hint">

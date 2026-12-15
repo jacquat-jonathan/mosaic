@@ -60,7 +60,9 @@ describe("your own ready-made workflows", () => {
     expect(t.needsShell).toBeUndefined();
     expect(t.review).toBe(true);
     expect(t.description).toBe("Summarize the note.");
-    expect(templateFromSource("x/Ask.md", '---\nrun-on: [Note, bogus]\nask: "Which?"\n---\nGo.').runOn).toEqual(["note"]);
+    expect(templateFromSource("x/Ask.md", '---\nrun-on: [Note, bogus]\nask: "Which?"\n---\nGo.').runOn).toEqual([
+      "note",
+    ]);
     expect(() => templateContent("---\n- a list\n---\nGo.", false)).toThrow(/YAML/);
   });
 

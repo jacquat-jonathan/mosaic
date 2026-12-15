@@ -29,7 +29,9 @@ test("lists groups under headings until something is typed, and removes only rem
   render(<Picker />);
   const yours = screen.getByRole("group", { name: "Yours" });
   expect(within(yours).getByRole("option", { name: "Mine" })).toBeTruthy();
-  expect(within(screen.getByRole("group", { name: "Ready-made" })).getByRole("option", { name: "Built in" })).toBeTruthy();
+  expect(
+    within(screen.getByRole("group", { name: "Ready-made" })).getByRole("option", { name: "Built in" }),
+  ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Remove Built in" })).toBeNull();
   const field = screen.getByRole("combobox");
   // ⌘⌫ on a built-in one does nothing.

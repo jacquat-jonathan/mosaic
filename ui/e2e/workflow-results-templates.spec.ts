@@ -40,11 +40,7 @@ test("a run that ends while you are elsewhere is an unread result in All runs un
   // Opening a run's log reads it too.
   await mock(page, "tessera_run", { name: "inbox-triage", reply: null });
   await expect(nav(page).getByRole("button", { name: "All runs · 1 new", exact: true })).toBeVisible();
-  await results
-    .getByRole("article")
-    .first()
-    .getByRole("button", { name: "Open run log", exact: true })
-    .click();
+  await results.getByRole("article").first().getByRole("button", { name: "Open run log", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Run log", exact: true })).toBeVisible();
   await expect(nav(page).getByRole("button", { name: "All runs", exact: true })).toBeVisible();
 });
@@ -55,7 +51,8 @@ test("a workflow saved as a ready-made workflow is offered under Yours, with she
   await openWorkflows(page);
   await mock(page, "write_file", {
     path: "Agents/Deploy notes.md",
-    content: '---\ndescription: "Builds the notes site"\nschedule: daily 07:00\nshell: on\n---\nBuild the notes site.\n',
+    content:
+      '---\ndescription: "Builds the notes site"\nschedule: daily 07:00\nshell: on\n---\nBuild the notes site.\n',
     expectedHash: null,
     generation: "",
   });
@@ -68,8 +65,12 @@ test("a workflow saved as a ready-made workflow is offered under Yours, with she
   const prompt = page.getByRole("dialog", { name: "Save as ready-made workflow" });
   await prompt.getByRole("textbox").fill("Site deploy");
   await prompt.getByRole("button", { name: "OK", exact: true }).click();
-  await expect(page.getByText(/Saved “Site deploy” to your ready-made workflows, with shell commands off/)).toBeVisible();
-  const stored = await mock<{ content: string }>(page, "read_file", { path: "Agents/Workflow templates/Site deploy.md" });
+  await expect(
+    page.getByText(/Saved “Site deploy” to your ready-made workflows, with shell commands off/),
+  ).toBeVisible();
+  const stored = await mock<{ content: string }>(page, "read_file", {
+    path: "Agents/Workflow templates/Site deploy.md",
+  });
   expect(stored.content).not.toMatch(/^shell:/m);
   expect(stored.content).toMatch(/^needs-shell: true$/m);
   // Never a workflow of its own: not listed, so never run, scheduled or published.
@@ -95,7 +96,10 @@ test("a workflow saved as a ready-made workflow is offered under Yours, with she
   await nav(page).getByRole("button", { name: "Workflows", exact: true }).click();
   await page.getByRole("button", { name: "Start from a ready-made workflow…", exact: true }).click();
   await picker.getByRole("button", { name: "Remove “Site deploy” from your ready-made workflows" }).click();
-  await page.getByRole("dialog", { name: /Remove “Site deploy”/ }).getByRole("button", { name: "Remove", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: /Remove “Site deploy”/ })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
   await expect(picker.getByRole("group", { name: "Yours" })).toHaveCount(0);
   await expect(picker.getByRole("option")).toHaveCount(11);
 });
@@ -112,7 +116,9 @@ test("daily-note settings offer the planning template, made once and kept", asyn
   const use = page.getByRole("button", { name: "Planning template", exact: true });
   await expect(use).toHaveText("Use the planning template");
   await use.click();
-  await expect(page.getByText("Created Templates/Daily planning.md and made it the daily note template.")).toBeVisible();
+  await expect(
+    page.getByText("Created Templates/Daily planning.md and made it the daily note template."),
+  ).toBeVisible();
   await expect(use).toHaveText("Planning template in use");
   await expect(use).toBeDisabled();
   const note = await mock<{ content: string }>(page, "read_file", { path: "Templates/Daily planning.md" });

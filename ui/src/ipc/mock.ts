@@ -935,7 +935,10 @@ function mockAgents(): Agent[] {
       ([p]) =>
         p.startsWith(`${folder}/`) &&
         // As `agents::agent_file`: the person's own ready-made workflows are never agents.
-        !p.slice(folder.length + 1).toLowerCase().startsWith("workflow templates/") &&
+        !p
+          .slice(folder.length + 1)
+          .toLowerCase()
+          .startsWith("workflow templates/") &&
         (/^[^/]+\.md$/i.test(p.slice(folder.length + 1)) || /^[^/]+\/SKILL\.md$/i.test(p.slice(folder.length + 1))),
     )
     .map(([path, f]) => {

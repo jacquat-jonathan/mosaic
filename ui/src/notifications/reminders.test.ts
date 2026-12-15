@@ -41,6 +41,9 @@ const task = (o: Partial<PlannerTask>): PlannerTask => ({
   archived_at: null,
   trashed_at: null,
   remind_at: null,
+  blocked_by: [],
+  recurrence_rule: null,
+  repeated_as: null,
   ...o,
 });
 const todo = (o: Partial<PlannerTodo>): PlannerTodo => ({

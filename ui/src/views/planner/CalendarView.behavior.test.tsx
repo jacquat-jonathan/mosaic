@@ -161,6 +161,9 @@ const task: PlannerTask = {
   archived_at: null,
   trashed_at: null,
   remind_at: null,
+  blocked_by: [],
+  recurrence_rule: null,
+  repeated_as: null,
 };
 
 const external: CalendarOverlayOccurrence = {
@@ -449,6 +452,27 @@ describe("planner calendar container", () => {
       );
       expect(shown?.session).toMatchObject({ start_value: written.start_value, revision: 9 });
     });
+  });
+
+  it("schedules a Board task dropped on the calendar, but not one that's done, archived or deleted", async () => {
+    const boardTask = { ...task, id: "board-task", title: "Ship it", status: "in-progress" as const };
+    const doneTask = { ...task, id: "done-task", title: "Write tests", status: "done" as const };
+    vi.spyOn(api, "plannerTasks").mockResolvedValue([boardTask, doneTask]);
+    render(<CalendarView initialMode="month" />);
+    await screen.findByTestId("month-view");
+
+    await act(async () => invoke(childProps.month, "onTaskDrop", "done-task", "2026-10-30"));
+    expect(await screen.findByText("“Write tests” is done, so it can't be scheduled.")).toBeTruthy();
+    await act(async () => invoke(childProps.month, "onTaskDrop", "missing", "2026-10-30"));
+    expect(await screen.findByText("This task is archived or deleted, so it can't be scheduled.")).toBeTruthy();
+    expect(api.createPlannerWorkSession).not.toHaveBeenCalled();
+
+    await act(async () => invoke(childProps.month, "onTaskDrop", "board-task", "2026-10-30"));
+    await waitFor(() =>
+      expect(api.createPlannerWorkSession).toHaveBeenCalledWith(
+        expect.objectContaining({ task_id: "board-task", all_day: true, start_value: "2026-10-30" }),
+      ),
+    );
   });
 
   it("imports, exports and reports calendar operation failures", async () => {

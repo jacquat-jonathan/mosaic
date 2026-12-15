@@ -451,6 +451,269 @@
       ]
     },
     {
+      "name": "planner dependencies refuse loops and unblock when the blocker is done",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Write spec",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "spec"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Build it",
+              "description": "",
+              "status": "blocked",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "build"
+        },
+        {
+          "cmd": "planner_add_task_dependency",
+          "args": {
+            "taskId": "$saved.build.id",
+            "blockedBy": "$saved.spec.id"
+          },
+          "expect": {
+            "title": "Build it",
+            "blocked_by": [
+              "$saved.spec.id"
+            ],
+            "revision": 1
+          }
+        },
+        {
+          "cmd": "planner_add_task_dependency",
+          "args": {
+            "taskId": "$saved.spec.id",
+            "blockedBy": "$saved.build.id"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_add_task_dependency",
+          "args": {
+            "taskId": "$saved.spec.id",
+            "blockedBy": "$saved.spec.id"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_add_task_dependency",
+          "args": {
+            "taskId": "$saved.spec.id",
+            "blockedBy": "missing"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.spec.id",
+            "expectedRevision": 1,
+            "allowIncompleteSubtasks": false,
+            "futureSessions": "keep"
+          },
+          "expect": {
+            "status": "done"
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "id": "$saved.spec.id",
+              "status": "done"
+            },
+            {
+              "id": "$saved.build.id",
+              "status": "new",
+              "revision": 2,
+              "blocked_by": [
+                "$saved.spec.id"
+              ]
+            }
+          ]
+        },
+        {
+          "cmd": "planner_remove_task_dependency",
+          "args": {
+            "taskId": "$saved.build.id",
+            "blockedBy": "$saved.spec.id"
+          },
+          "expect": {
+            "blocked_by": [],
+            "revision": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "planner repeating tasks create the next one once, with their sub-tasks",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Water plants",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": "2099-01-05",
+              "estimate_minutes": null,
+              "recurrence_rule": "freq=weekly;byday=mo"
+            }
+          },
+          "expect": {
+            "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO",
+            "repeated_as": null
+          },
+          "save": "plants"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Repeating sub",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": "$saved.plants.id",
+              "due_date": null,
+              "estimate_minutes": null,
+              "recurrence_rule": "FREQ=DAILY"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Counted",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null,
+              "recurrence_rule": "FREQ=DAILY;COUNT=3"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Kitchen",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": "$saved.plants.id",
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "parent_id": "$saved.plants.id"
+          }
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.plants.id",
+            "expectedRevision": 1,
+            "allowIncompleteSubtasks": true,
+            "futureSessions": "keep"
+          },
+          "expect": {
+            "status": "done"
+          },
+          "save": "done"
+        },
+        {
+          "cmd": "planner_reopen_task",
+          "args": {
+            "id": "$saved.plants.id",
+            "expectedRevision": "$saved.done.revision"
+          },
+          "expect": {
+            "status": "new"
+          }
+        },
+        {
+          "cmd": "planner_complete_task",
+          "args": {
+            "id": "$saved.plants.id",
+            "expectedRevision": "$last.revision",
+            "allowIncompleteSubtasks": true,
+            "futureSessions": "keep"
+          },
+          "expect": {
+            "status": "done",
+            "repeated_as": "$saved.done.repeated_as"
+          }
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.plants.id",
+            "expectedRevision": "$last.revision"
+          },
+          "expect": {
+            "status": "done"
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "id": "$saved.done.repeated_as",
+              "title": "Water plants",
+              "status": "new",
+              "due_date": "2099-01-12",
+              "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO",
+              "parent_id": null,
+              "repeated_as": null
+            },
+            {
+              "title": "Kitchen",
+              "status": "new",
+              "parent_id": "$saved.done.repeated_as",
+              "due_date": null
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "template preview hash guards source changes",
       "files": {
         "Templates/Basic.md": "# {{title}}"

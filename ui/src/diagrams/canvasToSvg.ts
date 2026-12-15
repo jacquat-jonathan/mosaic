@@ -277,9 +277,14 @@ function cardSvg(n: CanvasNode, t: Theme): string {
   const frame = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${tintOf(n.color, "14") ?? t.bg}" stroke="${color ?? t.card}" stroke-width="2"/>`;
   if (n.type === "file") {
     const name = (n.file ?? "").split("/").pop()!.replace(/\.md$/, "");
+    // A PDF card showing another page than the first says which (like render.rs).
+    const page =
+      typeof n.page === "number" && Number.isInteger(n.page) && n.page >= 1 && /\.pdf$/i.test(n.file ?? "")
+        ? `<text x="${x + 10}" y="${y + 62}" font-size="12" fill="${t.muted}">Page ${n.page}</text>`
+        : "";
     return (
       frame +
-      `<text x="${x + 10}" y="${y + 22}" font-size="13" font-weight="600" fill="${t.fg}">${esc(name)}</text><text x="${x + 10}" y="${y + 42}" font-size="12" fill="${t.muted}">${esc(n.file ?? "")}</text>`
+      `<text x="${x + 10}" y="${y + 22}" font-size="13" font-weight="600" fill="${t.fg}">${esc(name)}</text><text x="${x + 10}" y="${y + 42}" font-size="12" fill="${t.muted}">${esc(n.file ?? "")}</text>${page}`
     );
   }
   if (n.type === "link")

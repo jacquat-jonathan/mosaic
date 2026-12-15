@@ -612,6 +612,91 @@
       },
       "problem": "node \"a\": \"aiNote\" must be a note for the AI (text), not 3",
       "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "file": "Docs/sample.pdf",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "page": 2
+          },
+          {
+            "id": "b",
+            "type": "text",
+            "text": "B",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "page": "any"
+          }
+        ],
+        "edges": []
+      },
+      "problem": null
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "file": "Docs/sample.pdf",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "page": 0
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"page\" must be a page number from 1, not 0",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "file": "Docs/sample.pdf",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "page": 1.5
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"page\" must be a page number from 1, not 1.5",
+      "editor": "draws"
+    },
+    {
+      "canvas": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "file",
+            "file": "Docs/sample.pdf",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 60,
+            "page": "2"
+          }
+        ],
+        "edges": []
+      },
+      "problem": "node \"a\": \"page\" must be a page number from 1, not \"2\"",
+      "editor": "draws"
     }
   ]
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { CanvasHistory, HISTORY_LIMIT, clipOf, copyOf } from "./history";
-import type { CanvasDoc } from "./jsonCanvas";
+import { CanvasHistory, HISTORY_LIMIT, canvasClipboard, clipOf, clipText, copyOf } from "./history";
+import type { CanvasDoc, CanvasNode } from "./jsonCanvas";
 
 const doc = (text: string): CanvasDoc => ({
   nodes: [{ id: "a", type: "text", text, x: 0, y: 0, width: 100, height: 60 }],
@@ -100,4 +100,33 @@ test("a copy leaves the note for the AI on the card it was left on", () => {
     () => "b",
   );
   expect(copy.nodes[0]).toEqual({ id: "b", type: "text", text: "A", x: 5, y: 5, width: 10, height: 10 });
+});
+
+test("copied cards as text, and a new id for each copy", () => {
+  const card = (n: Partial<CanvasNode> & { type: string }): CanvasNode => ({
+    id: n.type,
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    ...n,
+  });
+  const clip = {
+    nodes: [
+      card({ type: "text", text: "Hello" }),
+      card({ type: "file", file: "Docs/a.pdf" }),
+      card({ type: "link", url: "https://example.com" }),
+      card({ type: "group", label: "Group" }),
+      card({ type: "text", text: "  " }),
+    ],
+    edges: [],
+  };
+  expect(clipText(clip)).toBe("Hello\n\nDocs/a.pdf\n\nhttps://example.com\n\nGroup");
+  const first = canvasClipboard.set(clip);
+  expect(canvasClipboard.get()).toBe(clip);
+  expect(canvasClipboard.id()).toBe(first);
+  const second = canvasClipboard.set(clip);
+  expect(second).not.toBe(first);
+  expect(canvasClipboard.set(null)).toBeNull();
+  expect(canvasClipboard.get()).toBeNull();
 });

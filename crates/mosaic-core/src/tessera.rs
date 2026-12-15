@@ -1081,6 +1081,7 @@ mod tests {
                     status: crate::planner::TaskStatus::New,
                     due_date: None,
                     estimate_minutes: None,
+                    recurrence_rule: None,
                 })
                 .unwrap()
         };

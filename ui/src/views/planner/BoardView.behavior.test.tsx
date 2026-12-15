@@ -141,6 +141,9 @@ const task = (id: string, status: PlannerTask["status"], overrides: Partial<Plan
   archived_at: null,
   trashed_at: null,
   remind_at: null,
+  blocked_by: [],
+  recurrence_rule: null,
+  repeated_as: null,
   ...overrides,
 });
 
@@ -1184,4 +1187,45 @@ it("disables planning controls when activation reports an unavailable planner", 
   render(<BoardView />);
   expect(screen.getByText(/Your notes remain available/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /New task|New event|New epic/ })).toBeNull();
+});
+
+describe("dependencies, repeats and dragging into the calendar", () => {
+  it("shows what a card waits on and that it repeats", async () => {
+    vi.spyOn(api, "plannerTasks").mockResolvedValue([
+      task("t1", "new"),
+      task("t2", "in-progress", { title: "Write spec" }),
+      task("t3", "done"),
+      task("t6", "blocked", { title: "Build it", blocked_by: ["t2", "t3", "gone"] }),
+      task("t7", "new", { title: "Water plants", recurrence_rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" }),
+      task("t8", "new", { title: "All clear", blocked_by: ["t3"] }),
+    ]);
+    render(<BoardView />);
+    const card = await screen.findByRole("article", { name: "Build it" });
+    const waiting = card.querySelector(".board-task-waiting")!;
+    expect(waiting.textContent).toBe("Waiting on 1");
+    expect(waiting.getAttribute("title")).toBe("Waiting on Write spec");
+    expect(screen.getByRole("article", { name: "All clear" }).querySelector(".board-task-waiting")).toBeNull();
+    const repeat = screen.getByRole("article", { name: "Water plants" }).querySelector(".board-task-repeat")!;
+    expect(repeat.getAttribute("title")).toBe("Repeats on weekdays");
+  });
+
+  it("lets a card be copied into the calendar, with its length for the ghost", async () => {
+    const { boardTaskDrag } = await import("./taskDrag");
+    render(<BoardView />);
+    const source = (await screen.findByText("Task t1")).closest("article")!;
+    const data = new Map<string, string>();
+    const dt = {
+      types: ["application/x-mosaic-planner-task"],
+      effectAllowed: "",
+      dropEffect: "",
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+    };
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    expect(data.get("application/x-mosaic-planner-task")).toBe("t1");
+    expect(dt.effectAllowed).toBe("copyMove");
+    expect(boardTaskDrag(dt.types)).toMatchObject({ label: "Task t1", color: "#f00", durationHours: 0.5 });
+    fireEvent.dragEnd(source, { dataTransfer: dt });
+    expect(boardTaskDrag(dt.types)).toBeNull();
+  });
 });

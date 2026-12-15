@@ -1,13 +1,16 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import {
   descendants,
+  openBlockers,
   openSubtaskCount,
   reorderEpics,
   reorderTasks,
   subtaskProgress,
   swimlanes,
   taskLifecycles,
+  taskPath,
+  tasksWaitingOn,
 } from "./plannerModel";
 
 const epic = (id: string, position: number): PlannerEpic => ({
@@ -44,6 +47,9 @@ const task = (
   archived_at: null,
   trashed_at: null,
   remind_at: null,
+  blocked_by: [],
+  recurrence_rule: null,
+  repeated_as: null,
 });
 
 test("epic swimlanes keep nested tasks inside their parent and Unassigned last", () => {
@@ -127,4 +133,19 @@ test("counts open subtasks at any depth and skips those under an archived or tra
   ];
   expect(openSubtaskCount(tasks, "a")).toBe(1);
   expect(openSubtaskCount(tasks, "c")).toBe(0);
+});
+
+describe("dependencies", () => {
+  test("a blocker that is done, archived, deleted or not listed no longer holds a task up", () => {
+    const open = task("open", null, null, "in-progress"),
+      finished = task("finished", null, null, "done"),
+      archived = { ...task("archived", null, null), archived_at: "2026-12-01" },
+      waiting = { ...task("waiting", null, null, "blocked"), blocked_by: ["archived", "finished", "gone", "open"] };
+    const tasks = [open, finished, archived, waiting];
+    expect(openBlockers(waiting, tasks).map((item) => item.id)).toEqual(["open"]);
+    expect(tasksWaitingOn("open", tasks).map((item) => item.id)).toEqual(["waiting"]);
+    const child = task("child", null, "open");
+    expect(taskPath(child, tasks)).toBe("open › child");
+    expect(taskPath(open, tasks)).toBe("open");
+  });
 });

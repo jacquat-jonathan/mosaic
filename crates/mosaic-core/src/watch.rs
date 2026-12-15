@@ -512,6 +512,7 @@ mod tests {
                 status: crate::planner::TaskStatus::New,
                 due_date: None,
                 estimate_minutes: None,
+                recurrence_rule: None,
             })
             .unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pastedName } from "./MarkdownEditor";
+import { pastedName } from "./paste";
 
 test("pasted images get a dated name with the right extension", () => {
   const at = new Date(2026, 9, 2, 14, 30, 5);

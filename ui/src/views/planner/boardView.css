@@ -131,6 +131,12 @@
   flex-wrap: wrap;
   gap: var(--mds-space-2) var(--mds-space-4);
 }
+.mosaic-ds.board-design .board-task-waiting,
+.mosaic-ds.board-design .board-task-repeat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-1);
+}
 .mosaic-ds.board-design .planner-subtasks input {
   width: 16px;
   height: 16px;

@@ -256,3 +256,57 @@
 .canvas-find-bar input::-webkit-search-cancel-button {
   appearance: none;
 }
+
+/* A PDF file card: one page, fitted to the card; the selected card can turn pages. */
+.canvas-pdf {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100%;
+}
+.canvas-pdf canvas {
+  display: block;
+  max-width: 100%;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--border);
+  background: #fff;
+}
+.canvas-pdf-pager {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.canvas-pdf-pager button {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.canvas-pdf-pager button:hover:not(:disabled) {
+  background: var(--hover, color-mix(in srgb, var(--fg) 8%, transparent));
+}
+.canvas-pdf-pager button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+/* Checkboxes in a text card can be ticked, even on a locked card. */
+.canvas-text .canvas-task-box {
+  cursor: pointer;
+}

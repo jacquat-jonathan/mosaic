@@ -16,6 +16,7 @@ vi.mock("./zonedTime", async (importOriginal) => ({
   viewerZone: () => "UTC",
 }));
 import { MonthView } from "./MonthView";
+import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
 import { TASK_DRAG } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 
@@ -569,5 +570,80 @@ describe("week calendar", () => {
     render(<WeekView {...p} />);
     fireEvent.click(screen.getAllByRole("button", { name: /^Create event/ })[0], { detail: 0 });
     expect(p.onEmptyRange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a Board card dragged into the calendar", () => {
+  const boardTransfer = () => {
+    const data = transfer();
+    data.setData(BOARD_TASK_DRAG, "task-1");
+    return Object.assign(data, { types: [BOARD_TASK_DRAG], dropEffect: "" });
+  };
+  afterEach(() => setBoardTaskDrag(null));
+
+  it("becomes an all-day session on the month day it is dropped on", () => {
+    const onTaskDrop = vi.fn();
+    setBoardTaskDrag({ label: "Write tests", color: "#123456", grabOffsetPx: 0, durationHours: 2 });
+    render(
+      <MonthView
+        days={[new Date("2026-10-28T12:00:00"), new Date("2026-10-29T12:00:00")]}
+        anchor={new Date("2026-10-01T12:00:00")}
+        data={range()}
+        overlays={[]}
+        today="2026-10-28"
+        show={{ events: true, sessions: true, due: true }}
+        onDay={vi.fn()}
+        onEvent={vi.fn()}
+        onSession={vi.fn()}
+        onOverlay={vi.fn()}
+        onEventMove={vi.fn()}
+        onSessionMove={vi.fn()}
+        onEventDelete={vi.fn()}
+        onSessionDelete={vi.fn()}
+        onTaskDrop={onTaskDrop}
+      />,
+    );
+    const cell = screen.getAllByRole("gridcell")[1],
+      data = boardTransfer();
+    fireEvent.dragOver(cell, { dataTransfer: data });
+    expect(data.dropEffect).toBe("copy");
+    expect(document.querySelector(".planner-month-drop-preview")?.textContent).toContain("◷ Write tests");
+    fireEvent.drop(cell, { dataTransfer: data });
+    expect(onTaskDrop).toHaveBeenCalledWith("task-1", "2026-10-29");
+    window.dispatchEvent(new Event("dragend"));
+    expect(document.querySelector(".planner-month-drop-preview")).toBeNull();
+  });
+
+  it("becomes a session at the hour it is dropped on in Week view, drawn as long as its estimate", () => {
+    const onTaskDrop = vi.fn();
+    setBoardTaskDrag({ label: "Write tests", color: "#123456", grabOffsetPx: 0, durationHours: 2 });
+    render(
+      <WeekView
+        days={[new Date("2026-10-28T12:00:00"), new Date("2026-10-29T12:00:00")]}
+        data={range()}
+        overlays={[]}
+        show={{ events: true, sessions: true, due: true }}
+        selectedRange={null}
+        onEvent={vi.fn()}
+        onSession={vi.fn()}
+        onOverlay={vi.fn()}
+        onEmptyRange={vi.fn()}
+        onTaskDrop={onTaskDrop}
+        onSessionMove={vi.fn()}
+        onEventMove={vi.fn()}
+        onEventResize={vi.fn()}
+        onSessionResize={vi.fn()}
+        onEventDelete={vi.fn()}
+        onSessionCancel={vi.fn()}
+      />,
+    );
+    const timeDay = document.querySelectorAll(".planner-time-day")[1];
+    Object.defineProperty(timeDay, "getBoundingClientRect", { value: () => new DOMRect(0, 0, 100, 600) });
+    const data = boardTransfer();
+    fireEvent.dragOver(timeDay, { dataTransfer: data, clientY: 0 });
+    expect(data.dropEffect).toBe("copy");
+    expect(document.body.textContent).toContain("Write tests");
+    fireEvent.drop(timeDay, { dataTransfer: data, clientY: 0 });
+    expect(onTaskDrop).toHaveBeenCalledWith("task-1", "2026-10-29", expect.any(Number));
   });
 });

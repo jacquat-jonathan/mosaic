@@ -448,9 +448,22 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       }),
     );
   };
-  const dropTask = (taskId: string, day: string, hour: number | null) => {
-    const task = data?.unscheduled_tasks.find((item) => item.id === taskId);
-    if (task) void scheduleTask(task, day, hour);
+  /** A task dropped from Open tasks or from a Board card (in another pane): a work session as long
+   *  as its estimate, or all day when dropped on a day without an hour. */
+  const dropTask = async (taskId: string, day: string, hour: number | null) => {
+    if (!current()) return;
+    setActionError(null);
+    let task: PlannerTask | undefined;
+    try {
+      task = (await api.plannerTasks()).find((item) => item.id === taskId);
+    } catch {
+      task = undefined;
+    }
+    task ??= data?.unscheduled_tasks.find((item) => item.id === taskId);
+    if (!current()) return;
+    if (!task) return setActionError("This task is archived or deleted, so it can't be scheduled.");
+    if (task.status === "done") return setActionError(`“${task.title}” is done, so it can't be scheduled.`);
+    await scheduleTask(task, day, hour);
   };
   const moveSession = (session: PlannerWorkSession, day: string, hour: number | null) => {
     if (hour === null) {
@@ -947,6 +960,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
               }}
               onEventMove={(event, day) => void moveEvent(event, day)}
               onSessionMove={moveSessionToDay}
+              onTaskDrop={(taskId, day) => void dropTask(taskId, day, null)}
               onEventDelete={deleteEvent}
               onSessionDelete={(session) =>
                 void sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
@@ -973,7 +987,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                   setSelectedRange({ day, startHour: start, endHour: end });
                   void newEvent(day, start, end);
                 }}
-                onTaskDrop={dropTask}
+                onTaskDrop={(taskId, day, hour) => void dropTask(taskId, day, hour)}
                 onSessionMove={moveSession}
                 onEventMove={(event, day, hour) => void moveEvent(event, day, hour)}
                 onEventResize={(event, minutes, edge) => void resizeEvent(event, minutes, edge)}

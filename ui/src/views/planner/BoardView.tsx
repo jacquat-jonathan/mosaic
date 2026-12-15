@@ -1,5 +1,5 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
-import { Filter } from "lucide-react";
+import { Filter, Link2, Repeat } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -47,9 +47,12 @@ import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
 import { treeAutoScrollStep } from "../treeAutoScroll";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
-import { isoDay } from "./calendarModel";
+import { isoDay, sessionHours } from "./calendarModel";
+import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
+import { describeRepeat } from "./taskRepeat";
 import {
   descendantsFrom,
+  openBlockers,
   openSubtaskCount,
   PLANNER_STATUSES,
   reorderEpics,
@@ -59,7 +62,7 @@ import {
   taskLifecycles,
 } from "./plannerModel";
 
-const DRAG_TYPE = "application/x-mosaic-planner-task";
+const DRAG_TYPE = BOARD_TASK_DRAG;
 const EPIC_DRAG_TYPE = "application/x-mosaic-planner-epic";
 const DEFAULT_EPIC_COLOR = "#6477d4";
 const BOARD = viewPath("board");
@@ -1013,6 +1016,7 @@ function AvailableBoardView() {
                                 onDragEnd={() => {
                                   setDraggedId(null);
                                   setDropTarget(null);
+                                  setBoardTaskDrag(null);
                                 }}
                                 onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
                                 selected={selectedId === task.id}
@@ -1023,7 +1027,17 @@ function AvailableBoardView() {
                                 onDropBefore={(target, dragged) => void dropBefore(target, dragged)}
                                 onDragStart={(event) => {
                                   event.dataTransfer.setData(DRAG_TYPE, task.id);
-                                  event.dataTransfer.effectAllowed = "move";
+                                  // Moved within the Board; copied into the calendar as a work session.
+                                  event.dataTransfer.effectAllowed = "copyMove";
+                                  setBoardTaskDrag({
+                                    label: task.title,
+                                    color: epics.find((epic) => epic.id === task.epic_id)?.color ?? "var(--accent)",
+                                    grabOffsetPx: Math.max(
+                                      0,
+                                      event.clientY - event.currentTarget.getBoundingClientRect().top,
+                                    ),
+                                    durationHours: sessionHours(task.estimate_minutes),
+                                  });
                                   setDraggedId(task.id);
                                 }}
                               />
@@ -1130,7 +1144,8 @@ function TaskCard({
   onMoveStatus(status: PlannerTaskStatus): void;
 }) {
   const nested = descendantsFrom(hierarchy, task.id),
-    progress = { done: nested.filter((item) => item.status === "done").length, total: nested.length };
+    progress = { done: nested.filter((item) => item.status === "done").length, total: nested.length },
+    waiting = task.status === "done" ? [] : openBlockers(task, allTasks);
   const historical = readOnly || !!task.archived_at || !!task.trashed_at;
   /** Whether the latest mouse press opened the menu. WebKit goes on to click or drag with Control-click. */
   const menuPress = useRef(false);
@@ -1217,8 +1232,26 @@ function TaskCard({
         }
       }}
       metadata={
-        task.due_date || task.estimate_minutes !== null || progress.total > 0 || historical || task.remind_at ? (
+        task.due_date ||
+        task.estimate_minutes !== null ||
+        progress.total > 0 ||
+        historical ||
+        task.remind_at ||
+        waiting.length > 0 ||
+        task.recurrence_rule ? (
           <div className="board-task-metadata">
+            {waiting.length > 0 && (
+              <span className="board-task-waiting" title={`Waiting on ${waiting.map((item) => item.title).join(", ")}`}>
+                <Link2 size={12} aria-hidden="true" />
+                Waiting on {waiting.length}
+              </span>
+            )}
+            {task.recurrence_rule && (
+              <span className="board-task-repeat" title={describeRepeat(task.recurrence_rule)}>
+                <Repeat size={12} aria-hidden="true" />
+                <span className="reminder-sr-only">{describeRepeat(task.recurrence_rule)}</span>
+              </span>
+            )}
             {task.remind_at && task.status !== "done" && !historical && <ReminderChip remindAt={task.remind_at} />}
             {task.due_date && <span>Due {task.due_date}</span>}
             {task.estimate_minutes !== null && <span>{task.estimate_minutes} min</span>}

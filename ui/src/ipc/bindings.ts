@@ -21,6 +21,7 @@ export const commands = {
 	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
 	plannerCreateEpic: (input: CreateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_create_epic", { input, generation }),
 	plannerUpdateEpic: (id: string, input: UpdateEpic, generation: string) => __TAURI_INVOKE<Epic>("planner_update_epic", { id, input, generation }),
+	/**  Archives an epic; tasks in Blocked whose last blocker sat in it move to New and are announced. */
 	plannerArchiveEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_archive_epic", { id, expectedRevision, generation }),
 	plannerRestoreEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_restore_epic", { id, expectedRevision, generation }),
 	plannerTrashEpic: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<Epic>("planner_trash_epic", { id, expectedRevision, generation }),
@@ -28,6 +29,13 @@ export const commands = {
 	plannerUpdateTask: (id: string, input: UpdateTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_update_task", { id, input, generation }),
 	plannerMoveTask: (id: string, input: MoveTask, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_move_task", { id, input, generation }),
 	plannerCompleteTask: (id: string, expectedRevision: number, allowIncompleteSubtasks: boolean, futureSessions: FutureSessionPolicy, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_complete_task", { id, expectedRevision, allowIncompleteSubtasks, futureSessions, generation }),
+	/**
+	 *  Makes task `task_id` wait on task `blocked_by` (refused for a loop, a task's own parent or
+	 *  sub-task, or a task in Trash). Returns the waiting task with its new `blocked_by`.
+	 */
+	plannerAddTaskDependency: (taskId: string, blockedBy: string, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_add_task_dependency", { taskId, blockedBy, generation }),
+	/**  Stops task `task_id` waiting on task `blocked_by`. Returns the task. */
+	plannerRemoveTaskDependency: (taskId: string, blockedBy: string, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_remove_task_dependency", { taskId, blockedBy, generation }),
 	plannerReopenTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_reopen_task", { id, expectedRevision, generation }),
 	plannerArchiveTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_archive_task", { id, expectedRevision, generation }),
 	plannerRestoreTask: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerTask>("planner_restore_task", { id, expectedRevision, generation }),
@@ -538,6 +546,11 @@ export type CreateTask = {
 	status: TaskStatus,
 	due_date?: string | null,
 	estimate_minutes?: number | null,
+	/**
+	 *  Repeat rule for a top-level task (see [`PlannerTask::recurrence_rule`]); empty or `None`
+	 *  for a task that doesn't repeat.
+	 */
+	recurrence_rule?: string | null,
 };
 
 /**  Exactly one of a non-empty `title` (a free to-do) or a `task_id` (a Board task). */
@@ -972,6 +985,21 @@ export type PlannerTask = {
 	 *  done, archived or trashed by then.
 	 */
 	remind_at: string | null,
+	/**
+	 *  The tasks this one waits on (their ids, sorted). A blocker stops holding it up once it is
+	 *  done, archived or in Trash; the Board derives "blocks" from the other tasks' lists.
+	 */
+	blocked_by?: string[],
+	/**
+	 *  How a top-level task repeats: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY` with optional `INTERVAL`,
+	 *  `BYDAY` (weekly) or one `BYMONTHDAY` (monthly). Completing it creates the next task.
+	 */
+	recurrence_rule?: string | null,
+	/**
+	 *  The task created when this repeating task was completed, so completing it again after
+	 *  reopening doesn't create a second one.
+	 */
+	repeated_as?: string | null,
 };
 
 /**  A stable, machine-readable explanation of partial workspace availability. */
@@ -1424,6 +1452,9 @@ export type UpdateTask = {
 	clear_due_date: boolean,
 	estimate_minutes?: number | null,
 	clear_estimate: boolean,
+	/**  New repeat rule (top-level tasks only). Use `clear_recurrence` to stop repeating. */
+	recurrence_rule?: string | null,
+	clear_recurrence?: boolean,
 };
 
 export type UpdateTodo = {

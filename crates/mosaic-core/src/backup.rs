@@ -828,6 +828,7 @@ mod tests {
                 status: TaskStatus::New,
                 due_date: None,
                 estimate_minutes: None,
+                recurrence_rule: None,
             })
             .unwrap();
         let history = History::open_in(&vault, &support, None).unwrap();

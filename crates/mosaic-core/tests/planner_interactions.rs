@@ -16,6 +16,7 @@ fn task(planner: &PlannerService, title: &str, parent_id: Option<String>) -> Pla
             status: TaskStatus::New,
             due_date: None,
             estimate_minutes: None,
+            recurrence_rule: None,
         })
         .unwrap()
 }

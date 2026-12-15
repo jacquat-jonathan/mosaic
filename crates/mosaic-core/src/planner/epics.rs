@@ -180,15 +180,28 @@ impl PlannerStore {
     }
 
     pub fn archive_epic(&mut self, id: &str, expected_revision: i64) -> Result<Epic> {
+        self.archive_epic_changing(id, expected_revision)
+            .map(|(epic, _)| epic)
+    }
+
+    /// `archive_epic`, also returning the ids of the epic and of the tasks it unblocked: tasks in
+    /// Blocked whose last blocker sat in the epic.
+    pub fn archive_epic_changing(
+        &mut self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<(Epic, Vec<String>)> {
         self.set_epic_lifecycle(id, expected_revision, "archived")
     }
 
     pub fn restore_epic(&mut self, id: &str, expected_revision: i64) -> Result<Epic> {
         self.set_epic_lifecycle(id, expected_revision, "restored")
+            .map(|(epic, _)| epic)
     }
 
     pub fn trash_epic(&mut self, id: &str, expected_revision: i64) -> Result<Epic> {
         self.set_epic_lifecycle(id, expected_revision, "trashed")
+            .map(|(epic, _)| epic)
     }
 
     fn set_epic_lifecycle(
@@ -196,7 +209,7 @@ impl PlannerStore {
         id: &str,
         expected_revision: i64,
         action: &str,
-    ) -> Result<Epic> {
+    ) -> Result<(Epic, Vec<String>)> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "epics", id, expected_revision)?;
         let before = epic_in(&tx, id)?;
@@ -235,9 +248,21 @@ impl PlannerStore {
             Some(serde_json::to_value(&before).unwrap()),
             Some(serde_json::to_value(&after).unwrap()),
         )?;
+        let mut changed = vec![id.to_string()];
+        if action == "archived" {
+            // Archiving an epic hides its tasks from planning, so theirs stop blocking, as when
+            // the tasks themselves are archived. (An epic is archived before it can be trashed.)
+            changed.extend(super::tasks::unblock_dependents(
+                &tx,
+                &super::tasks::epic_task_ids(&tx, id)?,
+                &format!("epic {:?} was archived", after.title),
+                &format!("epic {id} was archived"),
+                &at,
+            )?);
+        }
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
-        Ok(after)
+        Ok((after, changed))
     }
 }
 
@@ -268,6 +293,15 @@ impl PlannerService {
 
     pub fn archive_epic(&self, id: &str, expected_revision: i64) -> Result<Epic> {
         self.write_store()?.archive_epic(id, expected_revision)
+    }
+
+    pub fn archive_epic_changing(
+        &self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<(Epic, Vec<String>)> {
+        self.write_store()?
+            .archive_epic_changing(id, expected_revision)
     }
 
     pub fn restore_epic(&self, id: &str, expected_revision: i64) -> Result<Epic> {

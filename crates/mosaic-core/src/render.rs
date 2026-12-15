@@ -721,8 +721,18 @@ fn card_svg(n: &Node, t: &Theme) -> String {
             let file = str_of(n.v, "file").unwrap_or("");
             let name = file.rsplit('/').next().unwrap_or(file);
             let name = name.strip_suffix(".md").unwrap_or(name);
+            // A PDF card showing another page than the first says which.
+            let page = match n.v.get("page").and_then(Value::as_u64) {
+                Some(p) if p >= 1 && file.to_lowercase().ends_with(".pdf") => format!(
+                    r#"<text x="{}" y="{}" font-size="12" fill="{}">Page {p}</text>"#,
+                    x + 10.0,
+                    y + 62.0,
+                    t.muted
+                ),
+                _ => String::new(),
+            };
             format!(
-                r#"{frame}<text x="{}" y="{}" font-size="13" font-weight="600" fill="{}">{}</text><text x="{}" y="{}" font-size="12" fill="{}">{}</text>"#,
+                r#"{frame}<text x="{}" y="{}" font-size="13" font-weight="600" fill="{}">{}</text><text x="{}" y="{}" font-size="12" fill="{}">{}</text>{page}"#,
                 x + 10.0,
                 y + 22.0,
                 t.fg,
@@ -1227,6 +1237,15 @@ mod tests {
                 close(x, &want["x"]) && close(y, &want["y"]) && want["anchor"] == anchor.as_str(),
                 "{name}: first line at ({x}, {y}, {anchor}), expected {want}"
             );
+            if let Some(want) = case.get("texts") {
+                // The content of every <text>, in order.
+                let texts: Vec<&str> = svg
+                    .split("<text ")
+                    .skip(1)
+                    .filter_map(|t| t.split_once('>')?.1.split_once("</text>").map(|(c, _)| c))
+                    .collect();
+                assert_eq!(&serde_json::json!(texts), want, "{name}: texts");
+            }
         }
     }
 

@@ -764,6 +764,227 @@ pub(super) fn validated_rfc_rule(rule: &str, start: DateTime<rrule::Tz>) -> Resu
         .map_err(|error| Error::Invalid(format!("invalid recurrence rule: {error}")))
 }
 
+/// How a Board task repeats: a small RRULE subset, stricter than events' because a task repeats
+/// one occurrence at a time, when it is completed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TaskRule {
+    frequency: Frequency,
+    interval: u32,
+    /// WEEKLY only; empty means the anchor's weekday.
+    weekdays: Vec<Weekday>,
+    /// MONTHLY only; `None` means the anchor's day of the month.
+    month_day: Option<u32>,
+}
+
+/// A number written only with ASCII digits: `str::parse` would also take a leading `+`, which the
+/// UI's rule parser (`ui/src/views/planner/taskRepeat.ts`) refuses.
+fn parse_digits(field: &str) -> Option<u32> {
+    if field.is_empty() || !field.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    field.parse().ok()
+}
+
+fn parse_task_rule(value: &str) -> Result<TaskRule> {
+    let value = value.trim().to_ascii_uppercase();
+    let value = value.strip_prefix("RRULE:").unwrap_or(&value);
+    let mut frequency = None;
+    let mut interval = None;
+    let mut weekdays: Option<Vec<Weekday>> = None;
+    let mut month_day = None;
+    for part in value.split(';').filter(|part| !part.trim().is_empty()) {
+        let (key, field) = part
+            .split_once('=')
+            .ok_or_else(|| Error::Invalid(format!("invalid repeat rule part {part:?}")))?;
+        let duplicate = || Error::Invalid(format!("repeat rule has {key} twice"));
+        match key {
+            "FREQ" => {
+                let parsed = match field {
+                    "DAILY" => Frequency::Daily,
+                    "WEEKLY" => Frequency::Weekly,
+                    "MONTHLY" => Frequency::Monthly,
+                    "YEARLY" => Frequency::Yearly,
+                    _ => {
+                        return Err(Error::Invalid(
+                            "a task repeats DAILY, WEEKLY, MONTHLY or YEARLY".into(),
+                        ));
+                    }
+                };
+                if frequency.replace(parsed).is_some() {
+                    return Err(duplicate());
+                }
+            }
+            "INTERVAL" => {
+                let parsed = parse_digits(field)
+                    .filter(|value| (1..=366).contains(value))
+                    .ok_or_else(|| Error::Invalid("repeat INTERVAL must be 1–366".into()))?;
+                if interval.replace(parsed).is_some() {
+                    return Err(duplicate());
+                }
+            }
+            "BYDAY" => {
+                let mut days = field
+                    .split(',')
+                    .map(|day| {
+                        parse_weekday(day.trim()).ok_or_else(|| {
+                            Error::Invalid(format!(
+                                "repeat BYDAY takes plain weekdays (MO, TU, …), not {day:?}"
+                            ))
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                days.sort_by_key(|day| day.num_days_from_monday());
+                days.dedup();
+                if weekdays.replace(days).is_some() {
+                    return Err(duplicate());
+                }
+            }
+            "BYMONTHDAY" => {
+                let parsed = parse_digits(field)
+                    .filter(|day| (1..=31).contains(day))
+                    .ok_or_else(|| {
+                        Error::Invalid("repeat BYMONTHDAY must be one day, 1–31".into())
+                    })?;
+                if month_day.replace(parsed).is_some() {
+                    return Err(duplicate());
+                }
+            }
+            "COUNT" | "UNTIL" => {
+                return Err(Error::Invalid(format!(
+                    "a task repeats until you turn repeating off, so {key} isn't supported"
+                )));
+            }
+            other => {
+                return Err(Error::Invalid(format!(
+                    "{other} isn't supported in a task's repeat rule; use FREQ, INTERVAL, BYDAY \
+                     or BYMONTHDAY"
+                )));
+            }
+        }
+    }
+    let frequency = frequency.ok_or_else(|| Error::Invalid("a repeat rule needs FREQ".into()))?;
+    let weekdays = weekdays.unwrap_or_default();
+    if !weekdays.is_empty() && frequency != Frequency::Weekly {
+        return Err(Error::Invalid("repeat BYDAY needs FREQ=WEEKLY".into()));
+    }
+    if month_day.is_some() && frequency != Frequency::Monthly {
+        return Err(Error::Invalid(
+            "repeat BYMONTHDAY needs FREQ=MONTHLY".into(),
+        ));
+    }
+    Ok(TaskRule {
+        frequency,
+        interval: interval.unwrap_or(1),
+        weekdays,
+        month_day,
+    })
+}
+
+/// A Board task's repeat rule in its stored form (`FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH`), or
+/// `None` for an empty one. Refuses COUNT, UNTIL, WKST and anything else outside FREQ, INTERVAL,
+/// BYDAY (weekly) and one BYMONTHDAY (monthly).
+pub(super) fn normalize_task_rule(value: &str) -> Result<Option<String>> {
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
+    let rule = parse_task_rule(value)?;
+    let frequency = match rule.frequency {
+        Frequency::Daily => "DAILY",
+        Frequency::Weekly => "WEEKLY",
+        Frequency::Monthly => "MONTHLY",
+        Frequency::Yearly => "YEARLY",
+    };
+    let mut parts = vec![format!("FREQ={frequency}")];
+    if rule.interval != 1 {
+        parts.push(format!("INTERVAL={}", rule.interval));
+    }
+    if !rule.weekdays.is_empty() {
+        let days: Vec<&str> = rule.weekdays.iter().map(|day| weekday_name(*day)).collect();
+        parts.push(format!("BYDAY={}", days.join(",")));
+    }
+    if let Some(day) = rule.month_day {
+        parts.push(format!("BYMONTHDAY={day}"));
+    }
+    Ok(Some(parts.join(";")))
+}
+
+/// `day` of the month `months` after `year`/`month` (1-based), clamped to that month's last day:
+/// the 31st in April is the 30th, the 29th of February in 2027 the 28th.
+fn clamped_day(year: i32, month: u32, months: i64, day: u32) -> Option<NaiveDate> {
+    let index = i64::from(year) * 12 + i64::from(month) - 1 + months;
+    let year = i32::try_from(index.div_euclid(12)).ok()?;
+    let month = u32::try_from(index.rem_euclid(12)).ok()? + 1;
+    (28..=day.max(28))
+        .rev()
+        .find_map(|last| NaiveDate::from_ymd_opt(year, month, day.min(last)))
+}
+
+/// The next date a repeating task is due: the first occurrence of `rule` strictly after `anchor`
+/// (the old due date, or the day it was completed when it had none) and not before `not_before`
+/// (the completion day), so completing late doesn't create a task that is already overdue.
+/// INTERVAL counts days, weeks (Monday-based), months or years from the anchor's; a month day past
+/// the month's end falls on its last day.
+pub(super) fn next_occurrence(
+    rule: &str,
+    anchor: NaiveDate,
+    not_before: NaiveDate,
+) -> Result<NaiveDate> {
+    let rule = parse_task_rule(rule)?;
+    let too_far = || Error::Invalid("the next repeat would be too far in the future".into());
+    let floor = anchor.succ_opt().ok_or_else(too_far)?.max(not_before);
+    let interval = i64::from(rule.interval);
+    match rule.frequency {
+        Frequency::Daily => {
+            let days = (floor - anchor).num_days();
+            let steps = (days + interval - 1) / interval;
+            anchor
+                .checked_add_days(Days::new(
+                    u64::try_from(steps * interval).map_err(|_| too_far())?,
+                ))
+                .ok_or_else(too_far)
+        }
+        Frequency::Weekly => {
+            let weekdays = if rule.weekdays.is_empty() {
+                vec![anchor.weekday()]
+            } else {
+                rule.weekdays
+            };
+            let first_week = start_of_week(anchor, Weekday::Mon);
+            let mut day = floor;
+            // Within `interval` weeks every wanted weekday comes round in a counted week.
+            for _ in 0..(7 * interval + 7) {
+                let weeks = (start_of_week(day, Weekday::Mon) - first_week).num_days() / 7;
+                if weeks % interval == 0 && weekdays.contains(&day.weekday()) {
+                    return Ok(day);
+                }
+                day = day.succ_opt().ok_or_else(too_far)?;
+            }
+            Err(too_far())
+        }
+        Frequency::Monthly | Frequency::Yearly => {
+            let (step, day) = if rule.frequency == Frequency::Monthly {
+                (interval, rule.month_day.unwrap_or(anchor.day()))
+            } else {
+                (interval * 12, anchor.day())
+            };
+            let months_to_floor = i64::from(floor.year() - anchor.year()) * 12
+                + i64::from(floor.month())
+                - i64::from(anchor.month());
+            // Start one step before the floor's month: a clamped day can land before the floor.
+            let mut months = (months_to_floor.max(0) / step).saturating_sub(1) * step;
+            for _ in 0..4 {
+                let date =
+                    clamped_day(anchor.year(), anchor.month(), months, day).ok_or_else(too_far)?;
+                if date >= floor {
+                    return Ok(date);
+                }
+                months += step;
+            }
+            Err(too_far())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1350,5 +1571,150 @@ mod tests {
             );
         }
         assert!(parse_rule("FREQ=DAILY;UNTIL=20260331T235959Z").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod task_rule_tests {
+    use super::*;
+
+    fn d(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    fn next(rule: &str, anchor: &str, not_before: &str) -> String {
+        next_occurrence(rule, d(anchor), d(not_before))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn rules_are_normalized_and_only_the_task_subset_is_accepted() {
+        let ok = |rule: &str| normalize_task_rule(rule).unwrap();
+        assert_eq!(ok(""), None);
+        assert_eq!(ok("rrule:freq=daily"), Some("FREQ=DAILY".into()));
+        assert_eq!(
+            ok("FREQ=WEEKLY;BYDAY=FR,MO,MO;INTERVAL=2;"),
+            Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR".into())
+        );
+        assert_eq!(
+            ok("FREQ=MONTHLY;BYMONTHDAY=31"),
+            Some("FREQ=MONTHLY;BYMONTHDAY=31".into())
+        );
+        assert_eq!(ok("FREQ=YEARLY;INTERVAL=1"), Some("FREQ=YEARLY".into()));
+        for (rule, says) in [
+            ("FREQ=DAILY;COUNT=3", "COUNT isn't supported"),
+            ("FREQ=DAILY;UNTIL=20270101", "UNTIL isn't supported"),
+            ("FREQ=WEEKLY;WKST=SU", "WKST isn't supported"),
+            ("FREQ=HOURLY", "DAILY, WEEKLY, MONTHLY or YEARLY"),
+            ("FREQ=MONTHLY;BYDAY=MO", "BYDAY needs FREQ=WEEKLY"),
+            ("FREQ=WEEKLY;BYDAY=1MO", "plain weekdays"),
+            ("FREQ=WEEKLY;BYMONTHDAY=3", "BYMONTHDAY needs FREQ=MONTHLY"),
+            ("FREQ=MONTHLY;BYMONTHDAY=1,15", "one day"),
+            ("FREQ=MONTHLY;BYMONTHDAY=-1", "one day"),
+            ("FREQ=DAILY;INTERVAL=0", "INTERVAL"),
+            ("FREQ=DAILY;INTERVAL=+3", "INTERVAL"),
+            ("FREQ=MONTHLY;BYMONTHDAY=+3", "one day"),
+            ("FREQ=DAILY;FREQ=WEEKLY", "twice"),
+            ("INTERVAL=2", "needs FREQ"),
+            ("FREQ=DAILY;BYSETPOS=1", "BYSETPOS isn't supported"),
+        ] {
+            let error = normalize_task_rule(rule).unwrap_err().to_string();
+            assert!(error.contains(says), "{rule}: {error}");
+        }
+    }
+
+    #[test]
+    fn daily_and_every_few_days_count_from_the_anchor() {
+        assert_eq!(next("FREQ=DAILY", "2026-12-14", "2026-12-14"), "2026-12-15");
+        // Completed late: the days already gone are skipped, today is still fine.
+        assert_eq!(next("FREQ=DAILY", "2026-12-01", "2026-12-15"), "2026-12-15");
+        assert_eq!(
+            next("FREQ=DAILY;INTERVAL=3", "2026-12-01", "2026-12-15"),
+            "2026-12-16"
+        );
+        // Completed early: the next one still comes after the old due date.
+        assert_eq!(
+            next("FREQ=DAILY;INTERVAL=2", "2026-12-20", "2026-12-15"),
+            "2026-12-22"
+        );
+    }
+
+    #[test]
+    fn weekdays_skip_the_weekend() {
+        let weekdays = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR";
+        // Friday 2026-12-18 -> Monday.
+        assert_eq!(next(weekdays, "2026-12-18", "2026-12-18"), "2026-12-21");
+        assert_eq!(next(weekdays, "2026-12-15", "2026-12-15"), "2026-12-16");
+        // Completed on a Saturday with no due date: Monday.
+        assert_eq!(next(weekdays, "2026-12-19", "2026-12-19"), "2026-12-21");
+    }
+
+    #[test]
+    fn weekly_without_days_keeps_the_anchor_weekday_and_every_two_weeks_counts_from_its_week() {
+        assert_eq!(
+            next("FREQ=WEEKLY", "2026-12-16", "2026-12-16"),
+            "2026-12-23"
+        );
+        let fortnightly = "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH";
+        // Anchor Tuesday 2026-12-15 (week of the 14th): Thursday the 17th is in the same week.
+        assert_eq!(next(fortnightly, "2026-12-15", "2026-12-15"), "2026-12-17");
+        // After that, the next counted week starts on the 28th.
+        assert_eq!(next(fortnightly, "2026-12-17", "2026-12-17"), "2026-12-28");
+        // Completed weeks late: the counted weeks stay those of the anchor (the 28th, then the
+        // week of 11 January), so the week of the 4th is skipped.
+        assert_eq!(next(fortnightly, "2026-12-17", "2027-01-05"), "2027-01-11");
+        assert_eq!(
+            next("FREQ=WEEKLY;INTERVAL=2", "2026-12-16", "2026-12-16"),
+            "2026-12-30"
+        );
+    }
+
+    #[test]
+    fn monthly_days_past_the_month_end_fall_on_its_last_day() {
+        let end = "FREQ=MONTHLY;BYMONTHDAY=31";
+        assert_eq!(next(end, "2027-01-31", "2027-01-31"), "2027-02-28");
+        assert_eq!(next(end, "2027-02-28", "2027-02-28"), "2027-03-31");
+        assert_eq!(next(end, "2027-03-31", "2027-03-31"), "2027-04-30");
+        assert_eq!(next(end, "2028-01-31", "2028-01-31"), "2028-02-29");
+        // Without BYMONTHDAY the anchor's day is kept, clamped where needed.
+        assert_eq!(
+            next("FREQ=MONTHLY", "2027-01-31", "2027-01-31"),
+            "2027-02-28"
+        );
+        assert_eq!(
+            next("FREQ=MONTHLY", "2027-01-15", "2027-01-15"),
+            "2027-02-15"
+        );
+        // Every 3 months from the anchor's month, completed months late.
+        assert_eq!(
+            next("FREQ=MONTHLY;INTERVAL=3", "2027-01-10", "2027-05-20"),
+            "2027-07-10"
+        );
+        // A day this month that is still ahead.
+        assert_eq!(
+            next("FREQ=MONTHLY;BYMONTHDAY=20", "2027-01-10", "2027-01-10"),
+            "2027-01-20"
+        );
+    }
+
+    #[test]
+    fn yearly_on_february_29_falls_on_the_28th_outside_leap_years() {
+        assert_eq!(
+            next("FREQ=YEARLY", "2028-02-29", "2028-02-29"),
+            "2029-02-28"
+        );
+        assert_eq!(
+            next("FREQ=YEARLY", "2028-02-29", "2031-06-01"),
+            "2032-02-29"
+        );
+        assert_eq!(
+            next("FREQ=YEARLY;INTERVAL=4", "2028-02-29", "2028-03-01"),
+            "2032-02-29"
+        );
+        assert_eq!(
+            next("FREQ=YEARLY", "2026-12-15", "2026-12-15"),
+            "2027-12-15"
+        );
     }
 }

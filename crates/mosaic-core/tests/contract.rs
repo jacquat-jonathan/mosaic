@@ -30,6 +30,14 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             a["allowIncompleteSubtasks"].as_bool().unwrap_or(false),
             serde_json::from_value(a["futureSessions"].clone()).unwrap()
         )?),
+        "planner_add_task_dependency" => json!(
+            ws.planner
+                .add_task_dependency(&s("taskId").unwrap(), &s("blockedBy").unwrap())?
+        ),
+        "planner_remove_task_dependency" => json!(
+            ws.planner
+                .remove_task_dependency(&s("taskId").unwrap(), &s("blockedBy").unwrap())?
+        ),
         "planner_reopen_task" => json!(
             ws.planner
                 .reopen_task(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?

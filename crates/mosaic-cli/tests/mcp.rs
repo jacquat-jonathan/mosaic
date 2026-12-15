@@ -270,6 +270,8 @@ fn every_tool_works_end_to_end() {
         "update_planner_task",
         "move_planner_task",
         "complete_planner_task",
+        "add_planner_task_dependency",
+        "remove_planner_task_dependency",
         "reopen_planner_task",
         "archive_planner_task",
         "restore_planner_task",
@@ -864,6 +866,109 @@ fn agents_can_read_edit_and_inspect_planner_task_history() {
     assert!(!err, "{read}");
     assert_eq!(read["title"], "Reviewed follow-up");
     assert_eq!(read["revision"], restored["revision"]);
+}
+
+#[test]
+fn agents_can_make_tasks_wait_on_each_other_and_repeat() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let create = |c: &mut Client, args: Value| {
+        let (err, task) = c.call("create_planner_task", args);
+        assert!(!err, "{task}");
+        task
+    };
+    let spec = create(&mut c, json!({ "title": "Write spec" }));
+    let build = create(&mut c, json!({ "title": "Build it", "status": "blocked" }));
+    let (err, waiting) = c.call(
+        "add_planner_task_dependency",
+        json!({ "task_id": build["id"], "blocked_by": spec["id"] }),
+    );
+    assert!(!err, "{waiting}");
+    assert_eq!(waiting["blocked_by"], json!([spec["id"]]));
+    assert_eq!(waiting["revision"], build["revision"]);
+    let (err, looped) = c.call(
+        "add_planner_task_dependency",
+        json!({ "task_id": spec["id"], "blocked_by": build["id"] }),
+    );
+    assert!(err, "{looped}");
+    assert_eq!(looped["code"], "invalid");
+    assert!(
+        looped["message"]
+            .as_str()
+            .unwrap()
+            .contains("already waits on"),
+        "{looped}"
+    );
+
+    let (err, done) = c.call(
+        "complete_planner_task",
+        json!({ "id": spec["id"], "expected_revision": spec["revision"] }),
+    );
+    assert!(!err, "{done}");
+    let (_, read) = c.call("get_planner_task", json!({ "id": build["id"] }));
+    assert_eq!(read["status"], "new", "{read}");
+    let (err, history) = c.call("planner_task_history", json!({ "id": build["id"] }));
+    assert!(!err, "{history}");
+    let actions: Vec<&str> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["created", "dependency-added", "unblocked"]);
+    let (err, removed) = c.call(
+        "remove_planner_task_dependency",
+        json!({ "task_id": build["id"], "blocked_by": spec["id"] }),
+    );
+    assert!(!err, "{removed}");
+    assert_eq!(removed["blocked_by"], json!([]));
+
+    let (err, refused) = c.call(
+        "create_planner_task",
+        json!({ "title": "Forever", "recurrence_rule": "FREQ=DAILY;UNTIL=20991231" }),
+    );
+    assert!(err && refused["code"] == "invalid", "{refused}");
+    let plants = create(
+        &mut c,
+        json!({
+            "title": "Water plants",
+            "due_date": "2099-01-05",
+            "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO,TH"
+        }),
+    );
+    assert_eq!(plants["recurrence_rule"], "FREQ=WEEKLY;BYDAY=MO,TH");
+    let (err, done) = c.call(
+        "complete_planner_task",
+        json!({ "id": plants["id"], "expected_revision": plants["revision"] }),
+    );
+    assert!(!err, "{done}");
+    let (_, next) = c.call("get_planner_task", json!({ "id": done["repeated_as"] }));
+    assert_eq!(next["status"], "new", "{next}");
+    assert_eq!(next["due_date"], "2099-01-08");
+    let (err, cleared) = c.call(
+        "update_planner_task",
+        json!({ "id": next["id"], "expected_revision": next["revision"], "clear_recurrence": true }),
+    );
+    assert!(!err, "{cleared}");
+    assert_eq!(cleared["recurrence_rule"], Value::Null);
+
+    // Writes like the other planner tools: refused without `planner:`.
+    let home = tempfile::tempdir().unwrap();
+    let vault = home.path().join("V");
+    std::fs::create_dir_all(vault.join("Allowed")).unwrap();
+    let mut restricted = Client::start_restricted(
+        Some(&vault),
+        &home.path().join("settings"),
+        &home.path().join("cache"),
+        &["Allowed"],
+    );
+    for tool in [
+        "add_planner_task_dependency",
+        "remove_planner_task_dependency",
+    ] {
+        let (err, refused) = restricted.call(tool, json!({ "task_id": "a", "blocked_by": "b" }));
+        assert!(err && refused["code"] == "denied", "{tool}: {refused}");
+    }
 }
 
 /// Points the "app" (settings.json) at `vault`, as opening it in Mosaic does.

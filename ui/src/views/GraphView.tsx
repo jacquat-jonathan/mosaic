@@ -4,7 +4,8 @@ import { api } from "../ipc/api";
 import { errorMessage, type LinkGraph } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
-import { adjacency, filterGraph, layout, localGraph, type Point } from "../graph/graph";
+import { adjacency, filterGraph, graphFolders, graphTags, layout, localGraph, type Point } from "../graph/graph";
+import { vaultStorageKey } from "../state/vaultStorage";
 import { Badge, Button, IconButton, Notice, SegmentedControl, Switch } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./graphView.css";
@@ -23,6 +24,33 @@ const DEPTHS = [
 ] as const;
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+/** The folder and tag the graph was last narrowed to in this vault ("" for all). */
+interface Narrowing {
+  folder: string;
+  tag: string;
+}
+
+function savedNarrowing(root: string | undefined): Narrowing {
+  try {
+    const saved = root ? JSON.parse(localStorage.getItem(vaultStorageKey("graph-filter", root)) ?? "{}") : {};
+    return {
+      folder: typeof saved?.folder === "string" ? saved.folder : "",
+      tag: typeof saved?.tag === "string" ? saved.tag : "",
+    };
+  } catch {
+    return { folder: "", tag: "" };
+  }
+}
+
+function saveNarrowing(root: string | undefined, value: Narrowing) {
+  if (!root) return;
+  try {
+    localStorage.setItem(vaultStorageKey("graph-filter", root), JSON.stringify(value));
+  } catch {
+    // Storage unavailable: the choice lasts while the view is open.
+  }
+}
 
 /** Labels appear for every note once zoomed in this far; before that only for highlighted notes. */
 const LABEL_ZOOM = 0.9;
@@ -43,6 +71,13 @@ export function GraphView({ note }: { note: string | null }) {
   const [missing, setMissing] = useState(false);
   const [query, setQuery] = useState("");
   const [hover, setHover] = useState<string | null>(null);
+  const [narrowing, setNarrowing] = useState<Narrowing>(() => savedNarrowing(root));
+  useEffect(() => setNarrowing(savedNarrowing(root)), [root]);
+  const narrow = (change: Partial<Narrowing>) => {
+    const next = { ...narrowing, ...change };
+    setNarrowing(next);
+    saveNarrowing(root, next);
+  };
 
   useEffect(() => {
     let live = true;
@@ -59,14 +94,20 @@ export function GraphView({ note }: { note: string | null }) {
 
   const local = scope === "local" && !!note;
   const centerKnown = !!note && !!graph?.nodes.some((n) => n.id === note);
+  const folders = useMemo(() => (graph ? graphFolders(graph) : []), [graph]);
+  const tags = useMemo(() => (graph ? graphTags(graph) : []), [graph]);
+  // A remembered folder or tag no longer in the vault narrows nothing (and is kept for when it's back).
+  const folder = folders.includes(narrowing.folder) ? narrowing.folder : "";
+  const tag = tags.find((t) => t.tag.toLowerCase() === narrowing.tag.toLowerCase())?.tag ?? "";
   const shown = useMemo(() => {
     if (!graph) return null;
     if (local) {
       if (!centerKnown) return { nodes: [], edges: [] };
-      return localGraph(filterGraph(graph, { orphans: true, missing }, note), note, Number(depth));
+      const around = localGraph(filterGraph(graph, { orphans: true, missing }, note), note, Number(depth));
+      return filterGraph(around, { orphans: true, missing: true, folder, tag }, note);
     }
-    return filterGraph(graph, { orphans, missing }, note ?? undefined);
-  }, [graph, local, centerKnown, note, depth, orphans, missing]);
+    return filterGraph(graph, { orphans, missing, folder, tag }, note ?? undefined);
+  }, [graph, local, centerKnown, note, depth, orphans, missing, folder, tag]);
   const positions = useMemo(() => (shown ? layout(shown) : new Map<string, Point>()), [shown]);
   const neighbours = useMemo(() => (shown ? adjacency(shown) : new Map<string, Set<string>>()), [shown]);
 
@@ -276,6 +317,38 @@ export function GraphView({ note }: { note: string | null }) {
             <Switch label="Show notes that don't exist yet" checked={missing} onCheckedChange={setMissing} />
             Missing notes
           </span>
+          <span className="graph-option">
+            Folder
+            <select
+              className="mds-input graph-select"
+              aria-label="Show notes in folder"
+              value={folder}
+              onChange={(event) => narrow({ folder: event.target.value })}
+            >
+              <option value="">All folders</option>
+              {folders.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </span>
+          <span className="graph-option">
+            Tag
+            <select
+              className="mds-input graph-select"
+              aria-label="Show notes with tag"
+              value={tag}
+              onChange={(event) => narrow({ tag: event.target.value })}
+            >
+              <option value="">All tags</option>
+              {tags.map((t) => (
+                <option key={t.tag} value={t.tag}>
+                  #{t.tag} ({t.count})
+                </option>
+              ))}
+            </select>
+          </span>
           <input
             className="mds-input graph-filter"
             type="search"
@@ -324,7 +397,11 @@ export function GraphView({ note }: { note: string | null }) {
         </Notice>
       )}
       {shown && !shown.nodes.length && !(local && !centerKnown) && (
-        <p className="mds-hint graph-status">No notes to show. Link notes with [[double brackets]] to see them here.</p>
+        <p className="mds-hint graph-status">
+          {folder || tag
+            ? "No notes match this folder and tag."
+            : "No notes to show. Link notes with [[double brackets]] to see them here."}
+        </p>
       )}
       <svg
         ref={svg}

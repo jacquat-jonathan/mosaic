@@ -7,6 +7,20 @@ export interface GraphFilter {
   orphans: boolean;
   /** Show notes that are linked but don't exist yet. */
   missing: boolean;
+  /** Only notes in this folder or its subfolders ("" or absent: every folder). */
+  folder?: string;
+  /** Only notes with this tag, ignoring case ("" or absent: any tag or none). */
+  tag?: string;
+}
+
+/** Whether `node` is in `folder` (or a folder inside it) and has `tag`, when they are given. */
+function matches(node: LinkGraph["nodes"][number], folder?: string, tag?: string): boolean {
+  if (folder && !node.path?.startsWith(`${folder}/`)) return false;
+  if (tag) {
+    const want = tag.toLowerCase();
+    if (!node.tags?.some((t) => t.toLowerCase() === want)) return false;
+  }
+  return true;
 }
 
 /** The notes within `depth` links of `center`, following links both ways, and the links among them. */
@@ -30,9 +44,14 @@ export function localGraph(graph: LinkGraph, center: string, depth: number): Lin
   };
 }
 
-/** Drops missing notes and/or notes without links, as the filter asks. `keep` is never dropped. */
+/**
+ * Drops missing notes, notes outside the folder or without the tag, and then notes without links
+ * among those left, as the filter asks; links are kept between the notes kept. `keep` is never dropped.
+ */
 export function filterGraph(graph: LinkGraph, filter: GraphFilter, keep?: string): LinkGraph {
-  let nodes = filter.missing ? graph.nodes : graph.nodes.filter((n) => !n.missing || n.id === keep);
+  let nodes = graph.nodes.filter(
+    (n) => n.id === keep || ((filter.missing || !n.missing) && matches(n, filter.folder, filter.tag)),
+  );
   const ids = new Set(nodes.map((n) => n.id));
   const edges = graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
   if (!filter.orphans) {
@@ -40,6 +59,29 @@ export function filterGraph(graph: LinkGraph, filter: GraphFilter, keep?: string
     nodes = nodes.filter((n) => linked.has(n.id) || n.id === keep);
   }
   return { nodes, edges };
+}
+
+/** Every folder holding a note of the graph, and the folders above them, in path order. */
+export function graphFolders(graph: LinkGraph): string[] {
+  const out = new Set<string>();
+  for (const n of graph.nodes) {
+    const parts = n.path?.split("/").slice(0, -1) ?? [];
+    for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join("/"));
+  }
+  return [...out].sort((a, b) => a.localeCompare(b));
+}
+
+/** The tags of the graph's notes with how many notes have each (case ignored, first spelling shown),
+ * most used first, then by name. */
+export function graphTags(graph: LinkGraph): { tag: string; count: number }[] {
+  const out = new Map<string, { tag: string; count: number }>();
+  for (const n of graph.nodes)
+    for (const tag of new Set(n.tags?.map((t) => t.toLowerCase()) ?? [])) {
+      const entry = out.get(tag);
+      if (entry) entry.count++;
+      else out.set(tag, { tag: n.tags!.find((t) => t.toLowerCase() === tag)!, count: 1 });
+    }
+  return [...out.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
 /** Each node's neighbours, ignoring the links' direction. */

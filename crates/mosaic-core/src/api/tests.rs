@@ -2042,3 +2042,63 @@ fn a_complete_move_leaves_nothing_to_fix() {
     assert!(renamed.failed_links_in.is_empty());
     assert!(w.files.unfinished_renames().unwrap().is_empty());
 }
+
+#[test]
+fn the_link_graph_carries_each_notes_tags() {
+    let (_d, w) = empty_ws();
+    w.files
+        .write(
+            "A.md",
+            "---\ntags: [project]\n---\n# A\n\n#Idea and #idea again, #area/work, [[B]]",
+            None,
+        )
+        .unwrap();
+    w.files.write("B.md", "No tags. [[Ghost]]", None).unwrap();
+    let g = w.links.graph().unwrap();
+    let tags = |id: &str| {
+        g.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.tags.clone())
+            .unwrap()
+    };
+    let mut a = tags("A.md");
+    a.sort();
+    assert_eq!(a, ["Idea", "area/work", "project"]);
+    assert!(tags("B.md").is_empty());
+    assert!(tags("missing:ghost").is_empty());
+}
+
+#[test]
+fn pdf_page_links_resolve_and_keep_their_page_through_renames() {
+    let (_d, w) = empty_ws();
+    w.files.import("Docs/sample.pdf", b"%PDF-1.4").unwrap();
+    w.files
+        .write(
+            "Docs/sample highlights.md",
+            "# Highlights: sample\n\n> Second page\n[[sample.pdf#page=2|p. 2]]\n\nAlso [p. 2](sample.pdf#page=2).\n",
+            None,
+        )
+        .unwrap();
+    let back = w.links.backlinks("Docs/sample.pdf").unwrap();
+    assert!(
+        back.iter().any(|b| b.source == "Docs/sample highlights.md"),
+        "{back:?}"
+    );
+    w.files
+        .rename("Docs/sample.pdf", "Papers/Paper.pdf", true)
+        .unwrap();
+    let note = text(&w, "Docs/sample highlights.md");
+    assert!(note.contains("[[Paper.pdf#page=2|p. 2]]"), "{note}");
+    assert!(
+        note.contains("[p. 2](../Papers/Paper.pdf#page=2)"),
+        "{note}"
+    );
+    assert!(
+        w.links
+            .backlinks("Papers/Paper.pdf")
+            .unwrap()
+            .iter()
+            .any(|b| b.source == "Docs/sample highlights.md")
+    );
+}

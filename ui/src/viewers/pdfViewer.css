@@ -1,0 +1,84 @@
+/* The PDF viewer's text layer, highlights and Highlight button. The text layer rules follow pdf.js's
+   own `.textLayer` styles (pdfjs-dist/web/pdf_viewer.css), written without nesting. */
+
+.pdf-viewer {
+  position: relative;
+}
+.pdf-page {
+  position: relative;
+}
+
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  text-align: initial;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text-layer[hidden] {
+  display: none;
+}
+.pdf-text-layer span,
+.pdf-text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pdf-text-layer > :not(.markedContent),
+.pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text-layer .markedContent {
+  display: contents;
+}
+.pdf-text-layer ::selection {
+  background: rgba(0, 0, 255, 0.25);
+  color: transparent;
+}
+.pdf-text-layer br::selection {
+  background: transparent;
+}
+
+/* A quote from the highlights note, marked where it is on the page. */
+.pdf-text-layer mark.pdf-highlight {
+  color: transparent;
+  background: rgba(255, 196, 0, 0.42);
+  border-radius: 2px;
+}
+
+.mosaic-ds.pdf-highlights-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+}
+
+.mosaic-ds.pdf-highlight-button {
+  position: absolute;
+  z-index: 5;
+  transform: translateX(-50%);
+  background: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  border-radius: var(--mds-radius-control);
+}

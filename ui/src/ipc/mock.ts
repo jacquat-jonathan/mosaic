@@ -3951,6 +3951,8 @@ export const mockCommands: typeof commands = {
         .pop()!
         .replace(/\.(md|canvas|excalidraw)$/, ""),
       missing: false,
+      // Each tag once whatever its case, as first written, like the core.
+      tags: kindOf(path) === "markdown" ? uniqueTags(mockPropsAndTags(files.get(path)!.content).tags) : [],
     }));
     const edges = new Map<string, GraphEdge>();
     const missing = new Map<string, string>();
@@ -3971,7 +3973,7 @@ export const mockCommands: typeof commands = {
         }
         edges.set(`${source}\n${target}`, { source, target });
       }
-    for (const [id, title] of [...missing].sort()) nodes.push({ id, path: null, title, missing: true });
+    for (const [id, title] of [...missing].sort()) nodes.push({ id, path: null, title, missing: true, tags: [] });
     return {
       nodes,
       edges: [...edges.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
@@ -4142,21 +4144,33 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promi
   }
 }
 
+/** `tags` without repeats, ignoring case; the first spelling stays. */
+function uniqueTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  return tags.filter((t) => !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase()));
+}
+
+/** A note's frontmatter properties and its tags (frontmatter `tags:` first, then inline `#tags`). */
+function mockPropsAndTags(content: string): { props: Record<string, unknown>; tags: string[] } {
+  const fm = /^---\r?\n(?:([\s\S]*?)\r?\n)??---/.exec(content);
+  let props: Record<string, unknown> = {};
+  try {
+    props = (fm && (parseYaml(fm[1] ?? "") as Record<string, unknown>)) || {};
+  } catch {
+    /* keep empty */
+  }
+  const tags = [
+    ...(Array.isArray(props.tags) ? props.tags.map(String) : []),
+    ...[...content.matchAll(/(?:^|\s)#([\w/-]+)/g)].map((m) => m[1]),
+  ];
+  return { props, tags };
+}
+
 /** A small subset of the core's query language (tag:, folder:, field=value and friends, sort:, limit:, show:). */
 function mockQuery(q: string): QueryResult {
   const tokens = q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
   let rows: QueryRow[] = [...files].map(([path, f]) => {
-    const fm = /^---\r?\n(?:([\s\S]*?)\r?\n)??---/.exec(f.content);
-    let props: Record<string, unknown> = {};
-    try {
-      props = (fm && (parseYaml(fm[1] ?? "") as Record<string, unknown>)) || {};
-    } catch {
-      /* keep empty */
-    }
-    const tags = [
-      ...(Array.isArray(props.tags) ? props.tags.map(String) : []),
-      ...[...f.content.matchAll(/(?:^|\s)#([\w/-]+)/g)].map((m) => m[1]),
-    ];
+    const { props, tags } = mockPropsAndTags(f.content);
     return { path, title: path.split("/").pop()!.replace(/\.md$/, ""), modified: f.mtime, tags, props };
   });
   const columns: string[] = [];

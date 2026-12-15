@@ -51,11 +51,22 @@ export function parseWikiLink(inner: string): WikiLink {
   return { target: rest.trim(), heading, block, alias };
 }
 
+/**
+ * The page a `#page=N` subpath names (from 1), or null. `[[file.pdf#page=2]]` opens the PDF at page 2;
+ * for a PDF it is a page, not a heading, and the core keeps it through renames like any subpath.
+ */
+export function pdfPage(subpath: string | null | undefined): number | null {
+  const m = /^page=(\d{1,6})$/i.exec(subpath?.trim() ?? "");
+  const page = m ? Number(m[1]) : 0;
+  return page >= 1 ? page : null;
+}
+
 /** Text shown for a rendered link. */
 export function linkLabel(l: WikiLink): string {
   if (l.alias) return l.alias;
   const base = l.target.split("/").pop() ?? l.target;
-  const sub = l.heading ? ` › ${l.heading}` : l.block ? ` › ^${l.block}` : "";
+  const page = /\.pdf$/i.test(l.target) ? pdfPage(l.heading) : null;
+  const sub = page ? ` › p. ${page}` : l.heading ? ` › ${l.heading}` : l.block ? ` › ^${l.block}` : "";
   return (base || "") + sub || l.heading || "";
 }
 

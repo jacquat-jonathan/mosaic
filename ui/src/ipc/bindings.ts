@@ -753,6 +753,11 @@ export type GraphNode = {
 	path: string | null,
 	title: string,
 	missing: boolean,
+	/**
+	 *  The note's tags (frontmatter and inline, without `#`), each once whatever its case, as first
+	 *  written; empty for a missing note.
+	 */
+	tags?: string[],
 };
 
 export type Heading = {

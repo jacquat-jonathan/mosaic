@@ -3,7 +3,7 @@
 
 import { Marked, type RendererExtension, type Token, type TokenizerAndRendererExtension, type Tokens } from "marked";
 import DOMPurify from "dompurify";
-import { parseWikiLink, linkLabel } from "./links";
+import { parseWikiLink, linkLabel, pdfPage } from "./links";
 import { renderMath } from "./editor/render";
 import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
 import { openExternal } from "./ipc/api";
@@ -236,7 +236,10 @@ const wikiLink: TokenizerAndRendererExtension = {
           .map(([k, v]) => ` data-${k}="${escapeAttr(v!)}"`)
           .join("")
       : "";
-    return `<span class="${cls}" data-target="${escapeAttr(l.target)}"${part}>${escapeAttr(linkLabel(l))}</span>`;
+    // A link to a PDF page (`[[file.pdf#page=2]]`) opens there.
+    const page = !t.embed && /\.pdf$/i.test(l.target) ? pdfPage(l.heading) : null;
+    const pageAttr = page ? ` data-page="${page}"` : "";
+    return `<span class="${cls}" data-target="${escapeAttr(l.target)}"${part}${pageAttr}>${escapeAttr(linkLabel(l))}</span>`;
   },
 };
 
@@ -359,8 +362,11 @@ function scrollToAnchor(link: Element, id: string) {
 export interface RenderedLinkOptions {
   /** A `[[wikilink]]` target (`markdown` false) or a relative href (`markdown` true) → vault path. */
   resolve(target: string, markdown: boolean): string | null;
-  /** Opens a resolved vault path; ⌘-click asks for a new tab. */
-  openNote(path: string, newTab: boolean): unknown;
+  /**
+   * Opens a resolved vault path; ⌘-click asks for a new tab. `subpath` is what followed `#` in the link
+   * (`page=2` for `doc.pdf#page=2` or `[[doc.pdf#page=2]]`), or null.
+   */
+  openNote(path: string, newTab: boolean, subpath: string | null): unknown;
   onError?(cause: unknown): void;
   /** Called once `openNote` has been asked to open `path` for a link written as `target`, e.g. to
    * offer the other notes an ambiguous link could mean (`offerIfAmbiguous`). */
@@ -385,24 +391,27 @@ export function handleRenderedLinkClick(
   if (target === null && (href === null || link.hasAttribute("download"))) return false;
   event.preventDefault();
   const fail = (cause: unknown) => onError?.(cause);
-  const open = (written: string, markdown: boolean) => {
+  const open = (written: string, markdown: boolean, subpath: string | null) => {
     const path = resolve(written, markdown);
     if (path === null) return;
     try {
-      const opening = openNote(path, event.metaKey);
+      const opening = openNote(path, event.metaKey, subpath);
       if (opening instanceof Promise) opening.catch(fail);
       onOpen?.(written, markdown, path, event.metaKey);
     } catch (cause) {
       fail(cause);
     }
   };
-  if (target !== null) open(target, false);
-  else if (href?.startsWith("#") && href.length > 1) scrollToAnchor(link, href.slice(1));
+  if (target !== null) {
+    const page = link.getAttribute("data-page");
+    open(target, false, page ? `page=${page}` : null);
+  } else if (href?.startsWith("#") && href.length > 1) scrollToAnchor(link, href.slice(1));
   else if (href && /^(https?|mailto):/i.test(href)) void openExternal(href).catch(fail);
   else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("#")) {
     const path = href.replace(/[?#].*$/, "");
     const decoded = decodeLinkUrl(path);
-    if (decoded) open(decoded, true);
+    const hash = href.indexOf("#");
+    if (decoded) open(decoded, true, hash >= 0 ? decodeLinkUrl(href.slice(hash + 1)) || null : null);
   }
   return true;
 }

@@ -6,7 +6,7 @@ import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { editorContext, type EditorContext } from "./context";
 import { blockRenderers } from "./blocks";
-import { livePreview, refreshPreview, selectionTouches } from "./livePreview";
+import { livePreview, pdfEmbed, refreshPreview, selectionTouches } from "./livePreview";
 
 function state(anchor: number, head = anchor) {
   return EditorState.create({ doc: "abcd", selection: { anchor, head } });
@@ -490,10 +490,37 @@ test("clicking a rendered Markdown link opens its decoded path as a Markdown lin
     view.dispatch({ selection: { anchor: doc.indexOf("End") } });
     const link = view.dom.querySelector<HTMLElement>(".cm-link")!;
     link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true);
+    expect(view.state.facet(editorContext).openLink).toHaveBeenCalledWith("C# tips.md", false, true, "Intro");
   } finally {
     view.destroy();
   }
+});
+
+test("clicking a Markdown link to a PDF page passes the page on", () => {
+  const doc = "See [p. 2](Docs/sample.pdf#page=2) and [all](<Docs/sample.pdf>)\n\nEnd\n";
+  const view = tableView(doc);
+  try {
+    view.dispatch({ selection: { anchor: doc.indexOf("End") } });
+    const [page, all] = view.dom.querySelectorAll<HTMLElement>(".cm-link");
+    const openLink = view.state.facet(editorContext).openLink;
+    page.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(openLink).toHaveBeenLastCalledWith("Docs/sample.pdf", false, true, "page=2");
+    all.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(openLink).toHaveBeenLastCalledWith("Docs/sample.pdf", false, true, null);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("a PDF embed with #page=N starts at that page; one without starts at the first", () => {
+  const paged = pdfEmbed("Docs/sample.pdf", 2);
+  const plain = pdfEmbed("Docs/sample.pdf", null);
+  expect(paged.render().props).toMatchObject({ path: "Docs/sample.pdf", maxPages: 3, compact: true, startPage: 2 });
+  expect(plain.render().props).toMatchObject({ path: "Docs/sample.pdf", maxPages: 3, compact: true });
+  expect((plain.render().props as { startPage?: number }).startPage).toBeUndefined();
+  // Changing the page redraws the embed.
+  expect(paged.eq(plain)).toBe(false);
+  expect(paged.eq(pdfEmbed("Docs/sample.pdf", 2))).toBe(true);
 });
 
 test("typing above an image, a rendered block or a task keeps their drawing instead of redrawing it", () => {
@@ -653,11 +680,17 @@ test("footnote references show as superscripts with their text, and definitions 
     const refs = [...view.dom.querySelectorAll<HTMLElement>(".cm-footnote-ref")];
     expect(refs.map((r) => r.textContent)).toEqual(["src", "src"]);
     expect(refs[0].title).toBe("The source, page 4");
-    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("src: The source, page 4");
+    // The definition's `[^`, `]:` and the space after it are hidden: `¹ text`.
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("srcThe source, page 4");
     expect(view.dom.querySelector(".cm-link")).toBeNull();
     // The source stays editable: with the caret on it, the brackets show.
     view.dispatch({ selection: { anchor: doc.indexOf("[^src]") + 2 } });
     expect(view.dom.querySelector(".cm-footnote-ref")?.textContent).toBe("[^src]");
+    // With the caret anywhere on the definition line, its whole marker shows.
+    view.dispatch({ selection: { anchor: doc.indexOf("page 4") } });
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("[^src]: The source, page 4");
+    view.dispatch({ selection: { anchor: doc.indexOf("page 4") + "page 4".length } });
+    expect(view.dom.querySelector(".cm-footnote-def")?.textContent).toBe("[^src]: The source, page 4");
   } finally {
     view.destroy();
   }

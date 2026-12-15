@@ -16,12 +16,12 @@ import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { editorContext, type EditorContext } from "./context";
 import { onVisualThemeChange } from "../theme";
-import { parseWikiLink, linkLabel, TAG_RE, WIKI_RE } from "../links";
+import { parseWikiLink, linkLabel, pdfPage, TAG_RE, WIKI_RE } from "../links";
 import { kindOf } from "../ipc/kinds";
 import { blockRenderers } from "./blocks";
 import { outlineNumber } from "./outline";
 import { MATH_INLINE_RE } from "../markdown";
-import { FRONTMATTER_RE, markdownLinkPath, splitFrontmatter } from "../markdownSource";
+import { FRONTMATTER_RE, markdownLinkPath, markdownLinkSubpath, splitFrontmatter } from "../markdownSource";
 import {
   BulletWidget,
   CalloutMarkerWidget,
@@ -613,11 +613,7 @@ function buildInline(
               text: doc.sliceString(from, to),
             })
           : kind === "pdf" && resolved
-            ? new ReactWidget(
-                `pdf:${resolved}`,
-                () => createElement(PdfViewer, { path: resolved, maxPages: 3, compact: true }),
-                "cm-embed-pdf",
-              )
+            ? pdfEmbed(resolved, pdfPage(link.heading))
             : kind === "canvas" && resolved
               ? new CanvasEmbedWidget(resolved, link.target, ctx)
               : new NoteEmbedWidget(resolved, link.target, ctx);
@@ -648,8 +644,20 @@ function buildInline(
     if (skip(f.from, f.to)) continue;
     const label = f.m[1];
     const close = f.from + 2 + label.length;
-    if (f.def) out.push(line("cm-footnote-def").range(doc.lineAt(f.from).from));
-    const definition = f.def ? undefined : defs?.get(label.toLowerCase());
+    if (f.def) {
+      // A definition line reads `¹ text`: `[^`, `]:` and the space after it show while the caret is on the line.
+      const l = doc.lineAt(f.from);
+      out.push(line("cm-footnote-def").range(l.from));
+      if (state.selection.ranges.some((r) => r.from <= l.to && r.to >= l.from)) {
+        out.push(mark("cm-footnote-ref").range(f.from, close + 1));
+      } else {
+        const after = f.to + (/^[ \t]*/.exec(doc.sliceString(f.to, l.to))?.[0].length ?? 0);
+        out.push(mark("cm-footnote-ref cm-footnote-label").range(f.from + 2, close));
+        out.push(hide.range(f.from, f.from + 2), hide.range(close, after));
+      }
+      continue;
+    }
+    const definition = defs?.get(label.toLowerCase());
     out.push(mark("cm-footnote-ref", definition ? { title: definition } : undefined).range(f.from, close + 1));
     if (!selectionTouches(state, f.from, f.to)) out.push(hide.range(f.from, f.from + 2), hide.range(close, close + 1));
   }
@@ -660,6 +668,16 @@ function buildInline(
     out.push(mark("cm-highlight").range(from, to));
     if (!selectionTouches(state, from, to)) out.push(hide.range(from, from + 2), hide.range(to - 2, to));
   }
+}
+
+/** `![[file.pdf]]` shows its first pages; `![[file.pdf#page=N]]` shows pages from N. */
+export function pdfEmbed(path: string, page: number | null) {
+  const startPage = page ?? undefined;
+  return new ReactWidget(
+    `pdf:${path}#${page ?? 1}`,
+    () => createElement(PdfViewer, { path, maxPages: 3, compact: true, startPage }),
+    "cm-embed-pdf",
+  );
 }
 
 function decorateLink(state: EditorState, node: SyntaxNode, out: Range<Decoration>[], code: Span[]) {
@@ -767,7 +785,7 @@ const linkClicks = EditorView.domEventHandlers({
     else if (el.dataset.href) {
       const href = el.dataset.href;
       if (isExternal(href)) ctx.openExternal(href);
-      else ctx.openLink(markdownLinkPath(href), e.metaKey, true);
+      else ctx.openLink(markdownLinkPath(href), e.metaKey, true, markdownLinkSubpath(href));
     }
     return true;
   },

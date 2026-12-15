@@ -80,6 +80,34 @@ test("text selected in a PDF becomes a highlight in its note, marked on its page
   await expect(page.locator('.pdf-page[data-page="2"] mark.pdf-highlight')).toHaveText("Second page");
 });
 
+test("a Markdown link to a PDF page opens it there, and an embed of a page starts at it", async ({ page }) => {
+  await setup(page);
+  await writeFile(
+    page,
+    "PDF links.md",
+    "# PDF links\n\nSee [p. 2](Docs/sample.pdf#page=2) here.\n\n![[sample.pdf#page=2]]\n",
+  );
+  await openFile(page, "PDF links.md");
+  const embed = page.locator(".cm-embed-pdf");
+  await expect(embed.locator('.pdf-page[data-page="2"]')).toHaveCount(1);
+  await expect(embed.locator('.pdf-page[data-page="1"]')).toHaveCount(0);
+
+  await page.locator(".cm-content .cm-link", { hasText: "p. 2" }).first().click();
+  await expect(page.getByRole("tab", { name: /sample\.pdf/, selected: true })).toBeVisible();
+  const viewer = page.getByRole("region", { name: "PDF preview: Docs/sample.pdf" });
+  await expect
+    .poll(() =>
+      viewer.evaluate((box) => {
+        const target = box.querySelector('.pdf-page[data-page="2"]');
+        if (!target) return false;
+        const gap = target.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        return gap < 40 || box.scrollTop >= box.scrollHeight - box.clientHeight - 2;
+      }),
+    )
+    .toBe(true);
+  expect(await viewer.evaluate((box) => box.scrollTop)).toBeGreaterThan(100);
+});
+
 test("the graph can be narrowed to a folder and a tag", async ({ page }) => {
   await setup(page);
   await writeFile(page, "Projects/Roadmap.md", "# Roadmap\n\n#roadmap for [[Plan]]\n");

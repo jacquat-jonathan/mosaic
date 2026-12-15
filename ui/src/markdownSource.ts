@@ -57,3 +57,10 @@ export function decodeLinkUrl(url: string): string {
 
 /** The vault path a local Markdown link URL points at: `<…>` removed, `#heading` dropped, then decoded. */
 export const markdownLinkPath = (url: string) => decodeLinkUrl(url.replace(/^<|>$/g, "").split("#")[0]);
+
+/** What follows `#` in a local Markdown link URL (`page=2` in `doc.pdf#page=2`), decoded; null if none. */
+export function markdownLinkSubpath(url: string): string | null {
+  const bare = url.replace(/^<|>$/g, "");
+  const hash = bare.indexOf("#");
+  return hash >= 0 ? decodeLinkUrl(bare.slice(hash + 1)) || null : null;
+}

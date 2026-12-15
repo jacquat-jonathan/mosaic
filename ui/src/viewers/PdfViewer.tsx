@@ -51,9 +51,20 @@ interface Selected {
 /**
  * Renders every page to a canvas, lazily as pages scroll into view. The full viewer (not `compact`)
  * has a text layer to select from; selected text can be added to the PDF's highlights note, whose
- * quotes are marked on their pages. A `[[file.pdf#page=N]]` link scrolls it to page N.
+ * quotes are marked on their pages. A `[[file.pdf#page=N]]` link scrolls it to page N. `startPage`
+ * (an embed's `![[file.pdf#page=N]]`) shows pages from N, `maxPages` of them.
  */
-export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?: number; compact?: boolean }) {
+export function PdfViewer({
+  path,
+  maxPages,
+  compact,
+  startPage,
+}: {
+  path: string;
+  maxPages?: number;
+  compact?: boolean;
+  startPage?: number;
+}) {
   const root = useVault((s) => s.vault?.root);
   const [retry, setRetry] = useState(0);
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
@@ -81,11 +92,12 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
   }, []);
   useEffect(() => {
     if (!doc || !jump) return;
-    const page = Math.min(Math.max(1, jump.page), Math.min(doc.numPages, maxPages ?? doc.numPages));
+    const { first, last } = shownPages(doc.numPages, startPage, maxPages);
+    const page = Math.min(Math.max(first, jump.page), last);
     target.current = { page, until: Date.now() + 1500 };
     scrollToPage(page);
     clearPdfJump(path, jump.seq);
-  }, [doc, jump, path, maxPages, scrollToPage]);
+  }, [doc, jump, path, startPage, maxPages, scrollToPage]);
   const onPageLayout = useCallback(() => {
     const t = target.current;
     if (t && Date.now() < t.until) scrollToPage(t.page);
@@ -162,7 +174,7 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
         <Notice>Loading PDF…</Notice>
       </DesignSystemScope>
     );
-  const count = Math.min(doc.numPages, maxPages ?? doc.numPages);
+  const { first, last } = shownPages(doc.numPages, startPage, maxPages);
   return (
     <div
       ref={viewer}
@@ -191,13 +203,18 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
           </Button>
         </DesignSystemScope>
       )}
-      {Array.from({ length: count }, (_, i) => (
+      {first > 1 && (
+        <DesignSystemScope className="pdf-details">
+          From page {first} of {doc.numPages}
+        </DesignSystemScope>
+      )}
+      {Array.from({ length: last - first + 1 }, (_, i) => (
         <PdfPage
-          key={i}
+          key={first + i}
           doc={doc}
-          number={i + 1}
+          number={first + i}
           textLayer={full}
-          quotes={quotesByPage.get(i + 1) ?? NO_QUOTES}
+          quotes={quotesByPage.get(first + i) ?? NO_QUOTES}
           onLayout={onPageLayout}
         />
       ))}
@@ -213,11 +230,17 @@ export function PdfViewer({ path, maxPages, compact }: { path: string; maxPages?
           </Button>
         </DesignSystemScope>
       )}
-      {count < doc.numPages && (
-        <DesignSystemScope className="pdf-details">… {doc.numPages - count} more pages</DesignSystemScope>
+      {last < doc.numPages && (
+        <DesignSystemScope className="pdf-details">… {doc.numPages - last} more pages</DesignSystemScope>
       )}
     </div>
   );
+}
+
+/** The pages shown (from 1, inclusive): from `startPage`, at most `maxPages` of them, within the document. */
+function shownPages(numPages: number, startPage = 1, maxPages = numPages) {
+  const first = Math.min(Math.max(1, Math.floor(startPage) || 1), Math.max(1, numPages));
+  return { first, last: Math.min(numPages, first + Math.max(1, maxPages) - 1) };
 }
 
 function PdfPage({

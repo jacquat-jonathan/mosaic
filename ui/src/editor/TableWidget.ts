@@ -33,7 +33,7 @@ import { cellMarkdown, renderCellMarkdown } from "./tableCell";
 import { editTableSource } from "./tableSource";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
-import { markdownLinkPath } from "../markdownSource";
+import { markdownLinkPath, markdownLinkSubpath } from "../markdownSource";
 
 /**
  * A cell to focus once its table is drawn again. `from`–`to` is where the table's widget may now
@@ -234,11 +234,12 @@ export class TableWidget extends WidgetType {
       event.preventDefault();
       if (!event.metaKey && !event.ctrlKey) return;
       const ctx = view.state.facet(editorContext);
-      if (link.dataset.target !== undefined) ctx.openLink(link.dataset.target, true);
+      if (link.dataset.target !== undefined)
+        ctx.openLink(link.dataset.target, true, false, link.dataset.page ? `page=${link.dataset.page}` : null);
       else {
         const href = link.getAttribute("href") ?? "";
         if (/^(https?:|mailto:)/i.test(href)) ctx.openExternal(href);
-        else if (!/^[a-z]+:/i.test(href)) ctx.openLink(markdownLinkPath(href), true, true);
+        else if (!/^[a-z]+:/i.test(href)) ctx.openLink(markdownLinkPath(href), true, true, markdownLinkSubpath(href));
       }
     });
     table.addEventListener("input", (e) => {

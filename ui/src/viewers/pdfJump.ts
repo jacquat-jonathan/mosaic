@@ -2,6 +2,7 @@
 // PDF scrolls to the page once its document is loaded and clears the request.
 
 import { create } from "zustand";
+import { pdfPage } from "../links";
 
 interface PdfJumps {
   /** Vault path → the page asked for (from 1); `seq` tells a repeat of the same page apart. */
@@ -25,4 +26,10 @@ export function clearPdfJump(path: string, handled: number) {
     const { [path]: _, ...rest } = s.jumps;
     return { jumps: rest };
   });
+}
+
+/** After a link opened `path`: if it is a PDF and `subpath` names a page (`page=N`), show that page. */
+export function jumpToPdfSubpath(path: string, subpath: string | null | undefined) {
+  const page = /\.pdf$/i.test(path) ? pdfPage(subpath) : null;
+  if (page) jumpToPdfPage(path, page);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useWorkspace, type Buffer } from "../state/workspace";
+import { jumpToPdfSubpath } from "./pdfJump";
 import { useVault } from "../state/vault";
 import { handleRenderedLinkClick } from "../markdown";
 import { offerIfAmbiguous } from "../linkChoices";
@@ -87,7 +88,11 @@ export function RenderedSourceViewer({
               handleRenderedLinkClick(event, {
                 resolve: (target, markdown) =>
                   resolveLink(target, useVault.getState().entries, buffer.path, [], markdown),
-                openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+                openNote: (path, newTab, subpath) =>
+                  useWorkspace
+                    .getState()
+                    .open(path, { newTab })
+                    .then(() => jumpToPdfSubpath(path, subpath)),
                 onOpen: (target, markdown, path, newTab) =>
                   offerIfAmbiguous(target, markdown, buffer.path, path, newTab),
                 onError: (cause) => setError(errorMessage(cause)),

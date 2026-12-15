@@ -8,9 +8,10 @@ export interface EditorContext {
   /**
    * Opens a wikilink target (creating the note if unresolved). With `markdown`, `target` is a
    * Markdown link's decoded path: it resolves relative to the note first and is taken whole, so `#`
-   * or `^` in a file name doesn't split it.
+   * or `^` in a file name doesn't split it. `subpath` is what followed `#` where `target` no longer
+   * holds it (a Markdown link's `#page=2`): a PDF opens at that page.
    */
-  openLink(target: string, newTab: boolean, markdown?: boolean): void;
+  openLink(target: string, newTab: boolean, markdown?: boolean, subpath?: string | null): void;
   /** Open an already resolved vault file in a new tab. */
   openFile?(path: string): void;
   openExternal(url: string): void;

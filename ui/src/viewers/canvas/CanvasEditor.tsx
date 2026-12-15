@@ -58,6 +58,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
+import { jumpToPdfSubpath } from "../pdfJump";
 import { parentOf, useVault } from "../../state/vault";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
@@ -3208,7 +3209,11 @@ function useLinkClicks(canvasPath: string) {
   return (e: ReactMouseEvent) => {
     const handled = handleRenderedLinkClick(e, {
       resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, canvasPath, [], markdown),
-      openNote: (path, newTab) => useWorkspace.getState().open(path, { newTab }),
+      openNote: (path, newTab, subpath) =>
+        useWorkspace
+          .getState()
+          .open(path, { newTab })
+          .then(() => jumpToPdfSubpath(path, subpath)),
       onOpen: (target, markdown, path, newTab) => offerIfAmbiguous(target, markdown, canvasPath, path, newTab),
     });
     if (handled) e.stopPropagation();

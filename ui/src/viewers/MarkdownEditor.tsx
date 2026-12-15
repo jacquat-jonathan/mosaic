@@ -11,8 +11,8 @@ import { useWorkspace, type Buffer } from "../state/workspace";
 import { useVault } from "../state/vault";
 import { api, fileUrl, openExternal } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
-import { joinRelative, linkTextFor, markdownLinkFor, parseWikiLink, pdfPage, resolveLink, wikiSafe } from "../links";
-import { jumpToPdfPage } from "./pdfJump";
+import { joinRelative, linkTextFor, markdownLinkFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
+import { jumpToPdfSubpath } from "./pdfJump";
 import { offerIfAmbiguous } from "../linkChoices";
 import { droppedItems, embedsFor, importDropped, isFinderDrag, newFileOfKind, newNote } from "../actions";
 import { parentOf, baseName } from "../state/vault";
@@ -36,16 +36,15 @@ export function editorContextFor(path: string): EditorContext {
   return {
     path,
     resolve,
-    async openLink(target, newTab, markdown = false) {
+    async openLink(target, newTab, markdown = false, subpath = null) {
       newTab ||= prefs().openLinksNewTab;
       // A Markdown link names a path relative to this note, and `#` or `^` can be part of a file name.
       const written = markdown ? target : target.split("#")[0].split("^")[0];
       const resolved = resolve(written, markdown);
       if (resolved) {
         await useWorkspace.getState().open(resolved, { newTab });
-        // `[[file.pdf#page=N]]` opens the PDF at that page.
-        const page = !markdown && /\.pdf$/i.test(resolved) ? pdfPage(parseWikiLink(target).heading) : null;
-        if (page) jumpToPdfPage(resolved, page);
+        // `[[file.pdf#page=N]]` and `[p. N](file.pdf#page=N)` open the PDF at that page.
+        jumpToPdfSubpath(resolved, subpath ?? (markdown ? null : parseWikiLink(target).heading));
         // Other notes with the same name: the nearest opened; offer the rest.
         offerIfAmbiguous(written, markdown, path, resolved, newTab);
         return;

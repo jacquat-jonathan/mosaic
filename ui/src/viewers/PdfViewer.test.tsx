@@ -126,3 +126,41 @@ test("pages far from view give up their bitmap and keep their place", async () =
     vi.unstubAllGlobals();
   }
 });
+test("an embed with a start page shows that page and the ones after it", async () => {
+  useVault.setState({ vault: { root: "/vault", name: "Vault" } });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const doc = { numPages: 10, getPage: vi.fn(() => new Promise(() => {})) };
+    mocks.fileUrl.mockResolvedValue("mosaic-asset://cap/vault/sample.pdf");
+    mocks.getDocument.mockReturnValue({ promise: Promise.resolve(doc), destroy: vi.fn() });
+    const pages = async () =>
+      (await screen.findAllByRole("img", { name: /^Page \d+$/ })).map((p) => p.getAttribute("aria-label"));
+    const view = render(<PdfViewer path="sample.pdf" maxPages={3} compact startPage={2} />);
+    expect(await pages()).toEqual(["Page 2", "Page 3", "Page 4"]);
+    expect(view.container.textContent).toContain("From page 2 of 10");
+    expect(view.container.textContent).toContain("6 more pages");
+    view.unmount();
+    // Without a start page, the first pages as before; past the end, the last page.
+    const first = render(<PdfViewer path="sample.pdf" maxPages={3} compact />);
+    expect(await pages()).toEqual(["Page 1", "Page 2", "Page 3"]);
+    expect(first.container.textContent).not.toContain("From page");
+    first.unmount();
+    render(<PdfViewer path="sample.pdf" maxPages={3} compact startPage={12} />);
+    expect(await pages()).toEqual(["Page 10"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

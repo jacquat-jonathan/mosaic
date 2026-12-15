@@ -410,6 +410,7 @@ Layout:
 | `docs/MCP_COVERAGE.md` | Which app features MCP covers, plans or excludes (checked by a test) |
 | `docs/STATE_OWNERSHIP.md` | Where each kind of state lives, its key, and what survives a move, copy, sync or backup |
 | `docs/PLAN.md` | Implementation plan and milestones |
+| `docs/REFACTORING.md` | Ranked refactoring steps, with evidence and order, and their status |
 
 **Releasing.** Follow the [release runbook](docs/RELEASING.md) for normal releases and failed-release
 recovery. `scripts/release.sh <new-version>` creates the version bump, dated notes, `Release <version>`

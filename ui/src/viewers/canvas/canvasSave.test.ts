@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { commitDoc, draggedMove, fileStamp, reconcileFlow, toFlow } from "./CanvasEditor";
+import { commitDoc, draggedMove, fileStamp, reconcileFlow, toFlow } from "./canvasModel";
 import { detectCanvasFormat, parseCanvas, serializeCanvas } from "./jsonCanvas";
 
 // Opens a canvas, lets `change` act on the flow as the editor would, and saves it like the editor does.

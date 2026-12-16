@@ -81,7 +81,6 @@ import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { flowsOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
 import { cardTaskFields, readingOrder } from "./cardTasks";
-import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
@@ -129,6 +128,7 @@ import { useCanvasState } from "./canvasState";
 import { useCanvasDoc } from "./useCanvasDoc";
 import { usePresent } from "./usePresent";
 import { useCanvasFind } from "./useCanvasFind";
+import { useCanvasAiNotes } from "./useCanvasAiNotes";
 import { forgetCanvas, isLastCanvas, markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
@@ -212,7 +212,6 @@ function CanvasFlow({
     userSizedRef,
     commitRef,
     onText,
-    nodes,
     setNodes,
     edges,
     setEdges,
@@ -247,7 +246,15 @@ function CanvasFlow({
     showHit,
     stepFind,
   } = useCanvasFind(s, flow, shownBase);
-  const aiNoteCount = useMemo(() => nodes.filter((n) => aiNoteOf(n.data.node) !== undefined).length, [nodes]);
+  /** Sets `key` to `value` on the cards `ids` (removed when it equals `fallback`), as one step. */
+  const setCardsField = (ids: Iterable<string>, key: string, value: unknown, fallback?: unknown) => {
+    const set = new Set(ids);
+    editDoc((doc) => ({
+      ...doc,
+      nodes: doc.nodes.map((n) => (set.has(n.id) ? withField(n, key, value, fallback) : n)),
+    }));
+  };
+  const { aiNoteCount, editAiNote, aiNotesMenu } = useCanvasAiNotes(s, path, { showDoc, showHit, setCardsField });
   const markers = useMemo(() => {
     const seen = new Map<string, { end: EndName; color: string }>();
     for (const e of edges) {
@@ -494,68 +501,6 @@ function CanvasFlow({
       return;
     }
     setCardField(id, "page", page, 1);
-  };
-  /** Asks for the card's note for the AI (blank removes it), as one step. */
-  const editAiNote = async (id: string, current: string | undefined) => {
-    const text = await useUi.getState().askText({
-      title: "Note for the AI",
-      value: current ?? "",
-      placeholder: "What should the AI change here? E.g. split this service in two",
-    });
-    if (text === null || !open.current) return;
-    setCardsField([id], "aiNote", text.trim() || undefined);
-  };
-  /** The cards with a note for the AI, in reading order. */
-  const aiNoteCards = () => readingOrder(docRef.current.nodes.filter((n) => aiNoteOf(n) !== undefined));
-  /** Selects a card and brings it to the middle of the view. */
-  const showCard = (id: string) => {
-    showDoc(docRef.current, new Set([id]));
-    requestAnimationFrame(() => showHit({ kind: "node", id }));
-  };
-  /** Opens a new chat about this canvas, with a message (not sent) asking to apply its notes. */
-  const askAiToApplyNotes = () => {
-    commitRef.current();
-    const ui = useUi.getState();
-    const id = useChat.getState().create([path]);
-    useChat.getState().update(id, {
-      draft:
-        "Apply the notes for the AI on this canvas: each card's `aiNote` says what to change. " +
-        "Remove each note from its card once you've acted on it, and tell me about any you couldn't apply.",
-    });
-    useUi.setState({ destination: "ai", leftSidebar: true, aiSection: "chats" });
-    ui.openView("chat", id);
-  };
-  const aiNotesMenu = (): MenuItem[] => {
-    const cards = aiNoteCards();
-    const name = (n: CanvasNode) =>
-      (n.type === "text" ? n.text : n.type === "group" ? n.label : n.type === "file" ? n.file : n.url)
-        ?.replace(/[#*_`>[\]]/g, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 48) || "Untitled card";
-    return [
-      ...cards.map((n) => ({ label: name(n), detail: aiNoteOf(n), action: () => showCard(n.id) })),
-      { label: "", separator: true },
-      { label: "Ask AI to apply them…", icon: <Bot size={14} />, action: askAiToApplyNotes },
-      {
-        label: "Remove all notes for AI",
-        danger: true,
-        action: () =>
-          setCardsField(
-            cards.map((n) => n.id),
-            "aiNote",
-            undefined,
-          ),
-      },
-    ];
-  };
-  /** Sets `key` to `value` on the cards `ids` (removed when it equals `fallback`), as one step. */
-  const setCardsField = (ids: Iterable<string>, key: string, value: unknown, fallback?: unknown) => {
-    const set = new Set(ids);
-    editDoc((doc) => ({
-      ...doc,
-      nodes: doc.nodes.map((n) => (set.has(n.id) ? withField(n, key, value, fallback) : n)),
-    }));
   };
 
   // The task picker answers after a load: add only if this editor is still open.

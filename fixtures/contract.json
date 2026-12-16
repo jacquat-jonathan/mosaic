@@ -1174,6 +1174,318 @@
       ]
     },
     {
+      "name": "a yearly event repeats on its date each year",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Anniversary",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-03-10",
+              "end_value": "2026-03-11",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=YEARLY"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2028-01-01",
+            "to": "2028-12-31"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2028-03-10"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event with COUNT stops after that many",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Course",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-05-04T08:00:00Z",
+              "end_value": "2026-05-04T09:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=DAILY;COUNT=3"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-05-01",
+            "to": "2026-05-31"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2026-05-04T08:00:00.000Z"
+              },
+              {
+                "start_value": "2026-05-05T08:00:00.000Z"
+              },
+              {
+                "start_value": "2026-05-06T08:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a monthly event on given days of the month",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Pay day",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-05-01",
+              "end_value": "2026-05-02",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=MONTHLY;BYMONTHDAY=1,15"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-05-01",
+            "to": "2026-06-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2026-05-01"
+              },
+              {
+                "start_value": "2026-05-15"
+              },
+              {
+                "start_value": "2026-06-01"
+              },
+              {
+                "start_value": "2026-06-15"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a monthly event on the 31st skips shorter months",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Month end",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-01-31",
+              "end_value": "2026-02-01",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=MONTHLY"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-02-01",
+            "to": "2026-05-31"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2026-03-31"
+              },
+              {
+                "start_value": "2026-05-31"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a monthly event on the second Tuesday and the last Friday",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Meetup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": true,
+              "start_value": "2026-05-12",
+              "end_value": "2026-05-13",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=MONTHLY;BYDAY=2TU,-1FR"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-05-01",
+            "to": "2026-06-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2026-05-12"
+              },
+              {
+                "start_value": "2026-05-29"
+              },
+              {
+                "start_value": "2026-06-09"
+              },
+              {
+                "start_value": "2026-06-26"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event every two weeks counts weeks from Monday",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Review",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2026-03-06T10:00:00Z",
+              "end_value": "2026-03-06T11:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-03-01",
+            "to": "2026-03-31"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2026-03-06T10:00:00.000Z"
+              },
+              {
+                "start_value": "2026-03-16T10:00:00.000Z"
+              },
+              {
+                "start_value": "2026-03-20T10:00:00.000Z"
+              },
+              {
+                "start_value": "2026-03-30T10:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a series that started long ago still repeats in a later range",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Stretch",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2024-01-01T07:00:00Z",
+              "end_value": "2024-01-01T07:15:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=DAILY"
+            }
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2026-03-01",
+            "to": "2026-03-02"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2026-03-01T07:00:00.000Z"
+              },
+              {
+                "start_value": "2026-03-02T07:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "carry-over moves open tasks to the new day and marks them moved",
       "files": {
         "Daily/2026-03-02.md": "# 2026-03-02\n\n- [ ] Open one\n    - [ ] Nested open\n- [x] Finished\n- [ ] Open two\n"

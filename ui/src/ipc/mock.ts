@@ -47,9 +47,10 @@ import { parse as parseYaml } from "yaml";
 import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../views/taskBoardModel";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
-import { dailyPath, fillTemplate } from "../daily";
+import { dailyDate, dailyPath, fillTemplate } from "../daily";
 import { openSubtaskCount } from "../views/planner/plannerModel";
 import { nextOccurrence, normalizeTaskRule } from "../views/planner/taskRepeat";
+import { parseTaskLine, taskStatus } from "../taskMarks";
 
 interface MockFile {
   content: string;
@@ -491,60 +492,92 @@ function mockSeriesOccurrences(event: PlannerEvent, from: string, to: string): E
         )
       : 0;
   const rule = event.recurrence_rule;
-  const result: EventOccurrence[] = [];
-  let day = first,
-    index = 0;
-  const until = /UNTIL=(\d{4})(\d{2})(\d{2})/.exec(rule ?? "");
-  const last = until ? `${until[1]}-${until[2]}-${until[3]}` : to;
-  while (day <= to && day <= last && index < 500) {
-    let occurs = !rule || day === first;
-    if (rule) {
-      const interval = Number(/INTERVAL=(\d+)/.exec(rule)?.[1] ?? 1);
-      const frequency = /FREQ=(DAILY|WEEKLY|MONTHLY)/.exec(rule)?.[1];
-      const days = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000);
-      const byday = /BYDAY=([A-Z,]+)/.exec(rule)?.[1].split(",");
-      const code = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][new Date(`${day}T12:00:00Z`).getUTCDay()];
-      occurs =
-        frequency === "DAILY"
-          ? days % interval === 0 && (!byday || byday.includes(code))
-          : frequency === "WEEKLY"
-            ? Math.floor(days / 7) % interval === 0 &&
-              (!byday
-                ? new Date(`${day}T12:00:00Z`).getUTCDay() === new Date(`${first}T12:00:00Z`).getUTCDay()
-                : byday.includes(code))
-            : frequency === "MONTHLY"
-              ? new Date(`${day}T12:00:00Z`).getUTCDate() === new Date(`${first}T12:00:00Z`).getUTCDate() &&
-                ((new Date(`${day}T12:00:00Z`).getUTCFullYear() - new Date(`${first}T12:00:00Z`).getUTCFullYear()) *
-                  12 +
-                  new Date(`${day}T12:00:00Z`).getUTCMonth() -
-                  new Date(`${first}T12:00:00Z`).getUTCMonth()) %
-                  interval ===
-                  0
-              : false;
+  const offsetOf = (day: string) =>
+    Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000);
+  const occurrence = (day: string, offset: number): EventOccurrence => ({
+    event_id: event.id,
+    series_id: event.series_id ?? event.id,
+    occurrence_key: day,
+    title: event.title,
+    description: event.description,
+    location: event.location,
+    meeting_url: event.meeting_url,
+    participants: [...event.participants],
+    epic_id: event.epic_id,
+    color: event.color,
+    all_day: event.all_day,
+    start_value: event.all_day ? day : new Date(Date.parse(event.start_value) + offset * 86400000).toISOString(),
+    end_value: event.all_day
+      ? plusDays(day, duration)
+      : new Date(Date.parse(event.end_value) + offset * 86400000).toISOString(),
+    timezone: event.timezone,
+    recurring: !!rule,
+  });
+  if (!rule) return first >= from && first <= to ? [occurrence(first, 0)] : [];
+  const parts = new Map(
+    rule
+      .replace(/^RRULE:/i, "")
+      .split(";")
+      .filter(Boolean)
+      .map((part) => part.split("=") as [string, string]),
+  );
+  const frequency = parts.get("FREQ"),
+    interval = Number(parts.get("INTERVAL") ?? 1),
+    byday = parts.get("BYDAY")?.split(","),
+    bymonthday = parts.get("BYMONTHDAY")?.split(",").map(Number),
+    count = parts.has("COUNT") ? Number(parts.get("COUNT")) : null,
+    until = /^(\d{4})(\d{2})(\d{2})/.exec(parts.get("UNTIL") ?? ""),
+    last = until && `${until[1]}-${until[2]}-${until[3]}` < to ? `${until[1]}-${until[2]}-${until[3]}` : to;
+  const ymd = (day: string) => day.split("-").map(Number);
+  const [firstYear, firstMonth, firstDate] = ymd(first);
+  const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
+  const code = (day: string) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday(day)];
+  // Weeks count from Monday, as core's (and RFC 5545's default WKST) do.
+  const monday = (day: string) => offsetOf(day) - ((weekday(day) + 6) % 7);
+  // A monthly BYDAY: every such weekday (`TU`), or the nth (`2TU`) or nth from the end (`-1FR`).
+  const onMonthWeekday = (value: string, day: string) => {
+    const m = /^([+-]?\d)?([A-Z]{2})$/.exec(value);
+    if (!m || m[2] !== code(day)) return false;
+    if (!m[1]) return true;
+    const n = Number(m[1]),
+      [year, month, date] = ymd(day),
+      days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return n > 0 ? Math.ceil(date / 7) === n : Math.ceil((days - date + 1) / 7) === -n;
+  };
+  const occurs = (day: string) => {
+    const [year, month, date] = ymd(day),
+      months = (year - firstYear) * 12 + month - firstMonth;
+    switch (frequency) {
+      case "DAILY":
+        return offsetOf(day) % interval === 0 && (!byday || byday.includes(code(day)));
+      case "WEEKLY":
+        return (
+          ((monday(day) - monday(first)) / 7) % interval === 0 &&
+          (byday ? byday.includes(code(day)) : weekday(day) === weekday(first))
+        );
+      case "MONTHLY":
+        return (
+          months % interval === 0 &&
+          (bymonthday
+            ? bymonthday.includes(date)
+            : byday
+              ? byday.some((d) => onMonthWeekday(d, day))
+              : date === firstDate)
+        );
+      case "YEARLY":
+        return month === firstMonth && date === firstDate && (year - firstYear) % interval === 0;
+      default:
+        return false;
     }
-    if (occurs && day >= from)
-      result.push({
-        event_id: event.id,
-        series_id: event.series_id ?? event.id,
-        occurrence_key: day,
-        title: event.title,
-        description: event.description,
-        location: event.location,
-        meeting_url: event.meeting_url,
-        participants: [...event.participants],
-        epic_id: event.epic_id,
-        color: event.color,
-        all_day: event.all_day,
-        start_value: event.all_day ? day : new Date(Date.parse(event.start_value) + index * 86400000).toISOString(),
-        end_value: event.all_day
-          ? plusDays(day, duration)
-          : new Date(Date.parse(event.end_value) + index * 86400000).toISOString(),
-        timezone: event.timezone,
-        recurring: !!rule,
-      });
-    if (!rule) break;
-    day = plusDays(day, 1);
-    index++;
+  };
+  const result: EventOccurrence[] = [];
+  // A COUNT is counted from the first day; otherwise the range is all that matters, however long
+  // ago the series started.
+  let seen = 0;
+  for (let day = count === null && from > first ? from : first; day <= last; day = plusDays(day, 1)) {
+    if (!occurs(day)) continue;
+    if (count !== null && ++seen > count) break;
+    if (day >= from) result.push(occurrence(day, offsetOf(day)));
   }
   return result;
 }
@@ -781,7 +814,7 @@ let chatRuns = 0;
 const mockDay = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-/** Checkbox tasks of a note, like the core's parser (crates/mosaic-core/src/parse.rs), simplified. */
+/** Checkbox tasks of a note, like the core's parser (crates/mosaic-core/src/parse.rs), simplified: no fences. */
 function mockTasks(path: string, content: string) {
   const out: {
     path: string;
@@ -794,15 +827,15 @@ function mockTasks(path: string, content: string) {
   }[] = [];
   const stack: { indent: number; line: number }[] = [];
   content.split("\n").forEach((l, i) => {
-    const m = /^(\s*)[-*+] \[(.)\](?: (.*))?$/.exec(l);
+    const m = parseTaskLine(l);
     if (!m) return;
-    const indent = m[1].replace(/\t/g, "    ").length;
+    const indent = m.indent.replace(/\t/g, "    ").length;
     while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
-    const text = (m[3] ?? "").trim();
+    const text = m.text;
     out.push({
       path,
       line: i + 1,
-      mark: m[2],
+      mark: m.mark,
       text,
       depth: stack.length,
       parent: stack[stack.length - 1]?.line ?? null,
@@ -818,19 +851,11 @@ const mockWorkflow = (text: string, mark: string): WorkflowState => {
   const annotation = /<!--\s*mosaic:state=([\w-]+)\s*-->/.exec(text)?.[1];
   return WORKFLOW_STATES.some((s) => s.id === annotation && s.id !== "done") ? (annotation as WorkflowState) : "new";
 };
-const taskStatus = (mark: string) =>
-  mark === "x" || mark === "X" ? "done" : mark === ">" ? "moved" : mark === "-" ? "cancelled" : "open";
 
 /** Like `VaultPreferences::daily_date`: the day a note's file name stands for, if any. */
 function dailyOf(p: string) {
-  const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
-  if (iso) return iso;
   const format = vaultPreferences.get(mockRoot)?.daily_format;
-  const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
-  let date: string | null = null;
-  if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
-  if (format === "YYYYMMDD" && /^\d{8}$/.test(stem)) date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
-  return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+  return dailyDate(p, typeof format === "string" ? format : undefined);
 }
 
 /** Like core's `carry_over` (days.rs): open tasks of the latest earlier daily note move to the day's

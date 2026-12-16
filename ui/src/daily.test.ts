@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { dailyPath, dayStamp, fillTemplate } from "./daily";
+import shared from "../../fixtures/daily-notes.json";
+import { dailyDate, dailyPath, dayStamp, fillTemplate } from "./daily";
 
 const day = new Date(2026, 9, 2, 9, 5);
 
@@ -8,6 +9,15 @@ test("daily notes are named by date, in their folder", () => {
   expect(dailyPath("Daily", day)).toBe("Daily/2026-10-02.md");
   expect(dailyPath("/Journal/", day)).toBe("Journal/2026-10-02.md");
   expect(dailyPath("", day)).toBe("2026-10-02.md");
+});
+
+// fixtures/daily-notes.json holds the cases core's preferences.rs runs too.
+test.each(shared.path)("a day's note is named as core names it: $why", ({ folder, format, date, path }) => {
+  expect(dailyPath(folder, new Date(`${date}T12:00`), format)).toBe(path);
+});
+
+test.each(shared.dayOf)("a note is a daily note as core says: $why", ({ format, path, date }) => {
+  expect(dailyDate(path, format)).toBe(date);
 });
 
 test("templates get the date, weekday and time", () => {

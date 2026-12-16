@@ -15,6 +15,7 @@ import { imageMenu } from "./imageMenu";
 import { blockRenderers, showRenderError as showError } from "./blocks";
 import { errorMessage } from "../ipc/types";
 import { diagramKind } from "../diagrams/mermaidToCanvas";
+import { CHECKBOX_RE } from "../taskMarks";
 export { splitRow } from "./tableEdit";
 
 /** Moves the cursor to `pos` so the source is revealed for editing. */
@@ -487,7 +488,7 @@ export class CheckboxWidget extends WidgetType {
       e.preventDefault();
       // The task marker's position now, not when the box was drawn: edits above move it.
       const from = view.posAtDOM(box);
-      if (/^\[[ xX]\]$/.test(view.state.sliceDoc(from, from + 3)))
+      if (CHECKBOX_RE.test(view.state.sliceDoc(from, from + 3)))
         view.dispatch({ changes: { from: from + 1, to: from + 2, insert: this.checked ? " " : "x" } });
     });
     return box;

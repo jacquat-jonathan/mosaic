@@ -1,0 +1,28 @@
+{
+  "about": "Daily-note file names, shared by crates/mosaic-core/src/preferences.rs (VaultPreferences::daily_path and daily_date, used by workflow.rs and days.rs) and ui/src/daily.test.ts (daily.ts dailyPath, and the mock's dailyOf). `path` is where a day's note goes when it has none yet; `dayOf` is the day a note's path stands for under a format, or null. Add a case here, not in one suite.",
+  "path": [
+    { "why": "ISO in a folder", "folder": "Daily", "format": "YYYY-MM-DD", "date": "2026-10-08", "path": "Daily/2026-10-08.md" },
+    { "why": "day first", "folder": "Journal", "format": "DD-MM-YYYY", "date": "2026-10-08", "path": "Journal/08-10-2026.md" },
+    { "why": "compact", "folder": "Journal", "format": "YYYYMMDD", "date": "2026-10-08", "path": "Journal/20261008.md" },
+    { "why": "the vault root as folder", "folder": "", "format": "YYYY-MM-DD", "date": "2026-01-05", "path": "2026-01-05.md" },
+    { "why": "compact at the vault root", "folder": "", "format": "YYYYMMDD", "date": "2026-10-08", "path": "20261008.md" },
+    { "why": "nested folders", "folder": "Journal/2026/Days", "format": "DD-MM-YYYY", "date": "2026-02-28", "path": "Journal/2026/Days/28-02-2026.md" },
+    { "why": "stray slashes around the folder are dropped", "folder": "/Daily/", "format": "YYYY-MM-DD", "date": "2026-10-08", "path": "Daily/2026-10-08.md" },
+    { "why": "an unknown format falls back to ISO", "folder": "Daily", "format": "MM/DD/YYYY", "date": "2026-10-08", "path": "Daily/2026-10-08.md" },
+    { "why": "29 February", "folder": "Daily", "format": "YYYYMMDD", "date": "2028-02-29", "path": "Daily/20280229.md" }
+  ],
+  "dayOf": [
+    { "why": "an ISO name", "format": "YYYY-MM-DD", "path": "Daily/2026-10-08.md", "date": "2026-10-08" },
+    { "why": "an ISO name counts under any format", "format": "DD-MM-YYYY", "path": "2026-10-08.md", "date": "2026-10-08" },
+    { "why": "a day-first name under day first", "format": "DD-MM-YYYY", "path": "Journal/08-10-2026.md", "date": "2026-10-08" },
+    { "why": "a day-first name under ISO is not a daily note", "format": "YYYY-MM-DD", "path": "Journal/08-10-2026.md", "date": null },
+    { "why": "a compact name under compact", "format": "YYYYMMDD", "path": "20261008.md", "date": "2026-10-08" },
+    { "why": "a compact name under day first is not a daily note", "format": "DD-MM-YYYY", "path": "20261008.md", "date": null },
+    { "why": "a day that doesn't exist", "format": "DD-MM-YYYY", "path": "31-02-2026.md", "date": null },
+    { "why": "an ISO name for a day that doesn't exist", "format": "YYYY-MM-DD", "path": "Daily/2026-02-30.md", "date": null },
+    { "why": "a compact month that doesn't exist", "format": "YYYYMMDD", "path": "20261308.md", "date": null },
+    { "why": "29 February in a leap year", "format": "DD-MM-YYYY", "path": "29-02-2028.md", "date": "2028-02-29" },
+    { "why": "a name with more than the date", "format": "YYYY-MM-DD", "path": "2026-10-08 notes.md", "date": null },
+    { "why": "not Markdown", "format": "YYYY-MM-DD", "path": "2026-10-08.txt", "date": null }
+  ]
+}

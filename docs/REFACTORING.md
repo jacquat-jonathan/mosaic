@@ -213,6 +213,36 @@ Do the same for these, one file and one commit each:
   COUNT or BYMONTHDAY, and computes weekly intervals as `floor(days / 7)`. The contract covers
   only weekly BYDAY with UNTIL and monthly all-day. Add contract scenarios for the rest, then fix
   the mock where they fail.
+- **Outcome:** one commit per bullet. Each case file has an `about` saying who reads it.
+  - `fixtures/task-repeat.json` (`normalize`, `reject`, `next`): month ends, 29 February,
+    weekdays over a weekend, every 2 and 3 weeks. It replaces the lists in `recurrence.rs` and
+    `taskRepeat.test.ts`. The TypeScript list lacked five refusals and three dates. No code
+    changed.
+  - `fixtures/daily-notes.json` (`path`, `dayOf`). Core names a day's note in one place,
+    `VaultPreferences::daily_path` (with `daily_dir`, the trimmed folder), used by `workflow.rs`
+    and `days.rs`'s `carry_over`. `days.rs:143` only sorts a date's notes by folder and now uses
+    `daily_dir`. The UI's `dailyPath` and new `dailyDate` read the same cases. The mock's
+    `dailyOf` uses `dailyDate`, so like core it no longer takes `2026-02-30.md` for a daily note.
+  - `markdown.json` `aiNotes`: both sides already agreed on every line. One real difference was
+    fixed in its own commit: core treats a fence indented past three columns inside a list item
+    as a fence, so `parseAiNotes` now does too. Not the same logic, so not changed: the UI alone
+    unescapes a note's text, because core only skips the line from indexing and never reads it.
+  - Task checkboxes, as the owner chose: any one character in the box makes a task line, as in
+    core (`[>]` moved, `[-]` cancelled, anything else open), but only `[ ]`, `[x]` and `[X]` are
+    clickable. `ui/src/taskMarks.ts` has `TASK_BOX`, `CHECKBOX_RE`, `taskStatus` and
+    `parseTaskLine`. `markdown.json` `taskLines` runs them against `parse.rs` `TASK` and
+    `task_status`. The list format commands, the block `+`, the slash menu, note names and the
+    line a note for the AI is about use `TASK_BOX`. That is a behaviour change, in its own
+    commit with tests and a CHANGELOG line. The editor click and canvas card boxes use the
+    clickable set. The mock's task parser uses `parseTaskLine`, so it finds ordered-list and
+    tab-separated tasks as core does. Not changed: Enter in a `[>]` item continues it as a plain
+    bullet, because CodeMirror's Markdown list continuation decides that, not these patterns.
+  - Seven contract scenarios for event rules, with core's output as the expectations: yearly,
+    COUNT, BYMONTHDAY with two days, the 31st (shorter months are skipped), the second Tuesday
+    and last Friday, every two weeks from a Friday (Monday-based weeks), and a series started two
+    years before the range. The mock failed five of the first six. `mockSeriesOccurrences` now
+    reads the rule once and handles them all. It starts at the range unless a COUNT needs
+    counting from the first day, which removes the 500-day cap from the series start.
 
 ### Step 10 — End-to-end test tidy-up (S–M, low risk)
 
@@ -347,8 +377,8 @@ request.
 |---|---|---|
 | 1 | **Done** | #223 |
 | 2 | **Done** | #230 |
-| 3 | Not started | |
-| 4 | Not started | |
+| 3 | **Done** | #233 |
+| 4 | **Done** | #231 |
 | 5 | Not started | |
 | 6 | Not started | |
 | 7 | Not started | |

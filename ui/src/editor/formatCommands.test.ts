@@ -79,6 +79,18 @@ describe("lists", () => {
     expect(text(s, listEdit(s, "task"))).toBe("- [ ] a\n- [ ] b\n- [ ] c\n");
   });
 
+  test("a moved or cancelled item is a task, as core reads it", () => {
+    // Built directly: `state` reads brackets as the selection.
+    const doc = "- [>] moved\n1. [-] cancelled\n";
+    const s = EditorState.create({
+      doc,
+      selection: EditorSelection.range(0, doc.length - 1),
+      extensions: markdown({ base: markdownLanguage }),
+    });
+    expect(text(s, listEdit(s, "task"))).toBe("moved\ncancelled\n");
+    expect(text(s, listEdit(s, "bullet"))).toBe("- moved\n- cancelled\n");
+  });
+
   test("blank lines inside a multi-line selection stay blank", () => {
     const s = state("[a\n\nb]\n");
     expect(text(s, listEdit(s, "bullet"))).toBe("- a\n\n- b\n");

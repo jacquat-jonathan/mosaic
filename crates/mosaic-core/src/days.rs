@@ -140,7 +140,7 @@ impl Workspace {
                 out.entry(d).or_default().push(path);
             }
         }
-        let folder = preferences.daily_folder.trim_matches('/');
+        let folder = preferences.daily_dir();
         for paths in out.values_mut() {
             paths.sort_by_cached_key(|p| {
                 let parent = p.rsplit_once('/').map_or("", |(f, _)| f);
@@ -257,17 +257,10 @@ impl Workspace {
             )));
         }
         let preferences = self.vault_preferences()?;
-        let filename = format!("{}.md", day.format(preferences.date_format()));
         let to = match (path, existing, &prev) {
             (Some(p), ..) => crate::vault::normalize(p)?,
             (None, Some(existing), _) => existing,
-            (None, None, _) => {
-                if preferences.daily_folder.is_empty() {
-                    filename
-                } else {
-                    format!("{}/{filename}", preferences.daily_folder)
-                }
-            }
+            (None, None, _) => preferences.daily_path(day),
         };
         let nothing = |created| {
             Ok(CarryOver {

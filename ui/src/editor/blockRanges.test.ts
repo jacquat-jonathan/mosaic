@@ -142,6 +142,9 @@ describe("the + beside a block", () => {
     expect(insert("* a\n  * a1\n* b\n", "* a").text).toBe("* a\n  * a1\n* \n* b\n");
     expect(insert("1. a\n2. b\n", "1. a").text).toBe("1. a\n2. \n2. b\n");
     expect(insert("- [x] done\n", "- [x]").text).toBe("- [x] done\n- [ ] \n");
+    // A moved or cancelled task is a task too: the new item is an open one.
+    expect(insert("- [>] moved\n", "- [>]").text).toBe("- [>] moved\n- [ ] \n");
+    expect(insert("1. [-] gone\n", "1. [-]").text).toBe("1. [-] gone\n2. [ ] \n");
     expect(insert("- a\n  - a1\n", "  - a1").text).toBe("- a\n  - a1\n  - \n");
   });
 });

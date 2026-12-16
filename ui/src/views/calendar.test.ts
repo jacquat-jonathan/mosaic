@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { addDays, counts, monthGrid, progress, startOfWeek, weekRange } from "./calendar";
+import { counts, monthGrid, progress, weekRange } from "./calendar";
+import { addDays, startOfWeek } from "./planner/calendarModel";
 import { dayStamp } from "../daily";
 import type { DayTask } from "../ipc/types";
 

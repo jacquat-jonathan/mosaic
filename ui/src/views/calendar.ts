@@ -1,20 +1,7 @@
 // Date ranges and task counts for the calendar view (views/CalendarView.tsx). Weeks start on Monday.
 
 import type { DayTask } from "../ipc/types";
-
-/** Noon of the day, so adding days never trips over a daylight-saving change. */
-export const atNoon = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12);
-
-export function addDays(d: Date, n: number): Date {
-  const r = atNoon(d);
-  r.setDate(r.getDate() + n);
-  return r;
-}
-
-/** The Monday of `d`'s week. */
-export function startOfWeek(d: Date, sunday = false): Date {
-  return addDays(d, -(sunday ? d.getDay() : (d.getDay() + 6) % 7));
-}
+import { addDays, startOfWeek } from "./planner/calendarModel";
 
 /** The 6 weeks shown for `d`'s month: from the Monday on or before the 1st. */
 export function monthGrid(d: Date, sunday = false): { from: Date; to: Date } {

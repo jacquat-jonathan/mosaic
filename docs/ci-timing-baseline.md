@@ -1,15 +1,17 @@
 ## CI timing and failure evidence
 
-Run [42266372502](https://github.com/jacquat-jonathan/mosaic/actions/runs/42266372502), attempt 1, source `8768b4bb32327f142a6b7018048f81b55ba92e16`.
+Run [49747395049](https://github.com/jacquat-jonathan/mosaic/actions/runs/49747395049), attempt 1, source `27b59258389be0e4e072d2bbbc8d8b3a90b678d7`.
 
 Cache class comes only from retained log evidence; unknown is not cold. Job duration includes setup and excludes queue time. Retries shown are observed runner lines, not a flake rate.
 
 | Job | Result | Seconds | Cache evidence | Observed test retries |
 | --- | --- | ---: | --- | ---: |
-| E2E WebKit (2/2) | success | 750.0 | warm | 0 |
-| E2E Chrome (1/2) | success | 567.0 | warm | 0 |
-| E2E Chrome (2/2) | success | 601.0 | warm | 0 |
-| E2E WebKit (1/2) | success | 629.0 | warm | 0 |
-| UI checks | success | 165.0 | warm | 0 |
-| Rust | success | 124.0 | warm | 0 |
-| UI coverage | success | 65.0 | warm | 0 |
+| Packaged desktop smoke | success | 571.0 | warm | 0 |
+| E2E Chrome (1/2) | success | 341.0 | warm | 0 |
+| UI checks | success | 270.0 | warm | 0 |
+| E2E Chrome (2/2) | success | 322.0 | warm | 0 |
+| Rust | success | 175.0 | warm | 0 |
+| E2E WebKit (1/2) | success | 656.0 | warm | 1 |
+| E2E WebKit (2/2) | success | 566.0 | warm | 0 |
+| UI coverage | success | 75.0 | warm | 0 |
+| Required checks | success | 5.0 | unknown | 0 |

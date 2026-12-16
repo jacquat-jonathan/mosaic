@@ -1,23 +1,25 @@
 {
-  "run_id": "42266372502",
+  "run_id": "49747395049",
   "attempt": 1,
-  "source": "8768b4bb32327f142a6b7018048f81b55ba92e16",
-  "url": "https://github.com/jacquat-jonathan/mosaic/actions/runs/42266372502",
+  "source": "27b59258389be0e4e072d2bbbc8d8b3a90b678d7",
+  "url": "https://github.com/jacquat-jonathan/mosaic/actions/runs/49747395049",
   "jobs": [
     {
-      "name": "E2E WebKit (2/2)",
-      "id": 128059253123,
+      "name": "Packaged desktop smoke",
+      "id": 153250231487,
       "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000710",
+      "runner_name": "GitHub Actions 1000006264",
       "labels": [
         "macos-15"
       ],
-      "duration_seconds": 750.0,
+      "duration_seconds": 571.0,
       "cache": {
         "classification": "warm",
         "hits": [
-          "Cache hit for: node-cache-macOS-arm64-pnpm-e4b17bad431a6e0126f80f4f46641660008f3080e5b1fbd839b383673f204613",
-          "Cache restored successfully"
+          "Cache hit for: node-cache-macOS-arm64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
+          "Cache hit for: v0-rust-native-smoke-native-smoke-Darwin-arm64-99a0f646-36130c46",
+          "Cache restored successfully",
+          "Restored from cache key \"v0-rust-native-smoke-native-smoke-Darwin-arm64-99a0f646-36130c46\" full match: true."
         ],
         "misses": []
       },
@@ -27,7 +29,7 @@
         {
           "name": "Set up job",
           "conclusion": "success",
-          "duration_seconds": 2.0
+          "duration_seconds": 3.0
         },
         {
           "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
@@ -35,52 +37,67 @@
           "duration_seconds": 2.0
         },
         {
-          "name": "Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "conclusion": "success",
-          "duration_seconds": 27.0
-        },
-        {
-          "name": "Install dependencies",
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
           "duration_seconds": 5.0
         },
         {
-          "name": "Install Playwright video encoder",
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 27.0
+        },
+        {
+          "name": "Read pinned Rust version",
           "conclusion": "success",
           "duration_seconds": 1.0
         },
         {
-          "name": "Install WebKit test browser",
+          "name": "Run dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31",
           "conclusion": "success",
-          "duration_seconds": 12.0
+          "duration_seconds": 11.0
         },
         {
-          "name": "Run E2E shard",
+          "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
           "conclusion": "success",
-          "duration_seconds": 680.0
+          "duration_seconds": 51.0
         },
         {
-          "name": "Upload E2E failure diagnostics",
-          "conclusion": "skipped",
+          "name": "Install dependencies",
+          "conclusion": "success",
+          "duration_seconds": 6.0
+        },
+        {
+          "name": "Build production frontend and exercise packaged native host",
+          "conclusion": "success",
+          "duration_seconds": 259.0
+        },
+        {
+          "name": "Lint macOS-only Rust code",
+          "conclusion": "success",
+          "duration_seconds": 76.0
+        },
+        {
+          "name": "Test Rust on macOS",
+          "conclusion": "success",
+          "duration_seconds": 119.0
+        },
+        {
+          "name": "Retain native evidence (never a distributable smoke bundle)",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+          "conclusion": "success",
           "duration_seconds": 0
         },
         {
-          "name": "Upload E2E coverage maps",
-          "conclusion": "success",
-          "duration_seconds": 7.0
-        },
-        {
-          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
           "conclusion": "success",
           "duration_seconds": 0
         },
         {
-          "name": "Post Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
           "duration_seconds": 1.0
         },
@@ -92,23 +109,23 @@
         {
           "name": "Complete job",
           "conclusion": "success",
-          "duration_seconds": 5.0
+          "duration_seconds": 4.0
         }
       ]
     },
     {
       "name": "E2E Chrome (1/2)",
-      "id": 128059253486,
+      "id": 153250231930,
       "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000711",
+      "runner_name": "GitHub Actions 1000006268",
       "labels": [
-        "macos-15"
+        "ubuntu-24.04"
       ],
-      "duration_seconds": 567.0,
+      "duration_seconds": 341.0,
       "cache": {
         "classification": "warm",
         "hits": [
-          "Cache hit for: node-cache-macOS-arm64-pnpm-e4b17bad431a6e0126f80f4f46641660008f3080e5b1fbd839b383673f204613",
+          "Cache hit for: node-cache-Linux-x64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
           "Cache restored successfully"
         ],
         "misses": []
@@ -119,124 +136,37 @@
         {
           "name": "Set up job",
           "conclusion": "success",
-          "duration_seconds": 3.0
+          "duration_seconds": 2.0
         },
         {
           "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
-          "conclusion": "success",
-          "duration_seconds": 2.0
-        },
-        {
-          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "conclusion": "success",
-          "duration_seconds": 25.0
-        },
-        {
-          "name": "Install dependencies",
-          "conclusion": "success",
-          "duration_seconds": 4.0
-        },
-        {
-          "name": "Install Playwright video encoder",
-          "conclusion": "success",
-          "duration_seconds": 2.0
-        },
-        {
-          "name": "Install WebKit test browser",
-          "conclusion": "skipped",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Run E2E shard",
-          "conclusion": "success",
-          "duration_seconds": 518.0
-        },
-        {
-          "name": "Upload E2E failure diagnostics",
-          "conclusion": "skipped",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Upload E2E coverage maps",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "conclusion": "success",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Post Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "conclusion": "success",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Complete job",
           "conclusion": "success",
           "duration_seconds": 5.0
-        }
-      ]
-    },
-    {
-      "name": "E2E Chrome (2/2)",
-      "id": 128059253518,
-      "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000712",
-      "labels": [
-        "macos-15"
-      ],
-      "duration_seconds": 601.0,
-      "cache": {
-        "classification": "warm",
-        "hits": [
-          "Cache hit for: node-cache-macOS-arm64-pnpm-e4b17bad431a6e0126f80f4f46641660008f3080e5b1fbd839b383673f204613",
-          "Cache restored successfully"
-        ],
-        "misses": []
-      },
-      "observed_test_retry_lines": [],
-      "logs_available": true,
-      "steps": [
-        {
-          "name": "Set up job",
-          "conclusion": "success",
-          "duration_seconds": 3.0
         },
         {
-          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
-          "duration_seconds": 3.0
+          "duration_seconds": 8.0
         },
         {
-          "name": "Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
           "conclusion": "success",
-          "duration_seconds": 2.0
-        },
-        {
-          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "conclusion": "success",
-          "duration_seconds": 25.0
+          "duration_seconds": 9.0
         },
         {
           "name": "Install dependencies",
           "conclusion": "success",
-          "duration_seconds": 4.0
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Show preinstalled Chrome",
+          "conclusion": "success",
+          "duration_seconds": 6.0
         },
         {
           "name": "Install Playwright video encoder",
           "conclusion": "success",
-          "duration_seconds": 2.0
+          "duration_seconds": 1.0
         },
         {
           "name": "Install WebKit test browser",
@@ -246,7 +176,12 @@
         {
           "name": "Run E2E shard",
           "conclusion": "success",
-          "duration_seconds": 545.0
+          "duration_seconds": 297.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 0
         },
         {
           "name": "Upload E2E failure diagnostics",
@@ -259,40 +194,40 @@
           "duration_seconds": 6.0
         },
         {
-          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
           "conclusion": "success",
           "duration_seconds": 0
         },
         {
-          "name": "Post Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
           "duration_seconds": 0
         },
         {
           "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "conclusion": "success",
-          "duration_seconds": 1.0
+          "duration_seconds": 0
         },
         {
           "name": "Complete job",
           "conclusion": "success",
-          "duration_seconds": 7.0
+          "duration_seconds": 0
         }
       ]
     },
     {
-      "name": "E2E WebKit (1/2)",
-      "id": 128059253567,
+      "name": "UI checks",
+      "id": 153250232085,
       "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000714",
+      "runner_name": "GitHub Actions 1000006265",
       "labels": [
-        "macos-15"
+        "ubuntu-24.04"
       ],
-      "duration_seconds": 629.0,
+      "duration_seconds": 270.0,
       "cache": {
         "classification": "warm",
         "hits": [
-          "Cache hit for: node-cache-macOS-arm64-pnpm-e4b17bad431a6e0126f80f4f46641660008f3080e5b1fbd839b383673f204613",
+          "Cache hit for: node-cache-Linux-x64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
           "Cache restored successfully"
         ],
         "misses": []
@@ -308,22 +243,144 @@
         {
           "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "conclusion": "success",
-          "duration_seconds": 3.0
+          "duration_seconds": 4.0
         },
         {
-          "name": "Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
-          "duration_seconds": 2.0
+          "duration_seconds": 5.0
         },
         {
-          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
           "conclusion": "success",
-          "duration_seconds": 21.0
+          "duration_seconds": 6.0
         },
         {
           "name": "Install dependencies",
           "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Verify build input contracts",
+          "conclusion": "success",
+          "duration_seconds": 5.0
+        },
+        {
+          "name": "Test coverage policy and feedback",
+          "conclusion": "success",
+          "duration_seconds": 1.0
+        },
+        {
+          "name": "Test release invariants with disposable repositories",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Test CI workflow invariants",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Check TypeScript",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Check formatting and lint",
+          "conclusion": "success",
+          "duration_seconds": 1.0
+        },
+        {
+          "name": "Run unit and component tests with coverage",
+          "conclusion": "success",
+          "duration_seconds": 219.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Upload unit test diagnostics",
+          "conclusion": "success",
+          "duration_seconds": 1.0
+        },
+        {
+          "name": "Upload unit coverage maps",
+          "conclusion": "success",
+          "duration_seconds": 16.0
+        },
+        {
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "duration_seconds": 0
+        }
+      ]
+    },
+    {
+      "name": "E2E Chrome (2/2)",
+      "id": 153250232111,
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000006266",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "duration_seconds": 322.0,
+      "cache": {
+        "classification": "warm",
+        "hits": [
+          "Cache hit for: node-cache-Linux-x64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
+          "Cache restored successfully"
+        ],
+        "misses": []
+      },
+      "observed_test_retry_lines": [],
+      "logs_available": true,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
           "duration_seconds": 4.0
+        },
+        {
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
+          "duration_seconds": 7.0
+        },
+        {
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 9.0
+        },
+        {
+          "name": "Install dependencies",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Show preinstalled Chrome",
+          "conclusion": "success",
+          "duration_seconds": 3.0
         },
         {
           "name": "Install Playwright video encoder",
@@ -332,13 +389,18 @@
         },
         {
           "name": "Install WebKit test browser",
-          "conclusion": "success",
-          "duration_seconds": 9.0
+          "conclusion": "skipped",
+          "duration_seconds": 0
         },
         {
           "name": "Run E2E shard",
           "conclusion": "success",
-          "duration_seconds": 577.0
+          "duration_seconds": 282.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 0
         },
         {
           "name": "Upload E2E failure diagnostics",
@@ -348,17 +410,311 @@
         {
           "name": "Upload E2E coverage maps",
           "conclusion": "success",
+          "duration_seconds": 7.0
+        },
+        {
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
           "duration_seconds": 1.0
         },
         {
-          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "conclusion": "success",
           "duration_seconds": 0
         },
         {
-          "name": "Post Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
+          "name": "Complete job",
           "conclusion": "success",
           "duration_seconds": 0
+        }
+      ]
+    },
+    {
+      "name": "Rust",
+      "id": 153250232257,
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000006267",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "duration_seconds": 175.0,
+      "cache": {
+        "classification": "warm",
+        "hits": [
+          "Cache hit for: v0-rust-rust-Linux-x64-43f10ad8-36130c46",
+          "Cache restored successfully",
+          "Restored from cache key \"v0-rust-rust-Linux-x64-43f10ad8-36130c46\" full match: true."
+        ],
+        "misses": []
+      },
+      "observed_test_retry_lines": [],
+      "logs_available": true,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Read pinned Rust version",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31",
+          "conclusion": "success",
+          "duration_seconds": 13.0
+        },
+        {
+          "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+          "conclusion": "success",
+          "duration_seconds": 24.0
+        },
+        {
+          "name": "Install Tauri Linux libraries",
+          "conclusion": "success",
+          "duration_seconds": 29.0
+        },
+        {
+          "name": "Install Rust coverage tool",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Check Rust",
+          "conclusion": "success",
+          "duration_seconds": 100.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Upload Rust coverage",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "duration_seconds": 0
+        }
+      ]
+    },
+    {
+      "name": "E2E WebKit (1/2)",
+      "id": 153250232288,
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000006270",
+      "labels": [
+        "macos-15"
+      ],
+      "duration_seconds": 656.0,
+      "cache": {
+        "classification": "warm",
+        "hits": [
+          "Cache hit for: node-cache-macOS-arm64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
+          "Cache restored successfully"
+        ],
+        "misses": []
+      },
+      "observed_test_retry_lines": [
+        "[54/151] (retries) [webkit] \u203a e2e/calendar-design.spec.ts:799:3 \u203a task-list drops keep the grabbed point aligned at 1.5x scale (retry #1)"
+      ],
+      "logs_available": true,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
+          "duration_seconds": 3.0
+        },
+        {
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
+          "duration_seconds": 4.0
+        },
+        {
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 33.0
+        },
+        {
+          "name": "Install dependencies",
+          "conclusion": "success",
+          "duration_seconds": 3.0
+        },
+        {
+          "name": "Show preinstalled Chrome",
+          "conclusion": "skipped",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Install Playwright video encoder",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Install WebKit test browser",
+          "conclusion": "success",
+          "duration_seconds": 6.0
+        },
+        {
+          "name": "Run E2E shard",
+          "conclusion": "success",
+          "duration_seconds": 590.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Upload E2E failure diagnostics",
+          "conclusion": "skipped",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Upload E2E coverage maps",
+          "conclusion": "skipped",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "duration_seconds": 5.0
+        }
+      ]
+    },
+    {
+      "name": "E2E WebKit (2/2)",
+      "id": 153250232429,
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000006269",
+      "labels": [
+        "macos-15"
+      ],
+      "duration_seconds": 566.0,
+      "cache": {
+        "classification": "warm",
+        "hits": [
+          "Cache hit for: node-cache-macOS-arm64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
+          "Cache restored successfully"
+        ],
+        "misses": []
+      },
+      "observed_test_retry_lines": [],
+      "logs_available": true,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "duration_seconds": 3.0
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success",
+          "duration_seconds": 4.0
+        },
+        {
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
+          "duration_seconds": 6.0
+        },
+        {
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 39.0
+        },
+        {
+          "name": "Install dependencies",
+          "conclusion": "success",
+          "duration_seconds": 6.0
+        },
+        {
+          "name": "Show preinstalled Chrome",
+          "conclusion": "skipped",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Install Playwright video encoder",
+          "conclusion": "success",
+          "duration_seconds": 2.0
+        },
+        {
+          "name": "Install WebKit test browser",
+          "conclusion": "success",
+          "duration_seconds": 27.0
+        },
+        {
+          "name": "Run E2E shard",
+          "conclusion": "success",
+          "duration_seconds": 466.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 1.0
+        },
+        {
+          "name": "Upload E2E failure diagnostics",
+          "conclusion": "skipped",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Upload E2E coverage maps",
+          "conclusion": "skipped",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 1.0
+        },
+        {
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+          "conclusion": "success",
+          "duration_seconds": 1.0
         },
         {
           "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
@@ -373,178 +729,18 @@
       ]
     },
     {
-      "name": "UI checks",
-      "id": 128059253624,
-      "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000713",
-      "labels": [
-        "macos-15"
-      ],
-      "duration_seconds": 165.0,
-      "cache": {
-        "classification": "warm",
-        "hits": [
-          "Cache hit for: node-cache-macOS-arm64-pnpm-e4b17bad431a6e0126f80f4f46641660008f3080e5b1fbd839b383673f204613",
-          "Cache restored successfully"
-        ],
-        "misses": []
-      },
-      "observed_test_retry_lines": [],
-      "logs_available": true,
-      "steps": [
-        {
-          "name": "Set up job",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "conclusion": "success",
-          "duration_seconds": 23.0
-        },
-        {
-          "name": "Install dependencies",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Check TypeScript",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Check formatting and lint",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Run unit and component tests with coverage",
-          "conclusion": "success",
-          "duration_seconds": 117.0
-        },
-        {
-          "name": "Upload unit coverage maps",
-          "conclusion": "success",
-          "duration_seconds": 7.0
-        },
-        {
-          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "conclusion": "success",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Post Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "conclusion": "success",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Complete job",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        }
-      ]
-    },
-    {
-      "name": "Rust",
-      "id": 128059253635,
-      "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000715",
-      "labels": [
-        "macos-15"
-      ],
-      "duration_seconds": 124.0,
-      "cache": {
-        "classification": "warm",
-        "hits": [
-          "Cache hit for: v0-rust-rust-Darwin-arm64-fc985acc-dc312573",
-          "Cache restored successfully",
-          "Restored from cache key \"v0-rust-rust-Darwin-arm64-fc985acc-dc312573\" full match: true."
-        ],
-        "misses": []
-      },
-      "observed_test_retry_lines": [],
-      "logs_available": true,
-      "steps": [
-        {
-          "name": "Set up job",
-          "conclusion": "success",
-          "duration_seconds": 2.0
-        },
-        {
-          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "conclusion": "success",
-          "duration_seconds": 2.0
-        },
-        {
-          "name": "Run dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8",
-          "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
-          "conclusion": "success",
-          "duration_seconds": 36.0
-        },
-        {
-          "name": "Install Rust coverage tool",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Check Rust",
-          "conclusion": "success",
-          "duration_seconds": 72.0
-        },
-        {
-          "name": "Upload Rust coverage",
-          "conclusion": "success",
-          "duration_seconds": 2.0
-        },
-        {
-          "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        },
-        {
-          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "conclusion": "success",
-          "duration_seconds": 0
-        },
-        {
-          "name": "Complete job",
-          "conclusion": "success",
-          "duration_seconds": 1.0
-        }
-      ]
-    },
-    {
       "name": "UI coverage",
-      "id": 128065723739,
+      "id": 153255838440,
       "conclusion": "success",
-      "runner_name": "GitHub Actions 1000000726",
+      "runner_name": "GitHub Actions 1000006271",
       "labels": [
-        "macos-15"
+        "ubuntu-24.04"
       ],
-      "duration_seconds": 65.0,
+      "duration_seconds": 75.0,
       "cache": {
         "classification": "warm",
         "hits": [
-          "Cache hit for: node-cache-macOS-arm64-pnpm-e4b17bad431a6e0126f80f4f46641660008f3080e5b1fbd839b383673f204613",
+          "Cache hit for: node-cache-Linux-x64-pnpm-ea256a10d9b2d2e9900cd78f44f21a19e4f4cda82f2b5312d3f5a302f101bdd6",
           "Cache restored successfully"
         ],
         "misses": []
@@ -565,32 +761,37 @@
         {
           "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "conclusion": "success",
-          "duration_seconds": 3.0
-        },
-        {
-          "name": "Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
-          "conclusion": "success",
           "duration_seconds": 2.0
         },
         {
-          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "name": "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
-          "duration_seconds": 23.0
+          "duration_seconds": 6.0
+        },
+        {
+          "name": "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+          "conclusion": "success",
+          "duration_seconds": 10.0
         },
         {
           "name": "Install dependencies",
           "conclusion": "success",
-          "duration_seconds": 5.0
+          "duration_seconds": 3.0
         },
         {
           "name": "Download unit and E2E coverage maps",
           "conclusion": "success",
-          "duration_seconds": 4.0
+          "duration_seconds": 5.0
         },
         {
           "name": "Report and enforce combined UI coverage",
           "conclusion": "success",
-          "duration_seconds": 19.0
+          "duration_seconds": 39.0
+        },
+        {
+          "name": "Verify lockfiles unchanged",
+          "conclusion": "success",
+          "duration_seconds": 0
         },
         {
           "name": "Upload UI coverage",
@@ -598,24 +799,58 @@
           "duration_seconds": 2.0
         },
         {
-          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "name": "Post Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
           "conclusion": "success",
-          "duration_seconds": 0
+          "duration_seconds": 1.0
         },
         {
-          "name": "Post Run pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
+          "name": "Post Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
           "conclusion": "success",
           "duration_seconds": 0
         },
         {
           "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "conclusion": "success",
-          "duration_seconds": 1.0
+          "duration_seconds": 0
         },
         {
           "name": "Complete job",
           "conclusion": "success",
-          "duration_seconds": 1.0
+          "duration_seconds": 0
+        }
+      ]
+    },
+    {
+      "name": "Required checks",
+      "id": 153256531691,
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000006273",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "duration_seconds": 5.0,
+      "cache": {
+        "classification": "unknown",
+        "hits": [],
+        "misses": []
+      },
+      "observed_test_retry_lines": [],
+      "logs_available": true,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "duration_seconds": 0
+        },
+        {
+          "name": "Require every check job to pass",
+          "conclusion": "success",
+          "duration_seconds": 3.0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "duration_seconds": 0
         }
       ]
     }

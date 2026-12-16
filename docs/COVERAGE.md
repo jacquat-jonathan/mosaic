@@ -85,10 +85,12 @@ collected on another machine. Maps written in the same checkout are left unchang
 ## Timing baseline and honest comparisons
 
 [The recorded baseline](ci-timing-baseline.md) and its [raw evidence](ci-timing-baseline.json)
-come from successful run 42266372502 at source `8768b4b`, attempt 1. All seven sampled jobs
-had cache-hit evidence: Rust 124 seconds, UI checks 165 seconds, browser shards 567–750 seconds,
-and merge/report 65 seconds. They are observed warm job durations, not predictions or a
-measurement of queue time. No test retry was observed in those retained logs.
+come from successful pull-request run 49747395049 at source `27b5925`, attempt 1, the first run
+with only `flows.spec.ts` instrumented. Every job listed here had cache-hit evidence: Rust 175 seconds,
+UI checks 270 seconds, E2E Chrome 341 and 322 seconds, E2E WebKit 656 and 566 seconds, UI coverage
+75 seconds and Packaged desktop smoke 571 seconds. They are observed warm job durations, not
+predictions or a measurement of queue time. One Playwright retry was observed, in E2E WebKit
+(1/2), which this change did not touch.
 
 A cold-run baseline is **not yet observed**; the collector records cold only when cache-miss
 log evidence exists, mixed when both exist, and unknown when logs lack evidence or expired.
@@ -108,10 +110,13 @@ is read. A log that cannot be fetched is recorded as `logs_available: false` wit
 the two run and job-list calls retry transient API errors, with at most 30 seconds of pauses per
 run, so the step takes seconds.
 
-The repository already split fast UI checks and four E2E shards before this implementation.
-There is no measured before/after speedup from this reporting change, so no new execution split
-or speed claim is made. Collect comparable warm and cold distributions before changing worker
-counts or adding lanes. Diagnose trace evidence before increasing retries.
+Before that run, on `main` run 49744943833 (`0abba48`, the same specs), the two Chrome shards ran
+all their tests instrumented with one worker and took 620 and 775 seconds; the three main runs
+before it took 503–758 seconds. Running only `flows.spec.ts` instrumented and the rest with three
+workers brought them to 341 and 322 seconds, with the same merged UI coverage. Three workers were
+chosen by measurement on a 4-core machine: two took about 40% longer, four saved little and left
+no core for the Vite dev server. Collect comparable warm and cold distributions before changing
+worker counts again or adding lanes. Diagnose trace evidence before increasing retries.
 
 Playwright's `fullyParallel` makes `--shard` split by test rather than by file. By file, shard 1
 of 2 held 151 tests and shard 2 held 91, and shard 1 decided each run's length. Compare

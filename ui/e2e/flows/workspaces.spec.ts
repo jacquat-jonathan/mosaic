@@ -51,6 +51,8 @@ test("exercise the bundled file viewers and settings surfaces", async ({ page })
   await expect(page.locator(".image-viewer img")).toBeVisible();
   await openMockPath(page, "Docs/sample.pdf");
   await expect(page.getByText("2 pages")).toBeVisible();
+  // Let the first page finish drawing, text layer included, before moving on.
+  await expect(page.locator(".pdf-page .pdf-text-layer span").first()).toBeVisible();
   await openMockPath(page, "Projects/notes.txt");
   await expect(page.locator(".cm-content")).toContainText("Plain text file");
   await openMockPath(page, "config.json");

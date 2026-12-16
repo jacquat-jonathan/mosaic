@@ -216,7 +216,8 @@ Do the same for these, one file and one commit each:
     note-editor-controls. `m24.test.ts` is `workspace-chat-persistence.test.ts`. All 602 test
     titles are unchanged.
   - Two fixed waits became waits on state: the canvas Layout check and the chart and graph
-    previews. Eight have nothing to wait on and stay, each with its reason in a comment:
+    previews. The viewer flow also waits for the PDF's first page to draw its text layer, which
+    makes `PdfViewer.tsx`'s browser coverage steady (it had varied between runs). Eight have nothing to wait on and stay, each with its reason in a comment:
     - three wait out CodeMirror's autocompletion `interactionDelay` before Enter;
     - five check that something does not happen: a canvas rewrite after a Board rename and after
       a copy, a second paste, a redraw of other cards, and the update prompt with automatic
@@ -324,6 +325,6 @@ request.
 | 7 | Not started | |
 | 8 | Not started | |
 | 9 | Not started | |
-| 10 | Not started | |
+| 10 | **Done** | #229 |
 | 11 | **Done** | #224 |
 | 12 | Ongoing | |

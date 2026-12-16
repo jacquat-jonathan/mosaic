@@ -3,6 +3,7 @@ import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { splitFrontmatter } from "../markdownSource";
+import { TASK_BOX } from "../taskMarks";
 
 export interface Insertion {
   label: string;
@@ -290,7 +291,7 @@ export const sections: Record<string, CompletionSection> = Object.fromEntries(
 );
 
 /** Quote markers, then an optional list marker (with its checkbox), at the start of a line. */
-const containerMarker = /^(\s*(?:>[ \t]*)*)((?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/;
+const containerMarker = new RegExp(String.raw`^(\s*(?:>[ \t]*)*)((?:[-*+]|\d{1,9}[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)?`);
 
 export interface SlashCommand {
   /** Position of the `/`. */

@@ -1,6 +1,8 @@
 // Notes for the AI in a Markdown note: a line `<!-- ai: text -->` directly above the block it is about.
 // An HTML comment, so other Markdown apps hide it; Mosaic shows it as a slim "Note for the AI" bar.
 
+import { TASK_BOX } from "./taskMarks";
+
 /**
  * A whole line holding one note: its indentation before the comment, and the text. The comment ends at
  * its first `-->`, as in HTML, so a line with text after that is no note. A line in a quote is quoted
@@ -48,6 +50,8 @@ export interface AiNote {
   about: string;
 }
 
+/** A heading's `#`s, or a list marker with a task's box (any mark). */
+const BLOCK_MARKER = new RegExp(String.raw`^(#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)`);
 const FENCE_RE = /^([ \t]*)(`{3,}|~{3,})/;
 const LIST_ITEM_RE = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)/;
 /** Tabs count as four columns, as in core's parse.rs. */
@@ -57,7 +61,7 @@ const indentWidth = (ws: string) => [...ws].reduce((n, c) => n + (c === "\t" ? 4
 const plainLine = (line: string) =>
   line
     .replace(/^[ \t>]*/, "")
-    .replace(/^(#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)/, "")
+    .replace(BLOCK_MARKER, "")
     .trim();
 
 /** The notes for the AI in a note's Markdown, in order; fenced code and frontmatter don't count. */

@@ -12,6 +12,10 @@ import type { SyntaxNode } from "@lezer/common";
 import { renumberMovedSection } from "../views/outline";
 import { splitFrontmatter } from "../markdownSource";
 import { parseWidths } from "./tableWidths";
+import { TASK_BOX } from "../taskMarks";
+
+/** A list item's first line: quote marks and indentation, the marker, and a task's box (any mark). */
+const LIST_ITEM_START = new RegExp(String.raw`^(\s*(?:>\s*)*)([-*+]|(\d+)([.)]))(\s+)(${TASK_BOX}\s+)?`);
 
 export interface Block {
   /** Start of the block's first line. */
@@ -221,7 +225,7 @@ export function insertionAfter(doc: Text, blocks: readonly Block[], block: Block
     const nested = blocks.filter((b) => b.from > block.from && b.to <= block.to && b.kind === "ListItem");
     const to = nested.length ? Math.max(block.to, ...nested.map((b) => b.to)) : block.to;
     const first = doc.lineAt(block.from).text;
-    const m = /^(\s*(?:>\s*)*)([-*+]|(\d+)([.)]))(\s+)(\[[ xX]\]\s+)?/.exec(first);
+    const m = LIST_ITEM_START.exec(first);
     const indent = m?.[1] ?? "";
     const marker = m?.[3] ? `${Number(m[3]) + 1}${m[4]}` : (m?.[2] ?? "-");
     const insert = `\n${indent}${marker} ${m?.[6] ? "[ ] " : ""}`;

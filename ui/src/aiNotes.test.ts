@@ -48,15 +48,18 @@ test("notes are found with their line and the block they are above, not in code 
     "```",
     "<!-- ai: About the list -->",
     "- [ ] Ship it",
+    "<!-- ai: About a moved task -->",
+    "- [>] Call the bank",
   ].join("\n");
   const notes = parseAiNotes(doc);
   expect(notes.map((n) => [n.line, n.text, n.about])).toEqual([
     [4, "First", "The *plan*"],
     [5, "Second", "The *plan*"],
     [12, "About the list", "Ship it"],
+    [14, "About a moved task", "Call the bank"],
   ]);
   expect(doc.slice(notes[0].from, notes[0].to)).toBe("<!-- ai: First -->");
-  expect(countAiNotes(doc)).toBe(3);
+  expect(countAiNotes(doc)).toBe(4);
   expect(countAiNotes("No notes")).toBe(0);
 });
 

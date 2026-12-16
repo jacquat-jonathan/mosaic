@@ -29,6 +29,8 @@ test("a moved selection's name is its first heading, else its first line, withou
     "Call Anna about deploy 3 4 done",
   );
   expect(suggestNoteName("> ==Quoted== #tag ^id")).toBe("Quoted tag id");
+  expect(suggestNoteName("- [>] Call the bank")).toBe("Call the bank");
+  expect(suggestNoteName("1. [-] Old idea")).toBe("Old idea");
   expect(suggestNoteName("...hidden")).toBe("hidden");
   const long = suggestNoteName("word ".repeat(30));
   expect(long.length).toBeLessThanOrEqual(60);

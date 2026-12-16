@@ -5,14 +5,15 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
 import { markdownMarkEdit } from "./selectionToolbar";
+import { TASK_BOX } from "../taskMarks";
 
 export type InlineMark = "**" | "*" | "~~" | "`";
 export type ListKind = "bullet" | "ordered" | "task";
 
 /** Quote marks and list markers before a line's text; a heading's `#`s come after them. */
-const LEAD = /^([ \t]*(?:>[ \t]?)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/;
+const LEAD = new RegExp(String.raw`^([ \t]*(?:>[ \t]?)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)?`);
 const HEADING = /^#{1,6}(?:[ \t]+|$)/;
-const LIST = /^([-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\][ \t]+)?/;
+const LIST = new RegExp(String.raw`^([-*+]|\d{1,9}[.)])[ \t]+(${TASK_BOX}[ \t]+)?`);
 
 interface LineParts {
   from: number;

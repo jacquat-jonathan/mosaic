@@ -1,9 +1,6 @@
 import { createPortal, flushSync } from "react-dom";
 import {
-  createContext,
-  memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,8 +10,6 @@ import {
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type CSSProperties,
-  type RefObject,
 } from "react";
 import {
   ReactFlow,
@@ -22,22 +17,17 @@ import {
   Background,
   Controls,
   MiniMap,
-  Handle,
-  NodeResizer,
   ConnectionMode,
   ViewportPortal,
   useReactFlow,
-  useViewportStore,
   NodeChangeset,
   EdgeChangeset,
   type Edge,
   type Connection,
-  type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
   Ellipsis,
-  ExternalLink,
   FileText,
   KanbanSquare,
   Lock,
@@ -56,18 +46,14 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useWorkspace, type Buffer } from "../../state/workspace";
-import { jumpToPdfSubpath } from "../pdfJump";
 import { parentOf, useVault } from "../../state/vault";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
 import { rememberColor, useSettings } from "../../state/settings";
 import { useUi, type MenuItem } from "../../state/ui";
-import { api, fileUrl, openExternal } from "../../ipc/api";
+import { api, openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
-import { offerIfAmbiguous } from "../../linkChoices";
-import { handleRenderedLinkClick, renderMarkdown } from "../../markdown";
-import { renderBlocksIn } from "../../editor/blocks";
 import { CodeEditor } from "../CodeEditor";
 import { DocumentToolbar } from "../Toolbar";
 import { Button, IconButton, Notice, SegmentedControl } from "../../design-system/components";
@@ -76,10 +62,8 @@ import "./canvasControls.css";
 import {
   CanvasParseError,
   COLOR_SWATCHES,
-  KNOWN_NODE_TYPES,
   colorOf,
   rgbOf,
-  tintOf,
   isLocked,
   pageOf,
   textAlignOf,
@@ -95,7 +79,6 @@ import {
   type CanvasFormat,
   type CanvasEdge,
   type CanvasNode,
-  type Side,
 } from "./jsonCanvas";
 import { useDark } from "../../theme";
 import {
@@ -107,15 +90,9 @@ import {
   LINES,
   SHAPES,
   SHAPE_GROUPS,
-  ShapeOutline,
-  borderOf,
-  cssShape,
   isShape,
-  paperFill,
   type EndName,
-  type ShapeName,
 } from "../../diagrams/shapes";
-import { TaskCard } from "./TaskCard";
 import { liveTitles, loadBoardTasks, useBoardTasks, withLiveTitles } from "./taskCards";
 import { openBoardTask } from "../../state/boardTask";
 import { vaultOperation } from "../../state/vaultSession";
@@ -129,21 +106,17 @@ import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
-import { clickableTasks, toggleTaskAt, useFollowText } from "./cardText";
 import { CANVAS_CLIP_TYPE, CanvasHistory, canvasClipboard, clipOf, clipText, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, ShapePalette, type PaletteItem, type PaletteKind } from "./ShapePalette";
-import { ICONS, ICON_NAMES, iconLabel, iconOf } from "../../diagrams/icons";
+import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
 import { canvasToMermaid } from "../../diagrams/canvasToMermaid";
 import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
 import { plainLines } from "../../diagrams/canvasToSvg";
-import { timingSvg } from "../../diagrams/timing";
 import { DIAGRAM_TEMPLATES } from "../../diagrams/templates";
 import { errorMessage } from "../../ipc/types";
-import type { pdfjs } from "../pdfEngine";
-import { openPdf, PdfStale, renderPdfPage } from "../pdfRender";
-import { cardDrawZoom } from "../pdfScale";
+import { openPdf, PdfStale } from "../pdfRender";
 import { attachmentDir, importPastedImages, pastedImages } from "../paste";
 import { takeEpicCanvasRequest, useEpicCanvasRequests } from "../../state/epicCanvas";
 import { mergeEpic } from "./epicMerge";
@@ -154,9 +127,7 @@ import {
   PASTE_ECHO_MS,
   PASTE_FALLBACK_MS,
   PASTE_OFFSET,
-  POS,
   PRESENT_PADDING,
-  SIDES,
   TREE_DRAG,
   cardSizeFor,
   commitDoc,
@@ -164,13 +135,10 @@ import {
   draggedMove,
   fileStamp,
   growsToFit,
-  handleId,
-  iconTopOf,
   isTyping,
   lockFlags,
   paletteCard,
   parseHandle,
-  portsOf,
   reconcileFlow,
   showGrown,
   taskPair,
@@ -179,10 +147,12 @@ import {
   withField,
   withGrownOf,
   withHeight,
-  type CardData,
   type FlowNode,
   type TaskPair,
 } from "./canvasModel";
+import { CardActions } from "./cards/CardActions";
+import { NODE_TYPES } from "./cards/nodeTypes";
+import { heightForText } from "./cards/TextCard";
 
 /** The canvas the person used last (clicked or focused), for ⌘Z when nothing has the keyboard. */
 let lastCanvas: object | null = null;
@@ -191,16 +161,6 @@ const EDGE_TYPES = { diagram: DiagramEdge };
 
 /** A small round swatch of a colour, shown before its name in the Colour menu. */
 const swatch = (color: string) => <span className="canvas-color-swatch" style={{ background: color }} />;
-
-/**
- * What a card tells the editor: its text is taller than the card (it needs to be `needed` px tall),
- * a checkbox in its text was ticked (`setText`), or its PDF page was turned; each change is one step.
- */
-const CardActions = createContext<{
-  onOverflow(id: string, needed: number): void;
-  setText(id: string, text: string): void;
-  setPage(id: string, page: number): void;
-} | null>(null);
 
 export function CanvasEditor({ buffer }: { buffer: Buffer }) {
   const [mode, setMode] = useState<"canvas" | "source">("canvas");
@@ -2748,765 +2708,5 @@ function CanvasTools({
       </IconButton>
     </span>,
     host,
-  );
-}
-
-function Handles({ node, extra = [] }: { node: CanvasNode; extra?: string[] }) {
-  const ports = portsOf(node);
-  const exact = extra.map(parseHandle).filter((h): h is { side: Side; offset: number } => !!h);
-  return (
-    <>
-      {SIDES.flatMap((s) =>
-        [...ports, ...exact.filter((h) => h.side === s).map((h) => h.offset)].map((p) => (
-          <Handle
-            key={handleId(s, p)}
-            id={handleId(s, p)}
-            type="source"
-            position={POS[s]}
-            className={`canvas-handle ${p === 0.5 ? "" : "minor"}`}
-            style={
-              s === "top" || s === "bottom"
-                ? { left: `${p * 100}%` }
-                : // Sequence messages leave from and arrive at the lifeline itself, not the box's edge.
-                  { top: `${p * 100}%`, ...(node.shape === "lifeline" ? { left: "50%" } : {}) }
-            }
-          />
-        )),
-      )}
-    </>
-  );
-}
-
-/**
- * The height card `id` needs to show its text exactly (larger or smaller than now), from the page,
- * or null when it isn't shown. In a shape the text has only part of the card, so the change is scaled.
- */
-function heightForText(host: HTMLElement | null, id: string): number | null {
-  const card = host?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
-  const box = card?.querySelector<HTMLElement>(".canvas-text");
-  const content = box?.firstElementChild as HTMLElement | null | undefined;
-  if (!card || !box || !content || box.clientHeight === 0) return null;
-  const style = getComputedStyle(box);
-  const room = box.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
-  const scale = Math.max(1, card.offsetHeight / box.clientHeight);
-  return Math.ceil((card.offsetHeight + (content.offsetHeight - room) * scale) / 4) * 4;
-}
-
-/** Where the free space goes around the text, by vertical alignment: [above, below]. */
-const VALIGN_MARGINS = { top: ["0", "auto"], middle: ["auto", "auto"], bottom: ["auto", "0"] } as const;
-
-/** The card's text size and alignment as CSS variables (read by `.canvas-text`; see styles.css). */
-function textVars(n: CanvasNode): CSSProperties {
-  const align = textAlignOf(n);
-  const valign = verticalAlignOf(n);
-  return {
-    ...(textSizeOf(n) !== 14 ? { ["--card-text-size" as string]: `${textSizeOf(n)}px` } : {}),
-    ...(align ? { ["--card-text-align" as string]: align } : {}),
-    ...(valign
-      ? {
-          ["--card-valign-before" as string]: VALIGN_MARGINS[valign][0],
-          ["--card-valign-after" as string]: VALIGN_MARGINS[valign][1],
-        }
-      : {}),
-  };
-}
-
-/** A card with a note for the AI: a small robot in its corner, the note in its tooltip. */
-function AiNoteBadge({ node }: { node: CanvasNode }) {
-  const note = aiNoteOf(node);
-  if (!note) return null;
-  return (
-    <span className="canvas-ai-note" title={`Note for the AI: ${note}`}>
-      <Bot size={12} aria-label="Note for the AI" />
-    </span>
-  );
-}
-
-function LockBadge() {
-  return (
-    <span className="canvas-lock" title="Locked: unlock it from its menu to move, resize, edit or delete it">
-      <Lock size={12} aria-label="Locked" />
-    </span>
-  );
-}
-
-const Card = memo(function Card({ data, selected, width, height }: NodeProps<FlowNode>) {
-  const n = data.node;
-  const color = colorOf(n.color);
-  const locked = isLocked(n);
-  if (n.type === "text" && typeof n.task === "string" && n.task)
-    return (
-      <TaskCard
-        node={n}
-        selected={selected}
-        color={color}
-        locked={locked}
-        handles={<Handles node={n} extra={data.extraHandles} />}
-      />
-    );
-  if (n.type === "text" && isShape(n.shape))
-    return (
-      <ShapeCard
-        data={data}
-        selected={selected}
-        shape={n.shape}
-        color={color}
-        // The live size: a card being resized is laid out at its new size, not the one it was loaded with.
-        width={width ?? n.width}
-        height={height ?? n.height}
-      />
-    );
-  // The resize and connection points sit outside the card's box, which clips its content (see
-  // TaskCard too): inside it, their outer half would be cut off and couldn't be grabbed.
-  return (
-    <>
-      <div
-        className={`canvas-card ${selected ? "selected" : ""}`}
-        style={{ ...(color ? { borderColor: color, ["--card-tint" as string]: color } : {}), ...textVars(n) }}
-      >
-        {locked && <LockBadge />}
-        <AiNoteBadge node={n} />
-        {n.type === "text" && iconOf(n.icon) && <CardIcon name={n.icon!} color={color} />}
-        {n.type === "text" && (
-          <TextCard
-            id={n.id}
-            text={n.text ?? ""}
-            onText={data.onText}
-            canvasPath={data.canvasPath}
-            startEditing={data.fresh}
-            locked={locked}
-          />
-        )}
-        {n.type === "file" && (
-          <FileCard id={n.id} file={n.file ?? ""} subpath={n.subpath} page={pageOf(n)} selected={selected} />
-        )}
-        {n.type === "link" && <LinkCard url={n.url ?? ""} />}
-        {!KNOWN_NODE_TYPES.includes(n.type) && (
-          <div
-            className="canvas-unknown"
-            title="Mosaic can't show this card yet. It is kept as is when the canvas is saved."
-          >
-            Unsupported card type “{n.type}”
-          </div>
-        )}
-      </div>
-      <NodeResizer
-        isVisible={selected && !locked}
-        minWidth={120}
-        minHeight={60}
-        lineClassName="canvas-resize-line"
-        handleClassName="canvas-resize-handle"
-      />
-      <Handles node={n} extra={data.extraHandles} />
-    </>
-  );
-});
-
-function CardIcon({ name, color, top = 10 }: { name: string; color: string | undefined; top?: number }) {
-  const Icon = iconOf(name)!;
-  return (
-    <div className="card-icon" aria-hidden style={top !== 10 ? { paddingTop: top } : undefined}>
-      <Icon size={34} strokeWidth={1.75} color={color ?? "currentColor"} />
-    </div>
-  );
-}
-
-/** A text card drawn as a diagram shape: the outline behind, the Markdown text centred on top. */
-function ShapeCard({
-  data,
-  selected,
-  shape,
-  color,
-  width,
-  height,
-}: {
-  data: CardData;
-  selected: boolean;
-  shape: ShapeName;
-  color: string | undefined;
-  width: number;
-  height: number;
-}) {
-  const n = data.node;
-  const style = {
-    stroke: color ?? "var(--shape-stroke)",
-    fill: paperFill(shape, color) ?? (color ? `color-mix(in srgb, ${color} 14%, var(--bg))` : "var(--bg)"),
-    border: borderOf(shape, n.border),
-  };
-  const css = cssShape(shape, style);
-  const locked = isLocked(n);
-  return (
-    <div
-      className={`canvas-shape shape-${shape} ${selected ? "selected" : ""} ${css ? "css-shape" : ""}`}
-      style={{ ...(css ?? {}), ...(shape === "sticker" ? {} : textVars(n)) }}
-    >
-      {locked && <LockBadge />}
-      <AiNoteBadge node={n} />
-      {!css && <ShapeOutline shape={shape} style={style} />}
-      {iconOf(n.icon) && <CardIcon name={n.icon!} color={color} top={iconTopOf(shape, height)} />}
-      {shape === "sticker" ? (
-        <div
-          className="shape-text"
-          // The sticker's text scales with the card, like the Rust renderer's (70 % of its smaller side).
-          style={{ fontSize: Math.round(Math.min(width, height) * 0.7), color }}
-        >
-          <TextCard
-            id={n.id}
-            text={n.text ?? ""}
-            onText={data.onText}
-            canvasPath={data.canvasPath}
-            startEditing={data.fresh}
-            locked={locked}
-          />
-        </div>
-      ) : shape === "timing" ? (
-        <TimingCard
-          id={n.id}
-          text={n.text ?? ""}
-          width={width}
-          height={height}
-          stroke={color}
-          onText={data.onText}
-          locked={locked}
-        />
-      ) : (
-        !LABELLESS.has(shape) && (
-          <div className="shape-text">
-            <TextCard
-              id={n.id}
-              text={n.text ?? ""}
-              onText={data.onText}
-              canvasPath={data.canvasPath}
-              compartments={shape === "class"}
-              lineBreaks
-              startEditing={data.fresh}
-              locked={locked}
-            />
-          </div>
-        )
-      )}
-      {/* After the outline and text, so neither paints over the inner half of a handle. */}
-      <NodeResizer
-        isVisible={selected && !locked}
-        minWidth={60}
-        minHeight={40}
-        lineClassName="canvas-resize-line"
-        handleClassName="canvas-resize-handle"
-      />
-      <Handles node={n} extra={data.extraHandles} />
-    </div>
-  );
-}
-
-const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<FlowNode>) {
-  const n = data.node;
-  const color = colorOf(n.color);
-  return (
-    <div
-      className={`canvas-group ${selected ? "selected" : ""}`}
-      style={color ? { borderColor: color, background: tintOf(n.color, "14") } : undefined}
-    >
-      {isLocked(n) && <LockBadge />}
-      <AiNoteBadge node={n} />
-      {n.label && (
-        <div className="canvas-group-label" style={color ? { color } : undefined}>
-          {n.label}
-        </div>
-      )}
-      <NodeResizer
-        isVisible={selected && !isLocked(n)}
-        minWidth={160}
-        minHeight={100}
-        lineClassName="canvas-resize-line"
-        handleClassName="canvas-resize-handle"
-      />
-      <Handles node={n} extra={data.extraHandles} />
-    </div>
-  );
-});
-
-const NODE_TYPES = { card: Card, "group-card": GroupCard };
-
-function useLinkClicks(canvasPath: string) {
-  return (e: ReactMouseEvent) => {
-    const handled = handleRenderedLinkClick(e, {
-      resolve: (target, markdown) => resolveLink(target, useVault.getState().entries, canvasPath, [], markdown),
-      openNote: (path, newTab, subpath) =>
-        useWorkspace
-          .getState()
-          .open(path, { newTab })
-          .then(() => jumpToPdfSubpath(path, subpath)),
-      onOpen: (target, markdown, path, newTab) => offerIfAmbiguous(target, markdown, canvasPath, path, newTab),
-    });
-    if (handled) e.stopPropagation();
-  };
-}
-
-/**
- * Renders the diagram blocks (Mermaid, Graphviz, Vega-Lite, math) inside static Markdown HTML. The
- * returned `key` changes with the theme, which remounts the element so diagrams redraw in its colours.
- */
-function useRenderedBlocks(html: string, path: string) {
-  const ref = useRef<HTMLDivElement>(null);
-  const dark = useDark();
-  useEffect(() => {
-    if (ref.current) renderBlocksIn(ref.current, path);
-  }, [html, path, dark]);
-  return { ref, key: dark ? "dark" : "light" };
-}
-
-/** The clickable checkbox an event happened on, if any (see `clickableTasks`). */
-const taskBox = (target: EventTarget | null): HTMLInputElement | null =>
-  target instanceof HTMLInputElement && target.dataset.task !== undefined ? target : null;
-
-function TextCard({
-  id,
-  text,
-  onText,
-  canvasPath,
-  compartments = false,
-  lineBreaks = false,
-  startEditing = false,
-  locked = false,
-}: {
-  id: string;
-  text: string;
-  onText(id: string, t: string): void;
-  canvasPath: string;
-  /** A locked card's text can't be edited. */
-  locked?: boolean;
-  /** UML class boxes: lines of `---` split the text into compartments (name, attributes, operations). */
-  compartments?: boolean;
-  /** Shape labels keep every line break, like a label rather than a paragraph. */
-  lineBreaks?: boolean;
-  /** A card just added: open it for typing when it has no text yet. */
-  startEditing?: boolean;
-}) {
-  // Only a card added in this session opens for typing: an empty card loaded from the file (or
-  // reloaded after a change on disk) must not take the keyboard from wherever the user is typing.
-  const [editing, setEditing] = useState(startEditing && text === "" && !locked);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const escaped = useRef(false);
-  const entries = useVault((s) => s.entries);
-  const html = useMemo(() => {
-    if (editing) return "";
-    const render = (t: string) => renderMarkdown(t, (target) => resolveLink(target, entries, canvasPath), lineBreaks);
-    // Checkboxes can be ticked (class boxes split their text, so theirs stay as drawn).
-    if (!compartments) return clickableTasks(render(text));
-    return text
-      .split(/^[ \t]*-{3,}[ \t]*$/m)
-      .map((part) => `<div class="compartment">${render(part.trim())}</div>`)
-      .join("");
-  }, [editing, text, entries, canvasPath, compartments, lineBreaks]);
-  const onLinkClick = useLinkClicks(canvasPath);
-  const actions = useContext(CardActions);
-  /** A ticked or cleared checkbox changes the card's text, as one step (also on locked cards). */
-  const onClick = (e: ReactMouseEvent) => {
-    const box = taskBox(e.target);
-    if (!box) {
-      onLinkClick(e);
-      return;
-    }
-    // The text redraws the box; until then it keeps its state.
-    e.preventDefault();
-    e.stopPropagation();
-    const next = toggleTaskAt(text, Number(box.dataset.task));
-    if (next !== null) actions?.setText(id, next);
-  };
-  const body = useRenderedBlocks(html, canvasPath);
-  useEffect(() => {
-    if (editing) ref.current?.focus();
-  }, [editing]);
-  // Text taller than the card: ask the editor to grow the card (it decides whether it may).
-  const shownRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = shownRef.current;
-    if (editing || !el || !actions || locked) return;
-    // The height the card needs for its text, larger or smaller than now. In a shape the text has
-    // only part of the card (a diamond's middle), so the editor grows it in a few steps.
-    const check = () => {
-      const card = el.closest<HTMLElement>(".react-flow__node");
-      const content = el.firstElementChild as HTMLElement | null;
-      if (!card || !content || el.clientHeight === 0) return;
-      const style = getComputedStyle(el);
-      const room = el.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
-      const delta = content.offsetHeight - room;
-      if (Math.abs(delta) >= 4) actions.onOverflow(id, card.offsetHeight + delta);
-    };
-    check();
-    const observer = new ResizeObserver(check);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [editing, html, actions, locked, id]);
-  useFollowText(ref, text);
-  if (editing) {
-    return (
-      <textarea
-        ref={ref}
-        className="canvas-text-edit nodrag nowheel"
-        defaultValue={text}
-        placeholder="Write Markdown…"
-        // Every keystroke goes to the file's buffer, so it autosaves and a change on disk meanwhile
-        // asks what to keep instead of replacing what was typed.
-        onInput={(e) => onText(id, e.currentTarget.value)}
-        onBlur={(e) => {
-          setEditing(false);
-          // Done typing (Esc, or the window lost the focus): the keyboard goes back to the card, so
-          // Tab and Enter add the next card of a mind map. A click elsewhere keeps its own focus.
-          if (escaped.current || e.relatedTarget === null) {
-            const card = e.currentTarget.closest<HTMLElement>(".react-flow__node");
-            if (escaped.current || document.hasFocus())
-              requestAnimationFrame(() => card?.focus({ preventScroll: true }));
-          }
-          escaped.current = false;
-        }}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape") {
-            escaped.current = true;
-            (e.target as HTMLTextAreaElement).blur();
-          }
-        }}
-      />
-    );
-  }
-  return (
-    <div
-      ref={shownRef}
-      className="canvas-text md-render nowheel"
-      onDoubleClick={(e) => {
-        // Ticking a box quickly twice isn't a double-click to edit.
-        if (!locked && !taskBox(e.target)) setEditing(true);
-      }}
-      onClick={onClick}
-    >
-      {text ? (
-        <div
-          key={body.key}
-          ref={body.ref}
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: renderMarkdown output, sanitized by DOMPurify
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
-      ) : (
-        <span className="canvas-placeholder">{locked ? "" : "Double-click to write"}</span>
-      )}
-    </div>
-  );
-}
-
-/** A timing diagram: lanes drawn from the card's text; double-click to edit the lanes. */
-function TimingCard({
-  id,
-  text,
-  width,
-  height,
-  stroke,
-  onText,
-  locked = false,
-}: {
-  id: string;
-  text: string;
-  width: number;
-  height: number;
-  stroke: string | undefined;
-  onText(id: string, t: string): void;
-  locked?: boolean;
-}) {
-  const [editing, setEditing] = useState(false);
-  const box = useRef<HTMLTextAreaElement>(null);
-  useFollowText(box, text);
-  const svg = useMemo(
-    () =>
-      timingSvg(text, 0, 0, width, height, {
-        stroke: stroke ?? "var(--fg)",
-        fg: "var(--fg)",
-        muted: "var(--muted)",
-        grid: "var(--border)",
-      }),
-    [text, width, height, stroke],
-  );
-  if (editing) {
-    return (
-      <textarea
-        ref={box}
-        autoFocus
-        className="canvas-text-edit timing-edit nodrag nowheel"
-        defaultValue={text}
-        placeholder={"Title\nDoor: Closed@0 Open@5 Closed@12\ntime: 0..20 s"}
-        onInput={(e) => onText(id, e.currentTarget.value)}
-        onBlur={() => setEditing(false)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
-        }}
-      />
-    );
-  }
-  return (
-    <svg
-      className="timing-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      onDoubleClick={() => {
-        if (!locked) setEditing(true);
-      }}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: timingSvg escapes every label it draws
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  );
-}
-
-function FileCard({
-  id,
-  file,
-  subpath,
-  page,
-  selected,
-}: {
-  id: string;
-  file: string;
-  subpath?: string;
-  /** The page a PDF shows (see `pageOf`). */
-  page: number;
-  selected: boolean;
-}) {
-  const kind = kindOf(file);
-  // Read again only when this file changes (its time or size), not on every change in the vault,
-  // such as the canvas's own autosave.
-  const stamp = useVault((s) => fileStamp(s.entries, file));
-  const exists = stamp !== null;
-  const [preview, setPreview] = useState<{ html?: string; img?: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    if (!exists) return;
-    if (kind === "image") void fileUrl(file).then((img) => live && setPreview({ img }));
-    else if (kind === "markdown")
-      void api.read(file).then(
-        (f) =>
-          live &&
-          setPreview({
-            html: renderMarkdown((f.content ?? "").replace(/^---\r?\n(?:[\s\S]*?\r?\n)??---\r?\n?/, "").slice(0, 4000)),
-          }),
-      );
-    return () => {
-      live = false;
-    };
-  }, [file, kind, exists, stamp]);
-  const name = file.split("/").pop()!.replace(/\.md$/, "");
-  const body = useRenderedBlocks(preview?.html ?? "", file);
-  const onClick = useLinkClicks(file);
-  return (
-    <div className="canvas-file">
-      <button
-        type="button"
-        className="canvas-file-title nodrag"
-        onClick={(e) => void useWorkspace.getState().open(file, { newTab: e.metaKey })}
-        title={file}
-      >
-        {name}
-        {subpath ? ` ${subpath}` : ""}
-      </button>
-      <div className="canvas-file-body nowheel" onClick={onClick}>
-        {!exists && <span className="canvas-placeholder">File not found: {file}</span>}
-        {preview?.img && <img src={preview.img} alt={file} />}
-        {preview?.html && (
-          <div
-            key={body.key}
-            ref={body.ref}
-            className="md-render"
-            // biome-ignore lint/security/noDangerouslySetInnerHtml: renderMarkdown output, sanitized by DOMPurify
-            dangerouslySetInnerHTML={{ __html: preview.html }}
-          />
-        )}
-        {exists && kind === "pdf" && (
-          <PdfCardPage id={id} file={file} version={stamp ?? ""} page={page} selected={selected} />
-        )}
-        {exists && !preview && kind !== "image" && kind !== "markdown" && kind !== "pdf" && (
-          <span className="canvas-placeholder">{kind} file</span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** How long the canvas's zoom stays on a new step before PDF cards redraw for it, in ms. */
-const PDF_REDRAW_DELAY = 150;
-
-/**
- * Whether the element is in the canvas's view (`null` until first known): in once it comes within
- * 10% of the view's size of the canvas's edge, out once it is more than 50% away, so a card at the
- * edge isn't redrawn on every small pan. Always in where IntersectionObserver is missing.
- */
-function useInCanvasView(ref: RefObject<HTMLElement | null>): boolean | null {
-  const [inView, setInView] = useState<boolean | null>(() =>
-    typeof IntersectionObserver === "undefined" ? true : null,
-  );
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const root = el.closest<HTMLElement>(".react-flow");
-    // A card between the two bounds when first seen counts as out of view.
-    const near = new IntersectionObserver(
-      (es) => setInView((was) => (es.some((e) => e.isIntersecting) ? true : (was ?? false))),
-      { root, rootMargin: "10%" },
-    );
-    const far = new IntersectionObserver((es) => es.every((e) => !e.isIntersecting) && setInView(false), {
-      root,
-      rootMargin: "50%",
-    });
-    near.observe(el);
-    far.observe(el);
-    return () => {
-      near.disconnect();
-      far.disconnect();
-    };
-  }, [ref]);
-  return inView;
-}
-
-/**
- * One page of a PDF, fitted to the card's width. The selected card shows ‹ › and "p. N / M" to turn
- * pages; each turn is one step, saved as the card's `page`. A page past the end shows the last one.
- */
-function PdfCardPage({
-  id,
-  file,
-  version,
-  page,
-  selected,
-}: {
-  id: string;
-  file: string;
-  /** The file's time and size: the PDF loads again when it changes. */
-  version: string;
-  page: number;
-  selected: boolean;
-}) {
-  const actions = useContext(CardActions);
-  const holder = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [width, setWidth] = useState(0);
-  const [drawn, setDrawn] = useState(0);
-  useEffect(() => {
-    let live = true;
-    setDoc(null);
-    setError(null);
-    const pdf = openPdf(file, version);
-    pdf.promise.then(
-      (loaded) => {
-        if (live) setDoc(loaded);
-      },
-      (e) => {
-        if (live && !(e instanceof PdfStale)) setError(errorMessage(e));
-      },
-    );
-    return () => {
-      live = false;
-      pdf.release();
-    };
-  }, [file, version]);
-  useEffect(() => {
-    const el = holder.current;
-    if (!el) return;
-    const measure = () => setWidth(el.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  // Drawn for the canvas's zoom so the page stays sharp zoomed in: redrawn only when the zoom crosses
-  // a step, once it has settled there for a moment, not on every frame of a zoom. Only a card in view
-  // is drawn finer; one out of view is drawn (or drops back) at 100%, so a canvas of PDFs doesn't
-  // hold a large bitmap for each. Nothing is drawn until it is known whether the card is in view.
-  const inView = useInCanvasView(holder);
-  const step = useViewportStore((s) => (inView === null ? null : cardDrawZoom(s.transform[2], inView)));
-  const [zoom, setZoom] = useState<number | null>(step);
-  useEffect(() => {
-    if (step === zoom || step === null) return;
-    if (zoom === null) {
-      setZoom(step);
-      return;
-    }
-    const timer = setTimeout(() => setZoom(step), PDF_REDRAW_DELAY);
-    return () => clearTimeout(timer);
-  }, [step, zoom]);
-  const count = doc?.numPages ?? 0;
-  const shown = count ? Math.min(page, count) : page;
-  useEffect(() => {
-    if (!doc || width < 1 || zoom === null) return;
-    let live = true;
-    setError(null);
-    const job = renderPdfPage(doc, shown, () => (live ? canvas.current : null), width, undefined, {
-      zoom,
-      offscreen: true,
-    });
-    job.done.then(
-      (drew) => {
-        if (live && drew) setDrawn(shown);
-      },
-      (cause) => {
-        if (live) setError(errorMessage(cause));
-      },
-    );
-    return () => {
-      live = false;
-      job.cancel();
-    };
-  }, [doc, shown, width, zoom]);
-  const turn = (to: number) => {
-    if (to >= 1 && to <= count && to !== shown) actions?.setPage(id, to);
-  };
-  return (
-    <div ref={holder} className="canvas-pdf" data-page={drawn || undefined}>
-      {error ? (
-        <span className="canvas-placeholder">Couldn't show this PDF: {error}</span>
-      ) : (
-        !doc && <span className="canvas-placeholder">Loading PDF…</span>
-      )}
-      <canvas ref={canvas} hidden={!!error || !doc} role="img" aria-label={`${file}, page ${shown}`} />
-      {selected && count > 0 && !error && (
-        <div className="canvas-pdf-pager nodrag" role="group" aria-label="Page">
-          <button
-            type="button"
-            className="nodrag"
-            aria-label="Previous page"
-            disabled={shown <= 1}
-            onClick={(e) => {
-              e.stopPropagation();
-              turn(shown - 1);
-            }}
-          >
-            ‹
-          </button>
-          <span aria-live="polite">
-            p. {shown} / {count}
-          </span>
-          <button
-            type="button"
-            className="nodrag"
-            aria-label="Next page"
-            disabled={shown >= count}
-            onClick={(e) => {
-              e.stopPropagation();
-              turn(shown + 1);
-            }}
-          >
-            ›
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LinkCard({ url }: { url: string }) {
-  return (
-    <div className="canvas-link">
-      <ExternalLink size={16} />
-      <button type="button" className="nodrag" onClick={() => void openExternal(url)} title="Open in browser">
-        {url}
-      </button>
-    </div>
   );
 }

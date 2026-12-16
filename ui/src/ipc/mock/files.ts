@@ -139,12 +139,20 @@ export function listShown(dir: string, recursive: boolean): Entry[] {
     if (!shown.get(dir)) throw err("not_found", `not found: ${dir}`);
     return [...shown].filter(([p]) => childOf(p)).map(([p, isDir]) => hiddenEntry(p, isDir));
   }
-  const ordinary = list(dir, recursive);
-  const folders = new Set([dir, ...ordinary.filter((e) => e.is_dir).map((e) => e.path)]);
-  const hidden = [...shown]
-    .filter(([p]) => !isHiddenMockPath(parentOf(p)) && (recursive ? folders.has(parentOf(p)) : childOf(p)))
-    .map(([p, isDir]) => hiddenEntry(p, isDir));
-  return [...ordinary, ...hidden];
+  // Like core's list_into: each folder's entries, hidden ones among them, folders first and then by
+  // lowercase name, each folder followed by its contents; hidden folders aren't walked.
+  const byName = (a: Entry, b: Entry) => {
+    const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+    return Number(b.is_dir) - Number(a.is_dir) || (x < y ? -1 : x > y ? 1 : 0);
+  };
+  const walk = (folder: string): Entry[] =>
+    [
+      ...list(folder, false),
+      ...[...shown].filter(([p]) => parentOf(p) === folder).map(([p, isDir]) => hiddenEntry(p, isDir)),
+    ]
+      .sort(byName)
+      .flatMap((e) => (recursive && e.is_dir && !isHiddenMockPath(e.path) ? [e, ...walk(e.path)] : [e]));
+  return walk(dir);
 }
 
 /** An external replacement after indexing: keep the indexed backlink, but reads now fail. */

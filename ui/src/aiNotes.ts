@@ -48,7 +48,10 @@ export interface AiNote {
   about: string;
 }
 
-const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const FENCE_RE = /^([ \t]*)(`{3,}|~{3,})/;
+const LIST_ITEM_RE = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)/;
+/** Tabs count as four columns, as in core's parse.rs. */
+const indentWidth = (ws: string) => [...ws].reduce((n, c) => n + (c === "\t" ? 4 : 1), 0);
 
 /** Without leading heading, list, quote and task markers. */
 const plainLine = (line: string) =>
@@ -64,6 +67,7 @@ export function parseAiNotes(doc: string): AiNote[] {
   const lines = doc.split("\n");
   let pos = 0;
   let fence: string | null = null;
+  let inList = false;
   let frontmatter = lines[0]?.replace(/\r$/, "").trim() === "---";
   let waiting: AiNote[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -75,18 +79,24 @@ export function parseAiNotes(doc: string): AiNote[] {
       if (i > 0 && /^(---|\.\.\.)[ \t]*$/.test(text)) frontmatter = false;
       continue;
     }
-    const f = FENCE_RE.exec(text);
+    // A fence indented past 3 columns is still one inside a list item (core's parse.rs, `in_list`).
+    const fm = FENCE_RE.exec(text);
+    const f = fm && (inList || indentWidth(fm[1]) <= 3) ? fm[2] : null;
     if (fence !== null) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      if (f && f[0] === fence[0] && f.length >= fence.length) fence = null;
       continue;
     }
-    if (f) fence = f[1];
+    if (f) fence = f;
     const note = f ? null : aiNoteText(text);
     if (note !== null) {
       const entry = { from, to: from + text.length, line: i + 1, text: note, about: "" };
       notes.push(entry);
       waiting.push(entry);
       continue;
+    }
+    if (!f) {
+      if (LIST_ITEM_RE.test(text)) inList = true;
+      else if (!/^[ \t]/.test(text) && text.trim()) inList = false;
     }
     if (waiting.length && text.trim()) {
       const about = f ? text.trim() : plainLine(text);

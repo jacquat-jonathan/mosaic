@@ -60,6 +60,26 @@ test("notes are found with their line and the block they are above, not in code 
   expect(countAiNotes("No notes")).toBe(0);
 });
 
+test("a fence indented inside a list item is code, as core reads it", () => {
+  const doc = [
+    "- Item",
+    "",
+    "      ```",
+    "      <!-- ai: in the item's code -->",
+    "      ```",
+    "",
+    "Paragraph",
+    "",
+    "    ```",
+    "<!-- ai: below an indented code line -->",
+    "Last",
+  ].join("\n");
+  // Outside a list, four spaces make indented code, not a fence, so the last note counts.
+  expect(parseAiNotes(doc).map((n) => [n.line, n.text, n.about])).toEqual([
+    [10, "below an indented code line", "Last"],
+  ]);
+});
+
 test("the chat draft quotes the notes as data in a fence their text can't close", () => {
   const notes = parseAiNotes("<!-- ai: Use ```code``` here -->\nIntro\n");
   const draft = applyAiNotesDraft("Plan", notes);

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { CaptureWindow } from "./views/CaptureWindow";
 import { ErrorBoundary } from "./views/ErrorBoundary";
+import { noBackend } from "./ipc/api";
 import { installNavigationGuard } from "./navigationGuard";
 import "./styles.css";
 
@@ -40,10 +41,23 @@ function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
   );
 }
 
+/** A production build opened outside the app (say, dist/index.html in a browser) has no backend to
+ *  read your files: it says so rather than showing anything that looks like a vault. */
+function NoBackend() {
+  return (
+    <div className="app-crashed" role="alert">
+      <h1>Mosaic can't run here</h1>
+      <p>
+        This is Mosaic's interface without the app around it, so it can't open your notes. Open the Mosaic app instead.
+      </p>
+    </div>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
-      {isCapture ? <CaptureWindow /> : <App />}
+      {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : <App />}
     </ErrorBoundary>
   </StrictMode>,
 );

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { collectInputs } from './build-inputs.mjs';
-import { decodeMappings, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
+import { decodeMappings, findDevOnlyCode, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) { const dir = mkdtempSync(join(tmpdir(), 'mosaic-inputs-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -92,6 +92,23 @@ test('UI bundle check allows only listed third-party patterns, and nothing unatt
     ['assets/plain.js', 'unattributed (no source map entry)'],
   ]);
   assert.equal(spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs')]).status, 1);
+});
+
+test('UI bundle check rejects the in-memory mock in a production bundle', t => {
+  const dist = fixture(t);
+  chunk(dist, 'index-a.js', [[0, 'var ok=1;']], sources);
+  assert.deepEqual(findDevOnlyCode(dist), []);
+  assert.equal(spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' }).status, 0);
+  // Built from the mock (its source map says so), or holding the mock vault's path without a map.
+  chunk(dist, 'index-b.js', [[0, 'var m=1;']], ['../../src/ipc/mock.ts']);
+  chunk(dist, 'plain.js', [[0, 'var p="/mock/vault";']], sources, { map: false });
+  assert.deepEqual(findDevOnlyCode(dist), [
+    { file: 'assets/index-b.js', why: 'built from ../../src/ipc/mock.ts' },
+    { file: 'assets/plain.js', why: 'contains "/mock/vault"' },
+  ]);
+  const cli = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /index-b\.js: built from \.\.\/\.\.\/src\/ipc\/mock\.ts/);
 });
 
 test('UI bundle check decodes source maps and package names', () => {

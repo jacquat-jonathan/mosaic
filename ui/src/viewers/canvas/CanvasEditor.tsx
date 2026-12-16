@@ -21,7 +21,6 @@ import {
   NodeChangeset,
   EdgeChangeset,
   type Edge,
-  type Connection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { KanbanSquare, Lock, Pipette, X, Bot, ChevronDown, ChevronUp } from "lucide-react";
@@ -31,7 +30,7 @@ import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
 import { rememberColor, useSettings } from "../../state/settings";
 import { useUi, type MenuItem } from "../../state/ui";
-import { api, openExternal } from "../../ipc/api";
+import { openExternal } from "../../ipc/api";
 import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
 import { CodeEditor } from "../CodeEditor";
@@ -72,15 +71,13 @@ import {
   isShape,
   type EndName,
 } from "../../diagrams/shapes";
-import { liveTitles, loadBoardTasks, useBoardTasks, withLiveTitles } from "./taskCards";
+import { liveTitles, withLiveTitles } from "./taskCards";
 import { openBoardTask } from "../../state/boardTask";
 import { vaultOperation } from "../../state/vaultSession";
-import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
-import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { flowsOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
-import { cardTaskFields, readingOrder } from "./cardTasks";
+import { cardTaskFields } from "./cardTasks";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
@@ -95,8 +92,6 @@ import { DIAGRAM_TEMPLATES } from "../../diagrams/templates";
 import { errorMessage } from "../../ipc/types";
 import { openPdf, PdfStale } from "../pdfRender";
 import { attachmentDir, importPastedImages, pastedImages } from "../paste";
-import { takeEpicCanvasRequest, useEpicCanvasRequests } from "../../state/epicCanvas";
-import { mergeEpic } from "./epicMerge";
 import {
   BOARD_TEMPLATES,
   FIT_PADDING,
@@ -113,12 +108,10 @@ import {
   isTyping,
   lockFlags,
   paletteCard,
-  parseHandle,
   taskPair,
   toFlowEdge,
   withField,
   type FlowNode,
-  type TaskPair,
 } from "./canvasModel";
 import { CardActions } from "./cards/CardActions";
 import { NODE_TYPES } from "./cards/nodeTypes";
@@ -129,6 +122,7 @@ import { useCanvasDoc } from "./useCanvasDoc";
 import { usePresent } from "./usePresent";
 import { useCanvasFind } from "./useCanvasFind";
 import { useCanvasAiNotes } from "./useCanvasAiNotes";
+import { useCanvasTasks } from "./useCanvasTasks";
 import { forgetCanvas, isLastCanvas, markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
@@ -200,14 +194,11 @@ function CanvasFlow({
   const s = useCanvasState(initial, path);
   const {
     docRef,
-    history,
     canUndo,
     canRedo,
-    madeTasks,
     strayTasks,
     setStrayTasks,
     trashingStray,
-    setTrashingStray,
     grownRef,
     userSizedRef,
     commitRef,
@@ -311,41 +302,52 @@ function CanvasFlow({
       if (added.length) void flow.fitView({ nodes: added, padding: FIT_PADDING, duration: 0 });
     });
   };
-  // "Open as canvas" on an epic (state/epicCanvas.ts): the epic's missing task cards and arrows, added
-  // as one ⌘Z step, also when this canvas was already open.
-  const epicRequest = useEpicCanvasRequests((state) => state.requests[path]);
-  useEffect(() => {
-    if (!epicRequest) return;
-    const request = takeEpicCanvasRequest(path);
-    if (!request) return;
-    let cards = 0,
-      arrows = 0;
-    // Nothing is selected after: a canvas full of selected cards looks busy.
-    editDocRef.current((doc) => {
-      const merge = mergeEpic(doc, request.tasks);
-      cards = merge.cards.length;
-      arrows = merge.arrows.length;
-      return merge.doc;
-    }, new Set());
-    const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-    useUi.getState().showMessage({
-      text:
-        cards || arrows
-          ? `Added ${[cards ? count(cards, "task card") : "", arrows ? count(arrows, "arrow") : ""].filter(Boolean).join(" and ")} from “${request.epicTitle}”.`
-          : request.tasks.length
-            ? `Every task of “${request.epicTitle}” is on this canvas already.`
-            : `“${request.epicTitle}” has no tasks yet.`,
-      tone: "info",
-    });
-    if (cards)
-      requestAnimationFrame(
-        () =>
-          void flow.fitView({
-            padding: FIT_PADDING,
-            duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200,
-          }),
-      );
-  }, [epicRequest, path, flow, editDocRef]);
+  /** The middle of the canvas on screen. */
+  const viewCentre = () => {
+    const box = hostRef.current?.getBoundingClientRect();
+    return box
+      ? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  };
+  const addNode = useCallback(
+    (partial: Partial<CanvasNode> & Pick<CanvasNode, "type">, at?: { x: number; y: number }) => {
+      const center = at ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+      const width = partial.width ?? (partial.type === "group" ? 560 : 260);
+      const height = partial.height ?? (partial.type === "group" ? 380 : partial.type === "file" ? 300 : 120);
+      const node: CanvasNode = {
+        id: newId(),
+        x: Math.round(center.x - width / 2),
+        y: Math.round(center.y - height / 2),
+        width,
+        height,
+        ...partial,
+      };
+      const fn: FlowNode = {
+        id: node.id,
+        type: node.type === "group" ? "group-card" : "card",
+        position: { x: node.x, y: node.y },
+        width,
+        height,
+        zIndex: node.type === "group" || (isShape(node.shape) && BACKGROUND.has(node.shape)) ? -1 : 0,
+        ...lockFlags(node),
+        selected: true,
+        data: { node, canvasPath: path, onText, fresh: true },
+      };
+      // Updated by hand too: when called outside a React event (e.g. after an async import), the
+      // commit below would otherwise run before the re-render and save the old nodes.
+      nodesRef.current = [...nodesRef.current.map((n) => ({ ...n, selected: false })), fn];
+      setNodes(nodesRef.current);
+      queueMicrotask(() => commitRef.current());
+      return node.id;
+    },
+    [flow, path, onText, nodesRef, setNodes, commitRef],
+  );
+  const { makeBoardTasks, addTaskCard, trashStrayTasks, dependencyItem, onConnect, onConnectEnd } = useCanvasTasks(
+    s,
+    path,
+    flow,
+    { editDoc, addNode, viewCentre },
+  );
   /** Sets one card's field (removed when it equals `fallback`) as one step, for the cards themselves. */
   const setCardField = useCallback(
     (id: string, key: string, value: unknown, fallback?: unknown) =>
@@ -380,104 +382,6 @@ function CanvasFlow({
       nodes: doc.nodes.map((n) => (heights.has(n.id) ? { ...n, height: heights.get(n.id)! } : n)),
     }));
   };
-  /**
-   * Makes a Board task of each of the cards `ids` that holds text (its first line is the title, the
-   * rest the description), in reading order, in the epic picked; each card then follows its task.
-   */
-  const makeBoardTasks = async (ids: string[]) => {
-    const current = vaultOperation();
-    const wanted = new Set(ids);
-    const cards = docRef.current.nodes.filter((n) => wanted.has(n.id) && growsToFit(n) && cardTaskFields(n.text ?? ""));
-    if (!cards.length) return;
-    let epics: PlannerEpic[];
-    try {
-      epics = await api.plannerEpics(false, false);
-    } catch (e) {
-      if (current())
-        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
-      return;
-    }
-    if (!current() || !open.current) return;
-    const create = async (epicId: string | null) => {
-      const made = new Map<string, { task: string; text: string | undefined; title: string }>();
-      let failure: unknown = null;
-      // One at a time, in reading order, so the Board lists them as they read on the canvas.
-      for (const card of readingOrder(cards)) {
-        const fields = cardTaskFields(card.text ?? "");
-        if (!fields) continue;
-        try {
-          const task = await api.createPlannerTask({
-            epic_id: epicId,
-            parent_id: null,
-            title: fields.title,
-            description: fields.description,
-            status: "new",
-            due_date: null,
-            estimate_minutes: null,
-          });
-          made.set(card.id, { task: task.id, text: card.text, title: task.title });
-          madeTasks.current.add(task.id);
-        } catch (e) {
-          failure = e;
-          break;
-        }
-        if (!current()) return;
-      }
-      if (!current()) return;
-      const root = useVault.getState().vault?.root;
-      if (root && made.size) void loadBoardTasks(root);
-      const tasks = made.size === 1 ? "1 task" : `${made.size} tasks`;
-      if (!open.current) {
-        if (made.size) useUi.getState().showMessage({ text: `Created ${tasks} on the Board`, tone: "info" });
-        return;
-      }
-      // Each card that still holds the text it was made from becomes a task card: one ⌘Z step.
-      if (made.size)
-        editDoc((doc) => ({
-          ...doc,
-          nodes: doc.nodes.map((n) => {
-            const m = made.get(n.id);
-            if (!m || n.text !== m.text) return n;
-            const {
-              shape: _shape,
-              icon: _icon,
-              textSize: _size,
-              textAlign: _align,
-              verticalAlign: _valign,
-              aiNote: _note,
-              ...rest
-            } = n;
-            grownRef.current.delete(n.id);
-            return {
-              ...rest,
-              text: m.title,
-              task: m.task,
-              width: Math.max(200, n.width),
-              height: Math.max(110, n.height),
-            };
-          }),
-        }));
-      useUi.getState().showMessage(
-        failure
-          ? {
-              text: `Created ${tasks}, then couldn't create the next one: ${errorMessage(failure)}`,
-              tone: "error",
-            }
-          : { text: `Created ${tasks} on the Board`, tone: "info" },
-      );
-    };
-    if (!epics.length) {
-      void create(null);
-      return;
-    }
-    useUi.getState().openPicker({
-      title: cards.length === 1 ? "Make a Board task" : `Make ${cards.length} Board tasks`,
-      placeholder: "Search epics…",
-      items: [{ id: "", label: "No epic" }, ...epics.map((e) => ({ id: e.id, label: e.title }))],
-      hint: "Each card's first line becomes the task's title and the rest its description; the card then follows the task.",
-      onPick: (item) => void create(item.id || null),
-    });
-  };
   /** Asks which page of its PDF a file card shows (1 to the PDF's page count), as one step. */
   const askPage = async (id: string, file: string, current: number) => {
     const ui = useUi.getState();
@@ -510,45 +414,6 @@ function CanvasFlow({
       open.current = false;
     };
   }, [open]);
-  /** Picks a Board task and adds it as a live card in the middle of the view. */
-  const addTaskCard = async () => {
-    const current = vaultOperation();
-    let tasks: PlannerTask[];
-    let epics: Map<string, PlannerEpic>;
-    try {
-      const [t, e] = await Promise.all([api.plannerTasks(false, false), api.plannerEpics(false, false)]);
-      tasks = t;
-      epics = new Map(e.map((x) => [x.id, x]));
-    } catch (e) {
-      if (current())
-        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
-      return;
-    }
-    if (!current() || !open.current) return;
-    if (!tasks.length) {
-      useUi.getState().showMessage({ text: "There are no tasks on the Board yet.", tone: "info" });
-      return;
-    }
-    const status = (t: PlannerTask) => PLANNER_STATUSES.find((s) => s.id === t.status)?.title ?? t.status;
-    const byId = new Map(tasks.map((t) => [t.id, t]));
-    useUi.getState().openPicker({
-      title: "Add a Board task",
-      placeholder: "Search tasks…",
-      items: tasks.map((t) => ({
-        id: t.id,
-        // A sub-task says whose it is.
-        label: t.parent_id && byId.has(t.parent_id) ? `${byId.get(t.parent_id)!.title} › ${t.title}` : t.title,
-        detail: [t.epic_id ? epics.get(t.epic_id)?.title : null, status(t), t.due_date ? `due ${t.due_date}` : null]
-          .filter(Boolean)
-          .join(" · "),
-      })),
-      hint: "The card follows the task: its title, status and due date update when the Board changes.",
-      onPick: (item) => {
-        if (!current() || !open.current) return;
-        addNode({ type: "text", text: byId.get(item.id)?.title ?? item.label, task: item.id, width: 260, height: 110 });
-      },
-    });
-  };
 
   /**
    * Align and Distribute for `cards` (locked cards left out by the caller): disabled with too few.
@@ -630,13 +495,6 @@ function CanvasFlow({
     if (clip) addCopy(clip, { x: PASTE_OFFSET, y: PASTE_OFFSET });
   };
   const pasteCount = useRef(0);
-  /** The middle of the canvas on screen. */
-  const viewCentre = () => {
-    const box = hostRef.current?.getBoundingClientRect();
-    return box
-      ? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-  };
   useEffect(() => () => window.clearTimeout(cardPaste.current), [cardPaste]);
   /** Keeps the selected cards as the copied ones; null when none are selected. */
   const copyCards = (): CanvasClip | null => {
@@ -725,49 +583,6 @@ function CanvasFlow({
     editDoc((doc) => ({ ...doc, nodes: [...doc.nodes, ...cards] }), new Set(cards.map((c) => c.id)));
   };
 
-  /**
-   * Moves the tasks of the notice to the Board's trash (archiving them first, as the Board does),
-   * where they can be restored. Redo would bring back cards of tasks in the trash: it is forgotten,
-   * as after any other change.
-   */
-  const trashStrayTasks = async () => {
-    // Not a task a card shows again (the file changed on disk meanwhile, say).
-    const shown = new Set(docRef.current.nodes.map((n) => n.task));
-    const ids = strayTasks.filter((id) => !shown.has(id));
-    const current = vaultOperation();
-    const moved: string[] = [];
-    let failure: unknown = null;
-    setTrashingStray(true);
-    try {
-      const tasks = new Map((await api.plannerTasks(true, true)).map((t) => [t.id, t]));
-      for (const id of ids) {
-        let task = tasks.get(id);
-        if (task && !task.trashed_at) {
-          if (!task.archived_at) task = await api.archivePlannerTask(task.id, task.revision);
-          await api.trashPlannerTask(task.id, task.revision);
-        }
-        moved.push(id);
-      }
-    } catch (e) {
-      failure = e;
-    } finally {
-      if (open.current) setTrashingStray(false);
-    }
-    if (!current()) return;
-    const root = useVault.getState().vault?.root;
-    if (root) void loadBoardTasks(root);
-    for (const id of moved) madeTasks.current.delete(id);
-    if (moved.length) history.dropFuture();
-    if (open.current) setStrayTasks((stray) => stray.filter((id) => !moved.includes(id) && !shown.has(id)));
-    const tasks = moved.length === 1 ? "1 task" : `${moved.length} tasks`;
-    useUi
-      .getState()
-      .showMessage(
-        failure
-          ? { text: `Couldn't move the tasks to the Board's trash: ${errorMessage(failure)}`, tone: "error" }
-          : { text: `Moved ${tasks} to the Board's trash: restore them from Deleted on the Board`, tone: "info" },
-      );
-  };
   /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
   const undoKey = (
     e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "preventDefault">,
@@ -1017,139 +832,6 @@ function CanvasFlow({
       if (changes.getByType("remove").length) queueMicrotask(() => commitRef.current());
     },
     [setEdges, commitRef],
-  );
-
-  /** A Board task's title as the cards show it (the live title, else the one the card stored). */
-  const taskTitle = (task: string, card: CanvasNode | undefined) =>
-    useBoardTasks.getState().tasks.get(task)?.title ?? (card?.text?.trim() || "Board task");
-  /**
-   * Makes the task `pair.to` wait on `pair.from` on the Board (`wait` false: stops it waiting), and
-   * says so. Only these menu items change the Board: deleting the arrow, undo and redo never do.
-   */
-  const changeDependency = async (pair: TaskPair, wait: boolean) => {
-    const current = vaultOperation();
-    const waiter = taskTitle(pair.to, pair.toCard);
-    const blocker = taskTitle(pair.from, pair.fromCard);
-    try {
-      if (wait) await api.plannerAddTaskDependency(pair.to, pair.from);
-      else await api.plannerRemoveTaskDependency(pair.to, pair.from);
-    } catch (e) {
-      if (current())
-        useUi.getState().showMessage({
-          text: `${wait ? `Couldn't make “${waiter}” wait on` : `Couldn't stop “${waiter}” waiting on`} “${blocker}”: ${errorMessage(e)}`,
-          tone: "error",
-        });
-      return;
-    }
-    if (!current()) return;
-    const root = useVault.getState().vault?.root;
-    if (root) void loadBoardTasks(root);
-    useUi.getState().showMessage({
-      text: wait ? `“${waiter}” now waits on “${blocker}”` : `“${waiter}” no longer waits on “${blocker}”`,
-      tone: "info",
-    });
-  };
-  /** Whether the Board says `pair.to` waits on `pair.from`. */
-  const waitsOn = (pair: TaskPair) =>
-    useBoardTasks.getState().tasks.get(pair.to)?.blocked_by?.includes(pair.from) ?? false;
-  /** The menu item that adds or removes the dependency an arrow between two task cards stands for. */
-  const dependencyItem = (pair: TaskPair): MenuItem => {
-    const waiter = taskTitle(pair.to, pair.toCard);
-    const blocker = taskTitle(pair.from, pair.fromCard);
-    return waitsOn(pair)
-      ? {
-          label: `Stop “${waiter}” waiting on “${blocker}”`,
-          icon: <KanbanSquare size={14} />,
-          action: () => void changeDependency(pair, false),
-        }
-      : {
-          label: `Make “${waiter}” wait on “${blocker}”`,
-          icon: <KanbanSquare size={14} />,
-          action: () => void changeDependency(pair, true),
-        };
-  };
-  /** Right after an arrow joins two task cards: make it a dependency on the Board, or just an arrow. */
-  const offerDependency = (pair: TaskPair, at?: { x: number; y: number }) => {
-    if (!open.current || waitsOn(pair)) return;
-    const { x, y } = at ?? lastPointer.current ?? viewCentre();
-    useUi.getState().showMenu(x, y, [dependencyItem(pair), { label: "Just an arrow", action: () => {} }]);
-  };
-  const offerDependencyRef = useRef(offerDependency);
-  offerDependencyRef.current = offerDependency;
-
-  const onConnect = useCallback(
-    (c: Connection) => {
-      if (!c.source || !c.target || c.source === c.target) return;
-      const src = parseHandle(c.sourceHandle);
-      const tgt = parseHandle(c.targetHandle);
-      const edge: CanvasEdge = {
-        id: newId(),
-        fromNode: c.source,
-        toNode: c.target,
-        fromSide: src?.side,
-        toSide: tgt?.side,
-      };
-      if (src && src.offset !== 0.5) edge.fromOffset = src.offset;
-      if (tgt && tgt.offset !== 0.5) edge.toOffset = tgt.offset;
-      const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-      setEdges((es) => [...es, toFlowEdge(edge, byId)]);
-      queueMicrotask(() => commitRef.current());
-      // Between two Board task cards: offer to make the target's task wait on the source's (where
-      // the drag ended, see onConnectEnd). The arrow stays either way.
-      const tasks = taskPair(byId.get(c.source), byId.get(c.target));
-      connectedTasks.current = tasks;
-      if (tasks)
-        window.setTimeout(() => {
-          // onConnectEnd didn't come (a click-to-connect): ask where the pointer last was.
-          if (connectedTasks.current !== tasks) return;
-          connectedTasks.current = null;
-          offerDependencyRef.current(tasks);
-        }, 0);
-    },
-    [nodesRef, setEdges, commitRef],
-  );
-  /** The two task cards just connected, until the menu that offers the dependency opens. */
-  const connectedTasks = useRef<TaskPair | null>(null);
-  const onConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
-    const tasks = connectedTasks.current;
-    if (!tasks) return;
-    connectedTasks.current = null;
-    const point = "changedTouches" in e ? e.changedTouches[0] : e;
-    offerDependencyRef.current(tasks, point && { x: point.clientX, y: point.clientY });
-  }, []);
-
-  const addNode = useCallback(
-    (partial: Partial<CanvasNode> & Pick<CanvasNode, "type">, at?: { x: number; y: number }) => {
-      const center = at ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-      const width = partial.width ?? (partial.type === "group" ? 560 : 260);
-      const height = partial.height ?? (partial.type === "group" ? 380 : partial.type === "file" ? 300 : 120);
-      const node: CanvasNode = {
-        id: newId(),
-        x: Math.round(center.x - width / 2),
-        y: Math.round(center.y - height / 2),
-        width,
-        height,
-        ...partial,
-      };
-      const fn: FlowNode = {
-        id: node.id,
-        type: node.type === "group" ? "group-card" : "card",
-        position: { x: node.x, y: node.y },
-        width,
-        height,
-        zIndex: node.type === "group" || (isShape(node.shape) && BACKGROUND.has(node.shape)) ? -1 : 0,
-        ...lockFlags(node),
-        selected: true,
-        data: { node, canvasPath: path, onText, fresh: true },
-      };
-      // Updated by hand too: when called outside a React event (e.g. after an async import), the
-      // commit below would otherwise run before the re-render and save the old nodes.
-      nodesRef.current = [...nodesRef.current.map((n) => ({ ...n, selected: false })), fn];
-      setNodes(nodesRef.current);
-      queueMicrotask(() => commitRef.current());
-      return node.id;
-    },
-    [flow, path, onText, nodesRef, setNodes, commitRef],
   );
 
   const setNodeField = (id: string, patch: Partial<CanvasNode>) => {

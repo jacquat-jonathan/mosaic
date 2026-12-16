@@ -1,6 +1,6 @@
 //! The small, human-readable schedule language used by vault agents.
 
-use chrono::{DateTime, Datelike, Local, TimeZone, Timelike, Weekday};
+use chrono::{DateTime, Datelike, Local, TimeZone, Weekday};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Schedule {
@@ -163,12 +163,6 @@ pub fn next_check(last_checked: i64, now: i64) -> i64 {
     } else {
         last_checked.max(now)
     }
-}
-
-pub fn minute_start(now: DateTime<Local>) -> DateTime<Local> {
-    now.with_second(0)
-        .and_then(|n| n.with_nanosecond(0))
-        .unwrap_or(now)
 }
 
 #[cfg(test)]

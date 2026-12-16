@@ -42,12 +42,12 @@ Compiler lints found nothing. Because the items below are `pub` in public module
 ### High confidence
 | Location | Symbol | Kind | Evidence | Risk |
 |---|---|---|---|---|
-| `crates/mosaic-core/src/schedule.rs:120` | `minute_start` | pub fn | Zero references in `crates/`, `src-tauri/`, `ui/` | Low (workspace-internal API) |
+| ~~`crates/mosaic-core/src/schedule.rs:120`~~ | `minute_start` | pub fn | **Removed** (refactoring step 4). | — |
 
 ### Medium confidence
 | Location | Symbol | Kind | Evidence | Risk |
 |---|---|---|---|---|
-| `crates/mosaic-core/src/api.rs:241` | `Workspace::with_index_file` | assoc fn (test-only) | Only caller `api.rs:2197`, inside the `#[cfg(test)]` module (starts `api.rs:1753`). Could be `#[cfg(test)]` | Low |
+| `crates/mosaic-core/src/api.rs:514` | `Workspace::with_index_file` | assoc fn (test-only) | **Done** (refactoring step 4): now `#[cfg(test)]`; its only caller is `api/tests.rs`. | — |
 
 **Over-exported (used only inside their defining file; narrow to `pub(crate)`/private).** Not dead, but narrowing lets rustc find real dead code. Medium confidence, low risk:
 
@@ -93,15 +93,15 @@ No unreachable production file: all non-test files under `ui/src` are reachable 
 ### 3a. Dependencies (`ui/package.json`)
 | Location | Item | Evidence | Conf. | Risk |
 |---|---|---|---|---|
-| `ui/package.json:30` | `@lezer/markdown` | No import anywhere; knip and depcheck agree; pulled transitively by `@codemirror/lang-markdown` | high | Low (regenerate lockfile) |
-| `ui/package.json:57` | `@types/katex` | `katex` ships its own types; scratch `tsc` passes without it | high | Low |
-| `ui/package.json:64` | `@vitest/coverage-v8` | Coverage provider is `istanbul` (`vite.config.ts:85`); no v8 use in scripts/CI | medium | Low-medium (check local `--coverage.provider=v8`) |
+| ~~`ui/package.json:30`~~ | `@lezer/markdown` | **Removed** (refactoring step 4); still installed through `@codemirror/lang-markdown`. | — | — |
+| ~~`ui/package.json:57`~~ | `@types/katex` | **Removed** (refactoring step 4); `katex` ships its own types. | — | — |
+| ~~`ui/package.json:64`~~ | `@vitest/coverage-v8` | **Removed** (refactoring step 4); the coverage provider is `istanbul` (`vite.config.ts:139`), and no script or workflow uses v8. | — | — |
 
 ### 3b. Zero-reference symbols and dead re-exports (high)
 | Location | Symbol | Kind | Risk |
 |---|---|---|---|
-| `ui/src/views/planner/calendarModel.ts:14` | `DAY_MS` | const | Low |
-| `ui/src/diagrams/shapes.tsx:35` | `drawOf` | function | Low |
+| ~~`ui/src/views/planner/calendarModel.ts:14`~~ | `DAY_MS` | const | **Removed** (refactoring step 4) |
+| ~~`ui/src/diagrams/shapes.tsx:35`~~ | `drawOf` | function | **No longer dead**: `canvasToSvg.ts` uses it (`shapes.tsx:46`). |
 | `ui/src/ipc/types.ts:10,19,21,40,41,43,45,53,57,63` | `RecentVault`, `Day`, `CarryOver`, `DueMarker`, `DayWorkload`, `IcalImportCandidate`, `IcalImportResult`, `Renamed`, `Release`, `TemplateRule` | type aliases (no importer; `tsc` verifies) | Low |
 | `ui/src/editor/widgets.ts:16` | `export { splitRow }` | dead re-export | Low |
 | `ui/src/views/AreaSidebar.tsx:17` | `export { ChatList }` | dead re-export (file uses its own import at line 5) | Low |
@@ -181,10 +181,10 @@ Everything else checked in docs (paths, `pnpm` commands, `mosaic` subcommands/fl
 ## Recommended removal order
 
 1. **Docs fixes** (no code risk): correct the two stale test names in `docs/PLANNER_ACCEPTANCE.md`, and link or drop that file.
-2. **UI dependencies**: drop `@lezer/markdown`, `@types/katex`; regenerate `pnpm-lock.yaml`; run `tsc` and unit tests.
-3. **UI zero-reference items**: `DAY_MS`, `drawOf`, 10 `ipc/types.ts` aliases, 2 dead re-export lines (verified by `tsc`).
-4. **Rust**: remove `minute_start`; mark `with_index_file` `#[cfg(test)]`.
+2. ~~**UI dependencies**: drop `@lezer/markdown`, `@types/katex`; regenerate `pnpm-lock.yaml`; run `tsc` and unit tests.~~ Done in refactoring step 4, with `@vitest/coverage-v8`.
+3. **UI zero-reference items**: 10 `ipc/types.ts` aliases, 2 dead re-export lines (verified by `tsc`). (`DAY_MS` was removed in refactoring step 4; `drawOf` is used again.)
+4. ~~**Rust**: remove `minute_start`; mark `with_index_file` `#[cfg(test)]`.~~ Done in refactoring step 4.
 5. **Narrow visibility**: Rust over-exports to `pub(crate)` (after checking bindings use) and UI in-module exports; then re-run clippy/knip to surface newly dead code. Re-run clippy on `src-tauri` with GTK3 installed.
 6. **CSS selectors**: remove in small batches with a visual/e2e check.
-7. **Decide on product intent**: `set_task_workflow`, gallery-only planning components, `@vitest/coverage-v8`, `build:debug`, `data.csv`, test-only exports. These need a maintainer decision; they may be intentional.
+7. **Decide on product intent**: `set_task_workflow`, gallery-only planning components, `build:debug`, `data.csv`, test-only exports. These need a maintainer decision; they may be intentional.
 8. **Leave alone**: generated `bindings.ts` (fix via the Rust export list), manual scripts (`bench.sh`, `create-release-key.mjs`), and the false positives listed above.

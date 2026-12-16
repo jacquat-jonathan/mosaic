@@ -511,6 +511,7 @@ impl Workspace {
     }
 
     /// A workspace whose index lives in `db` (tests that need a file-backed index).
+    #[cfg(test)]
     pub fn with_index_file(vault: Vault, db: &std::path::Path) -> Result<Self> {
         Ok(Self::with_history(
             vault,

@@ -1,8 +1,10 @@
 import type { TemplateConfig, TemplateRequest } from "./ipc/types";
+import { isSameOrInside } from "./paths";
 
 export const defaultTemplateConfig = (): TemplateConfig => ({ version: 1, folder: "Templates", rules: [] });
-export const inFolder = (path: string, folder: string) =>
-  !folder || path.toLowerCase() === folder.toLowerCase() || path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
+/** Whether `path` is `folder` or inside it, as moves are matched (letter case ignored); no folder
+ *  matches everything. */
+export const inFolder = (path: string, folder: string) => !folder || isSameOrInside(path, folder);
 export function templateDefault(config: TemplateConfig, path: string) {
   if (inFolder(path, config.folder)) return { template: null, rule_folder: null };
   const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";

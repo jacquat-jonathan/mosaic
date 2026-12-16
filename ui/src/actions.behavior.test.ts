@@ -128,6 +128,9 @@ describe("file actions", () => {
     expect(canMoveInto("A", "A")).toBe(false);
     expect(canMoveInto("A", "A/B")).toBe(false);
     expect(canMoveInto("A/file.md", "B")).toBe(true);
+    // On a Mac "a" is the folder "A": already there, or inside the folder being moved.
+    expect(canMoveInto("A/file.md", "a")).toBe(false);
+    expect(canMoveInto("A", "a/B")).toBe(false);
     rename.mockResolvedValue("B/file.md");
     await moveInto("A/file.md", "B");
     await moveInto("A/file.md", "A");

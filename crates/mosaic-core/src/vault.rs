@@ -1757,6 +1757,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_case_only_folder_rename_is_not_a_move_into_itself() {
+        let (_d, v) = vault();
+        v.create("Notes/Sub/a.md", "x").unwrap();
+        let into_itself = |r: Result<String>| matches!(r, Err(Error::InvalidPath(m)) if m.contains("into itself"));
+        // On a Mac "notes/Sub" is inside "Notes", whatever this test's volume says.
+        assert!(into_itself(v.rename("Notes", "notes/Sub")));
+        assert!(into_itself(v.rename("Notes", "Notes")));
+        // Respelling a folder is a rename, never refused as a move into itself (what the volume
+        // then does with it is the volume's business).
+        assert!(!into_itself(v.rename("Notes/Sub", "Notes/sub")));
+        assert!(!into_itself(v.rename("Notes", "notes")));
+    }
+
+    #[test]
     fn atomic_write_leaves_no_temp_files() {
         let (d, v) = vault();
         v.write("a.md", "one", None).unwrap();

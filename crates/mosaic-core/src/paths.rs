@@ -2,26 +2,47 @@
 //! that keeps paths (bookmarks, open tabs, template and folder settings, agent rules) follows a
 //! move through these, so they agree. The cases are shared with the UI's `ui/src/paths.ts` in
 //! `fixtures/path-moves.json`.
+//!
+//! Folder names compare as APFS's default does, ignoring letter case and Unicode composition
+//! (`settings::path_key`): on a Mac "notes/a.md" is the file in "Notes", so it follows a move of
+//! "Notes" too. What follows the folder keeps its own spelling. On a case-sensitive volume this
+//! treats "Notes" and "notes" as one folder.
+
+use crate::settings::path_key;
+
+/// The rest of `path` below the folder `dir` when `path` is `dir` or inside it, comparing the folder
+/// part by `path_key`: `Some("")` for `dir` itself, `Some("a/b")` for `dir/a/b`. The vault root
+/// (`""`) holds no other path here: it can't be moved.
+pub fn rest_below<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    if dir.is_empty() {
+        return path.is_empty().then_some("");
+    }
+    let n = dir.split('/').count();
+    let mut parts = path.splitn(n + 1, '/');
+    let head: Vec<&str> = parts.by_ref().take(n).collect();
+    if head.len() < n || path_key(&head.join("/")) != path_key(dir) {
+        return None;
+    }
+    Some(parts.next().unwrap_or(""))
+}
 
 /// Where moving `from` to `to` puts `path`: `to` for `from` itself, the same place under `to` for
 /// what is inside it, and `None` for anything else.
 pub fn moved(path: &str, from: &str, to: &str) -> Option<String> {
-    if path == from {
-        return Some(to.to_string());
+    match rest_below(path, from)? {
+        "" => Some(to.to_string()),
+        rest => Some(format!("{to}/{rest}")),
     }
-    let rest = path.strip_prefix(from)?.strip_prefix('/')?;
-    Some(format!("{to}/{rest}"))
 }
 
 /// Whether `path` is inside the folder `dir` (not `dir` itself).
 pub fn is_inside(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir)
-        .is_some_and(|rest| rest.starts_with('/'))
+    rest_below(path, dir).is_some_and(|rest| !rest.is_empty())
 }
 
 /// Whether `path` is the folder `dir` or inside it.
 pub fn is_same_or_inside(path: &str, dir: &str) -> bool {
-    path == dir || is_inside(path, dir)
+    rest_below(path, dir).is_some()
 }
 
 #[cfg(test)]

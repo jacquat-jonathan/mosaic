@@ -14,7 +14,7 @@ import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
 import { CALENDAR_TAB } from "./views/specialTabs";
 import { markdownLinkFor, wikiSafe } from "./links";
-import { isSameOrInside } from "./paths";
+import { isSameOrInside, restBelow } from "./paths";
 
 /** Folder for a new note, per Settings › "New notes go in". */
 export function newNoteDir(): string {
@@ -43,7 +43,7 @@ export async function renamePath(from: string, to: string) {
 
 /** Whether `path` can move into folder `dir` (not already there, not into itself). */
 export function canMoveInto(path: string, dir: string): boolean {
-  return parentOf(path) !== dir && !isSameOrInside(dir, path);
+  return restBelow(parentOf(path), dir) !== "" && !isSameOrInside(dir, path);
 }
 
 export async function moveInto(path: string, dir: string) {

@@ -1,5 +1,5 @@
 {
-  "about": "Every command in ui/src/ipc/bindings.ts is either used by a scenario in contract.json or listed here with the reason it isn't (contract.test.ts checks this). host_only: no core behaviour a scenario could compare. not_contracted: core behaviour the mock re-implements without a scenario yet; adding a scenario for one means removing it here.",
+  "about": "Every command in ui/src/ipc/bindings.ts is either used by a scenario in contract.json or listed here with the reason it isn't (contract.test.ts checks this). host_only: no core behaviour a scenario could compare, or a command only the CLI and MCP server use. not_contracted: core behaviour the mock re-implements that no scenario checks, each with why; adding a scenario for one means removing it here.",
   "host_only": {
     "print_window": "Window, menu, quit and capture-window plumbing in src-tauri; no core behaviour to compare.",
     "sync_menu": "Window, menu, quit and capture-window plumbing in src-tauri; no core behaviour to compare.",
@@ -63,26 +63,26 @@
     "tessera_dismiss_notice": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "remove_claude_desktop_entry": "Claude Desktop/CLI setup touches files outside the vault.",
     "dismiss_install_error": "Updater state machine in src-tauri; the mock fakes it for the UI.",
-    "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only."
+    "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only.",
+    "outline": "The CLI/MCP use it; the app doesn't call it."
   },
   "not_contracted": {
-    "ai_activity": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "unfinished_renames": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "fix_links": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "link_mention": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "unlinked_mentions": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "similar_notes": "Core ranking (links, tags, folder, shared words) with a simpler mock re-implementation for the dev build; Rust and MCP tests check it.",
-    "outline": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "planner_summary": "Planner commands that no scenario checks yet.",
-    "planner_activity": "Planner commands that no scenario checks yet.",
-    "planner_set_task_reminder": "Planner commands that no scenario checks yet.",
-    "planner_set_todo_reminder": "Planner commands that no scenario checks yet.",
-    "planner_ical_preview": "Planner commands that no scenario checks yet.",
-    "planner_ical_import": "Planner commands that no scenario checks yet.",
-    "planner_ical_export": "Planner commands that no scenario checks yet.",
-    "planner_export": "Planner commands that no scenario checks yet.",
+    "ai_activity": "Time-dependent, so Step 6 left it out: agent and CLI changes, newest first by the time they were made.",
+    "aliases": "The mock returns no aliases; core returns each note's front-matter aliases. Matching it turns on alias links and suggestions in the dev build, so it waits for the owner's go-ahead.",
+    "fix_links": "Needs a rename whose link rewrites didn't all finish; core tests cover it, and a scenario would build on the external_directory step.",
+    "link_mention": "Works on what unlinked_mentions found, which is ranking-dependent; Rust and MCP tests check it.",
+    "planner_activity": "Time-dependent, so Step 6 left it out: entries carry the time of each change and are ordered by it.",
+    "planner_export": "iCalendar preview, import and export, and the planner export: whole documents with generated ids and export times; core tests cover them.",
+    "planner_ical_export": "iCalendar preview, import and export, and the planner export: whole documents with generated ids and export times; core tests cover them.",
+    "planner_ical_import": "iCalendar preview, import and export, and the planner export: whole documents with generated ids and export times; core tests cover them.",
+    "planner_ical_preview": "iCalendar preview, import and export, and the planner export: whole documents with generated ids and export times; core tests cover them.",
+    "planner_set_task_reminder": "Time-dependent, so Step 6 left it out: a reminder exists to fire when the clock passes it. Core and mock unit tests check how its time is stored.",
+    "planner_set_todo_reminder": "Time-dependent, so Step 6 left it out: a reminder exists to fire when the clock passes it. Core and mock unit tests check how its time is stored.",
+    "planner_summary": "Counts and the planner revision, which every planner write before it moves on; Step 6 left it out with the time-dependent planner commands.",
     "proposal_base": "The mock has no base text for a proposal (it returns null), while core returns the file's text from when the proposal was made. Giving the mock one would make the dev build's review window show the \"changed since\" diff on a stale proposal, which it never has; that needs the owner's go-ahead first.",
+    "similar_notes": "Core ranking (links, tags, folder, shared words) with a simpler mock re-implementation for the dev build; Rust and MCP tests check it.",
     "tags": "The mock counts inline #tags only, once per occurrence and unsorted; core counts each note once, includes front-matter tags and sorts by count then name. Matching it changes the dev build's tag list, so it waits for the owner's go-ahead.",
-    "aliases": "The mock returns no aliases; core returns each note's front-matter aliases. Matching it turns on alias links and suggestions in the dev build, so it waits for the owner's go-ahead."
+    "unfinished_renames": "Needs a rename whose link rewrites didn't all finish; core tests cover it, and a scenario would build on the external_directory step.",
+    "unlinked_mentions": "Ranking-dependent: core finds and caps mentions with its own word rules; the mock's matching is simpler. Rust and MCP tests check it."
   }
 }

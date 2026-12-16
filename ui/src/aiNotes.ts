@@ -1,6 +1,8 @@
 // Notes for the AI in a Markdown note: a line `<!-- ai: text -->` directly above the block it is about.
 // An HTML comment, so other Markdown apps hide it; Mosaic shows it as a slim "Note for the AI" bar.
 
+import { TASK_BOX } from "./taskMarks";
+
 /**
  * A whole line holding one note: its indentation before the comment, and the text. The comment ends at
  * its first `-->`, as in HTML, so a line with text after that is no note. A line in a quote is quoted
@@ -48,13 +50,18 @@ export interface AiNote {
   about: string;
 }
 
-const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+/** A heading's `#`s, or a list marker with a task's box (any mark). */
+const BLOCK_MARKER = new RegExp(String.raw`^(#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)`);
+const FENCE_RE = /^([ \t]*)(`{3,}|~{3,})/;
+const LIST_ITEM_RE = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)/;
+/** Tabs count as four columns, as in core's parse.rs. */
+const indentWidth = (ws: string) => [...ws].reduce((n, c) => n + (c === "\t" ? 4 : 1), 0);
 
 /** Without leading heading, list, quote and task markers. */
 const plainLine = (line: string) =>
   line
     .replace(/^[ \t>]*/, "")
-    .replace(/^(#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)/, "")
+    .replace(BLOCK_MARKER, "")
     .trim();
 
 /** The notes for the AI in a note's Markdown, in order; fenced code and frontmatter don't count. */
@@ -64,6 +71,7 @@ export function parseAiNotes(doc: string): AiNote[] {
   const lines = doc.split("\n");
   let pos = 0;
   let fence: string | null = null;
+  let inList = false;
   let frontmatter = lines[0]?.replace(/\r$/, "").trim() === "---";
   let waiting: AiNote[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -75,18 +83,24 @@ export function parseAiNotes(doc: string): AiNote[] {
       if (i > 0 && /^(---|\.\.\.)[ \t]*$/.test(text)) frontmatter = false;
       continue;
     }
-    const f = FENCE_RE.exec(text);
+    // A fence indented past 3 columns is still one inside a list item (core's parse.rs, `in_list`).
+    const fm = FENCE_RE.exec(text);
+    const f = fm && (inList || indentWidth(fm[1]) <= 3) ? fm[2] : null;
     if (fence !== null) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      if (f && f[0] === fence[0] && f.length >= fence.length) fence = null;
       continue;
     }
-    if (f) fence = f[1];
+    if (f) fence = f;
     const note = f ? null : aiNoteText(text);
     if (note !== null) {
       const entry = { from, to: from + text.length, line: i + 1, text: note, about: "" };
       notes.push(entry);
       waiting.push(entry);
       continue;
+    }
+    if (!f) {
+      if (LIST_ITEM_RE.test(text)) inList = true;
+      else if (!/^[ \t]/.test(text) && text.trim()) inList = false;
     }
     if (waiting.length && text.trim()) {
       const about = f ? text.trim() : plainLine(text);

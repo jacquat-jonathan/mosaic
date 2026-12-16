@@ -462,6 +462,24 @@ mod tests {
                 c["why"]
             );
         }
+        for c in cases["taskLines"].as_array().unwrap() {
+            let task = TASK.captures(c["line"].as_str().unwrap()).map(|t| {
+                json!({
+                    "mark": &t[2],
+                    "text": t.get(3).map_or("", |m| m.as_str()).trim(),
+                    "status": crate::query::task_status(t[2].chars().next().unwrap()),
+                })
+            });
+            assert_eq!(task.unwrap_or(Value::Null), c["task"], "{}", c["why"]);
+        }
+        for c in cases["aiNotes"].as_array().unwrap() {
+            assert_eq!(
+                is_ai_note(c["line"].as_str().unwrap()),
+                c["note"].as_bool().unwrap(),
+                "{}",
+                c["why"]
+            );
+        }
         for c in cases["lineTags"].as_array().unwrap() {
             assert_eq!(
                 json!(tags_in(c["line"].as_str().unwrap())),

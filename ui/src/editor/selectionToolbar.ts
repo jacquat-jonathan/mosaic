@@ -15,6 +15,10 @@ import { useSettings } from "../state/settings";
 import "../design-system/tokens.css";
 import "../design-system/controls.css";
 import "./noteControls.css";
+import { TASK_BOX } from "../taskMarks";
+
+/** Quote marks, then a heading's `#`s or a list marker with a task's box (any mark). */
+const LINE_MARKERS = new RegExp(String.raw`^[ \t>]*(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)?`);
 
 type Mark = "**" | "*";
 
@@ -144,7 +148,7 @@ export function addNoteLink(view: EditorView): boolean {
  */
 export function cleanNoteName(text: string): string {
   const plain = text
-    .replace(/^[ \t>]*(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/, "")
+    .replace(LINE_MARKERS, "")
     .replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__|~~|==|[*`])/g, "")

@@ -1588,133 +1588,46 @@ mod task_rule_tests {
             .to_string()
     }
 
+    /// The cases in fixtures/task-repeat.json, which the UI's taskRepeat.test.ts reads too.
+    fn task_repeat_cases() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../../../fixtures/task-repeat.json")).unwrap()
+    }
+
     #[test]
-    fn rules_are_normalized_and_only_the_task_subset_is_accepted() {
-        let ok = |rule: &str| normalize_task_rule(rule).unwrap();
-        assert_eq!(ok(""), None);
-        assert_eq!(ok("rrule:freq=daily"), Some("FREQ=DAILY".into()));
-        assert_eq!(
-            ok("FREQ=WEEKLY;BYDAY=FR,MO,MO;INTERVAL=2;"),
-            Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR".into())
-        );
-        assert_eq!(
-            ok("FREQ=MONTHLY;BYMONTHDAY=31"),
-            Some("FREQ=MONTHLY;BYMONTHDAY=31".into())
-        );
-        assert_eq!(ok("FREQ=YEARLY;INTERVAL=1"), Some("FREQ=YEARLY".into()));
-        for (rule, says) in [
-            ("FREQ=DAILY;COUNT=3", "COUNT isn't supported"),
-            ("FREQ=DAILY;UNTIL=20270101", "UNTIL isn't supported"),
-            ("FREQ=WEEKLY;WKST=SU", "WKST isn't supported"),
-            ("FREQ=HOURLY", "DAILY, WEEKLY, MONTHLY or YEARLY"),
-            ("FREQ=MONTHLY;BYDAY=MO", "BYDAY needs FREQ=WEEKLY"),
-            ("FREQ=WEEKLY;BYDAY=1MO", "plain weekdays"),
-            ("FREQ=WEEKLY;BYMONTHDAY=3", "BYMONTHDAY needs FREQ=MONTHLY"),
-            ("FREQ=MONTHLY;BYMONTHDAY=1,15", "one day"),
-            ("FREQ=MONTHLY;BYMONTHDAY=-1", "one day"),
-            ("FREQ=DAILY;INTERVAL=0", "INTERVAL"),
-            ("FREQ=DAILY;INTERVAL=+3", "INTERVAL"),
-            ("FREQ=MONTHLY;BYMONTHDAY=+3", "one day"),
-            ("FREQ=DAILY;FREQ=WEEKLY", "twice"),
-            ("INTERVAL=2", "needs FREQ"),
-            ("FREQ=DAILY;BYSETPOS=1", "BYSETPOS isn't supported"),
-        ] {
-            let error = normalize_task_rule(rule).unwrap_err().to_string();
-            assert!(error.contains(says), "{rule}: {error}");
+    fn task_rules_are_normalized_as_the_shared_cases_say() {
+        for c in task_repeat_cases()["normalize"].as_array().unwrap() {
+            let normalized = normalize_task_rule(c["rule"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                normalized.as_deref(),
+                c["normalized"].as_str(),
+                "{}",
+                c["why"]
+            );
         }
     }
 
     #[test]
-    fn daily_and_every_few_days_count_from_the_anchor() {
-        assert_eq!(next("FREQ=DAILY", "2026-12-14", "2026-12-14"), "2026-12-15");
-        // Completed late: the days already gone are skipped, today is still fine.
-        assert_eq!(next("FREQ=DAILY", "2026-12-01", "2026-12-15"), "2026-12-15");
-        assert_eq!(
-            next("FREQ=DAILY;INTERVAL=3", "2026-12-01", "2026-12-15"),
-            "2026-12-16"
-        );
-        // Completed early: the next one still comes after the old due date.
-        assert_eq!(
-            next("FREQ=DAILY;INTERVAL=2", "2026-12-20", "2026-12-15"),
-            "2026-12-22"
-        );
+    fn task_rules_outside_the_subset_are_refused_as_the_shared_cases_say() {
+        for c in task_repeat_cases()["reject"].as_array().unwrap() {
+            let rule = c["rule"].as_str().unwrap();
+            let error = normalize_task_rule(rule).unwrap_err().to_string();
+            assert!(
+                error.contains(c["says"].as_str().unwrap()),
+                "{rule}: {error}"
+            );
+        }
     }
 
     #[test]
-    fn weekdays_skip_the_weekend() {
-        let weekdays = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR";
-        // Friday 2026-12-18 -> Monday.
-        assert_eq!(next(weekdays, "2026-12-18", "2026-12-18"), "2026-12-21");
-        assert_eq!(next(weekdays, "2026-12-15", "2026-12-15"), "2026-12-16");
-        // Completed on a Saturday with no due date: Monday.
-        assert_eq!(next(weekdays, "2026-12-19", "2026-12-19"), "2026-12-21");
-    }
-
-    #[test]
-    fn weekly_without_days_keeps_the_anchor_weekday_and_every_two_weeks_counts_from_its_week() {
-        assert_eq!(
-            next("FREQ=WEEKLY", "2026-12-16", "2026-12-16"),
-            "2026-12-23"
-        );
-        let fortnightly = "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH";
-        // Anchor Tuesday 2026-12-15 (week of the 14th): Thursday the 17th is in the same week.
-        assert_eq!(next(fortnightly, "2026-12-15", "2026-12-15"), "2026-12-17");
-        // After that, the next counted week starts on the 28th.
-        assert_eq!(next(fortnightly, "2026-12-17", "2026-12-17"), "2026-12-28");
-        // Completed weeks late: the counted weeks stay those of the anchor (the 28th, then the
-        // week of 11 January), so the week of the 4th is skipped.
-        assert_eq!(next(fortnightly, "2026-12-17", "2027-01-05"), "2027-01-11");
-        assert_eq!(
-            next("FREQ=WEEKLY;INTERVAL=2", "2026-12-16", "2026-12-16"),
-            "2026-12-30"
-        );
-    }
-
-    #[test]
-    fn monthly_days_past_the_month_end_fall_on_its_last_day() {
-        let end = "FREQ=MONTHLY;BYMONTHDAY=31";
-        assert_eq!(next(end, "2027-01-31", "2027-01-31"), "2027-02-28");
-        assert_eq!(next(end, "2027-02-28", "2027-02-28"), "2027-03-31");
-        assert_eq!(next(end, "2027-03-31", "2027-03-31"), "2027-04-30");
-        assert_eq!(next(end, "2028-01-31", "2028-01-31"), "2028-02-29");
-        // Without BYMONTHDAY the anchor's day is kept, clamped where needed.
-        assert_eq!(
-            next("FREQ=MONTHLY", "2027-01-31", "2027-01-31"),
-            "2027-02-28"
-        );
-        assert_eq!(
-            next("FREQ=MONTHLY", "2027-01-15", "2027-01-15"),
-            "2027-02-15"
-        );
-        // Every 3 months from the anchor's month, completed months late.
-        assert_eq!(
-            next("FREQ=MONTHLY;INTERVAL=3", "2027-01-10", "2027-05-20"),
-            "2027-07-10"
-        );
-        // A day this month that is still ahead.
-        assert_eq!(
-            next("FREQ=MONTHLY;BYMONTHDAY=20", "2027-01-10", "2027-01-10"),
-            "2027-01-20"
-        );
-    }
-
-    #[test]
-    fn yearly_on_february_29_falls_on_the_28th_outside_leap_years() {
-        assert_eq!(
-            next("FREQ=YEARLY", "2028-02-29", "2028-02-29"),
-            "2029-02-28"
-        );
-        assert_eq!(
-            next("FREQ=YEARLY", "2028-02-29", "2031-06-01"),
-            "2032-02-29"
-        );
-        assert_eq!(
-            next("FREQ=YEARLY;INTERVAL=4", "2028-02-29", "2028-03-01"),
-            "2032-02-29"
-        );
-        assert_eq!(
-            next("FREQ=YEARLY", "2026-12-15", "2026-12-15"),
-            "2027-12-15"
-        );
+    fn tasks_repeat_on_the_dates_the_shared_cases_say() {
+        for c in task_repeat_cases()["next"].as_array().unwrap() {
+            let s = |key: &str| c[key].as_str().unwrap();
+            assert_eq!(
+                next(s("rule"), s("anchor"), s("notBefore")),
+                s("next"),
+                "{}",
+                c["why"]
+            );
+        }
     }
 }

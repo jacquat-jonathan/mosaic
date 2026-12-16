@@ -204,6 +204,7 @@ test("in a quote, panel or list item, blocks stay inside it", () => {
   expect(run("> [!info]\n> /code|", "Code block")).toBe("> [!info]\n> ```\n> |\n> ```\n> ");
   expect(run("> note /warn|", "Warning panel")).toBe("> note\n>\n> > [!warning]\n> > |");
   expect(run("- item /quote| text", "Quote")).toBe("- item\n\n  > |text");
+  expect(run("- [>] moved /quote| text", "Quote")).toBe("- [>] moved\n\n      > |text");
   expect(run("> /custom|", "Custom panel")).toBe("> > [!custom] [Title]\n> > ");
 });
 

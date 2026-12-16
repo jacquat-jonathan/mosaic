@@ -85,13 +85,12 @@ export const todosCommands = {
     if (sectionId && !M.plannerTodoSections.some((section) => section.id === sectionId))
       throw err("not_found", `planner todo_section/${sectionId}`);
     const sectionChanged = todo.section_id !== sectionId;
-    const list = (await cmds().plannerTodos(generation)).filter((item) => item.id !== id),
-      index =
-        beforeId === null
-          ? list.length
-          : beforeId === id
-            ? M.plannerTodos.findIndex((item) => item.id === id)
-            : list.findIndex((item) => item.id === beforeId);
+    const sorted = await cmds().plannerTodos(generation),
+      from = sorted.findIndex((item) => item.id === id);
+    // Like core: moving a to-do before itself in its own section changes nothing.
+    if (beforeId === id && !sectionChanged) return sorted;
+    const list = sorted.filter((item) => item.id !== id),
+      index = beforeId === null ? list.length : beforeId === id ? from : list.findIndex((item) => item.id === beforeId);
     if (index < 0) throw err("not_found", "Planner to-do not found");
     todo.section_id = sectionId;
     list.splice(Math.min(index, list.length), 0, todo);
@@ -133,11 +132,12 @@ export const todosCommands = {
   },
   plannerUpdateTodoSection: async (id, expectedRevision, title, generation) => {
     checkGeneration(generation);
+    // Like core: the title is checked before the section and its revision.
+    const trimmed = title.trim();
+    if (!trimmed) throw err("invalid", "To-do section title cannot be empty");
     const section = M.plannerTodoSections.find((item) => item.id === id);
     if (!section) throw err("not_found", `planner todo_section/${id}`);
     plannerConflict(section, expectedRevision);
-    const trimmed = title.trim();
-    if (!trimmed) throw err("invalid", "To-do section title cannot be empty");
     section.title = trimmed;
     section.revision++;
     section.updated_at = plannerNow();

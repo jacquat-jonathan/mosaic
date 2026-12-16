@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -88,7 +87,7 @@ import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
-import { CANVAS_CLIP_TYPE, CanvasHistory, canvasClipboard, clipOf, clipText, copyOf, type CanvasClip } from "./history";
+import { CANVAS_CLIP_TYPE, canvasClipboard, clipOf, clipText, copyOf, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, type PaletteItem } from "./ShapePalette";
 import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
@@ -136,9 +135,8 @@ import { CardActions } from "./cards/CardActions";
 import { NODE_TYPES } from "./cards/nodeTypes";
 import { CanvasTools } from "./CanvasTools";
 import { heightForText } from "./cards/TextCard";
-
-/** The canvas the person used last (clicked or focused), for ⌘Z when nothing has the keyboard. */
-let lastCanvas: object | null = null;
+import { useCanvasState } from "./canvasState";
+import { forgetCanvas, isLastCanvas, markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
 
@@ -206,45 +204,43 @@ function CanvasFlow({
   toolsHost: HTMLElement | null;
 }) {
   const flow = useReactFlow<FlowNode, Edge>();
-  const docRef = useRef<CanvasDoc>(initial);
-  const history = useRef(new CanvasHistory()).current;
-  useSyncExternalStore(history.subscribe, () => history.version);
-  const canUndo = history.canUndo,
-    canRedo = history.canRedo;
-  /** Board tasks this editor made from cards (Make Board tasks), by id. */
-  const madeTasks = useRef(new Set<string>());
-  /** Tasks made here that an undo took off the canvas while they stay on the Board: the notice's. */
-  const [strayTasks, setStrayTasks] = useState<string[]>([]);
-  const [trashingStray, setTrashingStray] = useState(false);
-  /** The card the next commit's change was typed in (typing in one card is one undo step). */
-  const typingRef = useRef<string | null>(null);
-  /**
-   * Cards grown in the view so all their text shows (see `onOverflow`), by id: the height shown.
-   * Like live task titles, a grown height is saved only with a change the person makes, so opening,
-   * copying or undoing never writes the file for this alone.
-   */
-  const grownRef = useRef(new Map<string, number>());
-  /** The card whose text was just typed: its growth joins that typing step (one ⌘Z for both). */
-  const lastTypedRef = useRef<string | null>(null);
-
-  /** Cards the person resized in this session: they keep that size, even if their text overflows. */
-  const userSizedRef = useRef(new Set<string>());
-  /** How many times each card grew for its current text (a cap, so growing can't loop). */
-  const growCountRef = useRef(new Map<string, number>());
-  const onText = useCallback((id: string, text: string) => {
-    typingRef.current = id;
-    lastTypedRef.current = id;
-    userSizedRef.current.delete(id);
-    growCountRef.current.delete(id);
-    setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, node: { ...n.data.node, text } } } : n)));
-    queueMicrotask(() => commitRef.current());
-  }, []);
-  const [nodes, setNodes] = useState<FlowNode[]>(() => toFlow(initial, path, onText).nodes);
-  const [edges, setEdges] = useState<Edge[]>(() => toFlow(initial, path, onText).edges);
-  const nodesRef = useRef(nodes);
-  const edgesRef = useRef(edges);
-  nodesRef.current = nodes;
-  edgesRef.current = edges;
+  const s = useCanvasState(initial, path);
+  const {
+    docRef,
+    history,
+    canUndo,
+    canRedo,
+    madeTasks,
+    strayTasks,
+    setStrayTasks,
+    trashingStray,
+    setTrashingStray,
+    typingRef,
+    grownRef,
+    lastTypedRef,
+    userSizedRef,
+    growCountRef,
+    commitRef,
+    onText,
+    nodes,
+    setNodes,
+    edges,
+    setEdges,
+    nodesRef,
+    edgesRef,
+    editDocRef,
+    presenting,
+    setPresenting,
+    presentingRef,
+    hostRef,
+    hoverMode,
+    setHoverMode,
+    open,
+    self,
+    lastPointer,
+    cardPaste,
+    keyPaste,
+  } = s;
   // The file changed on disk (another app, an agent, Reload): take it into the open canvas, keeping
   // the view, the selection and any card being edited, instead of starting the editor over.
   const loaded = useRef(initial);
@@ -265,21 +261,27 @@ function CanvasFlow({
     setNodes(next.nodes);
     setEdges(next.edges);
     setHoverMode(hoverModeOf(initial));
-  }, [initial, path, onText, history]);
+  }, [
+    initial,
+    path,
+    onText,
+    history,
+    docRef,
+    setStrayTasks,
+    nodesRef,
+    edgesRef,
+    grownRef,
+    lastTypedRef,
+    setNodes,
+    setEdges,
+    setHoverMode,
+  ]);
   const dark = useDark();
-
-  // Presenting: full window, stepping through groups and frames; connections keep flowing.
-  const [presenting, setPresenting] = useState<{
-    steps: { x: number; y: number; width: number; height: number; label: string }[];
-    index: number;
-  } | null>(null);
-  const hostRef = useRef<HTMLDivElement>(null);
 
   // Hovering a card animates its connections in their direction of travel and dims the rest: the
   // named flows through it, or else its neighbours or whole paths, as the canvas's `hover` says.
   // A flow picked under More stays lit until it's cleared.
   const [hovered, setHovered] = useState<string | null>(null);
-  const [hoverMode, setHoverMode] = useState<HoverMode>(() => hoverModeOf(initial));
   const [pickedFlow, setPickedFlow] = useState<string | null>(null);
   // Find (⌘F): the query (null while the bar is closed) and which match is the current one.
   const [findQuery, setFindQuery] = useState<string | null>(null);
@@ -492,13 +494,10 @@ function CanvasFlow({
       docRef.current = next;
       useWorkspace.getState().edit(path, serializeCanvas(next, format));
     },
-    [path, format, history],
+    [path, format, history, docRef, nodesRef, edgesRef, grownRef, typingRef, lastTypedRef, setNodes],
   );
-  const commitRef = useRef(commit);
   commitRef.current = commit;
 
-  const presentingRef = useRef(false);
-  presentingRef.current = !!presenting;
   const showMinimap = useSettings((s) => s.canvasMinimap);
   const snapToGrid = useSettings((s) => s.canvasSnapToGrid);
   const snapRef = useRef(snapToGrid);
@@ -549,32 +548,35 @@ function CanvasFlow({
    * file keeps its size until the person's next change, or right away when the text was just typed
    * (then the growth is part of that typing step). Reporting the same need twice changes nothing.
    */
-  const onOverflow = useCallback((id: string, needed: number) => {
-    if (presentingRef.current || userSizedRef.current.has(id)) return;
-    const count = growCountRef.current.get(id) ?? 0;
-    if (count >= 8) return;
-    const f = nodesRef.current.find((n) => n.id === id);
-    if (!f || !growsToFit(f.data.node)) return;
-    const height = f.height ?? f.measured?.height ?? f.data.node.height;
-    // Never smaller than the file says; a card that grew may shrink back (its text was edited, or
-    // the font arrived after the first measure).
-    const grown = Math.max(f.data.node.height, Math.ceil(needed / 4) * 4);
-    if (grown === height || (grown < height && !grownRef.current.has(id))) return;
-    if (grown === f.data.node.height) {
-      grownRef.current.delete(id);
+  const onOverflow = useCallback(
+    (id: string, needed: number) => {
+      if (presentingRef.current || userSizedRef.current.has(id)) return;
+      const count = growCountRef.current.get(id) ?? 0;
+      if (count >= 8) return;
+      const f = nodesRef.current.find((n) => n.id === id);
+      if (!f || !growsToFit(f.data.node)) return;
+      const height = f.height ?? f.measured?.height ?? f.data.node.height;
+      // Never smaller than the file says; a card that grew may shrink back (its text was edited, or
+      // the font arrived after the first measure).
+      const grown = Math.max(f.data.node.height, Math.ceil(needed / 4) * 4);
+      if (grown === height || (grown < height && !grownRef.current.has(id))) return;
+      if (grown === f.data.node.height) {
+        grownRef.current.delete(id);
+        nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
+        setNodes(nodesRef.current);
+        return;
+      }
+      growCountRef.current.set(id, count + 1);
+      grownRef.current.set(id, grown);
       nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
       setNodes(nodesRef.current);
-      return;
-    }
-    growCountRef.current.set(id, count + 1);
-    grownRef.current.set(id, grown);
-    nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
-    setNodes(nodesRef.current);
-    if (lastTypedRef.current === id) {
-      typingRef.current = id;
-      commitRef.current({ fold: id });
-    }
-  }, []);
+      if (lastTypedRef.current === id) {
+        typingRef.current = id;
+        commitRef.current({ fold: id });
+      }
+    },
+    [presentingRef, userSizedRef, growCountRef, nodesRef, grownRef, setNodes, lastTypedRef, typingRef, commitRef],
+  );
 
   /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
   const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
@@ -611,7 +613,6 @@ function CanvasFlow({
     history.record(before);
     showDoc(next, select);
   };
-  const editDocRef = useRef(editDoc);
   editDocRef.current = editDoc;
   // "Open as canvas" on an epic (state/epicCanvas.ts): the epic's missing task cards and arrows, added
   // as one ⌘Z step, also when this canvas was already open.
@@ -647,7 +648,7 @@ function CanvasFlow({
             duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200,
           }),
       );
-  }, [epicRequest, path, flow]);
+  }, [epicRequest, path, flow, editDocRef]);
   /** Sets one card's field (removed when it equals `fallback`) as one step, for the cards themselves. */
   const setCardField = useCallback(
     (id: string, key: string, value: unknown, fallback?: unknown) =>
@@ -655,7 +656,7 @@ function CanvasFlow({
         ...doc,
         nodes: doc.nodes.map((n) => (n.id === id ? withField(n, key, value, fallback) : n)),
       })),
-    [],
+    [editDocRef],
   );
   const cardActions = useMemo(
     () => ({
@@ -868,13 +869,12 @@ function CanvasFlow({
   };
 
   // The task picker answers after a load: add only if this editor is still open.
-  const open = useRef(true);
   useEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
     };
-  }, []);
+  }, [open]);
   /** Picks a Board task and adds it as a live card in the middle of the view. */
   const addTaskCard = async () => {
     const current = vaultOperation();
@@ -1006,8 +1006,6 @@ function CanvasFlow({
     if (clip) addCopy(clip, { x: PASTE_OFFSET, y: PASTE_OFFSET });
   };
   const pasteCount = useRef(0);
-  /** The pointer's last place over the canvas (screen coordinates), for pasted images and menus. */
-  const lastPointer = useRef<{ x: number; y: number } | null>(null);
   /** The middle of the canvas on screen. */
   const viewCentre = () => {
     const box = hostRef.current?.getBoundingClientRect();
@@ -1015,16 +1013,7 @@ function CanvasFlow({
       ? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
       : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
   };
-  /** Copied cards waiting to go in with ⌘V, unless the paste brings an image (see onCanvasKey). */
-  const cardPaste = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(cardPaste.current), []);
-  /**
-   * The last ⌘V on this canvas (`performance.now()`), whether its paste is done (by its paste event,
-   * or by the fallback when none came in time) and whether its paste event has come. In the app an
-   * unhandled ⌘V goes to the menu bar and its paste event comes back later, after the fallback may
-   * have pasted. A key press has one paste event: a further one (Edit › Paste) is a paste of its own.
-   */
-  const keyPaste = useRef<{ at: number; done: boolean; heard: boolean } | null>(null);
+  useEffect(() => () => window.clearTimeout(cardPaste.current), [cardPaste]);
   /** Keeps the selected cards as the copied ones; null when none are selected. */
   const copyCards = (): CanvasClip | null => {
     commitRef.current();
@@ -1204,10 +1193,9 @@ function CanvasFlow({
   const undoKeyRef = useRef(undoKey);
   undoKeyRef.current = undoKey;
   const openFindRef = useRef(() => {});
-  const self = useRef({}).current;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (lastCanvas !== self || e.defaultPrevented || presentingRef.current) return;
+      if (!isLastCanvas(self) || e.defaultPrevented || presentingRef.current) return;
       const active = document.activeElement;
       if (active && active !== document.body) return;
       if (!hostRef.current?.getClientRects().length) return;
@@ -1221,9 +1209,9 @@ function CanvasFlow({
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("keydown", key);
-      if (lastCanvas === self) lastCanvas = null;
+      forgetCanvas(self);
     };
-  }, [self]);
+  }, [self, presentingRef, hostRef]);
   // Paste (⌘V or Edit › Paste) and copy on this canvas: while it has the focus, or nothing has and it
   // was used last. WebKit sends the paste to the page's body when the focus isn't in a text field, and
   // enables Paste only if a `beforepaste` is cancelled, so both are heard on the document.
@@ -1238,7 +1226,7 @@ function CanvasFlow({
       const active = document.activeElement;
       if (!host?.getClientRects().length || isTyping(e.target) || isTyping(active)) return false;
       if (active && host.contains(active)) return true;
-      return lastCanvas === self && (!active || active === document.body);
+      return isLastCanvas(self) && (!active || active === document.body);
     };
     const before = (e: Event) => {
       if (ours(e)) e.preventDefault();
@@ -1269,7 +1257,7 @@ function CanvasFlow({
       document.removeEventListener("beforecopy", beforeCopy);
       document.removeEventListener("copy", copy);
     };
-  }, [self]);
+  }, [self, presentingRef, hostRef, nodesRef]);
   // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
   // toolbar, whose events reach the canvas through the portal), never while typing in a card or
   // anywhere else in the window.
@@ -1413,67 +1401,73 @@ function CanvasFlow({
   // Alignment guides while one card is dragged (not a group carrying its cards, not a multi-selection).
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
 
-  const onNodesChange = useCallback((changes: NodeChangeset<FlowNode>) => {
-    // getByType returns the changeset's own change objects, so snapping `drag.position` below
-    // changes what applyTo() applies.
-    const moves = changes.getByType("position");
-    // The drag's last change (dragging: false) carries a position too: snap it as well, or it undoes the snap.
-    // Resizing from the left or top edge moves the card too, without `dragging`: that isn't snapped,
-    // or the edge that should stay put would jump.
-    const drag = draggedMove(moves);
-    // Snapping to the grid replaces the alignment guides (they would pull cards off the grid).
-    if (drag?.position && !groupDrag.current && !snapRef.current) {
-      const size = (n: FlowNode) => ({
-        width: n.measured?.width ?? n.data.node.width,
-        height: n.measured?.height ?? n.data.node.height,
-      });
-      const me = nodesRef.current.find((n) => n.id === drag.id);
-      if (me) {
-        const others = nodesRef.current
-          .filter((n) => n.id !== drag.id && n.type !== "group-card")
-          .map((n) => ({ ...n.position, ...size(n) }));
-        const a = align({ ...drag.position, ...size(me) }, others);
-        drag.position = { x: a.x, y: a.y };
-        setGuides(drag.dragging ? { x: a.guideX, y: a.guideY } : {});
-      }
-    } else if (moves.length) setGuides({});
-    setNodes((ns) => {
-      let next = changes.applyTo(ns);
-      const g = groupDrag.current;
-      if (g) {
-        const group = next.find((n) => n.id === g.id);
-        if (group) {
-          const dx = group.position.x - g.start.x;
-          const dy = group.position.y - g.start.y;
-          next = next.map((n) => {
-            const p = g.members.get(n.id);
-            return p ? { ...n, position: { x: p.x + dx, y: p.y + dy } } : n;
-          });
+  const onNodesChange = useCallback(
+    (changes: NodeChangeset<FlowNode>) => {
+      // getByType returns the changeset's own change objects, so snapping `drag.position` below
+      // changes what applyTo() applies.
+      const moves = changes.getByType("position");
+      // The drag's last change (dragging: false) carries a position too: snap it as well, or it undoes the snap.
+      // Resizing from the left or top edge moves the card too, without `dragging`: that isn't snapped,
+      // or the edge that should stay put would jump.
+      const drag = draggedMove(moves);
+      // Snapping to the grid replaces the alignment guides (they would pull cards off the grid).
+      if (drag?.position && !groupDrag.current && !snapRef.current) {
+        const size = (n: FlowNode) => ({
+          width: n.measured?.width ?? n.data.node.width,
+          height: n.measured?.height ?? n.data.node.height,
+        });
+        const me = nodesRef.current.find((n) => n.id === drag.id);
+        if (me) {
+          const others = nodesRef.current
+            .filter((n) => n.id !== drag.id && n.type !== "group-card")
+            .map((n) => ({ ...n.position, ...size(n) }));
+          const a = align({ ...drag.position, ...size(me) }, others);
+          drag.position = { x: a.x, y: a.y };
+          setGuides(drag.dragging ? { x: a.guideX, y: a.guideY } : {});
         }
+      } else if (moves.length) setGuides({});
+      setNodes((ns) => {
+        let next = changes.applyTo(ns);
+        const g = groupDrag.current;
+        if (g) {
+          const group = next.find((n) => n.id === g.id);
+          if (group) {
+            const dx = group.position.x - g.start.x;
+            const dy = group.position.y - g.start.y;
+            next = next.map((n) => {
+              const p = g.members.get(n.id);
+              return p ? { ...n, position: { x: p.x + dx, y: p.y + dy } } : n;
+            });
+          }
+        }
+        return next;
+      });
+      // A card the person resizes keeps the size they give it, even if its text then overflows.
+      for (const c of changes.getByType("dimensions"))
+        if (typeof c.resizing === "boolean") userSizedRef.current.add(c.id);
+      const removes = changes.getByType("remove");
+      const done =
+        removes.length > 0 ||
+        moves.some((c) => c.dragging === false) ||
+        changes.getByType("dimensions").some((c) => c.resizing === false);
+      if (done) {
+        if (removes.length) {
+          const removed = new Set(removes.map((c) => c.id));
+          setEdges((es) => es.filter((e) => !removed.has(e.source) && !removed.has(e.target)));
+        }
+        queueMicrotask(() => commitRef.current());
       }
-      return next;
-    });
-    // A card the person resizes keeps the size they give it, even if its text then overflows.
-    for (const c of changes.getByType("dimensions"))
-      if (typeof c.resizing === "boolean") userSizedRef.current.add(c.id);
-    const removes = changes.getByType("remove");
-    const done =
-      removes.length > 0 ||
-      moves.some((c) => c.dragging === false) ||
-      changes.getByType("dimensions").some((c) => c.resizing === false);
-    if (done) {
-      if (removes.length) {
-        const removed = new Set(removes.map((c) => c.id));
-        setEdges((es) => es.filter((e) => !removed.has(e.source) && !removed.has(e.target)));
-      }
-      queueMicrotask(() => commitRef.current());
-    }
-  }, []);
+    },
+    [nodesRef, setNodes, userSizedRef, setEdges, commitRef],
+  );
 
-  const onEdgesChange = useCallback((changes: EdgeChangeset<Edge>) => {
-    setEdges((es) => changes.applyTo(es));
-    if (changes.getByType("remove").length) queueMicrotask(() => commitRef.current());
-  }, []);
+  const onEdgesChange = useCallback(
+    (changes: EdgeChangeset<Edge>) => {
+      setEdges((es) => changes.applyTo(es));
+      if (changes.getByType("remove").length) queueMicrotask(() => commitRef.current());
+    },
+    [setEdges, commitRef],
+  );
 
   /** A Board task's title as the cards show it (the live title, else the one the card stored). */
   const taskTitle = (task: string, card: CanvasNode | undefined) =>
@@ -1533,34 +1527,37 @@ function CanvasFlow({
   const offerDependencyRef = useRef(offerDependency);
   offerDependencyRef.current = offerDependency;
 
-  const onConnect = useCallback((c: Connection) => {
-    if (!c.source || !c.target || c.source === c.target) return;
-    const src = parseHandle(c.sourceHandle);
-    const tgt = parseHandle(c.targetHandle);
-    const edge: CanvasEdge = {
-      id: newId(),
-      fromNode: c.source,
-      toNode: c.target,
-      fromSide: src?.side,
-      toSide: tgt?.side,
-    };
-    if (src && src.offset !== 0.5) edge.fromOffset = src.offset;
-    if (tgt && tgt.offset !== 0.5) edge.toOffset = tgt.offset;
-    const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-    setEdges((es) => [...es, toFlowEdge(edge, byId)]);
-    queueMicrotask(() => commitRef.current());
-    // Between two Board task cards: offer to make the target's task wait on the source's (where
-    // the drag ended, see onConnectEnd). The arrow stays either way.
-    const tasks = taskPair(byId.get(c.source), byId.get(c.target));
-    connectedTasks.current = tasks;
-    if (tasks)
-      window.setTimeout(() => {
-        // onConnectEnd didn't come (a click-to-connect): ask where the pointer last was.
-        if (connectedTasks.current !== tasks) return;
-        connectedTasks.current = null;
-        offerDependencyRef.current(tasks);
-      }, 0);
-  }, []);
+  const onConnect = useCallback(
+    (c: Connection) => {
+      if (!c.source || !c.target || c.source === c.target) return;
+      const src = parseHandle(c.sourceHandle);
+      const tgt = parseHandle(c.targetHandle);
+      const edge: CanvasEdge = {
+        id: newId(),
+        fromNode: c.source,
+        toNode: c.target,
+        fromSide: src?.side,
+        toSide: tgt?.side,
+      };
+      if (src && src.offset !== 0.5) edge.fromOffset = src.offset;
+      if (tgt && tgt.offset !== 0.5) edge.toOffset = tgt.offset;
+      const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
+      setEdges((es) => [...es, toFlowEdge(edge, byId)]);
+      queueMicrotask(() => commitRef.current());
+      // Between two Board task cards: offer to make the target's task wait on the source's (where
+      // the drag ended, see onConnectEnd). The arrow stays either way.
+      const tasks = taskPair(byId.get(c.source), byId.get(c.target));
+      connectedTasks.current = tasks;
+      if (tasks)
+        window.setTimeout(() => {
+          // onConnectEnd didn't come (a click-to-connect): ask where the pointer last was.
+          if (connectedTasks.current !== tasks) return;
+          connectedTasks.current = null;
+          offerDependencyRef.current(tasks);
+        }, 0);
+    },
+    [nodesRef, setEdges, commitRef],
+  );
   /** The two task cards just connected, until the menu that offers the dependency opens. */
   const connectedTasks = useRef<TaskPair | null>(null);
   const onConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
@@ -1602,7 +1599,7 @@ function CanvasFlow({
       queueMicrotask(() => commitRef.current());
       return node.id;
     },
-    [flow, path, onText],
+    [flow, path, onText, nodesRef, setNodes, commitRef],
   );
 
   const setNodeField = (id: string, patch: Partial<CanvasNode>) => {
@@ -2248,10 +2245,10 @@ function CanvasFlow({
         lastPointer.current = null;
       }}
       onFocusCapture={() => {
-        lastCanvas = self;
+        markCanvasUsed(self);
       }}
       onPointerDownCapture={(e) => {
-        lastCanvas = self;
+        markCanvasUsed(self);
         if (!isTyping(e.target) && !hostRef.current?.contains(document.activeElement))
           hostRef.current?.focus({ preventScroll: true });
       }}

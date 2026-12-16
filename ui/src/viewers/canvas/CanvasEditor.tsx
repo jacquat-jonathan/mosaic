@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
@@ -77,10 +76,8 @@ import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
 import { flowsOf, parseFlows, type HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
 import { cardTaskFields } from "./cardTasks";
-import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
-import { canvasClipboard } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, type PaletteItem } from "./ShapePalette";
 import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
@@ -94,7 +91,6 @@ import {
   BOARD_TEMPLATES,
   FIT_PADDING,
   GRID,
-  PASTE_FALLBACK_MS,
   TREE_DRAG,
   defaultVerticalAlign,
   draggedMove,
@@ -120,6 +116,7 @@ import { useCanvasAiNotes } from "./useCanvasAiNotes";
 import { useCanvasTasks } from "./useCanvasTasks";
 import { useCanvasWindowKeys } from "./useCanvasWindowKeys";
 import { useCanvasClipboard } from "./useCanvasClipboard";
+import { useCanvasKeyHandler } from "./canvasKeys";
 import { markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
@@ -213,7 +210,6 @@ function CanvasFlow({
     self,
     lastPointer,
     cardPaste,
-    keyPaste,
   } = s;
   const { onOverflow, showDoc, editDoc, addCopy, undoStep, redoStep } = useCanvasDoc(s, initial, path, format);
   const dark = useDark();
@@ -492,96 +488,15 @@ function CanvasFlow({
     editDoc,
     viewCentre,
   });
-  // Keys work only while the canvas has the focus (a card, a connection, the canvas itself or its
-  // toolbar, whose events reach the canvas through the portal), never while typing in a card or
-  // anywhere else in the window.
-
-  /**
-   * Mind-map keys: Tab adds a child to the right of the selected card, Enter a sibling below it,
-   * connected like the cards around it, then opens it for typing. One step for ⌘Z.
-   */
-  const addMindMapCard = (id: string, kind: "child" | "sibling") => {
-    const nid = newId();
-    const eid = newId();
-    let added: CanvasNode | undefined;
-    editDoc(
-      (doc) => {
-        if (!doc.nodes.some((n) => n.id === id)) return doc;
-        const placed = kind === "child" ? childPlacement(doc, id, nid, eid) : siblingPlacement(doc, id, nid, eid);
-        added = placed.node;
-        return {
-          ...doc,
-          nodes: [...doc.nodes, placed.node],
-          edges: placed.edge ? [...doc.edges, placed.edge] : doc.edges,
-        };
-      },
-      new Set([nid]),
-    );
-    if (!added) return;
-    // Open for typing, like a card added with the toolbar.
-    nodesRef.current = nodesRef.current.map((n) => (n.id === nid ? { ...n, data: { ...n.data, fresh: true } } : n));
-    setNodes(nodesRef.current);
-    // Keep it in view.
-    const box = hostRef.current?.getBoundingClientRect();
-    const corner = flow.flowToScreenPosition({ x: added.x + added.width, y: added.y + added.height });
-    const origin = flow.flowToScreenPosition({ x: added.x, y: added.y });
-    if (box && (origin.x < box.left || origin.y < box.top || corner.x > box.right || corner.y > box.bottom))
-      void flow.setCenter(added.x + added.width / 2, added.y + added.height / 2, { zoom: flow.getZoom(), duration: 0 });
-  };
-  /** Tab and Enter count for the mind map only on the canvas or a card, not on a button or field. */
-  const onCanvasOrCard = (target: EventTarget) =>
-    target === hostRef.current ||
-    (target instanceof HTMLElement &&
-      (target.classList.contains("react-flow__pane") || target.classList.contains("react-flow__node")));
-
-  const onCanvasKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (presenting || isTyping(e.target)) return;
-    const mod = e.metaKey || e.ctrlKey;
-    const key = e.key.toLowerCase();
-    if (!mod && (e.key === "Backspace" || e.key === "Delete")) {
-      const nodes = nodesRef.current.filter((n) => n.selected);
-      const edges = edgesRef.current.filter((x) => x.selected);
-      if (!nodes.length && !edges.length) return;
-      // The focused card is about to go: keep the keyboard on the canvas for ⌘Z.
-      hostRef.current?.focus({ preventScroll: true });
-      void flow.deleteElements({ nodes, edges });
-    } else if (undoKey(e)) {
-      return;
-    } else if (mod && key === "c") {
-      // The cards are copied now; the key isn't cancelled, so the copy event that follows (see
-      // onCopy) puts them on the system clipboard too.
-      if (!copyCards()) return;
-      e.stopPropagation();
-      return;
-    } else if (mod && key === "v") {
-      // The paste event that follows brings what the system clipboard holds (see onPaste): copied
-      // cards, or an image. So the key's paste isn't cancelled here.
-      const press = { at: performance.now(), done: false, heard: false };
-      keyPaste.current = press;
-      window.clearTimeout(cardPaste.current);
-      cardPaste.current = undefined;
-      if (!canvasClipboard.get()) return;
-      // No paste event came in time (the system had nothing to paste): the cards go in all the same.
-      cardPaste.current = window.setTimeout(() => {
-        cardPaste.current = undefined;
-        if (press.done || !open.current) return;
-        press.done = true;
-        pasteCards();
-      }, PASTE_FALLBACK_MS);
-      return;
-    } else if (mod && key === "d") {
-      duplicate(selectedIds());
-    } else if (mod && !e.shiftKey && !e.altKey && key === "f") {
-      openFind();
-    } else if (!mod && !e.shiftKey && !e.altKey && (e.key === "Tab" || e.key === "Enter") && onCanvasOrCard(e.target)) {
-      const selected = nodesRef.current.filter((n) => n.selected);
-      const card = selected.length === 1 ? selected[0].data.node : undefined;
-      if (card?.type !== "text" || card.task || edgesRef.current.some((x) => x.selected)) return;
-      addMindMapCard(card.id, e.key === "Tab" ? "child" : "sibling");
-    } else return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
+  const { onCanvasKey } = useCanvasKeyHandler(s, flow, {
+    editDoc,
+    undoKey,
+    copyCards,
+    pasteCards,
+    duplicate,
+    selectedIds,
+    openFind,
+  });
 
   // Dragging a group carries the cards inside it, like Obsidian.
   const groupDrag = useRef<{

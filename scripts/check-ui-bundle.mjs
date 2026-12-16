@@ -118,6 +118,28 @@ export function findLookbehind(dist, allowances = ALLOWANCES) {
   return problems;
 }
 
+/** Source files only development and test builds may contain: the in-memory mock backend. */
+export const DEV_ONLY_SOURCE = /(^|\/)src\/ipc\/mock(\.ts|\/)/;
+/** The mock vault's path: production code has no reason to hold it. */
+export const DEV_ONLY_TEXT = '/mock/vault';
+
+/**
+ * Returns every chunk in `dist` built from the in-memory mock (by its source map) or holding the mock
+ * vault's path. ui/src/ipc/api.ts loads the mock only when `import.meta.env.DEV`, so a production
+ * build must contain none of it: shipped, it could stand in for a person's files.
+ */
+export function findDevOnlyCode(dist) {
+  const problems = [];
+  for (const file of scripts(dist).sort()) {
+    const name = relative(dist, file);
+    if (readFileSync(file, 'utf8').includes(DEV_ONLY_TEXT)) problems.push({ file: name, why: `contains "${DEV_ONLY_TEXT}"` });
+    let map;
+    try { map = JSON.parse(readFileSync(`${file}.map`, 'utf8')); } catch { continue; }
+    for (const source of map.sources ?? []) if (DEV_ONLY_SOURCE.test(source)) problems.push({ file: name, why: `built from ${source}` });
+  }
+  return problems;
+}
+
 /**
  * Moves every source map out of `dist` into `target` (emptied first), keeping relative paths. The
  * app embeds all of `dist`, and its maps were about a fifth of each download yet unusable without
@@ -157,5 +179,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exit(1);
   }
   console.log('UI bundle: no unguarded regex lookbehind.');
+  const devOnly = findDevOnlyCode(resolve(dist));
+  if (devOnly.length) {
+    console.error('Development-only code in the production UI bundle. Load it only when import.meta.env.DEV:');
+    for (const p of devOnly) console.error(`  ${p.file}: ${p.why}`);
+    process.exit(1);
+  }
+  console.log('UI bundle: no in-memory mock.');
   if (maps) console.log(`Moved ${moveMaps(resolve(dist), resolve(maps))} source maps out of the bundle to ${maps}.`);
 }

@@ -1,5 +1,6 @@
-// Typed access to the backend. Inside Tauri this goes through `invoke`; in a plain browser (UI
-// development and tests) it falls back to an in-memory mock vault.
+// Typed access to the backend. Inside Tauri this goes through `invoke`. Development and test builds
+// (the dev server, Playwright, Vitest) use the in-memory mock vault when run in a plain browser; a
+// production build has no mock at all and, outside Tauri, shows an error (see `noBackend`).
 
 import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject } from "./types";
 import { errorMessage, isCoreError } from "./types";
@@ -11,7 +12,6 @@ import {
   type VaultSession,
 } from "../state/vaultSession";
 import { commands, type MenuItemSync, type WorkflowApproval } from "./bindings";
-import { mockCommands, mockInvoke } from "./mock";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
 import type {
@@ -32,12 +32,44 @@ import type {
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+type Mock = typeof import("./mock");
+
+/** The in-memory mock backend, once loaded. Development and test builds outside Tauri start loading
+ *  it with this module; Vite replaces `import.meta.env.DEV` with false in a production build, so the
+ *  mock and everything it imports are left out of the shipped app. */
+let loadedMock: Mock | undefined;
+const loadingMock = !inTauri && import.meta.env.DEV ? import("./mock").then((m) => (loadedMock = m)) : undefined;
+
+/** A production build running outside Tauri: there is no backend, and main.tsx says so. */
+export const noBackend = !inTauri && !import.meta.env.DEV;
+
+function mock(): Promise<Mock> {
+  return loadingMock ?? Promise.reject(new Error("Mosaic has no backend outside its app"));
+}
+
+/** The mock's commands, named like the real ones. Once the mock has loaded they call it directly,
+ *  as a static import did, so the UI sees replies just as soon. */
+function mockBackend(): typeof commands {
+  type Command = (...args: unknown[]) => unknown;
+  const names = Object.keys(commands) as (keyof typeof commands)[];
+  return Object.fromEntries(
+    names.map((name) => [
+      name,
+      (...args: unknown[]) =>
+        loadedMock
+          ? (loadedMock.mockCommands[name] as Command)(...args)
+          : mock().then((m) => (m.mockCommands[name] as Command)(...args)),
+    ]),
+  ) as unknown as typeof commands;
+}
+
 /** The backend's commands, typed from Rust (./bindings.ts); the in-memory mock outside the app. */
-const cmd: typeof commands = inTauri ? commands : mockCommands;
+const cmd: typeof commands = inTauri ? commands : mockBackend();
 
 /** Adds a file from outside the vault (bytes sent raw, not as JSON). A taken name gets " 1", " 2"… */
 async function importFile(path: string, bytes: Uint8Array, generation = sessionGeneration()): Promise<Written> {
-  if (!inTauri) return mockInvoke("import_file", { path, bytes, generation }) as Promise<Written>;
+  if (!inTauri)
+    return (loadedMock ?? (await mock())).mockInvoke("import_file", { path, bytes, generation }) as Promise<Written>;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<Written>("import_file", bytes, {
     headers: { "x-path": encodeURIComponent(path), "x-generation": generation },
@@ -391,7 +423,7 @@ export const api = {
 
 /** Asks the user for a folder with the native dialog (or a prompt-free mock in the browser). */
 export async function pickFolder(title = "Open a folder as a vault"): Promise<string | null> {
-  if (!inTauri) return "/mock/vault";
+  if (!inTauri) return import.meta.env.DEV ? "/mock/vault" : null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ directory: true, multiple: false, title });
   return typeof picked === "string" ? picked : null;
@@ -428,7 +460,7 @@ export async function htmlPreviewDocumentUrl(
 }
 
 async function mockFileUrl(path: string): Promise<string> {
-  const { mockInvoke } = await import("./mock");
+  const { mockInvoke } = loadedMock ?? (await mock());
   const raw = (await mockInvoke("read_raw", { path })) as string;
   return raw.startsWith("data:") ? raw : `data:text/plain;charset=utf-8,${encodeURIComponent(raw)}`;
 }

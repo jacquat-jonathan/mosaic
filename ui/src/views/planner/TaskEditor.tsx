@@ -241,7 +241,26 @@ export function TaskEditor({
   known.current = latest;
   const fields = useRef<Fields>({ title, description, due, estimate });
   fields.current = { title, description, due, estimate };
-  const readOnly = !!task.archived_at || !!task.trashed_at;
+  /**
+   * The outermost task above this subtask that is archived or deleted: the subtask went to the
+   * Archive or Deleted view with it, and can be edited again once it is restored. (A task in an
+   * archived epic stays editable: archiving an epic leaves its tasks alone.)
+   */
+  const hiddenParent = useMemo(() => {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const seen = new Set<string>();
+    let found: PlannerTask | null = null;
+    for (
+      let up = task.parent_id ? byId.get(task.parent_id) : undefined;
+      up && !seen.has(up.id);
+      up = up.parent_id ? byId.get(up.parent_id) : undefined
+    ) {
+      seen.add(up.id);
+      if (up.archived_at || up.trashed_at) found = up;
+    }
+    return found;
+  }, [task.parent_id, tasks]);
+  const readOnly = !!task.archived_at || !!task.trashed_at || !!hiddenParent;
   const edited = !readOnly && differs(fields.current, fieldsOf(latest));
   const asking = useRef<Promise<boolean> | null>(null);
   const leave = (): Promise<boolean> => {
@@ -711,7 +730,7 @@ export function TaskEditor({
       </ul>
     );
   };
-  // Also archived or deleted with its epic or parent, which leaves the task itself editable.
+  // Also archived or deleted with its epic, which leaves the task itself editable (with its parent, it is read-only).
   const onBoard = !readOnly && (lifecycles.get(task.id) ?? "active") === "active";
   const disabled = busy || decision;
   return (
@@ -760,7 +779,16 @@ export function TaskEditor({
         </Notice>
       )}
       {error && <Notice tone="error">{error}</Notice>}
-      {readOnly && <Notice>{task.trashed_at ? "Deleted task" : "Archived task"}. Restore it to edit.</Notice>}
+      {hiddenParent ? (
+        <Notice>
+          {hiddenParent.id === task.parent_id
+            ? `Its parent task “${hiddenParent.title}” is`
+            : `“${hiddenParent.title}”, a task it sits under, is`}{" "}
+          {hiddenParent.trashed_at ? "deleted" : "archived"}. Restore the parent task to edit this subtask.
+        </Notice>
+      ) : (
+        readOnly && <Notice>{task.trashed_at ? "Deleted task" : "Archived task"}. Restore it to edit.</Notice>
+      )}
       <TextField
         ref={titleInput}
         label="Title"
@@ -975,7 +1003,17 @@ export function TaskEditor({
       </p>
       <ActivityTimeline kind="task" id={task.id} revision={task.revision} designSystem />
       <footer>
-        {task.trashed_at ? (
+        {hiddenParent ? (
+          // Restoring the subtask alone would be refused: it would stay hidden under its parent.
+          <Button
+            disabled={disabled}
+            onClick={() =>
+              void run(() => api.restorePlannerTask(hiddenParent.id, hiddenParent.revision, generation), true)
+            }
+          >
+            Restore parent task
+          </Button>
+        ) : task.trashed_at ? (
           <Button
             disabled={disabled}
             onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision, generation))}

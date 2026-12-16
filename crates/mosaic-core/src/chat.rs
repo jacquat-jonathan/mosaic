@@ -62,6 +62,10 @@ pub struct Launch<'a> {
     pub model: Option<&'a str>,
     /// A chat session to continue.
     pub resume: Option<&'a str>,
+    /// Save no session (`--no-session-persistence`): for a run in a folder of its own that is
+    /// removed afterwards, whose session nobody can continue and which would otherwise leave a
+    /// folder for it under `~/.claude/projects`.
+    pub ephemeral: bool,
 }
 
 /// Built-in tools Claude Code makes available at all (`--tools`): the rest don't exist in the run,
@@ -125,6 +129,9 @@ pub fn claude_args(launch: &Launch) -> Result<Vec<String>, String> {
     }
     if let Some(session) = launch.resume {
         args.push(format!("--resume={}", value("session", session)?));
+    }
+    if launch.ephemeral {
+        args.push("--no-session-persistence".into());
     }
     Ok(args)
 }
@@ -568,6 +575,7 @@ mod tests {
             shell: false,
             model,
             resume,
+            ephemeral: false,
         };
         let args = claude_args(&launch(false, Some("sonnet"), Some("abc"))).unwrap();
         for flag in [
@@ -798,6 +806,25 @@ mod tests {
     }
 
     #[test]
+    fn only_an_ephemeral_launch_saves_no_session() {
+        let args = |ephemeral| {
+            claude_args(&Launch {
+                mcp_config: "{}",
+                system_prompt: "p",
+                web: false,
+                shell: true,
+                model: None,
+                resume: None,
+                ephemeral,
+            })
+            .unwrap()
+        };
+        let flag = "--no-session-persistence".to_string();
+        assert!(args(true).contains(&flag));
+        assert!(!args(false).contains(&flag));
+    }
+
+    #[test]
     fn a_shell_run_gets_bash_and_nothing_else_of_claude_codes_own() {
         let args = |web, shell| {
             claude_args(&Launch {
@@ -807,6 +834,7 @@ mod tests {
                 shell,
                 model: None,
                 resume: None,
+                ephemeral: false,
             })
             .unwrap()
         };

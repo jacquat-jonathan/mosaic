@@ -831,6 +831,12 @@ button.secondary {
   color: var(--muted);
   font: 12px / 1.4 var(--font-ui);
 }
+/* Selected by Backspace or Delete next to it: the next press removes it. */
+.cm-ai-note.cm-ai-note-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
 .md-render .md-ai-note {
   display: block;
   margin: 0.5em 0;

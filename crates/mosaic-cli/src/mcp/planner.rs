@@ -884,7 +884,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Edit an app-owned planner task's title, description, due date, estimate or repeat rule. Pass the latest expected_revision from get/list; a stale revision returns conflict. This does not move, complete or archive the task. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Edit an app-owned planner task's title, description, due date, estimate or repeat rule. Pass the latest expected_revision from get/list; a stale revision returns conflict. This does not move, complete or archive the task. Refused (code invalid) while the task, or a task it sits under, is archived or in Trash: restore that task first. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
     )]
     async fn update_planner_task(
         &self,

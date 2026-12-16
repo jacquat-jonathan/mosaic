@@ -244,6 +244,14 @@ function plannerRecord(entity_kind: "epic" | "task" | "event", entity_id: string
     text: `${plannerNow()} | app | ${entity_kind} ${entity_id} | ${action} | ${summary}`,
   });
 }
+/** Like core's ensure_editable: no changes to a task that is, or sits under one that is, archived or trashed. */
+function mockEnsureEditable(id: string): void {
+  for (let task = plannerTasks.find((item) => item.id === id); task; ) {
+    if (task.archived_at || task.trashed_at)
+      throw err("invalid", "this task is archived or in Trash, or sits under a task that is; restore that task first");
+    task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
+  }
+}
 /** Like core's hidden_from_planning: the task, a parent task or its epic is archived or trashed. */
 function mockTaskHidden(id: string): boolean {
   for (let task = plannerTasks.find((item) => item.id === id); task; ) {
@@ -2009,6 +2017,7 @@ export const mockCommands: typeof commands = {
       if (!task) throw err("not_found", "Planner task not found");
       const input = a.input as UpdatePlannerTask;
       plannerConflict(task, input.expected_revision);
+      mockEnsureEditable(task.id);
       if (typeof input.title === "string" && !input.title.trim()) throw err("invalid", "Task title cannot be empty");
       const rule =
         typeof input.recurrence_rule === "string"
@@ -2042,6 +2051,7 @@ export const mockCommands: typeof commands = {
       const input = a.input as MovePlannerTask;
       if (Math.abs(input.position) > 2 ** 52) throw err("invalid", "Position is out of range");
       plannerConflict(task, input.expected_revision);
+      mockEnsureEditable(task.id);
       if ((task.status === "done") !== (input.status === "done"))
         throw err("invalid", "Use the complete or reopen operation when crossing the Done boundary");
       if (input.parent_id && task.recurrence_rule)
@@ -2108,6 +2118,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
+      mockEnsureEditable(task.id);
       if (task.status === "done") throw err("invalid", "task is already done");
       if (!a.allowIncompleteSubtasks) {
         // Like core: open subtasks at any depth, except under an archived or trashed one.
@@ -2190,6 +2201,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
+      mockEnsureEditable(task.id);
       const at = plannerNow();
       if (cmd === "planner_reopen_task") {
         if (task.status !== "done") throw err("invalid", "Only a done task can be reopened");
@@ -2278,6 +2290,7 @@ export const mockCommands: typeof commands = {
     const task = plannerTasks.find((item) => item.id === id);
     if (!task) throw err("not_found", "Planner task not found");
     plannerConflict(task, expectedRevision);
+    mockEnsureEditable(task.id);
     task.remind_at = remind_at;
     task.revision++;
     task.updated_at = plannerNow();

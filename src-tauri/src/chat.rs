@@ -415,6 +415,8 @@ fn chat_args(
         shell: false,
         model: model.filter(|m| !m.trim().is_empty()),
         resume: session.filter(|s| !s.is_empty()),
+        // A chat is continued later: its session is kept.
+        ephemeral: false,
     })
 }
 

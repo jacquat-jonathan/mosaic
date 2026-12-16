@@ -81,3 +81,85 @@ test("resizing from the left edge keeps the right edge, and a timing card re-lay
     `0 0 ${width} ${(await card(page, "t")).height}`,
   );
 });
+
+// Every kind of card shows its resize handles whole: a card's box clips what it holds, so the
+// handles sit outside it, and nothing drawn in a shape or group covers their inner half.
+const EVERY_KIND = (task: string) =>
+  JSON.stringify({
+    nodes: [
+      { id: "text", type: "text", text: "Text", x: 0, y: 0, width: 200, height: 100 },
+      { id: "file", type: "file", file: "Missing.md", x: 300, y: 0, width: 200, height: 100 },
+      { id: "link", type: "link", url: "https://link.invalid/", x: 600, y: 0, width: 200, height: 100 },
+      { id: "task", type: "text", text: "Task", task, x: 0, y: 250, width: 220, height: 120 },
+      { id: "sticky", type: "text", shape: "sticky", text: "Sticky", x: 300, y: 250, width: 160, height: 160 },
+      { id: "shape", type: "text", shape: "ellipse", text: "Shape", x: 550, y: 250, width: 160, height: 100 },
+      { id: "group", type: "group", label: "Group", x: 0, y: 500, width: 400, height: 200 },
+    ],
+    edges: [],
+  });
+
+test("every card's resize handles show whole and resize from their outer half", async ({ page }) => {
+  await page.goto("/");
+  await openMockVault(page);
+  await page.waitForFunction(() => "__mosaic" in window);
+  const task = (await page.evaluate(() =>
+    (window as unknown as Mosaic).__mosaic.mockInvoke("planner_create_task", {
+      input: {
+        epic_id: null,
+        parent_id: null,
+        title: "Task",
+        description: "",
+        status: "new",
+        due_date: null,
+        estimate_minutes: null,
+      },
+    }),
+  )) as { id: string };
+  await page.evaluate(async (content) => {
+    const m = (window as unknown as Mosaic).__mosaic;
+    await m.mockInvoke("write_file", { path: "Resize.canvas", content });
+    await m.useWorkspace.getState().open("Resize.canvas", { newTab: true });
+  }, EVERY_KIND(task.id));
+  await expect(page.locator(".canvas-task-card")).toBeVisible();
+
+  for (const id of ["text", "file", "link", "task", "sticky", "shape", "group"]) {
+    const node = page.locator(`.react-flow__node[data-id="${id}"]`);
+    // A group is picked by its edge: its inside lets clicks through to the canvas.
+    await node.click({ position: id === "group" ? { x: 30, y: 4 } : { x: 30, y: 30 } });
+    const handle = node.locator(".react-flow__resize-control.handle.bottom.right");
+    await expect(handle, id).toBeVisible();
+    // Each quarter of the handle, inside the card and out, is the handle itself and is painted.
+    const hits = await handle.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [0.2, 0.8].flatMap((fx) =>
+        [0.2, 0.8].map((fy) => {
+          const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
+          return hit === el;
+        }),
+      );
+    });
+    expect(hits, id).toEqual([true, true, true, true]);
+    const clipped = await handle.evaluate((el) => {
+      // No ancestor inside the node clips the handle.
+      for (let p = el.parentElement; p && !p.classList.contains("react-flow__node"); p = p.parentElement)
+        if (getComputedStyle(p).overflow !== "visible") return p.className;
+      return null;
+    });
+    expect(clipped, id).toBeNull();
+  }
+
+  // Dragged by the part of its corner handle outside the card, a text card and a task card grow.
+  for (const id of ["text", "task"]) {
+    const before = (await card(page, id)).width;
+    await page.locator(`[data-id="${id}"]`).click({ position: { x: 30, y: 30 } });
+    const box = (await page
+      .locator(`[data-id="${id}"] .react-flow__resize-control.handle.bottom.right`)
+      .boundingBox())!;
+    const [x, y] = [box.x + box.width * 0.85, box.y + box.height * 0.85];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 80, y + 40, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => (await card(page, id)).width, id).toBeGreaterThan(before + 40);
+  }
+});

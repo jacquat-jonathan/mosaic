@@ -2485,6 +2485,670 @@
           "error": "not_found"
         }
       ]
+    },
+    {
+      "name": "planner to-dos are added, ticked, renamed, removed and cleared",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": " Buy milk ",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "expect": {
+            "title": "Buy milk",
+            "task_id": null,
+            "position": 1024,
+            "revision": 1,
+            "completed_at": null,
+            "remind_at": null,
+            "section_id": null
+          },
+          "save": "milk"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "  ",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Write report",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "task"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "expect": {
+            "title": "",
+            "task_id": "$saved.task.id",
+            "position": 2048,
+            "revision": 1
+          },
+          "save": "linked"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Both",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "missing",
+              "section_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Shelved",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "shelved"
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.shelved.id",
+            "expectedRevision": 1
+          }
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.shelved.id",
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.linked.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Rename"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.milk.id",
+            "input": {
+              "expected_revision": 1,
+              "title": " Oat milk ",
+              "done": true
+            }
+          },
+          "expect": {
+            "title": "Oat milk",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.milk.id",
+            "input": {
+              "expected_revision": 1,
+              "done": false
+            }
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.milk.id",
+            "input": {
+              "expected_revision": 2,
+              "title": " "
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "missing",
+            "input": {
+              "expected_revision": 1,
+              "done": true
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Call",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "save": "call"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "input": {
+              "expected_revision": 1,
+              "done": true
+            }
+          },
+          "expect": {
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "input": {
+              "expected_revision": 2,
+              "done": false
+            }
+          },
+          "expect": {
+            "title": "Call",
+            "completed_at": null,
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.linked.id",
+            "input": {
+              "expected_revision": 1,
+              "done": true
+            }
+          },
+          "expect": {
+            "title": "",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "title": "Oat milk",
+              "revision": 2
+            },
+            {
+              "task_id": "$saved.task.id",
+              "revision": 2
+            },
+            {
+              "title": "Call",
+              "completed_at": null,
+              "position": 3072
+            }
+          ]
+        },
+        {
+          "cmd": "planner_clear_completed_todos",
+          "args": {},
+          "result": 2
+        },
+        {
+          "cmd": "planner_clear_completed_todos",
+          "args": {},
+          "result": 0
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "title": "Call",
+              "position": 3072,
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "expect": {
+            "position": 4096
+          }
+        },
+        {
+          "cmd": "planner_delete_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "expectedRevision": 2
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_delete_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "expectedRevision": 3
+          },
+          "result": null
+        },
+        {
+          "cmd": "planner_delete_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "expectedRevision": 3
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "task_id": "$saved.task.id",
+              "revision": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner to-do sections order to-dos, and removing one keeps its to-dos",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_todo_section",
+          "args": {
+            "title": " Home "
+          },
+          "expect": {
+            "title": "Home",
+            "position": 1024,
+            "revision": 1
+          },
+          "save": "home"
+        },
+        {
+          "cmd": "planner_create_todo_section",
+          "args": {
+            "title": "Work"
+          },
+          "expect": {
+            "title": "Work",
+            "position": 2048,
+            "revision": 1
+          },
+          "save": "work"
+        },
+        {
+          "cmd": "planner_create_todo_section",
+          "args": {
+            "title": " "
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "$saved.home.id",
+            "expectedRevision": 1,
+            "title": " Household "
+          },
+          "expect": {
+            "title": "Household",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "$saved.home.id",
+            "expectedRevision": 1,
+            "title": "Stale"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "$saved.home.id",
+            "expectedRevision": 1,
+            "title": " "
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1,
+            "title": "Gone"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 1,
+            "beforeId": "$saved.home.id"
+          },
+          "expect": [
+            {
+              "title": "Work",
+              "position": 1024,
+              "revision": 2
+            },
+            {
+              "title": "Household",
+              "position": 2048,
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2,
+            "beforeId": "missing"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 1,
+            "beforeId": null
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2,
+            "beforeId": "$saved.work.id"
+          },
+          "expect": [
+            {
+              "title": "Work",
+              "revision": 2
+            },
+            {
+              "title": "Household",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_todo_sections",
+          "args": {},
+          "expect": [
+            {
+              "title": "Work",
+              "position": 1024
+            },
+            {
+              "title": "Household",
+              "position": 2048
+            }
+          ]
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Laundry",
+              "task_id": null,
+              "section_id": "$saved.home.id"
+            }
+          },
+          "expect": {
+            "section_id": "$saved.home.id",
+            "position": 1024
+          },
+          "save": "laundry"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Email",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "expect": {
+            "section_id": null,
+            "position": 2048
+          },
+          "save": "email"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Nope",
+              "task_id": null,
+              "section_id": "missing"
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 1,
+            "beforeId": "$saved.laundry.id",
+            "sectionId": "$saved.work.id"
+          },
+          "expect": [
+            {
+              "title": "Email",
+              "section_id": "$saved.work.id",
+              "position": 1024,
+              "revision": 2
+            },
+            {
+              "title": "Laundry",
+              "section_id": "$saved.home.id",
+              "position": 2048,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.laundry.id",
+            "expectedRevision": 2,
+            "beforeId": "$saved.laundry.id",
+            "sectionId": "$saved.home.id"
+          },
+          "expect": [
+            {
+              "title": "Email",
+              "revision": 2
+            },
+            {
+              "title": "Laundry",
+              "position": 2048,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.laundry.id",
+            "expectedRevision": 2,
+            "beforeId": null,
+            "sectionId": null
+          },
+          "expect": [
+            {
+              "title": "Email",
+              "revision": 2
+            },
+            {
+              "title": "Laundry",
+              "section_id": null,
+              "position": 2048,
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 1,
+            "beforeId": null,
+            "sectionId": null
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 2,
+            "beforeId": null,
+            "sectionId": "missing"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 2,
+            "beforeId": "missing",
+            "sectionId": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_delete_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_delete_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2
+          },
+          "result": null
+        },
+        {
+          "cmd": "planner_delete_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "title": "Email",
+              "section_id": null,
+              "revision": 3
+            },
+            {
+              "title": "Laundry",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_todo_sections",
+          "args": {},
+          "expect": [
+            {
+              "title": "Household",
+              "revision": 3
+            }
+          ]
+        }
+      ]
     }
   ]
 }

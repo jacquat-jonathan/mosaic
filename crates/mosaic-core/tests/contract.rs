@@ -78,6 +78,46 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .trash_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        "planner_todos" => json!(ws.planner.todos()?),
+        "planner_create_todo" => json!(
+            ws.planner
+                .create_todo(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_todo" => json!(ws.planner.update_todo(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_move_todo" => json!(ws.planner.move_todo_to(
+            &s("id").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            s("sectionId").as_deref(),
+            s("beforeId").as_deref()
+        )?),
+        "planner_delete_todo" => {
+            ws.planner
+                .delete_todo(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?;
+            Value::Null
+        }
+        "planner_clear_completed_todos" => json!(ws.planner.clear_completed_todos()? as u32),
+        "planner_todo_sections" => json!(ws.planner.todo_sections()?),
+        "planner_create_todo_section" => {
+            json!(ws.planner.create_todo_section(&s("title").unwrap())?)
+        }
+        "planner_update_todo_section" => json!(ws.planner.update_todo_section(
+            &s("id").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            &s("title").unwrap()
+        )?),
+        "planner_move_todo_section" => json!(ws.planner.move_todo_section(
+            &s("id").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            s("beforeId").as_deref()
+        )?),
+        "planner_delete_todo_section" => {
+            ws.planner
+                .delete_todo_section(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?;
+            Value::Null
+        }
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

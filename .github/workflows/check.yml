@@ -67,31 +67,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install dependencies
-        run: |
-          bash scripts/check-toolchain.sh node
-          pnpm install --frozen-lockfile
-          git diff --exit-code -- Cargo.lock pnpm-lock.yaml
-      - name: Verify build input contracts
-        run: node --test scripts/build-inputs.test.mjs
-      - name: Test coverage policy and feedback
-        run: python3 -m unittest discover -s scripts/tests -p 'test_coverage_feedback.py'
-      - name: Test release invariants with disposable repositories
-        run: node --test scripts/tests/release-invariants.test.mjs
-      - name: Test CI workflow invariants
-        run: node --test scripts/tests/ci-workflows.test.mjs
-      - name: Check TypeScript
-        run: pnpm --dir ui lint
-      - name: Check formatting and lint
-        run: pnpm --dir ui check:biome
-      - name: Run unit and component tests with coverage
-        run: pnpm --dir ui coverage unit
+      - uses: ./.github/actions/setup-ui
+      # The same list as a local `bash scripts/check-ui.sh`, minus the browser tests (the E2E jobs).
+      - name: Run UI checks
+        env:
+          MOSAIC_COVERAGE: '1'
+        run: bash scripts/check-ui.sh unit
       - name: Verify lockfiles unchanged
         # Skipped when the job failed before its checkout, where git diff would only add noise.
         if: always() && hashFiles('Cargo.lock') != ''
@@ -134,17 +115,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install dependencies
-        run: |
-          bash scripts/check-toolchain.sh node
-          pnpm install --frozen-lockfile
-          git diff --exit-code -- Cargo.lock pnpm-lock.yaml
+      - uses: ./.github/actions/setup-ui
       - name: Show preinstalled Chrome
         if: matrix.browser == 'chrome'
         run: google-chrome --version
@@ -218,17 +189,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Install dependencies
-        run: |
-          bash scripts/check-toolchain.sh node
-          pnpm install --frozen-lockfile
-          git diff --exit-code -- Cargo.lock pnpm-lock.yaml
+      - uses: ./.github/actions/setup-ui
       - name: Download unit and E2E coverage maps
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -255,16 +216,16 @@ jobs:
     runs-on: macos-15
     # Also lints and tests the macOS-only Rust code, which the Linux Rust job does not compile.
     timeout-minutes: 75
+    env:
+      # tauri build sets this from tauri.conf.json's minimumSystemVersion. Setting it for the whole
+      # job, as the release workflows do, lets the bundle, sidecar, Clippy and test builds share
+      # their dependency builds instead of rebuilding everything above the C-compiled crates.
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - uses: ./.github/actions/setup-ui
       - name: Read pinned Rust version
         id: rust-version
         run: echo "version=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
@@ -275,11 +236,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: native-smoke
-      - name: Install dependencies
-        run: |
-          bash scripts/check-toolchain.sh node
-          pnpm install --frozen-lockfile
-          git diff --exit-code -- Cargo.lock pnpm-lock.yaml
       - name: Build production frontend and exercise packaged native host
         run: bash scripts/native-smoke.sh
       - name: Lint macOS-only Rust code

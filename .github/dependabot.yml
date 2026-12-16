@@ -2,7 +2,8 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The root covers .github/workflows; composite actions need their own entries.
+    directories: [/, /.github/actions/setup-ui]
     schedule:
       interval: weekly
   - package-ecosystem: cargo

@@ -2,7 +2,6 @@ import { flushSync } from "react-dom";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,7 +53,6 @@ import {
   TEXT_SIZES,
   newId,
   parseCanvas,
-  serializeCanvas,
   detectCanvasFormat,
   type CanvasDoc,
   type CanvasFormat,
@@ -80,14 +78,14 @@ import { vaultOperation } from "../../state/vaultSession";
 import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
-import { canvasFlows, flowsOf, highlight, hoverModeOf, parseFlows, type HoverMode } from "./flowHighlight";
+import { canvasFlows, flowsOf, highlight, parseFlows, type HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
 import { cardTaskFields, readingOrder } from "./cardTasks";
 import { useChat } from "../../state/chat";
 import { childPlacement, siblingPlacement } from "./mindMap";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
 import { moveCards, reorderNodes } from "./arrange";
-import { CANVAS_CLIP_TYPE, canvasClipboard, clipOf, clipText, copyOf, type CanvasClip } from "./history";
+import { CANVAS_CLIP_TYPE, canvasClipboard, clipOf, clipText, type CanvasClip } from "./history";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, type PaletteItem } from "./ShapePalette";
 import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
@@ -111,7 +109,6 @@ import {
   PRESENT_PADDING,
   TREE_DRAG,
   cardSizeFor,
-  commitDoc,
   defaultVerticalAlign,
   draggedMove,
   fileStamp,
@@ -120,14 +117,9 @@ import {
   lockFlags,
   paletteCard,
   parseHandle,
-  reconcileFlow,
-  showGrown,
   taskPair,
-  toFlow,
   toFlowEdge,
   withField,
-  withGrownOf,
-  withHeight,
   type FlowNode,
   type TaskPair,
 } from "./canvasModel";
@@ -136,6 +128,7 @@ import { NODE_TYPES } from "./cards/nodeTypes";
 import { CanvasTools } from "./CanvasTools";
 import { heightForText } from "./cards/TextCard";
 import { useCanvasState } from "./canvasState";
+import { useCanvasDoc } from "./useCanvasDoc";
 import { forgetCanvas, isLastCanvas, markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
@@ -215,11 +208,8 @@ function CanvasFlow({
     setStrayTasks,
     trashingStray,
     setTrashingStray,
-    typingRef,
     grownRef,
-    lastTypedRef,
     userSizedRef,
-    growCountRef,
     commitRef,
     onText,
     nodes,
@@ -241,41 +231,7 @@ function CanvasFlow({
     cardPaste,
     keyPaste,
   } = s;
-  // The file changed on disk (another app, an agent, Reload): take it into the open canvas, keeping
-  // the view, the selection and any card being edited, instead of starting the editor over.
-  const loaded = useRef(initial);
-  useLayoutEffect(() => {
-    if (loaded.current === initial) return;
-    loaded.current = initial;
-    docRef.current = initial;
-    history.clear();
-    // Tasks the reloaded canvas shows again are no longer off it.
-    const shown = new Set(initial.nodes.map((n) => n.task));
-    setStrayTasks((stray) => (stray.some((id) => shown.has(id)) ? stray.filter((id) => !shown.has(id)) : stray));
-    // Changed on disk: growth from now on is only shown, never written for this alone.
-    lastTypedRef.current = null;
-    const next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(initial, path, onText));
-    next.nodes = showGrown(next.nodes, grownRef.current);
-    nodesRef.current = next.nodes;
-    edgesRef.current = next.edges;
-    setNodes(next.nodes);
-    setEdges(next.edges);
-    setHoverMode(hoverModeOf(initial));
-  }, [
-    initial,
-    path,
-    onText,
-    history,
-    docRef,
-    setStrayTasks,
-    nodesRef,
-    edgesRef,
-    grownRef,
-    lastTypedRef,
-    setNodes,
-    setEdges,
-    setHoverMode,
-  ]);
+  const { onOverflow, showDoc, editDoc, addCopy, undoStep, redoStep } = useCanvasDoc(s, initial, path, format);
   const dark = useDark();
 
   // Hovering a card animates its connections in their direction of travel and dims the rest: the
@@ -440,64 +396,6 @@ function CanvasFlow({
     return [...seen.values()];
   }, [edges]);
 
-  /**
-   * Writes the current flow back to JSON Canvas, keeping unknown fields of existing items. `fold`
-   * names a card whose grown height is written even when nothing else changed (its text was just
-   * edited, and the growth joins that step).
-   */
-  const commit = useCallback(
-    (opts?: { fold?: string }) => {
-      const prev = docRef.current;
-      let next = commitDoc(prev, nodesRef.current, edgesRef.current);
-      // Grown heights don't count as a change: compare with the stored heights put back.
-      const grown = grownRef.current;
-      let base = next;
-      if (grown.size) {
-        const stored = new Map(prev.nodes.map((n) => [n.id, n]));
-        base = {
-          ...next,
-          nodes: next.nodes.map((n) => {
-            const g = grown.get(n.id);
-            const was = stored.get(n.id);
-            if (g === undefined || !was) return n;
-            // Resized by the person since it grew: that height is theirs.
-            if (n.height !== g) {
-              grown.delete(n.id);
-              return n;
-            }
-            return { ...n, height: was.height };
-          }),
-        };
-      }
-      const changed = serializeCanvas(base, format) !== serializeCanvas(prev, format);
-      const fold = opts?.fold !== undefined && grown.has(opts.fold);
-      if (!changed && !fold) {
-        typingRef.current = null;
-        return;
-      }
-      if (!changed) next = base.nodes === next.nodes ? next : withGrownOf(base, next, opts!.fold!);
-      // Task cards take their Board task's current title into the file, but only with a change the
-      // person made: opening, copying or undoing never writes the file for this alone.
-      const titles = changed ? liveTitles(next.nodes) : new Map<string, string>();
-      if (titles.size) {
-        next = { ...next, nodes: next.nodes.map((n) => (titles.has(n.id) ? { ...n, text: titles.get(n.id) } : n)) };
-        nodesRef.current = nodesRef.current.map((f) =>
-          titles.has(f.id) ? { ...f, data: { ...f.data, node: { ...f.data.node, text: titles.get(f.id) } } } : f,
-        );
-        setNodes(nodesRef.current);
-      }
-      // What was written isn't grown any more: it is the stored height now.
-      for (const n of next.nodes) if (grown.get(n.id) === n.height) grown.delete(n.id);
-      history.record(prev, typingRef.current);
-      if (typingRef.current === null || typingRef.current !== lastTypedRef.current) lastTypedRef.current = null;
-      typingRef.current = null;
-      docRef.current = next;
-      useWorkspace.getState().edit(path, serializeCanvas(next, format));
-    },
-    [path, format, history, docRef, nodesRef, edgesRef, grownRef, typingRef, lastTypedRef, setNodes],
-  );
-  commitRef.current = commit;
-
   const showMinimap = useSettings((s) => s.canvasMinimap);
   const snapToGrid = useSettings((s) => s.canvasSnapToGrid);
   const snapRef = useRef(snapToGrid);
@@ -543,77 +441,6 @@ function CanvasFlow({
       if (added.length) void flow.fitView({ nodes: added, padding: FIT_PADDING, duration: 0 });
     });
   };
-  /**
-   * A card's text needs the card to be `needed` px tall: grow it in the view (never below its size in the file). The
-   * file keeps its size until the person's next change, or right away when the text was just typed
-   * (then the growth is part of that typing step). Reporting the same need twice changes nothing.
-   */
-  const onOverflow = useCallback(
-    (id: string, needed: number) => {
-      if (presentingRef.current || userSizedRef.current.has(id)) return;
-      const count = growCountRef.current.get(id) ?? 0;
-      if (count >= 8) return;
-      const f = nodesRef.current.find((n) => n.id === id);
-      if (!f || !growsToFit(f.data.node)) return;
-      const height = f.height ?? f.measured?.height ?? f.data.node.height;
-      // Never smaller than the file says; a card that grew may shrink back (its text was edited, or
-      // the font arrived after the first measure).
-      const grown = Math.max(f.data.node.height, Math.ceil(needed / 4) * 4);
-      if (grown === height || (grown < height && !grownRef.current.has(id))) return;
-      if (grown === f.data.node.height) {
-        grownRef.current.delete(id);
-        nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
-        setNodes(nodesRef.current);
-        return;
-      }
-      growCountRef.current.set(id, count + 1);
-      grownRef.current.set(id, grown);
-      nodesRef.current = nodesRef.current.map((n) => (n.id === id ? withHeight(n, grown) : n));
-      setNodes(nodesRef.current);
-      if (lastTypedRef.current === id) {
-        typingRef.current = id;
-        commitRef.current({ fold: id });
-      }
-    },
-    [presentingRef, userSizedRef, growCountRef, nodesRef, grownRef, setNodes, lastTypedRef, typingRef, commitRef],
-  );
-
-  /** Shows and saves `doc` (an undo or redo step, or pasted cards); `select` picks the cards selected after. */
-  const showDoc = (doc: CanvasDoc, select?: ReadonlySet<string>) => {
-    docRef.current = doc;
-    // A new step (undo, redo, a menu action): later growth doesn't join the typing before it.
-    lastTypedRef.current = null;
-    let next = reconcileFlow({ nodes: nodesRef.current, edges: edgesRef.current }, toFlow(doc, path, onText));
-    next = { ...next, nodes: showGrown(next.nodes, grownRef.current) };
-    if (select)
-      next = {
-        nodes: next.nodes.map((n) => (!!n.selected === select.has(n.id) ? n : { ...n, selected: select.has(n.id) })),
-        edges: next.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
-      };
-    nodesRef.current = next.nodes;
-    edgesRef.current = next.edges;
-    setNodes(next.nodes);
-    setEdges(next.edges);
-    setHoverMode(hoverModeOf(doc));
-    useWorkspace.getState().edit(path, serializeCanvas(doc, format));
-  };
-
-  /**
-   * One change to the whole canvas (arrange, lock, layer order, text style): saved, shown, and one
-   * step for ⌘Z. The selection stays as it is unless `select` says otherwise.
-   */
-  const editDoc = (change: (doc: CanvasDoc) => CanvasDoc, select?: ReadonlySet<string>) => {
-    commitRef.current();
-    const before = docRef.current;
-    const changed = change(before);
-    if (serializeCanvas(changed, format) === serializeCanvas(before, format)) return;
-    // A change the person made, so task cards take their Board task's current title with it (one ⌘Z
-    // takes both back). Undo and redo go through showDoc alone and never write titles.
-    const next = withLiveTitles(changed);
-    history.record(before);
-    showDoc(next, select);
-  };
-  editDocRef.current = editDoc;
   // "Open as canvas" on an epic (state/epicCanvas.ts): the epic's missing task cards and arrows, added
   // as one ⌘Z step, also when this canvas was already open.
   const epicRequest = useEpicCanvasRequests((state) => state.requests[path]);
@@ -988,17 +815,6 @@ function CanvasFlow({
       };
     });
 
-  /** Adds a copy of `clip` (with new ids, moved by `offset`) and selects it. */
-  const addCopy = (clip: CanvasClip, offset: { x: number; y: number }) => {
-    commitRef.current();
-    const before = docRef.current;
-    const copy = copyOf(clip, offset);
-    history.record(before);
-    showDoc(
-      withLiveTitles({ ...before, nodes: [...before.nodes, ...copy.nodes], edges: [...before.edges, ...copy.edges] }),
-      new Set(copy.nodes.map((n) => n.id)),
-    );
-  };
   const selectedIds = () => new Set(nodesRef.current.filter((n) => n.selected).map((n) => n.id));
   const duplicate = (ids: ReadonlySet<string>) => {
     commitRef.current();
@@ -1101,37 +917,6 @@ function CanvasFlow({
     editDoc((doc) => ({ ...doc, nodes: [...doc.nodes, ...cards] }), new Set(cards.map((c) => c.id)));
   };
 
-  /**
-   * After an undo or redo from `before` to `after`: an undo that takes the cards of tasks made here
-   * off the canvas says those tasks are still on the Board (undo changes only the canvas), and the
-   * notice forgets each task a card shows again.
-   */
-  const noticeStrayTasks = (before: CanvasDoc, after: CanvasDoc, undone: boolean) => {
-    const shown = (doc: CanvasDoc) => new Set(doc.nodes.flatMap((n) => (typeof n.task === "string" ? [n.task] : [])));
-    const now = shown(after);
-    const was = shown(before);
-    const gone = undone ? [...madeTasks.current].filter((id) => was.has(id) && !now.has(id)) : [];
-    setStrayTasks((stray) => {
-      const next = [...new Set([...stray, ...gone])].filter((id) => !now.has(id));
-      return next.length === stray.length && next.every((id, i) => id === stray[i]) ? stray : next;
-    });
-  };
-  const undoStep = () => {
-    commitRef.current();
-    const before = docRef.current;
-    const doc = history.undo(before);
-    if (!doc) return;
-    showDoc(doc);
-    noticeStrayTasks(before, doc, true);
-  };
-  const redoStep = () => {
-    commitRef.current();
-    const before = docRef.current;
-    const doc = history.redo(before);
-    if (!doc) return;
-    showDoc(doc);
-    noticeStrayTasks(before, doc, false);
-  };
   /**
    * Moves the tasks of the notice to the Board's trash (archiving them first, as the Board does),
    * where they can be restored. Redo would bring back cards of tasks in the trash: it is forgotten,

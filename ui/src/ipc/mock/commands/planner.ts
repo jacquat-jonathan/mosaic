@@ -37,6 +37,14 @@ import {
   plusDays,
 } from "../planner";
 
+/** Like core: an epic's colour is trimmed and must be 1–64 bytes. */
+function mockEpicColor(value: string) {
+  const color = value.trim();
+  const bytes = new TextEncoder().encode(color).length;
+  if (bytes === 0 || bytes > 64) throw err("invalid", "Epic color must be 1–64 characters");
+  return color;
+}
+
 export const plannerCommands = {
   plannerSummary: async (generation) => {
     checkGeneration(generation);
@@ -90,13 +98,15 @@ export const plannerCommands = {
       const input = a.input as CreatePlannerEpic,
         title = input.title.trim();
       if (!title) throw err("invalid", "Epic title cannot be empty");
+      const color = mockEpicColor(input.color);
       const at = plannerNow(),
         epic: PlannerEpic = {
           id: nextPlannerId("epic"),
           title,
           description: input.description,
-          color: input.color,
-          position: (M.plannerEpics.at(-1)?.position ?? 0) + 1024,
+          color,
+          // Like core: after the highest position, which isn't the last epic once they're reordered.
+          position: Math.max(0, ...M.plannerEpics.map((item) => item.position)) + 1024,
           revision: 1,
           created_at: at,
           updated_at: at,
@@ -119,12 +129,11 @@ export const plannerCommands = {
       if (typeof input.position === "number" && Math.abs(input.position) > 2 ** 52)
         throw err("invalid", "Position is out of range");
       plannerConflict(epic, input.expected_revision);
-      if (typeof input.title === "string") {
-        if (!input.title.trim()) throw err("invalid", "Epic title cannot be empty");
-        epic.title = input.title.trim();
-      }
+      if (typeof input.title === "string" && !input.title.trim()) throw err("invalid", "Epic title cannot be empty");
+      const color = typeof input.color === "string" ? mockEpicColor(input.color) : epic.color;
+      if (typeof input.title === "string") epic.title = input.title.trim();
       if (typeof input.description === "string") epic.description = input.description;
-      if (typeof input.color === "string") epic.color = input.color;
+      epic.color = color;
       if (input.before_id)
         epic.position = plannerPlaceBefore(
           M.plannerEpics.filter((item) => item.id !== epic.id),

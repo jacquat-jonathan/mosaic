@@ -33,7 +33,6 @@ import type {
   UpdatePlannerEvent,
   UpdatePlannerTask,
   UpdatePlannerWorkSession,
-  Version,
   GraphEdge,
   GraphNode,
   TemplateConfig,
@@ -49,7 +48,7 @@ import { dailyDate, dailyPath, fillTemplate } from "../daily";
 import { openSubtaskCount } from "../views/planner/plannerModel";
 import { nextOccurrence, normalizeTaskRule } from "../views/planner/taskRepeat";
 import { parseTaskLine, taskStatus } from "../taskMarks";
-import { M, DEFAULT_ROOT, type MockVersion } from "./mock/state";
+import { M, DEFAULT_ROOT } from "./mock/state";
 import { cmds, setCommands } from "./mock/registry";
 import { cancelEcho, mockSession, emit } from "./mock/events";
 import {
@@ -73,6 +72,7 @@ import {
   notInMock,
 } from "./mock/files";
 import { mockInvoke } from "./mock/invoke";
+import { track, keepBefore } from "./mock/history";
 export { bindingCall, mockCommandTable } from "./mock/registry";
 export { mockExternalDirectory, mockHiddenFile } from "./mock/files";
 export { mockInvoke } from "./mock/invoke";
@@ -651,29 +651,6 @@ function cancelFakeUpdate() {
   M.updateRunning = false;
   emit("update-log", "Cancelling…");
   emit("update-done", { ok: false, cancelled: true, error: "Update cancelled." });
-}
-function track(path: string, action: Version["action"], content: string | null, extra: Partial<MockVersion> = {}) {
-  M.versions.push({
-    id: M.nextVersion++,
-    path,
-    time: Date.now(),
-    source: "app",
-    actor: null,
-    action,
-    hash: content === null ? "" : hash(content),
-    size: content?.length ?? 0,
-    from_path: null,
-    content,
-    ...extra,
-  });
-}
-/** Like `History::keep_before`: before a file's first tracked change, or a change made outside
- *  history, its current text is kept so the change can be undone. */
-function keepBefore(path: string) {
-  const current = files.get(path);
-  if (!current) return;
-  const last = M.versions.filter((v) => v.path === path).pop();
-  if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
 }
 const mockDay = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

@@ -15,8 +15,9 @@ import { pathToFileURL } from 'node:url';
 export const ALLOWANCES = [
   {
     // Feature-detects lookbehind in a try/catch and picks lookbehind-free rules when unsupported.
+    // 18.4.1 added the autolink protocol guard `(?<![a-zA-Z])`, chosen behind the same check.
     package: 'marked',
-    patterns: ['(?<=1)(?<!1)', '(?<!1)`', '(?<!`)()', '(?<![^\\\\s*_~(])www'],
+    patterns: ['(?<=1)(?<!1)', '(?<!1)`', '(?<!`)()', '(?<![^\\\\s*_~(])www', '(?<![a-zA-Z])'],
   },
   {
     // Built inside try/catch blocks with lookbehind-free fallbacks (flow scalars, block scalar ends).

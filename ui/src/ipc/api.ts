@@ -32,25 +32,33 @@ import type {
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-/** The in-memory mock backend, loaded on first use. Vite replaces `import.meta.env.DEV` with false in
- *  a production build, so the mock and everything it imports are left out of the shipped app. */
-const loadMock = import.meta.env.DEV ? () => import("./mock") : null;
+type Mock = typeof import("./mock");
+
+/** The in-memory mock backend, once loaded. Development and test builds outside Tauri start loading
+ *  it with this module; Vite replaces `import.meta.env.DEV` with false in a production build, so the
+ *  mock and everything it imports are left out of the shipped app. */
+let loadedMock: Mock | undefined;
+const loadingMock = !inTauri && import.meta.env.DEV ? import("./mock").then((m) => (loadedMock = m)) : undefined;
 
 /** A production build running outside Tauri: there is no backend, and main.tsx says so. */
 export const noBackend = !inTauri && !import.meta.env.DEV;
 
-function mock() {
-  if (!loadMock) throw new Error("Mosaic has no backend outside its app");
-  return loadMock();
+function mock(): Promise<Mock> {
+  return loadingMock ?? Promise.reject(new Error("Mosaic has no backend outside its app"));
 }
 
-/** The mock's commands, named like the real ones and loaded when first called. */
+/** The mock's commands, named like the real ones. Once the mock has loaded they call it directly,
+ *  as a static import did, so the UI sees replies just as soon. */
 function mockBackend(): typeof commands {
+  type Command = (...args: unknown[]) => unknown;
   const names = Object.keys(commands) as (keyof typeof commands)[];
   return Object.fromEntries(
     names.map((name) => [
       name,
-      async (...args: unknown[]) => ((await mock()).mockCommands[name] as (...a: unknown[]) => unknown)(...args),
+      (...args: unknown[]) =>
+        loadedMock
+          ? (loadedMock.mockCommands[name] as Command)(...args)
+          : mock().then((m) => (m.mockCommands[name] as Command)(...args)),
     ]),
   ) as unknown as typeof commands;
 }
@@ -60,7 +68,8 @@ const cmd: typeof commands = inTauri ? commands : mockBackend();
 
 /** Adds a file from outside the vault (bytes sent raw, not as JSON). A taken name gets " 1", " 2"… */
 async function importFile(path: string, bytes: Uint8Array, generation = sessionGeneration()): Promise<Written> {
-  if (!inTauri) return (await mock()).mockInvoke("import_file", { path, bytes, generation }) as Promise<Written>;
+  if (!inTauri)
+    return (loadedMock ?? (await mock())).mockInvoke("import_file", { path, bytes, generation }) as Promise<Written>;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<Written>("import_file", bytes, {
     headers: { "x-path": encodeURIComponent(path), "x-generation": generation },
@@ -451,7 +460,7 @@ export async function htmlPreviewDocumentUrl(
 }
 
 async function mockFileUrl(path: string): Promise<string> {
-  const { mockInvoke } = await mock();
+  const { mockInvoke } = loadedMock ?? (await mock());
   const raw = (await mockInvoke("read_raw", { path })) as string;
   return raw.startsWith("data:") ? raw : `data:text/plain;charset=utf-8,${encodeURIComponent(raw)}`;
 }

@@ -86,14 +86,28 @@ export const eventsCommands = {
   plannerEvents: async (includeArchived, includeTrashed, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { includeArchived, includeTrashed };
-    return M.plannerEvents
-      .filter(
-        (event) =>
-          !event.series_id &&
-          (a.includeArchived || !event.archived_at || event.trashed_at) &&
-          (a.includeTrashed || !event.trashed_at),
-      )
-      .map((event) => structuredClone(event));
+    return (
+      M.plannerEvents
+        .filter(
+          (event) =>
+            !event.series_id &&
+            (a.includeArchived || !event.archived_at || event.trashed_at) &&
+            (a.includeTrashed || !event.trashed_at),
+        )
+        // Like core: by start, then id.
+        .sort((x, y) =>
+          x.start_value < y.start_value
+            ? -1
+            : x.start_value > y.start_value
+              ? 1
+              : x.id < y.id
+                ? -1
+                : x.id > y.id
+                  ? 1
+                  : 0,
+        )
+        .map((event) => structuredClone(event))
+    );
   },
   plannerCreateEvent: async (input, generation) => {
     checkGeneration(generation);

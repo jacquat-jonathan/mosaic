@@ -157,6 +157,31 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             &s("occurrenceKey").unwrap(),
             serde_json::from_value(a["input"].clone()).unwrap()
         )?),
+        "append_file" => json!(ws.files.append(&path(), &s("content").unwrap())?),
+        "make_dir" => {
+            ws.files.mkdir(&path())?;
+            Value::Null
+        }
+        "copy_path" => json!(ws.files.copy(&s("from").unwrap(), &s("to").unwrap())?),
+        "delete_path" => {
+            ws.files.delete(&path())?;
+            Value::Null
+        }
+        // As the app's commands: hidden entries only while "Show hidden files" is on.
+        "list_dir" => {
+            let (dir, recursive) = (s("dir").unwrap(), a["recursive"].as_bool().unwrap());
+            if a["includeHidden"].as_bool().unwrap() && ws.vault_preferences()?.show_hidden_files {
+                json!(ws.files.list_with_hidden(&dir, recursive)?)
+            } else {
+                json!(ws.files.list(&dir, recursive)?)
+            }
+        }
+        "read_hidden_file" => {
+            if !ws.vault_preferences()?.show_hidden_files {
+                return Err(Error::Denied("show hidden files is off".into()));
+            }
+            json!(ws.files.read_hidden(&path())?)
+        }
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

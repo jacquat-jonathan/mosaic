@@ -4315,6 +4315,267 @@
           "error": "invalid"
         }
       ]
+    },
+    {
+      "name": "files are appended to, copied, listed and deleted, and folders made",
+      "files": {
+        "Notes/A.md": "# A\nfirst",
+        "Notes/Sub/B.md": "b\n"
+      },
+      "steps": [
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "Notes/A.md",
+            "content": "second"
+          },
+          "expect": {
+            "path": "Notes/A.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Notes/A.md"
+          },
+          "expect": {
+            "content": "# A\nfirst\nsecond"
+          }
+        },
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "Notes/Sub/B.md",
+            "content": "more"
+          },
+          "expect": {
+            "path": "Notes/Sub/B.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Notes/Sub/B.md"
+          },
+          "expect": {
+            "content": "b\nmore"
+          }
+        },
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "Inbox.md",
+            "content": "idea"
+          },
+          "expect": {
+            "path": "Inbox.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Inbox.md"
+          },
+          "expect": {
+            "content": "idea"
+          }
+        },
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "../Outside.md",
+            "content": "x"
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Projects/2099"
+          },
+          "result": null
+        },
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Projects"
+          },
+          "result": null
+        },
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Notes/A.md"
+          },
+          "error": "already_exists"
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": false,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Notes",
+              "name": "Notes",
+              "is_dir": true,
+              "kind": null
+            },
+            {
+              "path": "Projects",
+              "name": "Projects",
+              "is_dir": true,
+              "kind": null
+            },
+            {
+              "path": "Inbox.md",
+              "name": "Inbox.md",
+              "is_dir": false,
+              "kind": "markdown",
+              "size": 4
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Projects",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Projects/2099",
+              "name": "2099",
+              "is_dir": true,
+              "kind": null
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Notes",
+            "recursive": true,
+            "includeHidden": true
+          },
+          "expect": [
+            {
+              "path": "Notes/Sub",
+              "is_dir": true
+            },
+            {
+              "path": "Notes/Sub/B.md",
+              "name": "B.md",
+              "is_dir": false,
+              "kind": "markdown",
+              "size": 6
+            },
+            {
+              "path": "Notes/A.md",
+              "is_dir": false,
+              "size": 16
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Missing",
+            "recursive": false,
+            "includeHidden": false
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Notes/A.md",
+            "to": "Copy.md"
+          },
+          "expect": {
+            "path": "Copy.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Copy.md"
+          },
+          "expect": {
+            "content": "# A\nfirst\nsecond"
+          }
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Notes/A.md",
+            "to": "Inbox.md"
+          },
+          "error": "already_exists"
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Missing.md",
+            "to": "Other.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Notes",
+            "to": "Notes copy"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Notes/Sub"
+          },
+          "result": null
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Notes",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Notes/A.md",
+              "name": "A.md",
+              "is_dir": false
+            }
+          ]
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Notes/Sub/B.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": ""
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/settings.json"
+          },
+          "error": "denied"
+        }
+      ]
     }
   ]
 }

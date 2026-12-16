@@ -66,12 +66,6 @@
     "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only."
   },
   "not_contracted": {
-    "append_file": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "copy_path": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "delete_path": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "make_dir": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "list_dir": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "read_hidden_file": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "restore_version": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "version_content": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "ai_activity": "Core behaviour with a mock re-implementation that no scenario checks yet.",

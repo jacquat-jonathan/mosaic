@@ -427,7 +427,7 @@ impl PlannerStore {
             "created",
             &format!("Created task {:?}", task.title),
             None,
-            Some(serde_json::to_value(&task).unwrap()),
+            Some(&task),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -485,8 +485,8 @@ impl PlannerStore {
             &at,
             "updated",
             &updated_summary(&before, &after),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -523,8 +523,8 @@ impl PlannerStore {
             &at,
             "updated",
             &summary,
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -687,8 +687,8 @@ impl PlannerStore {
                 &at,
                 "moved",
                 &summary,
-                Some(serde_json::to_value(previous).unwrap()),
-                Some(serde_json::to_value(&after).unwrap()),
+                Some(previous),
+                Some(&after),
             )?;
         }
         bump_store_revision(&tx, &at)?;
@@ -789,8 +789,8 @@ impl PlannerStore {
                     Some(&format!(
                         "task {id} was completed and its future sessions were set to be cancelled"
                     )),
-                    Some(serde_json::json!({"task_id": id, "state": "planned"})),
-                    Some(serde_json::json!({"task_id": id, "state": "cancelled"})),
+                    Some(&serde_json::json!({"task_id": id, "state": "planned"})),
+                    Some(&serde_json::json!({"task_id": id, "state": "cancelled"})),
                 )?;
             }
         }
@@ -807,8 +807,8 @@ impl PlannerStore {
                 after.title,
                 status_label(before.status)
             ),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         changed.extend(unblock_dependents(
             &tx,
@@ -846,8 +846,8 @@ impl PlannerStore {
             &at,
             "reopened",
             &format!("Reopened task {:?} (status done -> new)", after.title),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -931,8 +931,8 @@ impl PlannerStore {
             &at,
             action,
             &format!("{} task {:?}", capitalize(action), after.title),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         let mut changed = vec![id.to_string()];
         if action != "restored" {
@@ -1019,8 +1019,8 @@ impl PlannerStore {
                 "Task {:?} now waits on task {:?}",
                 after.title, blocker.title
             ),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -1062,8 +1062,8 @@ impl PlannerStore {
                 "Task {:?} no longer waits on task {:?}",
                 after.title, blocker_title
             ),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -1172,8 +1172,8 @@ pub(super) fn unblock_dependents(
                 after.title
             ),
             Some(reason),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         unblocked.push(dependent);
     }
@@ -1216,7 +1216,7 @@ fn repeat_completed(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Vec<Stri
                     "Didn't create the next repeat of task {:?}: {why}",
                     task.title
                 ),
-                None,
+                None::<&serde_json::Value>,
                 None,
             )?;
             return Ok(Vec::new());
@@ -1255,7 +1255,7 @@ fn repeat_completed(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Vec<Stri
         ),
         Some(&because),
         None,
-        Some(serde_json::to_value(&next).unwrap()),
+        Some(&next),
     )?;
     let mut created = vec![next_id.clone()];
     let subtasks: Vec<(String, String, Option<i64>, i64)> = {
@@ -1303,7 +1303,7 @@ fn repeat_completed(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Vec<Stri
             ),
             Some(&because),
             None,
-            Some(serde_json::to_value(&sub).unwrap()),
+            Some(&sub),
         )?;
         created.push(sub_id);
     }

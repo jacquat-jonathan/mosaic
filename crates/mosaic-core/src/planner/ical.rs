@@ -1408,8 +1408,8 @@ impl PlannerStore {
                         "Imported occurrence {}",
                         link_key.as_deref().unwrap_or_default()
                     ),
-                    Some(serde_json::to_value(&before).unwrap()),
-                    Some(serde_json::to_value(&after).unwrap()),
+                    Some(&before),
+                    Some(&after),
                 )?;
             } else if candidate.recurrence_key.is_none() {
                 series_ids.insert(candidate.source_uid.clone(), event.id.clone());
@@ -1441,7 +1441,7 @@ impl PlannerStore {
                 "imported",
                 "Imported iCalendar event",
                 None,
-                Some(serde_json::to_value(&event).unwrap()),
+                Some(&event),
             )?;
             imported_event_ids.push(event.id);
         }

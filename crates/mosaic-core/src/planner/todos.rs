@@ -206,7 +206,7 @@ impl PlannerStore {
             "created",
             &format!("Added {}", todo_label(&tx, &todo)),
             None,
-            snapshot(&todo),
+            snapshot(&todo).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -253,8 +253,8 @@ impl PlannerStore {
             &at,
             "updated",
             &format!("{what} {}", todo_label(&tx, &after)),
-            snapshot(&before),
-            snapshot(&after),
+            snapshot(&before).as_ref(),
+            snapshot(&after).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -294,8 +294,8 @@ impl PlannerStore {
                 },
                 todo_label(&tx, &after)
             ),
-            snapshot(&before),
-            snapshot(&after),
+            snapshot(&before).as_ref(),
+            snapshot(&after).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -373,8 +373,8 @@ impl PlannerStore {
             &at,
             "moved",
             &format!("{verb} {}", todo_label(&tx, &after)),
-            snapshot(&moved_before),
-            snapshot(&after),
+            snapshot(&moved_before).as_ref(),
+            snapshot(&after).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         let list = all_todos(&tx)?;
@@ -412,7 +412,7 @@ impl PlannerStore {
             "created",
             &format!("Created to-do section {:?}", section.title),
             None,
-            section_snapshot(&section),
+            section_snapshot(&section).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -443,8 +443,8 @@ impl PlannerStore {
             &at,
             "updated",
             &format!("Renamed to-do section {:?}", after.title),
-            section_snapshot(&before),
-            section_snapshot(&after),
+            section_snapshot(&before).as_ref(),
+            section_snapshot(&after).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -497,8 +497,8 @@ impl PlannerStore {
             &at,
             "moved",
             &format!("Reordered to-do section {:?}", after.title),
-            section_snapshot(&moved_before),
-            section_snapshot(&after),
+            section_snapshot(&moved_before).as_ref(),
+            section_snapshot(&after).as_ref(),
         )?;
         bump_store_revision(&tx, &at)?;
         let list = all_sections(&tx)?;
@@ -524,7 +524,7 @@ impl PlannerStore {
             &at,
             "deleted",
             &format!("Removed to-do section {:?}", before.title),
-            section_snapshot(&before),
+            section_snapshot(&before).as_ref(),
             None,
         )?;
         tx.execute("DELETE FROM todo_sections WHERE id = ?1", [id])
@@ -546,7 +546,7 @@ impl PlannerStore {
             &at,
             "deleted",
             &format!("Removed {}", todo_label(&tx, &before)),
-            snapshot(&before),
+            snapshot(&before).as_ref(),
             None,
         )?;
         tx.execute("DELETE FROM todos WHERE id = ?1", [id])
@@ -569,7 +569,7 @@ impl PlannerStore {
                 &at,
                 "deleted",
                 &format!("Cleared completed {}", todo_label(&tx, &todo)),
-                snapshot(&todo),
+                snapshot(&todo).as_ref(),
                 None,
             )?;
         }

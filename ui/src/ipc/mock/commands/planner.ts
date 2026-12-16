@@ -23,6 +23,7 @@ import {
   plannerChanged,
   plannerRecord,
   mockEnsureEditable,
+  mockEnsurePlanningDestination,
   mockTaskHidden,
   plannerTaskCopy,
   mockTaskRule,
@@ -270,6 +271,7 @@ export const plannerCommands = {
       if (parent && parent.epic_id !== input.epic_id) throw err("invalid", "A subtask must use its parent's epic");
       const recurrence_rule = mockTaskRule(input.recurrence_rule);
       if (recurrence_rule && input.parent_id) throw err("invalid", ONLY_TOP_LEVEL_REPEATS);
+      mockEnsurePlanningDestination(input.epic_id, input.parent_id);
       const at = plannerNow(),
         task: PlannerTask = {
           id: nextPlannerId("task"),
@@ -355,6 +357,8 @@ export const plannerCommands = {
       mockEnsureEditable(task.id);
       if ((task.status === "done") !== (input.status === "done"))
         throw err("invalid", "Use the complete or reopen operation when crossing the Done boundary");
+      if (input.epic_id && !M.plannerEpics.some((epic) => epic.id === input.epic_id && !epic.trashed_at))
+        throw err("not_found", "Planner epic not found");
       if (input.parent_id && task.recurrence_rule)
         throw err("invalid", "a repeating task can't become a sub-task; turn off repeating first");
       const descendants = new Set<string>();
@@ -376,6 +380,9 @@ export const plannerCommands = {
       const parent = input.parent_id ? M.plannerTasks.find((item) => item.id === input.parent_id) : null;
       if (input.parent_id && !parent) throw err("not_found", "Planner parent task not found");
       if (parent && parent.epic_id !== input.epic_id) throw err("invalid", "A subtask must use its parent's epic");
+      // Like core: reordering or changing status where the task already is stays allowed.
+      if ((input.epic_id ?? null) !== task.epic_id || (input.parent_id ?? null) !== task.parent_id)
+        mockEnsurePlanningDestination(input.epic_id, input.parent_id);
       const at = plannerNow();
       // Subtasks only change, and get a new revision, when they follow their parent to another epic.
       if (input.epic_id === task.epic_id) descendants.clear();

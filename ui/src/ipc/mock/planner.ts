@@ -82,6 +82,17 @@ export function mockTaskHidden(id: string): boolean {
   }
   return false;
 }
+/** Like core's ensure_planning_destination: a task can't be put into an archived epic, or under a
+ *  task that is hidden from planning. */
+export function mockEnsurePlanningDestination(epicId: string | null | undefined, parentId: string | null | undefined) {
+  if (epicId && M.plannerEpics.find((epic) => epic.id === epicId)?.archived_at)
+    throw err("invalid", "cannot put a task in an archived epic; restore the epic first");
+  if (parentId && mockTaskHidden(parentId))
+    throw err(
+      "invalid",
+      "cannot put a task under a task that is archived or trashed, or sits under one; restore that task first",
+    );
+}
 /** A copy of a planner task to hand out: its `blocked_by` list isn't shared with the store. */
 export const plannerTaskCopy = (task: PlannerTask): PlannerTask => ({
   ...task,

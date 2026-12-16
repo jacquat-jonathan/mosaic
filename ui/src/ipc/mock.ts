@@ -50,6 +50,7 @@ import type { TemplateConfig, TemplateRequest } from "./types";
 import { dailyDate, dailyPath, fillTemplate } from "../daily";
 import { openSubtaskCount } from "../views/planner/plannerModel";
 import { nextOccurrence, normalizeTaskRule } from "../views/planner/taskRepeat";
+import { parseTaskLine, taskStatus } from "../taskMarks";
 
 interface MockFile {
   content: string;
@@ -781,7 +782,7 @@ let chatRuns = 0;
 const mockDay = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-/** Checkbox tasks of a note, like the core's parser (crates/mosaic-core/src/parse.rs), simplified. */
+/** Checkbox tasks of a note, like the core's parser (crates/mosaic-core/src/parse.rs), simplified: no fences. */
 function mockTasks(path: string, content: string) {
   const out: {
     path: string;
@@ -794,15 +795,15 @@ function mockTasks(path: string, content: string) {
   }[] = [];
   const stack: { indent: number; line: number }[] = [];
   content.split("\n").forEach((l, i) => {
-    const m = /^(\s*)[-*+] \[(.)\](?: (.*))?$/.exec(l);
+    const m = parseTaskLine(l);
     if (!m) return;
-    const indent = m[1].replace(/\t/g, "    ").length;
+    const indent = m.indent.replace(/\t/g, "    ").length;
     while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
-    const text = (m[3] ?? "").trim();
+    const text = m.text;
     out.push({
       path,
       line: i + 1,
-      mark: m[2],
+      mark: m.mark,
       text,
       depth: stack.length,
       parent: stack[stack.length - 1]?.line ?? null,
@@ -818,8 +819,6 @@ const mockWorkflow = (text: string, mark: string): WorkflowState => {
   const annotation = /<!--\s*mosaic:state=([\w-]+)\s*-->/.exec(text)?.[1];
   return WORKFLOW_STATES.some((s) => s.id === annotation && s.id !== "done") ? (annotation as WorkflowState) : "new";
 };
-const taskStatus = (mark: string) =>
-  mark === "x" || mark === "X" ? "done" : mark === ">" ? "moved" : mark === "-" ? "cancelled" : "open";
 
 /** Like `VaultPreferences::daily_date`: the day a note's file name stands for, if any. */
 function dailyOf(p: string) {

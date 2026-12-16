@@ -1,5 +1,5 @@
 {
-  "about": "Markdown parsing cases shared by crates/mosaic-core/src/parse.rs and ui/src/parse.test.ts, so the Rust parser and the UI's copies of its patterns can't drift apart. `wikiInner` and `lineTags` run on both sides (parse.rs split_wiki_inner and tags_in; links.ts parseWikiLink, WIKI_RE and TAG_RE). `aiNotes` runs on both sides (parse.rs is_ai_note; aiNotes.ts aiNoteText): whether a line is a note for the AI. `notes` runs whole notes through parse.rs only, because the UI reads links, tags and tasks from the index rather than parsing notes itself. Add a case here, not in one suite.",
+  "about": "Markdown parsing cases shared by crates/mosaic-core/src/parse.rs and ui/src/parse.test.ts, so the Rust parser and the UI's copies of its patterns can't drift apart. `wikiInner` and `lineTags` run on both sides (parse.rs split_wiki_inner and tags_in; links.ts parseWikiLink, WIKI_RE and TAG_RE). `aiNotes` runs on both sides (parse.rs is_ai_note; aiNotes.ts aiNoteText): whether a line is a note for the AI. `taskLines` runs on both sides (parse.rs TASK and query.rs task_status; taskMarks.ts parseTaskLine and taskStatus): which lines are tasks, with which mark and status. `notes` runs whole notes through parse.rs only, because the UI reads links, tags and tasks from the index rather than parsing notes itself. Add a case here, not in one suite.",
   "wikiInner": [
     { "why": "plain target", "inner": "Plan", "target": "Plan", "heading": null, "block": null, "alias": null },
     { "why": "alias", "inner": "Plan|the plan", "target": "Plan", "heading": null, "block": null, "alias": "the plan" },
@@ -84,5 +84,25 @@
     { "why": "another kind of comment", "line": "<!-- note: not for the AI -->", "note": false },
     { "why": "AI: in capitals", "line": "<!-- AI: shout -->", "note": false },
     { "why": "an unclosed comment", "line": "<!-- ai: never closed", "note": false }
+  ],
+  "taskLines": [
+    { "why": "an open task", "line": "- [ ] Write the plan", "task": { "mark": " ", "text": "Write the plan", "status": "open" } },
+    { "why": "done", "line": "- [x] Shipped", "task": { "mark": "x", "text": "Shipped", "status": "done" } },
+    { "why": "done in capitals, with a star bullet", "line": "* [X] Shipped", "task": { "mark": "X", "text": "Shipped", "status": "done" } },
+    { "why": "moved to another day", "line": "+ [>] Call the bank", "task": { "mark": ">", "text": "Call the bank", "status": "moved" } },
+    { "why": "cancelled, in an ordered list", "line": "1. [-] Old idea", "task": { "mark": "-", "text": "Old idea", "status": "cancelled" } },
+    { "why": "any other mark is open", "line": "2) [/] Half done", "task": { "mark": "/", "text": "Half done", "status": "open" } },
+    { "why": "indented with a tab", "line": "\t- [ ] Sub-task", "task": { "mark": " ", "text": "Sub-task", "status": "open" } },
+    { "why": "tabs around the box", "line": "-\t[x]\tTabbed", "task": { "mark": "x", "text": "Tabbed", "status": "done" } },
+    { "why": "no text", "line": "- [ ]", "task": { "mark": " ", "text": "", "status": "open" } },
+    { "why": "text is trimmed", "line": "- [ ]   Spaced   ", "task": { "mark": " ", "text": "Spaced", "status": "open" } },
+    { "why": "a due date stays in the text", "line": "- [ ] Pay 📅 2026-10-05", "task": { "mark": " ", "text": "Pay 📅 2026-10-05", "status": "open" } },
+    { "why": "an empty box is no task", "line": "- [] Not a task", "task": null },
+    { "why": "two characters in the box", "line": "- [xx] Not a task", "task": null },
+    { "why": "no space after the bullet", "line": "-[ ] Not a task", "task": null },
+    { "why": "no space after the box", "line": "- [ ]Not a task", "task": null },
+    { "why": "no bullet", "line": "[ ] Not a task", "task": null },
+    { "why": "in a quote", "line": "> - [ ] Quoted", "task": null },
+    { "why": "a plain bullet", "line": "- Just a bullet", "task": null }
   ]
 }

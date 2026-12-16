@@ -111,7 +111,7 @@ fn ensure_integrity(conn: &Connection, path: &Path) -> Result<()> {
         Ok(())
     } else {
         Err(Error::Planner {
-            code: "planner_corrupt",
+            code: crate::error::ErrorCode::PlannerCorrupt,
             message: format!(
                 "planner database {} failed its integrity check: {result}",
                 path.display()
@@ -126,7 +126,7 @@ fn migrate(conn: &mut Connection, existed: bool, backup_path: &Path) -> Result<(
         .map_err(sql_error)?;
     if version > SCHEMA_VERSION {
         return Err(Error::Planner {
-            code: "planner_newer_schema",
+            code: crate::error::ErrorCode::PlannerNewerSchema,
             message: format!(
                 "planner schema {version} is newer than supported schema {SCHEMA_VERSION}"
             ),

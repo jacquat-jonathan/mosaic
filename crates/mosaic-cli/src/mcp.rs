@@ -61,7 +61,7 @@ fn ok<T: Serialize>(value: T) -> ToolResult {
 /// The one-time refusal after the app switched vaults (see `MosaicMcp::switched`).
 fn vault_changed(from: &std::path::Path, to: &std::path::Path) -> String {
     serde_json::json!({
-        "code": "vault_changed",
+        "code": mosaic_core::error::ErrorCode::VaultChanged.as_str(),
         "from": from.display().to_string(),
         "to": to.display().to_string(),
         "message": format!(

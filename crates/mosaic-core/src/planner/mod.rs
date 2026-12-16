@@ -787,7 +787,7 @@ pub(super) fn sql_error(error: rusqlite::Error) -> Error {
         Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
     ) {
         return Error::Planner {
-            code: "planner_corrupt",
+            code: crate::error::ErrorCode::PlannerCorrupt,
             message: error.to_string(),
         };
     }

@@ -14,7 +14,8 @@
     "io",
     "planner_corrupt",
     "planner_newer_schema",
-    "planner_unavailable"
+    "planner_unavailable",
+    "vault_changed"
   ],
   "scenarios": [
     {

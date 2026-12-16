@@ -2125,6 +2125,366 @@
           ]
         }
       ]
+    },
+    {
+      "name": "planner epics are created in order, reordered and edited",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "  Launch ",
+              "description": "Ship it",
+              "color": "blue"
+            }
+          },
+          "expect": {
+            "title": "Launch",
+            "description": "Ship it",
+            "color": "blue",
+            "position": 1024,
+            "revision": 1,
+            "archived_at": null,
+            "trashed_at": null
+          },
+          "save": "a"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Docs",
+              "description": "",
+              "color": "green"
+            }
+          },
+          "expect": {
+            "title": "Docs",
+            "position": 2048,
+            "revision": 1
+          },
+          "save": "b"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "   ",
+              "description": "",
+              "color": "blue"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "No colour",
+              "description": "",
+              "color": "  "
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 1,
+              "before_id": "$saved.a.id"
+            }
+          },
+          "expect": {
+            "title": "Docs",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Docs"
+            },
+            {
+              "title": "Launch",
+              "revision": 1
+            }
+          ]
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Later",
+              "description": "",
+              "color": "teal"
+            }
+          },
+          "expect": {
+            "title": "Later",
+            "position": 2048,
+            "revision": 1
+          }
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "title": " Launch v2 ",
+              "color": "red"
+            }
+          },
+          "expect": {
+            "title": "Launch v2",
+            "description": "Ship it",
+            "color": "red",
+            "position": 1024,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Stale"
+            }
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "title": " "
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "missing",
+            "input": {
+              "expected_revision": 1,
+              "title": "Gone"
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Docs"
+            },
+            {
+              "title": "Launch v2",
+              "revision": 2
+            },
+            {
+              "title": "Later"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner epics are archived before Trash and archiving unblocks waiting tasks",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Old",
+              "description": "",
+              "color": "grey"
+            }
+          },
+          "save": "epic"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Blocker",
+              "description": "",
+              "status": "new",
+              "epic_id": "$saved.epic.id",
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "blocker"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Waiter",
+              "description": "",
+              "status": "blocked",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "waiter"
+        },
+        {
+          "cmd": "planner_add_task_dependency",
+          "args": {
+            "taskId": "$saved.waiter.id",
+            "blockedBy": "$saved.blocker.id"
+          }
+        },
+        {
+          "cmd": "planner_trash_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 1
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_archive_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "title": "Old",
+            "revision": 2,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Old",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Waiter",
+              "status": "new",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_archive_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_trash_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 2
+          },
+          "expect": {
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": true
+          },
+          "expect": [
+            {
+              "title": "Old",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 3
+          },
+          "expect": {
+            "revision": 4,
+            "archived_at": null,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Old",
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_epic",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1
+          },
+          "error": "not_found"
+        }
+      ]
     }
   ]
 }

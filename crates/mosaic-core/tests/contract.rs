@@ -54,6 +54,30 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .restore_task(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        "planner_epics" => json!(ws.planner.epics(
+            a["includeArchived"].as_bool().unwrap_or(false),
+            a["includeTrashed"].as_bool().unwrap_or(false)
+        )?),
+        "planner_create_epic" => json!(
+            ws.planner
+                .create_epic(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_epic" => json!(ws.planner.update_epic(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_archive_epic" => json!(
+            ws.planner
+                .archive_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_restore_epic" => json!(
+            ws.planner
+                .restore_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_trash_epic" => json!(
+            ws.planner
+                .trash_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

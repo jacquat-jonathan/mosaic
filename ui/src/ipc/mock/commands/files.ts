@@ -1,0 +1,472 @@
+// The mock's file, template, vault, bookmark and version commands.
+
+import type { FileContent, TemplateConfig, TemplateRequest } from "../../types";
+import type { commands } from "../../bindings";
+import { kindOf } from "../../kinds";
+import { linkTextFor, parseWikiLink, resolveLink } from "../../../links";
+import { defaultTemplateConfig, inFolder, templateDefault } from "../../../templates";
+import { fillTemplate } from "../../../daily";
+import { M } from "../state";
+import { mockSession, emit } from "../events";
+import {
+  files,
+  dirs,
+  storedPath,
+  isHiddenMockPath,
+  showHiddenOn,
+  normShown,
+  listShown,
+  addParents,
+  err,
+  norm,
+  hash,
+  list,
+  exists,
+  write,
+  checkGeneration,
+  fileEntries,
+  notInMock,
+} from "../files";
+import { mockInvoke } from "../invoke";
+import { track, keepBefore } from "../history";
+import { mockDay } from "../days";
+import { vaultName } from "../vault";
+
+export const filesCommands = {
+  createVault: async (parent, name) => {
+    const a: Record<string, unknown> = { parent, name };
+    M.opened = true;
+    return { root: `${String(a.parent)}/${String(a.name)}`, name: String(a.name) };
+  },
+  recentVaults: async () => {
+    return [
+      { root: "/mock/vault", name: "Mock vault", exists: true },
+      { root: "/mock/Work notes", name: "Work notes", exists: true },
+      { root: "/Volumes/USB/Old vault", name: "Old vault", exists: false },
+    ];
+  },
+  forgetVault: async (_path) => {
+    return null;
+  },
+  getBookmarks: async () => {
+    return M.bookmarks;
+  },
+  setBookmarks: async (paths, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { paths };
+    M.bookmarks = [...(a.paths as string[])];
+    return null;
+  },
+  toggleBookmarks: async (paths, generation) => {
+    checkGeneration(generation);
+    // Like core's `toggle_bookmarks`: one update of the stored list, entries kept as
+    // `add_bookmark` keeps them, and only what is added must exist.
+    const key = (p: string) =>
+      p.startsWith("search:")
+        ? `search:${p.slice(7).trim()}`
+        : p.startsWith("query:")
+          ? `query:${p.slice(6).trim()}`
+          : storedPath(norm(p));
+    const keys = paths.map(key);
+    const all = keys.every((k) => M.bookmarks.includes(k));
+    if (!all)
+      for (const [i, k] of keys.entries()) {
+        if (M.bookmarks.includes(k)) continue;
+        if (!k || k === "search:" || k === "query:") throw err("invalid_path", `cannot bookmark "${paths[i]}"`);
+        if (!k.startsWith("search:") && !k.startsWith("query:") && !exists(k))
+          throw err("not_found", `not found: ${k}`);
+      }
+    M.bookmarks = all
+      ? M.bookmarks.filter((b) => !keys.includes(b))
+      : [...M.bookmarks, ...keys.filter((k) => !M.bookmarks.includes(k))];
+    return [...M.bookmarks];
+  },
+  copyPath: async (from, to, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { from, to };
+    {
+      const from = files.get(norm(a.from));
+      if (!from) throw err("not_found", `not found: ${norm(a.from)}`);
+      const to = norm(a.to);
+      if (exists(to)) throw err("already_exists", `already exists: ${to}`);
+      return write(to, from.content);
+    }
+  },
+  currentVault: async () => {
+    return M.opened ? { root: M.mockRoot, name: vaultName(), session: mockSession() } : null;
+  },
+  lastVault: async () => {
+    return null;
+  },
+  listDir: async (dir, recursive, includeHidden) => {
+    const a: Record<string, unknown> = { dir, recursive, includeHidden };
+    if (a.includeHidden && showHiddenOn()) return listShown(normShown(a.dir), Boolean(a.recursive));
+    return list(norm(a.dir), Boolean(a.recursive));
+  },
+  readHiddenFile: async (path) => {
+    if (!showHiddenOn()) throw err("denied", "Turn on Show hidden files and folders in Settings to view hidden files");
+    const p = normShown(path);
+    if (!isHiddenMockPath(p)) throw err("invalid_path", `${p} is not a hidden path`);
+    const content = M.hiddenFiles.get(p);
+    if (content === undefined) throw err("not_found", `not found: ${p}`);
+    const kind = kindOf(p);
+    const out: FileContent = {
+      path: p,
+      kind: kind === "other" ? "text" : kind,
+      size: content.length,
+      mtime: 0,
+      hash: hash(content),
+      content: ["image", "pdf"].includes(kind) ? null : content,
+    };
+    return out;
+  },
+  readFile: async (path) => {
+    const a: Record<string, unknown> = { path };
+    {
+      const p = norm(a.path);
+      const f = files.get(p);
+      if (!f) throw err("not_found", `not found: ${p}`);
+      if (f.unreadable) throw err("io", "Indexed file became a directory");
+      const kind = kindOf(p);
+      const text = !["image", "pdf", "other"].includes(kind);
+      const out: FileContent = {
+        path: p,
+        kind,
+        size: f.content.length,
+        mtime: f.mtime,
+        hash: hash(f.content),
+        content: text ? f.content : null,
+      };
+      return out;
+    }
+  },
+  createFile: async (path, content, generation) => {
+    const a: Record<string, unknown> = { path, content };
+    checkGeneration(generation);
+    {
+      const p = norm(a.path);
+      if (exists(p)) throw err("already_exists", `already exists: ${p}`);
+      return write(p, String(a.content ?? ""));
+    }
+  },
+  templateConfig: async () => {
+    return M.templateConfigs.get(M.mockRoot) ?? defaultTemplateConfig();
+  },
+  vaultPreferences: async () => {
+    {
+      const { DEFAULT_VAULT_PREFS } = await import("../../../state/vaultPreferences");
+      return { ...DEFAULT_VAULT_PREFS, ...M.vaultPreferences.get(M.mockRoot) };
+    }
+  },
+  setVaultPreferences: async (patch, generation) => {
+    const a: Record<string, unknown> = { patch };
+    checkGeneration(generation);
+    M.vaultPreferences.set(M.mockRoot, { ...M.vaultPreferences.get(M.mockRoot), ...(a.patch as object) });
+    emit("settings-changed", {});
+    return null;
+  },
+  setTemplateConfig: async (config, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { config };
+    {
+      const c = a.config as TemplateConfig;
+      if (c.version !== 1 || !c.folder || c.folder.includes(".."))
+        throw err("invalid", "Choose a valid Templates folder");
+      if (new Set(c.rules.map((r) => r.folder.toLowerCase())).size !== c.rules.length)
+        throw err("invalid", "Each folder needs one template rule");
+      if (
+        c.rules.some(
+          (r) => r.template && (!inFolder(r.template, c.folder) || !r.template.toLowerCase().endsWith(".md")),
+        )
+      )
+        throw err("invalid", "Defaults must reference Markdown files inside the Templates folder");
+      M.templateConfigs.set(M.mockRoot, structuredClone(c));
+      emit("settings-changed", {});
+      return null;
+    }
+  },
+  listTemplates: async (path) => {
+    const a: Record<string, unknown> = { path };
+    {
+      const c = M.templateConfigs.get(M.mockRoot) ?? defaultTemplateConfig();
+      return {
+        templates: [...files.keys()]
+          .filter((p) => p.endsWith(".md") && inFolder(p, c.folder))
+          .sort()
+          .map((path) => ({ path, name: path.split("/").pop() ?? path })),
+        default: a.path ? templateDefault(c, String(a.path)) : { template: null, rule_folder: null },
+      };
+    }
+  },
+  renderTemplate: async (request) => {
+    const a: Record<string, unknown> = { request };
+    {
+      const r = a.request as TemplateRequest,
+        c = M.templateConfigs.get(M.mockRoot) ?? defaultTemplateConfig();
+      const path = norm(r.path);
+      if (!path.toLowerCase().endsWith(".md")) throw err("invalid_path", "A note needs a .md extension");
+      if (r.blank && r.template) throw err("invalid", "Choose a template or Blank");
+      const resolved = r.blank
+        ? { template: null, rule_folder: null }
+        : r.template
+          ? { template: r.template, rule_folder: null }
+          : templateDefault(c, path);
+      let source = "",
+        sourceHash: string | null = null;
+      if (resolved.template) {
+        if (!inFolder(resolved.template, c.folder))
+          throw err("invalid", "Choose a template inside the Templates folder");
+        const f = files.get(resolved.template);
+        if (!f) throw err("not_found", `Template missing: ${resolved.template}`);
+        source = f.content;
+        sourceHash = hash(source);
+        if (r.expected_template_hash && sourceHash !== r.expected_template_hash)
+          throw err("conflict", "Template changed; refresh the preview");
+      }
+      const d = new Date(r.timestamp ?? Date.now()),
+        title = path.split("/").pop()!.slice(0, -3);
+      const context = {
+        title,
+        date: mockDay(d),
+        time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
+        weekday: d.toLocaleDateString("en-US", { weekday: "long" }),
+        timestamp: r.timestamp ?? d.toISOString(),
+      };
+      const content = fillTemplate(
+        source.replace(/\{\{\s*title\s*\}\}/g, () => title),
+        d,
+      );
+      return {
+        path,
+        content,
+        template: resolved.template,
+        template_hash: sourceHash,
+        rule_folder: resolved.rule_folder,
+        context,
+      };
+    }
+  },
+  createNote: async (request, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { request };
+    {
+      const p = (await mockInvoke("render_template", a)) as import("../../types").TemplatePreview;
+      if (exists(p.path)) throw err("already_exists", `already exists: ${p.path}`);
+      const out = write(p.path, p.content);
+      track(p.path, "created", p.content);
+      return { ...out, template: p.template, rule_folder: p.rule_folder };
+    }
+  },
+  templateStarters: async () => {
+    return Object.entries({
+      Meeting: ["Participants", "Purpose", "Agenda", "Notes", "Decisions", "Actions"],
+      Retro: ["Context", "What went well", "What to improve", "Themes", "Agreed actions"],
+      Project: ["Purpose", "Outcomes", "Scope", "Stakeholders", "Milestones", "Decisions", "Risks", "Next actions"],
+      Analysis: ["Question", "Context", "Evidence", "Assumptions", "Options", "Recommendation", "Open questions"],
+      Brainstorm: ["Prompt", "Constraints", "Ideas", "Themes", "Promising directions", "Next experiments"],
+    }).map(([name, sections]) => [
+      `${name}.md`,
+      `# {{title}}\n\nDate: {{date}}\n\n${sections.map((s) => `## ${s}\n`).join("\n")}\n`,
+    ]);
+  },
+  writeFile: async (path, content, expectedHash, generation) => {
+    const a: Record<string, unknown> = { path, content, expectedHash };
+    checkGeneration(generation);
+    {
+      const p = norm(a.path);
+      const cur = files.get(p);
+      // Like the core: a hash says which version the edit is based on, so a missing file is gone.
+      if (a.expectedHash && !cur) throw err("not_found", `not found: ${p}`);
+      if (a.expectedHash && cur && hash(cur.content) !== a.expectedHash) {
+        throw { code: "conflict", message: `file changed: ${p}`, current_hash: hash(cur.content) };
+      }
+      keepBefore(p);
+      const out = write(p, String(a.content ?? ""));
+      track(p, cur ? "edited" : "created", String(a.content ?? ""));
+      return out;
+    }
+  },
+  appendFile: async (path, content, generation) => {
+    checkGeneration(generation);
+    const p = norm(path);
+    const existed = files.has(p);
+    const cur = files.get(p)?.content ?? "";
+    const next = `${cur && !cur.endsWith("\n") ? `${cur}\n` : cur}${content}`;
+    const out = write(p, next);
+    track(p, existed ? "edited" : "created", next);
+    return out;
+  },
+  makeDir: async (path, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { path };
+    {
+      const p = norm(a.path);
+      dirs.add(p);
+      addParents(p);
+      return null;
+    }
+  },
+  renamePath: async (from, to, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { from, to };
+    {
+      const from = storedPath(norm(a.from));
+      const to = norm(a.to);
+      if (!exists(from)) throw err("not_found", `not found: ${from}`);
+      if (exists(to) && from.toLowerCase() !== to.toLowerCase()) throw err("already_exists", `already exists: ${to}`);
+      if (to.startsWith(`${from}/`)) throw err("invalid_path", `cannot move ${from} into itself`);
+      const move = (p: string) => (p === from ? to : `${to}${p.slice(from.length)}`);
+      const under = (p: string) => p === from || p.startsWith(`${from}/`);
+      const c = M.templateConfigs.get(M.mockRoot);
+      if (c) {
+        if (under(c.folder)) c.folder = move(c.folder);
+        for (const r of c.rules) {
+          if (under(r.folder)) r.folder = move(r.folder);
+          if (r.template && under(r.template)) r.template = move(r.template);
+        }
+      }
+      const preferences = M.vaultPreferences.get(M.mockRoot);
+      if (preferences) {
+        for (const key of [
+          "agents_folder",
+          "daily_folder",
+          "daily_template",
+          "new_note_folder",
+          "attachment_folder",
+          "startup_note",
+        ]) {
+          const value = preferences[key];
+          if (typeof value === "string" && under(value)) preferences[key] = move(value);
+        }
+        const colors = preferences.folder_colors as Record<string, string> | undefined;
+        if (colors)
+          preferences.folder_colors = Object.fromEntries(
+            Object.entries(colors).map(([path, color]) => [under(path) ? move(path) : path, color]),
+          );
+      }
+      const before = fileEntries();
+      for (const [p, f] of [...files])
+        if (under(p)) {
+          files.delete(p);
+          files.set(move(p), f);
+        }
+      for (const d of [...dirs])
+        if (under(d)) {
+          dirs.delete(d);
+          dirs.add(move(d));
+        }
+      addParents(to);
+      track(to, "renamed", null, { from_path: from });
+      // Like the core: wiki links that pointed at a moved file follow it (shortest text that resolves),
+      // and a link the move would turn to another note of the same name keeps its note.
+      const after = fileEntries();
+      const back = (p: string) => (p === to ? from : p.startsWith(`${to}/`) ? `${from}${p.slice(to.length)}` : p);
+      const updated: string[] = [];
+      const failed: { path: string; error: string }[] = [];
+      for (const [path, f] of files) {
+        if (!path.toLowerCase().endsWith(".md")) continue;
+        const text = f.content.replace(/(!?\[\[)([^\]\n]+)(\]\])/g, (whole, open, inner, close) => {
+          const target = parseWikiLink(inner).target;
+          const old = resolveLink(target, before, back(path));
+          const meant = old && under(old) ? move(old) : old;
+          if (!meant || resolveLink(target, after, path) === meant) return whole;
+          return `${open}${linkTextFor(meant, after, path)}${inner.slice(inner.indexOf(target) + target.length)}${close}`;
+        });
+        if (text !== f.content) {
+          if (f.unreadable) {
+            failed.push({ path, error: "io: indexed file became a directory" });
+            continue;
+          }
+          write(path, text);
+          track(path, "edited", text);
+          updated.push(path);
+        }
+      }
+      return {
+        path: to,
+        updated_links_in: updated,
+        ...(failed.length ? { failed_links_in: failed } : {}),
+        review: null,
+      };
+    }
+  },
+  deletePath: async (path, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { path };
+    {
+      const p = storedPath(norm(a.path));
+      if (!exists(p)) throw err("not_found", `not found: ${p}`);
+      const under = (x: string) => x === p || x.startsWith(`${p}/`);
+      for (const k of [...files.keys()])
+        if (under(k)) {
+          track(k, "deleted", files.get(k)!.content);
+          files.delete(k);
+        }
+      for (const d of [...dirs]) if (under(d)) dirs.delete(d);
+      return null;
+    }
+  },
+  fileHistory: async (path) => {
+    const a: Record<string, unknown> = { path };
+    return M.versions
+      .filter((v) => v.path === norm(a.path))
+      .reverse()
+      .map(({ content: _c, ...v }) => v);
+  },
+  versionContent: async (id) => {
+    const a: Record<string, unknown> = { id };
+    return M.versions.find((v) => v.id === a.id)?.content ?? "";
+  },
+  restoreVersion: async (path, id, expectedHash, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { path, id, expectedHash };
+    {
+      const p = norm(a.path);
+      const content = M.versions.find((v) => v.id === a.id)?.content ?? "";
+      const out = write(p, content);
+      track(p, "restored", content);
+      return out;
+    }
+  },
+  undoChange: async (id, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { id };
+    {
+      const v = M.versions.find((x) => x.id === a.id);
+      if (!v) throw err("not_found", "change not found");
+      const cur = files.get(v.path);
+      if (v.action === "created") files.delete(v.path);
+      else if (v.action === "deleted") write(v.path, v.content ?? "");
+      else {
+        if (cur && hash(cur.content) !== v.hash)
+          throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };
+        const prev = M.versions.filter((x) => x.path === v.path && x.id < v.id && x.content !== null).pop();
+        if (!prev) throw err("invalid", "no earlier version");
+        write(v.path, prev.content ?? "");
+        track(v.path, "restored", prev.content);
+      }
+      return v.path;
+    }
+  },
+  absolutePath: async (path) => {
+    const a: Record<string, unknown> = { path };
+    return `/mock/vault/${norm(a.path)}`;
+    // The mock's renames always finish.
+  },
+  openInDefaultApp: async () => notInMock("open_in_default_app"),
+  revealInFinder: async () => notInMock("reveal_in_finder"),
+  // Nothing to drag out to outside the app.
+  dragOutAttach: async () => null,
+  dragOutDetach: async () => true,
+  dragOutEnd: async () => {},
+  unfinishedRenames: async () => {
+    return [];
+  },
+  fixLinks: async (id, generation) => {
+    checkGeneration(generation);
+    const a: Record<string, unknown> = { id };
+    throw err("invalid", `there is no unfinished move ${a.id}`);
+  },
+  assetPath: async () => notInMock("asset_path"),
+  htmlPreviewDocument: async () => notInMock("html_preview_document"),
+} satisfies Partial<typeof commands>;

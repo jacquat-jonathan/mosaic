@@ -226,16 +226,24 @@ export const filesCommands = {
     const a: Record<string, unknown> = { config };
     {
       const c = a.config as TemplateConfig;
-      if (c.version !== 1 || !c.folder || c.folder.includes(".."))
-        throw err("invalid", "Choose a valid Templates folder");
-      if (new Set(c.rules.map((r) => r.folder.toLowerCase())).size !== c.rules.length)
-        throw err("invalid", "Each folder needs one template rule");
-      if (
-        c.rules.some(
-          (r) => r.template && (!inFolder(r.template, c.folder) || !r.template.toLowerCase().endsWith(".md")),
+      // Like core's TemplateConfig::validate, in its order: a path that isn't a vault path at all
+      // is "invalid_path", one that isn't written the way it's stored is "invalid".
+      if (c.version !== 1)
+        throw err("invalid", "Unsupported template settings version; repair in Settings › Templates");
+      if (!c.folder || norm(c.folder) !== c.folder) throw err("invalid_path", "Choose a non-root Templates folder");
+      const seen = new Set<string>();
+      for (const r of c.rules) {
+        if (norm(r.folder) !== r.folder || seen.has(r.folder.toLowerCase()))
+          throw err("invalid", "Each folder needs one valid template rule");
+        seen.add(r.folder.toLowerCase());
+        if (
+          r.template &&
+          (norm(r.template) !== r.template ||
+            !inFolder(r.template, c.folder) ||
+            !r.template.toLowerCase().endsWith(".md"))
         )
-      )
-        throw err("invalid", "Defaults must reference Markdown files inside the Templates folder");
+          throw err("invalid", "Defaults must reference Markdown files inside the Templates folder");
+      }
       M.templateConfigs.set(M.mockRoot, structuredClone(c));
       emit("settings-changed", {});
       return null;

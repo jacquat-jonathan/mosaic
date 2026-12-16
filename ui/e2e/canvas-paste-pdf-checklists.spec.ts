@@ -109,6 +109,7 @@ const holdBackKeyPaste = (page: Page) =>
 /** The canvas's node count once it has settled: what it is half a second after reaching `count`. */
 async function settlesAt(page: Page, count: number) {
   await expect.poll(async () => (await saved(page)).nodes.length).toBe(count);
+  // A fixed wait: the check is that no second paste arrives, and nothing marks that one never will.
   await page.waitForTimeout(500);
   expect((await saved(page)).nodes.length).toBe(count);
   await expect(page.locator(".react-flow__node")).toHaveCount(count);
@@ -229,6 +230,7 @@ test("zoomed in, only the PDF cards in view are drawn finer", async ({ vault: pa
   const zoomIn = page.locator(".react-flow__controls-zoomin");
   for (let i = 0; i < 40 && !(await zoomIn.isDisabled()); i++) await zoomIn.click();
   await expect.poll(async () => (await widths())[0]).toBeGreaterThan(before[0]);
+  // A fixed wait: the other cards must not redraw, and nothing marks that a redraw never will.
   await page.waitForTimeout(500);
   const after = await widths();
   expect(after.slice(1)).toEqual(before.slice(1));

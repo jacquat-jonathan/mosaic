@@ -85,9 +85,10 @@ test("the slash menu inserts a panel, which renders with its colour and icon", a
   await page.keyboard.press("Enter");
   await page.keyboard.type("/warn");
   const menu = page.locator(".cm-slash-menu");
-  // Wait for the menu to finish filtering on the last letter, and for CodeMirror's short guard against
-  // accepting an option the moment it appears.
+  // Wait for the menu to finish filtering on the last letter.
   await expect(menu.locator("li")).toHaveCount(1);
+  // A fixed wait: CodeMirror ignores Enter for a moment after the menu opens (its autocompletion
+  // interactionDelay) and lets it through as a newline; nothing on the page marks when that ends.
   await page.waitForTimeout(150);
   await expect(menu.locator("li[aria-selected]")).toContainText("Warning panel");
   await expect(menu.locator("li[aria-selected] .cm-slash-hint")).toHaveText("> [!warning]");
@@ -108,6 +109,8 @@ test("the slash menu opens in the middle of a line and inserts today's date ther
   await page.keyboard.type(" /date");
   const menu = page.locator(".cm-slash-menu");
   await expect(menu.locator("li").first()).toContainText("Date");
+  // A fixed wait: CodeMirror ignores Enter for a moment after the menu opens (its autocompletion
+  // interactionDelay) and lets it through as a newline; nothing on the page marks when that ends.
   await page.waitForTimeout(150);
   await expect(menu.locator("li[aria-selected]")).toContainText("Date");
   await expect(menu.locator("li[aria-selected] .cm-slash-hint")).toHaveText(/^\d{2}\.\d{2}\.\d{4}$/);

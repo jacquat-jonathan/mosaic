@@ -153,13 +153,14 @@ test("a locked card stays put: no drag, no delete, not moved by its group or Lay
   await page.getByRole("button", { name: /Layout/ }).click();
   await page.getByRole("menuitem", { name: "Left to right", exact: true }).click();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
-  expect(await at(page, ["b", "c"])()).toEqual(before);
 
   // Unlocking takes the field away.
   await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
   await menu(page, "in", ["Unlock"]);
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBeUndefined();
+  // That save came after the Layout above and writes the whole canvas, so it shows Layout moved
+  // neither card.
+  expect(await at(page, ["b", "c"])()).toEqual(before);
   await expect(card(page, "in").locator(".canvas-lock")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBe(true);

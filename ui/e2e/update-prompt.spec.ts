@@ -58,6 +58,8 @@ test("a skipped version doesn't prompt again", async ({ page }) => {
 test("turning off automatic checks keeps the prompt closed", async ({ page }) => {
   await launch(page, { autoCheckUpdates: false });
   await expect(page.getByRole("button", { name: "Open folder…", exact: true })).toBeEnabled();
+  // A fixed wait: with automatic checks off nothing is scheduled, so nothing marks that the prompt
+  // has had its chance (the test above waits for the badge instead).
   await page.waitForTimeout(1500);
   await expect(prompt(page)).toHaveCount(0);
 });

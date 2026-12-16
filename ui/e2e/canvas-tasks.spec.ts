@@ -67,6 +67,8 @@ test("a Board task added to the canvas follows the task", async ({ vault: page }
     input: { expected_revision: task.revision, title: "Docs written", clear_due_date: false, clear_estimate: false },
   });
   await expect(card).toContainText("Docs written");
+  // A fixed wait here and below: the file must not be rewritten, and any canvas change that would mark
+  // the end of a save would rewrite it.
   await page.waitForTimeout(500);
   expect((await saved(page)).find((n) => n.id === id)?.text).toBe("Write docs");
   // Copying and undoing don't write it either.

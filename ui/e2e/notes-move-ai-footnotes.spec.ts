@@ -104,6 +104,8 @@ test("the slash menu's Footnote adds a reference and its definition, shown as a 
   await page.keyboard.type(" /footnote");
   const menu = page.locator(".cm-slash-menu");
   await expect(menu.locator("li")).toHaveCount(1);
+  // A fixed wait: CodeMirror ignores Enter for a moment after the menu opens (its autocompletion
+  // interactionDelay) and lets it through as a newline; nothing on the page marks when that ends.
   await page.waitForTimeout(150);
   await expect(menu.locator("li[aria-selected]")).toContainText("Footnote");
   await page.keyboard.press("Enter");

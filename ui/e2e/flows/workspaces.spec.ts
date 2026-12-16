@@ -41,7 +41,9 @@ test("exercise the bundled file viewers and settings surfaces", async ({ page })
   ] as const) {
     await openMockPath(page, path);
     await page.getByRole("radio", { name: marker, exact: true }).click();
-    await page.waitForTimeout(250);
+    const preview = page.getByRole("region", { name: `${marker} preview`, exact: true });
+    await expect(preview.locator(".rendered-host svg").first()).toBeVisible();
+    await expect(preview).not.toHaveAttribute("aria-busy", "true");
     await page.getByRole("radio", { name: "Source", exact: true }).click();
   }
 

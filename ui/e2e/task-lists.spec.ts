@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
 async function openView(page: Page, kind: string, id?: string) {
   await page.evaluate(
@@ -9,9 +10,7 @@ async function openView(page: Page, kind: string, id?: string) {
     { kind, id },
   );
 }
-test("Tasks retain completion, note navigation and focus after removing a result", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("Tasks retain completion, note navigation and focus after removing a result", async ({ vault: page }) => {
   await openView(page, "tasks");
   const view = page.getByRole("main", { name: "Tasks", exact: true });
   const checkbox = view.getByRole("checkbox", { name: /^Ship the calendar/ });

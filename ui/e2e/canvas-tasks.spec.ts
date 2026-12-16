@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Board tasks as live cards: added from the Task picker, following renames and archiving, and the
 // stored title brought up to date only with the person's next change.
@@ -18,9 +18,7 @@ const invoke = (page: Page, command: string, args: object) =>
     args,
   ] as const);
 
-test("a Board task added to the canvas follows the task", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("a Board task added to the canvas follows the task", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   const task = (await invoke(page, "planner_create_task", {
     input: {

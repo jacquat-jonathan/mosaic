@@ -1,8 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 async function setup(page: Page) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
 }
 async function openFile(page: Page, path: string) {
@@ -20,7 +18,7 @@ async function readFile(page: Page, path: string) {
 async function canvasCount(page: Page) {
   return JSON.parse(await readFile(page, "Board.canvas")).nodes.length as number;
 }
-test("canvas preserves card and shape editing, source choices, palette dragging and focus", async ({ page }) => {
+test("canvas preserves card and shape editing, source choices, palette dragging and focus", async ({ vault: page }) => {
   await setup(page);
   await openFile(page, "Board.canvas");
   const controls = page.getByRole("group", { name: "Canvas controls", exact: true });
@@ -56,7 +54,7 @@ test("canvas preserves card and shape editing, source choices, palette dragging 
   await controls.getByRole("radio", { name: "Canvas", exact: true }).click();
   await expect(pane).toBeVisible();
 });
-test("canvas controls and palette share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("canvas controls and palette share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await openFile(page, "Board.canvas");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -93,7 +91,7 @@ async function replaceSource(page: Page, content: string) {
   await editor.press("ControlOrMeta+A");
   await page.keyboard.insertText(content);
 }
-test("diagram controls preserve source editing, render errors and recovery", async ({ page }) => {
+test("diagram controls preserve source editing, render errors and recovery", async ({ vault: page }) => {
   await setup(page);
   await openFile(page, "Graph.dot");
   const controls = page.getByRole("group", { name: "Graph controls", exact: true });
@@ -112,7 +110,7 @@ test("diagram controls preserve source editing, render errors and recovery", asy
   await preview.focus();
   await expect(preview).toBeFocused();
 });
-test("diagram controls share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("diagram controls share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await openFile(page, "Graph.dot");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -157,7 +155,7 @@ async function drawing(page: Page) {
   });
   await openFile(page, "Sketch.excalidraw");
 }
-test("drawing controls preserve source repair and load the drawing engine", async ({ page }) => {
+test("drawing controls preserve source repair and load the drawing engine", async ({ vault: page }) => {
   await setup(page);
   await drawing(page);
   const controls = page.getByRole("group", { name: "Drawing controls", exact: true });
@@ -173,7 +171,7 @@ test("drawing controls preserve source repair and load the drawing engine", asyn
   await expect(controls.getByRole("alert")).toHaveCount(0);
   await expect.poll(() => readFile(page, "Sketch.excalidraw")).toContain('"elements":[]');
 });
-test("drawing controls share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("drawing controls share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await drawing(page);
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -199,7 +197,7 @@ test("drawing controls share themes and fit scaled narrow panes", async ({ page 
   await page.screenshot({ path: info.outputPath("drawing-narrow.png") });
 });
 
-test("chart controls preserve local-data rendering, source edits and error recovery", async ({ page }) => {
+test("chart controls preserve local-data rendering, source edits and error recovery", async ({ vault: page }) => {
   await setup(page);
   await openFile(page, "Charts/Sales.vl.json");
   const controls = page.getByRole("group", { name: "Chart controls", exact: true });
@@ -221,7 +219,7 @@ test("chart controls preserve local-data rendering, source edits and error recov
   await preview.focus();
   await expect(preview).toBeFocused();
 });
-test("chart controls share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("chart controls share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await openFile(page, "Charts/Sales.vl.json");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -249,7 +247,7 @@ test("chart controls share themes and fit scaled narrow panes", async ({ page },
   await page.screenshot({ path: info.outputPath("chart-narrow.png") });
 });
 
-test("table controls preserve cell edits, structural actions, keyboard menus and source", async ({ page }) => {
+test("table controls preserve cell edits, structural actions, keyboard menus and source", async ({ vault: page }) => {
   await setup(page);
   await openFile(page, "Projects/Data.csv");
   const controls = page.getByRole("group", { name: "Table controls", exact: true });
@@ -272,7 +270,7 @@ test("table controls preserve cell edits, structural actions, keyboard menus and
   await controls.getByRole("radio", { name: "Table", exact: true }).click();
   await expect(cell).toHaveText("Migrated cell");
 });
-test("table controls share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("table controls share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await openFile(page, "Projects/Data.csv");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -297,7 +295,7 @@ test("table controls share themes and fit scaled narrow panes", async ({ page },
   await page.screenshot({ path: info.outputPath("table-narrow.png") });
 });
 
-test("PDF preserves pages, retries invalid files, and resizes page rendering", async ({ page }) => {
+test("PDF preserves pages, retries invalid files, and resizes page rendering", async ({ vault: page }) => {
   await setup(page);
   await page.evaluate(async () => {
     const m = window.__mosaic;
@@ -325,7 +323,7 @@ test("PDF preserves pages, retries invalid files, and resizes page rendering", a
     )
     .toBeLessThanOrEqual(1);
 });
-test("PDF metadata and notices share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("PDF metadata and notices share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await openFile(page, "Docs/sample.pdf");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -369,7 +367,7 @@ async function brokenImage(page: Page) {
   });
   await openFile(page, "Docs/broken.svg");
 }
-test("image previews preserve content and retry failed decoding", async ({ page }) => {
+test("image previews preserve content and retry failed decoding", async ({ vault: page }) => {
   await setup(page);
   await brokenImage(page);
   await expect(page.getByRole("alert")).toContainText("Couldn't open this image");
@@ -387,7 +385,7 @@ test("image previews preserve content and retry failed decoding", async ({ page 
   await preview.focus();
   await expect(preview).toBeFocused();
 });
-test("image notices share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("image notices share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await brokenImage(page);
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -411,7 +409,9 @@ test("image notices share themes and fit scaled narrow panes", async ({ page }, 
   await page.screenshot({ path: info.outputPath("image-narrow.png") });
 });
 
-test("HTML controls preserve zoom, script choices, scoped internet consent and source edits", async ({ page }) => {
+test("HTML controls preserve zoom, script choices, scoped internet consent and source edits", async ({
+  vault: page,
+}) => {
   await setup(page);
   await page.evaluate(async () => {
     const m = window.__mosaic;
@@ -449,7 +449,7 @@ test("HTML controls preserve zoom, script choices, scoped internet consent and s
       .getByRole("heading", { name: "Edited HTML", exact: true }),
   ).toBeVisible();
 });
-test("HTML controls share themes and fit scaled narrow panes", async ({ page }, info) => {
+test("HTML controls share themes and fit scaled narrow panes", async ({ vault: page }, info) => {
   await setup(page);
   await openFile(page, "Docs/page.html");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -491,7 +491,7 @@ test("HTML controls share themes and fit scaled narrow panes", async ({ page }, 
   await page.screenshot({ path: info.outputPath("html-permission-narrow.png") });
 });
 
-test("source controls preserve search, replacement, saved text and focus", async ({ page }) => {
+test("source controls preserve search, replacement, saved text and focus", async ({ vault: page }) => {
   await setup(page);
   await openFile(page, "Projects/notes.txt");
   const editor = page.locator(".cm-content");
@@ -513,7 +513,9 @@ test("source controls preserve search, replacement, saved text and focus", async
   await expect(editor).toBeFocused();
   await expect(panel).toHaveCount(0);
 });
-test("source controls share themes and fit scaled narrow panes without changing code type", async ({ page }, info) => {
+test("source controls share themes and fit scaled narrow panes without changing code type", async ({
+  vault: page,
+}, info) => {
   await setup(page);
   await openFile(page, "config.json");
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -555,7 +557,7 @@ test("source controls share themes and fit scaled narrow panes without changing 
   await expect(editor).toBeFocused();
 });
 
-test("canvas source edits refresh visual content and recover from invalid JSON", async ({ page }) => {
+test("canvas source edits refresh visual content and recover from invalid JSON", async ({ vault: page }) => {
   await setup(page);
   await openFile(page, "Board.canvas");
   const controls = page.getByRole("group", { name: "Canvas controls", exact: true });

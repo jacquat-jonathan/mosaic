@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Resizing a card keeps its other edge in place, and a timing diagram is laid out at its new size.
 const CANVAS = JSON.stringify({
@@ -44,9 +44,7 @@ async function resize(page: Page, id: string, side: "left" | "corner", dx: numbe
   await page.mouse.up();
 }
 
-test("resizing from the left edge keeps the right edge, and a timing card re-lays out", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("resizing from the left edge keeps the right edge, and a timing card re-lays out", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;
@@ -91,9 +89,7 @@ const EVERY_KIND = (task: string) =>
     edges: [],
   });
 
-test("every card's resize handles show whole and resize from their outer half", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("every card's resize handles show whole and resize from their outer half", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   const task = (await page.evaluate(() =>
     window.__mosaic.mockInvoke("planner_create_task", {

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault, runTwiceOnTask } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import { runTwiceOnTask } from "./mock-vault";
 
 async function openRun(page: Page) {
   await page.goto("/");
@@ -107,9 +108,9 @@ test("run panels follow themes and preserve readable logs at narrow sizes", asyn
   await page.screenshot({ path: testInfo.outputPath("run-detail-narrow.png") });
 });
 
-test("a run on a Board task shows its answer, can be cancelled and opens the task", async ({ page }, testInfo) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("a run on a Board task shows its answer, can be cancelled and opens the task", async ({
+  vault: page,
+}, testInfo) => {
   const [running, waiting] = await runTwiceOnTask(page);
   const openRun = (id: string) =>
     page.evaluate(async (path) => {

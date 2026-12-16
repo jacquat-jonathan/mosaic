@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // A stroke in a drawing is saved once it ends (not serialised on every pointer move).
 
@@ -9,9 +9,7 @@ const read = (page: Page) =>
     return ((await m.mockInvoke("read_file", { path: "Draw.excalidraw" })) as { content: string }).content;
   });
 
-test("drawing a rectangle saves it when the stroke ends", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("drawing a rectangle saves it when the stroke ends", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async () => {
     const m = window.__mosaic;

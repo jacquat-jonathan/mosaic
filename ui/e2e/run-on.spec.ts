@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import { expect, test } from "./fixtures";
 
 test("run a workflow on a note from the tree, answer its question and follow the run", async ({ page }) => {
   await page.goto("/");
@@ -155,10 +154,8 @@ test("run a workflow on selected text from the toolbar and the palette", async (
 });
 
 test("run a workflow on a Board task from its card and its editor, and open the task from the run", async ({
-  page,
+  vault: page,
 }) => {
-  await page.goto("/");
-  await openMockVault(page);
   await page.getByRole("tab", { name: "AI", exact: true }).click();
   await page.getByRole("radio", { name: "Automations", exact: true }).click();
   await page

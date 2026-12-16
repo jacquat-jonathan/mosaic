@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
 
 test("a new install walks through the feature tour once, then can reopen it", async ({ page }) => {
@@ -42,8 +42,6 @@ test("a new install walks through the feature tour once, then can reopen it", as
   await expect(page.getByRole("dialog", { name: "Welcome to Mosaic", exact: true })).toHaveCount(0);
 });
 
-test("automated runs don't open the tour unless a test opts in", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("automated runs don't open the tour unless a test opts in", async ({ vault: page }) => {
   await expect(page.getByRole("dialog", { name: "Welcome to Mosaic", exact: true })).toHaveCount(0);
 });

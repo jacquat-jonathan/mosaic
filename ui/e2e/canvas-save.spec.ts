@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // A canvas as Obsidian writes it, with a connection an agent placed at an off-grid point. Dragging
 // one card must rewrite only that card's line.
@@ -19,9 +19,9 @@ const read = (page: Page) =>
     return ((await m.mockInvoke("read_file", { path: "Saved.canvas" })) as { content: string }).content;
   });
 
-test("dragging a card saves only that card, keeping the file's layout and other connections", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("dragging a card saves only that card, keeping the file's layout and other connections", async ({
+  vault: page,
+}) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;

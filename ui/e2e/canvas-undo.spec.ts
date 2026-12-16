@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Undo, redo, duplicate and paste in a canvas, and Delete only while the canvas has the keyboard.
 const CANVAS = JSON.stringify({
@@ -18,9 +18,9 @@ const saved = (page: Page) =>
     return { cards: doc.nodes.map((n) => n.text).sort(), edges: doc.edges.length };
   });
 
-test("delete, undo, redo, duplicate and paste cards; Backspace elsewhere leaves the canvas alone", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("delete, undo, redo, duplicate and paste cards; Backspace elsewhere leaves the canvas alone", async ({
+  vault: page,
+}) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;
@@ -80,9 +80,7 @@ test("delete, undo, redo, duplicate and paste cards; Backspace elsewhere leaves 
   await expect.poll(() => saved(page)).toEqual({ cards: ["Alpha", "Alpha", "Beta", "Beta", "Beta"], edges: 2 });
 });
 
-test("the Undo and Redo buttons, and ⌘Z after clicking a toolbar button", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("the Undo and Redo buttons, and ⌘Z after clicking a toolbar button", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;

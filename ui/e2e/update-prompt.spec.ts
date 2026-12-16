@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
 
 async function launch(page: Page, settings: Record<string, unknown> = {}) {
@@ -61,9 +62,7 @@ test("turning off automatic checks keeps the prompt closed", async ({ page }) =>
   await expect(prompt(page)).toHaveCount(0);
 });
 
-test("automated runs keep launch prompts closed unless a test opts in", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("automated runs keep launch prompts closed unless a test opts in", async ({ vault: page }) => {
   // The badge appears once the launch check has found the release, so the prompt has had its chance.
   await expect(
     page.getByRole("banner", { name: "Window title", exact: true }).getByRole("button", { name: "Update available" }),

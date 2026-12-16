@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Styling several selected cards at once, the recent colours at the top of the Colour menu, and a
 // connection's label colour.
@@ -35,9 +35,9 @@ const saved = (page: Page) =>
 const field = (page: Page, key: keyof Item) => async () =>
   Object.fromEntries((await saved(page)).nodes.map((n) => [n.id, n[key] ?? null]));
 
-test("a menu on one of several selected cards styles them all, and remembers recent colours", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("a menu on one of several selected cards styles them all, and remembers recent colours", async ({
+  vault: page,
+}) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;

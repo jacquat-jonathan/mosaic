@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Cards that fit their text, find, mind-map keys, notes for the AI, Board tasks from cards,
 // templates and match size.
@@ -28,8 +28,6 @@ const saved = (page: Page) =>
   }, PATH);
 
 async function open(page: Page, nodes: object[], edges: object[] = []) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.evaluate(
     async ([path, content]) => {
       const m = window.__mosaic;
@@ -44,7 +42,9 @@ async function open(page: Page, nodes: object[], edges: object[] = []) {
 }
 const card = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
 
-test("a card too short for its text grows in view, and the file isn't written until a change", async ({ page }) => {
+test("a card too short for its text grows in view, and the file isn't written until a change", async ({
+  vault: page,
+}) => {
   await open(page, [
     { id: "long", type: "text", text: LONG, x: 0, y: 0, width: 220, height: 60 },
     { id: "other", type: "text", text: "Other", x: 400, y: 0, width: 120, height: 60 },
@@ -59,7 +59,7 @@ test("a card too short for its text grows in view, and the file isn't written un
   await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "long")?.height).toBeGreaterThan(100);
 });
 
-test("growth is saved with the typing it came from, and one ⌘Z takes both back", async ({ page }) => {
+test("growth is saved with the typing it came from, and one ⌘Z takes both back", async ({ vault: page }) => {
   await open(page, [
     { id: "short", type: "text", text: "Short", x: 0, y: 0, width: 220, height: 60 },
     { id: "other", type: "text", text: "Other", x: 400, y: 0, width: 120, height: 60 },
@@ -162,7 +162,7 @@ test("Tab adds a child and Enter a sibling, connected and ready to type, one ⌘
   expect(into(sibling.id)).toMatchObject({ fromNode: "idea", toEnd: "none" });
 });
 
-test("a note for the AI shows on its card, is listed in the toolbar and can be removed", async ({ page }) => {
+test("a note for the AI shows on its card, is listed in the toolbar and can be removed", async ({ vault: page }) => {
   await open(page, [
     { id: "api", type: "text", text: "API", x: 0, y: 0, width: 160, height: 80 },
     { id: "db", type: "text", text: "Database", x: 300, y: 0, width: 160, height: 80, aiNote: "Add a replica" },
@@ -187,7 +187,7 @@ test("a note for the AI shows on its card, is listed in the toolbar and can be r
   await expect(page.getByRole("button", { name: /Notes for the AI/ })).toHaveCount(0);
 });
 
-test("selected sticky notes become Board tasks and task cards, one ⌘Z back", async ({ page }) => {
+test("selected sticky notes become Board tasks and task cards, one ⌘Z back", async ({ vault: page }) => {
   const multi = await open(page, [
     {
       id: "s1",
@@ -252,7 +252,7 @@ test("selected sticky notes become Board tasks and task cards, one ⌘Z back", a
   await expect(page.locator(".canvas-task-card")).toHaveCount(0);
 });
 
-test("the notice after undoing Make Board tasks can be dismissed, leaving the task", async ({ page }) => {
+test("the notice after undoing Make Board tasks can be dismissed, leaving the task", async ({ vault: page }) => {
   await open(page, [
     { id: "s1", type: "text", text: "Only one", shape: "sticky", x: 0, y: 0, width: 220, height: 160 },
   ]);
@@ -271,7 +271,7 @@ test("the notice after undoing Make Board tasks can be dismissed, leaving the ta
   expect(tasks.filter((t) => t.title === "Only one" && !t.archived_at)).toHaveLength(1);
 });
 
-test("a template goes next to the cards, and Match size gives cards one card's size", async ({ page }) => {
+test("a template goes next to the cards, and Match size gives cards one card's size", async ({ vault: page }) => {
   const multi = await open(page, [
     { id: "a", type: "text", text: "Small", x: 0, y: 0, width: 120, height: 60 },
     { id: "b", type: "text", text: "Reference", x: 200, y: 0, width: 240, height: 120 },

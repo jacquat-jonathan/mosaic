@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // The card menu shows each icon and colour, a custom colour comes from the system picker, and the
 // Sticker and Shape palettes add stickers and sticky notes.
@@ -21,8 +21,6 @@ const nodes = (page: Page) =>
 const card = async (page: Page, id: string) => (await nodes(page)).find((n) => n.id === id);
 
 async function open(page: Page) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Styles.canvas", content });
@@ -36,7 +34,7 @@ async function cardMenu(page: Page, item: string) {
   await page.getByRole("menuitem", { name: item, exact: true }).hover();
 }
 
-test("the Icon menu shows each icon, and the Colour menu each colour and a custom one", async ({ page }) => {
+test("the Icon menu shows each icon, and the Colour menu each colour and a custom one", async ({ vault: page }) => {
   await open(page);
   await cardMenu(page, "Icon");
   const server = page.getByRole("menuitemcheckbox", { name: "Server", exact: true });
@@ -73,7 +71,7 @@ test("the Icon menu shows each icon, and the Colour menu each colour and a custo
   );
 });
 
-test("stickers and sticky notes come from their palettes", async ({ page }) => {
+test("stickers and sticky notes come from their palettes", async ({ vault: page }) => {
   await open(page);
   const controls = page.getByRole("group", { name: "Canvas controls", exact: true });
   const sticker = controls.getByRole("button", { name: "Sticker", exact: true });

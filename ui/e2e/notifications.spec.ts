@@ -1,9 +1,6 @@
-import { expect, test } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import { expect, test } from "./fixtures";
 
-test("a finished workflow raises a notification that can be read and dismissed", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("a finished workflow raises a notification that can be read and dismissed", async ({ vault: page }) => {
   const bell = page.getByRole("button", { name: /^Notifications/ });
   await expect(bell).toBeVisible();
 

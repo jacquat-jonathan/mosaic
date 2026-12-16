@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // An agent writes to a canvas that is open: the editor takes the change in place instead of starting
 // over, so what the user is typing, the view and the keyboard focus all stay.
@@ -33,9 +33,7 @@ const agentWrites = (page: Page, text: string) =>
 const caretAtEnd = (box: Locator) =>
   box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
 
-test("a change on disk keeps the view, the typing and the focus in an open canvas", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("a change on disk keeps the view, the typing and the focus in an open canvas", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;

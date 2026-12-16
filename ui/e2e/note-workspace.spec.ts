@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
 
 async function readIdeas(page: Page) {
@@ -208,9 +209,7 @@ test("note properties share themes and stack while keeping note typography separ
   await page.screenshot({ path: testInfo.outputPath("note-properties-narrow.png") });
 });
 
-test("note formatting preserves selection, undo, toolbar keys and cancelled-link focus", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("note formatting preserves selection, undo, toolbar keys and cancelled-link focus", async ({ vault: page }) => {
   await page.getByRole("treeitem", { name: "Ideas", exact: true }).click();
   const editor = page.locator(".cm-content");
   await editor.click();
@@ -281,9 +280,7 @@ test("note formatting follows themes without changing note typography at maximum
   await page.screenshot({ path: testInfo.outputPath("note-formatting-narrow.png") });
 });
 
-test("workspace tabs preserve keyboard selection, closing, splits and resize controls", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("workspace tabs preserve keyboard selection, closing, splits and resize controls", async ({ vault: page }) => {
   await page.getByRole("treeitem", { name: "Ideas", exact: true }).click();
   await page.getByRole("treeitem", { name: /^Welcome/ }).click({ modifiers: ["Alt"] });
   const tabs = page.getByRole("tablist", { name: "Workspace tabs", exact: true });

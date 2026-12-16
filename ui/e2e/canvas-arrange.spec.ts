@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Align, distribute, layer order, text size and locking cards, each one step for ⌘Z.
 const CANVAS = JSON.stringify({
@@ -31,8 +31,6 @@ const at = (page: Page, ids: string[]) => async () => {
 };
 
 async function open(page: Page) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
     const m = window.__mosaic;
@@ -51,7 +49,7 @@ async function menu(page: Page, id: string, path: string[], role: "menuitem" | "
   await page.getByRole(role, { name: path[path.length - 1], exact: true }).click();
 }
 
-test("align, distribute, layer order and text size, each undone with one ⌘Z", async ({ page }) => {
+test("align, distribute, layer order and text size, each undone with one ⌘Z", async ({ vault: page }) => {
   const multi = await open(page);
   const selectABC = async () => {
     // Clear what is selected first: a ⌘-click on a card that is still selected would deselect it.
@@ -107,7 +105,7 @@ test("align, distribute, layer order and text size, each undone with one ⌘Z", 
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "a")?.textSize).toBeUndefined();
 });
 
-test("a locked card stays put: no drag, no delete, not moved by its group or Layout", async ({ page }) => {
+test("a locked card stays put: no drag, no delete, not moved by its group or Layout", async ({ vault: page }) => {
   const multi = await open(page);
   await menu(page, "in", ["Lock"]);
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBe(true);

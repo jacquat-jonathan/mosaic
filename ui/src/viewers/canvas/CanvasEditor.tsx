@@ -1,13 +1,5 @@
 import { flushSync } from "react-dom";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -17,20 +9,18 @@ import {
   ConnectionMode,
   ViewportPortal,
   useReactFlow,
-  NodeChangeset,
-  EdgeChangeset,
+  type NodeChangeset,
+  type EdgeChangeset,
   type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { KanbanSquare, Lock, Pipette, X, Bot, ChevronDown, ChevronUp } from "lucide-react";
-import { useWorkspace, type Buffer } from "../../state/workspace";
+import { X, ChevronDown, ChevronUp } from "lucide-react";
+import type { Buffer } from "../../state/workspace";
 import { parentOf, useVault } from "../../state/vault";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
-import { rememberColor, useSettings } from "../../state/settings";
+import { useSettings } from "../../state/settings";
 import { useUi, type MenuItem } from "../../state/ui";
-import { openExternal } from "../../ipc/api";
-import { kindOf } from "../../ipc/kinds";
 import { resolveLink } from "../../links";
 import { CodeEditor } from "../CodeEditor";
 import { DocumentToolbar } from "../Toolbar";
@@ -39,16 +29,7 @@ import { DesignSystemScope } from "../../views/DesignSystemScope";
 import "./canvasControls.css";
 import {
   CanvasParseError,
-  COLOR_SWATCHES,
-  colorOf,
-  rgbOf,
   isLocked,
-  pageOf,
-  textAlignOf,
-  verticalAlignOf,
-  aiNoteOf,
-  textSizeOf,
-  TEXT_SIZES,
   newId,
   parseCanvas,
   detectCanvasFormat,
@@ -58,29 +39,15 @@ import {
   type CanvasNode,
 } from "./jsonCanvas";
 import { useDark } from "../../theme";
-import {
-  BACKGROUND,
-  BORDERS,
-  ENDS,
-  EdgeMarkers,
-  LABELLESS,
-  LINES,
-  SHAPES,
-  SHAPE_GROUPS,
-  isShape,
-  type EndName,
-} from "../../diagrams/shapes";
+import { BACKGROUND, EdgeMarkers, isShape, type EndName } from "../../diagrams/shapes";
 import { liveTitles, withLiveTitles } from "./taskCards";
-import { openBoardTask } from "../../state/boardTask";
 import { DiagramEdge, edgeEnds, type DiagramEdgeData } from "./DiagramEdge";
-import { flowsOf, parseFlows, type HoverMode } from "./flowHighlight";
+import type { HoverMode } from "./flowHighlight";
 import { findOnCanvas } from "./canvasFind";
-import { cardTaskFields } from "./cardTasks";
 import { align, alignBoxes, distributeBoxes, matchSize, type AlignEdge, type Axis } from "./align";
-import { moveCards, reorderNodes } from "./arrange";
+import { moveCards } from "./arrange";
 import { autoLayout } from "./layout";
 import { SHAPE_DRAG, type PaletteItem } from "./ShapePalette";
-import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
 import { canvasToMermaid } from "../../diagrams/canvasToMermaid";
 import { exportCanvas } from "../../diagrams/export";
 import { treeDragActive, treeDragData } from "../../dragOut";
@@ -92,14 +59,11 @@ import {
   FIT_PADDING,
   GRID,
   TREE_DRAG,
-  defaultVerticalAlign,
   draggedMove,
   fileStamp,
-  growsToFit,
   isTyping,
   lockFlags,
   paletteCard,
-  taskPair,
   toFlowEdge,
   withField,
   type FlowNode,
@@ -117,12 +81,10 @@ import { useCanvasTasks } from "./useCanvasTasks";
 import { useCanvasWindowKeys } from "./useCanvasWindowKeys";
 import { useCanvasClipboard } from "./useCanvasClipboard";
 import { useCanvasKeyHandler } from "./canvasKeys";
+import { onEdgeContextMenu, onNodeContextMenu, useColorPicker, type CanvasMenuActions } from "./canvasMenus";
 import { markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
-
-/** A small round swatch of a colour, shown before its name in the Colour menu. */
-const swatch = (color: string) => <span className="canvas-color-swatch" style={{ background: color }} />;
 
 export function CanvasEditor({ buffer }: { buffer: Buffer }) {
   const [mode, setMode] = useState<"canvas" | "source">("canvas");
@@ -583,514 +545,26 @@ function CanvasFlow({
     queueMicrotask(() => commitRef.current());
   };
 
-  const colorInput = useRef<HTMLInputElement>(null);
-  const applyColor = useRef<((c: string) => void) | null>(null);
-  const colorTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(colorTimer.current), []);
-  // The colour the picker settles on (the native "change" event; React's onChange fires for every
-  // colour on the way): applied at once and kept in the recent colours.
-  useEffect(() => {
-    const input = colorInput.current;
-    if (!input) return;
-    const settled = () => {
-      window.clearTimeout(colorTimer.current);
-      const value = input.value;
-      rememberColor(value);
-      flushSync(() => applyColor.current?.(value));
-    };
-    input.addEventListener("change", settled);
-    return () => input.removeEventListener("change", settled);
-  }, []);
-  /** Opens the system colour picker on the hidden input; each colour chosen is applied (debounced). */
-  const pickColor = (current: string | undefined, apply: (c: string) => void) => {
-    const input = colorInput.current;
-    if (!input) return;
-    input.value = rgbOf(current) ?? "#808080";
-    applyColor.current = apply;
-    try {
-      input.showPicker();
-    } catch {
-      input.click();
-    }
-  };
-  /**
-   * The Colour menu: recent colours, no colour, the swatches, the current custom colour and the picker.
-   * `uniform` is false when the targets have different colours, so none is ticked.
-   */
-  const colorItems = (
-    current: string | undefined,
-    set: (c: string | undefined) => void,
-    uniform = true,
-    noneLabel = "No colour",
-  ): MenuItem[] => {
-    const apply = (c: string | undefined) => {
-      if (c) rememberColor(c);
-      set(c);
-    };
-    const same = (value: string) => uniform && current?.toLowerCase() === value.toLowerCase();
-    const named = (value: string) => COLOR_SWATCHES.find((s) => s.value.toLowerCase() === value.toLowerCase());
-    const recent = useSettings
-      .getState()
-      .recentColors.map((value) => ({ value, hex: colorOf(value) }))
-      .filter((x): x is { value: string; hex: string } => !!x.hex);
-    const custom = uniform && current && !named(current) ? colorOf(current) : undefined;
-    return [
-      ...(recent.length ? [{ label: "Recent", disabled: true }] : []),
-      ...recent.map((x) => ({
-        label: named(x.value)?.name ?? x.hex,
-        icon: swatch(x.hex),
-        action: () => apply(x.value),
-      })),
-      ...(recent.length ? [{ label: "", separator: true }] : []),
-      { label: noneLabel, checked: uniform && !colorOf(current), action: () => apply(undefined) },
-      ...COLOR_SWATCHES.map((s) => ({
-        label: s.name,
-        icon: swatch(s.hex),
-        checked: same(s.value),
-        action: () => apply(s.value),
-      })),
-      ...(custom ? [{ label: custom, icon: swatch(custom), checked: true, action: () => apply(custom) }] : []),
-      // The picker remembers only the colour it settles on (onChange below), not each one on the way.
-      { label: "Custom colour…", icon: <Pipette size={14} />, action: () => pickColor(current, set) },
-    ];
-  };
-
-  const onNodeContextMenu = (e: ReactMouseEvent, n: FlowNode) => {
-    e.preventDefault();
-    const node = n.data.node;
-    const items: MenuItem[] = [];
-    // Right-clicking one of several selected cards styles them all (and colours the selected connections).
-    const selected = nodesRef.current.filter((x) => x.selected).map((x) => x.data.node);
-    const many = n.selected && selected.length > 1;
-    const targets = many ? selected : [node];
-    // Task cards look like the task: no shape, icon or text style of their own.
-    const texts = targets.filter((x) => x.type === "text" && !x.task);
-    const selectedEdges = many ? edgesRef.current.filter((x) => x.selected) : [];
-    const targetEdges = selectedEdges.map((x) => x.id);
-    /** The value every target has, or undefined when they differ. */
-    const shared = <T,>(of: (x: CanvasNode) => T, among: CanvasNode[] = targets): T | undefined => {
-      const first = among.length ? of(among[0]) : undefined;
-      return among.every((x) => of(x) === first) ? first : undefined;
-    };
-    const setTargets = (ids: string[], key: string, value: unknown, fallback?: unknown) => {
-      const set = new Set(ids);
-      setNodes((ns) =>
-        ns.map((x) =>
-          set.has(x.id) ? { ...x, data: { ...x.data, node: withField(x.data.node, key, value, fallback) } } : x,
-        ),
-      );
-      queueMicrotask(() => commitRef.current());
-    };
-    if (many)
-      items.push(
-        {
-          label: `${targets.length} cards${targetEdges.length ? `, ${targetEdges.length} connections` : ""}`,
-          disabled: true,
-        },
-        { label: "", separator: true },
-      );
-    if (!many && node.type === "file" && node.file)
-      items.push({ label: "Open file", action: () => void useWorkspace.getState().open(node.file!, { newTab: true }) });
-    if (!many && node.type === "file" && node.file && kindOf(node.file) === "pdf")
-      items.push({ label: "Show page…", action: () => void askPage(node.id, node.file!, pageOf(node)) });
-    if (!many && node.type === "link" && node.url)
-      items.push({ label: "Open link in browser", action: () => void openExternal(node.url!) });
-    if (!many && typeof node.task === "string" && node.task) {
-      const id = node.task;
-      items.push({ label: "Open on Board", action: () => openBoardTask(id) });
-    }
-    if (!many && node.type === "group")
-      items.push({
-        label: "Rename group",
-        action: async () => {
-          const label = await useUi.getState().askText({ title: "Group label", value: node.label ?? "" });
-          if (label !== null) setNodeField(node.id, { label });
-        },
-      });
-    if (texts.length) {
-      const ids = texts.map((x) => x.id);
-      const setNode = (key: string, value: unknown, fallback?: unknown) => setTargets(ids, key, value, fallback);
-      const shape = shared((x) => (isShape(x.shape) ? x.shape : undefined), texts);
-      const sameShape = texts.every((x) => (isShape(x.shape) ? x.shape : undefined) === shape);
-      const icon = shared((x) => x.icon, texts);
-      const sameIcon = texts.every((x) => x.icon === icon);
-      items.push({
-        label: "Shape",
-        children: [
-          { label: "Card (no shape)", checked: sameShape && !shape, action: () => setNode("shape", undefined) },
-          ...SHAPE_GROUPS.map((g) => ({
-            label: g,
-            children: SHAPES.filter((sh) => sh.group === g).map((sh) => ({
-              label: sh.label,
-              checked: shape === sh.name,
-              action: () => setNode("shape", sh.name),
-            })),
-          })),
-        ],
-      });
-      items.push({
-        label: "Icon",
-        children: [
-          { label: "No icon", checked: sameIcon && !icon, action: () => setNode("icon", undefined) },
-          ...ICON_NAMES.map((name) => {
-            const Glyph = ICONS[name];
-            return {
-              label: iconLabel(name),
-              icon: <Glyph size={16} strokeWidth={1.75} />,
-              checked: icon === name,
-              action: () => setNode("icon", name),
-            };
-          }),
-        ],
-      });
-      const shaped = texts.filter((x) => isShape(x.shape));
-      if (shaped.length) {
-        const border = shared((x) => x.border ?? "solid", shaped);
-        items.push({
-          label: "Border",
-          children: BORDERS.map((b) => ({
-            label: b[0].toUpperCase() + b.slice(1),
-            checked: border === b,
-            action: () =>
-              setTargets(
-                shaped.map((x) => x.id),
-                "border",
-                b,
-                "solid",
-              ),
-          })),
-        });
-      }
-    }
-    // Text size and alignment: text cards and shapes with a label (not stickers or timing diagrams).
-    const styled = texts.filter(
-      (x) => !(isShape(x.shape) && (LABELLESS.has(x.shape) || x.shape === "sticker" || x.shape === "timing")),
-    );
-    if (styled.length) {
-      const ids = styled.map((x) => x.id);
-      const size = shared((x) => textSizeOf(x), styled);
-      const align = shared((x) => textAlignOf(x) ?? (isShape(x.shape) ? "center" : "left"), styled);
-      const valign = shared((x) => verticalAlignOf(x) ?? defaultVerticalAlign(x), styled);
-      items.push({
-        label: "Text",
-        children: [
-          ...[
-            ["Small", "small"],
-            ["Medium", "medium"],
-            ["Large", "large"],
-            ["Extra large", "x-large"],
-          ].map(([label, name]) => ({
-            label,
-            checked: size === TEXT_SIZES[name],
-            action: () => setCardsField(ids, "textSize", name, "medium"),
-          })),
-          { label: "", separator: true },
-          ...[
-            ["Align left", "left"],
-            ["Centre", "center"],
-            ["Align right", "right"],
-          ].map(([label, name]) => ({
-            label,
-            checked: align === name,
-            // The default for the card (left, or centred in a shape) is stored as no field.
-            action: () =>
-              editDoc((doc) => ({
-                ...doc,
-                nodes: doc.nodes.map((x) =>
-                  ids.includes(x.id) ? withField(x, "textAlign", name, isShape(x.shape) ? "center" : "left") : x,
-                ),
-              })),
-          })),
-          { label: "", separator: true },
-          ...[
-            ["Top", "top"],
-            ["Middle", "middle"],
-            ["Bottom", "bottom"],
-          ].map(([label, name]) => ({
-            label,
-            checked: valign === name,
-            action: () =>
-              editDoc((doc) => ({
-                ...doc,
-                nodes: doc.nodes.map((x) =>
-                  ids.includes(x.id) ? withField(x, "verticalAlign", name, defaultVerticalAlign(x)) : x,
-                ),
-              })),
-          })),
-          { label: "", separator: true },
-          {
-            label: "Fit to text",
-            disabled: styled.every((x) => isLocked(x)),
-            action: () => fitToText(styled.filter((x) => !isLocked(x)).map((x) => x.id)),
-          },
-        ],
-      });
-    }
-    const color = shared((x) => x.color);
-    items.push(
-      {
-        label: "Colour",
-        children: colorItems(
-          color,
-          (c) => {
-            if (targetEdges.length) setEdgesField(targetEdges, { color: c });
-            setTargets(
-              targets.map((x) => x.id),
-              "color",
-              c,
-            );
-          },
-          targets.every((x) => x.color === color) &&
-            selectedEdges.every((x) => (x.data?.edge as CanvasEdge | undefined)?.color === color),
-        ),
-      },
-      { label: "", separator: true },
-    );
-    // Arrange: only cards that aren't locked move.
-    const movable = targets.filter((x) => !isLocked(x));
-    if (many) items.push(...arrangeItems(movable, node.id), { label: "", separator: true });
-    const ids = targets.map((x) => x.id);
-    items.push(
-      { label: "Bring to front", action: () => editDoc((doc) => reorderNodes(doc, ids, "front")) },
-      { label: "Send to back", action: () => editDoc((doc) => reorderNodes(doc, ids, "back")) },
-    );
-    const anyUnlocked = targets.some((x) => !isLocked(x));
-    items.push({
-      label: anyUnlocked ? "Lock" : "Unlock",
-      icon: <Lock size={14} />,
-      action: () => setCardsField(ids, "locked", anyUnlocked ? true : undefined),
-    });
-    // Text cards (sticky notes and the like) can become Board tasks.
-    const taskable = targets.filter((x) => growsToFit(x) && cardTaskFields(x.text ?? ""));
-    if (taskable.length)
-      items.push({
-        label: taskable.length === 1 ? "Make Board task…" : `Make ${taskable.length} Board tasks…`,
-        icon: <KanbanSquare size={14} />,
-        action: () => void makeBoardTasks(taskable.map((x) => x.id)),
-      });
-    // A note for the AI: one card at a time (task cards follow their task, so they take none).
-    if (!many && !(node.type === "text" && node.task)) {
-      const note = aiNoteOf(node);
-      items.push({
-        label: note ? "Edit note for AI…" : "Note for AI…",
-        icon: <Bot size={14} />,
-        action: () => void editAiNote(node.id, note),
-      });
-      if (note)
-        items.push({ label: "Remove note for AI", action: () => setCardsField([node.id], "aiNote", undefined) });
-    }
-    items.push({ label: "", separator: true });
-    items.push({
-      label: "Duplicate",
-      shortcut: "⌘D",
-      action: () => duplicate(new Set(ids)),
-    });
-    const deletable = movable.map((x) => x.id);
-    items.push({
-      label: "Delete",
-      danger: true,
-      disabled: !deletable.length,
-      action: () =>
-        onNodesChange(new NodeChangeset<FlowNode>(deletable.map((id) => ({ type: "remove" as const, id })))),
-    });
-    useUi.getState().showMenu(e.clientX, e.clientY, items);
-  };
-
-  /** Sets fields on the connections `ids` in one step; `patch` may depend on each connection. */
-  const setEdgesField = (
-    ids: string[],
-    patch: Partial<CanvasEdge> | ((edge: CanvasEdge) => Partial<CanvasEdge>),
-    fallback?: Record<string, unknown>,
-  ) => {
-    const set = new Set(ids);
-    setEdges((es) =>
-      es.map((x) => {
-        if (!set.has(x.id)) return x;
-        let orig = { ...((x.data?.edge as CanvasEdge) ?? {}) } as CanvasEdge;
-        const fields = typeof patch === "function" ? patch(orig) : patch;
-        for (const [k, v] of Object.entries(fields)) orig = withField(orig, k, v, fallback?.[k]);
-        const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-        const next = toFlowEdge(orig, byId);
-        const loaded = (x.data as DiagramEdgeData | undefined)?.loaded;
-        return {
-          ...next,
-          data: { ...(next.data as DiagramEdgeData), loaded },
-          sourceHandle: x.sourceHandle,
-          targetHandle: x.targetHandle,
-          // Still selected, so the next menu on the selection styles all of it again.
-          selected: x.selected,
-        };
-      }),
-    );
-    queueMicrotask(() => commitRef.current());
-  };
-
-  const onEdgeContextMenu = (e: ReactMouseEvent, edge: Edge) => {
-    e.preventDefault();
-    const current = (edge.data?.edge as CanvasEdge | undefined) ?? ({} as CanvasEdge);
-    // Right-clicking one of several selected connections styles them all.
-    const selected = edgesRef.current.filter((x) => x.selected);
-    const many = !!edge.selected && selected.length > 1;
-    const targets = (many ? selected : [edge]).map(
-      (x) => (x.data?.edge as CanvasEdge | undefined) ?? ({} as CanvasEdge),
-    );
-    const ids = many ? selected.map((x) => x.id) : [edge.id];
-    const setEdgeField = (
-      patch: Partial<CanvasEdge> | ((edge: CanvasEdge) => Partial<CanvasEdge>),
-      fallback?: Record<string, unknown>,
-    ) => setEdgesField(ids, patch, fallback);
-    /** The value every target has, or undefined when they differ. */
-    const shared = <T,>(of: (x: CanvasEdge) => T, among: CanvasEdge[] = targets): T | undefined => {
-      const first = among.length ? of(among[0]) : undefined;
-      return among.every((x) => of(x) === first) ? first : undefined;
-    };
-    const route = shared((x) => x.route ?? "curved");
-    const line = shared((x) => x.line ?? "solid");
-    const fromEnd = shared((x) => edgeEnds(x).from);
-    const toEnd = shared((x) => edgeEnds(x).to);
-    const thickness = shared((x) => x.thickness ?? 2);
-    const color = shared((x) => x.color);
-    const labelled = targets.filter((x) => x.label || x.fromLabel || x.toLabel);
-    const labelColor = shared((x) => x.labelColor, labelled);
-    const single: MenuItem[] = [
-      {
-        label: "Edit label",
-        action: async () => {
-          const label = await useUi
-            .getState()
-            .askText({ title: "Connection label", value: typeof edge.label === "string" ? edge.label : "" });
-          if (label !== null) setEdgeField({ label: label || undefined });
-        },
-      },
-      {
-        label: flowsOf(current).length ? `Flows: ${flowsOf(current).join(", ")}…` : "Flows…",
-        action: async () => {
-          const text = await useUi.getState().askText({
-            title: "Flows through this connection (comma-separated, e.g. A, B)",
-            value: flowsOf(current).join(", "),
-          });
-          if (text === null) return;
-          const flows = parseFlows(text);
-          setEdgeField({ flows: flows.length ? flows : undefined });
-        },
-      },
-      {
-        label: "Labels at the ends…",
-        action: async () => {
-          const fromLabel = await useUi
-            .getState()
-            .askText({ title: "Label at the start (e.g. 1)", value: current.fromLabel ?? "" });
-          if (fromLabel === null) return;
-          const toLabel = await useUi
-            .getState()
-            .askText({ title: "Label at the end (e.g. 1..*)", value: current.toLabel ?? "" });
-          if (toLabel === null) return;
-          setEdgeField({ fromLabel: fromLabel || undefined, toLabel: toLabel || undefined });
-        },
-      },
-    ];
-    // An arrow between two Board task cards can stand for a dependency on the Board.
-    const byId = new Map(nodesRef.current.map((n) => [n.id, n.data.node]));
-    const pair = many ? null : taskPair(byId.get(edge.source), byId.get(edge.target));
-    useUi.getState().showMenu(e.clientX, e.clientY, [
-      ...(pair ? [dependencyItem(pair), { label: "", separator: true }] : []),
-      ...(many
-        ? [
-            { label: `${ids.length} connections`, disabled: true },
-            { label: "", separator: true },
-          ]
-        : single),
-      {
-        label: "Path",
-        children: [
-          ["Curved", "curved"],
-          ["Straight", "straight"],
-          ["Around cards", "orthogonal"],
-        ].map(([label, r]) => ({
-          label,
-          checked: route === r,
-          action: () => setEdgeField({ route: r }, { route: "curved" }),
-        })),
-      },
-      {
-        label: "Line",
-        children: LINES.map((l) => ({
-          label: l[0].toUpperCase() + l.slice(1),
-          checked: line === l,
-          action: () => setEdgeField({ line: l }, { line: "solid" }),
-        })),
-      },
-      {
-        label: "Start",
-        children: ENDS.map((x) => ({
-          label: x.label,
-          checked: fromEnd === x.name,
-          action: () => setEdgeField({ fromEnd: x.name }, { fromEnd: "none" }),
-        })),
-      },
-      {
-        label: "End",
-        children: ENDS.map((x) => ({
-          label: x.label,
-          checked: toEnd === x.name,
-          action: () => setEdgeField({ toEnd: x.name }, { toEnd: "arrow" }),
-        })),
-      },
-      {
-        label: "Reverse direction",
-        action: () =>
-          setEdgeField(
-            (x) => {
-              const ends = edgeEnds(x);
-              return { fromEnd: ends.to, toEnd: ends.from, fromLabel: x.toLabel, toLabel: x.fromLabel };
-            },
-            { fromEnd: "none", toEnd: "arrow" },
-          ),
-      },
-      {
-        label: "Thickness",
-        children: [
-          ["Thin", 1],
-          ["Normal", 2],
-          ["Thick", 4],
-        ].map(([label, w]) => ({
-          label: label as string,
-          checked: thickness === w,
-          action: () => setEdgeField({ thickness: w as number }, { thickness: 2 }),
-        })),
-      },
-      {
-        label: "Colour",
-        children: colorItems(
-          color,
-          (c) => setEdgeField({ color: c }),
-          targets.every((x) => x.color === color),
-        ),
-      },
-      ...(labelled.length
-        ? [
-            {
-              label: "Label colour",
-              children: colorItems(
-                labelColor,
-                (c) =>
-                  setEdgesField(
-                    labelled.map((x) => x.id),
-                    { labelColor: c },
-                  ),
-                labelled.every((x) => x.labelColor === labelColor),
-                "Same as text",
-              ),
-            },
-          ]
-        : []),
-      { label: "", separator: true },
-      {
-        label: many ? "Delete connections" : "Delete connection",
-        danger: true,
-        action: () => onEdgesChange(new EdgeChangeset<Edge>(ids.map((id) => ({ type: "remove" as const, id })))),
-      },
-    ]);
+  const { colorInput, applyColor, colorTimer, pickColor } = useColorPicker();
+  const menuActions: CanvasMenuActions = {
+    nodesRef,
+    edgesRef,
+    commitRef,
+    setNodes,
+    setEdges,
+    editDoc,
+    setCardsField,
+    setNodeField,
+    askPage,
+    fitToText,
+    arrangeItems,
+    makeBoardTasks,
+    editAiNote,
+    duplicate,
+    dependencyItem,
+    onNodesChange,
+    onEdgesChange,
+    pickColor,
   };
 
   const onDrop = (e: DragEvent) => {
@@ -1414,8 +888,8 @@ function CanvasFlow({
             groupDrag.current = { id: n.id, start: { ...n.position }, members };
           }}
           onNodeDragStop={() => (groupDrag.current = null)}
-          onNodeContextMenu={onNodeContextMenu}
-          onEdgeContextMenu={onEdgeContextMenu}
+          onNodeContextMenu={(e, n) => onNodeContextMenu(menuActions, e, n)}
+          onEdgeContextMenu={(e, edge) => onEdgeContextMenu(menuActions, e, edge)}
           connectionMode={ConnectionMode.Loose}
           zoomOnDoubleClick={false}
           // Deleting is handled by the canvas's own key handler, so Backspace elsewhere in the window

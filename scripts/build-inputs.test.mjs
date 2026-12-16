@@ -77,7 +77,12 @@ test('UI bundle check rejects lookbehind from Mosaic source, as for macOS 12 Web
 
 test('UI bundle check allows only listed third-party patterns, and nothing unattributed', t => {
   const dist = fixture(t);
-  chunk(dist, 'index-a.js', [[1, 'var s=(()=>{try{return!!RegExp(`(?<=1)(?<!1)`)}catch{return!1}})();'], [2, 'b=()=>build(`(?<![${t}])`)']], sources);
+  chunk(dist, 'index-a.js', [
+    [1, 'var s=(()=>{try{return!!RegExp(`(?<=1)(?<!1)`)}catch{return!1}})();'],
+    // marked 18.4.1's autolink protocol guard, picked only when the check above passes.
+    [1, 'var a=x.replace(`protocolStart`,s?`(?<![a-zA-Z])`:``);'],
+    [2, 'b=()=>build(`(?<![${t}])`)'],
+  ], sources);
   assert.deepEqual(findLookbehind(dist), []);
   const ok = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);

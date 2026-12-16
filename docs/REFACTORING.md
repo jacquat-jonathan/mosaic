@@ -360,7 +360,7 @@ table 4072–4130; query subset 4148–4237.
     - `commands/*.ts`: one object per area.
 
     `mock/commands.test.ts` checks that no command is defined in two areas and that together they cover every binding. The spread in `mock.ts` can't catch either.
-  - **The contract.** 81 of the binding commands now have scenarios, up from 31; there are 47 scenarios. The newly covered commands are the epics, to-dos and sections, task moves, work sessions, the event list and occurrences, the file commands, the vault settings, folder rules, bookmarks and templates, note tasks, versions, proposals, backlinks, the link graph and search.
+  - **The contract.** 81 of the binding commands now have scenarios, up from 29, in 47 scenarios (up from 30). The newly covered commands are the epics, to-dos and sections, task moves, work sessions, the event list and occurrences, the file commands, the vault settings, folder rules, bookmarks and templates, note tasks, versions, proposals, backlinks, the link graph and search.
   - **The runner.** `contract.rs` now runs the scenarios with their own settings and cache folders (`MOSAIC_SETTINGS_DIR`/`MOSAIC_CACHE_DIR`), as `agent_rules.rs` does. Before, it read the real `settings.json`.
   - **Mock fixes.** Each fix to the mock that a scenario found is its own commit. They're mock-only, so the shipped app doesn't change. The mock now:
     - validates and places epics like core;

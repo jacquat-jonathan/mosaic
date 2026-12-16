@@ -3149,6 +3149,665 @@
           ]
         }
       ]
+    },
+    {
+      "name": "planner tasks move between columns, parents and epics, and are renumbered when there's no gap",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "A",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "position": 1024
+          },
+          "save": "a"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "B",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "position": 2048
+          },
+          "save": "b"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "C",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "position": 3072
+          },
+          "save": "c"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.c.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 99,
+              "before_id": "$saved.a.id"
+            }
+          },
+          "expect": {
+            "title": "C",
+            "position": 0,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 0,
+              "before_id": "$saved.a.id"
+            }
+          },
+          "expect": {
+            "title": "B",
+            "position": 512,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 1,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "position": 1,
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 0,
+              "before_id": "$saved.b.id"
+            }
+          },
+          "expect": {
+            "title": "A",
+            "position": 2048,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "C",
+              "position": 1024,
+              "revision": 3
+            },
+            {
+              "title": "A",
+              "position": 2048,
+              "revision": 2
+            },
+            {
+              "title": "B",
+              "position": 3072,
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.c.id",
+            "input": {
+              "expected_revision": 3,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "in-progress",
+              "position": 4096,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "status": "in-progress",
+            "position": 4096,
+            "revision": 4,
+            "completed_at": null
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "done",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "missing",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 9007199254740992,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": "missing",
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 0,
+              "before_id": "missing"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Old",
+              "description": "",
+              "color": "grey"
+            }
+          },
+          "save": "old"
+        },
+        {
+          "cmd": "planner_archive_epic",
+          "args": {
+            "id": "$saved.old.id",
+            "expectedRevision": 1
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": "$saved.old.id",
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Late",
+              "description": "",
+              "status": "new",
+              "epic_id": "$saved.old.id",
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": "$saved.a.id",
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": "missing",
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": "$saved.b.id",
+              "status": "new",
+              "position": 2048,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "parent_id": "$saved.b.id",
+            "epic_id": null,
+            "position": 2048,
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 4,
+              "epic_id": null,
+              "parent_id": "$saved.a.id",
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Next",
+              "description": "",
+              "color": "teal"
+            }
+          },
+          "save": "next"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 4,
+              "epic_id": "$saved.next.id",
+              "parent_id": null,
+              "status": "in-progress",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "epic_id": "$saved.next.id",
+            "status": "in-progress",
+            "position": 1024,
+            "revision": 5
+          }
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.c.id",
+            "expectedRevision": 4
+          },
+          "expect": {
+            "title": "C",
+            "revision": 5
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "B",
+              "epic_id": "$saved.next.id",
+              "parent_id": null
+            },
+            {
+              "title": "A",
+              "epic_id": "$saved.next.id",
+              "parent_id": "$saved.b.id",
+              "status": "new",
+              "revision": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner work sessions are listed by day and time, and cancelled ones only when asked",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Plan",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "t"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Other",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "o"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.t.id",
+              "all_day": false,
+              "start_value": "2099-03-10T14:00:00Z",
+              "end_value": "2099-03-10T15:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "late"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.t.id",
+              "all_day": false,
+              "start_value": "2099-03-10T08:00:00Z",
+              "end_value": "2099-03-10T09:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "early"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.t.id",
+              "all_day": true,
+              "start_value": "2099-03-12",
+              "end_value": "2099-03-13",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "day"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.o.id",
+              "all_day": false,
+              "start_value": "2099-03-09T08:00:00Z",
+              "end_value": "2099-03-09T09:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "other"
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "$saved.t.id",
+            "includeCancelled": false
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id",
+              "all_day": true,
+              "start_value": "2099-03-12",
+              "end_value": "2099-03-13",
+              "state": "planned"
+            },
+            {
+              "id": "$saved.early.id",
+              "start_value": "2099-03-10T08:00:00.000Z"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_cancel_work_session",
+          "args": {
+            "id": "$saved.early.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "id": "$saved.early.id",
+            "state": "cancelled",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_cancel_work_session",
+          "args": {
+            "id": "$saved.early.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_cancel_work_session",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "$saved.t.id",
+            "includeCancelled": false
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "$saved.t.id",
+            "includeCancelled": true
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id"
+            },
+            {
+              "id": "$saved.early.id",
+              "state": "cancelled"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": null,
+            "includeCancelled": false
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id"
+            },
+            {
+              "id": "$saved.other.id",
+              "task_id": "$saved.o.id"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "missing",
+            "includeCancelled": true
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_update_work_session",
+          "args": {
+            "id": "$saved.early.id",
+            "input": {
+              "expected_revision": 2,
+              "all_day": false,
+              "start_value": "2099-03-10T10:00:00Z",
+              "end_value": "2099-03-10T11:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        }
+      ]
     }
   ]
 }

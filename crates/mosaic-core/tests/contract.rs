@@ -118,6 +118,18 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
                 .delete_todo_section(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?;
             Value::Null
         }
+        "planner_move_task" => json!(ws.planner.move_task(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_work_sessions" => json!(ws.planner.work_sessions(
+            s("taskId").as_deref(),
+            a["includeCancelled"].as_bool().unwrap_or(false)
+        )?),
+        "planner_cancel_work_session" => json!(
+            ws.planner
+                .cancel_work_session(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

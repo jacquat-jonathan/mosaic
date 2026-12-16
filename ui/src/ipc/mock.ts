@@ -534,6 +534,16 @@ function mockSeriesOccurrences(event: PlannerEvent, from: string, to: string): E
   const code = (day: string) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday(day)];
   // Weeks count from Monday, as core's (and RFC 5545's default WKST) do.
   const monday = (day: string) => offsetOf(day) - ((weekday(day) + 6) % 7);
+  // A monthly BYDAY: every such weekday (`TU`), or the nth (`2TU`) or nth from the end (`-1FR`).
+  const onMonthWeekday = (value: string, day: string) => {
+    const m = /^([+-]?\d)?([A-Z]{2})$/.exec(value);
+    if (!m || m[2] !== code(day)) return false;
+    if (!m[1]) return true;
+    const n = Number(m[1]),
+      [year, month, date] = ymd(day),
+      days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return n > 0 ? Math.ceil(date / 7) === n : Math.ceil((days - date + 1) / 7) === -n;
+  };
   const occurs = (day: string) => {
     const [year, month, date] = ymd(day),
       months = (year - firstYear) * 12 + month - firstMonth;
@@ -548,7 +558,11 @@ function mockSeriesOccurrences(event: PlannerEvent, from: string, to: string): E
       case "MONTHLY":
         return (
           months % interval === 0 &&
-          (bymonthday ? bymonthday.includes(date) : byday ? byday.includes(code(day)) : date === firstDate)
+          (bymonthday
+            ? bymonthday.includes(date)
+            : byday
+              ? byday.some((d) => onMonthWeekday(d, day))
+              : date === firstDate)
         );
       case "YEARLY":
         return month === firstMonth && date === firstDate && (year - firstYear) % interval === 0;

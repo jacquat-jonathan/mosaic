@@ -12,11 +12,13 @@ import {
   TextField,
 } from "../design-system/components";
 import { dailyPath } from "../daily";
+import { ensurePlanningTemplate, planningTemplatePath } from "../dailyTemplate";
 import { createVault, openVaultFolder } from "../actions";
 import { api, revealInFinder } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { useUi, type Picker } from "../state/ui";
 import { useVault } from "../state/vault";
+import { useWorkspace } from "../state/workspace";
 import {
   DEFAULT_VAULT_PREFS,
   saveVaultPreferences,
@@ -242,6 +244,55 @@ function FolderField({
         </div>
       )}
     </>
+  );
+}
+
+/** "Use the planning template": creates the daily planning template (with the sections Morning plan
+ * and End of day fill) unless it exists, and makes it the daily template. A template already in use
+ * stays in the vault; switching from it is asked first. */
+function PlanningTemplateRow({ actions, current }: { actions: FolderActions; current: string }) {
+  const id = useId();
+  const [planningPath, setPlanningPath] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void planningTemplatePath().then((path) => live && setPlanningPath(path));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const inUse = !!planningPath && current.toLowerCase() === planningPath.toLowerCase();
+  const use = () =>
+    actions.run(async () => {
+      if (current && !inUse) {
+        const ok = await useUi.getState().ask({
+          title: "Use the planning template for new daily notes?",
+          body: `Your current template “${current}” stays in the vault, unchanged. New daily notes start from the planning template instead.`,
+          confirmLabel: "Use the planning template",
+        });
+        if (!ok || !actions.current()) return;
+      }
+      const { path, created } = await ensurePlanningTemplate();
+      if (!actions.current()) return;
+      await saveVaultPreferences({ daily_template: path });
+      setPlanningPath(path);
+      useUi.getState().showMessage({
+        text: created
+          ? `Created ${path} and made it the daily note template.`
+          : `${path} was already in the vault: it is kept as it is and is now the daily note template.`,
+        tone: "info",
+        action: { label: "Open", run: () => void useWorkspace.getState().open(path, { newTab: true }) },
+      });
+    });
+  return (
+    <SettingRow
+      label="Planning template"
+      hint="A daily note with “Today”, “Notes” and “End of day” sections, which the ready-made workflows Morning plan and End of day fill in. Never overwrites a note."
+      controlId={`${id}-planning`}
+    >
+      <Button id={`${id}-planning`} variant="secondary" disabled={actions.disabled || inUse} onClick={() => void use()}>
+        {inUse ? "Planning template in use" : "Use the planning template"}
+      </Button>
+    </SettingRow>
   );
 }
 
@@ -503,6 +554,7 @@ function VaultFolderContents({ root }: { root: string | null }) {
               note
               hint="New daily notes fill {{date}}, {{title}}, {{weekday}} and {{time}}. Date and title remain ISO dates."
             />
+            <PlanningTemplateRow actions={actions} current={preferences.daily_template} />
             <SettingRow
               label="Daily file name"
               hint="Applies to new notes. Existing files keep their names."

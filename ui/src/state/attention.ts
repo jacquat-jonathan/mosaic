@@ -2,7 +2,7 @@ import { vaultOperation } from "./vaultSession";
 import { create } from "zustand";
 import { api, inTauri, onTesseraChanged, onVaultChanged } from "../ipc/api";
 import { vaultPrefs } from "./vaultPreferences";
-import { type Agent, type TesseraStatus, errorMessage } from "../ipc/types";
+import { type Agent, type AgentRun, type TesseraStatus, errorMessage } from "../ipc/types";
 import { vaultStorageKey } from "./vaultStorage";
 
 interface Attention {
@@ -12,8 +12,19 @@ interface Attention {
   error: string | null;
   root: string | null;
   unseenFailureIds: number[];
+  /** Finished runs with a result the person hasn't marked read or opened (All runs › Latest results). */
+  unreadResultIds: number[];
   refresh(): Promise<void>;
   markFailuresSeen(ids: number[]): void;
+  markResultsRead(ids: number[]): void;
+}
+const FINISHED = ["done", "failed", "stopped", "interrupted"];
+/** A run that ended with something to show: a reply or error, notes it wrote, or changes for review. */
+export function isRunResult(run: AgentRun): boolean {
+  return (
+    FINISHED.includes(run.status) &&
+    !!(run.answer.trim() || run.error || run.changed_paths?.length || run.proposal_ids?.length)
+  );
 }
 let generation = 0;
 /** The refresh in progress, and one asked for during it: a burst of changes costs two, not one each. */
@@ -23,6 +34,31 @@ let initialized = false;
 let knownFailures = new Set<number>();
 let seenFailures = new Set<number>();
 const seenKey = (root: string) => vaultStorageKey("seen-failed-runs", root);
+/** Results read; `null` until the vault's first load, which marks every earlier result read so an
+ * update doesn't greet the person with their whole history as unread. */
+let readResults: Set<number> | null = null;
+const readKey = (root: string) => vaultStorageKey("read-run-results", root);
+function loadRead(root: string): Set<number> | null {
+  try {
+    const raw = localStorage.getItem(readKey(root));
+    if (raw === null) return null;
+    const saved: unknown = JSON.parse(raw);
+    return new Set(Array.isArray(saved) ? saved.filter((id): id is number => Number.isSafeInteger(id) && id > 0) : []);
+  } catch {
+    return null;
+  }
+}
+/** Stores the read results that are still in the run history (older ones can't come back). */
+function saveRead(root: string, runs: AgentRun[]) {
+  if (!readResults) return;
+  const known = new Set(runs.map((run) => run.id));
+  for (const id of readResults) if (!known.has(id)) readResults.delete(id);
+  try {
+    localStorage.setItem(readKey(root), JSON.stringify([...readResults]));
+  } catch {
+    // Read for this session only when app storage is unavailable.
+  }
+}
 function loadSeen(root: string): Set<number> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(seenKey(root)) ?? "[]");
@@ -38,6 +74,7 @@ export const useAttention = create<Attention>((set) => ({
   error: null,
   root: null,
   unseenFailureIds: [],
+  unreadResultIds: [],
   refresh(): Promise<void> {
     if (loading) {
       followUp ??= loading.then((): Promise<void> => {
@@ -64,6 +101,16 @@ export const useAttention = create<Attention>((set) => ({
       // The badge still clears for this session when app storage is unavailable.
     }
     set({ unseenFailureIds: state.unseenFailureIds.filter((id) => !seenFailures.has(id)) });
+  },
+  markResultsRead(ids) {
+    const state = useAttention.getState();
+    if (!state.root || !state.status || !readResults) return;
+    const unread = new Set(state.unreadResultIds);
+    const newlyRead = ids.filter((id) => unread.has(id));
+    if (!newlyRead.length) return;
+    for (const id of newlyRead) readResults.add(id);
+    saveRead(state.root, state.status.runs);
+    set({ unreadResultIds: state.unreadResultIds.filter((id) => !readResults?.has(id)) });
   },
 }));
 /** Whether Claude Code is there: asked when watching starts and when Mosaic comes to the front, not on
@@ -95,11 +142,18 @@ async function load(set: (partial: Partial<Attention>) => void) {
           if (!(await win.isFocused())) await win.requestUserAttention(UserAttentionType.Informational);
         })
         .catch(() => {});
+    const results = status.runs.filter(isRunResult).map((r) => r.id);
+    const root = useAttention.getState().root;
+    if (!readResults && root) {
+      readResults = new Set(results);
+      saveRead(root, status.runs);
+    }
     set({
       status,
       agents,
       error: null,
       unseenFailureIds: failures.filter((id) => !seenFailures.has(id)),
+      unreadResultIds: results.filter((id) => !readResults?.has(id)),
     });
   } catch (e) {
     if (generation === current && sameVault()) set({ error: errorMessage(e) });
@@ -110,7 +164,15 @@ export function startAttention(root: string) {
   initialized = false;
   knownFailures = new Set();
   seenFailures = loadSeen(root);
-  useAttention.setState({ root, status: null, agents: [], unseenFailureIds: [], error: null });
+  readResults = loadRead(root);
+  useAttention.setState({
+    root,
+    status: null,
+    agents: [],
+    unseenFailureIds: [],
+    unreadResultIds: [],
+    error: null,
+  });
   const refresh = () => void useAttention.getState().refresh();
   const refreshAll = () => {
     refresh();

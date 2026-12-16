@@ -29,6 +29,11 @@ export interface WorkflowTemplate {
   shell: false;
   /** Shown in the form: what the person has to do before saving, for it to work. */
   needsShell?: string;
+  /** The person's own templates ("Yours"): the model and web access of the workflow it was saved from. */
+  model?: string;
+  web?: boolean;
+  /** The person's own templates: the template's note in the vault. */
+  path?: string;
 }
 
 /** The date block a workflow run gets at the top of its prompt. The same definition can also be used as
@@ -52,11 +57,12 @@ export const WORKFLOW_GALLERY: readonly WorkflowTemplate[] = [
 2. Read today's calendar with get_planner_calendar (from and to: today): events and work sessions, in time order.
 3. Read the Board with list_planner_tasks. Collect the tasks that are not done whose due_date is today or earlier (overdue), and the tasks in status blocked, with what they wait on (blocked_by).
 4. Read the Markdown tasks due today or overdue with tasks_by_day (from and to: today).
-5. Add a section "## Today" to today's daily note (create the note if it doesn't exist; if the section is already there, replace it rather than adding a second one) with:
-   - Events: time and title.
-   - Due or overdue: each task with its due date; overdue ones first.
-   - Blocked: each blocked task and what it waits on.
-   - Suggested order: a short numbered list of what to do first, fitting around the events.
+5. Write the plan in the section "## Today" of today's daily note, as four parts:
+   - "### Events": time and title.
+   - "### Due or overdue": each task with its due date; overdue ones first.
+   - "### Blocked": each blocked task and what it waits on.
+   - "### Suggested order": a short numbered list of what to do first, fitting around the events.
+   If the note already has a "## Today" heading (the planning template for daily notes makes an empty one), fill it: put the four parts under it, replace those parts if they are already there, and keep everything else under the heading as it is. If it has none, add the section right after the note's title. Create the note if it doesn't exist. Never add a second "## Today".
 Change nothing else in the note and nothing on the Board.`,
   },
   {
@@ -73,7 +79,7 @@ Change nothing else in the note and nothing on the Board.`,
 2. Notes created or changed today: query with \`modified>=today sort:-modified\`. Leave out today's daily note itself.
 3. Tasks finished today: list_planner_tasks, the tasks whose completed_at is today; and Markdown tasks ticked in today's notes (query \`task:done modified>=today\`).
 4. What the AI changed today: list_ai_activity with since set to today's date, grouped by note, with who changed it (actor).
-5. Add a section "## End of day" to today's daily note (create the note if needed; replace the section if it is already there) with three short lists: Notes, Done, Changed by AI. Link notes as [[Note name]].
+5. Write the summary in the section "## End of day" of today's daily note, as three parts: "### Notes", "### Done" and "### Changed by AI", each a short list. Link notes as [[Note name]]. If the note already has a "## End of day" heading (the planning template for daily notes makes an empty one), fill it: put the three parts under it, replace those parts if they are already there, and keep everything else under the heading as it is. If it has none, add the section at the end of the note. Create the note if it doesn't exist. Never add a second "## End of day".
 Change nothing else.`,
   },
   {

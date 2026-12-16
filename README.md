@@ -59,7 +59,9 @@ Links you click open in your browser.
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
   folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text
-  or a Board task from its menu.
+  or a Board task from its menu. **All runs** lists the latest results (replies, notes written,
+  changes waiting for review) with an unread badge; start from a ready-made workflow or one you saved
+  yourself.
 - **File tree:** drag and drop to move (links follow), ⌘/⇧-click multi-selection, and a right-click
   menu to duplicate, move, copy links or paths and reveal in Finder. Click the vault name to switch
   between recent vaults or create a new one.
@@ -372,6 +374,11 @@ notes, selected text and Board tasks (none by default), and can set a question t
 starts it. Notes in folders hidden from AI can't be used. If the workflow is already running, the new
 run waits in Runs, where it can be cancelled. Changes require review by default. Existing agents retain
 their identity and custom source fields; saving configures the workflow without running or unpausing it.
+**Save as ready-made workflow…** (a workflow's **⋯** menu) keeps a copy in `Agents/Workflow templates/`,
+listed under **Yours** in **Start from a ready-made workflow…**; notes there are never run, scheduled or
+published as MCP prompts or skills, and shell commands are always saved off. Settings › Vault folders ›
+Daily notes › **Use the planning template** creates a daily template with the **Today** and **End of
+day** sections the ready-made Morning plan and End of day workflows fill.
 
 ## Develop
 

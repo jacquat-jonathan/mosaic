@@ -196,6 +196,34 @@ test("task editor saves fields and returns focus to its card", async ({ page }) 
   await editor.getByRole("button", { name: "Close task editor", exact: true }).click();
   await expect(page.getByRole("article", { name: "Release Mosaic", exact: true })).toBeFocused();
 });
+test("a subtask of an archived task opens read-only in the Archive, and Restore parent task restores both", async ({
+  page,
+}) => {
+  await board(page);
+  await page.getByRole("article", { name: "Ship release", exact: true }).press("Enter");
+  let editor = page.getByRole("complementary", { name: "Edit Ship release", exact: true });
+  await editor.getByRole("button", { name: "Archive", exact: true }).click();
+  await page.getByRole("dialog", { name: "Archive task?" }).getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("article", { name: "Ship release", exact: true })).toHaveCount(0);
+
+  await page.getByLabel("Planner lifecycle view").selectOption("archived");
+  await page.getByRole("button", { name: "Write notes", exact: true }).click();
+  editor = page.getByRole("complementary", { name: "Edit Write notes", exact: true });
+  await expect(editor).toContainText(
+    "Its parent task “Ship release” is archived. Restore the parent task to edit this subtask.",
+  );
+  await expect(editor.getByLabel("Title", { exact: true })).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
+  await editor.getByRole("button", { name: "Restore parent task", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await page.getByLabel("Planner lifecycle view").selectOption("active");
+  await expect(page.getByRole("article", { name: "Ship release", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Write notes", exact: true }).click();
+  await expect(
+    page.getByRole("complementary", { name: "Edit Write notes", exact: true }).getByLabel("Title", { exact: true }),
+  ).toBeEnabled();
+});
+
 test("task editor shares themes and fills narrow scaled panes", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });

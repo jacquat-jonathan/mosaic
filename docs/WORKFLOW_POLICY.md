@@ -85,6 +85,12 @@ Ready-made workflows (`ui/src/workflows/gallery.ts`, **Start from a ready-made w
 second path: picking one only fills the workflow form, and what the person saves there is an ordinary
 definition, approved by that save like any other. No template turns on `shell`; the dev-server one
 says in the form that it needs **Shell commands**, which the person switches on before saving.
+The person's own ready-made workflows (**Save as ready-made workflow…**, `ui/src/workflows/userTemplates.ts`)
+are notes in `<agents folder>/Workflow templates/`. `agents::agent_file` ignores that folder (a
+`SKILL.md` in it too), so they are never listed as agents: never run, scheduled, approved, published
+as MCP prompts or mirrored into `.claude/skills`. Saving drops `shell` (and `name`) and writes
+`needs-shell: true` when the workflow had shell on; the form then starts with **Shell commands** off
+and says so. Like the built-in ones, picking one only fills the form.
 
 A workflow run's prompt (`run_prompt`) starts like a chat's (`agents::agent_prompt`), with the
 date block of `workflow::date_prompt` at the end of its first section: the local day, time, UTC
@@ -107,7 +113,16 @@ prompt: the vault still only through Mosaic's tools, long-running processes deta
 output in a file, no secrets in the output. Such a run doesn't start in the shared folder, where
 what a command leaves (a `CLAUDE.md`, a `.claude/`) would steer every later run: it gets a new
 private folder of its own, `<temp>/mosaic-run-<run id>-<random>` (created with mode 0700, never
-reused), removed with its contents when the run ends, best effort. The shell runs as the person:
+reused), removed with its contents when the run ends, best effort. So that Claude Code keeps
+nothing about a folder that is gone, such a run is started with `--no-session-persistence` (no
+session transcript under `~/.claude/projects/<the folder>`) and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`
+(no auto memory folder there either): with Claude Code 2.1, a shell run leaves no
+`~/.claude/projects` entry and no `projects` entry in `~/.claude.json`. Mosaic never edits those
+files itself, since another Claude Code process may be writing them. What still stays is Claude
+Code's own, not the run's folder's: caches, feature flags and the like in `~/.claude.json` and
+`~/.claude`, as after any `claude -p`, and whatever the run's shell commands change. A Claude Code
+too old to know `--no-session-persistence` refuses to start the run. Runs without the shell share
+Mosaic's own folder and keep their sessions there, as before. The shell runs as the person:
 it can read and change any file, reach the network and secrets whatever `web` says, and change
 their Claude Code settings, past folder rules, history, review and Undo; the form says so.
 

@@ -1147,6 +1147,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             planner::planner_move_todo_section,
             planner::planner_delete_todo_section,
             planner::planner_work_sessions,
+            planner::planner_task_spans,
             planner::planner_create_work_session,
             planner::planner_update_work_session,
             planner::planner_cancel_work_session,

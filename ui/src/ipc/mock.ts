@@ -40,7 +40,7 @@ import type {
   GraphNode,
 } from "./types";
 import { commands as bindingCommands } from "./bindings";
-import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
+import type { commands, Day, DayTask, DesktopState, PendingWorkflow, TaskSpan } from "./bindings";
 import { kindOf } from "./kinds";
 import { linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
 import { parse as parseYaml } from "yaml";
@@ -246,6 +246,14 @@ function plannerRecord(entity_kind: "epic" | "task" | "event", entity_id: string
     after: null,
     text: `${plannerNow()} | app | ${entity_kind} ${entity_id} | ${action} | ${summary}`,
   });
+}
+/** Like core's ensure_editable: no changes to a task that is, or sits under one that is, archived or trashed. */
+function mockEnsureEditable(id: string): void {
+  for (let task = plannerTasks.find((item) => item.id === id); task; ) {
+    if (task.archived_at || task.trashed_at)
+      throw err("invalid", "this task is archived or in Trash, or sits under a task that is; restore that task first");
+    task = task.parent_id ? plannerTasks.find((item) => item.id === task!.parent_id) : undefined;
+  }
 }
 /** Like core's hidden_from_planning: the task, a parent task or its epic is archived or trashed. */
 function mockTaskHidden(id: string): boolean {
@@ -937,6 +945,11 @@ function mockAgents(): Agent[] {
     .filter(
       ([p]) =>
         p.startsWith(`${folder}/`) &&
+        // As `agents::agent_file`: the person's own ready-made workflows are never agents.
+        !p
+          .slice(folder.length + 1)
+          .toLowerCase()
+          .startsWith("workflow templates/") &&
         (/^[^/]+\.md$/i.test(p.slice(folder.length + 1)) || /^[^/]+\/SKILL\.md$/i.test(p.slice(folder.length + 1))),
     )
     .map(([path, f]) => {
@@ -2007,6 +2020,7 @@ export const mockCommands: typeof commands = {
       if (!task) throw err("not_found", "Planner task not found");
       const input = a.input as UpdatePlannerTask;
       plannerConflict(task, input.expected_revision);
+      mockEnsureEditable(task.id);
       if (typeof input.title === "string" && !input.title.trim()) throw err("invalid", "Task title cannot be empty");
       const rule =
         typeof input.recurrence_rule === "string"
@@ -2040,6 +2054,7 @@ export const mockCommands: typeof commands = {
       const input = a.input as MovePlannerTask;
       if (Math.abs(input.position) > 2 ** 52) throw err("invalid", "Position is out of range");
       plannerConflict(task, input.expected_revision);
+      mockEnsureEditable(task.id);
       if ((task.status === "done") !== (input.status === "done"))
         throw err("invalid", "Use the complete or reopen operation when crossing the Done boundary");
       if (input.parent_id && task.recurrence_rule)
@@ -2106,6 +2121,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
+      mockEnsureEditable(task.id);
       if (task.status === "done") throw err("invalid", "task is already done");
       if (!a.allowIncompleteSubtasks) {
         // Like core: open subtasks at any depth, except under an archived or trashed one.
@@ -2188,6 +2204,7 @@ export const mockCommands: typeof commands = {
       const task = plannerTasks.find((item) => item.id === a.id);
       if (!task) throw err("not_found", "Planner task not found");
       plannerConflict(task, Number(a.expectedRevision));
+      mockEnsureEditable(task.id);
       const at = plannerNow();
       if (cmd === "planner_reopen_task") {
         if (task.status !== "done") throw err("invalid", "Only a done task can be reopened");
@@ -2276,6 +2293,7 @@ export const mockCommands: typeof commands = {
     const task = plannerTasks.find((item) => item.id === id);
     if (!task) throw err("not_found", "Planner task not found");
     plannerConflict(task, expectedRevision);
+    mockEnsureEditable(task.id);
     task.remind_at = remind_at;
     task.revision++;
     task.updated_at = plannerNow();
@@ -2571,6 +2589,40 @@ export const mockCommands: typeof commands = {
       plannerChanged([task.id, ...unblocked]);
       return plannerTaskCopy(task);
     }
+  },
+  plannerTaskSpans: async (generation) => {
+    checkGeneration(generation);
+    // Like core's task_spans: each planned session on the days of its own timezone (an all-day end and a
+    // timed end at local midnight are exclusive), trashed tasks left out.
+    const zoneDay = (instant: number, zone: string) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+        new Date(instant),
+      );
+    const spans = new Map<string, TaskSpan>();
+    for (const session of plannerWorkSessions) {
+      if (session.state !== "planned") continue;
+      if (plannerTasks.find((task) => task.id === session.task_id)?.trashed_at !== null) continue;
+      let first: string, last: string;
+      if (session.all_day) {
+        first = session.start_value;
+        last = plusDays(session.end_value, -1);
+        if (last < first) last = first;
+      } else {
+        const from = Date.parse(session.start_value),
+          to = Date.parse(session.end_value);
+        first = zoneDay(from, session.timezone);
+        last = zoneDay(to > from ? to - 1 : to, session.timezone);
+      }
+      const span = spans.get(session.task_id);
+      if (!span)
+        spans.set(session.task_id, { task_id: session.task_id, first_day: first, last_day: last, sessions: 1 });
+      else {
+        if (first < span.first_day) span.first_day = first;
+        if (last > span.last_day) span.last_day = last;
+        span.sessions += 1;
+      }
+    }
+    return [...spans.values()].sort((a, b) => (a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : 0));
   },
   plannerWorkSessions: async (taskId, includeCancelled, generation) => {
     checkGeneration(generation);

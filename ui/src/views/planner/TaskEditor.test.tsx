@@ -325,6 +325,51 @@ test("shows revision conflicts and handles archived, deleted, and reopened tasks
   expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ expected_revision: 4, status: "in-qa" }), "");
 });
 
+test("a subtask of an archived task is read-only, and Restore parent task restores the parent", async () => {
+  const user = userEvent.setup();
+  const restore = vi.spyOn(api, "restorePlannerTask").mockResolvedValue(task({ id: "parent" }));
+  const changed = vi.fn();
+  const parent = task({ id: "parent", title: "Launch", revision: 7, archived_at: "2026-10-27" });
+  const child = task({ id: "child", title: "Write notes", parent_id: "parent" });
+  const grandchild = task({ id: "grandchild", title: "Draft", parent_id: "child" });
+  const view = render(
+    <TaskEditor
+      task={child}
+      epics={[epic()]}
+      tasks={[parent, child, grandchild]}
+      onChanged={changed}
+      onClose={vi.fn()}
+      onReload={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText(/Its parent task “Launch” is archived\. Restore the parent task to edit this subtask\./),
+  ).toBeTruthy();
+  expect(screen.getByLabelText("Title")).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add subtask" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Restore parent task" }));
+  await waitFor(() => expect(restore).toHaveBeenCalledWith("parent", 7, ""));
+  // The subtask leaves the Archive view with its parent: the editor closes, as after Restore.
+  expect(changed).toHaveBeenCalledWith(null);
+  view.unmount();
+
+  // Further down, the outermost archived task is the one to restore.
+  render(
+    <TaskEditor
+      task={grandchild}
+      epics={[epic()]}
+      tasks={[parent, child, grandchild]}
+      onChanged={vi.fn()}
+      onClose={vi.fn()}
+      onReload={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/“Launch”, a task it sits under, is archived/)).toBeTruthy();
+  expect(screen.getByLabelText("Title")).toHaveProperty("disabled", true);
+});
+
 test("failed archive retains the task and failed saves preserve the draft while serializing controls", async () => {
   const changed = vi.fn();
   vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);

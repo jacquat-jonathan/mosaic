@@ -23,6 +23,10 @@ use std::path::Path;
 
 /// The vault folder agents live in.
 pub const AGENTS_DIR: &str = "Agents";
+/// The folder in the agents folder that holds the person's own ready-made workflows ("Save as
+/// ready-made workflow…"). They are starting points for new workflows, never workflows themselves:
+/// nothing in it is run, scheduled, published as an MCP prompt or mirrored as a skill.
+pub const WORKFLOW_TEMPLATES_DIR: &str = "Workflow templates";
 const SKILLS_DIR: &str = ".claude/skills";
 const MANIFEST: &str = ".claude/skills/.mosaic-agents.json";
 
@@ -394,10 +398,14 @@ pub fn agent_prompt_with(a: &Agent, request: Option<&str>, context: Option<&str>
 }
 
 /// The title of the agent a file in the agents folder `directory` defines, and whether it is a skill
-/// folder's `SKILL.md`; `None` for any other file.
+/// folder's `SKILL.md`; `None` for any other file, and for anything in the workflow templates folder
+/// (`WORKFLOW_TEMPLATES_DIR`), even a `SKILL.md`.
 pub fn agent_file(directory: &str, path: &str) -> Option<(String, bool)> {
     let rest = path.strip_prefix(&format!("{directory}/"))?;
     let parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() > 1 && parts[0].eq_ignore_ascii_case(WORKFLOW_TEMPLATES_DIR) {
+        return None;
+    }
     match parts.as_slice() {
         [file] if file.to_lowercase().ends_with(".md") => {
             Some((file[..file.len() - 3].to_string(), false))
@@ -663,6 +671,38 @@ mod tests {
             &dir.path().join(".history-test.db"),
         );
         (dir, w)
+    }
+
+    #[test]
+    fn workflow_templates_are_never_agents() {
+        assert_eq!(
+            agent_file("Agents", "Agents/Workflow templates/Plan.md"),
+            None
+        );
+        assert_eq!(
+            agent_file("Agents", "Agents/workflow templates/SKILL.md"),
+            None
+        );
+        assert_eq!(
+            agent_file("Agents", "Agents/Workflow templates.md"),
+            Some(("Workflow templates".into(), false))
+        );
+        let (_dir, w) = ws(&[
+            ("Agents/Plan.md", "---\nschedule: daily 08:00\n---\nPlan.\n"),
+            (
+                "Agents/Workflow templates/Saved.md",
+                "---\nschedule: daily 09:00\n---\nSaved.\n",
+            ),
+            ("Agents/Workflow templates/SKILL.md", "Not a skill.\n"),
+        ]);
+        let names: Vec<String> = w.agents().unwrap().into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["plan"]);
+        assert!(w.agent("saved").is_err());
+        w.mirror_agents().unwrap();
+        let skills = _dir.path().join(".claude/skills");
+        assert!(skills.join("plan").exists());
+        assert!(!skills.join("saved").exists());
+        assert!(!skills.join("workflow-templates").exists());
     }
 
     #[test]

@@ -23,6 +23,7 @@ import {
 } from "./actions";
 import { kindOf } from "./ipc/kinds";
 import { pickWorkflow } from "./state/runOn";
+import { pickEpicForCanvas } from "./state/epicCanvas";
 import { openWorkflowGallery } from "./workflows/galleryPicker";
 import { graphTab, isSpecialTab } from "./views/specialTabs";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
@@ -384,6 +385,7 @@ const buildCommands = (): Command[] => [
     ...(kind === "board" ? { keys: { code: "Digit3", meta: true } } : {}),
     run: () => (kind === "board" ? showBoard() : useUi.getState().openView(kind)),
   })),
+  { id: "epic-canvas", label: "Open epic as canvas…", run: () => void pickEpicForCanvas() },
   { id: "create-workflow", label: "Create workflow", run: () => useUi.getState().openView("new-workflow") },
   { id: "workflow-gallery", label: "Start from a ready-made workflow…", run: openWorkflowGallery },
   { id: "move-file", label: "Move current file…", when: hasActive, run: () => pickFolderAndMove([active()!]) },

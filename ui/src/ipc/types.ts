@@ -42,6 +42,7 @@ export type PlannerTodoSection = B.TodoSection;
 export type CreatePlannerTodo = B.CreateTodo;
 export type UpdatePlannerTodo = B.UpdateTodo;
 export type PlannerWorkSession = B.WorkSession;
+export type PlannerTaskSpan = B.TaskSpan;
 export type CreatePlannerWorkSession = B.CreateWorkSession;
 export type UpdatePlannerWorkSession = B.UpdateWorkSession;
 export type PlannerEvent = B.PlannerEvent;

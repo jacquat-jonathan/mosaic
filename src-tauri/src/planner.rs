@@ -4,8 +4,8 @@ use mosaic_core::Workspace;
 use mosaic_core::planner::{
     ActivityEntry, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateTodo,
     CreateWorkSession, Epic, FutureSessionPolicy, IcalImportPreview, IcalImportResult, MoveTask,
-    PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, Todo, TodoSection, UpdateEpic,
-    UpdateEvent, UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
+    PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, TaskSpan, Todo, TodoSection,
+    UpdateEpic, UpdateEvent, UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -547,6 +547,16 @@ pub(crate) fn planner_clear_completed_todos(
     let removed = workspace.planner.clear_completed_todos()?;
     changed(&app, &workspace, vec![])?;
     Ok(removed as u32)
+}
+
+/// Days covered by each task's planned work sessions, for the Board's timeline.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_task_spans(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<Vec<TaskSpan>> {
+    state.get_for(&generation)?.planner.task_spans()
 }
 
 #[tauri::command(async)]

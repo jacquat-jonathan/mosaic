@@ -76,6 +76,7 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             &s("id").unwrap(),
             serde_json::from_value(a["input"].clone()).unwrap()
         )?),
+        "planner_task_spans" => json!(ws.planner.task_spans()?),
         "planner_calendar_range" => json!(
             ws.planner
                 .calendar_range(&s("from").unwrap(), &s("to").unwrap())?

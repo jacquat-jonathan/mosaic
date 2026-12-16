@@ -1,0 +1,259 @@
+/* The Board's timeline (TimelineView.tsx). Colours come from the design tokens, so light and dark follow
+   the theme; a bar takes its epic's colour mixed into the surface, with the text in the body colour. */
+.mosaic-ds .board-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-5);
+  min-height: 0;
+  flex: 1;
+}
+.mosaic-ds .board-timeline-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--mds-space-6);
+}
+.mosaic-ds .board-timeline-legend {
+  margin: 0;
+  font-size: var(--mds-text-hint);
+  color: var(--mds-text-muted);
+  align-self: center;
+}
+.mosaic-ds .board-timeline-error {
+  margin: 0;
+  color: var(--mds-danger);
+}
+.mosaic-ds .board-timeline-scroll {
+  overflow: auto;
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  background: var(--mds-surface);
+  min-height: 120px;
+  max-height: 70vh;
+}
+.mosaic-ds .board-timeline-canvas {
+  position: relative;
+}
+.mosaic-ds .board-timeline-axis {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  height: 28px;
+  background: var(--mds-surface-subtle);
+  border-bottom: 1px solid var(--mds-border);
+  font-size: var(--mds-text-hint);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .board-timeline-corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  background: var(--mds-surface-subtle);
+  border-right: 1px solid var(--mds-border);
+}
+.mosaic-ds .board-timeline-ticks {
+  position: relative;
+  flex: none;
+}
+.mosaic-ds .board-timeline-tick {
+  position: absolute;
+  top: 6px;
+  padding-left: 3px;
+  white-space: nowrap;
+}
+.mosaic-ds .board-timeline-body {
+  position: relative;
+}
+.mosaic-ds .board-timeline-grid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0.6;
+  pointer-events: none;
+}
+.mosaic-ds .board-timeline-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px solid var(--mds-accent);
+  opacity: 0.7;
+  pointer-events: none;
+  z-index: 1;
+}
+.mosaic-ds .board-timeline-arrows {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: visible;
+}
+.mosaic-ds .board-timeline-arrow {
+  fill: none;
+  stroke: var(--mds-text-muted);
+  stroke-width: 1.5;
+}
+.mosaic-ds .board-timeline-arrow.late {
+  stroke: var(--mds-danger);
+  stroke-dasharray: 5 3;
+}
+.mosaic-ds .board-timeline-arrowhead {
+  fill: var(--mds-text-muted);
+}
+.mosaic-ds .board-timeline-arrowhead.late {
+  fill: var(--mds-danger);
+}
+.mosaic-ds .board-timeline-section {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 12px;
+  font-size: var(--mds-text-small);
+  font-weight: var(--mds-weight-strong);
+  background: var(--mds-surface-subtle);
+  border-bottom: 1px solid var(--mds-border);
+}
+.mosaic-ds .board-timeline-section > span:last-child {
+  position: sticky;
+  left: 12px;
+}
+.mosaic-ds .board-timeline-swatch {
+  position: sticky;
+  left: 12px;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.mosaic-ds .board-timeline-row {
+  position: relative;
+  border-bottom: 1px solid color-mix(in srgb, var(--mds-border) 60%, transparent);
+}
+.mosaic-ds .board-timeline-label {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  box-sizing: border-box;
+  height: 100%;
+  padding-right: 8px;
+  background: var(--mds-surface);
+  border-right: 1px solid var(--mds-border);
+  font-size: var(--mds-text-small);
+  cursor: pointer;
+}
+.mosaic-ds .board-timeline-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mosaic-ds .board-timeline-label .done {
+  color: var(--mds-text-muted);
+  text-decoration: line-through;
+}
+.mosaic-ds .late-icon {
+  flex: none;
+  color: var(--mds-danger);
+}
+.mosaic-ds .board-timeline-bar {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--bar-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bar-color) 30%, var(--mds-surface));
+  color: var(--mds-text);
+  font: inherit;
+  font-size: var(--mds-text-hint);
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.mosaic-ds .board-timeline-bar:hover {
+  background: color-mix(in srgb, var(--bar-color) 45%, var(--mds-surface));
+}
+.mosaic-ds .board-timeline-bar:focus-visible,
+.mosaic-ds .board-timeline-undated button:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+  z-index: 3;
+}
+.mosaic-ds .board-timeline-bar.done {
+  opacity: 0.55;
+}
+.mosaic-ds .board-timeline-bar.overdue {
+  border-right: 4px solid var(--mds-danger);
+}
+.mosaic-ds .board-timeline-bar.late {
+  border: 2px dashed var(--mds-danger);
+  background: color-mix(in srgb, var(--mds-danger) 18%, var(--mds-surface));
+}
+.mosaic-ds .board-timeline-bar.selected {
+  box-shadow: 0 0 0 2px var(--mds-accent);
+}
+.mosaic-ds .board-timeline-bar-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+/* A title that doesn't fit is drawn just after the bar, in the body colour; it stays part of the
+   button, so it opens the task too. */
+.mosaic-ds .board-timeline-bar.outside {
+  overflow: visible;
+}
+.mosaic-ds .board-timeline-bar.outside .board-timeline-bar-text {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 0;
+  overflow: visible;
+  color: var(--mds-text);
+}
+.mosaic-ds .board-timeline-bar.done.outside .board-timeline-bar-text {
+  color: var(--mds-text-muted);
+}
+.mosaic-ds .board-timeline-undated h3 {
+  margin: 0;
+  font-size: var(--mds-text-body);
+}
+.mosaic-ds .board-timeline-undated ul {
+  list-style: none;
+  margin: var(--mds-space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mds-space-3);
+}
+.mosaic-ds .board-timeline-undated button {
+  font: inherit;
+  font-size: var(--mds-text-small);
+  color: var(--mds-text);
+  background: var(--mds-surface-subtle);
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-control);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.mosaic-ds .board-timeline-undated button.selected {
+  border-color: var(--mds-accent);
+  background: var(--mds-surface-selected);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mosaic-ds .board-timeline-bar {
+    transition: background 120ms;
+  }
+}

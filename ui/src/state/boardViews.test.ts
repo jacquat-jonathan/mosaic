@@ -48,7 +48,7 @@ test("views are renamed, reordered, removed and applied", () => {
   store().move(fresh.id, -1);
   expect(store().views.map((view) => view.name)).toEqual(["New", "Finished"]);
   store().apply(done.id);
-  expect(store().filters).toEqual({ search: "", status: "done", epic: "" });
+  expect(store().filters).toEqual({ search: "", status: "done", epic: "", layout: "board" });
   expect(activeView(store().views, store().filters)?.id).toBe(done.id);
   store().apply(null);
   expect(store().filters).toEqual(NO_FILTERS);
@@ -70,8 +70,8 @@ test("stored views that don't make sense are dropped or repaired", () => {
     ]),
   );
   expect(loadViews("/a")).toEqual([
-    { id: "1", name: "Good", search: "x", status: "blocked", epic: "e1", epicTitle: "Billing" },
-    { id: "3", name: "Odd status", search: "", status: "", epic: "" },
+    { id: "1", name: "Good", search: "x", status: "blocked", epic: "e1", layout: "board", epicTitle: "Billing" },
+    { id: "3", name: "Odd status", search: "", status: "", epic: "", layout: "board" },
   ]);
   localStorage.setItem("mosaic:board-views:/b", "not json");
   expect(loadViews("/b")).toEqual([]);
@@ -105,4 +105,23 @@ test("showBoard opens the Board with its sidebar, applying a view when asked", (
   expect(store().filters.status).toBe("done");
   showBoard(null);
   expect(store().filters).toEqual(NO_FILTERS);
+});
+
+test("the timeline layout is kept in a saved view, and clearing the filters keeps the layout", () => {
+  store().use("/a");
+  store().setFilters({ layout: "timeline" });
+  const timeline = store().save("Timeline")!;
+  expect(timeline).toMatchObject({ layout: "timeline", search: "", status: "", epic: "" });
+  expect(describeView(timeline)).toBe("Timeline");
+  expect(loadViews("/a")[0].layout).toBe("timeline");
+  store().setFilters({ search: "login" });
+  store().apply(null);
+  expect(store().filters).toEqual({ ...NO_FILTERS, layout: "timeline" });
+  store().setFilters({ layout: "board" });
+  store().apply(timeline.id);
+  expect(store().filters.layout).toBe("timeline");
+  expect(activeView(store().views, store().filters)?.id).toBe(timeline.id);
+  // Views saved before the timeline existed show the Board's columns.
+  localStorage.setItem("mosaic:board-views:/old", JSON.stringify([{ id: "v", name: "Old", search: "x" }]));
+  expect(loadViews("/old")[0].layout).toBe("board");
 });

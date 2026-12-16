@@ -37,6 +37,9 @@ to catch accidental quadratic queries.
   reachable. Copying one creates a new local event; it never changes the source feed.
 - Archive and Trash are named views with explicit restore controls. Historical editors disable normal
   mutation fields while keeping history and restore actions available.
+- Timeline bars are buttons named with the task, its dates, status and why it is late; arrow keys,
+  Home and End move between bars (and the **No dates** list), Enter opens the task. Lateness is shown
+  by a dashed border and a warning icon as well as colour.
 - A card's **Waiting on N** and repeat badges carry text for screen readers. Dragging a Board card
   into a Calendar pane has a keyboard equivalent in the Calendar's Open tasks tray, where a task's
   button schedules it.

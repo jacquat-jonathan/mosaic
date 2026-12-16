@@ -66,6 +66,8 @@ export const commands = {
 	plannerMoveTodoSection: (id: string, expectedRevision: number, beforeId: string | null, generation: string) => __TAURI_INVOKE<TodoSection[]>("planner_move_todo_section", { id, expectedRevision, beforeId, generation }),
 	plannerDeleteTodoSection: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<null>("planner_delete_todo_section", { id, expectedRevision, generation }),
 	plannerWorkSessions: (taskId: string | null, includeCancelled: boolean, generation: string) => __TAURI_INVOKE<WorkSession[]>("planner_work_sessions", { taskId, includeCancelled, generation }),
+	/**  Days covered by each task's planned work sessions, for the Board's timeline. */
+	plannerTaskSpans: (generation: string) => __TAURI_INVOKE<TaskSpan[]>("planner_task_spans", { generation }),
 	plannerCreateWorkSession: (input: CreateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_create_work_session", { input, generation }),
 	plannerUpdateWorkSession: (id: string, input: UpdateWorkSession, generation: string) => __TAURI_INVOKE<WorkSession>("planner_update_work_session", { id, input, generation }),
 	plannerCancelWorkSession: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<WorkSession>("planner_cancel_work_session", { id, expectedRevision, generation }),
@@ -1312,6 +1314,20 @@ export type TaskRow = {
 	parent: number | null,
 	/**  Its own due date (`📅`), if it has one. */
 	due: string | null,
+};
+
+/**
+ *  The days a task's planned work sessions cover, for the Board's timeline: each session is placed on
+ *  the days of its own timezone (an all-day session's end is exclusive), then the earliest and latest
+ *  are kept. Cancelled sessions don't count.
+ */
+export type TaskSpan = {
+	task_id: string,
+	/**  ISO date of the first day with a planned session. */
+	first_day: string,
+	/**  ISO date of the last day with a planned session (inclusive). */
+	last_day: string,
+	sessions: number,
 };
 
 export type TaskStatus = "new" | "blocked" | "in-progress" | "in-qa" | "done";

@@ -1150,6 +1150,34 @@ describe("browser mock integrations", () => {
     await expect(on(child.id)).rejects.toMatchObject({ code: "invalid", message: error });
   });
 
+  it("refuses changes to a subtask of an archived task until the task is restored, like the core", async () => {
+    const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
+    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null }, "");
+    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id }, "");
+    const archived = await mockCommands.plannerArchiveTask(parent.id, parent.revision, "");
+    const update = () =>
+      mockCommands.plannerUpdateTask(
+        child.id,
+        {
+          expected_revision: child.revision,
+          title: "Changed",
+          description: null,
+          due_date: null,
+          clear_due_date: false,
+          estimate_minutes: null,
+          clear_estimate: false,
+          recurrence_rule: null,
+          clear_recurrence: false,
+        },
+        "",
+      );
+    const refused = { code: "invalid", message: expect.stringContaining("restore that task first") };
+    await expect(update()).rejects.toMatchObject(refused);
+    await expect(mockCommands.plannerReopenTask(child.id, child.revision, "")).rejects.toMatchObject(refused);
+    await mockCommands.plannerRestoreTask(parent.id, archived.revision, "");
+    await expect(update()).resolves.toMatchObject({ title: "Changed" });
+  });
+
   it("covers proposal decisions, rules, bookmarks, vault creation and updater states", async () => {
     const createdId = mockPropose("Coverage proposal.md", "created", "tester");
     const editedId = mockPropose("Welcome.md", "edited", "tester");
@@ -1297,5 +1325,45 @@ describe("browser mock planner vault sessions", () => {
     await mockCommands.plannerCreateTask(input, "");
     await mockCommands.plannerCreateTask(input, current);
     expect(await mockCommands.plannerTasks(true, true, current)).toHaveLength(before + 2);
+  });
+});
+
+describe("planner task spans", () => {
+  it("cover each task's planned sessions on the days of their own timezone, like core", async () => {
+    const make = (title: string) =>
+      invoke<PlannerTask>("planner_create_task", {
+        input: {
+          epic_id: null,
+          parent_id: null,
+          title,
+          description: "",
+          status: "new",
+          due_date: null,
+          estimate_minutes: null,
+        },
+      });
+    const session = (task_id: string, all_day: boolean, start_value: string, end_value: string, timezone: string) =>
+      invoke<{ id: string; revision: number }>("planner_create_work_session", {
+        input: { task_id, all_day, start_value, end_value, timezone },
+      });
+    const a = await make("Spans A"),
+      b = await make("Spans B");
+    await session(a.id, false, "2026-03-09T23:30:00Z", "2026-03-10T23:00:00Z", "Europe/Zurich");
+    await session(a.id, true, "2026-03-12", "2026-03-14", "Europe/Zurich");
+    const cancelled = await session(a.id, true, "2026-04-01", "2026-04-02", "UTC");
+    await invoke("planner_cancel_work_session", { id: cancelled.id, expectedRevision: cancelled.revision });
+    await session(b.id, false, "2026-05-01T22:00:00-07:00", "2026-05-01T23:00:00-07:00", "America/Los_Angeles");
+    const spans =
+      await invoke<{ task_id: string; first_day: string; last_day: string; sessions: number }[]>("planner_task_spans");
+    expect(spans.find((span) => span.task_id === a.id)).toEqual({
+      task_id: a.id,
+      first_day: "2026-03-10",
+      last_day: "2026-03-13",
+      sessions: 2,
+    });
+    expect(spans.find((span) => span.task_id === b.id)).toMatchObject({
+      first_day: "2026-05-01",
+      last_day: "2026-05-01",
+    });
   });
 });

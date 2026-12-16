@@ -1740,6 +1740,78 @@
           "error": "invalid"
         }
       ]
+    },
+    {
+      "name": "task spans place each planned session on its own timezone's days",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Spanned",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": "2099-03-20",
+              "estimate_minutes": null
+            }
+          },
+          "save": "Spanned"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Unplanned",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": "2099-03-20",
+              "estimate_minutes": null
+            }
+          },
+          "save": "Unplanned"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Spanned.id",
+              "all_day": false,
+              "start_value": "2099-03-09T23:30:00Z",
+              "end_value": "2099-03-10T23:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          }
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.Spanned.id",
+              "all_day": true,
+              "start_value": "2099-03-12",
+              "end_value": "2099-03-14",
+              "timezone": "Europe/Zurich"
+            }
+          }
+        },
+        {
+          "cmd": "planner_task_spans",
+          "args": {},
+          "expect": [
+            {
+              "task_id": "$saved.Spanned.id",
+              "first_day": "2099-03-10",
+              "last_day": "2099-03-13",
+              "sessions": 2
+            }
+          ]
+        }
+      ]
     }
   ]
 }

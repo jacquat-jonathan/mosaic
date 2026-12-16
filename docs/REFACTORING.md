@@ -237,12 +237,12 @@ Do the same for these, one file and one commit each:
     clickable set. The mock's task parser uses `parseTaskLine`, so it finds ordered-list and
     tab-separated tasks as core does. Not changed: Enter in a `[>]` item continues it as a plain
     bullet, because CodeMirror's Markdown list continuation decides that, not these patterns.
-  - Six contract scenarios for event rules, with core's output as the expectations: yearly,
-    COUNT, BYMONTHDAY with two days, the 31st (shorter months are skipped), every two weeks from
-    a Friday (Monday-based weeks), and a series started two years before the range. The mock
-    failed five of them. `mockSeriesOccurrences` now reads the rule once and handles them. It
-    starts at the range unless a COUNT needs counting from the first day, which removes the
-    500-day cap from the series start.
+  - Seven contract scenarios for event rules, with core's output as the expectations: yearly,
+    COUNT, BYMONTHDAY with two days, the 31st (shorter months are skipped), the second Tuesday
+    and last Friday, every two weeks from a Friday (Monday-based weeks), and a series started two
+    years before the range. The mock failed five of the first six. `mockSeriesOccurrences` now
+    reads the rule once and handles them all. It starts at the range unless a COUNT needs
+    counting from the first day, which removes the 500-day cap from the series start.
 
 ### Step 10 — End-to-end test tidy-up (S–M, low risk)
 

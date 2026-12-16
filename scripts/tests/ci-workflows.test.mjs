@@ -1,9 +1,9 @@
 // Structural invariants of the GitHub workflows that no workflow run would catch until a release.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 const root = resolve(import.meta.dirname, '../..');
 // `yaml` is a direct UI dependency, installed before these tests run.
 const YAML = createRequire(join(root, 'ui/package.json'))('yaml');
@@ -113,6 +113,23 @@ test('E2E shards are complete and each job runs its own share', () => {
   assert.equal(step.env.SHARDS, '${{ matrix.shards }}');
   const shardArgs = step.run.match(/--shard=\S+/g);
   assert(shardArgs.length >= 2 && shardArgs.every(arg => arg === '--shard="$SHARD/$SHARDS"'), shardArgs.join(' '));
+});
+
+test('the instrumented Chrome run is exactly the specs that write coverage', () => {
+  // ui/e2e/flows/fixtures.ts saves each test's coverage; CI runs that folder instrumented and
+  // excludes it from the plain run. A spec elsewhere importing it, or one there not importing it,
+  // would collect coverage it never gets or lose coverage it should get.
+  const dir = join(root, 'ui/e2e');
+  const specs = readdirSync(dir, { recursive: true }).map(String).filter(file => file.endsWith('.spec.ts'));
+  assert(specs.some(file => file.startsWith(`flows${sep}`)), 'ui/e2e/flows/ holds the coverage flows');
+  for (const file of specs) {
+    const text = readFileSync(join(dir, file), 'utf8');
+    if (file.startsWith(`flows${sep}`)) assert.match(text, /from "\.\/fixtures"/, `${file}: use the coverage test in flows/fixtures.ts`);
+    else assert.doesNotMatch(text, /flows\/fixtures"/, `${file}: the coverage test belongs in flows/`);
+  }
+  const run = check.jobs.e2e.steps.find(s => s.name === 'Run E2E shard').run;
+  assert.match(run, /pnpm --dir ui coverage e2e [^\n]*\\\n\s+[^\n]* e2e\/flows\/ \|\| status=\$\?/);
+  assert.match(run, /--grep-invert '\^chrome flows\/'/);
 });
 
 test('diagnostics never fail a run, and lockfile checks skip jobs that never checked out', () => {

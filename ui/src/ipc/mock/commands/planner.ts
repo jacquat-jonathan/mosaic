@@ -37,6 +37,9 @@ import {
   plusDays,
 } from "../planner";
 
+/** Compares the way SQLite's default (binary) collation orders text, which core's lists use. */
+const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
 /** Like core: an epic's colour is trimmed and must be 1–64 bytes. */
 function mockEpicColor(value: string) {
   const color = value.trim();
@@ -733,6 +736,9 @@ export const plannerCommands = {
       .filter(
         (session) =>
           (!a.taskId || session.task_id === a.taskId) && (a.includeCancelled || session.state !== "cancelled"),
+      )
+      .sort(
+        (x, y) => Number(y.all_day) - Number(x.all_day) || byText(x.start_value, y.start_value) || byText(x.id, y.id),
       )
       .map((session) => ({ ...session }));
   },

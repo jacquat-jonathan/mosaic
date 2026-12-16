@@ -462,6 +462,14 @@ mod tests {
                 c["why"]
             );
         }
+        for c in cases["aiNotes"].as_array().unwrap() {
+            assert_eq!(
+                is_ai_note(c["line"].as_str().unwrap()),
+                c["note"].as_bool().unwrap(),
+                "{}",
+                c["why"]
+            );
+        }
         for c in cases["lineTags"].as_array().unwrap() {
             assert_eq!(
                 json!(tags_in(c["line"].as_str().unwrap())),

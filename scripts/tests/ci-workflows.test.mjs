@@ -41,6 +41,19 @@ test('UI jobs share one setup, and CI runs the same UI checks as scripts/check-u
   assert.equal(ui.env.MOSAIC_COVERAGE, '1');
 });
 
+test('every workflow sets up pnpm through setup-ui, and the release cache matches the release build', () => {
+  const setup = job => (job.steps ?? []).find(step => step.uses === './.github/actions/setup-ui');
+  for (const file of ['check.yml', 'release.yml', 'release-cache.yml', 'performance.yml', 'dependency-audit.yml']) {
+    for (const [id, job] of Object.entries(workflow(file).jobs)) {
+      assert(!(job.steps ?? []).some(step => step.uses?.startsWith('pnpm/action-setup@')), `${file} ${id}: use ./.github/actions/setup-ui`);
+    }
+  }
+  // release-cache.yml warms the cache the release build restores, so both set up the same way.
+  assert.deepEqual(setup(workflow('release-cache.yml').jobs.build).with, setup(workflow('release.yml').jobs.build).with);
+  assert.equal(setup(workflow('release.yml').jobs.build).with.cache, 'false');
+  for (const job of [workflow('release.yml').jobs.audit, workflow('dependency-audit.yml').jobs.audit]) assert.equal(setup(job).with.install, 'false');
+});
+
 test('main Check runs are never cancelled by a later push', () => {
   // Each main run gets its own group (run_id survives re-runs), so neither an in-progress nor a
   // pending main run is cancelled; other refs still cancel superseded runs.

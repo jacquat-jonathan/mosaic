@@ -134,7 +134,7 @@ Other files: `ui/src/views/connectionsSettings.css:94 connection-settings-entry`
 |---|---|---|---|---|
 | `package.json:7` | script `build:debug` | Referenced nowhere (docs, CI, scripts) | low-medium | Low |
 | `scripts/bench.sh` | script | Only README:256, docs/PLAN.md:92, comment `index.rs:1410`; not in CI/package.json; target tests are `#[ignore]` | low | Low (manual tool) |
-| `scripts/check-ui.sh` | script | Called by `check.sh` and `.claude/agents/tests.md`; CI runs pnpm commands directly | low | Low |
+| `scripts/check-ui.sh` | script | Called by `check.sh`, `.claude/agents/tests.md` and the CI **UI checks** job (`check-ui.sh unit`) | low | Low |
 | `scripts/create-release-key.mjs` | script | Only `docs/RELEASING.md` › Rotating the release key (documented manual step) | low | Medium (key bootstrap) |
 | `package.json:8` / `assets/icon.png` | script `icons` | Only consumer of `assets/icon.png`; outputs referenced by `tauri.conf.json:41-45` | low | Medium (breaks `pnpm icons`) |
 

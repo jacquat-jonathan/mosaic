@@ -28,6 +28,19 @@ test('a macOS job lints and runs the whole Rust test suite before merge', () => 
   assert.match(runs, /cargo test --locked --workspace/);
 });
 
+test('UI jobs share one setup, and CI runs the same UI checks as scripts/check-ui.sh', () => {
+  const uses = job => (job.steps ?? []).map(step => step.uses ?? '');
+  for (const [id, job] of Object.entries(check.jobs)) {
+    assert(!uses(job).some(u => /^(pnpm\/action-setup|actions\/setup-node)@/.test(u)), `${id}: use ./.github/actions/setup-ui`);
+  }
+  for (const id of ['ui', 'e2e', 'ui-coverage', 'native-smoke']) assert(uses(check.jobs[id]).includes('./.github/actions/setup-ui'), id);
+  const action = YAML.parse(readFileSync(join(root, '.github/actions/setup-ui/action.yml'), 'utf8'));
+  assert.match(action.runs.steps.at(-1).run, /pnpm install --frozen-lockfile\ngit diff --exit-code -- Cargo\.lock pnpm-lock\.yaml/);
+  const ui = check.jobs.ui.steps.find(step => step.run?.includes('scripts/check-ui.sh'));
+  assert.equal(ui?.run, 'bash scripts/check-ui.sh unit');
+  assert.equal(ui.env.MOSAIC_COVERAGE, '1');
+});
+
 test('main Check runs are never cancelled by a later push', () => {
   // Each main run gets its own group (run_id survives re-runs), so neither an in-progress nor a
   // pending main run is cancelled; other refs still cancel superseded runs.

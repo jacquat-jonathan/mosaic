@@ -8,7 +8,7 @@ import { useAttention } from "../state/attention";
 import { useReview } from "../state/review";
 import { askQuestion } from "../state/runOn";
 import { useUi } from "../state/ui";
-import { useVault } from "../state/vault";
+import { baseName, useVault } from "../state/vault";
 import { vaultOperation } from "../state/vaultSession";
 import { useWorkspace } from "../state/workspace";
 import { DesignSystemScope } from "./DesignSystemScope";
@@ -29,6 +29,7 @@ import {
 } from "./workflowPresentation";
 import { viewPath } from "./specialTabs";
 import { openWorkflowGallery } from "../workflows/galleryPicker";
+import { saveUserTemplate } from "../workflows/userTemplates";
 import "../design-system/patterns.css";
 import "./workflowList.css";
 import "./workflowStatus.css";
@@ -155,6 +156,22 @@ function WorkflowCatalog({
         workspace = useWorkspace.getState();
       for (const pane of workspace.panes) if (pane.tabs.includes(tab)) workspace.closeTab(pane.id, tab);
     }, opener);
+  const saveAsTemplate = (agent: Agent, opener: HTMLElement) =>
+    act(async () => {
+      const name = await useUi.getState().askText({
+        title: "Save as ready-made workflow",
+        value: agent.title,
+        placeholder: "Name in “Start from a ready-made workflow…”",
+      });
+      if (name === null || !current()) return;
+      const path = await saveUserTemplate(agent.path, !!agent.shell, name);
+      if (!current()) return;
+      useUi.getState().showMessage({
+        text: `Saved “${baseName(path).replace(/\.md$/i, "")}” to your ready-made workflows${agent.shell ? ", with shell commands off" : ""}. It is under Yours when you start from a ready-made workflow.`,
+        tone: "info",
+        action: { label: "Show", run: () => void openWorkflowGallery() },
+      });
+    }, opener);
   return (
     <div className="workspace-page workflow-list-page">
       <DesignSystemScope
@@ -190,7 +207,7 @@ function WorkflowCatalog({
               variant="secondary"
               disabled={!root || busy}
               onClick={() => {
-                if (current()) openWorkflowGallery();
+                if (current()) void openWorkflowGallery();
               }}
             >
               Start from a ready-made workflow…
@@ -402,6 +419,11 @@ function WorkflowCatalog({
                               ...(agent.on.length
                                 ? [{ label: "Test event trigger…", action: () => testEvent(agent, opener) }]
                                 : []),
+                              {
+                                label: "Save as ready-made workflow…",
+                                detail: agent.shell ? "Saved with shell commands off" : undefined,
+                                action: () => saveAsTemplate(agent, opener),
+                              },
                               { separator: true, label: "" },
                               {
                                 label: "Delete workflow…",

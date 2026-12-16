@@ -79,6 +79,31 @@ test("a note for the AI shows as a bar and is counted in the note's toolbar", as
   await expect(count).toHaveCount(0);
 });
 
+test("Backspace below a note for the AI selects it first, and only the second deletes it", async ({ page }) => {
+  const content = "Intro\n<!-- ai: Keep me -->\nThe paragraph.\n";
+  const editor = await note(page, "Backspace.md", content);
+  const bar = page.getByRole("note", { name: "Note for the AI: Keep me" });
+  await editor.getByText("The paragraph.").click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Backspace");
+  await expect(bar).toHaveClass(/cm-ai-note-selected/);
+  await expect.poll(() => readFile(page, "Backspace.md")).toBe(content);
+  await page.keyboard.press("Backspace");
+  await expect(bar).toHaveCount(0);
+  await expect.poll(() => readFile(page, "Backspace.md")).toBe("Intro\nThe paragraph.\n");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => readFile(page, "Backspace.md")).toBe(content);
+  await expect(bar).toBeVisible();
+  // Delete at the end of the line above: the same two steps.
+  await editor.getByText("Intro").click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Delete");
+  await expect(bar).toHaveClass(/cm-ai-note-selected/);
+  await page.keyboard.press("Delete");
+  await expect(bar).toHaveCount(0);
+  await expect.poll(() => readFile(page, "Backspace.md")).toBe("Intro\nThe paragraph.\n");
+});
+
 test("the slash menu's Footnote adds a reference and its definition, shown as a superscript", async ({ page }) => {
   const editor = await note(page, "Footnotes.md", "A claim\n");
   await editor.getByText("A claim").click();

@@ -114,11 +114,21 @@ describe("ready-made workflows", () => {
     }
   });
 
-  it("are offered in a picker that opens the form filled in", () => {
+  it("Morning plan and End of day fill the planning template's sections, or add them", () => {
+    const morning = galleryWorkflow("morning-plan")!.instructions;
+    expect(morning).toContain('If the note already has a "## Today" heading');
+    expect(morning).toContain("If it has none, add the section");
+    expect(morning).toContain("Never add a second");
+    const evening = galleryWorkflow("end-of-day")!.instructions;
+    expect(evening).toContain('If the note already has a "## End of day" heading');
+    expect(evening).toContain("If it has none, add the section at the end of the note");
+  });
+
+  it("are offered in a picker that opens the form filled in", async () => {
     const openPicker = vi.fn();
     const openView = vi.fn();
     useUi.setState({ openPicker, openView });
-    openWorkflowGallery();
+    await openWorkflowGallery();
     const spec = openPicker.mock.calls[0][0];
     expect(spec.items).toHaveLength(11);
     expect(spec.items[2]).toEqual({

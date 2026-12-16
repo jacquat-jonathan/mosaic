@@ -13,7 +13,7 @@ import { useWorkspace } from "../state/workspace";
 beforeEach(() => {
   useUi.setState({ aiSection: "chats" });
   useChat.setState({ chats: {}, root: null });
-  useAttention.setState({ agents: [], disconnected: false, unseenFailureIds: [] });
+  useAttention.setState({ agents: [], disconnected: false, unseenFailureIds: [], unreadResultIds: [] });
   useReview.setState({ pending: [] });
   useWorkspace.setState({ panes: [{ id: "test", tabs: [], active: null }], focused: "test" });
 });
@@ -45,6 +45,15 @@ test("activating an existing chat or run tab restores the matching sidebar secti
   expect(screen.getByRole("button", { name: "All runs" }).getAttribute("aria-current")).toBe("page");
   act(() => useWorkspace.setState({ panes: [{ id: "test", tabs: ["mosaic:chat/chat"], active: "mosaic:chat/chat" }] }));
   expect(useUi.getState().aiSection).toBe("chats");
+});
+
+test("All runs counts unread results once, naming new failures apart", () => {
+  useUi.setState({ aiSection: "automations" });
+  useAttention.setState({ unreadResultIds: [1, 2, 3], unseenFailureIds: [3] });
+  render(<AiSidebar />);
+  expect(screen.getByRole("button", { name: "All runs · 2 new · 1 new failed" })).toBeTruthy();
+  act(() => useAttention.setState({ unreadResultIds: [], unseenFailureIds: [] }));
+  expect(screen.getByRole("button", { name: "All runs" })).toBeTruthy();
 });
 
 describe("the Board's sidebar", () => {

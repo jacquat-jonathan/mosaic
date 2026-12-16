@@ -309,7 +309,12 @@ function buildBlocks(state: EditorState): Blocks {
           const first = doc.lineAt(from);
           const text = first.to >= to - 1 && from >= bodyStart ? aiNoteText(first.text) : null;
           if (text !== null && !inside(blocked, first.from, first.to)) {
-            out.push(Decoration.replace({ widget: new AiNoteWidget(text), block: true }).range(first.from, first.to));
+            // Selected (by Backspace or Delete next to it, see `noteKeys`): drawn as selected.
+            const sel = state.selection.main;
+            const selected = sel.from === first.from && sel.to === first.to && first.from < first.to;
+            out.push(
+              Decoration.replace({ widget: new AiNoteWidget(text, selected), block: true }).range(first.from, first.to),
+            );
             blocked.push({ from: first.from, to: first.to });
             // Not over the line break that ends frontmatter: the caret would rest on its closing fence.
             const start = first.from > bodyStart ? first.from - 1 : first.from;
@@ -889,6 +894,48 @@ const markerKeys = Prec.high(
   ]),
 );
 
+/** The notes for the AI drawn as bars, each as its line: `from` to `to`, without the line break. */
+function drawnNotes(state: EditorState): Span[] {
+  return (state.field(blockField, false)?.noteStarts ?? []).map((from) => ({ from, to: state.doc.lineAt(from).to }));
+}
+
+/**
+ * Backspace at the start of the line below a note for the AI, or Delete at the end of the line above
+ * it, selects the note (drawn as selected) instead of deleting it with the line break next to it; a
+ * second press deletes the note's line, and only it: the lines around it stay apart. One step to undo.
+ */
+function noteKey(view: EditorView, backward: boolean): boolean {
+  const { state } = view;
+  if (state.readOnly || state.selection.ranges.length > 1) return false;
+  const doc = state.doc;
+  const sel = state.selection.main;
+  const notes = drawnNotes(state);
+  const chosen = notes.find((n) => sel.from === n.from && sel.to === n.to && !sel.empty);
+  if (chosen) {
+    // The note's line and one line break: the one after it, or before it on the last line.
+    const [from, to] =
+      chosen.to < doc.length ? [chosen.from, chosen.to + 1] : [Math.max(0, chosen.from - 1), chosen.to];
+    const anchor = backward ? from : chosen.from > 0 ? Math.min(from, chosen.from - 1) : 0;
+    view.dispatch({ changes: { from, to }, selection: { anchor }, userEvent: "delete", scrollIntoView: true });
+    return true;
+  }
+  if (!sel.empty) return false;
+  const at = sel.head;
+  const next = notes.find((n) =>
+    backward ? at === (n.to < doc.length ? n.to + 1 : n.to) && at > n.from : n.from > 0 && at === n.from - 1,
+  );
+  if (!next) return false;
+  view.dispatch({ selection: { anchor: next.from, head: next.to }, scrollIntoView: true, userEvent: "select" });
+  return true;
+}
+
+const noteKeys = Prec.high(
+  keymap.of([
+    { key: "Backspace", run: (view) => noteKey(view, true) },
+    { key: "Delete", run: (view) => noteKey(view, false) },
+  ]),
+);
+
 export function livePreview(): Extension {
   return [
     tableSource,
@@ -898,6 +945,7 @@ export function livePreview(): Extension {
     hiddenMarkers,
     keepNotesWhole,
     markerKeys,
+    noteKeys,
     linkClicks,
     themeRedraw,
     tableKeyboardFocus,

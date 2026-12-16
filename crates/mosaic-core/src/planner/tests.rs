@@ -4515,3 +4515,92 @@ fn task_spans_cover_planned_session_days_in_each_sessions_timezone() {
     );
     assert!(!by_task.contains_key(quiet.id.as_str()));
 }
+
+#[test]
+fn an_archived_or_trashed_task_and_the_tasks_under_it_cannot_be_changed_until_restored() {
+    let mut store = in_memory();
+    let epic = epic(&mut store, "Plan");
+    let parent = task(&mut store, Some(epic.id.clone()), None, "Parent");
+    let child = task(
+        &mut store,
+        Some(epic.id.clone()),
+        Some(parent.id.clone()),
+        "Child",
+    );
+    let grandchild = task(
+        &mut store,
+        Some(epic.id.clone()),
+        Some(child.id.clone()),
+        "Grandchild",
+    );
+    let done = store
+        .complete_task(
+            &grandchild.id,
+            grandchild.revision,
+            false,
+            FutureSessionPolicy::Keep,
+        )
+        .unwrap();
+    let parent = store.archive_task(&parent.id, parent.revision).unwrap();
+    let update = |revision| UpdateTask {
+        expected_revision: revision,
+        title: Some("Changed".into()),
+        description: None,
+        due_date: None,
+        clear_due_date: false,
+        estimate_minutes: None,
+        clear_estimate: false,
+        recurrence_rule: None,
+        clear_recurrence: false,
+    };
+    let refused = "restore that task first";
+    // The archived task itself, its subtask, and a subtask further down.
+    for (id, revision) in [(&parent.id, parent.revision), (&child.id, child.revision)] {
+        assert_refused_placement(&mut store, refused, |s| s.update_task(id, update(revision)));
+        assert_refused_placement(&mut store, refused, |s| {
+            s.set_task_reminder(id, revision, Some("2030-01-01T09:00:00Z"))
+        });
+        assert_refused_placement(&mut store, refused, |s| {
+            s.complete_task(id, revision, true, FutureSessionPolicy::Keep)
+        });
+        assert_refused_placement(&mut store, refused, |s| {
+            s.move_task(
+                id,
+                MoveTask {
+                    expected_revision: revision,
+                    epic_id: Some(epic.id.clone()),
+                    parent_id: None,
+                    status: TaskStatus::InProgress,
+                    position: 0,
+                    before_id: None,
+                },
+            )
+        });
+    }
+    assert_refused_placement(&mut store, refused, |s| {
+        s.reopen_task(&grandchild.id, done.revision)
+    });
+    // In Trash, the same.
+    let parent = store.trash_task(&parent.id, parent.revision).unwrap();
+    assert_refused_placement(&mut store, refused, |s| {
+        s.update_task(&child.id, update(child.revision))
+    });
+
+    // Restored, the tree can be changed again.
+    store.restore_task(&parent.id, parent.revision).unwrap();
+    let child = store
+        .update_task(&child.id, update(child.revision))
+        .unwrap();
+    assert_eq!(child.title, "Changed");
+    store.reopen_task(&grandchild.id, done.revision).unwrap();
+
+    // Archiving an epic leaves its tasks untouched, and editable.
+    let epic = store.archive_epic(&epic.id, epic.revision).unwrap();
+    assert!(epic.archived_at.is_some());
+    let child = store
+        .update_task(&child.id, update(child.revision))
+        .unwrap();
+    store
+        .set_task_reminder(&child.id, child.revision, None)
+        .unwrap();
+}

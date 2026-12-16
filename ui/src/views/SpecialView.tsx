@@ -7,8 +7,10 @@ import { ChatPanel } from "./ChatPanel";
 import { ChatHistoryPage } from "./ChatHistory";
 import { Workflows, WorkflowForm, RunDetail } from "./Workflows";
 import { ActivityPanel } from "./ActivityPanel";
-import { galleryWorkflow } from "../workflows/gallery";
-import { useEffect } from "react";
+import { galleryWorkflow, type WorkflowTemplate } from "../workflows/gallery";
+import { readUserTemplate, USER_TEMPLATE_PREFIX } from "../workflows/userTemplates";
+import { errorMessage } from "../ipc/types";
+import { useEffect, useState } from "react";
 import { useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
 import { Settings } from "./Settings";
@@ -40,7 +42,11 @@ export function SpecialView({ path }: { path: string }) {
     case "workflow":
       return <Workflows name={id} />;
     case "new-workflow":
-      return <WorkflowForm key={id} template={id ? galleryWorkflow(id) : undefined} />;
+      return id.startsWith(USER_TEMPLATE_PREFIX) ? (
+        <UserTemplateForm key={id} path={id.slice(USER_TEMPLATE_PREFIX.length)} />
+      ) : (
+        <WorkflowForm key={id} template={id ? galleryWorkflow(id) : undefined} />
+      );
     case "runs":
       return <Workflows runsOnly />;
     case "run":
@@ -85,4 +91,28 @@ function LegacyConnections() {
     if (pane) workspace.closeTab(pane.id, "mosaic:connections");
   }, []);
   return null;
+}
+
+/** A workflow form started from one of the person's own templates, read from its note first. */
+function UserTemplateForm({ path }: { path: string }) {
+  const [template, setTemplate] = useState<WorkflowTemplate | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    readUserTemplate(path).then(
+      (t) => live && setTemplate(t),
+      (e) => live && setProblem(errorMessage(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  if (template) return <WorkflowForm template={template} />;
+  return (
+    <DesignSystemScope className="empty workspace-empty">
+      <Notice tone={problem ? "error" : undefined}>
+        {problem ? `The ready-made workflow ${path} couldn't be read: ${problem}` : "Loading the ready-made workflow…"}
+      </Notice>
+    </DesignSystemScope>
+  );
 }

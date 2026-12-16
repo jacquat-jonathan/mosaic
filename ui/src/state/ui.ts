@@ -32,6 +32,10 @@ export interface PickerItem {
   label: string;
   detail?: string;
   shortcut?: string;
+  /** Items of the same group are listed together under this heading while nothing is typed. */
+  group?: string;
+  /** The picker's `remove` applies to it. */
+  removable?: boolean;
 }
 
 /** A fuzzy-filtered list in a modal: the command palette, "Move to…" and similar. */
@@ -43,6 +47,8 @@ export interface Picker {
   onPick(item: PickerItem): void;
   /** Hint line at the bottom. */
   hint?: string;
+  /** Removes a `removable` item: a button on its row, and ⌘⌫ on the selected one. The picker closes first. */
+  remove?: { label(item: PickerItem): string; run(item: PickerItem): void };
 }
 
 interface Prompt {

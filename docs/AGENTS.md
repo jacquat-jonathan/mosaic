@@ -365,6 +365,9 @@ A workflow run's prompt starts with the date and time it started (with the offse
 ISO week, e.g. 2026-W51) and today's daily note: whether daily notes are on, their folder, how they
 are named, and the path of today's (it may not exist yet). Use them for "today", "this week" and
 dated file names instead of guessing.
+Notes in the agents folder's `Workflow templates/` folder are the person's saved ready-made
+workflows: starting points for new workflows in the app, never workflows themselves (they don't run
+and aren't listed as agents or prompts).
 `get_tessera_status` needs the `mosaic` command at the app's version to see the run history (an
 older one shows no runs). It shows whether everything is paused, the workflow-chain depth limit, each
 workflow (paused, running, queued, a broken trigger) and the most recent runs. `queued` counts run
@@ -446,7 +449,9 @@ derived from the snapshots. Use
 `reopen_planner_task`, `archive_planner_task`, `restore_planner_task` and `trash_planner_task` for
 changes. Moving requires the complete destination epic, parent and status. Completion refuses open
 subtasks unless explicitly confirmed; future work sessions are cancelled by default or can explicitly
-be kept.
+be kept. A task that is archived or in Trash, or sits under a task that is, can't be updated, moved,
+completed, reopened or given a reminder (`invalid`, saying to restore that task first): restore the
+archived task, or the parent it went with, first. A task in an archived epic can still be changed.
 `set_planner_task_reminder` sets when Mosaic reminds the person about a task (`remind_at`, an RFC 3339
 instant with its offset, returned in UTC): once that time has passed, the app shows a notification,
 unless the task is done, archived or trashed by then. A new time notifies again;

@@ -90,7 +90,7 @@ test("growth is saved with the typing it came from, and one ⌘Z takes both back
   await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "short")!.height).toBeGreaterThan(100);
 });
 
-test("⌘F finds cards and connection labels, Enter steps through them, Esc closes", async ({ page }) => {
+test("⌘F finds cards and connection labels, Enter steps through them, Esc closes", async ({ vault: page }) => {
   await open(
     page,
     [
@@ -121,7 +121,7 @@ test("⌘F finds cards and connection labels, Enter steps through them, Esc clos
   await expect(page.locator(".canvas-find-match")).toHaveCount(0);
 });
 
-test("Tab adds a child and Enter a sibling, connected and ready to type, one ⌘Z each", async ({ page }) => {
+test("Tab adds a child and Enter a sibling, connected and ready to type, one ⌘Z each", async ({ vault: page }) => {
   await open(
     page,
     [

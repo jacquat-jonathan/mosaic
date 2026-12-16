@@ -101,7 +101,8 @@ export const filesCommands = {
   setBookmarks: async (paths, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { paths };
-    M.bookmarks = [...(a.paths as string[])];
+    // Like core's update_bookmarks: stored without duplicates, the first of each kept.
+    M.bookmarks = [...new Set(a.paths as string[])];
     return null;
   },
   toggleBookmarks: async (paths, generation) => {

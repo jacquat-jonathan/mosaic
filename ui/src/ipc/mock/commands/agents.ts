@@ -309,7 +309,10 @@ export const agentsCommands = {
   },
   proposalContent: async (id) => {
     const a: Record<string, unknown> = { id };
-    return M.proposals.find((p) => p.id === a.id)?.content ?? null;
+    const proposal = M.proposals.find((p) => p.id === a.id);
+    // Like core: a proposal that doesn't exist is "not found"; a deletion's content is null.
+    if (!proposal) throw err("not_found", `proposal ${a.id}`);
+    return proposal.content;
   },
   proposalBase: async (_id) => {
     return null;

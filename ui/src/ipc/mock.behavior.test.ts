@@ -1183,7 +1183,7 @@ describe("browser mock integrations", () => {
     const editedId = mockPropose("Welcome.md", "edited", "tester");
     const deletedId = mockPropose("Ideas.md", null, "tester");
     expect(await invoke("proposal_content", { id: createdId })).toBe("created");
-    expect(await invoke("proposal_content", { id: 99999 })).toBeNull();
+    await rejects("proposal_content", { id: 99999 }, "not_found");
     expect(await invoke("proposal_base", { id: createdId })).toBeNull();
     expect(await invoke<Array<unknown>>("proposals", { includeDecided: false })).toHaveLength(3);
     await invoke("write_file", { path: "Welcome.md", content: "changed", expectedHash: null, root: "/mock/vault" });

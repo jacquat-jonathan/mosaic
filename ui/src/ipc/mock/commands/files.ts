@@ -435,7 +435,8 @@ export const filesCommands = {
           dirs.add(move(d));
         }
       addParents(to);
-      track(to, "renamed", null, { from_path: from });
+      // Like core, a moved note's version keeps its text, so it can be read and restored.
+      track(to, "renamed", files.get(to)?.content ?? null, { from_path: from });
       // Like the core: wiki links that pointed at a moved file follow it (shortest text that resolves),
       // and a link the move would turn to another note of the same name keeps its note.
       const after = fileEntries();
@@ -495,16 +496,26 @@ export const filesCommands = {
   },
   versionContent: async (id) => {
     const a: Record<string, unknown> = { id };
-    return M.versions.find((v) => v.id === a.id)?.content ?? "";
+    const content = M.versions.find((v) => v.id === a.id)?.content;
+    // Like core: a version that doesn't exist, or has no text, is "not found".
+    if (content === undefined || content === null) throw err("not_found", `version ${a.id}`);
+    return content;
   },
   restoreVersion: async (path, id, expectedHash, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { path, id, expectedHash };
     {
       const p = norm(a.path);
-      const content = M.versions.find((v) => v.id === a.id)?.content ?? "";
-      const out = write(p, content);
-      track(p, "restored", content);
+      // Like core's restore: only one of this file's versions (also where it moved from), the same
+      // "not found" for another file's or a missing one, and a hash checked when given.
+      const version = M.versions.find((v) => v.id === a.id && (v.path === p || v.from_path === p));
+      if (!version || version.content === null) throw err("not_found", `version ${a.id} of ${p}`);
+      const current = files.get(p);
+      if (current && a.expectedHash && hash(current.content) !== a.expectedHash)
+        throw { code: "conflict", message: `file changed: ${p}`, current_hash: hash(current.content) };
+      keepBefore(p);
+      const out = write(p, version.content);
+      track(p, "restored", version.content);
       return out;
     }
   },

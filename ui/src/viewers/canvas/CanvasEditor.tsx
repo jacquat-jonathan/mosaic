@@ -123,7 +123,8 @@ import { usePresent } from "./usePresent";
 import { useCanvasFind } from "./useCanvasFind";
 import { useCanvasAiNotes } from "./useCanvasAiNotes";
 import { useCanvasTasks } from "./useCanvasTasks";
-import { forgetCanvas, isLastCanvas, markCanvasUsed } from "./canvasFocus";
+import { useCanvasWindowKeys } from "./useCanvasWindowKeys";
+import { isLastCanvas, markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
 
@@ -583,42 +584,7 @@ function CanvasFlow({
     editDoc((doc) => ({ ...doc, nodes: [...doc.nodes, ...cards] }), new Set(cards.map((c) => c.id)));
   };
 
-  /** ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and ⌘Y / Ctrl+Y; true when the key was one of them. */
-  const undoKey = (
-    e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "preventDefault">,
-  ) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey) return false;
-    const key = e.key.toLowerCase();
-    if (key !== "z" && key !== "y") return false;
-    // Handled here: the menu bar's Edit › Undo mustn't also act on the page.
-    e.preventDefault();
-    if (key === "z" && !e.shiftKey) undoStep();
-    else redoStep();
-    return true;
-  };
-  // Undo and redo also work when nothing has the keyboard (after a menu or dialog closes, or a focused
-  // card was deleted), for the canvas used last, as long as it is on screen.
-  const undoKeyRef = useRef(undoKey);
-  undoKeyRef.current = undoKey;
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (!isLastCanvas(self) || e.defaultPrevented || presentingRef.current) return;
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
-      if (!hostRef.current?.getClientRects().length) return;
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        openFindRef.current();
-        return;
-      }
-      undoKeyRef.current(e);
-    };
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("keydown", key);
-      forgetCanvas(self);
-    };
-  }, [self, presentingRef, hostRef, openFindRef]);
+  const { undoKey } = useCanvasWindowKeys(s, { undoStep, redoStep, openFindRef });
   // Paste (⌘V or Edit › Paste) and copy on this canvas: while it has the focus, or nothing has and it
   // was used last. WebKit sends the paste to the page's body when the focus isn't in a text field, and
   // enables Paste only if a `beforepaste` is cancelled, so both are heard on the document.

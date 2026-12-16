@@ -136,8 +136,7 @@ export function acceptHunks(current: string, proposed: string, selected: Set<num
 
 /** A row of a folded diff: line `index` of the diff, or `count` hidden lines from `start`. */
 export type FoldedRow =
-  | { kind: "line"; index: number }
-  | { kind: "gap"; start: number; count: number; changed: boolean };
+  { kind: "line"; index: number } | { kind: "gap"; start: number; count: number; changed: boolean };
 
 /** Folds a diff for reading: unchanged lines further than `context` from a change collapse into a
  * gap, and a run of more than `maxRun` lines shows its first `maxRun` and a gap for the rest. A

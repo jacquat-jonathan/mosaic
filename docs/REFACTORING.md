@@ -201,10 +201,15 @@ Do the same for these, one file and one commit each:
     only), and replaces the 126 casts and 15 per-file aliases. Specs name the reply shape they read
     as `mockInvoke<…>`'s type argument.
   - `ui/e2e/fixtures.ts` adds the `vault` fixture (the page with the mock vault open, through the
-    store, or through the welcome screen's button with `openVaultBy: "button"`). Tests and helpers
-    that only loaded the page and opened the vault use it. Tests that set up the page before it
-    loads (viewport, colour scheme, clock, init scripts) and the `calendar-clock.ts` specs keep
-    calling `openMockVault`.
+    store, or through the welcome screen's button with `openVaultBy: "button"`). The tests and
+    helpers converted are those that only loaded the page and opened the vault, and whose callers
+    do nothing first. These keep calling `openMockVault`:
+    - tests that set up the page before it loads (viewport, colour scheme, clock, init scripts);
+    - the `calendar-clock.ts` specs;
+    - helpers with a caller that uses the page first (`openEditor`, task-board's `board`);
+    - the four specs split from `final-audit.spec.ts`, which moved verbatim.
+
+    They can move to the fixture later.
   - `flows.spec.ts` is now `ui/e2e/flows/` (notes, review, planner, workspaces, tables, blocks).
     Its coverage hook is an auto fixture in `flows/fixtures.ts`, and CI instruments that folder.
     `final-audit.spec.ts` is now conflict-notices, unsupported-files, embedded-queries and

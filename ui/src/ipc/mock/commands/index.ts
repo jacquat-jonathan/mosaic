@@ -16,6 +16,8 @@ import { vaultName, switchVault } from "../vault";
 /** The text layer of the mock vault's PDFs, page by page, which the core extracts while indexing. */
 const MOCK_PDF_PAGES: Record<string, string[]> = { "Docs/sample.pdf": ["Mosaic sample PDF\nPage one", "Second page"] };
 
+const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
 export const indexCommands = {
   indexHealth: async (generation) => {
     checkGeneration(generation);
@@ -331,7 +333,8 @@ export const indexCommands = {
     for (const [id, title] of [...missing].sort()) nodes.push({ id, path: null, title, missing: true, tags: [] });
     return {
       nodes,
-      edges: [...edges.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
+      // Like core: by source, then target, compared byte for byte (so `Notes/…` before `missing:…`).
+      edges: [...edges.values()].sort((a, b) => byText(a.source, b.source) || byText(a.target, b.target)),
     };
   },
   tags: async () => {

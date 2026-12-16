@@ -869,6 +869,58 @@ fn agents_can_read_edit_and_inspect_planner_task_history() {
 }
 
 #[test]
+fn agents_cannot_change_a_subtask_while_its_parent_is_archived() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, parent) = c.call("create_planner_task", json!({ "title": "Launch" }));
+    assert!(!err, "{parent}");
+    let (err, child) = c.call(
+        "create_planner_task",
+        json!({ "title": "Write notes", "parent_id": parent["id"] }),
+    );
+    assert!(!err, "{child}");
+    let (err, archived) = c.call(
+        "archive_planner_task",
+        json!({ "id": parent["id"], "expected_revision": parent["revision"] }),
+    );
+    assert!(!err, "{archived}");
+    for (tool, extra) in [
+        ("update_planner_task", json!({ "title": "Changed" })),
+        (
+            "complete_planner_task",
+            json!({ "future_sessions": "keep" }),
+        ),
+        (
+            "set_planner_task_reminder",
+            json!({ "remind_at": "2099-01-01T09:00:00Z" }),
+        ),
+    ] {
+        let mut args = json!({ "id": child["id"], "expected_revision": child["revision"] });
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let (err, refused) = c.call(tool, args);
+        assert!(err, "{tool}: {refused}");
+        assert_eq!(refused["code"], "invalid", "{tool}: {refused}");
+        assert!(
+            refused.to_string().contains("restore that task first"),
+            "{tool}: {refused}"
+        );
+    }
+    let (err, restored) = c.call(
+        "restore_planner_task",
+        json!({ "id": parent["id"], "expected_revision": archived["revision"] }),
+    );
+    assert!(!err, "{restored}");
+    let (err, updated) = c.call(
+        "update_planner_task",
+        json!({ "id": child["id"], "expected_revision": child["revision"], "title": "Changed" }),
+    );
+    assert!(!err, "{updated}");
+    assert_eq!(updated["title"], "Changed");
+}
+
+#[test]
 fn agents_can_make_tasks_wait_on_each_other_and_repeat() {
     let dir = fixture();
     let mut c = Client::start(dir.path());

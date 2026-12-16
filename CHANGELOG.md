@@ -4,6 +4,11 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Canvas: resize handles you can grab whole:** the corner handles of a selected card were half hidden inside the card. They now show whole on every kind of card, shape, group and task card.
+- **Canvas: undoing Make Board tasks says the tasks are still on the Board:** ⌘Z turns the cards back into sticky notes but doesn't delete the Board tasks. A notice now says so, with **Move to trash** (the tasks can be restored from **Deleted** on the Board) or dismiss. After Move to trash, Redo no longer brings back the task cards.
+- **Board: subtasks of an archived task are read-only:** opened from the Archive, a subtask of an archived (or deleted) task says its parent is archived and offers **Restore parent task**, instead of looking editable. Mosaic and AI agents also refuse to change, move, complete, reopen or set a reminder on a task that is archived or in Trash, or sits under one that is; a task in an archived epic can still be changed.
+- **Notes for the AI: Backspace selects before it deletes:** Backspace at the start of the line below a note for the AI (or Delete at the end of the line above) now selects the note first; press it again to remove the note. Before, it removed the note and joined the lines around it.
+- **Workflows with shell commands leave nothing in Claude Code's settings:** each run of a workflow with **Shell** on used to leave a folder for its temporary working folder under `~/.claude/projects`. It no longer does.
 - **Canvas: arrows that make one Board task wait on another:** connecting two Board task cards asks whether the second task should wait on the first, or stay just an arrow. An arrow's menu also offers **Make … wait on …** and **Stop … waiting on …**. Deleting the arrow or undoing doesn't change the Board.
 - **Canvas: paste images:** ⌘V with an image on the clipboard (a screenshot, an image copied in another app) saves it where dropped files go and adds it as a card where the pointer is.
 - **Canvas: PDF cards show a page:** a PDF on the canvas shows its first page. Select the card to turn pages with ‹ and ›, or choose **Show page…** in its menu; exported images name the page.

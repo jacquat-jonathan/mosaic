@@ -305,7 +305,7 @@ database that fails its integrity check. When a valid backup exists, vault openi
 planner-only restore; the damaged database is retained for manual recovery and Markdown is untouched.
 
 Board history records planner changes per epic and task. Archive and Trash views retain restorable
-items. Calendar has the same lifecycle for local events. Export the full planner, including lifecycle
+items, read-only until restored, together with the subtasks that went with them. Calendar has the same lifecycle for local events. Export the full planner, including lifecycle
 state and activity, as JSON or a flat CSV from Board; Calendar exports local events as iCalendar.
 Subscription URLs are stored in the macOS Keychain, while disposable feed caches stay outside the vault.
 

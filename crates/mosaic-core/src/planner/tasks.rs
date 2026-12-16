@@ -284,6 +284,35 @@ fn ensure_planning_destination(
     Ok(())
 }
 
+/// Refuses changing a task that is archived or in Trash, or sits under a task that is: it is out of
+/// planning, and the Board shows it read-only until that task is restored. Lifecycle changes
+/// (archive, restore, trash) don't ask this. A task in an archived epic stays editable: archiving
+/// an epic leaves its tasks untouched.
+fn ensure_editable(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    let hidden: bool = tx
+        .query_row(
+            "WITH RECURSIVE up(id, parent_id, hidden) AS (
+                 SELECT id, parent_id, archived_at IS NOT NULL OR trashed_at IS NOT NULL
+                 FROM tasks WHERE id = ?1
+                 UNION
+                 SELECT tasks.id, tasks.parent_id,
+                        tasks.archived_at IS NOT NULL OR tasks.trashed_at IS NOT NULL
+                 FROM tasks JOIN up ON tasks.id = up.parent_id
+             ) SELECT COALESCE(MAX(hidden), 0) FROM up",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    if hidden {
+        return Err(Error::Invalid(
+            "this task is archived or in Trash, or sits under a task that is; restore that task \
+             first"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Restoring a task whose epic or parent task is still archived or trashed would leave it hidden
 /// from planning, and no longer archived so it couldn't be moved to Trash either: refuse it, as
 /// `ensure_planning_destination` refuses putting a task there.
@@ -408,6 +437,7 @@ impl PlannerStore {
     pub fn update_task(&mut self, id: &str, input: UpdateTask) -> Result<PlannerTask> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
+        ensure_editable(&tx, id)?;
         let before = task_in(&tx, id)?;
         let title = match input.title {
             Some(title) => required_title(&title, "task")?,
@@ -473,6 +503,7 @@ impl PlannerStore {
         let remind_at = remind_at.map(normalize_remind_at).transpose()?;
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
+        ensure_editable(&tx, id)?;
         let before = task_in(&tx, id)?;
         let at = now();
         tx.execute(
@@ -515,6 +546,7 @@ impl PlannerStore {
         let mut renumbered_ids = Vec::new();
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, input.expected_revision)?;
+        ensure_editable(&tx, id)?;
         let current = task_in(&tx, id)?;
         if current.status != input.status
             && matches!(current.status, TaskStatus::Done)
@@ -693,6 +725,7 @@ impl PlannerStore {
     ) -> Result<(PlannerTask, Vec<String>)> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
+        ensure_editable(&tx, id)?;
         // Completing again would log a second completion and cancel sessions kept the first time.
         if task_in(&tx, id)?.status == TaskStatus::Done {
             return Err(Error::Invalid("task is already done".into()));
@@ -792,6 +825,7 @@ impl PlannerStore {
     pub fn reopen_task(&mut self, id: &str, expected_revision: i64) -> Result<PlannerTask> {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "tasks", id, expected_revision)?;
+        ensure_editable(&tx, id)?;
         let before = task_in(&tx, id)?;
         if before.status != TaskStatus::Done {
             return Err(Error::Invalid(

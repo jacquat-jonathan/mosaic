@@ -130,3 +130,23 @@ test("copied cards as text, and a new id for each copy", () => {
   expect(canvasClipboard.set(null)).toBeNull();
   expect(canvasClipboard.get()).toBeNull();
 });
+
+test("dropFuture forgets only the redo steps", () => {
+  const h = new CanvasHistory();
+  h.record(doc("1"));
+  h.record(doc("2"));
+  expect(h.undo(doc("3"))).toEqual(doc("2"));
+  expect(h.canRedo).toBe(true);
+  const version = h.version;
+  h.dropFuture();
+  expect(h.canRedo).toBe(false);
+  expect(h.version).toBe(version + 1);
+  expect(h.redo(doc("2"))).toBeNull();
+  // Undo still goes back.
+  expect(h.undo(doc("2"))).toEqual(doc("1"));
+  h.dropFuture();
+  // Nothing left to drop: no change to report.
+  const after = h.version;
+  h.dropFuture();
+  expect(h.version).toBe(after);
+});

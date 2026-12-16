@@ -107,7 +107,16 @@ prompt: the vault still only through Mosaic's tools, long-running processes deta
 output in a file, no secrets in the output. Such a run doesn't start in the shared folder, where
 what a command leaves (a `CLAUDE.md`, a `.claude/`) would steer every later run: it gets a new
 private folder of its own, `<temp>/mosaic-run-<run id>-<random>` (created with mode 0700, never
-reused), removed with its contents when the run ends, best effort. The shell runs as the person:
+reused), removed with its contents when the run ends, best effort. So that Claude Code keeps
+nothing about a folder that is gone, such a run is started with `--no-session-persistence` (no
+session transcript under `~/.claude/projects/<the folder>`) and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`
+(no auto memory folder there either): with Claude Code 2.1, a shell run leaves no
+`~/.claude/projects` entry and no `projects` entry in `~/.claude.json`. Mosaic never edits those
+files itself, since another Claude Code process may be writing them. What still stays is Claude
+Code's own, not the run's folder's: caches, feature flags and the like in `~/.claude.json` and
+`~/.claude`, as after any `claude -p`, and whatever the run's shell commands change. A Claude Code
+too old to know `--no-session-persistence` refuses to start the run. Runs without the shell share
+Mosaic's own folder and keep their sessions there, as before. The shell runs as the person:
 it can read and change any file, reach the network and secrets whatever `web` says, and change
 their Claude Code settings, past folder rules, history, review and Undo; the form says so.
 

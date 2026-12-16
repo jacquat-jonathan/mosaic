@@ -1112,6 +1112,34 @@ describe("browser mock integrations", () => {
     await expect(on(child.id)).rejects.toMatchObject({ code: "invalid", message: error });
   });
 
+  it("refuses changes to a subtask of an archived task until the task is restored, like the core", async () => {
+    const fields = { epic_id: null, description: "", status: "new", due_date: null, estimate_minutes: null } as const;
+    const parent = await mockCommands.plannerCreateTask({ ...fields, title: "Parent", parent_id: null }, "");
+    const child = await mockCommands.plannerCreateTask({ ...fields, title: "Child", parent_id: parent.id }, "");
+    const archived = await mockCommands.plannerArchiveTask(parent.id, parent.revision, "");
+    const update = () =>
+      mockCommands.plannerUpdateTask(
+        child.id,
+        {
+          expected_revision: child.revision,
+          title: "Changed",
+          description: null,
+          due_date: null,
+          clear_due_date: false,
+          estimate_minutes: null,
+          clear_estimate: false,
+          recurrence_rule: null,
+          clear_recurrence: false,
+        },
+        "",
+      );
+    const refused = { code: "invalid", message: expect.stringContaining("restore that task first") };
+    await expect(update()).rejects.toMatchObject(refused);
+    await expect(mockCommands.plannerReopenTask(child.id, child.revision, "")).rejects.toMatchObject(refused);
+    await mockCommands.plannerRestoreTask(parent.id, archived.revision, "");
+    await expect(update()).resolves.toMatchObject({ title: "Changed" });
+  });
+
   it("covers proposal decisions, rules, bookmarks, vault creation and updater states", async () => {
     const createdId = mockPropose("Coverage proposal.md", "created", "tester");
     const editedId = mockPropose("Welcome.md", "edited", "tester");

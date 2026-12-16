@@ -446,7 +446,9 @@ derived from the snapshots. Use
 `reopen_planner_task`, `archive_planner_task`, `restore_planner_task` and `trash_planner_task` for
 changes. Moving requires the complete destination epic, parent and status. Completion refuses open
 subtasks unless explicitly confirmed; future work sessions are cancelled by default or can explicitly
-be kept.
+be kept. A task that is archived or in Trash, or sits under a task that is, can't be updated, moved,
+completed, reopened or given a reminder (`invalid`, saying to restore that task first): restore the
+archived task, or the parent it went with, first. A task in an archived epic can still be changed.
 `set_planner_task_reminder` sets when Mosaic reminds the person about a task (`remind_at`, an RFC 3339
 instant with its offset, returned in UTC): once that time has passed, the app shows a notification,
 unless the task is done, archived or trashed by then. A new time notifies again;

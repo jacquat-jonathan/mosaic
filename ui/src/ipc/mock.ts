@@ -492,60 +492,78 @@ function mockSeriesOccurrences(event: PlannerEvent, from: string, to: string): E
         )
       : 0;
   const rule = event.recurrence_rule;
-  const result: EventOccurrence[] = [];
-  let day = first,
-    index = 0;
-  const until = /UNTIL=(\d{4})(\d{2})(\d{2})/.exec(rule ?? "");
-  const last = until ? `${until[1]}-${until[2]}-${until[3]}` : to;
-  while (day <= to && day <= last && index < 500) {
-    let occurs = !rule || day === first;
-    if (rule) {
-      const interval = Number(/INTERVAL=(\d+)/.exec(rule)?.[1] ?? 1);
-      const frequency = /FREQ=(DAILY|WEEKLY|MONTHLY)/.exec(rule)?.[1];
-      const days = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000);
-      const byday = /BYDAY=([A-Z,]+)/.exec(rule)?.[1].split(",");
-      const code = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][new Date(`${day}T12:00:00Z`).getUTCDay()];
-      occurs =
-        frequency === "DAILY"
-          ? days % interval === 0 && (!byday || byday.includes(code))
-          : frequency === "WEEKLY"
-            ? Math.floor(days / 7) % interval === 0 &&
-              (!byday
-                ? new Date(`${day}T12:00:00Z`).getUTCDay() === new Date(`${first}T12:00:00Z`).getUTCDay()
-                : byday.includes(code))
-            : frequency === "MONTHLY"
-              ? new Date(`${day}T12:00:00Z`).getUTCDate() === new Date(`${first}T12:00:00Z`).getUTCDate() &&
-                ((new Date(`${day}T12:00:00Z`).getUTCFullYear() - new Date(`${first}T12:00:00Z`).getUTCFullYear()) *
-                  12 +
-                  new Date(`${day}T12:00:00Z`).getUTCMonth() -
-                  new Date(`${first}T12:00:00Z`).getUTCMonth()) %
-                  interval ===
-                  0
-              : false;
+  const offsetOf = (day: string) =>
+    Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000);
+  const occurrence = (day: string, offset: number): EventOccurrence => ({
+    event_id: event.id,
+    series_id: event.series_id ?? event.id,
+    occurrence_key: day,
+    title: event.title,
+    description: event.description,
+    location: event.location,
+    meeting_url: event.meeting_url,
+    participants: [...event.participants],
+    epic_id: event.epic_id,
+    color: event.color,
+    all_day: event.all_day,
+    start_value: event.all_day ? day : new Date(Date.parse(event.start_value) + offset * 86400000).toISOString(),
+    end_value: event.all_day
+      ? plusDays(day, duration)
+      : new Date(Date.parse(event.end_value) + offset * 86400000).toISOString(),
+    timezone: event.timezone,
+    recurring: !!rule,
+  });
+  if (!rule) return first >= from && first <= to ? [occurrence(first, 0)] : [];
+  const parts = new Map(
+    rule
+      .replace(/^RRULE:/i, "")
+      .split(";")
+      .filter(Boolean)
+      .map((part) => part.split("=") as [string, string]),
+  );
+  const frequency = parts.get("FREQ"),
+    interval = Number(parts.get("INTERVAL") ?? 1),
+    byday = parts.get("BYDAY")?.split(","),
+    bymonthday = parts.get("BYMONTHDAY")?.split(",").map(Number),
+    count = parts.has("COUNT") ? Number(parts.get("COUNT")) : null,
+    until = /^(\d{4})(\d{2})(\d{2})/.exec(parts.get("UNTIL") ?? ""),
+    last = until && `${until[1]}-${until[2]}-${until[3]}` < to ? `${until[1]}-${until[2]}-${until[3]}` : to;
+  const ymd = (day: string) => day.split("-").map(Number);
+  const [firstYear, firstMonth, firstDate] = ymd(first);
+  const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
+  const code = (day: string) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday(day)];
+  // Weeks count from Monday, as core's (and RFC 5545's default WKST) do.
+  const monday = (day: string) => offsetOf(day) - ((weekday(day) + 6) % 7);
+  const occurs = (day: string) => {
+    const [year, month, date] = ymd(day),
+      months = (year - firstYear) * 12 + month - firstMonth;
+    switch (frequency) {
+      case "DAILY":
+        return offsetOf(day) % interval === 0 && (!byday || byday.includes(code(day)));
+      case "WEEKLY":
+        return (
+          ((monday(day) - monday(first)) / 7) % interval === 0 &&
+          (byday ? byday.includes(code(day)) : weekday(day) === weekday(first))
+        );
+      case "MONTHLY":
+        return (
+          months % interval === 0 &&
+          (bymonthday ? bymonthday.includes(date) : byday ? byday.includes(code(day)) : date === firstDate)
+        );
+      case "YEARLY":
+        return month === firstMonth && date === firstDate && (year - firstYear) % interval === 0;
+      default:
+        return false;
     }
-    if (occurs && day >= from)
-      result.push({
-        event_id: event.id,
-        series_id: event.series_id ?? event.id,
-        occurrence_key: day,
-        title: event.title,
-        description: event.description,
-        location: event.location,
-        meeting_url: event.meeting_url,
-        participants: [...event.participants],
-        epic_id: event.epic_id,
-        color: event.color,
-        all_day: event.all_day,
-        start_value: event.all_day ? day : new Date(Date.parse(event.start_value) + index * 86400000).toISOString(),
-        end_value: event.all_day
-          ? plusDays(day, duration)
-          : new Date(Date.parse(event.end_value) + index * 86400000).toISOString(),
-        timezone: event.timezone,
-        recurring: !!rule,
-      });
-    if (!rule) break;
-    day = plusDays(day, 1);
-    index++;
+  };
+  const result: EventOccurrence[] = [];
+  // A COUNT is counted from the first day; otherwise the range is all that matters, however long
+  // ago the series started.
+  let seen = 0;
+  for (let day = count === null && from > first ? from : first; day <= last; day = plusDays(day, 1)) {
+    if (!occurs(day)) continue;
+    if (count !== null && ++seen > count) break;
+    if (day >= from) result.push(occurrence(day, offsetOf(day)));
   }
   return result;
 }

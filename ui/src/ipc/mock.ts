@@ -47,7 +47,7 @@ import { parse as parseYaml } from "yaml";
 import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../views/taskBoardModel";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../templates";
 import type { TemplateConfig, TemplateRequest } from "./types";
-import { dailyPath, fillTemplate } from "../daily";
+import { dailyDate, dailyPath, fillTemplate } from "../daily";
 import { openSubtaskCount } from "../views/planner/plannerModel";
 import { nextOccurrence, normalizeTaskRule } from "../views/planner/taskRepeat";
 
@@ -823,14 +823,8 @@ const taskStatus = (mark: string) =>
 
 /** Like `VaultPreferences::daily_date`: the day a note's file name stands for, if any. */
 function dailyOf(p: string) {
-  const iso = /(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1];
-  if (iso) return iso;
   const format = vaultPreferences.get(mockRoot)?.daily_format;
-  const stem = p.split("/").pop()?.replace(/\.md$/, "") ?? "";
-  let date: string | null = null;
-  if (format === "DD-MM-YYYY" && /^\d{2}-\d{2}-\d{4}$/.test(stem)) date = stem.split("-").reverse().join("-");
-  if (format === "YYYYMMDD" && /^\d{8}$/.test(stem)) date = `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6)}`;
-  return date && mockDay(new Date(`${date}T12:00`)) === date ? date : null;
+  return dailyDate(p, typeof format === "string" ? format : undefined);
 }
 
 /** Like core's `carry_over` (days.rs): open tasks of the latest earlier daily note move to the day's

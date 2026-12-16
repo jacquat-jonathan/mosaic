@@ -463,16 +463,9 @@ impl DailyNotes {
         day: chrono::NaiveDate,
         existing: Option<String>,
     ) -> Self {
-        let folder = preferences.daily_folder.trim_matches('/').to_string();
-        let name = format!("{}.md", day.format(preferences.date_format()));
+        let folder = preferences.daily_dir().to_string();
         let exists = existing.is_some();
-        let today = existing.unwrap_or_else(|| {
-            if folder.is_empty() {
-                name
-            } else {
-                format!("{folder}/{name}")
-            }
-        });
+        let today = existing.unwrap_or_else(|| preferences.daily_path(day));
         Self {
             enabled: preferences.daily_notes_enabled,
             folder,

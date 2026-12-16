@@ -37,6 +37,26 @@ export function dailyPath(folder: string, d = new Date(), format = "YYYY-MM-DD")
 }
 
 /**
+ * The day (YYYY-MM-DD) a note's path stands for as a daily note, or null: an ISO name always, a
+ * name in `format` when it is a real day. Like core's `VaultPreferences::daily_date`.
+ */
+export function dailyDate(path: string, format = "YYYY-MM-DD"): string | null {
+  const stem = /(?:^|\/)([^/]*)\.md$/.exec(path)?.[1] ?? "";
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(stem);
+  const parts =
+    iso ??
+    (format === "DD-MM-YYYY"
+      ? /^(?<d>\d{2})-(?<m>\d{2})-(?<y>\d{4})$/.exec(stem)
+      : format === "YYYYMMDD"
+        ? /^(?<y>\d{4})(?<m>\d{2})(?<d>\d{2})$/.exec(stem)
+        : null);
+  if (!parts) return null;
+  const [y, m, d] = iso ? [iso[1], iso[2], iso[3]] : [parts.groups?.y, parts.groups?.m, parts.groups?.d];
+  const date = new Date(Number(y), Number(m) - 1, Number(d), 12);
+  return dayStamp(date) === `${y}-${m}-${d}` ? dayStamp(date) : null;
+}
+
+/**
  * Makes sure a day's daily note (default today) exists, creating it from the template if needed, and
  * returns its path. For today, the unfinished tasks of the last daily note move into it first
  * (carry-over, crates/mosaic-core/src/days.rs). `warn` hears about what didn't work but didn't stop it.

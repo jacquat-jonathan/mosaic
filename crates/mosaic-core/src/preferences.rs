@@ -234,6 +234,19 @@ impl VaultPreferences {
             _ => "%Y-%m-%d",
         }
     }
+    /// The folder daily notes go in, without stray slashes ("" for the vault root).
+    pub fn daily_dir(&self) -> &str {
+        self.daily_folder.trim_matches('/')
+    }
+    /// Where `day`'s note goes when it has none yet: `daily_dir()/<date in date_format()>.md`, as
+    /// the UI's `dailyPath` (ui/src/daily.ts) names it. fixtures/daily-notes.json holds the cases.
+    pub fn daily_path(&self, day: chrono::NaiveDate) -> String {
+        let name = format!("{}.md", day.format(self.date_format()));
+        match self.daily_dir() {
+            "" => name,
+            folder => format!("{folder}/{name}"),
+        }
+    }
     pub fn daily_date(&self, path: &str) -> Option<chrono::NaiveDate> {
         crate::days::daily_date(path).or_else(|| {
             let stem = crate::links::file_name(path).strip_suffix(".md")?;
@@ -281,5 +294,45 @@ mod tests {
         p.remap("Agents", "People");
         assert_eq!(p.agents_folder, "People");
         assert_eq!(serde_json::to_value(p).unwrap()["future"], true);
+    }
+
+    /// The cases in fixtures/daily-notes.json, which the UI's daily.test.ts reads too.
+    fn daily_cases() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../../fixtures/daily-notes.json")).unwrap()
+    }
+    fn with(folder: &str, format: &str) -> VaultPreferences {
+        VaultPreferences {
+            daily_folder: folder.into(),
+            daily_format: format.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn daily_notes_are_named_as_the_shared_cases_say() {
+        for c in daily_cases()["path"].as_array().unwrap() {
+            let s = |key: &str| c[key].as_str().unwrap();
+            let day = chrono::NaiveDate::parse_from_str(s("date"), "%Y-%m-%d").unwrap();
+            assert_eq!(
+                with(s("folder"), s("format")).daily_path(day),
+                s("path"),
+                "{}",
+                c["why"]
+            );
+        }
+    }
+
+    #[test]
+    fn daily_notes_are_recognised_as_the_shared_cases_say() {
+        for c in daily_cases()["dayOf"].as_array().unwrap() {
+            let s = |key: &str| c[key].as_str().unwrap();
+            let day = with("", s("format")).daily_date(s("path"));
+            assert_eq!(
+                day.map(|d| d.to_string()).as_deref(),
+                c["date"].as_str(),
+                "{}",
+                c["why"]
+            );
+        }
     }
 }

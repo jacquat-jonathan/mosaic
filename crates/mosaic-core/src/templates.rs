@@ -81,10 +81,8 @@ impl TemplateConfig {
     }
     pub fn remap(&mut self, from: &str, to: &str) {
         let map = |p: &mut String| {
-            if p == from {
-                *p = to.into();
-            } else if let Some(rest) = p.strip_prefix(&format!("{from}/")) {
-                *p = format!("{to}/{rest}");
+            if let Some(moved) = crate::paths::moved(p, from, to) {
+                *p = moved;
             }
         };
         map(&mut self.folder);

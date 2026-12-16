@@ -696,13 +696,7 @@ pub fn undo_moved_rules(rules: &mut Vec<AgentRule>, added: &[AgentRule]) -> bool
 pub fn remap_bookmarks(list: &mut [String], from: &str, to: &str) -> bool {
     let mut changed = false;
     for p in list.iter_mut() {
-        let mapped = if p == from {
-            Some(to.to_string())
-        } else {
-            p.strip_prefix(&format!("{from}/"))
-                .map(|rest| format!("{to}/{rest}"))
-        };
-        if let Some(m) = mapped {
+        if let Some(m) = crate::paths::moved(p, from, to) {
             *p = m;
             changed = true;
         }

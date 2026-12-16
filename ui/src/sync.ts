@@ -7,6 +7,7 @@ import { isOwnWriteEcho, useWorkspace } from "./state/workspace";
 import { loadVaultPreferences, useVaultPreferences, vaultPrefs } from "./state/vaultPreferences";
 import { isHiddenPath } from "./hidden";
 import type { Entry } from "./ipc/types";
+import { isSameOrInside } from "./paths";
 
 let treeTimer: ReturnType<typeof setTimeout> | undefined;
 let agentTimer: ReturnType<typeof setTimeout> | undefined;
@@ -85,7 +86,7 @@ export function startVaultSync(): Promise<() => void> {
     const ws = useWorkspace.getState();
     const changed = [...paths, ...hidden_paths];
     for (const open of Object.keys(ws.buffers)) {
-      if (changed.some((p) => open === p || open.startsWith(`${p}/`))) void ws.externalChange(open);
+      if (changed.some((p) => isSameOrInside(open, p))) void ws.externalChange(open);
     }
   }).then((stop) => () => {
     stop();

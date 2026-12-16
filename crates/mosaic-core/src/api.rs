@@ -1608,7 +1608,7 @@ impl FileService {
         for from in kept.into_iter().cloned() {
             self.check_write(&from)?;
             self.vault.stat(&from)?;
-            if folder == from || folder.starts_with(&format!("{from}/")) {
+            if crate::paths::is_same_or_inside(&folder, &from) {
                 return Err(Error::InvalidPath(format!("can't move {from} into itself")));
             }
             let name = crate::links::file_name(&from);
@@ -2140,15 +2140,7 @@ impl LinkService {
 /// Where a move of `from` to `to` puts `path`: `to` for `from` itself, the same place under `to`
 /// for what is inside it, and nowhere else for the rest.
 fn move_map<'a>(from: &'a str, to: &'a str) -> impl Fn(&str) -> String + 'a {
-    move |p: &str| {
-        if p == from {
-            to.to_string()
-        } else if let Some(rest) = p.strip_prefix(from).and_then(|r| r.strip_prefix('/')) {
-            format!("{to}/{rest}")
-        } else {
-            p.to_string()
-        }
-    }
+    move |p: &str| crate::paths::moved(p, from, to).unwrap_or_else(|| p.to_string())
 }
 
 impl FileService {
@@ -2706,13 +2698,7 @@ impl FileService {
             vec![to.to_string()]
         };
         let swap = |p: &str, a: &str, b: &str| -> String {
-            if p == a {
-                b.to_string()
-            } else if let Some(rest) = p.strip_prefix(&format!("{a}/")) {
-                format!("{b}/{rest}")
-            } else {
-                p.to_string()
-            }
+            crate::paths::moved(p, a, b).unwrap_or_else(|| p.to_string())
         };
         // The vault as it was before the move, rebuilt from how it is now.
         let now: Vec<String> = self

@@ -242,15 +242,8 @@ impl VaultPreferences {
         })
     }
     pub fn remap(&mut self, from: &str, to: &str) {
-        let map = |path: &str| {
-            if path == from {
-                to.to_string()
-            } else if path.starts_with(&format!("{from}/")) {
-                format!("{to}{}", &path[from.len()..])
-            } else {
-                path.to_string()
-            }
-        };
+        let map =
+            |path: &str| crate::paths::moved(path, from, to).unwrap_or_else(|| path.to_string());
         for path in [
             &mut self.agents_folder,
             &mut self.daily_folder,

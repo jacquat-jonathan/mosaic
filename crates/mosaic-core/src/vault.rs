@@ -842,7 +842,7 @@ impl Vault {
         if from_n.is_empty() || to_n.is_empty() {
             return Err(Error::InvalidPath("cannot rename the vault root".into()));
         }
-        if to_n == from_n || to_n.starts_with(&format!("{from_n}/")) {
+        if to_n == from_n || crate::paths::is_inside(&to_n, &from_n) {
             return Err(Error::InvalidPath(format!(
                 "cannot move {from_n} into itself"
             )));

@@ -14,6 +14,7 @@ import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
 import { CALENDAR_TAB } from "./views/specialTabs";
 import { markdownLinkFor, wikiSafe } from "./links";
+import { isSameOrInside } from "./paths";
 
 /** Folder for a new note, per Settings › "New notes go in". */
 export function newNoteDir(): string {
@@ -42,7 +43,7 @@ export async function renamePath(from: string, to: string) {
 
 /** Whether `path` can move into folder `dir` (not already there, not into itself). */
 export function canMoveInto(path: string, dir: string): boolean {
-  return parentOf(path) !== dir && dir !== path && !dir.startsWith(`${path}/`);
+  return parentOf(path) !== dir && !isSameOrInside(dir, path);
 }
 
 export async function moveInto(path: string, dir: string) {
@@ -97,7 +98,7 @@ export async function deletePaths(paths: string[]) {
     return deletePath(targets[0], e?.is_dir ?? false);
   }
   const ws = useWorkspace.getState();
-  const under = (b: string) => targets.some((p) => b === p || b.startsWith(`${p}/`));
+  const under = (b: string) => targets.some((p) => isSameOrInside(b, p));
   const dirty = Object.values(ws.buffers).some((b) => b.dirty && under(b.path));
   const ok =
     !prefs().confirmTrash && !dirty
@@ -116,7 +117,7 @@ export async function deletePaths(paths: string[]) {
     for (const p of targets) {
       if (!current() || !(await useVault.getState().remove(p))) break;
       for (const b of Object.values(useWorkspace.getState().buffers)) {
-        if (b.path === p || b.path.startsWith(`${p}/`))
+        if (isSameOrInside(b.path, p))
           useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
       }
       useWorkspace.getState().deleted(p);
@@ -191,7 +192,7 @@ export function setExpandedDeep(dir: string, open: boolean) {
   const vault = useVault.getState();
   const expanded = new Set(vault.expanded);
   for (const e of vault.entries) {
-    if (e.is_dir && (e.path === dir || e.path.startsWith(`${dir}/`))) {
+    if (e.is_dir && isSameOrInside(e.path, dir)) {
       if (open) expanded.add(e.path);
       else expanded.delete(e.path);
     }
@@ -230,7 +231,7 @@ export async function createVault(isCurrent: () => boolean = () => true) {
 export async function deletePath(path: string, isDir: boolean) {
   const current = vaultOperation();
   const ws = useWorkspace.getState();
-  const dirty = Object.values(ws.buffers).some((b) => b.dirty && (b.path === path || b.path.startsWith(`${path}/`)));
+  const dirty = Object.values(ws.buffers).some((b) => b.dirty && isSameOrInside(b.path, path));
   const ok =
     !prefs().confirmTrash && !dirty
       ? true
@@ -247,7 +248,7 @@ export async function deletePath(path: string, isDir: boolean) {
   if (!ok || !current()) return;
   if (await useVault.getState().remove(path)) {
     for (const b of Object.values(useWorkspace.getState().buffers)) {
-      if (b.path === path || b.path.startsWith(`${path}/`))
+      if (isSameOrInside(b.path, path))
         useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
     }
     ws.deleted(path);

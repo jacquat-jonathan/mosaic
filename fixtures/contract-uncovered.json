@@ -72,11 +72,6 @@
     "link_mention": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "unlinked_mentions": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "similar_notes": "Core ranking (links, tags, folder, shared words) with a simpler mock re-implementation for the dev build; Rust and MCP tests check it.",
-    "search": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "backlinks": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "link_graph": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "tags": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "aliases": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "outline": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "planner_summary": "Planner commands that no scenario checks yet.",
     "planner_activity": "Planner commands that no scenario checks yet.",
@@ -86,6 +81,8 @@
     "planner_ical_import": "Planner commands that no scenario checks yet.",
     "planner_ical_export": "Planner commands that no scenario checks yet.",
     "planner_export": "Planner commands that no scenario checks yet.",
-    "proposal_base": "The mock has no base text for a proposal (it returns null), while core returns the file's text from when the proposal was made. Giving the mock one would make the dev build's review window show the \"changed since\" diff on a stale proposal, which it never has; that needs the owner's go-ahead first."
+    "proposal_base": "The mock has no base text for a proposal (it returns null), while core returns the file's text from when the proposal was made. Giving the mock one would make the dev build's review window show the \"changed since\" diff on a stale proposal, which it never has; that needs the owner's go-ahead first.",
+    "tags": "The mock counts inline #tags only, once per occurrence and unsorted; core counts each note once, includes front-matter tags and sorts by count then name. Matching it changes the dev build's tag list, so it waits for the owner's go-ahead.",
+    "aliases": "The mock returns no aliases; core returns each note's front-matter aliases. Matching it turns on alias links and suggestions in the dev build, so it waits for the owner's go-ahead."
   }
 }

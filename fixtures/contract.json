@@ -5875,6 +5875,167 @@
           "error": "not_found"
         }
       ]
+    },
+    {
+      "name": "the index answers backlinks, the link graph and a one-hit search",
+      "files": {
+        "Home.md": "---\naliases: [Start, Front page]\ntags: [project]\n---\n# Home\nSee [[Notes/Idea]] and [[Missing]]. #todo\n",
+        "Notes/Idea.md": "# Idea\nBack to [[Home]]. #project #todo/later\n",
+        "Notes/Other.md": "Nothing here about apples.\n"
+      },
+      "steps": [
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Notes/Idea.md"
+          },
+          "result": [
+            {
+              "context": "See [[Notes/Idea]] and [[Missing]]. #todo",
+              "embed": false,
+              "line": 6,
+              "source": "Home.md"
+            }
+          ]
+        },
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Home.md"
+          },
+          "result": [
+            {
+              "context": "Back to [[Home]]. #project #todo/later",
+              "embed": false,
+              "line": 2,
+              "source": "Notes/Idea.md"
+            }
+          ]
+        },
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Notes/Other.md"
+          },
+          "result": []
+        },
+        {
+          "cmd": "link_graph",
+          "args": {},
+          "result": {
+            "edges": [
+              {
+                "source": "Home.md",
+                "target": "Notes/Idea.md"
+              },
+              {
+                "source": "Home.md",
+                "target": "missing:missing"
+              },
+              {
+                "source": "Notes/Idea.md",
+                "target": "Home.md"
+              }
+            ],
+            "nodes": [
+              {
+                "id": "Home.md",
+                "missing": false,
+                "path": "Home.md",
+                "tags": [
+                  "project",
+                  "todo"
+                ],
+                "title": "Home"
+              },
+              {
+                "id": "Notes/Idea.md",
+                "missing": false,
+                "path": "Notes/Idea.md",
+                "tags": [
+                  "project",
+                  "todo/later"
+                ],
+                "title": "Idea"
+              },
+              {
+                "id": "Notes/Other.md",
+                "missing": false,
+                "path": "Notes/Other.md",
+                "tags": [],
+                "title": "Other"
+              },
+              {
+                "id": "missing:missing",
+                "missing": true,
+                "path": null,
+                "tags": [],
+                "title": "Missing"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "apples",
+            "limit": null
+          },
+          "expect": [
+            {
+              "path": "Notes/Other.md",
+              "title": "Other",
+              "page": null,
+              "pdf": null
+            }
+          ]
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "zebra",
+            "limit": null
+          },
+          "expect": []
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Notes/Other.md",
+            "content": "Now about [[Home]] and pears. #fruit\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Home.md"
+          },
+          "result": [
+            {
+              "context": "Back to [[Home]]. #project #todo/later",
+              "embed": false,
+              "line": 2,
+              "source": "Notes/Idea.md"
+            },
+            {
+              "context": "Now about [[Home]] and pears. #fruit",
+              "embed": false,
+              "line": 1,
+              "source": "Notes/Other.md"
+            }
+          ]
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "apples",
+            "limit": null
+          },
+          "expect": []
+        }
+      ]
     }
   ]
 }

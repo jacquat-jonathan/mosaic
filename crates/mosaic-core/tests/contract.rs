@@ -239,6 +239,13 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
                 .list(a["includeDecided"].as_bool().unwrap_or(false), 200)?
         ),
         "proposal_content" => json!(ws.review().content(a["id"].as_i64().unwrap())?),
+        // The index the runner built with `app.sync`, kept current by each write.
+        "backlinks" => json!(ws.links.backlinks(&path())?),
+        "link_graph" => json!(ws.links.graph()?),
+        "search" => json!(ws.search(
+            &s("query").unwrap(),
+            a["limit"].as_u64().map_or(50, |n| n as usize)
+        )?),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

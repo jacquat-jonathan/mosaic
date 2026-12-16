@@ -86,6 +86,8 @@ export const filesCommands = {
     const a: Record<string, unknown> = { from, to };
     {
       const from = files.get(norm(a.from));
+      // Like core: only files are copied.
+      if (!from && dirs.has(norm(a.from))) throw err("invalid", `${norm(a.from)} is a folder`);
       if (!from) throw err("not_found", `not found: ${norm(a.from)}`);
       const to = norm(a.to);
       if (exists(to)) throw err("already_exists", `already exists: ${to}`);
@@ -101,7 +103,10 @@ export const filesCommands = {
   listDir: async (dir, recursive, includeHidden) => {
     const a: Record<string, unknown> = { dir, recursive, includeHidden };
     if (a.includeHidden && showHiddenOn()) return listShown(normShown(a.dir), Boolean(a.recursive));
-    return list(norm(a.dir), Boolean(a.recursive));
+    const d = norm(a.dir);
+    // Like core: the folder asked for must exist.
+    if (d && !dirs.has(d)) throw err("not_found", `not found: ${d}`);
+    return list(d, Boolean(a.recursive));
   },
   readHiddenFile: async (path) => {
     if (!showHiddenOn()) throw err("denied", "Turn on Show hidden files and folders in Settings to view hidden files");
@@ -301,6 +306,8 @@ export const filesCommands = {
     const a: Record<string, unknown> = { path };
     {
       const p = norm(a.path);
+      // Like core: a folder can't take a file's place.
+      if (files.has(p)) throw err("already_exists", `already exists: ${p}`);
       dirs.add(p);
       addParents(p);
       return null;
@@ -395,6 +402,7 @@ export const filesCommands = {
     const a: Record<string, unknown> = { path };
     {
       const p = storedPath(norm(a.path));
+      if (!p) throw err("invalid_path", "cannot delete the vault root");
       if (!exists(p)) throw err("not_found", `not found: ${p}`);
       const under = (x: string) => x === p || x.startsWith(`${p}/`);
       for (const k of [...files.keys()])

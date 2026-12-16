@@ -3,10 +3,8 @@ import { openMockVault } from "./mock-vault";
 
 async function readNote(page: Page) {
   return page.evaluate(async () => {
-    const mock = (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-    ).__mosaic;
-    return (await mock.mockInvoke("read_file", { path: "Resize.md" })).content;
+    const mock = window.__mosaic;
+    return (await mock.mockInvoke<{ content: string }>("read_file", { path: "Resize.md" })).content;
   });
 }
 
@@ -23,15 +21,7 @@ for (const [syntax, scale] of [
     await page.goto("/");
     await openMockVault(page);
     await page.evaluate(async (syntax) => {
-      const mock = (
-        window as unknown as {
-          __mosaic: {
-            mockInvoke(command: string, args: object): Promise<unknown>;
-            useVault: { getState(): { refresh(): Promise<void> } };
-            useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-          };
-        }
-      ).__mosaic;
+      const mock = window.__mosaic;
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300"><rect width="600" height="300" fill="#6477d4"/><text x="30" y="160" fill="white" font-size="32">Resize this image</text></svg>';
       await mock.mockInvoke("create_file", {

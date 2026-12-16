@@ -14,16 +14,7 @@ test("mock vault setup waits for slow preferences and layout restoration", async
       await new Promise((resolve) => setTimeout(resolve, 500));
       return preferences();
     };
-    const workspace = (
-      window as unknown as {
-        __mosaic: {
-          useWorkspace: {
-            getState(): { restoreLayout(root: string): Promise<void> };
-            setState(state: { restoreLayout(root: string): Promise<void> }): void;
-          };
-        };
-      }
-    ).__mosaic.useWorkspace;
+    const workspace = window.__mosaic.useWorkspace;
     const restore = workspace.getState().restoreLayout;
     workspace.setState({
       async restoreLayout(root) {
@@ -36,11 +27,7 @@ test("mock vault setup waits for slow preferences and layout restoration", async
   // An immediate assertion catches a helper that only awaits the Open folder click.
   expect(await page.evaluate(() => document.documentElement.dataset.testVaultRestored)).toBe("true");
   await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } } };
-      }
-    ).__mosaic;
+    const mock = window.__mosaic;
     await mock.useWorkspace.getState().open("mosaic:board", { newTab: true });
   });
   await page.getByRole("button", { name: "Settings", exact: true }).click();

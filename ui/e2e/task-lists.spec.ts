@@ -1,21 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
 async function openView(page: Page, kind: string, id?: string) {
   await page.evaluate(
     async ({ kind, id }) => {
-      const { useWorkspace } = (
-        window as unknown as {
-          __mosaic: { useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } } };
-        }
-      ).__mosaic;
+      const { useWorkspace } = window.__mosaic;
       await useWorkspace.getState().open(`mosaic:${kind}${id ? `/${encodeURIComponent(id)}` : ""}`, { newTab: true });
     },
     { kind, id },
   );
 }
-test("Tasks retain completion, note navigation and focus after removing a result", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("Tasks retain completion, note navigation and focus after removing a result", async ({ vault: page }) => {
   await openView(page, "tasks");
   const view = page.getByRole("main", { name: "Tasks", exact: true });
   const checkbox = view.getByRole("checkbox", { name: /^Ship the calendar/ });
@@ -74,9 +69,7 @@ for (const [kind, title] of [
     await openMockVault(page);
     if (kind === "projects")
       await page.evaluate(async () => {
-        const mock = (
-          window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-        ).__mosaic;
+        const mock = window.__mosaic;
         await mock.mockInvoke("create_file", {
           path: "Project milestone.md",
           content: "---\ntags: [project]\n---\n- [ ] Project milestone\n",

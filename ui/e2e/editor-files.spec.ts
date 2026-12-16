@@ -13,12 +13,8 @@ async function openEditor(page: Page) {
 
 async function htmlPolicy(page: Page) {
   return page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: { mockInvoke(command: string, args: object): Promise<{ allow_html_scripts: boolean }> };
-      }
-    ).__mosaic;
-    return (await mock.mockInvoke("vault_preferences", {})).allow_html_scripts;
+    const mock = window.__mosaic;
+    return (await mock.mockInvoke<{ allow_html_scripts: boolean }>("vault_preferences", {})).allow_html_scripts;
   });
 }
 
@@ -143,15 +139,7 @@ test("vault HTML internet defaults load listed sites, page overrides block them 
     "false",
   );
   await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useVault: { getState(): { refresh(): Promise<void> } };
-          useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const mock = window.__mosaic;
     await mock.mockInvoke("create_file", {
       path: "Internet policy.html",
       content:

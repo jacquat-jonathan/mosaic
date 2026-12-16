@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // A connection whose line crosses a card, all inside a group: the line, its arrowhead and its label
 // must draw over cards, and the group must stay behind everything.
@@ -14,18 +14,9 @@ const CANVAS = {
 };
 
 async function openCanvas(page: Page) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (canvas) => {
-    const m = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Crossing.canvas", content: JSON.stringify(canvas) });
     await m.useWorkspace.getState().open("Crossing.canvas", { newTab: true });
   }, CANVAS);
@@ -73,7 +64,7 @@ function hitAt(page: Page, probe: Probe) {
   }, probe);
 }
 
-test("connections, arrowheads and labels draw over cards; groups stay behind", async ({ page }) => {
+test("connections, arrowheads and labels draw over cards; groups stay behind", async ({ vault: page }) => {
   await openCanvas(page);
 
   // The line crossing the middle card, and the arrowhead at the target's border, are on top.

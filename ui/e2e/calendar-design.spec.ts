@@ -6,14 +6,7 @@ async function openCalendar(page: Page, route = "today", withSession = false, wi
   await openMockVault(page);
   await page.evaluate(
     async ({ route, withSession, withParent }) => {
-      const mock = (
-        window as unknown as {
-          __mosaic: {
-            mockInvoke(command: string, args: object): Promise<{ id: string }>;
-            useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-          };
-        }
-      ).__mosaic;
+      const mock = window.__mosaic;
       const start = new Date();
       start.setHours(9, 0, 0, 0);
       const end = new Date(start);
@@ -36,7 +29,7 @@ async function openCalendar(page: Page, route = "today", withSession = false, wi
       });
       if (withSession) {
         const parent = withParent
-          ? await mock.mockInvoke("planner_create_task", {
+          ? await mock.mockInvoke<{ id: string }>("planner_create_task", {
               input: {
                 epic_id: null,
                 parent_id: null,
@@ -48,7 +41,7 @@ async function openCalendar(page: Page, route = "today", withSession = false, wi
               },
             })
           : null;
-        const task = await mock.mockInvoke("planner_create_task", {
+        const task = await mock.mockInvoke<{ id: string }>("planner_create_task", {
           input: {
             epic_id: null,
             parent_id: parent?.id ?? null,
@@ -520,8 +513,7 @@ test("calendar subscriptions share themes and fit scaled narrow windows", async 
 
 async function archiveDemo(page: Page) {
   await page.evaluate(async () => {
-    const mock = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const mock = window.__mosaic;
     const events = (await mock.mockInvoke("planner_events", { includeArchived: false, includeTrashed: false })) as {
       id: string;
       title: string;

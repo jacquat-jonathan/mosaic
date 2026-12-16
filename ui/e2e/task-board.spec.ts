@@ -4,18 +4,11 @@ async function board(page: Page) {
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<{ id: string }>;
-          useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-        };
-      }
-    ).__mosaic;
-    const epic = await mock.mockInvoke("planner_create_epic", {
+    const mock = window.__mosaic;
+    const epic = await mock.mockInvoke<{ id: string }>("planner_create_epic", {
       input: { title: "Release", description: "", color: "#6477d4" },
     });
-    const parent = await mock.mockInvoke("planner_create_task", {
+    const parent = await mock.mockInvoke<{ id: string }>("planner_create_task", {
       input: {
         epic_id: epic.id,
         parent_id: null,
@@ -87,14 +80,11 @@ test("shared board persists epic task creation, card status moves and full-epic 
   );
   const readPlanner = (command: "planner_tasks" | "planner_epics") =>
     page.evaluate(async (command) => {
-      const mock = (
-        window as unknown as {
-          __mosaic: {
-            mockInvoke(command: string, args: object): Promise<{ title: string; status?: string; position: number }[]>;
-          };
-        }
-      ).__mosaic;
-      return mock.mockInvoke(command, { includeArchived: false, includeTrashed: false });
+      const mock = window.__mosaic;
+      return mock.mockInvoke<{ title: string; status?: string; position: number }[]>(command, {
+        includeArchived: false,
+        includeTrashed: false,
+      });
     }, command);
   await expect
     .poll(async () => (await readPlanner("planner_tasks")).find((task) => task.title === "Prepare deployment")?.status)
@@ -353,17 +343,9 @@ test("task details keep the parent selected while adding and persist subtask ord
   await expect(titles()).toHaveText(["Sign builds", "Write notes", "Verify update"]);
   await expect(card.getByRole("checkbox", { name: "Mark Verify update not done", exact: true })).toBeChecked();
   const saved = await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(
-            command: string,
-            args: object,
-          ): Promise<{ id: string; title: string; parent_id: string | null; position: number; status: string }[]>;
-        };
-      }
-    ).__mosaic;
-    const tasks = await mock.mockInvoke("planner_tasks", { includeArchived: false, includeTrashed: false });
+    const mock = window.__mosaic;
+    type Task = { id: string; title: string; parent_id: string | null; position: number; status: string };
+    const tasks = await mock.mockInvoke<Task[]>("planner_tasks", { includeArchived: false, includeTrashed: false });
     const parent = tasks.find((task) => task.title === "Ship release")!;
     return tasks
       .filter((task) => task.parent_id === parent.id)
@@ -387,21 +369,7 @@ test("the task editor asks before its unsaved edits are lost", async ({ page }) 
   const [runId] = await runTwiceOnTask(page);
   // The Board on the left, the run on the right.
   await page.evaluate(async (run) => {
-    const { mockInvoke, useWorkspace } = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: {
-            getState(): {
-              focused: string;
-              open(path: string, options: object): Promise<void>;
-              split(direction: string): void;
-              closeTab(pane: string, path: string): void;
-            };
-          };
-        };
-      }
-    ).__mosaic;
+    const { mockInvoke, useWorkspace } = window.__mosaic;
     await mockInvoke("planner_create_task", {
       input: {
         epic_id: null,

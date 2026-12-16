@@ -1,26 +1,18 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // A stroke in a drawing is saved once it ends (not serialised on every pointer move).
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 
 const read = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     return ((await m.mockInvoke("read_file", { path: "Draw.excalidraw" })) as { content: string }).content;
   });
 
-test("drawing a rectangle saves it when the stroke ends", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("drawing a rectangle saves it when the stroke ends", async ({ vault: page }) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const content = '{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}';
     await m.mockInvoke("write_file", { path: "Draw.excalidraw", content });
     await m.useWorkspace.getState().open("Draw.excalidraw", { newTab: true });

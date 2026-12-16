@@ -11,13 +11,7 @@ async function openConnections(page: Page) {
     .click();
 }
 async function mock<T>(page: Page, command: string) {
-  return page.evaluate(
-    async (command) =>
-      (
-        window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-      ).__mosaic.mockInvoke(command, {}),
-    command,
-  ) as Promise<T>;
+  return page.evaluate(async (command) => window.__mosaic.mockInvoke(command, {}), command) as Promise<T>;
 }
 async function addRule(page: Page) {
   await page.getByRole("button", { name: "Add a folder…", exact: true }).click();

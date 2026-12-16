@@ -1,14 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<unknown>;
-    useVault: { getState(): { refresh(): Promise<void> } };
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
-
 async function setup(page: Page) {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
@@ -17,7 +9,7 @@ async function setup(page: Page) {
 
 const writeFiles = (page: Page, files: [string, string][]) =>
   page.evaluate(async (files) => {
-    const mock = (window as unknown as Mosaic).__mosaic;
+    const mock = window.__mosaic;
     for (const [path, content] of files) await mock.mockInvoke("create_file", { path, content, root: null });
     await mock.useVault.getState().refresh();
   }, files);
@@ -65,7 +57,7 @@ test("Find similar notes opens the note's similar notes with why each ranks", as
     ["Notes/Organelles.md", "# Organelles\n\n#biology\nMitochondria and other organelles.\n"],
   ]);
   await page.evaluate(async () => {
-    await (window as unknown as Mosaic).__mosaic.useWorkspace.getState().open("Biology/Cells.md", { newTab: true });
+    await window.__mosaic.useWorkspace.getState().open("Biology/Cells.md", { newTab: true });
   });
   await expect(page.getByRole("tab", { name: /Cells/, selected: true })).toBeVisible();
   await page.keyboard.press("Meta+P");

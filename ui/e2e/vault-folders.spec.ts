@@ -12,13 +12,10 @@ async function openVaultFolders(page: Page) {
   await page.getByRole("switch", { name: "Enable daily notes", exact: true }).click();
 }
 async function mock<T>(page: Page, command: string, args: object = {}) {
-  return page.evaluate(
-    async ({ command, args }) =>
-      (
-        window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-      ).__mosaic.mockInvoke(command, args),
-    { command, args },
-  ) as Promise<T>;
+  return page.evaluate(async ({ command, args }) => window.__mosaic.mockInvoke(command, args), {
+    command,
+    args,
+  }) as Promise<T>;
 }
 const preferences = (page: Page) => mock<VaultPreferences>(page, "vault_preferences");
 async function choose(page: Page, label: string, path: string) {

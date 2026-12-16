@@ -5,17 +5,13 @@ import { openMockVault } from "./mock-vault";
 // The Board as a timeline: bars from start to due date, a task late because what it waits on is late,
 // tasks with no dates listed apart, zoom, keyboard, and a bar opening its task. The clock is Wednesday
 // 4 November 2026.
-type Mosaic = {
-  mockInvoke(command: string, args: object): Promise<unknown>;
-  useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-};
 
 async function timeline(page: Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const { mockInvoke, useWorkspace } = (window as unknown as { __mosaic: Mosaic }).__mosaic;
+    const { mockInvoke, useWorkspace } = window.__mosaic;
     const epic = (await mockInvoke("planner_create_epic", {
       input: { title: "Launch", description: "", color: "#6477d4" },
     })) as { id: string };

@@ -4,23 +4,12 @@ import { openMockVault } from "./mock-vault";
 
 // A task that waits on another, a task that repeats, and a Board card dragged into the calendar.
 // The clock is Wednesday 4 November 2026.
-type Mosaic = {
-  mockInvoke(command: string, args: object): Promise<unknown>;
-  useWorkspace: {
-    getState(): {
-      focused: string;
-      open(path: string, options: object): Promise<void>;
-      split(direction: string): void;
-      closeTab(pane: string, path: string): void;
-    };
-  };
-};
 
 async function board(page: Page, withCalendar = false) {
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async (withCalendar) => {
-    const { mockInvoke, useWorkspace } = (window as unknown as { __mosaic: Mosaic }).__mosaic;
+    const { mockInvoke, useWorkspace } = window.__mosaic;
     const epic = (await mockInvoke("planner_create_epic", {
       input: { title: "Home", description: "", color: "#6477d4" },
     })) as { id: string };
@@ -45,7 +34,7 @@ async function board(page: Page, withCalendar = false) {
 const tasks = (page: Page) =>
   page.evaluate(
     () =>
-      (window as unknown as { __mosaic: Mosaic }).__mosaic.mockInvoke("planner_tasks", {
+      window.__mosaic.mockInvoke("planner_tasks", {
         includeArchived: false,
         includeTrashed: false,
       }) as Promise<{ title: string; status: string; due_date: string | null; recurrence_rule: string | null }[]>,

@@ -12,14 +12,7 @@ const BROKEN = {
 async function open(page: Page, path: string, content: unknown) {
   await page.evaluate(
     async ([path, content]) => {
-      const m = (
-        window as unknown as {
-          __mosaic: {
-            mockInvoke(command: string, args: object): Promise<unknown>;
-            useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-          };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content: JSON.stringify(content) });
       await m.useWorkspace.getState().open(path, { newTab: true });
     },

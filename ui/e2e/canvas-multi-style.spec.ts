@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Styling several selected cards at once, the recent colours at the top of the Colour menu, and a
 // connection's label colour.
@@ -16,12 +16,6 @@ const CANVAS = JSON.stringify({
   ],
 });
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 type Item = {
   id: string;
   color?: string;
@@ -34,19 +28,19 @@ type Item = {
 
 const saved = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path: "Multi.canvas" })) as { content: string };
     return JSON.parse(content) as { nodes: Item[]; edges: Item[] };
   });
 const field = (page: Page, key: keyof Item) => async () =>
   Object.fromEntries((await saved(page)).nodes.map((n) => [n.id, n[key] ?? null]));
 
-test("a menu on one of several selected cards styles them all, and remembers recent colours", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("a menu on one of several selected cards styles them all, and remembers recent colours", async ({
+  vault: page,
+}) => {
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Multi.canvas", content });
     await m.useWorkspace.getState().open("Multi.canvas", { newTab: true });
   }, CANVAS);

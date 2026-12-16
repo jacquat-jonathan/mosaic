@@ -196,6 +196,32 @@ Do the same for these, one file and one commit each:
   `update-prompt.spec.ts:60` waits 1.5 s, and 300–500 ms waits in the canvas task, paste and
   arrange specs) with waits on a visible state.
 - Keep test names and counts stable apart from the splits, so CI history stays comparable.
+- **Outcome:**
+  - `ui/e2e/mosaic-window.ts` types `window.__mosaic` once, from the real modules (type imports
+    only), and replaces the 126 casts and 15 per-file aliases. Specs name the reply shape they read
+    as `mockInvoke<…>`'s type argument.
+  - `ui/e2e/fixtures.ts` adds the `vault` fixture (the page with the mock vault open, through the
+    store, or through the welcome screen's button with `openVaultBy: "button"`). The tests and
+    helpers converted are those that only loaded the page and opened the vault, and whose callers
+    do nothing first. These keep calling `openMockVault`:
+    - tests that set up the page before it loads (viewport, colour scheme, clock, init scripts);
+    - the `calendar-clock.ts` specs;
+    - helpers with a caller that uses the page first (`openEditor`, task-board's `board`);
+    - the four specs split from `final-audit.spec.ts`, which moved verbatim.
+
+    They can move to the fixture later.
+  - `flows.spec.ts` is now `ui/e2e/flows/` (notes, review, planner, workspaces, tables, blocks).
+    Its coverage hook is an auto fixture in `flows/fixtures.ts`, and CI instruments that folder.
+    `final-audit.spec.ts` is now conflict-notices, unsupported-files, embedded-queries and
+    note-editor-controls. `m24.test.ts` is `workspace-chat-persistence.test.ts`. All 602 test
+    titles are unchanged.
+  - Two fixed waits became waits on state: the canvas Layout check and the chart and graph
+    previews. The viewer flow also waits for the PDF's first page to draw its text layer, which
+    makes `PdfViewer.tsx`'s browser coverage steady (it had varied between runs). Eight have nothing to wait on and stay, each with its reason in a comment:
+    - three wait out CodeMirror's autocompletion `interactionDelay` before Enter;
+    - five check that something does not happen: a canvas rewrite after a Board rename and after
+      a copy, a second paste, a redraw of other cards, and the update prompt with automatic
+      checks off.
 
 ## The big splits (5–9)
 
@@ -299,6 +325,6 @@ request.
 | 7 | Not started | |
 | 8 | Not started | |
 | 9 | Not started | |
-| 10 | Not started | |
+| 10 | **Done** | #229 |
 | 11 | **Done** | #224 |
 | 12 | Ongoing | |

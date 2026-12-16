@@ -3,21 +3,16 @@ import { openMockVault } from "./mock-vault";
 
 // "Open as canvas" on an epic: a canvas with a live card per task and an arrow per dependency; run again
 // (from the command palette, with the canvas open), it adds only what is missing, as one undo step.
-type Mosaic = {
-  mockInvoke(command: string, args: object): Promise<unknown>;
-  useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-};
 type Doc = {
   nodes: { id: string; task?: string; x: number; y: number }[];
   edges: { fromNode: string; toNode: string }[];
 };
 
 const invoke = (page: Page, command: string, args: object) =>
-  page.evaluate(
-    ([command, args]) =>
-      (window as unknown as { __mosaic: Mosaic }).__mosaic.mockInvoke(command as string, args as object),
-    [command, args] as const,
-  );
+  page.evaluate(([command, args]) => window.__mosaic.mockInvoke(command as string, args as object), [
+    command,
+    args,
+  ] as const);
 const saved = async (page: Page) =>
   JSON.parse(((await invoke(page, "read_file", { path: "Launch plan.canvas" })) as { content: string }).content) as Doc;
 const task = async (page: Page, epicId: string, title: string) =>
@@ -45,9 +40,7 @@ test("an epic opens as a canvas of its tasks, and opening it again adds only wha
   const design = await task(page, epic.id, "Design");
   const build = await task(page, epic.id, "Build");
   await invoke(page, "planner_add_task_dependency", { taskId: build, blockedBy: design });
-  await page.evaluate(() =>
-    (window as unknown as { __mosaic: Mosaic }).__mosaic.useWorkspace.getState().open("mosaic:board", { newTab: true }),
-  );
+  await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("mosaic:board", { newTab: true }));
 
   await page.getByRole("button", { name: "Open as canvas", exact: true }).click();
   await expect(page.getByRole("tab", { name: /^Launch plan\.canvas/ })).toHaveAttribute("aria-selected", "true");

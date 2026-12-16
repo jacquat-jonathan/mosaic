@@ -1,36 +1,28 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Images pasted onto the canvas, PDF cards that show a page, checklists ticked in text cards, and
 // arrows between Board task cards that make one task wait on another.
 type Node = { id: string; type: string; text?: string; file?: string; page?: number; x: number; y: number };
 type Edge = { id: string; fromNode: string; toNode: string };
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 
 const PATH = "Paste.canvas";
 const saved = (page: Page) =>
   page.evaluate(async (path) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path })) as { content: string };
     return JSON.parse(content) as { nodes: Node[]; edges: Edge[] };
   }, PATH);
 const invoke = (page: Page, command: string, args: object) =>
-  page.evaluate(
-    ([command, args]) => (window as unknown as Mosaic).__mosaic.mockInvoke(command as string, args as object),
-    [command, args] as const,
-  );
+  page.evaluate(([command, args]) => window.__mosaic.mockInvoke(command as string, args as object), [
+    command,
+    args,
+  ] as const);
 
 async function open(page: Page, nodes: object[], edges: object[] = []) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.evaluate(
     async ([path, content]) => {
-      const m = (window as unknown as Mosaic).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content });
       await m.useWorkspace.getState().open(path, { newTab: true });
     },
@@ -44,7 +36,9 @@ const card = (page: Page, id: string) => page.locator(`.react-flow__node[data-id
 /** A 2×1 PNG. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==";
 
-test("an image pasted onto the canvas becomes a file card where the pointer is, as one step", async ({ page }) => {
+test("an image pasted onto the canvas becomes a file card where the pointer is, as one step", async ({
+  vault: page,
+}) => {
   const mod = await open(page, [{ id: "a", type: "text", text: "Hello", x: 0, y: 0, width: 160, height: 60 }]);
   const host = page.locator(".canvas-host");
   const box = (await host.boundingBox())!;
@@ -78,7 +72,7 @@ test("an image pasted onto the canvas becomes a file card where the pointer is, 
   await expect.poll(async () => (await saved(page)).nodes.length).toBe(1);
 });
 
-test("copied cards still paste with ⌘V when the clipboard holds no image", async ({ page }) => {
+test("copied cards still paste with ⌘V when the clipboard holds no image", async ({ vault: page }) => {
   const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
   await card(page, "a").click();
   await page.keyboard.press(`${mod}+c`);
@@ -115,12 +109,13 @@ const holdBackKeyPaste = (page: Page) =>
 /** The canvas's node count once it has settled: what it is half a second after reaching `count`. */
 async function settlesAt(page: Page, count: number) {
   await expect.poll(async () => (await saved(page)).nodes.length).toBe(count);
+  // A fixed wait: the check is that no second paste arrives, and nothing marks that one never will.
   await page.waitForTimeout(500);
   expect((await saved(page)).nodes.length).toBe(count);
   await expect(page.locator(".react-flow__node")).toHaveCount(count);
 }
 
-test("one ⌘V pastes the copied cards once, also when its paste event comes late", async ({ page }) => {
+test("one ⌘V pastes the copied cards once, also when its paste event comes late", async ({ vault: page }) => {
   // In the app an unhandled ⌘V goes to the menu bar and comes back as a paste event: before the
   // key's own fallback has pasted the cards, or after it.
   const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
@@ -139,7 +134,9 @@ test("one ⌘V pastes the copied cards once, also when its paste event comes lat
   expect((await saved(page)).nodes.every((n) => n.text === "Copy me")).toBe(true);
 });
 
-test("⌘C puts the cards on the system clipboard, so ⌘V pastes them rather than an older image", async ({ page }) => {
+test("⌘C puts the cards on the system clipboard, so ⌘V pastes them rather than an older image", async ({
+  vault: page,
+}) => {
   const mod = await open(page, [{ id: "a", type: "text", text: "Copy me", x: 0, y: 0, width: 160, height: 60 }]);
   await holdBackKeyPaste(page);
   await card(page, "a").click();
@@ -172,7 +169,7 @@ test("⌘C puts the cards on the system clipboard, so ⌘V pastes them rather th
   expect((await saved(page)).nodes.filter((n) => n.type === "file")).toHaveLength(1);
 });
 
-test("a PDF card shows its first page, turns pages when selected and remembers the page", async ({ page }) => {
+test("a PDF card shows its first page, turns pages when selected and remembers the page", async ({ vault: page }) => {
   const mod = await open(page, [
     { id: "pdf", type: "file", file: "Docs/sample.pdf", x: 0, y: 0, width: 320, height: 320 },
     { id: "b", type: "text", text: "Other", x: 500, y: 0, width: 160, height: 60 },
@@ -212,7 +209,7 @@ test("a PDF card shows its first page, turns pages when selected and remembers t
   await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === "pdf")?.page).toBe(2);
 });
 
-test("zoomed in, only the PDF cards in view are drawn finer", async ({ page }) => {
+test("zoomed in, only the PDF cards in view are drawn finer", async ({ vault: page }) => {
   // The canvas opens fitted to all three: zooming in on the middle leaves the other two off screen.
   await open(page, [
     { id: "near", type: "file", file: "Docs/sample.pdf", x: 0, y: 0, width: 320, height: 320 },
@@ -233,12 +230,13 @@ test("zoomed in, only the PDF cards in view are drawn finer", async ({ page }) =
   const zoomIn = page.locator(".react-flow__controls-zoomin");
   for (let i = 0; i < 40 && !(await zoomIn.isDisabled()); i++) await zoomIn.click();
   await expect.poll(async () => (await widths())[0]).toBeGreaterThan(before[0]);
+  // A fixed wait: the other cards must not redraw, and nothing marks that a redraw never will.
   await page.waitForTimeout(500);
   const after = await widths();
   expect(after.slice(1)).toEqual(before.slice(1));
 });
 
-test("checkboxes in a text card tick and clear with a click, also on a locked card", async ({ page }) => {
+test("checkboxes in a text card tick and clear with a click, also on a locked card", async ({ vault: page }) => {
   const text = "Today\n\n```\n- [ ] not a task\n```\n\n- [ ] Write\n  - [x] Plan\n- [ ] Ship";
   const mod = await open(page, [
     { id: "list", type: "text", text, x: 0, y: 0, width: 260, height: 260, locked: true },
@@ -264,9 +262,7 @@ test("checkboxes in a text card tick and clear with a click, also on a locked ca
     .toBe(text.replace("- [ ] Ship", "- [x] Ship"));
 });
 
-test("an arrow between two task cards can make one task wait on the other", async ({ page }) => {
-  await page.goto("/");
-  await openMockVault(page);
+test("an arrow between two task cards can make one task wait on the other", async ({ vault: page }) => {
   const make = (title: string) =>
     invoke(page, "planner_create_task", {
       input: {
@@ -290,7 +286,7 @@ test("an arrow between two task cards can make one task wait on the other", asyn
   });
   await page.evaluate(
     async ([path, content]) => {
-      const m = (window as unknown as Mosaic).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content });
       await m.useWorkspace.getState().open(path, { newTab: true });
     },

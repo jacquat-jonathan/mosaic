@@ -7,11 +7,7 @@ test("a reminder set on a to-do shows in Notifications once its time passes", as
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } } };
-      }
-    ).__mosaic;
+    const mock = window.__mosaic;
     await mock.useWorkspace.getState().open("mosaic:todo", { newTab: true });
   });
 

@@ -57,10 +57,8 @@ test("the file tree's Export submenu writes the Confluence storage format beside
   );
   await expect(page.getByRole("tab", { name: /^Welcome\.confluence\.xml/ })).toHaveAttribute("aria-selected", "true");
   const xml = await page.evaluate(async () => {
-    const { mockInvoke } = (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-    ).__mosaic;
-    return (await mockInvoke("read_file", { path: "Welcome.confluence.xml" })).content;
+    const { mockInvoke } = window.__mosaic;
+    return (await mockInvoke<{ content: string }>("read_file", { path: "Welcome.confluence.xml" })).content;
   });
   expect(xml).toContain('<ac:structured-macro ac:name="details">');
   expect(xml).toContain("<ac:task-status>incomplete</ac:task-status><ac:task-body>open task</ac:task-body>");

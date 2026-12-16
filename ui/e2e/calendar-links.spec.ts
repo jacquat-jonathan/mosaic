@@ -10,11 +10,7 @@ async function openCalendar(page: Page) {
     .click();
 }
 async function vaultPreferences(page: Page) {
-  return page.evaluate(async () =>
-    (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<object> } }
-    ).__mosaic.mockInvoke("vault_preferences", {}),
-  );
+  return page.evaluate(async () => window.__mosaic.mockInvoke("vault_preferences", {}));
 }
 test("calendar preferences persist and reset keeps vault choices", async ({ page }) => {
   await openCalendar(page);

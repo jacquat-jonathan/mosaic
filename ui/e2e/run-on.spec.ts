@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import { expect, test } from "./fixtures";
 
 test("run a workflow on a note from the tree, answer its question and follow the run", async ({ page }) => {
   await page.goto("/");
@@ -32,16 +31,12 @@ test("run a workflow on a note from the tree, answer its question and follow the
   await expect(message).toContainText("Welcome");
 
   await page.evaluate(async () => {
-    const { __mosaic } = window as unknown as {
-      __mosaic: {
-        mockInvoke(command: string, args: object): Promise<{ runs: { id: number; agent: string; status: string }[] }>;
-        finishMockRun(id: number): void;
-      };
+    const { runs } = (await window.__mosaic.mockInvoke("tessera_status", {})) as {
+      runs: { id: number; agent: string; status: string }[];
     };
-    const { runs } = await __mosaic.mockInvoke("tessera_status", {});
     const run = runs.find((r) => r.agent === "summarize-note" && r.status === "running");
     if (!run) throw new Error("the run isn't running");
-    __mosaic.finishMockRun(run.id);
+    window.__mosaic.finishMockRun(run.id);
   });
   await expect(message).toContainText("Summarize note finished on");
 });
@@ -136,10 +131,7 @@ test("run a workflow on selected text from the toolbar and the palette", async (
   const message = page.getByRole("status").filter({ hasText: "Translate" });
   const runs = () =>
     page.evaluate(async () => {
-      const { __mosaic } = window as unknown as {
-        __mosaic: { mockInvoke(command: string, args: object): Promise<{ runs: Record<string, unknown>[] }> };
-      };
-      const { runs } = await __mosaic.mockInvoke("tessera_status", {});
+      const { runs } = (await window.__mosaic.mockInvoke("tessera_status", {})) as { runs: Record<string, unknown>[] };
       return runs.filter((r) => r.agent === "translate").map((r) => ({ id: r.id, subject: r.subject, reply: r.reply }));
     });
   // A run's record doesn't keep the selected text.
@@ -149,10 +141,7 @@ test("run a workflow on selected text from the toolbar and the palette", async (
   await answer("French");
   await expect(message).toContainText("Translate is running on selected text in");
   expect(await runs()).toEqual([{ id: expect.any(Number), subject, reply: "French" }]);
-  await page.evaluate(
-    (id) => (window as unknown as { __mosaic: { finishMockRun(id: number): void } }).__mosaic.finishMockRun(id),
-    (await runs())[0].id as number,
-  );
+  await page.evaluate((id) => window.__mosaic.finishMockRun(id), (await runs())[0].id as number);
   await expect(message).toContainText("Translate finished on selected text in");
 
   await page.keyboard.press("Meta+p");
@@ -165,10 +154,8 @@ test("run a workflow on selected text from the toolbar and the palette", async (
 });
 
 test("run a workflow on a Board task from its card and its editor, and open the task from the run", async ({
-  page,
+  vault: page,
 }) => {
-  await page.goto("/");
-  await openMockVault(page);
   await page.getByRole("tab", { name: "AI", exact: true }).click();
   await page.getByRole("radio", { name: "Automations", exact: true }).click();
   await page
@@ -184,16 +171,9 @@ test("run a workflow on a Board task from its card and its editor, and open the 
   await form.getByRole("button", { name: "Create workflow", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Plan work", level: 1, exact: true })).toBeVisible();
   await page.evaluate(async () => {
-    const { mockInvoke, useWorkspace } = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<{ id: string }>;
-          useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const { mockInvoke, useWorkspace } = window.__mosaic;
     const create = (title: string, parent_id: string | null) =>
-      mockInvoke("planner_create_task", {
+      mockInvoke<{ id: string }>("planner_create_task", {
         input: {
           epic_id: null,
           parent_id,
@@ -210,24 +190,14 @@ test("run a workflow on a Board task from its card and its editor, and open the 
   });
   const runs = () =>
     page.evaluate(async () => {
-      const { __mosaic } = window as unknown as {
-        __mosaic: {
-          mockInvoke(
-            command: string,
-            args: object,
-          ): Promise<{ runs: { id: number; agent: string; reply: string; subject: { title: string } }[] }>;
-        };
+      const { runs } = (await window.__mosaic.mockInvoke("tessera_status", {})) as {
+        runs: { id: number; agent: string; reply: string; subject: { title: string } }[];
       };
-      const { runs } = await __mosaic.mockInvoke("tessera_status", {});
       return runs
         .filter((r) => r.agent === "plan-work")
         .map((r) => ({ id: r.id, on: r.subject.title, reply: r.reply }));
     });
-  const finish = (id: number) =>
-    page.evaluate(
-      (id) => (window as unknown as { __mosaic: { finishMockRun(id: number): void } }).__mosaic.finishMockRun(id),
-      id,
-    );
+  const finish = (id: number) => page.evaluate((id) => window.__mosaic.finishMockRun(id), id);
   const answer = async (reply: string) => {
     const question = page.getByRole("dialog", { name: "What matters most?" });
     await question.getByRole("textbox").fill(reply);

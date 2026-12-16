@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { openMockVault } from "./mock-vault";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Align, distribute, layer order, text size and locking cards, each one step for ⌘Z.
 const CANVAS = JSON.stringify({
@@ -14,17 +14,11 @@ const CANVAS = JSON.stringify({
   edges: [],
 });
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 type Card = { id: string; x: number; y: number; locked?: boolean; textSize?: string };
 
 const saved = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path: "Arrange.canvas" })) as { content: string };
     return (JSON.parse(content) as { nodes: Card[] }).nodes;
   });
@@ -37,11 +31,9 @@ const at = (page: Page, ids: string[]) => async () => {
 };
 
 async function open(page: Page) {
-  await page.goto("/");
-  await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Arrange.canvas", content });
     await m.useWorkspace.getState().open("Arrange.canvas", { newTab: true });
   }, CANVAS);
@@ -57,7 +49,7 @@ async function menu(page: Page, id: string, path: string[], role: "menuitem" | "
   await page.getByRole(role, { name: path[path.length - 1], exact: true }).click();
 }
 
-test("align, distribute, layer order and text size, each undone with one ⌘Z", async ({ page }) => {
+test("align, distribute, layer order and text size, each undone with one ⌘Z", async ({ vault: page }) => {
   const multi = await open(page);
   const selectABC = async () => {
     // Clear what is selected first: a ⌘-click on a card that is still selected would deselect it.
@@ -113,7 +105,7 @@ test("align, distribute, layer order and text size, each undone with one ⌘Z", 
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "a")?.textSize).toBeUndefined();
 });
 
-test("a locked card stays put: no drag, no delete, not moved by its group or Layout", async ({ page }) => {
+test("a locked card stays put: no drag, no delete, not moved by its group or Layout", async ({ vault: page }) => {
   const multi = await open(page);
   await menu(page, "in", ["Lock"]);
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBe(true);
@@ -161,13 +153,14 @@ test("a locked card stays put: no drag, no delete, not moved by its group or Lay
   await page.getByRole("button", { name: /Layout/ }).click();
   await page.getByRole("menuitem", { name: "Left to right", exact: true }).click();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
-  expect(await at(page, ["b", "c"])()).toEqual(before);
 
   // Unlocking takes the field away.
   await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
   await menu(page, "in", ["Unlock"]);
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBeUndefined();
+  // That save came after the Layout above and writes the whole canvas, so it shows Layout moved
+  // neither card.
+  expect(await at(page, ["b", "c"])()).toEqual(before);
   await expect(card(page, "in").locator(".canvas-lock")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await saved(page)).find((n) => n.id === "in")?.locked).toBe(true);

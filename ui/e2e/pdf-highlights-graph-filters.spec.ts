@@ -1,13 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string }>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
-
 async function setup(page: Page) {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
@@ -16,19 +9,19 @@ async function setup(page: Page) {
 
 const openFile = (page: Page, path: string) =>
   page.evaluate(async (path) => {
-    await (window as unknown as Mosaic).__mosaic.useWorkspace.getState().open(path, { newTab: true });
+    await window.__mosaic.useWorkspace.getState().open(path, { newTab: true });
   }, path);
 
 const readFile = (page: Page, path: string) =>
   page.evaluate(
-    async (path) => (await (window as unknown as Mosaic).__mosaic.mockInvoke("read_file", { path })).content,
+    async (path) => (await window.__mosaic.mockInvoke<{ content: string }>("read_file", { path })).content,
     path,
   );
 
 const writeFile = (page: Page, path: string, content: string) =>
   page.evaluate(
     async ([path, content]) => {
-      await (window as unknown as Mosaic).__mosaic.mockInvoke("write_file", { path, content, expectedHash: null });
+      await window.__mosaic.mockInvoke("write_file", { path, content, expectedHash: null });
     },
     [path, content] as const,
   );

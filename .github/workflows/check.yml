@@ -127,8 +127,8 @@ jobs:
         run: pnpm --dir ui exec playwright install webkit
       # Browser coverage comes from Chrome only: instrumenting the app slows every test, and WebKit
       # on the scarce macOS runners would only repeat the same maps. WebKit still runs every spec.
-      # Only flows.spec.ts collects coverage, so only it runs against the instrumented dev server;
-      # the other specs run against a plain one with more workers. Both runs always happen, each
+      # Only the specs in ui/e2e/flows/ collect coverage, so only they run against the instrumented
+      # dev server; the other specs run against a plain one with more workers. Both runs always happen, each
       # with its own report folders (Playwright empties them per run), and either failing fails it.
       - name: Run E2E shard
         env:
@@ -140,10 +140,10 @@ jobs:
             status=0
             PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/coverage \
               pnpm --dir ui coverage e2e --project=chrome --shard="$SHARD/$SHARDS" --workers=1 \
-              --output=test-results/coverage e2e/flows.spec.ts || status=$?
+              --output=test-results/coverage e2e/flows/ || status=$?
             PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/plain \
               pnpm --dir ui e2e --project=chrome --shard="$SHARD/$SHARDS" --workers=3 \
-              --output=test-results/plain --grep-invert 'flows\.spec\.ts' || status=$?
+              --output=test-results/plain --grep-invert '^chrome flows/' || status=$?
             exit "$status"
           else
             pnpm --dir ui e2e --project="$BROWSER" --shard="$SHARD/$SHARDS" --workers=1
@@ -169,7 +169,7 @@ jobs:
           name: ui-coverage-maps-${{ matrix.browser }}-${{ matrix.shard }}
           path: ui/.nyc_output/
           include-hidden-files: true
-          # Only flows.spec.ts collects browser coverage. Each shard runs its share of it, but
+          # Only ui/e2e/flows/ collects browser coverage. Each shard runs its share of it, but
           # shards split by test, so a shard could one day hold none of its tests.
           if-no-files-found: ignore
           retention-days: 1

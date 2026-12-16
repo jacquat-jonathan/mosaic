@@ -6,11 +6,7 @@ export async function openMockVault(page: Page) {
   await expect(page.getByRole("button", { name: "Open folder…", exact: true })).toBeEnabled();
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: { useVault: { getState(): { openVault(path: string): Promise<void> } } };
-      }
-    ).__mosaic;
+    const mock = window.__mosaic;
     await mock.useVault.getState().openVault("/mock/vault");
   });
   await expect(page.getByRole("treeitem", { name: /^Welcome/ })).toBeVisible();
@@ -19,9 +15,7 @@ export async function openMockVault(page: Page) {
 /** Starts a workflow twice on a new Board task, so the second run waits for the first. Returns both run ids. */
 export async function runTwiceOnTask(page: Page) {
   return page.evaluate(async () => {
-    const { mockInvoke } = (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ id: string }> } }
-    ).__mosaic;
+    const { mockInvoke } = window.__mosaic;
     await mockInvoke("write_file", {
       path: "Agents/plan-work.md",
       content:
@@ -29,7 +23,7 @@ export async function runTwiceOnTask(page: Page) {
       expectedHash: null,
       root: null,
     });
-    const task = await mockInvoke("planner_create_task", {
+    const task = await mockInvoke<{ id: string }>("planner_create_task", {
       input: {
         epic_id: null,
         parent_id: null,
@@ -41,7 +35,7 @@ export async function runTwiceOnTask(page: Page) {
       },
     });
     const start = (reply: string) =>
-      mockInvoke("tessera_run_on", {
+      mockInvoke<{ id: string }>("tessera_run_on", {
         name: "plan-work",
         subject: { kind: "task", id: task.id, title: "Fix login" },
         reply,

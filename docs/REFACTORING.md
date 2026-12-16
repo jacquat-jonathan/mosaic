@@ -310,6 +310,31 @@ behaviour can only be tested through e2e. Seams (line ranges at `ed02473`):
 Steps: move the pure model first (with its tests), then the card renderers, then one hook at a
 time, running the canvas e2e specs after each. Give each hook unit tests where it becomes
 testable on its own.
+- **Outcome:** one commit per move. `CanvasEditor.tsx` is now 998 lines, down from 3,832.
+  `CanvasFlow` is 862, down from about 2,360, and is mostly wiring and JSX. In `ui/src/viewers/canvas/`:
+  - `canvasModel.ts` holds the pure document ↔ flow model (`toFlow`, `reconcileFlow`,
+    `commitDoc`, growth, handles, `fileStamp`). `canvasSave.test.ts` imports it from there.
+  - The card renderers are in `cards/` (`Card.tsx`, `TextCard.tsx`, `FileCard.tsx`, `Handles.tsx`,
+    `badges.tsx`, `CardActions.ts`, `nodeTypes.ts`), and the toolbar is in `CanvasTools.tsx`.
+  - `canvasState.ts` (`useCanvasState`) owns every piece of state and ref that more than one part
+    writes: the nodes and edges, the document and its history, the growth and typing refs,
+    `presenting`, hover mode, stray tasks and the paste refs. The hooks below take it and the
+    actions of the hooks before them, so none of them depend on each other in a cycle.
+    `canvasFocus.ts` holds which canvas was used last, behind small functions instead of a shared
+    `let`.
+  - The hooks are `useCanvasDoc` (load, commit, `editDoc`, copies, growth, undo and redo),
+    `usePresent`, `useCanvasFind`, `useCanvasAiNotes`, `useCanvasTasks`, `useCanvasWindowKeys`,
+    `useCanvasClipboard`, `canvasKeys.ts`'s `useCanvasKeyHandler` and `canvasMenus.tsx` (the
+    card and connection menus, and `useColorPicker`).
+  - Undo has no hook of its own. Commits, edits and copies record history in the same update that
+    changes the document, so it lives in `useCanvasDoc`.
+  - The hooks run in the order their effects were declared before, so effects run and listeners
+    register in the same order.
+  - What the table doesn't list stays in `CanvasFlow`: node and edge changes, drag and snapping,
+    adding and dropping, layout, templates, arrange and fit-to-text.
+  - `useCanvasFind.test.ts` tests find on its own. The other hooks need React Flow's store and
+    are covered by the canvas e2e specs, which passed after every commit in Chromium. WebKit was
+    run against a baseline from before the split and showed no new failures.
 
 ### Step 6 — Split the in-memory mock and contract the rest of the commands (M, low risk)
 
@@ -379,7 +404,7 @@ request.
 | 2 | **Done** | #230 |
 | 3 | **Done** | #233 |
 | 4 | **Done** | #231 |
-| 5 | Not started | |
+| 5 | **Done** | #234 |
 | 6 | Not started | |
 | 7 | Not started | |
 | 8 | Not started | |

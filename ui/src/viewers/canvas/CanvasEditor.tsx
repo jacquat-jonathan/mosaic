@@ -147,6 +147,8 @@ import type { pdfjs } from "../pdfEngine";
 import { openPdf, PdfStale, renderPdfPage } from "../pdfRender";
 import { cardDrawZoom } from "../pdfScale";
 import { attachmentDir, importPastedImages, pastedImages } from "../paste";
+import { takeEpicCanvasRequest, useEpicCanvasRequests } from "../../state/epicCanvas";
+import { mergeEpic } from "./epicMerge";
 
 const TREE_DRAG = "application/x-mosaic-path";
 const DEFAULT_EDGE_COLOR = "#8a8f9c";
@@ -966,6 +968,41 @@ function CanvasFlow({
   };
   const editDocRef = useRef(editDoc);
   editDocRef.current = editDoc;
+  // "Open as canvas" on an epic (state/epicCanvas.ts): the epic's missing task cards and arrows, added
+  // as one ⌘Z step, also when this canvas was already open.
+  const epicRequest = useEpicCanvasRequests((state) => state.requests[path]);
+  useEffect(() => {
+    if (!epicRequest) return;
+    const request = takeEpicCanvasRequest(path);
+    if (!request) return;
+    let cards = 0,
+      arrows = 0;
+    // Nothing is selected after: a canvas full of selected cards looks busy.
+    editDocRef.current((doc) => {
+      const merge = mergeEpic(doc, request.tasks);
+      cards = merge.cards.length;
+      arrows = merge.arrows.length;
+      return merge.doc;
+    }, new Set());
+    const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+    useUi.getState().showMessage({
+      text:
+        cards || arrows
+          ? `Added ${[cards ? count(cards, "task card") : "", arrows ? count(arrows, "arrow") : ""].filter(Boolean).join(" and ")} from “${request.epicTitle}”.`
+          : request.tasks.length
+            ? `Every task of “${request.epicTitle}” is on this canvas already.`
+            : `“${request.epicTitle}” has no tasks yet.`,
+      tone: "info",
+    });
+    if (cards)
+      requestAnimationFrame(
+        () =>
+          void flow.fitView({
+            padding: FIT_PADDING,
+            duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200,
+          }),
+      );
+  }, [epicRequest, path, flow]);
   /** Sets one card's field (removed when it equals `fallback`) as one step, for the cards themselves. */
   const setCardField = useCallback(
     (id: string, key: string, value: unknown, fallback?: unknown) =>

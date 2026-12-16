@@ -39,7 +39,7 @@ import type {
   GraphNode,
 } from "./types";
 import { commands as bindingCommands } from "./bindings";
-import type { commands, Day, DayTask, DesktopState, PendingWorkflow } from "./bindings";
+import type { commands, Day, DayTask, DesktopState, PendingWorkflow, TaskSpan } from "./bindings";
 import { kindOf } from "./kinds";
 import { linkTextFor, markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "../links";
 import { parse as parseYaml } from "yaml";
@@ -2586,6 +2586,40 @@ export const mockCommands: typeof commands = {
       plannerChanged([task.id, ...unblocked]);
       return plannerTaskCopy(task);
     }
+  },
+  plannerTaskSpans: async (generation) => {
+    checkGeneration(generation);
+    // Like core's task_spans: each planned session on the days of its own timezone (an all-day end and a
+    // timed end at local midnight are exclusive), trashed tasks left out.
+    const zoneDay = (instant: number, zone: string) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+        new Date(instant),
+      );
+    const spans = new Map<string, TaskSpan>();
+    for (const session of plannerWorkSessions) {
+      if (session.state !== "planned") continue;
+      if (plannerTasks.find((task) => task.id === session.task_id)?.trashed_at !== null) continue;
+      let first: string, last: string;
+      if (session.all_day) {
+        first = session.start_value;
+        last = plusDays(session.end_value, -1);
+        if (last < first) last = first;
+      } else {
+        const from = Date.parse(session.start_value),
+          to = Date.parse(session.end_value);
+        first = zoneDay(from, session.timezone);
+        last = zoneDay(to > from ? to - 1 : to, session.timezone);
+      }
+      const span = spans.get(session.task_id);
+      if (!span)
+        spans.set(session.task_id, { task_id: session.task_id, first_day: first, last_day: last, sessions: 1 });
+      else {
+        if (first < span.first_day) span.first_day = first;
+        if (last > span.last_day) span.last_day = last;
+        span.sessions += 1;
+      }
+    }
+    return [...spans.values()].sort((a, b) => (a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : 0));
   },
   plannerWorkSessions: async (taskId, includeCancelled, generation) => {
     checkGeneration(generation);

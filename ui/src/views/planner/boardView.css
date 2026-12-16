@@ -189,3 +189,7 @@
   gap: var(--mds-space-4);
   overflow-wrap: anywhere;
 }
+/* The Board / Timeline switch: its radios fill their labels (the toolbar's input width is for text fields). */
+.mosaic-ds.board-design .board-toolbar .mds-segmented input {
+  min-width: 0;
+}

@@ -1,7 +1,7 @@
 use super::service::PlannerService;
 use super::{
     CalendarRange, CalendarWorkSession, CreateEvent, CreateWorkSession, DayWorkload, DueMarker,
-    EventOccurrence, PlannerEvent, PlannerStore, SkippedEvent, TaskStatus, UpdateEvent,
+    EventOccurrence, PlannerEvent, PlannerStore, SkippedEvent, TaskSpan, TaskStatus, UpdateEvent,
     UpdateWorkSession, WorkSession, bump_store_revision, expect_revision, now, record_activity,
     required_title, sql_error,
 };
@@ -317,6 +317,32 @@ fn retire_replacements(tx: &Transaction<'_>, series_id: &str, at: &str) -> Resul
     Ok(())
 }
 
+/// The local days a planned session covers: (first, last), both inclusive. None for a malformed row.
+fn session_days(
+    all_day: bool,
+    start: &str,
+    end: &str,
+    timezone: &str,
+) -> Option<(NaiveDate, NaiveDate)> {
+    if all_day {
+        let first = NaiveDate::parse_from_str(start, "%Y-%m-%d").ok()?;
+        let end = NaiveDate::parse_from_str(end, "%Y-%m-%d").ok()?;
+        // The end date is exclusive.
+        let last = end.pred_opt()?.max(first);
+        return Some((first, last));
+    }
+    let tz: Tz = timezone.parse().ok()?;
+    let start = DateTime::parse_from_rfc3339(start)
+        .ok()?
+        .with_timezone(&Utc);
+    let end = DateTime::parse_from_rfc3339(end).ok()?.with_timezone(&Utc);
+    let first = start.with_timezone(&tz).date_naive();
+    Some((
+        first,
+        super::recurrence::last_local_date(start, end, tz).max(first),
+    ))
+}
+
 impl PlannerStore {
     pub fn list_work_sessions(
         &self,
@@ -336,6 +362,56 @@ impl PlannerStore {
             .map_err(sql_error)?
             .collect::<std::result::Result<_, _>>()
             .map_err(sql_error)
+    }
+
+    /// One span per task with planned work sessions (trashed tasks left out), for the Board's
+    /// timeline: one query instead of a session list per task.
+    pub fn task_spans(&self) -> Result<Vec<TaskSpan>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT s.task_id, s.all_day, s.start_value, s.end_value, s.timezone
+                 FROM work_sessions s JOIN tasks t ON t.id = s.task_id
+                 WHERE s.state = 'planned' AND t.trashed_at IS NULL
+                 ORDER BY s.task_id",
+            )
+            .map_err(sql_error)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        let mut spans: BTreeMap<String, (NaiveDate, NaiveDate, u32)> = BTreeMap::new();
+        for (task_id, all_day, start, end, timezone) in rows {
+            let Some((first, last)) = session_days(all_day, &start, &end, &timezone) else {
+                continue;
+            };
+            spans
+                .entry(task_id)
+                .and_modify(|span| {
+                    span.0 = span.0.min(first);
+                    span.1 = span.1.max(last);
+                    span.2 += 1;
+                })
+                .or_insert((first, last, 1));
+        }
+        Ok(spans
+            .into_iter()
+            .map(|(task_id, (first, last, sessions))| TaskSpan {
+                task_id,
+                first_day: first.to_string(),
+                last_day: last.to_string(),
+                sessions,
+            })
+            .collect())
     }
 
     pub fn create_work_session(&mut self, input: CreateWorkSession) -> Result<WorkSession> {
@@ -1149,6 +1225,10 @@ impl PlannerService {
         include_cancelled: bool,
     ) -> Result<Vec<WorkSession>> {
         self.store()?.list_work_sessions(task_id, include_cancelled)
+    }
+
+    pub fn task_spans(&self) -> Result<Vec<TaskSpan>> {
+        self.store()?.task_spans()
     }
 
     pub fn create_work_session(&self, input: CreateWorkSession) -> Result<WorkSession> {

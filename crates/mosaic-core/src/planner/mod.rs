@@ -416,6 +416,20 @@ pub struct DayWorkload {
     pub minutes: i64,
 }
 
+/// The days a task's planned work sessions cover, for the Board's timeline: each session is placed on
+/// the days of its own timezone (an all-day session's end is exclusive), then the earliest and latest
+/// are kept. Cancelled sessions don't count.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TaskSpan {
+    pub task_id: String,
+    /// ISO date of the first day with a planned session.
+    pub first_day: String,
+    /// ISO date of the last day with a planned session (inclusive).
+    pub last_day: String,
+    pub sessions: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CalendarRange {

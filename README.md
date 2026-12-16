@@ -53,7 +53,8 @@ Links you click open in your browser.
   `"phrases"`), bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
   views share tabs and split panes; resizable context panels follow the active item.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
-  New, Blocked, In progress, In QA and Done; schedule multiple work sessions, create recurring local
+  New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
+  open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
   events, import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
   separate from planner tasks.
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,

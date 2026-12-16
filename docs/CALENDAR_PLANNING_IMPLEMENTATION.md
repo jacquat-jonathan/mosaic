@@ -178,6 +178,20 @@ Keep date expansion and domain validation in Rust. TypeScript helpers should be 
   task waits on is done, archived or trashed, it moves to the end of New with an `unblocked` activity
   entry whose reason names the change. Restoring a blocker doesn't block the task again. The card
   shows **Waiting on N** while some of them are open.
+- **Timeline** (the Board's layout switch, kept in saved views) draws each task as a bar. A bar
+  starts on the first local day of the task's planned work sessions (each session placed on the days
+  of its own timezone, an all-day end exclusive), else on the task's created day; it ends on the due
+  date, else on the last planned session day. A start after the due date is drawn on the due date. A
+  task with neither a due date nor a planned session is listed under **No dates**. The spans come from
+  one query, `planner_task_spans` (`PlannerStore::task_spans`, trashed tasks and cancelled sessions
+  left out). A task that isn't done is late when one of its open blockers is overdue or due after the
+  task's own due date. Zoom (day/week/month) and grouping (epic/status) are remembered per vault.
+- **Open as canvas** on an epic (also **Open epic as canvas…** in the command palette) opens
+  `<epic title>.canvas` from the folder **New diagram…** uses (the active file's folder, else the vault
+  root; a single canvas of that name elsewhere is reused), creating an empty one if missing. The canvas
+  editor then adds, as one undo step, a task card for each of the epic's active tasks without one and
+  an arrow (blocker → waiting task) for each dependency between them without one. New cards are laid
+  out left to right with the canvas's auto-layout below the existing cards, which never move.
 - A top-level task can repeat (the editor's **Repeat**: Never, Daily, Weekdays, Weekly on the due
   date's weekday, Every 2 weeks, Monthly on its day). See Task recurrence below.
 

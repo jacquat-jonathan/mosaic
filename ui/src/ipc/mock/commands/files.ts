@@ -322,16 +322,29 @@ export const filesCommands = {
     }
   },
   templateStarters: async () => {
-    return Object.entries({
-      Meeting: ["Participants", "Purpose", "Agenda", "Notes", "Decisions", "Actions"],
-      Retro: ["Context", "What went well", "What to improve", "Themes", "Agreed actions"],
-      Project: ["Purpose", "Outcomes", "Scope", "Stakeholders", "Milestones", "Decisions", "Risks", "Next actions"],
-      Analysis: ["Question", "Context", "Evidence", "Assumptions", "Options", "Recommendation", "Open questions"],
-      Brainstorm: ["Prompt", "Constraints", "Ideas", "Themes", "Promising directions", "Next experiments"],
-    }).map(([name, sections]) => [
-      `${name}.md`,
-      `# {{title}}\n\nDate: {{date}}\n\n${sections.map((s) => `## ${s}\n`).join("\n")}\n`,
-    ]);
+    // Core's templates::STARTERS, as the app's Settings › Templates offers them.
+    return [
+      [
+        "Meeting.md",
+        "# {{title}}\n\nDate: {{date}}\n\n## Participants\n\n## Purpose\n\n## Agenda\n\n## Notes\n\n## Decisions\n\n## Actions\n\n- [ ] \n",
+      ],
+      [
+        "Retro.md",
+        "# {{title}}\n\nDate: {{date}}\n\n## Context\n\n## What went well\n\n## What to improve\n\n## Themes\n\n## Agreed actions\n\n- [ ] \n",
+      ],
+      [
+        "Project.md",
+        "# {{title}}\n\n## Purpose\n\n## Outcomes\n\n## Scope\n\n## Stakeholders\n\n## Milestones\n\n## Decisions\n\n## Risks\n\n## Next actions\n\n- [ ] \n",
+      ],
+      [
+        "Analysis.md",
+        "# {{title}}\n\nDate: {{date}}\n\n## Question\n\n## Context\n\n## Evidence\n\n## Assumptions\n\n## Options\n\n## Recommendation\n\n## Open questions\n",
+      ],
+      [
+        "Brainstorm.md",
+        "# {{title}}\n\n## Prompt\n\n## Constraints\n\n## Ideas\n\n## Themes\n\n## Promising directions\n\n## Next experiments\n",
+      ],
+    ];
   },
   writeFile: async (path, content, expectedHash, generation) => {
     const a: Record<string, unknown> = { path, content, expectedHash };

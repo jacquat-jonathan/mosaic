@@ -2,6 +2,17 @@ name: Set up UI toolchain
 description: >-
   pnpm, the Node version pinned in .nvmrc, and the locked JavaScript dependencies. Fails when the
   toolchain differs from the pins or installing would change a lockfile. Run after actions/checkout.
+inputs:
+  cache:
+    description: >-
+      'true' caches the pnpm store. Release builds pass 'false': they restore no cache a pull
+      request could have written, except the Rust cache release-cache.yml saves from main.
+    default: 'true'
+  install:
+    description: >-
+      'true' installs the locked dependencies. Jobs that only read the lockfiles (the audits)
+      pass 'false'.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -9,9 +20,11 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .nvmrc
-        cache: pnpm
+        cache: ${{ inputs.cache == 'true' && 'pnpm' || '' }}
         cache-dependency-path: pnpm-lock.yaml
+        package-manager-cache: ${{ inputs.cache == 'true' }}
     - name: Install dependencies
+      if: inputs.install == 'true'
       shell: bash
       run: |
         bash scripts/check-toolchain.sh node

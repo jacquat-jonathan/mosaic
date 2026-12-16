@@ -143,6 +143,17 @@ Each bullet can be its own commit.
   December 2026 the `main` ruleset required the "Rust" and "UI coverage" checks (read from the
   GitHub API), while the workflow's comments say it should require "Required checks": confirm
   in the repository's rules before relying on either.
+- **Outcome:** #224 added `.github/actions/setup-ui`, made the **UI checks** job run
+  `scripts/check-ui.sh unit`, and set `MACOSX_DEPLOYMENT_TARGET` on the macOS job so its builds
+  share dependencies (Packaged desktop smoke 533 s → 472–511 s). Follow-up #228:
+  - `release.yml`, `release-cache.yml`, `performance.yml` and `dependency-audit.yml` use the
+    action too. Its `cache` and `install` inputs keep each job's setup: no pnpm cache in
+    release builds, no install in the audits.
+  - The smoke job's Rust cache key includes the deployment target, so the cache stops serving
+    dependencies built without it. Before, ring and libsqlite3-sys rebuilt on every run; timings
+    are in #228.
+  - The smoke job's two frontend builds stay. One is the ordinary production bundle the job
+    measures; the other is the `VITE_NATIVE_SMOKE` build (see `docs/NATIVE_SMOKE.md`).
 
 ## Safety-net steps (3, 10)
 

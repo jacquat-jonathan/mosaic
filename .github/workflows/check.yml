@@ -236,6 +236,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: native-smoke
+          # The defaults plus the deployment target set above, so the cache holds dependencies built
+          # with it (a changed target is a new key instead of a cache that rebuilds every run).
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST MACOSX_DEPLOYMENT_TARGET
       - name: Build production frontend and exercise packaged native host
         run: bash scripts/native-smoke.sh
       - name: Lint macOS-only Rust code

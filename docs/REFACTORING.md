@@ -82,6 +82,12 @@ into the feature branches right after.
   4. Make sure the dev server, Vitest and Playwright still get the mock.
 - **Done when:** the production bundle has no mock code, the bundle check proves it, and all
   e2e specs still pass.
+- **Outcome:** `api.ts` loads `ui/src/ipc/mock.ts` with `import()` behind `import.meta.env.DEV`
+  (also for file URLs and imports), so the dev server, Playwright and Vitest still get the mock
+  and a production build leaves it out. The main chunk went from 3,483,139 to 3,394,077 bytes.
+  A production build outside Tauri (`noBackend`) shows "Mosaic can't run here" instead of the
+  sample vault. `scripts/check-ui-bundle.mjs` fails the build when a chunk's source map lists
+  `src/ipc/mock` or a chunk holds `/mock/vault`; `build-inputs.test.mjs` covers both cases.
 
 ### Step 4 — Small clean-ups (S each, low risk)
 

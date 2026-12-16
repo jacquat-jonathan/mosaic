@@ -317,8 +317,32 @@ fn assert_subset(actual: &Value, expected: &Value, at: &str) {
     }
 }
 
+/// Settings, vault preferences, template defaults, folder rules and bookmarks live in Application
+/// Support, outside the vault. The scenarios run in a child process with their own settings folder,
+/// so they never read or change the person's real settings, and those commands can be checked.
 #[test]
 fn the_core_follows_the_shared_command_scenarios() {
+    if std::env::var_os("MOSAIC_CONTRACT_TEST_CHILD").is_none() {
+        let settings = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_core_follows_the_shared_command_scenarios",
+                "--nocapture",
+            ])
+            .env("MOSAIC_CONTRACT_TEST_CHILD", "1")
+            .env("MOSAIC_SETTINGS_DIR", settings.path())
+            .env("MOSAIC_CACHE_DIR", settings.path().join("cache"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let fixture: Value =
         serde_json::from_str(include_str!("../../../fixtures/contract.json")).unwrap();
     for scenario in fixture["scenarios"].as_array().unwrap() {

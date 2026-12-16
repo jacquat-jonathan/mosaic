@@ -350,6 +350,34 @@ table 4072–4130; query subset 4148–4237.
   link graph, tags, most to-do/epic/event lifecycle, iCal). Add contract scenarios for them,
   most-used first, so the mock can't drift from Rust unnoticed.
 - Do step 2 first, so the split never reaches the shipped app.
+- **Outcome:**
+  - **The split.** `mock.ts` goes from 4,440 lines to 39, and stays the entry point with the same exports. The rest is in `ui/src/ipc/mock/`, in layers where no module imports one above it:
+    - `state.ts`: one mutable `M` that owns all the state;
+    - `registry.ts`: the late-bound command table, through which commands call other commands;
+    - `events.ts`, `files.ts`, `invoke.ts`, `history.ts`, `planner.ts`, `days.ts`, `query.ts`, `workflows.ts`, `updater.ts`;
+    - `vault.ts`: `vaultState`, `switchVault` and `resetMock`, side by side;
+    - `seed.ts`;
+    - `commands/*.ts`: one object per area.
+
+    `mock/commands.test.ts` checks that no command is defined in two areas and that together they cover every binding. The spread in `mock.ts` can't catch either.
+  - **The contract.** 81 of the binding commands now have scenarios, up from 31; there are 47 scenarios. The newly covered commands are the epics, to-dos and sections, task moves, work sessions, the event list and occurrences, the file commands, the vault settings, folder rules, bookmarks and templates, note tasks, versions, proposals, backlinks, the link graph and search.
+  - **The runner.** `contract.rs` now runs the scenarios with their own settings and cache folders (`MOSAIC_SETTINGS_DIR`/`MOSAIC_CACHE_DIR`), as `agent_rules.rs` does. Before, it read the real `settings.json`.
+  - **Mock fixes.** Each fix to the mock that a scenario found is its own commit. They're mock-only, so the shipped app doesn't change. The mock now:
+    - validates and places epics like core;
+    - orders to-dos, work sessions, events, hidden files and link-graph edges like core;
+    - refuses invalid moves, file operations, preferences and template paths like core;
+    - handles occurrence replacements like core;
+    - restores versions like core;
+    - uses core's template starter text.
+  - **Still uncovered.** 17 commands stay `not_contracted`, each with its reason in the file:
+    - time-dependent: the reminder commands, `planner_summary`, `planner_activity`, `ai_activity`;
+    - they need a failed rename: `fix_links`, `unfinished_renames`;
+    - they depend on ranking: `similar_notes`, `unlinked_mentions`, `link_mention`;
+    - they generate documents: the iCal commands and `planner_export`;
+    - the owner's call, because matching core would visibly change the dev build: `proposal_base`, `tags`, `aliases`.
+
+    `outline` moves to `host_only`, because only the CLI and MCP call it. The `planner_tasks` scenarios compare lists within one column only: across columns core sorts differently from the mock, and the dev build's picker relies on the mock's order.
+  - **A possible core bug, reported and not recorded.** `vault_preferences` reads `legacy_migrated` back as `true` even when `false` is stored (`api/vault_settings.rs`, the flattened `other` map). The scenario leaves that field out.
 
 ### Step 7 — Split the MCP server and the workflow runner (M–L, medium risk)
 
@@ -405,7 +433,7 @@ request.
 | 3 | **Done** | #233 |
 | 4 | **Done** | #231 |
 | 5 | **Done** | #234 |
-| 6 | Not started | |
+| 6 | **Done** | #235 |
 | 7 | Not started | |
 | 8 | Not started | |
 | 9 | Not started | |

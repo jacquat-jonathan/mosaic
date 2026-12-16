@@ -3808,6 +3808,513 @@
           "error": "invalid"
         }
       ]
+    },
+    {
+      "name": "planner events are listed by start, archived before Trash and restored",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Late",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-05-02T10:00:00Z",
+              "end_value": "2099-05-02T11:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "save": "late"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Early",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-05-01T10:00:00Z",
+              "end_value": "2099-05-01T11:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "save": "early"
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early",
+              "series_id": null
+            },
+            {
+              "title": "Late"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_trash_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 1
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_archive_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "title": "Late",
+            "revision": 2,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_archive_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            },
+            {
+              "title": "Late",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_trash_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 2
+          },
+          "expect": {
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": true
+          },
+          "expect": [
+            {
+              "title": "Early"
+            },
+            {
+              "title": "Late",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 3
+          },
+          "expect": {
+            "revision": 4,
+            "archived_at": null,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            },
+            {
+              "title": "Late",
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_event",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a repeating event's occurrence is cancelled or replaced, and replacing it again edits the replacement",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Standup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-02T09:00:00Z",
+              "end_value": "2099-03-02T09:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO;COUNT=3"
+            }
+          },
+          "save": "series"
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2099-03-02T09:00:00.000Z"
+              },
+              {
+                "start_value": "2099-03-09T09:00:00.000Z"
+              },
+              {
+                "start_value": "2099-03-16T09:00:00.000Z"
+              }
+            ]
+          },
+          "save": "range"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "$saved.range.events.1.occurrence_key"
+          },
+          "expect": {
+            "id": "$saved.series.id",
+            "title": "Standup",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2099-03-02T09:00:00.000Z"
+              },
+              {
+                "start_value": "2099-03-16T09:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "$saved.range.events.0.occurrence_key"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "2099-03-03"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "next week"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "missing",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-03-02"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "$saved.range.events.2.occurrence_key",
+            "input": {
+              "title": "Standup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-17T09:00:00Z",
+              "end_value": "2099-03-17T08:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "$saved.range.events.2.occurrence_key",
+            "input": {
+              "title": "Standup moved",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-17T10:00:00Z",
+              "end_value": "2099-03-17T10:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "series_id": "$saved.series.id",
+            "title": "Standup moved",
+            "recurrence_rule": null,
+            "revision": 1,
+            "start_value": "2099-03-17T10:00:00.000Z"
+          },
+          "save": "moved"
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "event_id": "$saved.series.id",
+                "series_id": "$saved.series.id",
+                "title": "Standup",
+                "occurrence_key": "2099-03-02",
+                "recurring": true
+              },
+              {
+                "event_id": "$saved.moved.id",
+                "series_id": "$saved.series.id",
+                "title": "Standup moved",
+                "occurrence_key": "2099-03-16",
+                "start_value": "2099-03-17T10:00:00.000Z",
+                "recurring": true
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 3,
+            "occurrenceKey": "$saved.range.events.2.occurrence_key",
+            "input": {
+              "title": "Standup moved again",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-18T10:00:00Z",
+              "end_value": "2099-03-18T10:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "id": "$saved.moved.id",
+            "series_id": "$saved.series.id",
+            "title": "Standup moved again",
+            "start_value": "2099-03-18T10:00:00.000Z",
+            "revision": 2,
+            "trashed_at": null
+          },
+          "save": "again"
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "title": "Standup"
+              },
+              {
+                "event_id": "$saved.moved.id",
+                "title": "Standup moved again",
+                "occurrence_key": "2099-03-16"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "id": "$saved.series.id",
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_archive_event",
+          "args": {
+            "id": "$saved.moved.id",
+            "expectedRevision": "$saved.again.revision"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Once",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-04T09:00:00Z",
+              "end_value": "2099-03-04T10:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "save": "once"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.once.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-03-04"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.once.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-03-04",
+            "input": {
+              "title": "Once moved",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-05T09:00:00Z",
+              "end_value": "2099-03-05T10:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        }
+      ]
     }
   ]
 }

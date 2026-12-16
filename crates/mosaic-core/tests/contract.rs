@@ -130,6 +130,33 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .cancel_work_session(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        "planner_events" => json!(ws.planner.events(
+            a["includeArchived"].as_bool().unwrap_or(false),
+            a["includeTrashed"].as_bool().unwrap_or(false)
+        )?),
+        "planner_archive_event" => json!(
+            ws.planner
+                .archive_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_restore_event" => json!(
+            ws.planner
+                .restore_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_trash_event" => json!(
+            ws.planner
+                .trash_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_cancel_event_occurrence" => json!(ws.planner.cancel_event_occurrence(
+            &s("seriesId").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            &s("occurrenceKey").unwrap()
+        )?),
+        "planner_replace_event_occurrence" => json!(ws.planner.replace_event_occurrence(
+            &s("seriesId").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            &s("occurrenceKey").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

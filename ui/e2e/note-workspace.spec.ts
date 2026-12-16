@@ -3,20 +3,14 @@ import { openMockVault } from "./mock-vault";
 
 async function readIdeas(page: Page) {
   return page.evaluate(() =>
-    (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-    ).__mosaic
-      .mockInvoke("read_file", { path: "Ideas.md" })
-      .then((result) => result.content),
+    window.__mosaic.mockInvoke<{ content: string }>("read_file", { path: "Ideas.md" }).then((result) => result.content),
   );
 }
 
 async function readWelcome(page: Page) {
   return page.evaluate(() =>
-    (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-    ).__mosaic
-      .mockInvoke("read_file", { path: "Welcome.md" })
+    window.__mosaic
+      .mockInvoke<{ content: string }>("read_file", { path: "Welcome.md" })
       .then((result) => result.content),
   );
 }
@@ -26,15 +20,7 @@ test("note details retain backlinks, mention linking, attachments and keyboard s
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const mock = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useVault: { getState(): { refresh(): Promise<void> } };
-          useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const mock = window.__mosaic;
     await mock.mockInvoke("create_file", {
       path: "Details demo.md",
       content: "# First\n\nAlpha\n\n# Second\n\nBeta\n\n![[config.json]]\n",
@@ -66,10 +52,8 @@ test("note details retain backlinks, mention linking, attachments and keyboard s
   await expect
     .poll(() =>
       page.evaluate(() =>
-        (
-          window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-        ).__mosaic
-          .mockInvoke("read_file", { path: "Mentions.md" })
+        window.__mosaic
+          .mockInvoke<{ content: string }>("read_file", { path: "Mentions.md" })
           .then((result) => (result.content.match(/\[\[Details demo\]\]/g) ?? []).length),
       ),
     )
@@ -80,10 +64,8 @@ test("note details retain backlinks, mention linking, attachments and keyboard s
   await expect
     .poll(() =>
       page.evaluate(() =>
-        (
-          window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-        ).__mosaic
-          .mockInvoke("read_file", { path: "Details demo.md" })
+        window.__mosaic
+          .mockInvoke<{ content: string }>("read_file", { path: "Details demo.md" })
           .then((result) => result.content.indexOf("# Second") < result.content.indexOf("# First")),
       ),
     )

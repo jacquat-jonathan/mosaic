@@ -5,32 +5,26 @@ import { openMockVault } from "./mock-vault";
 // arrows between Board task cards that make one task wait on another.
 type Node = { id: string; type: string; text?: string; file?: string; page?: number; x: number; y: number };
 type Edge = { id: string; fromNode: string; toNode: string };
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 
 const PATH = "Paste.canvas";
 const saved = (page: Page) =>
   page.evaluate(async (path) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path })) as { content: string };
     return JSON.parse(content) as { nodes: Node[]; edges: Edge[] };
   }, PATH);
 const invoke = (page: Page, command: string, args: object) =>
-  page.evaluate(
-    ([command, args]) => (window as unknown as Mosaic).__mosaic.mockInvoke(command as string, args as object),
-    [command, args] as const,
-  );
+  page.evaluate(([command, args]) => window.__mosaic.mockInvoke(command as string, args as object), [
+    command,
+    args,
+  ] as const);
 
 async function open(page: Page, nodes: object[], edges: object[] = []) {
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(
     async ([path, content]) => {
-      const m = (window as unknown as Mosaic).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content });
       await m.useWorkspace.getState().open(path, { newTab: true });
     },
@@ -290,7 +284,7 @@ test("an arrow between two task cards can make one task wait on the other", asyn
   });
   await page.evaluate(
     async ([path, content]) => {
-      const m = (window as unknown as Mosaic).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content });
       await m.useWorkspace.getState().open(path, { newTab: true });
     },

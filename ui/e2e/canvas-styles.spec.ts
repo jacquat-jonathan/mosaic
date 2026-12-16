@@ -10,18 +10,11 @@ const CANVAS = `{
 	"edges":[]
 }`;
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
-
 type Node = { id: string; color?: string; icon?: string; shape?: string; text?: string };
 
 const nodes = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path: "Styles.canvas" })) as { content: string };
     return (JSON.parse(content) as { nodes: Node[] }).nodes;
   });
@@ -31,7 +24,7 @@ async function open(page: Page) {
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Styles.canvas", content });
     await m.useWorkspace.getState().open("Styles.canvas", { newTab: true });
   }, CANVAS);

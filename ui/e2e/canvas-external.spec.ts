@@ -12,29 +12,16 @@ const CANVAS = JSON.stringify({
   edges: [],
 });
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: {
-      getState(): {
-        open(path: string, options: { newTab: boolean }): Promise<void>;
-        externalChange(path: string): Promise<void>;
-        buffers: Record<string, { content: string | null; dirty: boolean; conflict: unknown }>;
-      };
-    };
-  };
-};
-
 const read = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     return ((await m.mockInvoke("read_file", { path: "Live.canvas" })) as { content: string }).content;
   });
 
 /** Another app changes card b on disk and Mosaic notices. */
 const agentWrites = (page: Page, text: string) =>
   page.evaluate(async (text) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const now = ((await m.mockInvoke("read_file", { path: "Live.canvas" })) as { content: string }).content;
     const doc = JSON.parse(now);
     doc.nodes.find((n: { id: string }) => n.id === "b").text = text;
@@ -51,7 +38,7 @@ test("a change on disk keeps the view, the typing and the focus in an open canva
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Live.canvas", content });
     await m.useWorkspace.getState().open("Live.canvas", { newTab: true });
   }, CANVAS);

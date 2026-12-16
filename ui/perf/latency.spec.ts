@@ -13,22 +13,14 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: { mockInvoke(c: string, a: object): Promise<unknown>; external(paths: string[]): void };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     for (let i = 0; i < 1000; i++) {
       await m.mockInvoke("create_file", { path: `Perf/Note ${i}.md`, content: `# Note ${i}\n\nFixture text ${i}.` });
     }
     m.external(["Perf"]);
   });
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { open(p: string): Promise<void> } } };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.useWorkspace.getState().open("Perf/Note 0.md");
   });
   const editor = page.locator(".cm-content");
@@ -36,11 +28,7 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
   for (let repetition = 0; repetition < 5; repetition++) {
     let start = performance.now();
     await page.evaluate(async (repetition) => {
-      const m = (
-        window as unknown as {
-          __mosaic: { mockInvoke(c: string, a: object): Promise<unknown>; external(paths: string[]): void };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", {
         path: "Perf/Note 0.md",
         content: `# Note 0\n\nExternal sample ${repetition}`,
@@ -53,11 +41,7 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
     samples.push({ name: "browser.mock_external_edit_to_screen_1000", unit: "ms", value: performance.now() - start });
     start = performance.now();
     await page.evaluate(async (repetition) => {
-      const m = (
-        window as unknown as {
-          __mosaic: { mockInvoke(c: string, a: object): Promise<unknown>; external(paths: string[]): void };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       const paths = [];
       for (let i = 0; i < 50; i++) {
         const file = `Perf/Note ${i}.md`;
@@ -76,28 +60,12 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
     // Each mock vault keeps its own files, as in the app: leave for an empty vault (not timed),
     // then time the switch back to the 1,000-note vault.
     await page.evaluate(async (repetition) => {
-      const m = (
-        window as unknown as {
-          __mosaic: { useVault: { getState(): { openVault(p: string): Promise<void> } } };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       await m.useVault.getState().openVault(`/mock/perf-${repetition}`);
     }, repetition);
     start = performance.now();
     await page.evaluate(async () => {
-      const m = (
-        window as unknown as {
-          __mosaic: {
-            useVault: {
-              getState(): {
-                openVault(p: string): Promise<void>;
-                vault: { root: string } | null;
-                entries: { path: string; is_dir: boolean }[];
-              };
-            };
-          };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       const root = "/mock/vault";
       await m.useVault.getState().openVault(root);
       if (m.useVault.getState().vault?.root !== root) throw new Error("Vault switch did not commit");
@@ -107,11 +75,7 @@ test("report browser mock edit, burst and vault activation latency", async ({ pa
     await expect(page.getByRole("treeitem", { name: /^Welcome/ })).toBeVisible();
     samples.push({ name: "browser.mock_vault_switch_1000", unit: "ms", value: performance.now() - start });
     await page.evaluate(async () => {
-      const m = (
-        window as unknown as {
-          __mosaic: { useWorkspace: { getState(): { open(p: string): Promise<void> } } };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       await m.useWorkspace.getState().open("Perf/Note 0.md");
     });
     await expect(editor).toContainText(`Burst sample ${repetition}`);

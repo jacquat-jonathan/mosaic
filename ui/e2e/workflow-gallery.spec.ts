@@ -17,13 +17,10 @@ async function pick(page: Page, title: string) {
   await picker.getByRole("option", { name: new RegExp(`^${title}`) }).click();
 }
 async function mock<T>(page: Page, command: string, args: object = {}) {
-  return page.evaluate(
-    async ({ command, args }) =>
-      (
-        window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-      ).__mosaic.mockInvoke(command, args),
-    { command, args },
-  ) as Promise<T>;
+  return page.evaluate(async ({ command, args }) => window.__mosaic.mockInvoke(command, args), {
+    command,
+    args,
+  }) as Promise<T>;
 }
 
 test("a ready-made workflow opens the form filled in, and saves into the list with its schedule", async ({ page }) => {

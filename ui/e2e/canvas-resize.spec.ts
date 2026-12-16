@@ -20,16 +20,9 @@ const CANVAS = JSON.stringify({
   edges: [],
 });
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
-
 const card = (page: Page, id: string) =>
   page.evaluate(async (id) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path: "Resize.canvas" })) as { content: string };
     return (JSON.parse(content).nodes as { id: string; x: number; width: number; height: number }[]).find(
       (n) => n.id === id,
@@ -56,7 +49,7 @@ test("resizing from the left edge keeps the right edge, and a timing card re-lay
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Resize.canvas", content });
     await m.useWorkspace.getState().open("Resize.canvas", { newTab: true });
   }, CANVAS);
@@ -103,7 +96,7 @@ test("every card's resize handles show whole and resize from their outer half", 
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   const task = (await page.evaluate(() =>
-    (window as unknown as Mosaic).__mosaic.mockInvoke("planner_create_task", {
+    window.__mosaic.mockInvoke("planner_create_task", {
       input: {
         epic_id: null,
         parent_id: null,
@@ -116,7 +109,7 @@ test("every card's resize handles show whole and resize from their outer half", 
     }),
   )) as { id: string };
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Resize.canvas", content });
     await m.useWorkspace.getState().open("Resize.canvas", { newTab: true });
   }, EVERY_KIND(task.id));

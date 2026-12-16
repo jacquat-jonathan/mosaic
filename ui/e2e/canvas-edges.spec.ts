@@ -18,14 +18,7 @@ async function openCanvas(page: Page) {
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (canvas) => {
-    const m = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Crossing.canvas", content: JSON.stringify(canvas) });
     await m.useWorkspace.getState().open("Crossing.canvas", { newTab: true });
   }, CANVAS);

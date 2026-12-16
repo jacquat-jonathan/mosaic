@@ -26,41 +26,17 @@ async function openVault(page: Page) {
 
 async function readMockFile(page: Page, path: string) {
   return page.evaluate((file) => {
-    const m = (
-      window as unknown as {
-        __mosaic: { mockInvoke: (command: string, args: object) => Promise<{ content: string }> };
-      }
-    ).__mosaic;
-    return m.mockInvoke("read_file", { path: file }).then((value) => value.content);
+    const m = window.__mosaic;
+    return m.mockInvoke<{ content: string }>("read_file", { path: file }).then((value) => value.content);
   }, path);
 }
 
 async function openMockPath(page: Page, path: string) {
   await page.evaluate(async (file) => {
-    const workspace = (
-      window as unknown as {
-        __mosaic: {
-          useWorkspace: {
-            getState(): { open(path: string, options: { newTab: boolean }): Promise<void> };
-          };
-        };
-      }
-    ).__mosaic.useWorkspace;
+    const workspace = window.__mosaic.useWorkspace;
     await workspace.getState().open(file, { newTab: false });
   }, path);
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        (
-          window as unknown as {
-            __mosaic: { useWorkspace: { getState(): { activePath(): string | null } } };
-          }
-        ).__mosaic.useWorkspace
-          .getState()
-          .activePath(),
-      ),
-    )
-    .toBe(path);
+  await expect.poll(() => page.evaluate(() => window.__mosaic.useWorkspace.getState().activePath())).toBe(path);
 }
 
 async function createEditingConflict(page: Page) {
@@ -77,11 +53,7 @@ async function createEditingConflict(page: Page) {
   await page.keyboard.type(" my unsaved words");
   await page.clock.runFor(50);
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: { mockInvoke: (c: string, a: object) => Promise<unknown>; external: (p: string[]) => void };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Ideas.md",
       content: "# Ideas\n\nChanged by an agent.\n",
@@ -130,13 +102,10 @@ test("create, edit, autosave, find and reopen a note", async ({ page }) => {
 test("rename a note and its links follow", async ({ page }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke: (c: string, a: object) => Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", { path: "E2E/Target.md", content: "# Target", root: null });
     await m.mockInvoke("create_file", { path: "E2E/Source.md", content: "See [[Target]].", root: null });
-    (window as unknown as { __mosaic: { external: (p: string[]) => void } }).__mosaic.external([
-      "E2E/Target.md",
-      "E2E/Source.md",
-    ]);
+    window.__mosaic.external(["E2E/Target.md", "E2E/Source.md"]);
   });
   await page.getByRole("treeitem", { name: "E2E" }).click();
   const target = page.getByRole("treeitem", { name: "Target", exact: true });
@@ -147,9 +116,7 @@ test("rename a note and its links follow", async ({ page }) => {
   await input.press("Enter");
   await expect(page.getByRole("treeitem", { name: "Renamed", exact: true })).toBeVisible();
   const source = await page.evaluate(() =>
-    (window as unknown as { __mosaic: { mockInvoke: (c: string, a: object) => Promise<{ content: string }> } }).__mosaic
-      .mockInvoke("read_file", { path: "E2E/Source.md" })
-      .then((f) => f.content),
+    window.__mosaic.mockInvoke<{ content: string }>("read_file", { path: "E2E/Source.md" }).then((f) => f.content),
   );
   expect(source).toBe("See [[Renamed]].");
 });
@@ -598,7 +565,7 @@ test("release notes wrap inside a narrow settings pane", async ({ page }) => {
 test("edit a table with visible row, column and alignment controls", async ({ page }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Table editing.md",
       content: "# Table editing\n\n| Name | Qty |\n| --- | --- |\n| Apple | 3 |\n\nAfter table.\n",
@@ -671,7 +638,7 @@ test("tables keep rich cells, save while typing, reorder with handles, and offer
 }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Visual table.md",
       content: "# Visual table\n\n| Name | Qty |\n| --- | ---: |\n| **Apple** | 3 |\n| Banana | 7 |\n\nAfter table.\n",
@@ -718,7 +685,7 @@ test("columns move onto adjacent handles; resizing stays within the page and is 
 }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Wide table.md",
       content: "# Wide table\n\n| Name | Qty | Owner |\n| --- | --- | --- |\n| Apple | 3 | Sam |\n\nAfter.\n",
@@ -768,7 +735,7 @@ test("table drag handles move rows and columns, rectangle selection clears cells
 }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Table moves.md",
       content: "# Table moves\n\n| Name | Qty |\n| --- | --- |\n| Apple | 3 |\n| Banana | 7 |\n\nAfter.\n",
@@ -819,7 +786,7 @@ test("a cell's chevron menu and shortcuts add, clear and delete, and the floatin
 }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Cell menu.md",
       content: "# Cell menu\n\n| Name | Qty |\n| --- | --- |\n| Apple | 3 |\n\nAfter table.\n",
@@ -860,7 +827,7 @@ test("a cell's chevron menu and shortcuts add, clear and delete, and the floatin
 test("arrowing into a table with saved widths enters its header and keeps the widths comment", async ({ page }) => {
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Widths keys.md",
       content: "# Widths keys\n\nIntro\n\n<!-- widths 40 60 -->\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter\n",
@@ -884,7 +851,7 @@ test("a table changed outside the editor while a cell is focused keeps that cell
   await openVault(page);
   const content = "# Outside\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter\n";
   await page.evaluate(async (text) => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", { path: "Outside.md", content: text, root: null });
   }, content);
   await openMockPath(page, "Outside.md");
@@ -893,11 +860,7 @@ test("a table changed outside the editor while a cell is focused keeps that cell
   // An agent edits another cell of the same table.
   await page.evaluate(
     async (text) => {
-      const m = (
-        window as unknown as {
-          __mosaic: { mockInvoke(c: string, a: object): Promise<unknown>; external(p: string[]): void };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path: "Outside.md", content: text, expectedHash: null });
       m.external(["Outside.md"]);
     },
@@ -926,7 +889,7 @@ async function blockNote(page: Page, file: string, content: string) {
   await openVault(page);
   await page.evaluate(
     async ([path, text]) => {
-      const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("create_file", { path, content: text, root: null });
     },
     [file, content],
@@ -1132,7 +1095,7 @@ test("the table toolbar works where clicked buttons don't take focus (macOS WebK
   );
   await openVault(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(c: string, a: object): Promise<unknown> } }).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("create_file", {
       path: "Mac table.md",
       content: "# Mac table\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nAfter.\n",

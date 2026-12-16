@@ -3,11 +3,7 @@ import { openMockVault } from "./mock-vault";
 async function openView(page: Page, kind: string, id?: string) {
   await page.evaluate(
     async ({ kind, id }) => {
-      const { useWorkspace } = (
-        window as unknown as {
-          __mosaic: { useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } } };
-        }
-      ).__mosaic;
+      const { useWorkspace } = window.__mosaic;
       await useWorkspace.getState().open(`mosaic:${kind}${id ? `/${encodeURIComponent(id)}` : ""}`, { newTab: true });
     },
     { kind, id },
@@ -74,9 +70,7 @@ for (const [kind, title] of [
     await openMockVault(page);
     if (kind === "projects")
       await page.evaluate(async () => {
-        const mock = (
-          window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-        ).__mosaic;
+        const mock = window.__mosaic;
         await mock.mockInvoke("create_file", {
           path: "Project milestone.md",
           content: "---\ntags: [project]\n---\n- [ ] Project milestone\n",

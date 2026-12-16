@@ -3,26 +3,20 @@ import { openMockVault } from "./mock-vault";
 
 // Board tasks as live cards: added from the Task picker, following renames and archiving, and the
 // stored title brought up to date only with the person's next change.
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 type Task = { id: string; revision: number };
 type Node = { id: string; task?: string; text?: string; locked?: boolean };
 
 const saved = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path: "Tasks.canvas" })) as { content: string };
     return (JSON.parse(content) as { nodes: Node[] }).nodes;
   });
 const invoke = (page: Page, command: string, args: object) =>
-  page.evaluate(
-    ([command, args]) => (window as unknown as Mosaic).__mosaic.mockInvoke(command as string, args as object),
-    [command, args] as const,
-  );
+  page.evaluate(([command, args]) => window.__mosaic.mockInvoke(command as string, args as object), [
+    command,
+    args,
+  ] as const);
 
 test("a Board task added to the canvas follows the task", async ({ page }) => {
   await page.goto("/");
@@ -48,7 +42,7 @@ test("a Board task added to the canvas follows the task", async ({ page }) => {
     edges: [],
   });
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Tasks.canvas", content });
     await m.useWorkspace.getState().open("Tasks.canvas", { newTab: true });
   }, content);

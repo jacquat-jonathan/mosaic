@@ -2,13 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import type { TemplateConfig, TemplatePreview } from "../src/ipc/types";
 
 async function mock<T>(page: Page, command: string, args: object = {}) {
-  return page.evaluate(
-    async ({ command, args }) =>
-      (
-        window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-      ).__mosaic.mockInvoke(command, args),
-    { command, args },
-  ) as Promise<T>;
+  return page.evaluate(async ({ command, args }) => window.__mosaic.mockInvoke(command, args), {
+    command,
+    args,
+  }) as Promise<T>;
 }
 async function openVault(page: Page) {
   await page.goto("/");
@@ -16,11 +13,7 @@ async function openVault(page: Page) {
 }
 async function refresh(page: Page) {
   await page.evaluate(async () => {
-    await (
-      window as unknown as { __mosaic: { useVault: { getState(): { refresh(): Promise<void> } } } }
-    ).__mosaic.useVault
-      .getState()
-      .refresh();
+    await window.__mosaic.useVault.getState().refresh();
   });
 }
 async function seed(page: Page, path: string, content: string) {

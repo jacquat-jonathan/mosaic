@@ -8,11 +8,7 @@ const LINKS = "Visit [docs](https://example.com/docs) or [the note](Ideas.md).";
 async function write(page: Page, path: string, content: string) {
   await page.evaluate(
     async ([path, content]) => {
-      const m = (
-        window as unknown as {
-          __mosaic: { mockInvoke(command: string, args: object): Promise<unknown>; external(paths: string[]): void };
-        }
-      ).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content });
       // Tell the vault, as the file watcher would, so the file list (and canvas file cards) see it.
       m.external([path]);
@@ -23,22 +19,14 @@ async function write(page: Page, path: string, content: string) {
 
 async function open(page: Page, path: string) {
   await page.evaluate(async (path) => {
-    const m = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { open(path: string, o: { newTab: boolean }): Promise<void> } } };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.useWorkspace.getState().open(path, { newTab: true });
   }, path);
 }
 
 const activeTab = (page: Page) =>
   page.evaluate(() => {
-    const m = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { panes: { active: string | null }[]; focused: string } } };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     return m.useWorkspace.getState().panes.map((p) => p.active);
   });
 

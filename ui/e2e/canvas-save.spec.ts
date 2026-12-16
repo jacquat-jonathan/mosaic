@@ -13,16 +13,9 @@ const CANVAS = `{
 	]
 }`;
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
-
 const read = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     return ((await m.mockInvoke("read_file", { path: "Saved.canvas" })) as { content: string }).content;
   });
 
@@ -31,7 +24,7 @@ test("dragging a card saves only that card, keeping the file's layout and other 
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Saved.canvas", content });
     await m.useWorkspace.getState().open("Saved.canvas", { newTab: true });
   }, CANVAS);

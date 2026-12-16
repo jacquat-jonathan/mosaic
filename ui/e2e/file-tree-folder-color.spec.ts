@@ -2,11 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { VaultPreferences } from "../src/state/vaultPreferences";
 
 const preferences = (page: Page) =>
-  page.evaluate(() =>
-    (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-    ).__mosaic.mockInvoke("vault_preferences", {}),
-  ) as Promise<VaultPreferences>;
+  page.evaluate(() => window.__mosaic.mockInvoke("vault_preferences", {})) as Promise<VaultPreferences>;
 
 async function chooseColor(page: Page, folder: string, color: string) {
   await page.locator(`.tree-row[data-path="${folder}"]`).click({ button: "right" });

@@ -14,11 +14,7 @@ async function conflict(page: Page) {
   await page.keyboard.type(" my unsaved words");
   await page.clock.runFor(50);
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: { mockInvoke(command: string, args: object): Promise<unknown>; external(paths: string[]): void };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Ideas.md",
       content: "# Ideas\n\nChanged by an agent.\n",
@@ -33,11 +29,7 @@ async function conflict(page: Page) {
 }
 async function openIdeas(page: Page) {
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } } };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.useWorkspace.getState().open("Ideas.md", { newTab: true });
   });
 }
@@ -142,14 +134,7 @@ test("workspace notices share themes and fit scaled narrow windows", async ({ pa
 
 async function unsupported(page: Page) {
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Docs/unknown.bin", content: "Unsupported file", expectedHash: null });
     await m.useWorkspace.getState().open("Docs/unknown.bin", { newTab: true });
   });
@@ -184,19 +169,7 @@ async function queryNote(page: Page) {
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: {
-            getState(): {
-              open(path: string, options: { newTab: boolean }): Promise<void>;
-              buffers: Record<string, { content: string }>;
-            };
-          };
-        };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Query UI.md",
       content: "# Query UI\n\n```query\ntask:open\n```\n\nEnd.\n",
@@ -218,48 +191,14 @@ test("embedded query keyboard sorting and task updates preserve their source", a
   await box.click();
   await expect(query.getByRole("checkbox", { name: label!, exact: true })).toHaveCount(0);
   await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __mosaic: {
-                mockInvoke(command: string, args: object): Promise<unknown>;
-                useWorkspace: {
-                  getState(): {
-                    open(path: string, options: { newTab: boolean }): Promise<void>;
-                    buffers: Record<string, { content: string }>;
-                  };
-                };
-              };
-            }
-          ).__mosaic.useWorkspace.getState().buffers["Query UI.md"].content,
-      ),
-    )
+    .poll(() => page.evaluate(() => window.__mosaic.useWorkspace.getState().buffers["Query UI.md"].content))
     .toContain("task:open sort:text");
 });
 test("embedded queries follow app themes and keep narrow results local", async ({ page }, info) => {
   await queryNote(page);
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const open = () =>
-    page.evaluate(() =>
-      (
-        window as unknown as {
-          __mosaic: {
-            mockInvoke(command: string, args: object): Promise<unknown>;
-            useWorkspace: {
-              getState(): {
-                open(path: string, options: { newTab: boolean }): Promise<void>;
-                buffers: Record<string, { content: string }>;
-              };
-            };
-          };
-        }
-      ).__mosaic.useWorkspace
-        .getState()
-        .open("Query UI.md", { newTab: true }),
-    );
+  const open = () => page.evaluate(() => window.__mosaic.useWorkspace.getState().open("Query UI.md", { newTab: true }));
   for (const theme of ["Light", "Dark", "System"]) {
     await page.getByRole("radio", { name: theme, exact: true }).check();
     await open();
@@ -283,14 +222,7 @@ async function editorNote(page: Page) {
   await page.goto("/");
   await openMockVault(page);
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Editor UI.md",
       content: "# Editor UI\n\n| Name | Qty |\n| --- | --- |\n| Apple | 3 |\n\nAfter table.\n",
@@ -384,14 +316,7 @@ test("long file tabs keep their close action visible in scaled narrow panes", as
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.evaluate(async () => {
-    const m = (
-      window as unknown as {
-        __mosaic: {
-          mockInvoke(command: string, args: object): Promise<unknown>;
-          useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-        };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     const path = "A very long file name that must keep its close button visible.md";
     await m.mockInvoke("write_file", { path, content: "# Long file", expectedHash: null });
     await m.useWorkspace.getState().open(path, { newTab: true });

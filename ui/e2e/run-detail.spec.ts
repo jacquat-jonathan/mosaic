@@ -113,11 +113,7 @@ test("a run on a Board task shows its answer, can be cancelled and opens the tas
   const [running, waiting] = await runTwiceOnTask(page);
   const openRun = (id: string) =>
     page.evaluate(async (path) => {
-      const { useWorkspace } = (
-        window as unknown as {
-          __mosaic: { useWorkspace: { getState(): { open(path: string, options: object): Promise<void> } } };
-        }
-      ).__mosaic;
+      const { useWorkspace } = window.__mosaic;
       await useWorkspace.getState().open(path, { newTab: true });
     }, `mosaic:run/${id}`);
   const run = page.getByRole("group", { name: "Workflow run", exact: true });

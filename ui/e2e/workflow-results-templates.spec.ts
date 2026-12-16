@@ -9,13 +9,10 @@ async function openWorkflows(page: Page) {
   await nav(page).getByRole("button", { name: "Workflows", exact: true }).click();
 }
 async function mock<T>(page: Page, command: string, args: object = {}) {
-  return page.evaluate(
-    async ({ command, args }) =>
-      (
-        window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-      ).__mosaic.mockInvoke(command, args),
-    { command, args },
-  ) as Promise<T>;
+  return page.evaluate(async ({ command, args }) => window.__mosaic.mockInvoke(command, args), {
+    command,
+    args,
+  }) as Promise<T>;
 }
 
 test("a run that ends while you are elsewhere is an unread result in All runs until read", async ({ page }) => {

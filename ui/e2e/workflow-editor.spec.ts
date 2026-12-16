@@ -12,13 +12,10 @@ async function openEditor(page: Page) {
   await page.getByRole("button", { name: "Create workflow", exact: true }).click();
 }
 async function mock<T>(page: Page, command: string, args: object = {}) {
-  return page.evaluate(
-    async ({ command, args }) =>
-      (
-        window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } }
-      ).__mosaic.mockInvoke(command, args),
-    { command, args },
-  ) as Promise<T>;
+  return page.evaluate(async ({ command, args }) => window.__mosaic.mockInvoke(command, args), {
+    command,
+    args,
+  }) as Promise<T>;
 }
 test("workflow form preserves drafts and saves trigger and safety options without running", async ({ page }) => {
   await openEditor(page);

@@ -7,20 +7,14 @@ async function setup(page: Page) {
 }
 async function openFile(page: Page, path: string) {
   await page.evaluate(async (path) => {
-    const m = (
-      window as unknown as {
-        __mosaic: { useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } } };
-      }
-    ).__mosaic;
+    const m = window.__mosaic;
     await m.useWorkspace.getState().open(path, { newTab: true });
   }, path);
 }
 async function readFile(page: Page, path: string) {
   return page.evaluate(async (path) => {
-    const m = (
-      window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<{ content: string }> } }
-    ).__mosaic;
-    return (await m.mockInvoke("read_file", { path })).content;
+    const m = window.__mosaic;
+    return (await m.mockInvoke<{ content: string }>("read_file", { path })).content;
   }, path);
 }
 async function canvasCount(page: Page) {
@@ -147,8 +141,7 @@ test("diagram controls share themes and fit scaled narrow panes", async ({ page 
 
 async function drawing(page: Page) {
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Sketch.excalidraw",
       content: JSON.stringify({
@@ -307,8 +300,7 @@ test("table controls share themes and fit scaled narrow panes", async ({ page },
 test("PDF preserves pages, retries invalid files, and resizes page rendering", async ({ page }) => {
   await setup(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Docs/broken.pdf",
       content: "data:application/pdf;base64,YnJva2Vu",
@@ -318,8 +310,7 @@ test("PDF preserves pages, retries invalid files, and resizes page rendering", a
   await openFile(page, "Docs/broken.pdf");
   await expect(page.getByRole("alert")).toContainText("Couldn't open this PDF");
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     const content = await m.mockInvoke("read_raw", { path: "Docs/sample.pdf" });
     await m.mockInvoke("write_file", { path: "Docs/broken.pdf", content, expectedHash: null });
   });
@@ -369,8 +360,7 @@ test("PDF metadata and notices share themes and fit scaled narrow panes", async 
 
 async function brokenImage(page: Page) {
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Docs/broken.svg",
       content: "data:image/svg+xml,not-an-image",
@@ -384,8 +374,7 @@ test("image previews preserve content and retry failed decoding", async ({ page 
   await brokenImage(page);
   await expect(page.getByRole("alert")).toContainText("Couldn't open this image");
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     const content = await m.mockInvoke("read_raw", { path: "Attachments/diagram.svg" });
     await m.mockInvoke("write_file", { path: "Docs/broken.svg", content, expectedHash: null });
   });
@@ -425,8 +414,7 @@ test("image notices share themes and fit scaled narrow panes", async ({ page }, 
 test("HTML controls preserve zoom, script choices, scoped internet consent and source edits", async ({ page }) => {
   await setup(page);
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Docs/permissions.html",
       content: '<h1>HTML preview</h1><img src="https://example.invalid/pixel.png">',
@@ -487,8 +475,7 @@ test("HTML controls share themes and fit scaled narrow panes", async ({ page }, 
   await expect(page.locator('iframe[title="Docs/page.html"]')).toBeVisible();
   await page.screenshot({ path: info.outputPath("html-narrow.png") });
   await page.evaluate(async () => {
-    const m = (window as unknown as { __mosaic: { mockInvoke(command: string, args: object): Promise<unknown> } })
-      .__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Docs/narrow.html",
       content: '<h1>Permission preview</h1><img src="https://a-long-origin-for-preview.example.invalid/pixel.png">',

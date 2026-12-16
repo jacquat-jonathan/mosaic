@@ -18,17 +18,11 @@ type Node = {
   task?: string;
 };
 type Edge = { id: string; fromNode: string; toNode: string; toEnd?: string };
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
 
 const PATH = "Board.canvas";
 const saved = (page: Page) =>
   page.evaluate(async (path) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path })) as { content: string };
     return JSON.parse(content) as { nodes: Node[]; edges: Edge[] };
   }, PATH);
@@ -38,7 +32,7 @@ async function open(page: Page, nodes: object[], edges: object[] = []) {
   await openMockVault(page);
   await page.evaluate(
     async ([path, content]) => {
-      const m = (window as unknown as Mosaic).__mosaic;
+      const m = window.__mosaic;
       await m.mockInvoke("write_file", { path, content });
       await m.useWorkspace.getState().open(path, { newTab: true });
     },
@@ -242,7 +236,7 @@ test("selected sticky notes become Board tasks and task cards, one ⌘Z back", a
     .poll(async () =>
       (
         (await page.evaluate(() =>
-          (window as unknown as Mosaic).__mosaic.mockInvoke("planner_tasks", {
+          window.__mosaic.mockInvoke("planner_tasks", {
             includeArchived: true,
             includeTrashed: true,
           }),
@@ -272,7 +266,7 @@ test("the notice after undoing Make Board tasks can be dismissed, leaving the ta
   await notice.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
   const tasks = (await page.evaluate(() =>
-    (window as unknown as Mosaic).__mosaic.mockInvoke("planner_tasks", { includeArchived: true, includeTrashed: true }),
+    window.__mosaic.mockInvoke("planner_tasks", { includeArchived: true, includeTrashed: true }),
   )) as { title: string; archived_at: string | null }[];
   expect(tasks.filter((t) => t.title === "Only one" && !t.archived_at)).toHaveLength(1);
 });

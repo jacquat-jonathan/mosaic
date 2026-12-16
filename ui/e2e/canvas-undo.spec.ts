@@ -10,16 +10,9 @@ const CANVAS = JSON.stringify({
   edges: [{ id: "e", fromNode: "a", toNode: "b" }],
 });
 
-type Mosaic = {
-  __mosaic: {
-    mockInvoke(command: string, args: object): Promise<{ content: string } | unknown>;
-    useWorkspace: { getState(): { open(path: string, options: { newTab: boolean }): Promise<void> } };
-  };
-};
-
 const saved = (page: Page) =>
   page.evaluate(async () => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     const { content } = (await m.mockInvoke("read_file", { path: "Undo.canvas" })) as { content: string };
     const doc = JSON.parse(content) as { nodes: { text: string }[]; edges: unknown[] };
     return { cards: doc.nodes.map((n) => n.text).sort(), edges: doc.edges.length };
@@ -30,7 +23,7 @@ test("delete, undo, redo, duplicate and paste cards; Backspace elsewhere leaves 
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Undo.canvas", content });
     await m.useWorkspace.getState().open("Undo.canvas", { newTab: true });
   }, CANVAS);
@@ -92,7 +85,7 @@ test("the Undo and Redo buttons, and ⌘Z after clicking a toolbar button", asyn
   await openMockVault(page);
   await page.waitForFunction(() => "__mosaic" in window);
   await page.evaluate(async (content) => {
-    const m = (window as unknown as Mosaic).__mosaic;
+    const m = window.__mosaic;
     await m.mockInvoke("write_file", { path: "Undo.canvas", content });
     await m.useWorkspace.getState().open("Undo.canvas", { newTab: true });
   }, CANVAS);

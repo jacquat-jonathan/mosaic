@@ -310,6 +310,34 @@ export function mockEventOccurrences(event: PlannerEvent, from: string, to: stri
   return result.sort((a, b) => a.start_value.localeCompare(b.start_value));
 }
 
+/** Like core's find_occurrence: the occurrence of `event` that `key` names, by its occurrence key
+ *  (an ISO date) or its start (an RFC 3339 instant, looked up on its day in the event's zone). */
+export function mockFindOccurrence(event: PlannerEvent, key: string): EventOccurrence | undefined {
+  let day = key;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || Number.isNaN(Date.parse(`${key}T00:00:00Z`))) {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(key) || Number.isNaN(Date.parse(key)))
+      throw err("invalid", "occurrence key must be an ISO date or timestamp");
+    day = new Intl.DateTimeFormat("en-CA", { timeZone: event.timezone }).format(new Date(key));
+  }
+  return mockSeriesOccurrences(event, day, day).find((item) => item.occurrence_key === key || item.start_value === key);
+}
+
+/** Like core's retire_replacements: a series' replacements that no exception points at any more go
+ *  to Trash, out of every listing. */
+export function mockRetireReplacements(seriesId: string, at: string) {
+  const current = new Set(
+    [...M.plannerEventExceptions]
+      .filter(([key, exception]) => key.startsWith(`${seriesId}:`) && exception.replacement)
+      .map(([, exception]) => exception.replacement),
+  );
+  for (const event of M.plannerEvents)
+    if (event.series_id === seriesId && !event.trashed_at && !current.has(event.id)) {
+      event.archived_at ??= at;
+      event.trashed_at = at;
+      event.updated_at = at;
+    }
+}
+
 // The occurrences an event's own dates and rule give in the range, before any exception.
 function mockSeriesOccurrences(event: PlannerEvent, from: string, to: string): EventOccurrence[] {
   const first = isoDay(event.start_value),

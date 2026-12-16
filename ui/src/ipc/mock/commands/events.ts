@@ -25,6 +25,8 @@ import {
   mockIcalPreview,
   mockOverlayRange,
   eventFields,
+  mockFindOccurrence,
+  mockRetireReplacements,
 } from "../planner";
 
 export const eventsCommands = {
@@ -162,6 +164,8 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (event.series_id)
+        throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
       const at = plannerNow();
       if (cmd === "planner_archive_event") event.archived_at ??= at;
       else if (cmd === "planner_restore_event") {
@@ -195,6 +199,8 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (event.series_id)
+        throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
       const at = plannerNow();
       if (cmd === "planner_archive_event") event.archived_at ??= at;
       else if (cmd === "planner_restore_event") {
@@ -228,6 +234,8 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (event.series_id)
+        throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
       const at = plannerNow();
       if (cmd === "planner_archive_event") event.archived_at ??= at;
       else if (cmd === "planner_restore_event") {
@@ -260,9 +268,13 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (!event.recurrence_rule || !mockFindOccurrence(event, String(a.occurrenceKey)))
+        throw err("invalid", "the requested occurrence does not belong to this series");
+      const at = plannerNow();
       M.plannerEventExceptions.set(`${event.id}:${a.occurrenceKey}`, { action: "cancelled", replacement: null });
+      mockRetireReplacements(event.id, at);
       event.revision++;
-      event.updated_at = plannerNow();
+      event.updated_at = at;
       plannerChanged([event.id]);
       return structuredClone(event);
     }
@@ -274,24 +286,40 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (!event.recurrence_rule || !mockFindOccurrence(event, String(a.occurrenceKey)))
+        throw err("invalid", "the requested occurrence does not belong to this series");
       const input = a.input as CreatePlannerEvent,
+        title = input.title.trim();
+      if (!title) throw err("invalid", "Event title cannot be empty");
+      const fields = { ...eventFields(structuredClone(input)), title, series_id: event.id, recurrence_rule: null },
         at = plannerNow(),
-        replacement: PlannerEvent = {
-          ...eventFields(structuredClone(input)),
+        key = `${event.id}:${a.occurrenceKey}`,
+        previous = M.plannerEvents.find(
+          (item) => item.id === M.plannerEventExceptions.get(key)?.replacement && item.series_id === event.id,
+        );
+      // Like core: replacing an occurrence again rewrites its replacement instead of adding one.
+      let replacement: PlannerEvent;
+      if (previous) {
+        replacement = Object.assign(previous, fields, {
+          archived_at: null,
+          trashed_at: null,
+          revision: previous.revision + 1,
+          updated_at: at,
+        });
+      } else {
+        replacement = {
+          ...fields,
           id: nextPlannerId("event"),
-          series_id: event.id,
-          recurrence_rule: null,
           revision: 1,
           created_at: at,
           updated_at: at,
           archived_at: null,
           trashed_at: null,
         };
-      M.plannerEvents.push(replacement);
-      M.plannerEventExceptions.set(`${event.id}:${a.occurrenceKey}`, {
-        action: "replaced",
-        replacement: replacement.id,
-      });
+        M.plannerEvents.push(replacement);
+      }
+      M.plannerEventExceptions.set(key, { action: "replaced", replacement: replacement.id });
+      mockRetireReplacements(event.id, at);
       event.revision++;
       event.updated_at = at;
       plannerChanged([event.id, replacement.id]);

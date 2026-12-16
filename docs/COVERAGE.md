@@ -9,7 +9,7 @@ require an explicit review; reporting scripts do not create new percentage gates
 | `MOSAIC_COVERAGE=1 bash scripts/check-rust.sh` | Rust workspace | 75% lines |
 | `pnpm --dir ui coverage` or `coverage report` | Combined canonical Istanbul unit and browser maps | The UI floors above; missing either input layer, or a source file no test loaded, fails |
 | `pnpm --dir ui coverage unit` | Collect unit/component maps, plus JUnit diagnostics | Tests must pass; collection alone is not the merged percentage gate |
-| `pnpm --dir ui coverage e2e ...` | Collect browser maps | Tests must pass; a shard without the coverage flow can have no maps |
+| `pnpm --dir ui coverage e2e ...` | Collect browser maps (CI passes `e2e/flows.spec.ts`, the only spec that writes them) | Tests must pass; a shard without the coverage flow can have no maps |
 | `pnpm --dir ui exec vitest run --coverage` | Direct all-source unit-only Istanbul report | 29% lines/statements, 25% branches, 24% functions |
 | Ordinary `pnpm --dir ui test` / `e2e` / Rust tests | Correctness without coverage instrumentation | Tests must pass; no coverage percentage is asserted |
 
@@ -71,9 +71,13 @@ smoke** lints it with workspace Clippy and runs the whole Rust test suite on mac
 request, and the release workflow still runs the full Rust check on macOS before each release (its only test job: UI and E2E results come from main's
 **Check**). The Rust 75% floor is measured on the Linux build.
 
-Browser coverage comes from the two **E2E Chrome** shards only. The **E2E WebKit** shards run
-every spec without instrumentation: it slows every test, and on the scarce macOS runners it would
-mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
+Browser coverage comes from the two **E2E Chrome** shards only, and within them from
+`ui/e2e/flows.spec.ts` only: its `afterEach` is the one that writes `__coverage__`. So each Chrome
+shard runs its share of that spec against the instrumented dev server with one worker, then its
+share of every other spec against a plain dev server with three workers. Running the other specs
+instrumented, as before, produced the same maps at a fraction of the speed. The **E2E WebKit**
+shards run every spec without instrumentation: it slows every test, and on the scarce macOS
+runners it would mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
 on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
 `scripts/rebase-coverage-maps.py` to key every map by this checkout's `ui/src`, for maps
 collected on another machine. Maps written in the same checkout are left unchanged.

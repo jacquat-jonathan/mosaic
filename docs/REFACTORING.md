@@ -25,10 +25,13 @@ fall-back to the in-memory vault.
 
 | Phase | Steps | Why this order |
 |---|---|---|
-| 1 | 1, 2, 4, 11 | Small, low risk, and independent of feature work in progress. |
-| 2 | 3, 10 | Shared Rust/TypeScript test cases and tidy e2e helpers: the safety net for phase 3. |
+| 1 | 1, 11, 10 | CI speed first: faster checks and tidy e2e helpers make every later step quicker to land. |
+| 2 | 2, 4, 3 | Small, low-risk fixes, then shared Rust/TypeScript test cases: the safety net for phase 3. |
 | 3 | 5, 6, 7, 8, 9 | The big splits, one pull request each. |
 | Any time | 12 | Small follow-ups. |
+
+The steps below keep their numbers and their original grouping into sections; this table is the
+order to do them in (chosen by the owner in December 2026, speed first).
 
 Steps 3 and 5 touch files that feature branches often change (the canvas editor, notes for the
 AI, task repeat rules). Start them when no open pull request edits those files, or merge `main`

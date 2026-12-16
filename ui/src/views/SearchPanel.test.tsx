@@ -7,12 +7,15 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { SearchPanel } from "./SearchPanel";
+import { usePdfJumps } from "../viewers/pdfJump";
 
 const hit = (title: string): SearchHit => ({
   path: `Notes/${title}.md`,
   title,
   snippet: "Safe **bold** \uE000match\uE001 <img src=x>",
   score: 1,
+  page: null,
+  pdf: null,
 });
 beforeEach(() => {
   useUi.setState({ searchQuery: "", searchFocus: 0 });
@@ -128,4 +131,39 @@ test("a save elsewhere refreshes the results in place instead of emptying the li
   expect(screen.queryByText(/Searching/)).toBeNull();
   await act(async () => release([hit("Found"), hit("New")]));
   await screen.findByTitle("Notes/New.md");
+});
+
+test("a PDF hit shows its page and opens the PDF there; a highlight hit offers its PDF page", async () => {
+  usePdfJumps.setState({ jumps: {} });
+  vi.spyOn(api, "search").mockResolvedValue([
+    {
+      path: "Papers/Cells.pdf",
+      title: "Cells.pdf",
+      snippet: "\uE000Mitochondria\uE001 produce",
+      score: 2,
+      page: 4,
+      pdf: null,
+    },
+    {
+      path: "Papers/Cells highlights.md",
+      title: "Cells highlights",
+      snippet: "\uE000Mitochondria\uE001 quote",
+      score: 1,
+      page: 7,
+      pdf: "Papers/Cells.pdf",
+    },
+  ]);
+  const open = vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue();
+  render(<SearchPanel />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search notes" }), { target: { value: "mitochondria" } });
+  const pdf = await screen.findByRole("button", { name: /Cells\.pdf.*p\. 4/ });
+  fireEvent.click(pdf);
+  await waitFor(() => expect(open).toHaveBeenCalledWith("Papers/Cells.pdf", { newTab: false }));
+  await waitFor(() => expect(usePdfJumps.getState().jumps["Papers/Cells.pdf"]?.page).toBe(4));
+  // The highlights note opens as a note; its button opens the quoted page.
+  fireEvent.click(screen.getByRole("button", { name: /^Cells highlights/ }));
+  await waitFor(() => expect(open).toHaveBeenLastCalledWith("Papers/Cells highlights.md", { newTab: false }));
+  expect(usePdfJumps.getState().jumps["Papers/Cells.pdf"]?.page).toBe(4);
+  fireEvent.click(screen.getByRole("button", { name: "Open Cells.pdf at p. 7" }));
+  await waitFor(() => expect(usePdfJumps.getState().jumps["Papers/Cells.pdf"]?.page).toBe(7));
 });

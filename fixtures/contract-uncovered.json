@@ -81,6 +81,7 @@
     "set_task_workflow": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "link_mention": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "unlinked_mentions": "Core behaviour with a mock re-implementation that no scenario checks yet.",
+    "similar_notes": "Core ranking (links, tags, folder, shared words) with a simpler mock re-implementation for the dev build; Rust and MCP tests check it.",
     "search": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "backlinks": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "link_graph": "Core behaviour with a mock re-implementation that no scenario checks yet.",

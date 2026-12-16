@@ -377,6 +377,44 @@ describe("browser mock file and query behavior", () => {
   });
 });
 
+describe("browser mock search inside PDFs and similar notes", () => {
+  it("finds PDF text with its page, quotes of PDF pages, and ranks related notes", async () => {
+    await invoke("open_vault", { path: "/mock/vault" });
+    type Hit = { path: string; page: number | null; pdf: string | null };
+    const pdf = (await invoke<Hit[]>("search", { query: "second page", limit: 20 })).find(
+      (h) => h.path === "Docs/sample.pdf",
+    );
+    expect(pdf?.page).toBe(2);
+    // The PDF's bytes are never matched, only its text layer.
+    expect(await invoke<Hit[]>("search", { query: "JVBERi0", limit: 20 })).toEqual([]);
+    await invoke("create_file", {
+      path: "Docs/sample highlights.md",
+      content: "# Highlights\n\n> Second page\n[[sample.pdf#page=2|p. 2]]\n\nSecond thoughts\n",
+      root: "/mock/vault",
+    });
+    const quote = (await invoke<Hit[]>("search", { query: "second page", limit: 20 })).find(
+      (h) => h.path === "Docs/sample highlights.md",
+    );
+    expect(quote).toMatchObject({ pdf: "Docs/sample.pdf", page: 2 });
+    const plain = (await invoke<Hit[]>("search", { query: "thoughts", limit: 20 })).find(
+      (h) => h.path === "Docs/sample highlights.md",
+    );
+    expect(plain).toMatchObject({ path: "Docs/sample highlights.md", pdf: null, page: null });
+
+    await invoke("create_file", { path: "Sim/A.md", content: "#zebra\nStripes and [[B]]", root: "/mock/vault" });
+    await invoke("create_file", { path: "Sim/B.md", content: "Plain text", root: "/mock/vault" });
+    await invoke("create_file", { path: "Other/C.md", content: "#zebra\nAnimals", root: "/mock/vault" });
+    type Similar = { path: string; linked: boolean; reasons: string[]; excerpt: string };
+    const similar = await invoke<Similar[]>("similar_notes", { path: "Sim/A.md", limit: 5 });
+    expect(similar.find((s) => s.path === "Sim/B.md")).toMatchObject({ linked: true });
+    expect(similar.find((s) => s.path === "Other/C.md")).toMatchObject({
+      reasons: ["tags: #zebra"],
+      excerpt: "Animals",
+    });
+    await rejects("similar_notes", { path: "Nope.md", limit: 5 }, "not_found");
+  });
+});
+
 describe("browser mock planner behavior", () => {
   const makeEpic = (title: string) =>
     invoke<PlannerEpic>("planner_create_epic", { input: { title, description: "", color: "#123456" } });

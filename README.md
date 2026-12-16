@@ -50,7 +50,7 @@ Links you click open in your browser.
   syntax-highlighted editor for JSON, YAML, code and text.
 - **Navigation:** a left bar you can reorder and trim, with Files, Find and AI sidebars and Board,
   To-do list, Calendar, Graph view and Notifications buttons; full-text search (`tag:`, `path:`,
-  `"phrases"`), bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
+  `"phrases"`) that also finds the text of PDFs and opens them at the matching page, bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
   views share tabs and split panes; resizable context panels follow the active item.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
@@ -69,7 +69,7 @@ Links you click open in your browser.
 - **Import from Finder:** drop files or folders onto the tree to copy them in; drop images into a
   note or onto a canvas to copy them next to it and embed them. Nothing is ever overwritten.
 - **Everyday notes:** daily notes from a template (⌘⇧D), paste images straight into a note, unlinked
-  mentions with a one-click link, saved searches and structured queries in Bookmarks, a canvas from selected notes.
+  mentions with a one-click link, similar notes (by links, tags, folder and shared words) in a note's details, saved searches and structured queries in Bookmarks, a canvas from selected notes.
 - **Note templates:** Settings › Templates manages a per-vault Templates folder and inherited folder
   defaults. Every New note action offers Name, Folder and Template with a preview; choose a different
   template or Blank for that note. Markdown starters for meetings, retros, projects, analysis and
@@ -233,7 +233,8 @@ The server's tools (a test checks this list against the server):
 - Templates: `list_templates`, `render_template`, `create_note`, `get_template_config`,
   `set_template_config`, `list_template_starters`.
 - Links: `list_aliases`, `list_unlinked_mentions`, `link_mention`, `list_unfinished_renames`,
-  `fix_links` (finish a move whose links weren't all rewritten).
+  `fix_links` (finish a move whose links weren't all rewritten), `similar_notes` (notes related by
+  links, tags, folder and shared words).
 - Search index: `get_index_health`, `rebuild_index`.
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
   a date or time), `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
@@ -284,6 +285,7 @@ mosaic rename Ideas.md Archive/Ideas.md   # links follow
 mosaic copy Template.md Projects/New.md   # never overwrites
 mosaic bookmarks add Projects/Plan.md     # shows up in the app's Bookmarks panel
 mosaic --json backlinks Projects/Plan.md
+mosaic similar Projects/Plan.md           # related notes, with why
 mosaic render Architecture.canvas -o map.png   # a canvas as a picture (or .svg)
 mosaic history Projects/Plan.md           # versions Mosaic kept; `mosaic restore <path> <id>` puts one back
 mosaic activity                           # what agents changed; `mosaic undo <id>` reverts one

@@ -100,6 +100,9 @@ pub type PanicListener = Box<dyn Fn(&str, &str) + Send + Sync>;
 pub fn install_panic_hook(also: Option<PanicListener>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if CONTAINED.with(std::cell::Cell::get) {
+            return;
+        }
         let thread = std::thread::current();
         let component = thread.name().unwrap_or("unnamed thread").to_string();
         let message = panic_message(info);
@@ -109,6 +112,20 @@ pub fn install_panic_hook(also: Option<PanicListener>) {
         }
         previous(info);
     }));
+}
+
+thread_local! {
+    /// Set while [`contain_panics`] runs: a panic there is expected and handled, not a crash.
+    static CONTAINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work`, turning a panic into `None` without recording or reporting it. For third-party
+/// parsers that panic on malformed input (a damaged PDF) where the caller has a fallback.
+pub fn contain_panics<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let before = CONTAINED.with(|c| c.replace(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok();
+    CONTAINED.with(|c| c.set(before));
+    result
 }
 
 fn panic_message(info: &std::panic::PanicHookInfo<'_>) -> String {

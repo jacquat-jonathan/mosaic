@@ -2855,6 +2855,7 @@ fn links_index_and_task_tools_work_end_to_end() {
         "list_aliases",
         "list_unlinked_mentions",
         "link_mention",
+        "similar_notes",
         "list_unfinished_renames",
         "fix_links",
         "read_version",
@@ -4250,4 +4251,70 @@ fn a_todos_task_hidden_by_its_archived_epic_reads_as_archived() {
     assert!(!err, "{list}");
     assert_eq!(list[0]["task"]["archived"], true, "{list}");
     assert_eq!(list[0]["task"]["trashed"], false, "{list}");
+}
+
+#[test]
+fn search_finds_pdf_text_with_its_page_and_similar_notes_ranks_related_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("Papers")).unwrap();
+    std::fs::write(
+        dir.path().join("Papers/Cells.pdf"),
+        mosaic_core::pdf_text::sample_pdf(&["Cell biology", "Mitochondria produce energy"]),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Papers/Cells highlights.md"),
+        "> Mitochondria produce energy\n[[Cells.pdf#page=2|p. 2]]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Biology.md"),
+        "#biology\nAbout [[Cells.pdf]].\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Organelles.md"),
+        "#biology\nAlso [[Cells.pdf]].\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("Cooking.md"), "Pasta.\n").unwrap();
+    // The server answers on stdout: anything the PDF parser printed there would break this exchange.
+    let mut c = Client::start(dir.path());
+    let (err, hits) = c.call("search", json!({ "query": "mitochondria" }));
+    assert!(!err, "{hits}");
+    let hits = hits.as_array().unwrap();
+    let pdf = hits
+        .iter()
+        .find(|h| h["path"] == "Papers/Cells.pdf")
+        .unwrap();
+    assert_eq!(pdf["page"], 2);
+    assert!(
+        pdf["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("**Mitochondria**")
+    );
+    let quote = hits
+        .iter()
+        .find(|h| h["path"] == "Papers/Cells highlights.md")
+        .unwrap();
+    assert_eq!(quote["pdf"], "Papers/Cells.pdf");
+    assert_eq!(quote["page"], 2);
+
+    let (err, similar) = c.call("similar_notes", json!({ "path": "Biology.md", "limit": 5 }));
+    assert!(!err, "{similar}");
+    let similar = similar.as_array().unwrap();
+    assert_eq!(similar[0]["path"], "Organelles.md");
+    let reasons: Vec<&str> = similar[0]["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    assert!(reasons.contains(&"tags: #biology"), "{reasons:?}");
+    assert!(reasons.contains(&"both link to Cells.pdf"), "{reasons:?}");
+    assert_eq!(similar[0]["excerpt"], "Also [[Cells.pdf]].");
+    assert!(similar.iter().all(|s| s["path"] != "Cooking.md"));
+    let (err, _) = c.call("similar_notes", json!({ "path": "Nope.md" }));
+    assert!(err);
 }

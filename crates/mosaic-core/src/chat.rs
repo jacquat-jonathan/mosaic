@@ -329,6 +329,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "get_index_health",
     "list_aliases",
     "list_unlinked_mentions",
+    "similar_notes",
     "list_unfinished_renames",
     "read_version",
     "list_ai_activity",
@@ -356,6 +357,7 @@ pub fn summarize_tool(name: &str, input: &Value) -> (String, Option<String>, boo
     let p = path.as_deref().map(note).unwrap_or_default();
     let (text, writes) = match tool {
         "read_file" | "outline" => (format!("Read {p}"), false),
+        "similar_notes" => (format!("Looked for notes similar to {p}"), false),
         "create_file" | "create_note" => (format!("Created {p}"), true),
         "list_templates" => ("Looked at note templates".into(), false),
         "render_template" => (format!("Previewed the template for {p}"), false),

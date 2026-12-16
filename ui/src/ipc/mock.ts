@@ -30,6 +30,7 @@ import type {
   QueryRow,
   RunSubject,
   SearchHit,
+  SimilarNote,
   UpdatePlannerEpic,
   UpdatePlannerEvent,
   UpdatePlannerTask,
@@ -148,6 +149,8 @@ class PathSet extends Set<string> {
 }
 
 const files = new PathMap<MockFile>();
+/** The text layer of the mock vault's PDFs, page by page, which the core extracts while indexing. */
+const MOCK_PDF_PAGES: Record<string, string[]> = { "Docs/sample.pdf": ["Mosaic sample PDF\nPage one", "Second page"] };
 const dirs = new PathSet();
 /** A path in the case the vault stores it, if it exists. */
 const storedPath = (p: string) => files.storedKey(p) ?? dirs.storedKey(p) ?? p;
@@ -3955,22 +3958,145 @@ export const mockCommands: typeof commands = {
         .filter(Boolean);
       if (!terms.length) return [];
       const hits: SearchHit[] = [];
+      const entries = fileEntries();
       for (const [path, f] of files) {
-        const hay = `${path}\n${f.content}`.toLowerCase();
+        // Like the core: a PDF's text layer (pages separated by a form feed), never a binary's bytes.
+        const pages = MOCK_PDF_PAGES[path];
+        const text = pages ? pages.join("\f") : f.content.startsWith("data:") ? "" : f.content;
+        const hay = `${path}\n${text}`.toLowerCase();
         if (!terms.every((t) => hay.includes(t))) continue;
-        const i = f.content.toLowerCase().indexOf(terms[0]);
+        const i = text.toLowerCase().indexOf(terms[0]);
         const snippet =
           i < 0
             ? ""
-            : `…${f.content.slice(Math.max(0, i - 40), i)}\uE000${f.content.slice(i, i + terms[0].length)}\uE001${f.content.slice(i + terms[0].length, i + 60)}…`;
+            : `…${text.slice(Math.max(0, i - 40), i)}${text.slice(i, i + terms[0].length)}${text.slice(i + terms[0].length, i + 60)}…`;
+        let page: number | null = null,
+          pdf: string | null = null;
+        if (i >= 0 && pages) page = text.slice(0, i).split("\f").length;
+        else if (i >= 0 && kindOf(path) === "markdown") {
+          // A match inside a quote followed by a link to a PDF page (a highlight): that PDF and page.
+          const lines = text.split("\n");
+          let at = text.slice(0, i).split("\n").length - 1;
+          if (lines[at]?.trimStart().startsWith(">")) {
+            while (at < lines.length && lines[at].trimStart().startsWith(">")) at += 1;
+            const link = /\[\[([^\]]+)\]\]/.exec(lines[at] ?? "");
+            const parsed = link ? parseWikiLink(link[1]) : null;
+            const target = parsed && /\.pdf$/i.test(parsed.target) ? resolveLink(parsed.target, entries, path) : null;
+            const n = /^page=(\d+)$/.exec(parsed?.heading ?? "");
+            if (target && n) {
+              pdf = target;
+              page = Number(n[1]);
+            }
+          }
+        }
         hits.push({
           path,
           title: path.split("/").pop()!.replace(/\.md$/, ""),
-          snippet: snippet.replace(/\n/g, " "),
+          snippet: snippet.replace(/[\n\f]/g, " "),
           score: 1,
+          page,
+          pdf,
         });
       }
       return hits;
+    }
+  },
+  similarNotes: async (path, limit) => {
+    const a: Record<string, unknown> = { path, limit };
+    {
+      // Simplified core ranking (crates/mosaic-core/src/index/similar.rs): wiki links either way, shared
+      // tags, co-citation, shared targets, the same folder and rare shared words.
+      const target = norm(a.path);
+      if (!files.has(target)) throw err("not_found", `${target} not found`);
+      const entries = fileEntries();
+      const notes = [...files.keys()].filter((p) => kindOf(p) === "markdown");
+      const outOf = new Map<string, Set<string>>();
+      for (const p of notes) {
+        const out = new Set<string>();
+        for (const m of files.get(p)!.content.matchAll(/!?\[\[([^\]]+)\]\]/g)) {
+          const to = resolveLink(parseWikiLink(m[1]).target, entries, p);
+          if (to && to !== p) out.add(to);
+        }
+        outOf.set(p, out);
+      }
+      const title = (p: string) => p.split("/").pop()!.replace(/\.md$/, "");
+      const tagsOf = (p: string) =>
+        new Set(uniqueTags(mockPropsAndTags(files.get(p)!.content).tags).map((t) => t.toLowerCase()));
+      const strip = (t: string) => t.replace(/!?\[\[[^\]]*\]\]|(^|\s)#[\w/-]+/g, " ");
+      const wordsOf = (p: string) =>
+        new Set(
+          strip(files.get(p)!.content)
+            .toLowerCase()
+            .split(/[^\p{L}\p{N}]+/u)
+            .filter((w) => w.length >= 3 && !/^\d+$/.test(w)),
+        );
+      const df = new Map<string, number>();
+      for (const p of notes) for (const w of wordsOf(p)) df.set(w, (df.get(w) ?? 0) + 1);
+      const mine = wordsOf(target),
+        myTags = tagsOf(target),
+        myOut = outOf.get(target) ?? new Set<string>();
+      const folder = (p: string) => p.split("/").slice(0, -1).join("/");
+      const out: SimilarNote[] = [];
+      for (const p of notes) {
+        if (p === target) continue;
+        let score = 0;
+        const reasons: string[] = [];
+        const theirOut = outOf.get(p) ?? new Set<string>();
+        const linksOut = myOut.has(p),
+          linksIn = theirOut.has(target);
+        if (linksOut || linksIn) {
+          score += 2;
+          reasons.push(
+            linksOut && linksIn ? "linked both ways" : linksOut ? "linked from this note" : "links to this note",
+          );
+        }
+        const tags = [...tagsOf(p)].filter((t) => myTags.has(t));
+        if (tags.length) {
+          score += 1.5 * tags.length;
+          reasons.push(`tags: ${tags.map((t) => `#${t}`).join(", ")}`);
+        }
+        const citers = notes.filter(
+          (s) => s !== p && s !== target && outOf.get(s)!.has(target) && outOf.get(s)!.has(p),
+        );
+        if (citers.length) {
+          score += citers.length;
+          reasons.push(`both linked from ${citers.map(title).join(", ")}`);
+        }
+        const shared = [...theirOut].filter((t) => myOut.has(t) && t !== p);
+        if (shared.length) {
+          score += shared.length;
+          reasons.push(`both link to ${shared.map(title).join(", ")}`);
+        }
+        const words = [...wordsOf(p)].filter((w) => mine.has(w) && (df.get(w) ?? 0) <= Math.max(2, notes.length / 2));
+        if (words.length) {
+          score += Math.min(3, words.length * 0.5);
+          reasons.push(`shared words: ${words.slice(0, 5).join(", ")}`);
+        }
+        if (folder(p) && folder(p) === folder(target)) {
+          score += 0.5;
+          reasons.push("same folder");
+        }
+        if (score <= 0) continue;
+        const excerpt =
+          files
+            .get(p)!
+            .content.replace(/^---\n[\s\S]*?\n---\n/, "")
+            .split("\n")
+            // A line of only tags says little; a heading is text.
+            .filter((l) => !/^\s*(#[\p{L}\p{N}][^\s]*\s*)+$/u.test(l))
+            .map((l) => l.trim().replace(/^[#>*+-]+\s*/, ""))
+            .find((l) => l && l !== title(p) && l !== "---") ?? "";
+        out.push({
+          path: p,
+          title: title(p),
+          score,
+          excerpt: excerpt.slice(0, 160),
+          linked: linksIn || linksOut,
+          reasons,
+        });
+      }
+      out.sort((x, y) => (y.score ?? 0) - (x.score ?? 0) || x.path.localeCompare(y.path));
+      return out.slice(0, Math.min(100, Math.max(1, Number(a.limit ?? 10))));
     }
   },
   backlinks: async (path) => {

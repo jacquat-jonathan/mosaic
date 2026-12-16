@@ -136,3 +136,11 @@
   color: var(--mds-text-muted);
   flex: none;
 }
+.mosaic-ds.note-details .similar-linked {
+  margin-inline-start: var(--mds-space-2);
+}
+.mosaic-ds.note-details .similar-reasons {
+  margin: 0;
+  font-size: var(--mds-text-small);
+  overflow-wrap: anywhere;
+}

@@ -179,9 +179,11 @@ For each task give its title, its epic (named by list_planner_epics) and dates, 
     instructions: `Add links and tags to the note this run was started on.
 
 1. Read it with read_file.
-2. Find the notes it talks about: search for its key words and names, and compare with the vault's note names (list_files) and aliases (list_aliases).
-3. In this note only, link the first mention of each with [[Note name]] (or [[Note name|the words used]]), one patch_file per mention. Never change other notes.
-4. Add up to three existing tags (list_tags) that fit to its frontmatter, with patch_file.
+2. Get related notes with similar_notes (limit 20): each comes with its title, its first line (excerpt), whether it is already linked, and why it ranked (shared links, tags, folder, words).
+3. Judge each candidate from its title and first line: keep the ones this note really talks about, skip ones already linked or only loosely related.
+4. Also look for notes on the same topic that share no words with it (synonyms, another language, an acronym): compare its subject with the vault's note names (list_files) and aliases (list_aliases), read the first lines of likely ones with read_file, and search for its key words and names.
+5. In this note only, link the first mention of each with [[Note name]] (or [[Note name|the words used]]), one patch_file per mention. A related note it never mentions gets one line at the end: "Related: [[Note name]]". Never change other notes.
+6. Add up to three existing tags (list_tags) that fit to its frontmatter, with patch_file.
 Never rewrite, reorder or remove the note's text; only add links and tags. Every change is proposed to me for review.`,
   },
   {

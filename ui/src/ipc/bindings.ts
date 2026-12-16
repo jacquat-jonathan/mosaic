@@ -190,6 +190,7 @@ export const commands = {
 	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
 	fileHistory: (path: string) => __TAURI_INVOKE<Version[]>("file_history", { path }),
 	unlinkedMentions: (path: string) => __TAURI_INVOKE<Mention[]>("unlinked_mentions", { path }),
+	similarNotes: (path: string, limit: number | null) => __TAURI_INVOKE<SimilarNote[]>("similar_notes", { path, limit }),
 	/**
 	 *  Opens the macOS print dialog for the window ("Save as PDF" is in it). The UI shows only the
 	 *  print preview when printing, through print CSS.
@@ -1231,12 +1232,36 @@ export type SearchHit = {
 	 */
 	snippet: string,
 	score: number | null,
+	/**
+	 *  For a PDF: the page (from 1) the snippet's first match is on. For a note's quote of a PDF
+	 *  (a highlight): the page its link points to, with `pdf`.
+	 */
+	page: number | null,
+	/**
+	 *  For a match inside a quote followed by a link to a PDF page (as in `<PDF> highlights.md`):
+	 *  the PDF's vault path, to open at `page`.
+	 */
+	pdf: string | null,
 };
 
 /**  A stdio server registration: what the client runs. */
 export type ServerEntry = {
 	command: string,
 	args: string[],
+};
+
+/**  A note related to another one, with the reasons it was ranked. */
+export type SimilarNote = {
+	path: string,
+	title: string,
+	/**  Higher is more related; only meaningful to compare results of one call. */
+	score: number | null,
+	/**  The note's first line of text (headings and list marks trimmed), at most 160 characters. */
+	excerpt: string,
+	/**  Whether the two notes already link to each other, either way. */
+	linked: boolean,
+	/**  Why it was ranked, strongest signal first, e.g. "tags: #biology", "both linked from Index". */
+	reasons: string[],
 };
 
 export type SkippedEvent = {

@@ -13,6 +13,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+mod similar;
+pub use similar::{MAX_SIMILAR, SimilarNote};
+
 /// The searchable text kept per file; links, tags and tasks are read from the whole file.
 const MAX_INDEXED_BYTES: usize = 2 * 1024 * 1024;
 /// Text files above this size are listed but not read at all (counted as `too_large`).
@@ -25,7 +28,8 @@ const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// 6: substring search for CJK text (`fts_cjk`).
 /// 7: tags folded to lower case in Rust (`tags.key`), for non-ASCII tags.
 /// 8: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
-const SCHEMA_VERSION: i64 = 8;
+/// 9: PDF text (pages separated by `pdf_text::PAGE_BREAK`), and `fts_vocab` for similar notes.
+const SCHEMA_VERSION: i64 = 9;
 
 pub struct Index {
     conn: Connection,
@@ -156,6 +160,12 @@ pub struct SearchHit {
     /// a `**` already in the note isn't taken for a match). See `SearchHit::snippet_marked`.
     pub snippet: String,
     pub score: f64,
+    /// For a PDF: the page (from 1) the snippet's first match is on. For a note's quote of a PDF
+    /// (a highlight): the page its link points to, with `pdf`.
+    pub page: Option<u32>,
+    /// For a match inside a quote followed by a link to a PDF page (as in `<PDF> highlights.md`):
+    /// the PDF's vault path, to open at `page`.
+    pub pdf: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -595,6 +605,99 @@ fn fts_query(q: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// The byte offset in `body` of a snippet's first match. A snippet is a verbatim run of the
+/// body, with match markers added and `…` at a cut end.
+fn match_offset(body: &str, snippet: &str) -> Option<usize> {
+    let first = snippet.find(SNIPPET_OPEN)?;
+    let plain = |s: &str| s.replace([SNIPPET_OPEN, SNIPPET_CLOSE], "");
+    let mut candidates = vec![(snippet, first)];
+    if let Some(rest) = snippet.strip_prefix('…')
+        && first >= '…'.len_utf8()
+    {
+        let rest = rest.strip_suffix('…').unwrap_or(rest);
+        candidates.insert(0, (rest, first - '…'.len_utf8()));
+    }
+    let trimmed_end = snippet.strip_suffix('…').unwrap_or(snippet);
+    candidates.push((trimmed_end, first));
+    candidates
+        .into_iter()
+        .find_map(|(s, first)| body.find(&plain(s)).map(|at| at + first))
+}
+
+/// For a position inside a Markdown quote (`> …` lines): the PDF page link on the first line after
+/// the quote, as `<PDF> highlights.md` writes it (`[[Paper.pdf#page=3|p. 3]]`): (target as
+/// written, whether it is a Markdown link, page).
+fn quoted_pdf_page(body: &str, at: usize) -> Option<(String, bool, u32)> {
+    let start = body.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+    let mut lines = body[start..].lines();
+    if !lines.next()?.trim_start().starts_with('>') {
+        return None;
+    }
+    let after = lines.find(|l| !l.trim_start().starts_with('>'))?;
+    parse::parse(after).links.into_iter().find_map(|l| {
+        let page = l
+            .heading
+            .as_deref()?
+            .strip_prefix("page=")?
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|&p| p > 0)?;
+        l.target
+            .to_lowercase()
+            .ends_with(".pdf")
+            .then(|| (l.target.clone(), l.kind == LinkKind::Markdown, page))
+    })
+}
+
+/// Extracted PDF text by vault path, read before a write transaction.
+type PdfTexts = HashMap<String, String>;
+
+/// The searchable text of a PDF (empty when too large, unreadable or without a text layer).
+fn pdf_body(vault: &Vault, e: &Entry) -> String {
+    if e.size > crate::pdf_text::MAX_PDF_BYTES {
+        return String::new();
+    }
+    match vault.read_bytes(&e.path) {
+        Ok(bytes) => crate::pdf_text::extract(bytes),
+        Err(_) => String::new(),
+    }
+}
+
+/// The text of the PDFs among `entries`, read a few at a time in parallel.
+fn pdf_texts(vault: &Vault, entries: Vec<&Entry>) -> PdfTexts {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let pdfs: Vec<&Entry> = entries
+        .into_iter()
+        .filter(|e| !e.is_dir && e.kind == Some(FileKind::Pdf))
+        .collect();
+    let out = Mutex::new(PdfTexts::new());
+    if pdfs.is_empty() {
+        return PdfTexts::new();
+    }
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 4)
+        .min(pdfs.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(e) = pdfs.get(i) else { break };
+                    let text = pdf_body(vault, e);
+                    if let Ok(mut out) = out.lock() {
+                        out.insert(e.path.clone(), text);
+                    }
+                }
+            });
+        }
+    });
+    out.into_inner().unwrap_or_default()
+}
+
 impl Index {
     /// Opens (creating if needed) the index for a vault at its default cache location.
     pub fn open_for(vault: &Vault) -> Result<Self> {
@@ -762,7 +865,7 @@ impl Index {
         let reset = version != SCHEMA_VERSION;
         if reset {
             tx.execute_batch(
-                "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_cjk; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks;",
+                "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS fts_cjk; DROP TABLE IF EXISTS fts_paths; DROP TABLE IF EXISTS tasks; DROP TABLE IF EXISTS fts_vocab;",
             )
             .map_err(sql_err)?;
         }
@@ -781,6 +884,7 @@ impl Index {
              CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path, title, body, tokenize = 'unicode61 remove_diacritics 2');
              CREATE TABLE IF NOT EXISTS fts_paths (rowid INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
              CREATE VIRTUAL TABLE IF NOT EXISTS fts_cjk USING fts5(body, tokenize = 'trigram');
+             CREATE VIRTUAL TABLE IF NOT EXISTS fts_vocab USING fts5vocab(fts, row);
              CREATE TABLE IF NOT EXISTS tasks (
                 path TEXT NOT NULL, line INTEGER NOT NULL, mark TEXT NOT NULL, text TEXT NOT NULL,
                 depth INTEGER NOT NULL, parent INTEGER, due TEXT);
@@ -880,6 +984,8 @@ impl Index {
         changed: &[Entry],
         removed: &[String],
     ) -> Result<usize> {
+        // PDF text is read first: extraction can take seconds, the write lock must not wait on it.
+        let pdfs = pdf_texts(vault, changed.iter().collect());
         // IMMEDIATE: take the write lock up front. A deferred transaction that later upgrades gets
         // "database is locked" at once (no busy wait) when another process wrote in between.
         let tx = self
@@ -891,7 +997,7 @@ impl Index {
             match vault.stat(&e.path) {
                 // Sync and full rebuilds re-extract every file they're given, unchanged or not.
                 Ok(now) if !now.is_dir => {
-                    if Self::index_entry(&tx, vault, &now, true)? == Indexed::Unreadable {
+                    if Self::index_entry(&tx, vault, &now, true, &pdfs)? == Indexed::Unreadable {
                         unreadable += 1;
                     }
                 }
@@ -923,7 +1029,7 @@ impl Index {
             }
             match listings[&parent].get(path) {
                 Some(now) => {
-                    Self::index_entry(&tx, vault, now, true)?;
+                    Self::index_entry(&tx, vault, now, true, &pdfs)?;
                 }
                 None => Self::delete_rows(&tx, path)?,
             }
@@ -933,8 +1039,41 @@ impl Index {
         Ok(unreadable)
     }
 
+    /// The text of the PDFs at or under `path` that the index doesn't hold as they are now (by
+    /// size and mtime), read before `update_path` takes the write lock.
+    fn changed_pdf_texts(&self, vault: &Vault, path: &str) -> Result<PdfTexts> {
+        let Ok(norm) = crate::vault::normalize(path) else {
+            return Ok(PdfTexts::new());
+        };
+        let spelled = vault.spelled(&norm).unwrap_or(norm);
+        let entries = match vault.stat(&spelled) {
+            Ok(e) if e.is_dir => vault.list(&spelled, true).unwrap_or_default(),
+            Ok(e) => vec![e],
+            Err(_) => return Ok(PdfTexts::new()),
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT size, mtime FROM files WHERE path = ?1")
+            .map_err(sql_err)?;
+        let mut stale = Vec::new();
+        for e in &entries {
+            if e.is_dir || e.kind != Some(FileKind::Pdf) {
+                continue;
+            }
+            let stored: Option<(i64, i64)> = stmt
+                .query_row([&e.path], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(sql_err)?;
+            if stored != Some((e.size as i64, e.mtime as i64)) {
+                stale.push(e);
+            }
+        }
+        Ok(pdf_texts(vault, stale))
+    }
+
     /// Re-indexes one path after a change (or forgets it if it no longer exists).
     pub fn update_path(&mut self, vault: &Vault, path: &str) -> Result<()> {
+        let pdfs = self.changed_pdf_texts(vault, path)?;
         // IMMEDIATE: take the write lock up front. A deferred transaction that later upgrades gets
         // "database is locked" at once (no busy wait) when another process wrote in between.
         let tx = self
@@ -963,11 +1102,12 @@ impl Index {
                     .into_iter()
                     .filter(|c| !c.is_dir)
                 {
-                    changed |= Self::index_entry(&tx, vault, &child, false)? != Indexed::Unchanged;
+                    changed |=
+                        Self::index_entry(&tx, vault, &child, false, &pdfs)? != Indexed::Unchanged;
                 }
             }
             Ok(e) => {
-                changed = Self::index_entry(&tx, vault, &e, false)? != Indexed::Unchanged;
+                changed = Self::index_entry(&tx, vault, &e, false, &pdfs)? != Indexed::Unchanged;
             }
             Err(Error::NotFound(_)) | Err(Error::InvalidPath(_)) => {
                 changed = true;
@@ -1040,6 +1180,7 @@ impl Index {
         vault: &Vault,
         e: &Entry,
         force: bool,
+        pdfs: &PdfTexts,
     ) -> Result<Indexed> {
         // Rows are keyed by the spelling the vault lists, never by a caller's variant of it.
         debug_assert_eq!(
@@ -1103,7 +1244,15 @@ impl Index {
             Some(t) => extract(&e.path, kind, t),
             None => Extracted {
                 title: name.clone(),
-                body: String::new(),
+                // Normally read before the transaction (`pdf_texts`), so a slow PDF doesn't hold
+                // the write lock; read here only for a file that wasn't expected.
+                body: if kind == FileKind::Pdf {
+                    pdfs.get(&e.path)
+                        .cloned()
+                        .unwrap_or_else(|| pdf_body(vault, e))
+                } else {
+                    String::new()
+                },
                 parsed: Parsed::default(),
                 contexts: Vec::new(),
             },
@@ -1234,9 +1383,47 @@ impl Index {
             } else if let Some(term) = ranked.cjk.first() {
                 hit.snippet = self.substring_snippet(rowid, term)?;
             }
+            if !hit.snippet.is_empty() {
+                self.locate(rowid, &mut hit)?;
+            }
             hits.push(hit);
         }
         Ok(hits)
+    }
+
+    /// Where a hit's first match is: its page in a PDF, or, inside a quote of a PDF page (a
+    /// highlight), that PDF and page. Reads the file's text only for PDFs and notes that link to a
+    /// PDF page.
+    fn locate(&self, rowid: i64, hit: &mut SearchHit) -> Result<()> {
+        let is_pdf = FileKind::of(Path::new(&hit.path)) == FileKind::Pdf;
+        let sql = if is_pdf {
+            "SELECT body FROM fts WHERE rowid = ?1"
+        } else {
+            "SELECT body FROM fts WHERE rowid = ?1 AND instr(lower(body), '.pdf#page=') > 0"
+        };
+        let body: Option<String> = self
+            .conn
+            .prepare_cached(sql)
+            .map_err(sql_err)?
+            .query_row([rowid], |r| r.get(0))
+            .optional()
+            .map_err(sql_err)?;
+        let Some(body) = body else { return Ok(()) };
+        let Some(at) = match_offset(&body, &hit.snippet) else {
+            return Ok(());
+        };
+        if is_pdf {
+            hit.page = Some(crate::pdf_text::page_at(&body, at));
+        } else if let Some((target, markdown, page)) = quoted_pdf_page(&body, at) {
+            let files = self.file_set()?;
+            if let Some(pdf) = files.resolve(&target, Some(&hit.path), markdown)
+                && FileKind::of(Path::new(&pdf)) == FileKind::Pdf
+            {
+                hit.pdf = Some(pdf);
+                hit.page = Some(page);
+            }
+        }
+        Ok(())
     }
 
     /// A snippet around the first place `term` occurs in a file's text, for substring matches.
@@ -1356,6 +1543,8 @@ impl Index {
                             title: r.get(1)?,
                             snippet: String::new(),
                             score: -r.get::<_, f64>(3)?,
+                            page: None,
+                            pdf: None,
                         },
                     ))
                 })
@@ -1387,6 +1576,8 @@ impl Index {
                             title: r.get(2)?,
                             snippet: String::new(),
                             score: 0.0,
+                            page: None,
+                            pdf: None,
                         },
                     ))
                 })
@@ -1412,6 +1603,8 @@ impl Index {
                         title: r.get(1)?,
                         snippet: String::new(),
                         score: 0.0,
+                        page: None,
+                        pdf: None,
                     })
                 })
                 .map_err(sql_err)?;
@@ -2490,7 +2683,7 @@ pub(crate) mod tests {
     // PERFORMANCE WORKLOAD END search
 
     /// A temporary vault holding exactly `files`, indexed.
-    fn vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Index) {
+    pub(super) fn vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Index) {
         let dir = tempfile::tempdir().unwrap();
         for (p, c) in files {
             let path = dir.path().join(p);
@@ -2641,4 +2834,125 @@ pub(crate) mod tests {
         let _ = fs::remove_file(&db);
     }
     // PERFORMANCE WORKLOAD END concurrent
+
+    fn write_pdf(dir: &Path, path: &str, pages: &[&str]) {
+        let full = dir.join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, crate::pdf_text::sample_pdf(pages)).unwrap();
+    }
+
+    #[test]
+    fn pdf_text_is_searchable_with_its_page() {
+        let (dir, mut idx) = vault_with(&[("Note.md", "nothing here")]);
+        write_pdf(
+            dir.path(),
+            "Papers/Cells.pdf",
+            &["Introduction to biology", "Mitochondria produce energy"],
+        );
+        let v = Vault::open(dir.path()).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        let hits = idx.search("mitochondria", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "Papers/Cells.pdf");
+        assert_eq!(hits[0].page, Some(2));
+        assert!(hits[0].snippet.contains("Mitochondria"), "{:?}", hits[0]);
+        assert_eq!(idx.search("introduction", 10).unwrap()[0].page, Some(1));
+        // A match in the name only has no page.
+        assert_eq!(idx.search("cells", 10).unwrap()[0].page, None);
+    }
+
+    #[test]
+    fn a_pdf_without_text_is_still_found_by_name() {
+        let (dir, mut idx) = vault_with(&[]);
+        write_pdf(dir.path(), "Scan 2026.pdf", &["", ""]);
+        let v = Vault::open(dir.path()).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!(stats.indexed, 1);
+        let hits = idx.search("scan", 10).unwrap();
+        assert_eq!(hits[0].path, "Scan 2026.pdf");
+        assert_eq!(hits[0].page, None);
+    }
+
+    #[test]
+    fn an_unchanged_pdf_is_not_read_again() {
+        let (dir, mut idx) = vault_with(&[]);
+        write_pdf(dir.path(), "Paper.pdf", &["Quantum entanglement"]);
+        let v = Vault::open(dir.path()).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!((stats.indexed, stats.unchanged), (0, 1));
+        // A watcher event for the same file leaves its rows alone.
+        let v = Vault::open(dir.path()).unwrap();
+        assert!(changed_pdf(&idx, &v, "Paper.pdf").is_empty());
+        idx.update_path(&v, "Paper.pdf").unwrap();
+        // A new version is read again, by sync and by a single update.
+        write_pdf(
+            dir.path(),
+            "Paper.pdf",
+            &["Quantum teleportation", "and more"],
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(changed_pdf(&idx, &v, "Paper.pdf").len(), 1);
+        idx.update_path(&v, "Paper.pdf").unwrap();
+        assert!(idx.search("entanglement", 10).unwrap().is_empty());
+        assert_eq!(idx.search("teleportation", 10).unwrap()[0].page, Some(1));
+    }
+
+    fn changed_pdf(idx: &Index, v: &Vault, path: &str) -> Vec<String> {
+        idx.changed_pdf_texts(v, path)
+            .unwrap()
+            .into_keys()
+            .collect()
+    }
+
+    #[test]
+    fn a_match_in_a_highlight_quote_names_the_pdf_page() {
+        let (dir, mut idx) = vault_with(&[
+            (
+                "Papers/Cells highlights.md",
+                "# Highlights of [[Cells.pdf]]\n\n> The powerhouse\n> of the cell\n[[Cells.pdf#page=7|p. 7]]\n\n> Ribosomes read RNA\n[[Cells.pdf#page=12|p. 12]]\n\nUnquoted ribosomes remark\n",
+            ),
+            (
+                "Elsewhere.md",
+                "> A quote about ribosomes\n[[Missing.pdf#page=2]]\n\n> Quote about powerhouse\n[[Note#page=2]]\n",
+            ),
+        ]);
+        write_pdf(dir.path(), "Papers/Cells.pdf", &["one"]);
+        let v = Vault::open(dir.path()).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        let hit = |q: &str, path: &str| {
+            idx.search(q, 10)
+                .unwrap()
+                .into_iter()
+                .find(|h| h.path == path)
+                .unwrap()
+        };
+        let h = hit("powerhouse", "Papers/Cells highlights.md");
+        assert_eq!(h.pdf.as_deref(), Some("Papers/Cells.pdf"));
+        assert_eq!(h.page, Some(7));
+        let h = hit("\"of the cell\"", "Papers/Cells highlights.md");
+        assert_eq!(
+            (h.pdf.as_deref(), h.page),
+            (Some("Papers/Cells.pdf"), Some(7))
+        );
+        let h = hit("RNA", "Papers/Cells highlights.md");
+        assert_eq!(h.page, Some(12));
+        // Not in a quote, or a quote of something that isn't a PDF that exists: nothing to open.
+        let h = hit("remark", "Papers/Cells highlights.md");
+        assert_eq!((h.pdf, h.page), (None, None));
+        let h = hit("ribosomes", "Elsewhere.md");
+        assert_eq!((h.pdf, h.page), (None, None));
+        let h = hit("powerhouse", "Elsewhere.md");
+        assert_eq!((h.pdf, h.page), (None, None));
+    }
+
+    #[test]
+    fn match_offsets_follow_the_snippet() {
+        let body = "alpha beta gamma beta delta";
+        let s = format!("…gamma {SNIPPET_OPEN}beta{SNIPPET_CLOSE} delta");
+        assert_eq!(match_offset(body, &s), Some(17));
+        let s = format!("{SNIPPET_OPEN}alpha{SNIPPET_CLOSE} beta…");
+        assert_eq!(match_offset(body, &s), Some(0));
+        assert_eq!(match_offset(body, "no marker"), None);
+    }
 }

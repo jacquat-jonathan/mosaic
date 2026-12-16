@@ -623,6 +623,15 @@ struct SetTaskWorkflowArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SimilarArgs {
+    /// Vault-relative path of the note to find related notes for.
+    path: String,
+    /// Maximum notes (default 10, at most 100).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MentionsArgs {
     /// Vault-relative path of the note whose title and aliases to look for.
     path: String,
@@ -1484,6 +1493,18 @@ impl MosaicMcp {
         self.ws()
             .links
             .unlinked_mentions(&a.path, a.limit.unwrap_or(30))
+            .map_err(err)
+            .and_then(ok)
+    }
+
+    #[tool(
+        description = "Notes related to a note, best first, without embeddings: ranked by links either way, co-citation (another note links to both), shared link targets, links of links, shared tags (rare ones count more), the same folder and distinctive shared words (TF-IDF over the search index). Each has path, title, score, excerpt (its first line of text), linked (already linked either way) and reasons. Notes on the same topic in other words won't rank: judge titles from list_files too."
+    )]
+    async fn similar_notes(&self, Parameters(a): Parameters<SimilarArgs>) -> ToolResult {
+        self.fresh();
+        self.ws()
+            .links
+            .similar_notes(&a.path, a.limit.unwrap_or(10))
             .map_err(err)
             .and_then(ok)
     }

@@ -1857,6 +1857,13 @@ impl Workspace {
             let mut hits = self.reading().search(query, want)?;
             let exhausted = hits.len() < want;
             hits.retain(|h| visibility.sees(&h.path));
+            for h in &mut hits {
+                // A quote of a hidden PDF doesn't name it.
+                if h.pdf.as_deref().is_some_and(|p| !visibility.sees(p)) {
+                    h.pdf = None;
+                    h.page = None;
+                }
+            }
             if exhausted || hits.len() >= limit || want >= 100_000 {
                 hits.truncate(limit);
                 return Ok(hits);
@@ -1881,6 +1888,26 @@ impl LinkService {
         let mut list = self.reading().backlinks(&self.vault.spelled(path)?)?;
         list.retain(|b| visibility.sees(&b.source));
         Ok(list)
+    }
+
+    /// Notes related to `path` (shared tags, links, co-citation, links of links, folder and
+    /// distinctive words), best first. Notes hidden from agents are neither ranked nor named.
+    pub fn similar_notes(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::index::SimilarNote>> {
+        self.check_read(path)?;
+        let visibility = self.visibility()?;
+        let path = self.vault.spelled(path)?;
+        // A note that doesn't exist is an error, not a note with nothing similar.
+        if self.vault.stat(&path)?.is_dir {
+            return Err(crate::Error::Invalid(format!(
+                "{path} is a folder, not a note"
+            )));
+        }
+        self.reading()
+            .similar_notes(&path, limit, |p| visibility.sees(p))
     }
 
     /// Every note and the links between notes, for the graph view. Notes hidden from agents are left

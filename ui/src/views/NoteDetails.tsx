@@ -20,6 +20,7 @@ import { saveVaultPreferences, useVaultPreferences } from "../state/vaultPrefere
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { graphTab } from "./specialTabs";
+import { SimilarNotes } from "./SimilarNotes";
 import "./noteDetails.css";
 
 export function NoteDetails({ path }: { path: string }) {
@@ -232,6 +233,7 @@ export function NoteDetails({ path }: { path: string }) {
           ))
         )}
       </section>
+      {path.endsWith(".md") && <SimilarNotes path={path} root={root} revision={revision} />}
       {path.endsWith(".md") && <UnlinkedMentions path={path} root={root} revision={revision} />}
       {!!headings.length && (
         <section aria-label="Outline">

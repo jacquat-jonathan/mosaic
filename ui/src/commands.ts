@@ -33,6 +33,7 @@ import { api } from "./ipc/api";
 import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
 import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
+import { requestSimilarNotes } from "./views/SimilarNotes";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -208,6 +209,15 @@ const buildCommands = (): Command[] => [
     run: () => {
       useUi.setState({ rightPanel: true });
       void addProperty(active()!);
+    },
+  },
+  {
+    id: "similar-notes",
+    label: "Find similar notes",
+    when: () => !!active()?.toLowerCase().endsWith(".md"),
+    run: () => {
+      useUi.setState({ rightPanel: true });
+      requestSimilarNotes();
     },
   },
   {

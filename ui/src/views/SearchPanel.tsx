@@ -5,8 +5,9 @@ import { errorMessage, type SearchHit } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { useUi } from "../state/ui";
-import { Button, IconButton, Notice, TextField } from "../design-system/components";
+import { Badge, Button, IconButton, Notice, TextField } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
+import { jumpToPdfPage } from "../viewers/pdfJump";
 import "./searchPanel.css";
 
 /** Renders the core's match markers (U+E000 opens, U+E001 closes) as highlighted text; a `**`
@@ -79,12 +80,14 @@ export function SearchPanel() {
       clearTimeout(timer);
     };
   }, [query, root, revision, attempt]);
-  const open = async (path: string, newTab: boolean) => {
+  /** Opens `path`; a PDF at `page` when the match is on one. */
+  const open = async (path: string, newTab: boolean, page?: number | null) => {
     if (opening.current || loading || useVault.getState().vault?.root !== root) return;
     opening.current = true;
     setActionProblem(null);
     try {
       await useWorkspace.getState().open(path, { newTab });
+      if (page) jumpToPdfPage(path, page);
     } catch (cause) {
       if (mounted.current && useVault.getState().vault?.root === root) setActionProblem(errorMessage(cause));
     } finally {
@@ -104,7 +107,7 @@ export function SearchPanel() {
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing && hits[0]) {
               event.preventDefault();
-              void open(hits[0].path, event.metaKey);
+              void open(hits[0].path, event.metaKey, hits[0].pdf ? null : hits[0].page);
             }
             if (event.key === "Escape") setQuery("");
           }}
@@ -147,9 +150,21 @@ export function SearchPanel() {
           <p className="mds-hint">No notes match this search.</p>
         )}
         {hits.map((hit) => (
-          <div role="listitem" key={hit.path}>
-            <Button className="search-result" onClick={(event) => void open(hit.path, event.metaKey)} title={hit.path}>
-              <span className="search-result-title">{hit.title}</span>
+          <div role="listitem" key={hit.path} className="search-result-item">
+            <Button
+              className="search-result"
+              onClick={(event) => void open(hit.path, event.metaKey, hit.pdf ? null : hit.page)}
+              title={hit.page && !hit.pdf ? `${hit.path}, page ${hit.page}` : hit.path}
+            >
+              <span className="search-result-title">
+                {hit.title}
+                {hit.page && !hit.pdf && (
+                  <>
+                    {" "}
+                    <Badge className="search-result-page">p. {hit.page}</Badge>
+                  </>
+                )}
+              </span>
               {hit.path.includes("/") && <span className="search-result-path">{hit.path}</span>}
               {hit.snippet && (
                 <span className="search-result-snippet">
@@ -157,6 +172,16 @@ export function SearchPanel() {
                 </span>
               )}
             </Button>
+            {hit.pdf && hit.page && (
+              <Button
+                variant="secondary"
+                className="search-result-pdf"
+                title={`${hit.pdf}, page ${hit.page}`}
+                onClick={(event) => void open(hit.pdf!, event.metaKey, hit.page)}
+              >
+                Open {hit.pdf.split("/").pop()} at p. {hit.page}
+              </Button>
+            )}
           </div>
         ))}
       </div>

@@ -11,6 +11,7 @@ export type IndexHealth = B.IndexHealth;
 export type RecentVault = B.RecentVault;
 export type CoreError = B.Error;
 export type SearchHit = B.SearchHit;
+export type SimilarNote = B.SimilarNote;
 export type TaskRow = B.TaskRow;
 export type ClaudeInfo = B.ClaudeInfo;
 export type Agent = B.Agent;

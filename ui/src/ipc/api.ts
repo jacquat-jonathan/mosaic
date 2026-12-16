@@ -370,6 +370,8 @@ export const api = {
   showCapture: () => cmd.showCapture(),
   hideCapture: () => cmd.hideCapture(),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
+  /** Notes related to `path` (links, co-citation, tags, folder, shared words), best first. */
+  similarNotes: (path: string, limit = 10) => cmd.similarNotes(path, limit),
   linkMention: (source: string, line: number, text: string, target: string, generation = sessionGeneration()) =>
     cmd.linkMention(source, line, text, target, generation),
   setAgentRules: (rules: AgentRule[], generation = sessionGeneration()) => cmd.setAgentRules(rules, generation),

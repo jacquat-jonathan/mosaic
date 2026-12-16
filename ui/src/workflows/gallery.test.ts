@@ -72,6 +72,9 @@ describe("ready-made workflows", () => {
     expect(galleryWorkflow("dev-server")!.needsShell).toContain("Mosaic never stops the server");
     // Only this note is changed, and list_planner_tasks gets no arguments it doesn't take.
     expect(text("link-note")).not.toMatch(/link_mention|list_unlinked_mentions/);
+    // Ranked candidates first, then the model's own judgement of titles and first lines.
+    expect(text("link-note")).toContain("similar_notes (limit 20)");
+    expect(text("link-note")).toMatch(/share no words/);
     expect(text("break-down-task")).not.toContain("list_planner_tasks (");
     // Outside a workflow run (an MCP prompt, a chat) there is no date block: each says what to do then.
     for (const t of WORKFLOW_GALLERY)

@@ -25,16 +25,19 @@ fall-back to the in-memory vault.
 
 | Phase | Steps | Why this order |
 |---|---|---|
-| 1 | 1, 2, 4, 11 | Small, low risk, and independent of feature work in progress. |
-| 2 | 3, 10 | Shared Rust/TypeScript test cases and tidy e2e helpers: the safety net for phase 3. |
+| 1 | 1, 11, 10 | CI speed first: faster checks and tidy e2e helpers make every later step quicker to land. |
+| 2 | 2, 4, 3 | Small, low-risk fixes, then shared Rust/TypeScript test cases: the safety net for phase 3. |
 | 3 | 5, 6, 7, 8, 9 | The big splits, one pull request each. |
 | Any time | 12 | Small follow-ups. |
+
+The sections below group the steps by kind and keep their numbers; this table is the order to do
+them in (chosen by the owner in December 2026, speed first).
 
 Steps 3 and 5 touch files that feature branches often change (the canvas editor, notes for the
 AI, task repeat rules). Start them when no open pull request edits those files, or merge `main`
 into the feature branches right after.
 
-## Phase 1
+## Small, low-risk steps (1, 2, 4, 11)
 
 ### Step 1 — Instrument only the e2e spec that collects coverage (CI speed; S, low risk)
 
@@ -141,7 +144,7 @@ Each bullet can be its own commit.
   GitHub API), while the workflow's comments say it should require "Required checks": confirm
   in the repository's rules before relying on either.
 
-## Phase 2
+## Safety-net steps (3, 10)
 
 ### Step 3 — Shared test cases for logic written in both Rust and TypeScript (S each, low risk)
 
@@ -183,7 +186,7 @@ Do the same for these, one file and one commit each:
   arrange specs) with waits on a visible state.
 - Keep test names and counts stable apart from the splits, so CI history stays comparable.
 
-## Phase 3
+## The big splits (5–9)
 
 One pull request per step. Each moves code without changing behaviour; the existing unit and
 e2e tests are the net, so run the specs for the area you move.
@@ -276,7 +279,7 @@ request.
 
 | Step | Status | Pull request |
 |---|---|---|
-| 1 | Not started | |
+| 1 | **Done** | #223 |
 | 2 | Not started | |
 | 3 | Not started | |
 | 4 | Not started | |

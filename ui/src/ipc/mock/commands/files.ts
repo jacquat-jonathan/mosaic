@@ -32,6 +32,53 @@ import { track, keepBefore } from "../history";
 import { mockDay } from "../days";
 import { vaultName } from "../vault";
 
+/** Like core's `VaultPreferences::patched` and `validate`: the patch applied to what's stored (or
+ *  the defaults) must still be valid preferences, or nothing is saved. */
+function mockPatchedPreferences(
+  stored: Record<string, unknown> | undefined,
+  patch: unknown,
+  defaults: Record<string, unknown>,
+): Record<string, unknown> {
+  if (stored && typeof stored.version === "number" && stored.version !== 1)
+    throw err("invalid", "A newer Mosaic version wrote these preferences; upgrade before changing them");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch))
+    throw err("invalid", "Expected a preferences object");
+  const next: Record<string, unknown> = { ...defaults, ...stored, ...patch };
+  for (const [key, value] of Object.entries(defaults)) {
+    const wrong =
+      key === "folder_colors"
+        ? !value || typeof next[key] !== "object" || Array.isArray(next[key])
+        : typeof next[key] !== typeof value;
+    if (wrong) throw err("invalid", `invalid type for ${key}`);
+  }
+  if (next.version !== 1) throw err("invalid", "These vault preferences need a newer Mosaic version");
+  const colors = next.folder_colors as Record<string, unknown>;
+  for (const key of [
+    "agents_folder",
+    "daily_folder",
+    "daily_template",
+    "new_note_folder",
+    "attachment_folder",
+    "startup_note",
+  ])
+    for (const path of [next[key] as string])
+      if (path && norm(path) !== path) throw err("invalid", `Use a vault-relative path: ${path}`);
+  for (const path of Object.keys(colors))
+    if (path && norm(path) !== path) throw err("invalid", `Use a vault-relative path: ${path}`);
+  if (!next.agents_folder) throw err("invalid", "Agents need a dedicated folder");
+  for (const [key, choices] of [
+    ["daily_format", ["YYYY-MM-DD", "DD-MM-YYYY", "YYYYMMDD"]],
+    ["new_note_location", ["current", "root", "folder"]],
+    ["attachment_location", ["next-to-note", "folder"]],
+    ["link_style", ["wiki", "markdown"]],
+  ] as const)
+    if (!(choices as readonly string[]).includes(next[key] as string))
+      throw err("invalid", `Unsupported vault preference: ${next[key]}`);
+  if (Object.values(colors).some((color) => !["red", "orange", "green", "blue", "purple"].includes(color as string)))
+    throw err("invalid", "Choose one of the folder color presets");
+  return next;
+}
+
 export const filesCommands = {
   createVault: async (parent, name) => {
     const a: Record<string, unknown> = { parent, name };
@@ -166,7 +213,10 @@ export const filesCommands = {
   setVaultPreferences: async (patch, generation) => {
     const a: Record<string, unknown> = { patch };
     checkGeneration(generation);
-    M.vaultPreferences.set(M.mockRoot, { ...M.vaultPreferences.get(M.mockRoot), ...(a.patch as object) });
+    const { DEFAULT_VAULT_PREFS } = await import("../../../state/vaultPreferences");
+    const stored = M.vaultPreferences.get(M.mockRoot);
+    mockPatchedPreferences(stored, a.patch, DEFAULT_VAULT_PREFS);
+    M.vaultPreferences.set(M.mockRoot, { ...stored, ...(a.patch as object) });
     emit("settings-changed", {});
     return null;
   },

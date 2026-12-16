@@ -239,7 +239,7 @@ describe("browser mock file and query behavior", () => {
     });
 
     await invoke("set_vault_preferences", {
-      patch: { daily_format: "DD-MM-YYYY", folder_colors: { Coverage: "#fff" } },
+      patch: { daily_format: "DD-MM-YYYY", folder_colors: { Coverage: "blue" } },
       root: "/mock/vault",
     });
     expect(await invoke<Record<string, unknown>>("vault_preferences")).toMatchObject({ daily_format: "DD-MM-YYYY" });

@@ -160,6 +160,7 @@ test("the error codes the UI can compare against are exactly the core's", () => 
     planner_corrupt: true,
     planner_newer_schema: true,
     planner_unavailable: true,
+    vault_changed: true,
   };
   expect(Object.keys(codes)).toEqual(shared.error_codes);
   const expected = shared.scenarios.flatMap((s) => (s.steps as Step[]).flatMap((step) => step.error ?? []));

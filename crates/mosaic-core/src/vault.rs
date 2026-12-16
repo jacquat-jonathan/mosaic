@@ -842,7 +842,7 @@ impl Vault {
         if from_n.is_empty() || to_n.is_empty() {
             return Err(Error::InvalidPath("cannot rename the vault root".into()));
         }
-        if to_n == from_n || to_n.starts_with(&format!("{from_n}/")) {
+        if to_n == from_n || crate::paths::is_inside(&to_n, &from_n) {
             return Err(Error::InvalidPath(format!(
                 "cannot move {from_n} into itself"
             )));
@@ -1754,6 +1754,20 @@ pub(crate) mod tests {
         v.rename("b.md", "B.md").unwrap();
         v.mkdir("x/y").unwrap();
         assert!(v.stat("x/y").unwrap().is_dir);
+    }
+
+    #[test]
+    fn a_case_only_folder_rename_is_not_a_move_into_itself() {
+        let (_d, v) = vault();
+        v.create("Notes/Sub/a.md", "x").unwrap();
+        let into_itself = |r: Result<String>| matches!(r, Err(Error::InvalidPath(m)) if m.contains("into itself"));
+        // On a Mac "notes/Sub" is inside "Notes", whatever this test's volume says.
+        assert!(into_itself(v.rename("Notes", "notes/Sub")));
+        assert!(into_itself(v.rename("Notes", "Notes")));
+        // Respelling a folder is a rename, never refused as a move into itself (what the volume
+        // then does with it is the volume's business).
+        assert!(!into_itself(v.rename("Notes/Sub", "Notes/sub")));
+        assert!(!into_itself(v.rename("Notes", "notes")));
     }
 
     #[test]

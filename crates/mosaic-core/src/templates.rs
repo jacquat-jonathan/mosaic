@@ -28,10 +28,10 @@ impl Default for TemplateConfig {
         }
     }
 }
+/// Whether `path` is the folder `folder` or inside it, as moves are matched (letter case ignored);
+/// no folder matches everything.
 pub fn within(path: &str, folder: &str) -> bool {
-    let p = path.to_lowercase();
-    let f = folder.to_lowercase();
-    f.is_empty() || p == f || p.starts_with(&format!("{f}/"))
+    folder.is_empty() || crate::paths::is_same_or_inside(path, folder)
 }
 impl TemplateConfig {
     pub fn validate(&self) -> Result<()> {
@@ -81,10 +81,8 @@ impl TemplateConfig {
     }
     pub fn remap(&mut self, from: &str, to: &str) {
         let map = |p: &mut String| {
-            if p == from {
-                *p = to.into();
-            } else if let Some(rest) = p.strip_prefix(&format!("{from}/")) {
-                *p = format!("{to}/{rest}");
+            if let Some(moved) = crate::paths::moved(p, from, to) {
+                *p = moved;
             }
         };
         map(&mut self.folder);
@@ -404,6 +402,29 @@ mod tests {
             Some("Meetings")
         );
     }
+    #[test]
+    fn a_folder_setting_follows_a_move_whatever_its_letter_case() {
+        // Template matching ignores letter case (`within`), so a folder typed in another case
+        // works; a rename of the folder must not leave that setting behind.
+        let mut config = TemplateConfig {
+            folder: "templates".into(),
+            rules: vec![TemplateRule {
+                folder: "meetings".into(),
+                template: Some("templates/Meeting.md".into()),
+            }],
+            ..Default::default()
+        };
+        assert!(within("Templates/Meeting.md", &config.folder));
+        config.remap("Templates", "Archive/Templates");
+        config.remap("Meetings", "Work/Meetings");
+        assert_eq!(config.folder, "Archive/Templates");
+        assert_eq!(
+            config.rules[0].template.as_deref(),
+            Some("Archive/Templates/Meeting.md")
+        );
+        assert_eq!(config.rules[0].folder, "Work/Meetings");
+    }
+
     #[test]
     fn rendering_and_renames_preserve_unknown_placeholders() {
         let c = context("Meetings/Retro.md", Some("2026-10-08T23:59:00+02:00")).unwrap();

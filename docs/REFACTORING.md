@@ -126,6 +126,29 @@ Each bullet can be its own commit.
   `@lezer/markdown`, `@types/katex`, `@vitest/coverage-v8`) and its line numbers have moved
   (`minute_start` is now around `schedule.rs:168`, `with_index_file` around `api.rs:514`). Check
   each is still unused, remove it, and update the document.
+- **Outcome:** one commit per bullet.
+  - `record_activity` and `record_activity_because` take `Option<&T>` (`T: Serialize`) and
+    serialize inside, returning an error instead of panicking. The 49 `unwrap`s are gone, and the
+    stored JSON is unchanged.
+  - Moves: `crates/mosaic-core/src/paths.rs` and `ui/src/paths.ts` (`moved`/`movedPath`,
+    `is_inside`, `is_same_or_inside`, `rest_below`) replace the Rust copies (templates,
+    preferences, bookmarks, `move_map`, the history swap, the agent-rule `rest_below`, the two
+    "into itself" guards) and the TypeScript ones (`remapPath`, `workspace.ts`'s `remap`, the
+    inline checks in `actions.ts`, `sync.ts`, `attention.ts` and `workspace.ts`, the templates
+    matcher). Both read `fixtures/path-moves.json`.
+  - The owner chose to ignore letter case and Unicode composition, as APFS does by default and
+    as agent rules and template matching already did. That change is its own commit with tests.
+    The "into itself" guard compares the destination path exactly, so a case-only rename still
+    works. On a case-sensitive volume `Notes` and `notes` count as one folder. Not changed:
+    folder filters (graph, workflow presets), HTML resource checks and `mock.ts` (step 6).
+  - `views/calendar.ts` uses `calendarModel.ts`'s `atNoon`, `addDays` and `startOfWeek`.
+  - `Error::Planner` carries an `ErrorCode`. The MCP server's `vault_changed` is
+    `ErrorCode::VaultChanged`, and the bindings, `fixtures/contract.json` and the contract test
+    list it. The MCP server still returns `Result<_, String>`.
+  - `STATE_OWNERSHIP.md` matches `CALENDAR_IDENTITY.md`, and `coverage-policy.json` no longer
+    names `mockPlanner`.
+  - `DAY_MS`, `minute_start` and the three unused packages are removed, and `with_index_file` is
+    `#[cfg(test)]`. `drawOf` is used again. `DEAD_CODE.md` marks each.
 
 ### Step 11 — CI structure (S–M, low risk)
 

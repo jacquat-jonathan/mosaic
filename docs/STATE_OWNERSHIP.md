@@ -19,7 +19,7 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
 | Planner migration backup | `<vault>/.mosaic/planner-backup.sqlite3` | vault folder | Taken only before a schema migration of an existing database; one generation, replaced on the next upgrade. **Restore last backup** keeps the replaced database as `planner-corrupt-<ms>.sqlite3`. | Travels. | Copied. | Synced. | Excluded. |
 | Agent skill mirror | `<vault>/.claude/skills/` and `.mosaic-agents.json` there | vault folder | App (`agents.rs`). | Travels. | Copied. | Synced. | `content/` |
 | Write temps | `.mosaic-*.tmp` beside the file, `.vault.json.<uuid>.tmp` | — | Short-lived; hidden from listings. | — | — | Can be synced mid-write. | Excluded. |
-| Settings | `AppSup/settings.json` (+ `settings.lock`) | vault **path** for recent vaults, templates and vault preferences (and the legacy bookmarks, rules and scheduler maps); vault **id** for calendar subscriptions | App, CLI, MCP. Read-modify-write under an `flock` on `settings.lock`; temp + rename. | Templates and preferences are keyed by the old path and are not carried over. | The copy has none of them under its path. | Per Mac. | Templates and preferences only with private state. |
+| Settings | `AppSup/settings.json` (+ `settings.lock`) | vault **path** for recent vaults, templates and vault preferences (and the legacy bookmarks, rules and scheduler maps); vault **id** for calendar subscriptions | App, CLI, MCP. Read-modify-write under an `flock` on `settings.lock`; temp + rename. | Templates and preferences stay keyed by path, but `Workspace::open` copies them once from the vault's previous folder (`Settings::adopt_moved_vault`); entries at the new folder win. | The copy has none of them under its path. | Per Mac. | Templates and preferences only with private state. |
 | Per-vault state | `AppSup/vaults/<id>/`: `rules.json`, `bookmarks.json`, `tessera-state.json`, `tessera-requests.json`, `workflow-approvals.json` (+ `state.lock`) | vault id | App, CLI, MCP. Read-modify-write under an `flock` on `state.lock`; temp + rename. Copied from `settings.json` once on first open (`vault_state.rs`). | Follows the id. | New id: empty. | Per Mac. | Rules, bookmarks and scheduler state only with private state. |
 | History and proposals | `AppSup/vaults/<id>/history.db` (WAL) | vault id | App, CLI, MCP, workflow runs. SQLite WAL, 5 s busy timeout plus retries. 50 versions per file, 60 days. Migrated once from the legacy `Cache/<hash>/history.db`. | Follows the id. | New id: empty history. | Per Mac: the other Mac has its own. | Snapshot only with private state. |
 | Search index | `Cache/<sha256(vault path)[:16]>/index.db` (WAL) + `.dirty`, `.watched` | vault **path** | App, CLI, MCP. WAL, retries on busy; schema version change rebuilds. Derived: always rebuildable. | New path: rebuilt; the old index stays orphaned (no cleanup). | Rebuilt. | Per Mac, rebuilt. | Excluded. |
@@ -28,15 +28,17 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
 | Window frame | `AppSup/window.json` | — | App, temp + rename. | — | — | Per Mac. | Excluded. |
 | Update state | `AppSup/update-error.txt`, `~/Library/Logs/Mosaic/update.log`, downloads in the system temp folder | — | Updater and its install helper. | — | — | Per Mac. | Excluded. |
 | Claude setup | `~/Library/Application Support/Claude/claude_desktop_config.json` (+ `.bak`), `~/.local/bin/mosaic` link | — | App on request: read, merge, backup, temp + rename; no lock. | — | — | Per Mac. | Excluded. |
-| UI per vault | webview localStorage `mosaic:layout:<root>`, `mosaic:chats:<root>`, `mosaic:planning:<root>`, `mosaic:notifications:<root>`, `mosaic:native-notified:<root>`, `mosaic:reminders-fired:<root>`, `mosaic:seen-failed-runs:<root>`, `mosaic:board-views:<root>`, `mosaic:board-collapsed:<root>`, `mosaic:todo-done-open:<root>` | vault **path** | The app's window(s); last write wins. | Lost (new path): tabs, chats, notification history and Board views start over. | Not carried. | Per Mac. | Excluded. |
+| UI per vault | webview localStorage `mosaic:layout:<root>`, `mosaic:chats:<root>`, `mosaic:planning:<root>`, `mosaic:notifications:<root>`, `mosaic:native-notified:<root>`, `mosaic:reminders-fired:<root>`, `mosaic:seen-failed-runs:<root>`, `mosaic:board-views:<root>`, `mosaic:board-collapsed:<root>`, `mosaic:todo-done-open:<root>`, where `<root>` is `vault:<id>` once the vault has an id (`ui/src/state/vaultStorage.ts`) | vault **id** (the folder until the vault has one) | The app's window(s); last write wins. Copied once from the folder key the first time the id key is used. | Follows the id. A vault moved before it was first opened with id keys starts from empty UI state. | New id: starts empty. | Per Mac. | Excluded. |
 | UI global | localStorage `mosaic:settings`, `mosaic:ui`, `mosaic:tour`, `mosaic:planner-calendar-mode`, `mosaic.capture.target` | — | The app's window(s). | — | — | Per Mac. | Excluded. |
 
 ## What follows from it
 
-- **Two identity schemes.** History, rules, bookmarks, scheduler state and calendar subscriptions
-  follow the vault id, so they survive a move. The search index, templates, vault preferences and
-  the UI's per-vault localStorage follow the path, so a move resets them (the index is rebuilt; the
-  others are lost). New per-vault state should be keyed by the vault id.
+- **Two identity schemes.** History, rules, bookmarks, scheduler state, calendar subscriptions and
+  the UI's per-vault localStorage follow the vault id, so they survive a move. The search index,
+  templates and vault preferences follow the path: a move rebuilds the index, and templates and
+  preferences are copied once from the previous folder when the vault opens at the new one (see
+  [CALENDAR_IDENTITY.md](CALENDAR_IDENTITY.md#remaining-path-keyed-state)). New per-vault state
+  should be keyed by the vault id.
 - **In-vault files are shared with sync tools.** `.mosaic/vault.json` and the planner database live
   in the vault on purpose, so the planner travels with the notes. A sync tool sees them like notes:
   - `vault.json` stores the absolute `root`; on two Macs with different paths each open rewrites it.
@@ -54,5 +56,5 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   so `vault.json` stops changing on every open on a second Mac.
 - Report sibling `planner*.sqlite3` files left by a sync tool, the way `PlannerUnavailable` reports
   an unreadable planner.
-- Move the path-keyed stores (templates, vault preferences, the UI's localStorage) to the vault id.
+- Key templates and vault preferences by the vault id instead of copying them on a move.
 - The search index of a moved vault is never deleted.

@@ -455,7 +455,7 @@ impl PlannerStore {
             "created",
             "Created work session",
             None,
-            Some(serde_json::to_value(&session).unwrap()),
+            Some(&session),
         )?;
         record_activity(
             &tx,
@@ -464,7 +464,7 @@ impl PlannerStore {
             "session-created",
             "Added a work session",
             None,
-            Some(serde_json::to_value(&session).unwrap()),
+            Some(&session),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -511,8 +511,8 @@ impl PlannerStore {
             &at,
             "rescheduled",
             "Moved or resized work session",
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         record_activity(
             &tx,
@@ -520,8 +520,8 @@ impl PlannerStore {
             &at,
             "session-rescheduled",
             "Moved or resized a work session",
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -546,8 +546,8 @@ impl PlannerStore {
             &at,
             "cancelled",
             "Cancelled work session",
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         record_activity(
             &tx,
@@ -555,8 +555,8 @@ impl PlannerStore {
             &at,
             "session-cancelled",
             "Cancelled a work session",
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -594,7 +594,7 @@ impl PlannerStore {
             "created",
             "Created event",
             None,
-            Some(serde_json::to_value(&event).unwrap()),
+            Some(&event),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -679,8 +679,8 @@ impl PlannerStore {
             &at,
             "updated",
             "Updated event series",
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -741,8 +741,8 @@ impl PlannerStore {
             &at,
             action,
             &format!("{} event", action.trim_end_matches('d')),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -796,8 +796,8 @@ impl PlannerStore {
             &at,
             "occurrence-cancelled",
             &format!("Cancelled occurrence {occurrence_key}"),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -839,8 +839,8 @@ impl PlannerStore {
             &at,
             "occurrence-restored",
             &format!("Restored occurrence {occurrence_key}"),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -887,7 +887,7 @@ impl PlannerStore {
             "occurrence-replaced",
             &format!("Edited occurrence {occurrence_key}"),
             None,
-            Some(serde_json::to_value(&replacement).unwrap()),
+            Some(&replacement),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;

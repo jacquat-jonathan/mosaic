@@ -17,7 +17,6 @@ export function resizeTimedRange(start: string, end: string, minutes: number, ed
     end_value: new Date(edge === "end" ? Math.max(startMs + 15 * 60000, endMs + delta) : endMs).toISOString(),
   };
 }
-export const DAY_MS = 86_400_000;
 export const CALENDAR_START_HOUR = 5;
 export const CALENDAR_END_HOUR = 23;
 export const CALENDAR_MINUTES_PER_STEP = 15;

@@ -4,6 +4,7 @@ import { api, inTauri, onTesseraChanged, onVaultChanged } from "../ipc/api";
 import { vaultPrefs } from "./vaultPreferences";
 import { type Agent, type AgentRun, type TesseraStatus, errorMessage } from "../ipc/types";
 import { vaultStorageKey } from "./vaultStorage";
+import { isSameOrInside } from "../paths";
 
 interface Attention {
   disconnected: boolean;
@@ -187,7 +188,7 @@ export function startAttention(root: string) {
   void onTesseraChanged(refresh).then(keep);
   void onVaultChanged((c) => {
     const folder = vaultPrefs().agents_folder;
-    if (c.paths.some((p) => p === folder || p.startsWith(`${folder}/`))) refresh();
+    if (c.paths.some((p) => isSameOrInside(p, folder))) refresh();
   }).then(keep);
   window.addEventListener("focus", refreshAll);
   return () => {

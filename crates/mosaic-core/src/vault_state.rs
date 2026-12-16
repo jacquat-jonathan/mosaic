@@ -609,23 +609,11 @@ pub fn update_rules_for(
     }
 }
 
-/// The rest of `path` below `from` when `path` is `from` or inside it, compared as rules are
-/// matched (`path_key`): `Some("")` for `from` itself, `Some("a/b")` for `from/a/b`.
-fn rest_below<'a>(from: &str, path: &'a str) -> Option<&'a str> {
-    let n = from.split('/').count();
-    let mut parts = path.splitn(n + 1, '/');
-    let head: Vec<&str> = parts.by_ref().take(n).collect();
-    if head.len() < n || path_key(&head.join("/")) != path_key(from) {
-        return None;
-    }
-    Some(parts.next().unwrap_or(""))
-}
-
 fn moved_rule(rule: &AgentRule, from: &str, to: &str) -> Option<AgentRule> {
     if from.is_empty() {
         return None;
     }
-    let rest = rest_below(from, &rule.path)?;
+    let rest = crate::paths::rest_below(&rule.path, from)?;
     let mut moved = rule.clone();
     moved.path = if rest.is_empty() {
         to.nfc().collect()
@@ -676,7 +664,10 @@ pub fn forget_moved_rules(rules: &mut Vec<AgentRule>, from: &str, to: &str) -> b
         return false;
     }
     let before = rules.len();
-    rules.retain(|r| rest_below(from, &r.path).is_none() || rest_below(to, &r.path).is_some());
+    rules.retain(|r| {
+        crate::paths::rest_below(&r.path, from).is_none()
+            || crate::paths::rest_below(&r.path, to).is_some()
+    });
     rules.len() != before
 }
 
@@ -696,13 +687,7 @@ pub fn undo_moved_rules(rules: &mut Vec<AgentRule>, added: &[AgentRule]) -> bool
 pub fn remap_bookmarks(list: &mut [String], from: &str, to: &str) -> bool {
     let mut changed = false;
     for p in list.iter_mut() {
-        let mapped = if p == from {
-            Some(to.to_string())
-        } else {
-            p.strip_prefix(&format!("{from}/"))
-                .map(|rest| format!("{to}/{rest}"))
-        };
-        if let Some(m) = mapped {
+        if let Some(m) = crate::paths::moved(p, from, to) {
             *p = m;
             changed = true;
         }

@@ -16,6 +16,7 @@ import { prefs } from "./settings";
 import { useUi } from "./ui";
 import { HIDDEN_FILES_OFF, isHiddenPath } from "../hidden";
 import { vaultStorageKey } from "./vaultStorage";
+import { isSameOrInside, remapPath } from "../paths";
 
 export interface Buffer {
   path: string;
@@ -184,7 +185,7 @@ function cancelSave(path: string) {
  */
 const renameSources = new Map<string, number>();
 const underRename = (path: string) => {
-  for (const from of renameSources.keys()) if (path === from || path.startsWith(`${from}/`)) return true;
+  for (const from of renameSources.keys()) if (isSameOrInside(path, from)) return true;
   return false;
 };
 /** The app's own writes, by path and when they returned: the watcher's report of one is its echo. */
@@ -203,7 +204,7 @@ export function isOwnWriteEcho(path: string, now = Date.now()): boolean {
 /** Resolves once no save of `path`, or of a file inside it, is on its way to disk. */
 export async function savesSettled(path: string): Promise<void> {
   const running = [...pipelines.values()]
-    .filter((p) => p.running && (p.path === path || p.path.startsWith(`${path}/`)))
+    .filter((p) => p.running && isSameOrInside(p.path, path))
     .map((p) => p.running);
   await Promise.all(running.map((r) => r?.catch(() => {})));
 }
@@ -238,9 +239,7 @@ function clearTimers() {
   pipelines.clear();
 }
 
-function remap(p: string, from: string, to: string): string {
-  return p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p;
-}
+const remap = remapPath;
 
 /** Keep pane weights well-conditioned after removing a split; a lone pane always owns the workspace. */
 function normalizePaneSizes(panes: Pane[]): Pane[] {
@@ -711,7 +710,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     renamed(from, to) {
-      const under = (p: string) => p === from || p.startsWith(`${from}/`);
+      const under = (p: string) => isSameOrInside(p, from);
       const s0 = get();
       // Nothing open there (the watcher reporting a move the app already followed): nothing changes.
       if (
@@ -754,7 +753,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     deleted(path) {
-      const under = (p: string) => p === path || p.startsWith(`${path}/`);
+      const under = (p: string) => isSameOrInside(p, path);
       for (const pane of get().panes) {
         for (const t of pane.tabs) {
           if (!under(t)) continue;

@@ -11,6 +11,10 @@ import { useUi } from "./ui";
 import { leaveWorkspace } from "./unsaved";
 import { recoverUnsavedEdits } from "./journal";
 import { isHiddenPath } from "../hidden";
+import { remapPath } from "../paths";
+
+/** Maps a path through a move of `from` to `to` (also for paths inside a moved folder). */
+export { remapPath };
 
 export function parentOf(path: string): string {
   const i = path.lastIndexOf("/");
@@ -32,11 +36,6 @@ export function uniquePath(existing: Set<string>, dir: string, stem: string, ext
     const p = joinPath(dir, `${i === 0 ? stem : `${stem} ${i}`}${dot}`);
     if (!existing.has(p.toLowerCase())) return p;
   }
-}
-
-/** Maps a path through a move of `from` to `to` (also for paths inside a moved folder). */
-export function remapPath(p: string, from: string, to: string): string {
-  return p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p;
 }
 
 /** Paths from `a` to `b` (inclusive, either order) in the visible `order`; just `[b]` if `a` isn't visible. */

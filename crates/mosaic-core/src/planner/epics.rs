@@ -89,7 +89,7 @@ impl PlannerStore {
             "created",
             "Created epic",
             None,
-            Some(serde_json::to_value(&epic).unwrap()),
+            Some(&epic),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -171,8 +171,8 @@ impl PlannerStore {
             &at,
             "updated",
             "Updated epic",
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         bump_store_revision(&tx, &at)?;
         tx.commit().map_err(sql_error)?;
@@ -245,8 +245,8 @@ impl PlannerStore {
             &at,
             action,
             &format!("{} epic", uppercase_first(action)),
-            Some(serde_json::to_value(&before).unwrap()),
-            Some(serde_json::to_value(&after).unwrap()),
+            Some(&before),
+            Some(&after),
         )?;
         let mut changed = vec![id.to_string()];
         if action == "archived" {

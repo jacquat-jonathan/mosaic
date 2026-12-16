@@ -3,7 +3,8 @@ import { dailyPath, fillTemplate } from "./daily";
 import { sanitize } from "./state/settings";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "./state/vaultPreferences";
 import { embedsFor } from "./actions";
-import { startOfWeek, monthGrid } from "./views/calendar";
+import { monthGrid } from "./views/calendar";
+import { startOfWeek } from "./views/planner/calendarModel";
 import { registerDraft, leaveDraft, hasDraft } from "./state/drafts";
 
 test("daily filename choices don't change date-oriented template values", () => {

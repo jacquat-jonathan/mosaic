@@ -787,7 +787,7 @@ pub(super) fn sql_error(error: rusqlite::Error) -> Error {
         Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
     ) {
         return Error::Planner {
-            code: "planner_corrupt",
+            code: crate::error::ErrorCode::PlannerCorrupt,
             message: error.to_string(),
         };
     }
@@ -828,14 +828,14 @@ pub(super) fn bump_store_revision(tx: &Transaction<'_>, at: &str) -> Result<i64>
     store_revision(tx)
 }
 
-pub(super) fn record_activity(
+pub(super) fn record_activity<T: serde::Serialize + ?Sized>(
     tx: &Transaction<'_>,
     entity: (&str, &str),
     at: &str,
     action: &str,
     summary: &str,
-    before: Option<serde_json::Value>,
-    after: Option<serde_json::Value>,
+    before: Option<&T>,
+    after: Option<&T>,
 ) -> Result<()> {
     record_activity_because(tx, entity, at, action, summary, None, before, after)
 }
@@ -843,18 +843,21 @@ pub(super) fn record_activity(
 /// Appends an activity entry stamped with who is acting (see `set_activity_context`) and the
 /// field-level changes between the snapshots. `reason` explains a consequence of another change.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn record_activity_because(
+pub(super) fn record_activity_because<T: serde::Serialize + ?Sized>(
     tx: &Transaction<'_>,
     entity: (&str, &str),
     at: &str,
     action: &str,
     summary: &str,
     reason: Option<&str>,
-    before: Option<serde_json::Value>,
-    after: Option<serde_json::Value>,
+    before: Option<&T>,
+    after: Option<&T>,
 ) -> Result<()> {
     let (entity_kind, entity_id) = entity;
     let json = |e: serde_json::Error| Error::Invalid(e.to_string());
+    // Snapshots of what changed, serialized here so callers pass the records themselves.
+    let before = before.map(serde_json::to_value).transpose().map_err(json)?;
+    let after = after.map(serde_json::to_value).transpose().map_err(json)?;
     let changes =
         serde_json::to_string(&diff_snapshots(before.as_ref(), after.as_ref())).map_err(json)?;
     let before = before

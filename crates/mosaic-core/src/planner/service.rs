@@ -170,9 +170,9 @@ impl PlannerService {
 fn unavailable_error(failure: &PlannerUnavailable) -> Error {
     Error::Planner {
         code: match failure.code.as_str() {
-            "planner_corrupt" => "planner_corrupt",
-            "planner_newer_schema" => "planner_newer_schema",
-            _ => "planner_unavailable",
+            "planner_corrupt" => crate::error::ErrorCode::PlannerCorrupt,
+            "planner_newer_schema" => crate::error::ErrorCode::PlannerNewerSchema,
+            _ => crate::error::ErrorCode::PlannerUnavailable,
         },
         message: format!("the planner is unavailable: {}", failure.message),
     }

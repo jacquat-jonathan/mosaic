@@ -18,7 +18,7 @@ pub enum Error {
     #[error("{0}")]
     Invalid(String),
     #[error("{message}")]
-    Planner { code: &'static str, message: String },
+    Planner { code: ErrorCode, message: String },
     /// Refused by the vault's agent permissions (a read-only or hidden folder).
     #[error("not allowed: {0}")]
     Denied(String),
@@ -52,7 +52,7 @@ impl Error {
             Error::StaleSession => "stale_session",
             Error::NoVault(_) => "no_vault",
             Error::Unavailable(_) => "unavailable",
-            Error::Planner { code, .. } => code,
+            Error::Planner { code, .. } => code.as_str(),
             Error::Io { .. } => "io",
         }
     }
@@ -87,8 +87,9 @@ impl Serialize for Error {
     }
 }
 
-/// Every `code` an [`Error`] can carry, so front ends can only compare against real codes (the
-/// TypeScript bindings get a string-literal union). Shared with `fixtures/contract.json`.
+/// Every `code` an [`Error`] can carry, plus `vault_changed`, which the MCP server returns once
+/// after the app switched vaults. Front ends can only compare against real codes (the TypeScript
+/// bindings get a string-literal union). Shared with `fixtures/contract.json`.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -107,10 +108,11 @@ pub enum ErrorCode {
     PlannerCorrupt,
     PlannerNewerSchema,
     PlannerUnavailable,
+    VaultChanged,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 14] = [
+    pub const ALL: [ErrorCode; 15] = [
         ErrorCode::NotFound,
         ErrorCode::AlreadyExists,
         ErrorCode::Conflict,
@@ -125,6 +127,7 @@ impl ErrorCode {
         ErrorCode::PlannerCorrupt,
         ErrorCode::PlannerNewerSchema,
         ErrorCode::PlannerUnavailable,
+        ErrorCode::VaultChanged,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -143,6 +146,7 @@ impl ErrorCode {
             ErrorCode::PlannerCorrupt => "planner_corrupt",
             ErrorCode::PlannerNewerSchema => "planner_newer_schema",
             ErrorCode::PlannerUnavailable => "planner_unavailable",
+            ErrorCode::VaultChanged => "vault_changed",
         }
     }
 }

@@ -12,6 +12,7 @@ import {
   mockPropose,
   mockAgentInvoke,
   mockExternalDirectory,
+  mockHiddenFile,
   resetMock,
 } from "./mock";
 
@@ -47,8 +48,10 @@ function resolve(value: unknown, last: unknown, proposal: number | null, saved: 
 for (const scenario of shared.scenarios) {
   test(`mock: ${scenario.name}`, async () => {
     resetMock();
+    // The core runner writes these straight to disk; the mock keeps hidden files (`.claude/…`) apart.
     for (const [path, content] of Object.entries(scenario.files))
-      await mockInvoke("create_file", { path, content, root: null });
+      if (path.split("/").some((part) => part.startsWith("."))) mockHiddenFile(path, content);
+      else await mockInvoke("create_file", { path, content, root: null });
     if ("rules" in scenario) await mockInvoke("set_agent_rules", { rules: scenario.rules });
     let last: unknown = null;
     let proposal: number | null = null;

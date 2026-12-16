@@ -4,6 +4,7 @@
 use mosaic_core::history::Source;
 use mosaic_core::index::Index;
 use mosaic_core::settings::{Access, AgentRule};
+use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Error, Vault, Workspace};
 use serde_json::{Value, json};
 
@@ -182,6 +183,38 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             }
             json!(ws.files.read_hidden(&path())?)
         }
+        // Kept in the settings folder the test gives the child process (see the test below).
+        "vault_preferences" => json!(ws.vault_preferences()?),
+        "set_vault_preferences" => {
+            ws.set_vault_preferences(a["patch"].clone())?;
+            Value::Null
+        }
+        "template_config" => json!(ws.template_config()?),
+        "set_template_config" => {
+            ws.set_template_config(serde_json::from_value(a["config"].clone()).unwrap())?;
+            Value::Null
+        }
+        "list_templates" => json!(ws.list_templates(s("path").as_deref())?),
+        "template_starters" => json!(mosaic_core::templates::STARTERS.to_vec()),
+        "get_agent_rules" => json!(VaultState::open(ws.vault.root())?.rules()?),
+        "set_agent_rules" => {
+            VaultState::open(ws.vault.root())?
+                .set_rules(serde_json::from_value(a["rules"].clone()).unwrap())?;
+            ws.remember_rule_folders();
+            Value::Null
+        }
+        "get_bookmarks" => json!(VaultState::open(ws.vault.root())?.bookmarks()?),
+        "set_bookmarks" => {
+            let paths: Vec<String> = serde_json::from_value(a["paths"].clone()).unwrap();
+            VaultState::open(ws.vault.root())?.update_bookmarks(|list| {
+                *list = paths;
+                true
+            })?;
+            Value::Null
+        }
+        "toggle_bookmarks" => json!(ws.files.toggle_bookmarks(
+            &serde_json::from_value::<Vec<String>>(a["paths"].clone()).unwrap()
+        )?),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

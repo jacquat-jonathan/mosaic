@@ -4576,6 +4576,717 @@
           "error": "denied"
         }
       ]
+    },
+    {
+      "name": "vault preferences are patched and checked, and hidden files are shown only when they're on",
+      "files": {
+        "Note.md": "n",
+        ".claude/settings.json": "{}"
+      },
+      "steps": [
+        {
+          "cmd": "vault_preferences",
+          "args": {},
+          "result": {
+            "agents_folder": "Agents",
+            "allow_html_internet": false,
+            "allow_html_scripts": false,
+            "attachment_folder": "",
+            "attachment_location": "next-to-note",
+            "daily_folder": "Daily",
+            "daily_format": "YYYY-MM-DD",
+            "daily_notes_enabled": false,
+            "daily_template": "",
+            "folder_colors": {},
+            "legacy_migrated": false,
+            "link_style": "wiki",
+            "new_note_folder": "",
+            "new_note_location": "current",
+            "show_attachments_in_tree": false,
+            "show_hidden_files": false,
+            "startup_note": "",
+            "version": 1
+          }
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "link_style": "markdown",
+              "daily_folder": "Daily",
+              "from_a_newer_mosaic": 3
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "vault_preferences",
+          "args": {},
+          "expect": {
+            "agents_folder": "Agents",
+            "allow_html_internet": false,
+            "allow_html_scripts": false,
+            "attachment_folder": "",
+            "attachment_location": "next-to-note",
+            "daily_folder": "Daily",
+            "daily_format": "YYYY-MM-DD",
+            "daily_notes_enabled": false,
+            "daily_template": "",
+            "folder_colors": {},
+            "from_a_newer_mosaic": 3,
+            "link_style": "markdown",
+            "new_note_folder": "",
+            "new_note_location": "current",
+            "show_attachments_in_tree": false,
+            "show_hidden_files": false,
+            "startup_note": "",
+            "version": 1
+          }
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "link_style": "fancy"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "daily_folder": "../Daily"
+            }
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "daily_folder": "Daily/"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "agents_folder": ""
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "show_hidden_files": "yes"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "version": 2
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "vault_preferences",
+          "args": {},
+          "expect": {
+            "link_style": "markdown",
+            "daily_folder": "Daily",
+            "agents_folder": "Agents",
+            "version": 1
+          }
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/settings.json"
+          },
+          "error": "denied"
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": false,
+            "includeHidden": true
+          },
+          "expect": [
+            {
+              "path": "Note.md"
+            }
+          ]
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "show_hidden_files": true
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/settings.json"
+          },
+          "expect": {
+            "path": ".claude/settings.json",
+            "kind": "json",
+            "content": "{}",
+            "size": 2
+          }
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": true,
+            "includeHidden": true
+          },
+          "expect": [
+            {
+              "path": ".claude",
+              "name": ".claude",
+              "is_dir": true,
+              "kind": null
+            },
+            {
+              "path": "Note.md",
+              "name": "Note.md",
+              "is_dir": false,
+              "kind": "markdown"
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Note.md"
+            }
+          ]
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": "Note.md"
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/missing.json"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".git/config"
+          },
+          "error": "invalid_path"
+        }
+      ]
+    },
+    {
+      "name": "agents' folder rules are stored and replaced",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "get_agent_rules",
+          "args": {},
+          "result": []
+        },
+        {
+          "cmd": "set_agent_rules",
+          "args": {
+            "rules": [
+              {
+                "path": "Private",
+                "access": "hidden"
+              },
+              {
+                "path": "Shared",
+                "access": "read-only"
+              },
+              {
+                "path": "Inbox",
+                "access": "review"
+              }
+            ]
+          },
+          "result": null
+        },
+        {
+          "cmd": "get_agent_rules",
+          "args": {},
+          "result": [
+            {
+              "access": "hidden",
+              "path": "Private"
+            },
+            {
+              "access": "read-only",
+              "path": "Shared"
+            },
+            {
+              "access": "review",
+              "path": "Inbox"
+            }
+          ]
+        },
+        {
+          "cmd": "set_agent_rules",
+          "args": {
+            "rules": []
+          },
+          "result": null
+        },
+        {
+          "cmd": "get_agent_rules",
+          "args": {},
+          "result": []
+        }
+      ]
+    },
+    {
+      "name": "bookmarks are stored without duplicates and toggled together",
+      "files": {
+        "A.md": "a",
+        "B.md": "b",
+        "Folder/C.md": "c"
+      },
+      "steps": [
+        {
+          "cmd": "get_bookmarks",
+          "args": {},
+          "result": []
+        },
+        {
+          "cmd": "set_bookmarks",
+          "args": {
+            "paths": [
+              "B.md",
+              "A.md",
+              "B.md",
+              "search:todo"
+            ]
+          },
+          "result": null
+        },
+        {
+          "cmd": "get_bookmarks",
+          "args": {},
+          "result": [
+            "B.md",
+            "A.md",
+            "search:todo"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "A.md"
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "A.md",
+              "B.md"
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "Missing.md"
+            ]
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "search:  plan "
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md",
+            "search:plan"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "search: "
+            ]
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "Folder"
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md",
+            "search:plan",
+            "Folder"
+          ]
+        },
+        {
+          "cmd": "get_bookmarks",
+          "args": {},
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md",
+            "search:plan",
+            "Folder"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "template defaults are stored, checked and resolved per folder",
+      "files": {
+        "Templates/Meeting.md": "# {{title}}",
+        "Templates/Sub/Daily.md": "d",
+        "Templates/notes.txt": "t",
+        "Projects/Plan.md": "p",
+        "Other/Template.md": "o"
+      },
+      "steps": [
+        {
+          "cmd": "template_config",
+          "args": {},
+          "result": {
+            "version": 1,
+            "folder": "Templates",
+            "rules": []
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": null
+          },
+          "result": {
+            "default": {
+              "rule_folder": null,
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "Projects",
+                  "template": "Templates/Meeting.md"
+                },
+                {
+                  "folder": "Projects/Archive",
+                  "template": null
+                }
+              ]
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "template_config",
+          "args": {},
+          "result": {
+            "folder": "Templates",
+            "rules": [
+              {
+                "folder": "Projects",
+                "template": "Templates/Meeting.md"
+              },
+              {
+                "folder": "Projects/Archive",
+                "template": null
+              }
+            ],
+            "version": 1
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": "Projects/New.md"
+          },
+          "result": {
+            "default": {
+              "rule_folder": "Projects",
+              "template": "Templates/Meeting.md"
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": "Projects/Archive/Old.md"
+          },
+          "result": {
+            "default": {
+              "rule_folder": "Projects/Archive",
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": "Elsewhere/Note.md"
+          },
+          "result": {
+            "default": {
+              "rule_folder": null,
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "",
+              "rules": []
+            }
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "../T",
+              "rules": []
+            }
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "projects",
+                  "template": null
+                },
+                {
+                  "folder": "Projects",
+                  "template": null
+                }
+              ]
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "Projects",
+                  "template": "Other/Template.md"
+                }
+              ]
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "Projects",
+                  "template": "Templates/notes.txt"
+                }
+              ]
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 2,
+              "folder": "Templates",
+              "rules": []
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "template_config",
+          "args": {},
+          "expect": {
+            "rules": [
+              {
+                "folder": "Projects"
+              },
+              {
+                "folder": "Projects/Archive"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Other",
+              "rules": []
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": null
+          },
+          "result": {
+            "default": {
+              "rule_folder": null,
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Template.md",
+                "path": "Other/Template.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "template_starters",
+          "args": {},
+          "result": [
+            [
+              "Meeting.md",
+              "# {{title}}\n\nDate: {{date}}\n\n## Participants\n\n## Purpose\n\n## Agenda\n\n## Notes\n\n## Decisions\n\n## Actions\n\n- [ ] \n"
+            ],
+            [
+              "Retro.md",
+              "# {{title}}\n\nDate: {{date}}\n\n## Context\n\n## What went well\n\n## What to improve\n\n## Themes\n\n## Agreed actions\n\n- [ ] \n"
+            ],
+            [
+              "Project.md",
+              "# {{title}}\n\n## Purpose\n\n## Outcomes\n\n## Scope\n\n## Stakeholders\n\n## Milestones\n\n## Decisions\n\n## Risks\n\n## Next actions\n\n- [ ] \n"
+            ],
+            [
+              "Analysis.md",
+              "# {{title}}\n\nDate: {{date}}\n\n## Question\n\n## Context\n\n## Evidence\n\n## Assumptions\n\n## Options\n\n## Recommendation\n\n## Open questions\n"
+            ],
+            [
+              "Brainstorm.md",
+              "# {{title}}\n\n## Prompt\n\n## Constraints\n\n## Ideas\n\n## Themes\n\n## Promising directions\n\n## Next experiments\n"
+            ]
+          ]
+        }
+      ]
     }
   ]
 }

@@ -215,6 +215,30 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
         "toggle_bookmarks" => json!(ws.files.toggle_bookmarks(
             &serde_json::from_value::<Vec<String>>(a["paths"].clone()).unwrap()
         )?),
+        "set_task" => json!(ws.files.set_task(
+            &path(),
+            a["line"].as_u64().unwrap() as usize,
+            &s("text").unwrap(),
+            a["done"].as_bool().unwrap()
+        )?),
+        "set_task_workflow" => json!(ws.files.set_task_workflow(
+            &path(),
+            a["line"].as_u64().unwrap() as usize,
+            &s("text").unwrap(),
+            &s("expectedState").unwrap(),
+            &s("next").unwrap()
+        )?),
+        "version_content" => json!(ws.files.version_content(a["id"].as_i64().unwrap())?),
+        "restore_version" => json!(ws.files.restore(
+            &path(),
+            a["id"].as_i64().unwrap(),
+            s("expectedHash").as_deref()
+        )?),
+        "proposals" => json!(
+            ws.review()
+                .list(a["includeDecided"].as_bool().unwrap_or(false), 200)?
+        ),
+        "proposal_content" => json!(ws.review().content(a["id"].as_i64().unwrap())?),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }

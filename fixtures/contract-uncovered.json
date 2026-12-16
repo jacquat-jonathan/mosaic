@@ -66,13 +66,9 @@
     "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only."
   },
   "not_contracted": {
-    "restore_version": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "version_content": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "ai_activity": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "unfinished_renames": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "fix_links": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "set_task": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "set_task_workflow": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "link_mention": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "unlinked_mentions": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "similar_notes": "Core ranking (links, tags, folder, shared words) with a simpler mock re-implementation for the dev build; Rust and MCP tests check it.",
@@ -82,9 +78,6 @@
     "tags": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "aliases": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "outline": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "proposals": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "proposal_content": "Core behaviour with a mock re-implementation that no scenario checks yet.",
-    "proposal_base": "Core behaviour with a mock re-implementation that no scenario checks yet.",
     "planner_summary": "Planner commands that no scenario checks yet.",
     "planner_activity": "Planner commands that no scenario checks yet.",
     "planner_set_task_reminder": "Planner commands that no scenario checks yet.",
@@ -92,6 +85,7 @@
     "planner_ical_preview": "Planner commands that no scenario checks yet.",
     "planner_ical_import": "Planner commands that no scenario checks yet.",
     "planner_ical_export": "Planner commands that no scenario checks yet.",
-    "planner_export": "Planner commands that no scenario checks yet."
+    "planner_export": "Planner commands that no scenario checks yet.",
+    "proposal_base": "The mock has no base text for a proposal (it returns null), while core returns the file's text from when the proposal was made. Giving the mock one would make the dev build's review window show the \"changed since\" diff on a stale proposal, which it never has; that needs the owner's go-ahead first."
   }
 }

@@ -5287,6 +5287,594 @@
           ]
         }
       ]
+    },
+    {
+      "name": "tasks in a note are ticked and moved through workflow states",
+      "files": {
+        "Tasks.md": "# Tasks\n- [ ] Write report\n  - [x] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+      },
+      "steps": [
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 2,
+            "text": "Write report",
+            "done": true
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [x] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 2,
+            "text": "Something else",
+            "done": false
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 99,
+            "text": "Write report",
+            "done": false
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 1,
+            "text": "Tasks",
+            "done": true
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Missing.md",
+            "line": 1,
+            "text": "x",
+            "done": true
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 3,
+            "text": "Draft outline",
+            "done": false
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "new",
+            "next": "in-progress"
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review <!-- mosaic:state=in-progress -->\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "new",
+            "next": "in-qa"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "in-progress",
+            "next": "later"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "in-progress",
+            "next": "done"
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [x] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "done": false
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 5,
+            "text": "Ship ^abc",
+            "expectedState": "new",
+            "next": "blocked"
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 5,
+            "text": "Ship",
+            "expectedState": "new",
+            "next": "blocked"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship <!-- mosaic:state=blocked --> ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Missing.md",
+            "line": 1,
+            "text": "x",
+            "expectedState": "new",
+            "next": "done"
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a file's versions are read and restored, also after it was deleted",
+      "files": {
+        "Doc.md": "one",
+        "Other.md": "other"
+      },
+      "steps": [
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Doc.md",
+            "content": "two",
+            "expectedHash": "$last.hash",
+            "root": null
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Doc.md"
+          },
+          "save": "h",
+          "expect": [
+            {
+              "action": "edited",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "before",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            }
+          ]
+        },
+        {
+          "cmd": "version_content",
+          "args": {
+            "id": "$saved.h.0.id"
+          },
+          "result": "two"
+        },
+        {
+          "cmd": "version_content",
+          "args": {
+            "id": "$saved.h.1.id"
+          },
+          "result": "one"
+        },
+        {
+          "cmd": "version_content",
+          "args": {
+            "id": 999999
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": "$saved.h.1.id",
+            "expectedHash": "stale"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Other.md",
+            "id": "$saved.h.1.id",
+            "expectedHash": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": 999999,
+            "expectedHash": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": "$saved.h.1.id",
+            "expectedHash": null
+          },
+          "expect": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": {
+            "content": "one"
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": [
+            {
+              "action": "restored",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "edited",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "before",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            }
+          ]
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": [
+            {
+              "action": "deleted",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "restored",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "edited",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "before",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            }
+          ]
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": "$saved.h.0.id",
+            "expectedHash": null
+          },
+          "expect": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": {
+            "content": "two"
+          }
+        }
+      ]
+    },
+    {
+      "name": "proposals are listed with their content, and stale once the file changes",
+      "files": {
+        "Contract/Review/Draft.md": "old"
+      },
+      "steps": [
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/Draft.md",
+            "content": "new"
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": null
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/Draft.md",
+              "action": "edited",
+              "status": "pending",
+              "source": "agent",
+              "reason": null,
+              "stale": false,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "new"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Review/Draft.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Review/Draft.md",
+            "content": "mine",
+            "expectedHash": "$last.hash",
+            "root": null
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": false
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/Draft.md",
+              "action": "edited",
+              "status": "pending",
+              "source": "agent",
+              "reason": null,
+              "stale": true,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "reject_proposal",
+          "args": {
+            "id": "$proposal",
+            "reason": "no"
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": true
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/Draft.md",
+              "action": "edited",
+              "status": "rejected",
+              "source": "agent",
+              "reason": "no",
+              "stale": false,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "new"
+        },
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/New.md",
+            "content": "fresh"
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": null
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/New.md",
+              "action": "created",
+              "status": "pending",
+              "source": "agent",
+              "reason": null,
+              "stale": false,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "fresh"
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": 999999
+          },
+          "error": "not_found"
+        }
+      ]
     }
   ]
 }

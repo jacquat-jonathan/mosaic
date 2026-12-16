@@ -323,7 +323,7 @@ request.
 | Step | Status | Pull request |
 |---|---|---|
 | 1 | **Done** | #223 |
-| 2 | Not started | |
+| 2 | **Done** | #230 |
 | 3 | Not started | |
 | 4 | Not started | |
 | 5 | Not started | |

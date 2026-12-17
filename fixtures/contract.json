@@ -6037,6 +6037,227 @@
           "expect": []
         }
       ]
+    },
+    {
+      "name": "a proposal's base is the file as the agent saw it, kept while the person edits",
+      "files": {
+        "Contract/Review/Draft.md": "old\n"
+      },
+      "steps": [
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/Draft.md",
+            "content": "new\n"
+          }
+        },
+        {
+          "cmd": "proposal_base",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "old\n"
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Review/Draft.md",
+            "content": "mine\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "proposal_base",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "old\n"
+        },
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/Draft.md",
+            "content": "newer\n"
+          }
+        },
+        {
+          "cmd": "proposal_base",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "old\n"
+        },
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/New.md",
+            "content": "fresh\n"
+          }
+        },
+        {
+          "cmd": "proposal_base",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": null
+        },
+        {
+          "cmd": "proposal_base",
+          "args": {
+            "id": 999999
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "tags count each note once, front-matter tags included, most used first, then by name",
+      "files": {
+        "Contract/Tags/A.md": "---\ntags: [project, \"#review\"]\n---\n# A\n#project again, #project and #todo #2024\n",
+        "Contract/Tags/B.md": "#todo #zebra (#Zebra)\nnested #area/work\n",
+        "Contract/Tags/C.md": "---\ntag: todo, beta\n---\nplain text\n"
+      },
+      "steps": [
+        {
+          "cmd": "tags",
+          "args": {},
+          "result": [
+            {
+              "tag": "todo",
+              "count": 3
+            },
+            {
+              "tag": "area/work",
+              "count": 1
+            },
+            {
+              "tag": "beta",
+              "count": 1
+            },
+            {
+              "tag": "project",
+              "count": 1
+            },
+            {
+              "tag": "review",
+              "count": 1
+            },
+            {
+              "tag": "zebra",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Tags/C.md",
+            "content": "no tags now\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "tags",
+          "args": {},
+          "result": [
+            {
+              "tag": "todo",
+              "count": 2
+            },
+            {
+              "tag": "area/work",
+              "count": 1
+            },
+            {
+              "tag": "project",
+              "count": 1
+            },
+            {
+              "tag": "review",
+              "count": 1
+            },
+            {
+              "tag": "zebra",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aliases are each note's front-matter aliases, with the note they name",
+      "files": {
+        "Contract/Aliases/A.md": "---\naliases: [Start, \"#1\", Front page]\n---\n# A\n",
+        "Contract/Aliases/B.md": "---\nalias: Smith, John\n---\n",
+        "Contract/Aliases/C.md": "no front matter\n"
+      },
+      "steps": [
+        {
+          "cmd": "aliases",
+          "args": {},
+          "result": [
+            [
+              "Start",
+              "Contract/Aliases/A.md"
+            ],
+            [
+              "#1",
+              "Contract/Aliases/A.md"
+            ],
+            [
+              "Front page",
+              "Contract/Aliases/A.md"
+            ],
+            [
+              "Smith",
+              "Contract/Aliases/B.md"
+            ],
+            [
+              "John",
+              "Contract/Aliases/B.md"
+            ]
+          ]
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Aliases/C.md",
+            "content": "---\naliases:\n  - Charlie\n  - 42\n---\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Aliases/A.md",
+            "content": "# A\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "aliases",
+          "args": {},
+          "result": [
+            [
+              "Smith",
+              "Contract/Aliases/B.md"
+            ],
+            [
+              "John",
+              "Contract/Aliases/B.md"
+            ],
+            [
+              "Charlie",
+              "Contract/Aliases/C.md"
+            ],
+            [
+              "42",
+              "Contract/Aliases/C.md"
+            ]
+          ]
+        }
+      ]
     }
   ]
 }

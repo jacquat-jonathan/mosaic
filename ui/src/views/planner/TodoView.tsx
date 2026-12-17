@@ -36,58 +36,24 @@ import { openBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
-import { dayStamp } from "../../daily";
-import { PLANNER_STATUSES, taskLifecycles, type PlannerLifecycle } from "./plannerModel";
+import { PLANNER_STATUSES, taskLifecycles } from "./plannerModel";
 import { ReminderChip, ReminderPicker } from "./ReminderPicker";
+import {
+  describeTodo,
+  dueLabel,
+  endOfSectionBefore,
+  openInSection,
+  sectionDropBefore,
+  statusTitle,
+  stepBefore,
+  todoDropBefore,
+} from "./todoModel";
 import "./todoView.css";
 import { vaultStorageKey } from "../../state/vaultStorage";
 
 const DRAG_TYPE = "application/x-mosaic-todo";
 const SECTION_DRAG_TYPE = "application/x-mosaic-todo-section";
 const UNSECTIONED_KEY = "__none__";
-
-const statusTitle = (task: PlannerTask) =>
-  PLANNER_STATUSES.find((item) => item.id === task.status)?.title ?? task.status;
-
-interface Shown {
-  title: string;
-  task: PlannerTask | null;
-  epic: PlannerEpic | null;
-  /** The Board task's state: its status, or Archived / Deleted. */
-  state: string | null;
-  missing: boolean;
-}
-
-/**
- * What a to-do shows: its own text, or its Board task's live title, epic and state. The state
- * follows the task's lifecycle, so a task under an archived or deleted parent task (at any depth)
- * or epic reads as Archived or Deleted, as it does on the Board.
- */
-function describe(
-  todo: PlannerTodo,
-  tasks: Map<string, PlannerTask>,
-  epics: Map<string, PlannerEpic>,
-  lifecycles: Map<string, PlannerLifecycle>,
-): Shown {
-  if (!todo.task_id) return { title: todo.title, task: null, epic: null, state: null, missing: false };
-  const task = tasks.get(todo.task_id);
-  if (!task) return { title: "Task no longer available", task: null, epic: null, state: null, missing: true };
-  const epic = (task.epic_id && epics.get(task.epic_id)) || null;
-  const lifecycle = lifecycles.get(task.id) ?? "active";
-  const state = lifecycle === "trash" ? "Deleted" : lifecycle === "archived" ? "Archived" : statusTitle(task);
-  return { title: task.title, task, epic, state, missing: false };
-}
-
-/** "Due today", "Due tomorrow", "Overdue · 9 Dec" or "Due 12 Dec". */
-function dueLabel(date: string, now: Date) {
-  const today = dayStamp(now),
-    tomorrow = dayStamp(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
-  const day = new Date(`${date}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
-  if (date < today) return { text: `Overdue · ${day}`, tone: "late" };
-  if (date === today) return { text: "Due today", tone: "soon" };
-  if (date === tomorrow) return { text: "Due tomorrow", tone: "soon" };
-  return { text: `Due ${day}`, tone: undefined };
-}
 
 const doneOpenKey = (root: string) => vaultStorageKey("todo-done-open", root);
 const collapsedSectionsKey = (root: string) => vaultStorageKey("todo-sections-collapsed", root);
@@ -265,31 +231,22 @@ export function TodoView() {
 
   /** Puts an open to-do in `sectionId` before `before` (an id, or null for the end of that section). */
   const place = (todo: PlannerTodo, before: string | null, sectionId: string | null) => {
-    if (before === null) {
-      // Past the last open item in the destination section means right after it in the stored order:
-      // a ticked item keeps its place, so it can sit anywhere, including before the last open one.
-      const others = todos.filter((item) => item.id !== todo.id),
-        last = open.filter((item) => item.id !== todo.id && (item.section_id ?? null) === sectionId).at(-1);
-      before = last ? (others[others.indexOf(last) + 1]?.id ?? null) : null;
-    }
+    if (before === null) before = endOfSectionBefore(todos, open, todo.id, sectionId);
     return change(() => api.movePlannerTodo(todo.id, todo.revision, before, sectionId));
   };
 
   const move = (todo: PlannerTodo, offset: -1 | 1) => {
     const sectionId = todo.section_id ?? null;
-    const sectionOpen = open.filter((item) => (item.section_id ?? null) === sectionId);
-    const index = sectionOpen.findIndex((item) => item.id === todo.id);
-    if (index < 0 || (offset === -1 && index === 0) || (offset === 1 && index === sectionOpen.length - 1)) return;
-    const before = offset === -1 ? sectionOpen[index - 1].id : (sectionOpen[index + 2]?.id ?? null);
+    const before = stepBefore(openInSection(open, sectionId), todo.id, offset);
+    if (before === undefined) return;
     void place(todo, before, sectionId).then(() =>
       viewRef.current?.querySelector<HTMLElement>(`[data-todo-id="${CSS.escape(todo.id)}"] .todo-handle`)?.focus(),
     );
   };
 
   const moveSectionBy = (section: PlannerTodoSection, offset: -1 | 1) => {
-    const index = sections.findIndex((item) => item.id === section.id);
-    if (index < 0 || (offset === -1 && index === 0) || (offset === 1 && index === sections.length - 1)) return;
-    const before = offset === -1 ? sections[index - 1].id : (sections[index + 2]?.id ?? null);
+    const before = stepBefore(sections, section.id, offset);
+    if (before === undefined) return;
     void change(() => api.movePlannerTodoSection(section.id, section.revision, before)).then(() =>
       viewRef.current
         ?.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(section.id)}"] .todo-section-handle`)
@@ -351,14 +308,10 @@ export function TodoView() {
     const source = open.find((item) => item.id === draggedId);
     const target = drop;
     clearDrag();
-    if (!source || source.id === todo.id) return;
-    const targetSectionId = todo.section_id ?? null;
-    const sectionOpen = open.filter((item) => (item.section_id ?? null) === targetSectionId);
-    const index = sectionOpen.findIndex((item) => item.id === todo.id);
-    const after = target?.id === todo.id ? target.after : false;
-    const before = after ? (sectionOpen[index + 1]?.id ?? null) : todo.id;
-    if (before === source.id && (source.section_id ?? null) === targetSectionId) return;
-    void place(source, before, targetSectionId);
+    if (!source) return;
+    const before = todoDropBefore(open, source, todo, target);
+    if (before === undefined) return;
+    void place(source, before, todo.section_id ?? null);
   };
 
   const dragOverSectionTarget = (event: DragEvent<HTMLElement>, sectionId: string | null) => {
@@ -403,17 +356,15 @@ export function TodoView() {
       const source = sections.find((item) => item.id === sourceId);
       const target = sectionDrop;
       clearDrag();
-      if (!source || source.id === sectionId) return;
-      const index = sections.findIndex((item) => item.id === sectionId);
-      const after = target?.id === sectionId ? target.after : false;
-      const before = after ? (sections[index + 1]?.id ?? null) : sectionId;
-      if (before === source.id) return;
+      if (!source) return;
+      const before = sectionDropBefore(sections, source, sectionId, target);
+      if (before === undefined) return;
       void change(() => api.movePlannerTodoSection(source.id, source.revision, before));
     }
   };
 
   const row = (todo: PlannerTodo) => {
-    const shown = describe(todo, taskById, epicById, lifecycles),
+    const shown = describeTodo(todo, taskById, epicById, lifecycles),
       complete = !!todo.completed_at,
       due = shown.task?.due_date && !complete ? dueLabel(shown.task.due_date, now) : null,
       todoSection = todo.section_id ? sectionById.get(todo.section_id) : null;

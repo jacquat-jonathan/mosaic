@@ -423,21 +423,22 @@ table 4072–4130; query subset 4148–4237.
   163–212) and panes and layout (`layout.ts`).
 - Reduce the 57 module-level `let`s (attention.ts 6, vault.ts 5, chat.ts 4) that make test
   resets fragile: put them in the store or behind a reset function the tests call.
-- **Outcome:** five commits. Nothing changes for users.
+- **Outcome:** five code commits and a docs commit. Nothing changes for users.
   - **Path helpers.** `parentOf`, `baseName`, `joinPath`, `uniquePath`, `topLevel` and `rangeBetween` moved from `state/vault.ts` to `ui/src/paths.ts`, which imports nothing. Their importers now import from `paths`. Four files that used only `parentOf` no longer reach the store graph at all. `vault.ts` no longer re-exports `remapPath`.
   - **Workspace split.** `state/workspace.ts` went from 880 to 723 lines.
     - `state/buffers.ts` holds the save pipeline's module state and helpers. It imports only `paths`, plus a type.
     - `state/layout.ts` holds the panes and layout, and imports nothing. `layoutRoot` sits behind `getLayoutRoot`/`setLayoutRoot`.
     - `readFor` stays in `workspace.ts`, because it uses `ipc/api`, which reaches the session store.
+    - This is a size and layering split, not a cycle fix: the store cycles below survive it.
     - The store itself isn't split, because its actions use both halves. Viewers, `sync` and `unsaved` import `Buffer`, `isOwnWriteEcho`, `FLUSH_MS` and `unsavedPaths` from `buffers`.
-  - **Chat types.** `ChatItem` moved to `state/chatTypes.ts`, so the chat ↔ transcript cycle is gone.
+  - **Chat types.** `ChatItem` moved to `state/chatTypes.ts`, so `transcript.ts` no longer imports `chat.ts` at all. That cycle was type-only, so it never existed at run time: the change tidies the graph without removing a run-time cycle.
   - **Test resets.** Attention, vault, chat, ui, layout and buffers each get a `reset…ForTests()`.
     - Generation guards are bumped, never rewound. Held promises are dropped and timers are cleared. A stored cancel is called. Everything else goes back to its initial value.
     - `paneSeq` is bumped, not reset, so it never reissues the id of a pane the store still holds.
     - Chat's `listening` is left as it is: its unlisten function isn't stored, and storing it would be a logic change.
     - The store tests call the resets in `beforeEach`, and no assertion changed.
     - There are 29 module-level `let`s in `state/`, not 57. The single `let`s in plannerChanges, runOnWatch, boardTask, releaseHistory, updates, vaultPreferences and vaultSession are left alone.
-  - **Cycle guard.** `scripts/import-graph.mjs` builds the graph of value imports. `importGraph.test.ts` checks that `paths`, `buffers`, `layout` and `chatTypes` reach no store, and that chat and transcript share no cycle. It pins no overall count.
+  - **Cycle guard.** `scripts/import-graph.mjs` builds the graph of value imports. `importGraph.test.ts` checks that `paths`, `buffers`, `layout` and `chatTypes` reach no store at run time, and that `transcript.ts` imports nothing from `chat.ts`, types included. It pins no overall count.
   - **What isn't untangled.** These cycles remain, and they're deliberate:
     - **Store cycles**, all calls made inside actions through `getState()`: vault ↔ workspace, ui ↔ workspace, journal ↔ vault, journal → vault → unsaved → journal, and workspace → sync → workspace. Breaking them would take lifecycle hooks. Those would make the order of side effects depend on who registers first. Unit tests would also run different code from the app. And `leaveWorkspace` can cancel a vault switch, so a hook would have to be able to cancel too.
     - **The UI's largest import cycle**, now 39 files instead of 43.

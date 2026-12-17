@@ -1,6 +1,6 @@
 // Keeps the modules split out of the stores free of them: the path helpers, the save pipeline, the
-// pane layout and the chat item types import no store, directly or not, and chat and its transcript
-// don't import each other. Type-only imports don't count (see scripts/import-graph.mjs).
+// pane layout and the chat item types import no store, directly or not (type-only imports don't count;
+// see scripts/import-graph.mjs), and the transcript doesn't import chat at all, not even its types.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -21,6 +21,12 @@ const isStore = (file: string) =>
 test.each(plain)("%s imports no store module, directly or not", (file) => {
   expect(graph.has(file)).toBe(true);
   expect([...reachable(graph, file)].filter(isStore)).toEqual([]);
+});
+
+test("the transcript imports nothing from chat, types included", () => {
+  // The chat item types live in chatTypes.ts so that this edge, type-only before, is gone too.
+  const text = readFileSync(path.join(root, "state/transcript.ts"), "utf8");
+  expect(text).not.toMatch(/from\s+["']\.\/chat["']|import\(\s*["']\.\/chat["']\s*\)/);
 });
 
 test("chat and its transcript are not in an import cycle together", () => {

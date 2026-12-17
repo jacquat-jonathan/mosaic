@@ -369,12 +369,13 @@ table 4072–4130; query subset 4148–4237.
     - handles occurrence replacements like core;
     - restores versions like core;
     - uses core's template starter text.
-  - **Still uncovered.** 17 commands stay `not_contracted`, each with its reason in the file:
+  - **Still uncovered.** 14 commands stay `not_contracted`, each with its reason in the file:
     - time-dependent: the reminder commands, `planner_summary`, `planner_activity`, `ai_activity`;
     - they need a failed rename: `fix_links`, `unfinished_renames`;
     - they depend on ranking: `similar_notes`, `unlinked_mentions`, `link_mention`;
-    - they generate documents: the iCal commands and `planner_export`;
-    - the owner's call, because matching core would visibly change the dev build: `proposal_base`, `tags`, `aliases`.
+    - they generate documents: the iCal commands and `planner_export`.
+
+    `proposal_base`, `tags` and `aliases` waited for the owner, because matching core visibly changes the dev build. They are now contracted (in #242), so 84 commands have scenarios, in 50 scenarios. The mock now returns the text a proposal was based on, so a stale proposal's review offers "What changed since"; counts each note once per tag, with front-matter tags, by count then name; and returns front-matter aliases.
 
     `outline` moves to `host_only`, because only the CLI and MCP call it. The `planner_tasks` scenarios compare lists within one column only: across columns core sorts differently from the mock, and the dev build's picker relies on the mock's order.
   - **A core bug, reported here and fixed in #241.** `vault_preferences` read `legacy_migrated` back as `true` even when `false` was stored (`api/vault_settings.rs`): it put a second `legacy_migrated` in the flattened `other` map, so the app got the key twice and kept the last. Core now reads the stored value, and `true` only for stored preferences without the key; a vault's first preferences and a rename's rewrite no longer store `false` (only the app's 0.17 copy writes the flag), and the `false`s Mosaic 0.22 to 1.1.1 stored that way become `true` once, as the app had read them (`Settings::upgraded`). The scenario compares the field again.

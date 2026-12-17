@@ -10,7 +10,7 @@ import { mockSession, emit } from "../events";
 import { files, storedPath, err, norm, hash, write, checkGeneration, fileEntries, notInMock } from "../files";
 import { track } from "../history";
 import { mockWorkflow, mockCarryOver, mockDays } from "../days";
-import { uniqueTags, mockPropsAndTags, mockQuery } from "../query";
+import { frontmatterStrings, mockFrontmatter, mockPropsAndTags, mockQuery } from "../query";
 import { vaultName, switchVault } from "../vault";
 
 /** The text layer of the mock vault's PDFs, page by page, which the core extracts while indexing. */
@@ -199,8 +199,7 @@ export const indexCommands = {
         outOf.set(p, out);
       }
       const title = (p: string) => p.split("/").pop()!.replace(/\.md$/, "");
-      const tagsOf = (p: string) =>
-        new Set(uniqueTags(mockPropsAndTags(files.get(p)!.content).tags).map((t) => t.toLowerCase()));
+      const tagsOf = (p: string) => new Set(mockPropsAndTags(files.get(p)!.content).tags.map((t) => t.toLowerCase()));
       const strip = (t: string) => t.replace(/!?\[\[[^\]]*\]\]|(^|\s)#[\w/-]+/g, " ");
       const wordsOf = (p: string) =>
         new Set(
@@ -309,7 +308,7 @@ export const indexCommands = {
         .replace(/\.(md|canvas|excalidraw)$/, ""),
       missing: false,
       // Each tag once whatever its case, as first written, like the core.
-      tags: kindOf(path) === "markdown" ? uniqueTags(mockPropsAndTags(files.get(path)!.content).tags) : [],
+      tags: kindOf(path) === "markdown" ? mockPropsAndTags(files.get(path)!.content).tags : [],
     }));
     const edges = new Map<string, GraphEdge>();
     const missing = new Map<string, string>();
@@ -338,15 +337,30 @@ export const indexCommands = {
     };
   },
   tags: async () => {
-    {
-      const counts = new Map<string, number>();
-      for (const f of files.values())
-        for (const m of f.content.matchAll(/(?:^|\s)#([\w/-]+)/g)) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
-      return [...counts].map(([tag, count]) => ({ tag, count }));
+    // Like core: each note counts once for a tag whatever its case, front-matter tags included; most
+    // used first, then by name compared byte for byte. (Core also counts canvas text cards' tags.)
+    const counts = new Map<string, { tag: string; count: number }>();
+    for (const [path, f] of files) {
+      if (kindOf(path) !== "markdown") continue;
+      for (const tag of mockPropsAndTags(f.content).tags) {
+        const key = tag.toLowerCase();
+        const entry = counts.get(key) ?? counts.set(key, { tag, count: 0 }).get(key)!;
+        entry.count += 1;
+      }
     }
+    return [...counts.values()].sort((a, b) => b.count - a.count || byText(a.tag, b.tag));
   },
   aliases: async () => {
-    return [];
+    // Like core: each note's front-matter `aliases` and `alias` (a list or one comma-separated
+    // string, `#` kept) with the note they name. Core doesn't order the notes; the mock goes by path.
+    const out: [string, string][] = [];
+    for (const path of [...files.keys()].filter((p) => kindOf(p) === "markdown").sort(byText)) {
+      const { props } = mockFrontmatter(files.get(path)!.content);
+      for (const [key, value] of Object.entries(props))
+        if (key === "aliases" || key === "alias")
+          for (const alias of frontmatterStrings(value, false)) out.push([alias, path]);
+    }
+    return out;
   },
   outline: async () => notInMock("outline"),
 } satisfies Partial<typeof commands>;

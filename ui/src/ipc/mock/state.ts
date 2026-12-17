@@ -51,7 +51,8 @@ class MockState {
   approveExistingWorkflows = true;
   /** The subjects of waiting runs, by run id: a record doesn't keep the selected text. */
   readonly waitingSubjects = new Map<number, RunSubject>();
-  readonly proposals: (Proposal & { content: string | null })[] = [];
+  /** Each with its proposed content and `base`, the file as the agent saw it (null: it didn't exist). */
+  readonly proposals: (Proposal & { content: string | null; base: string | null })[] = [];
   plannerRevision = 0;
   plannerId = 0;
   readonly plannerWorkSessions: PlannerWorkSession[] = [];

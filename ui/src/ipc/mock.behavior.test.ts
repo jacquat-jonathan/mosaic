@@ -163,7 +163,17 @@ describe("browser mock file and query behavior", () => {
     expect(await invoke<string>("version_content", { id: history[0].id })).toBeTypeOf("string");
     await invoke("restore_version", { path: "Coverage renamed.md", id: history[0].id, expectedHash: null });
     expect(await invoke<Array<unknown>>("tags")).toEqual(expect.any(Array));
+    // Like the core: front-matter aliases (none in the sample vault), each with the note it names.
     expect(await invoke<Array<unknown>>("aliases")).toEqual([]);
+    await invoke("create_file", {
+      path: "Coverage aliases.md",
+      content: '---\naliases: [Cover, "#c"]\n---\n',
+      root: "/mock/vault",
+    });
+    expect(await invoke<Array<unknown>>("aliases")).toEqual([
+      ["Cover", "Coverage aliases.md"],
+      ["#c", "Coverage aliases.md"],
+    ]);
     expect(await invoke<string>("absolute_path", { path: "Coverage renamed.md" })).toContain("Coverage renamed.md");
     await rejects("print_window", {}, "invalid");
     await rejects("open_in_default_app", { path: "Coverage renamed.md" }, "invalid");
@@ -1180,13 +1190,17 @@ describe("browser mock integrations", () => {
 
   it("covers proposal decisions, rules, bookmarks, vault creation and updater states", async () => {
     const createdId = mockPropose("Coverage proposal.md", "created", "tester");
+    const { content: welcome } = await invoke<{ content: string }>("read_file", { path: "Welcome.md" });
     const editedId = mockPropose("Welcome.md", "edited", "tester");
     const deletedId = mockPropose("Ideas.md", null, "tester");
     expect(await invoke("proposal_content", { id: createdId })).toBe("created");
     await rejects("proposal_content", { id: 99999 }, "not_found");
     expect(await invoke("proposal_base", { id: createdId })).toBeNull();
     expect(await invoke<Array<unknown>>("proposals", { includeDecided: false })).toHaveLength(3);
+    await rejects("proposal_base", { id: 99999 }, "not_found");
     await invoke("write_file", { path: "Welcome.md", content: "changed", expectedHash: null, root: "/mock/vault" });
+    // Like the core, the base stays the file as the agent saw it, for the review's "changed since" diff.
+    expect(await invoke("proposal_base", { id: editedId })).toBe(welcome);
     await rejects("accept_proposal", { id: editedId, force: false, content: null }, "conflict");
     await invoke("accept_proposal", { id: editedId, force: true, content: "override" });
     await invoke("accept_proposal", { id: createdId, force: false, content: "custom" });

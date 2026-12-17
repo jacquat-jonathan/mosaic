@@ -49,6 +49,28 @@ export function taskLifecycles(tasks: PlannerTask[], epics: PlannerEpic[]): Map<
   return resolved;
 }
 
+/**
+ * What the Board shows for `lifecycle`: the tasks in it, and the epics in it or holding one of
+ * those tasks.
+ */
+export function boardSlices(
+  rawEpics: PlannerEpic[],
+  rawTasks: PlannerTask[],
+  lifecycle: PlannerLifecycle,
+): { epics: PlannerEpic[]; tasks: PlannerTask[] } {
+  const taskLifecycle = taskLifecycles(rawTasks, rawEpics),
+    nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
+    nextEpics = rawEpics.filter(
+      (item) =>
+        (lifecycle === "active"
+          ? !item.archived_at && !item.trashed_at
+          : lifecycle === "archived"
+            ? !!item.archived_at && !item.trashed_at
+            : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
+    );
+  return { epics: nextEpics, tasks: nextTasks };
+}
+
 export function taskChildren(tasks: PlannerTask[]): Map<string, PlannerTask[]> {
   const children = new Map<string, PlannerTask[]>();
   for (const task of tasks) {
@@ -195,6 +217,34 @@ export function dropPlan(
         item.id !== dragged.id && siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
     );
   return { position, shifted };
+}
+
+/**
+ * The position a task moved to `status` in `epicId` is sent with: `requestedPosition` when there is
+ * one, else after the last of its siblings there (same epic, parent and status).
+ */
+export function statusMovePlan(
+  tasks: PlannerTask[],
+  task: PlannerTask,
+  epicId: string | null,
+  status: PlannerTaskStatus,
+  requestedPosition?: number,
+): number {
+  return (
+    requestedPosition ??
+    Math.max(
+      0,
+      ...tasks
+        .filter(
+          (item) =>
+            item.id !== task.id &&
+            item.epic_id === epicId &&
+            item.parent_id === task.parent_id &&
+            item.status === status,
+        )
+        .map((item) => item.position),
+    ) + 1024
+  );
 }
 
 function reorderByPosition<T extends { id: string; position: number }>(

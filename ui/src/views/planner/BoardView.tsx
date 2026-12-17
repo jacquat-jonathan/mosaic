@@ -53,6 +53,7 @@ import { isoDay, sessionHours } from "./calendarModel";
 import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
 import { describeRepeat } from "./taskRepeat";
 import {
+  boardSlices,
   descendantsFrom,
   dropPlan,
   filterLanes,
@@ -60,9 +61,9 @@ import {
   openSubtaskCount,
   PLANNER_STATUSES,
   reorderEpics,
+  statusMovePlan,
   swimlanes,
   taskChildren,
-  taskLifecycles,
 } from "./plannerModel";
 
 const DRAG_TYPE = BOARD_TASK_DRAG;
@@ -248,16 +249,7 @@ function AvailableBoardView() {
             api.plannerEpics(historical, trashed),
             api.plannerTasks(historical, trashed),
           ]),
-          taskLifecycle = taskLifecycles(rawTasks, rawEpics),
-          nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
-          nextEpics = rawEpics.filter(
-            (item) =>
-              (lifecycle === "active"
-                ? !item.archived_at && !item.trashed_at
-                : lifecycle === "archived"
-                  ? !!item.archived_at && !item.trashed_at
-                  : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
-          );
+          { epics: nextEpics, tasks: nextTasks } = boardSlices(rawEpics, rawTasks, lifecycle);
         if (!valid()) return;
         reloads.current?.applied(nextSummary.revision);
         setSummary(nextSummary);
@@ -418,20 +410,7 @@ function AvailableBoardView() {
     setError(null);
     try {
       let current = task;
-      const position =
-        requestedPosition ??
-        Math.max(
-          0,
-          ...tasks
-            .filter(
-              (item) =>
-                item.id !== task.id &&
-                item.epic_id === epicId &&
-                item.parent_id === task.parent_id &&
-                item.status === status,
-            )
-            .map((item) => item.position),
-        ) + 1024;
+      const position = statusMovePlan(tasks, task, epicId, status, requestedPosition);
       if (current.status === "done" && status !== "done")
         current = await api.reopenPlannerTask(current.id, current.revision);
       if (!mounted.current || root !== useVault.getState().vault?.root) return;

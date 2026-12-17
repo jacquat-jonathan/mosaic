@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import {
+  boardSlices,
   descendants,
   dropPlan,
   filterLanes,
@@ -8,6 +9,7 @@ import {
   openSubtaskCount,
   reorderEpics,
   reorderTasks,
+  statusMovePlan,
   subtaskProgress,
   swimlanes,
   taskChildren,
@@ -245,5 +247,70 @@ describe("dropPlan", () => {
   test("dropped before the last card, from earlier in the same column, the task goes between the last two", () => {
     const tasks = [at("x", 1024), at("a", 2048), at("b", 3072)];
     expect(dropPlan(tasks, tasks[2], tasks[0])).toEqual({ position: 2560, shifted: [] });
+  });
+});
+
+describe("statusMovePlan", () => {
+  const at = (id: string, position: number, extra: Partial<PlannerTask> = {}) => ({
+    ...task(id, "e", "p"),
+    position,
+    ...extra,
+  });
+
+  test("a requested position wins", () => {
+    expect(statusMovePlan([at("a", 5000)], at("x", 1), "e", "new", 7)).toBe(7);
+    expect(statusMovePlan([at("a", 5000)], at("x", 1), "e", "new", 0)).toBe(0);
+  });
+
+  test("otherwise the task goes after the last of its siblings in the target status", () => {
+    const moved = at("x", 9000, { status: "blocked" });
+    const tasks = [
+      at("a", 1024),
+      at("b", 3072),
+      moved,
+      at("other-epic", 8000, { epic_id: "f" }),
+      at("other-parent", 8000, { parent_id: "q" }),
+      at("other-status", 8000, { status: "done" }),
+    ];
+    expect(statusMovePlan(tasks, moved, "e", "new")).toBe(4096);
+    // The task itself is not its own sibling.
+    expect(statusMovePlan(tasks, moved, "e", "blocked")).toBe(1024);
+  });
+
+  test("an empty column, or one with only negative positions, starts at 1024", () => {
+    expect(statusMovePlan([], at("x", 1), null, "new")).toBe(1024);
+    expect(statusMovePlan([at("a", -2048)], at("x", 1), "e", "new")).toBe(1024);
+  });
+});
+
+describe("boardSlices", () => {
+  const stamp = "2026-10-13T12:00:00Z";
+  const epics = [
+    epic("live", 1),
+    { ...epic("shelved", 2), archived_at: stamp },
+    { ...epic("binned", 3), archived_at: stamp, trashed_at: stamp },
+  ];
+  const tasks = [
+    task("open", "live", null),
+    { ...task("done-and-archived", "live", null, "done"), archived_at: stamp },
+    task("in-shelved", "shelved", null),
+    { ...task("deleted", null, null), trashed_at: stamp },
+    task("in-binned", "binned", null),
+  ];
+  const slice = (lifecycle: "active" | "archived" | "trash") => {
+    const { epics: shown, tasks: listed } = boardSlices(epics, tasks, lifecycle);
+    return { epics: shown.map((item) => item.id), tasks: listed.map((item) => item.id) };
+  };
+
+  test("the active board shows active tasks and active epics", () => {
+    expect(slice("active")).toEqual({ epics: ["live"], tasks: ["open"] });
+  });
+
+  test("the archive also shows an active epic that holds an archived task", () => {
+    expect(slice("archived")).toEqual({ epics: ["live", "shelved"], tasks: ["done-and-archived", "in-shelved"] });
+  });
+
+  test("the trash shows trashed epics and the tasks in them or trashed themselves", () => {
+    expect(slice("trash")).toEqual({ epics: ["binned"], tasks: ["deleted", "in-binned"] });
   });
 });

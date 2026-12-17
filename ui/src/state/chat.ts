@@ -6,28 +6,7 @@ import { api, onChatEvent } from "../ipc/api";
 import { appendTranscriptEvent } from "./transcript";
 import { errorMessage, type ChatEvent } from "../ipc/types";
 import { vaultScope } from "./vaultStorage";
-
-export type ChatItem =
-  | {
-      kind: "user";
-      text: string;
-      agent: string | null;
-      context: string[];
-      selection: { path: string; text: string } | null;
-      model: string | null;
-    }
-  | { kind: "text"; text: string }
-  | {
-      kind: "tool";
-      id: string;
-      summary: string;
-      path: string | null;
-      writes: boolean;
-      error: string | null;
-      review: number | null;
-      done: boolean;
-    }
-  | { kind: "error"; text: string };
+import type { ChatItem } from "./chatTypes";
 
 export interface Conversation {
   id: string;

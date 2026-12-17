@@ -1,5 +1,5 @@
 import type { ChatEvent } from "../ipc/types";
-import type { ChatItem } from "./chat";
+import type { ChatItem } from "./chatTypes";
 
 /** Chats and saved workflow logs use the same visible events and tool outcomes. */
 export function appendTranscriptEvent(items: ChatItem[], event: ChatEvent): ChatItem[] {

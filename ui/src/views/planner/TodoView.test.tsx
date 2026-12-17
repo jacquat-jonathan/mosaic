@@ -639,3 +639,96 @@ describe("Board task picker grouping and filters", () => {
     expect(within(dialog).queryByLabelText("Filter by epic")).toBeNull();
   });
 });
+
+describe("to-do drag feedback", () => {
+  const transfer = (type: string) => {
+    const data = new Map<string, string>();
+    return {
+      types: [type],
+      setData: (kind: string, value: string) => data.set(kind, value),
+      getData: (kind: string) => data.get(kind) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+  };
+  const sectionOf = (title: string) =>
+    screen.getByRole("heading", { name: new RegExp(`^${title}`) }).closest("section") as HTMLElement;
+  /** jsdom has no DragEvent, so set where the pointer went by hand. */
+  const leave = (element: HTMLElement, relatedTarget: Element | null) => {
+    const event = createEvent.dragLeave(element);
+    Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+    fireEvent(element, event);
+  };
+
+  it("marks the dragged row and the row or section under it, and clears the marks on leave and drag end", async () => {
+    await mockCommands.plannerCreateTodoSection("Today", "");
+    for (const title of ["Alpha", "Bravo"]) await mockCommands.plannerCreateTodo({ title, task_id: null }, "");
+    render(<TodoView />);
+    await screen.findByText("Bravo");
+    const dataTransfer = transfer("application/x-mosaic-todo");
+
+    // Nothing is marked for a drag that didn't start here.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    expect(within(sectionOf("Today")).queryByText("Drop to move into Today")).toBeNull();
+
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    expect(dataTransfer.getData("application/x-mosaic-todo")).toBeTruthy();
+    expect(dataTransfer.effectAllowed).toBe("move");
+    expect(rowOf("Alpha").dataset.dragging).toBe("true");
+
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("move");
+    const empty = within(sectionOf("Today")).getByText("Drop to move into Today");
+    expect(empty.dataset.dropTarget).toBe("true");
+    expect((sectionOf("Today").querySelector(".todo-section-body") as HTMLElement).dataset.dropTarget).toBe("true");
+
+    // Over a row, the section mark moves to the row.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBe("before");
+    expect(within(sectionOf("Today")).queryByText("Drop to move into Today")).toBeNull();
+    // Over a section, the row mark goes.
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    leave(sectionOf("Today"), null);
+    expect(within(sectionOf("Today")).queryByText("Drop to move into Today")).toBeNull();
+
+    // Leaving a row for one of its own children keeps the mark; leaving it for elsewhere clears it.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    leave(rowOf("Bravo"), rowOf("Bravo").querySelector(".todo-main"));
+    expect(rowOf("Bravo").dataset.drop).toBe("before");
+    leave(rowOf("Bravo"), document.body);
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    fireEvent.dragEnd(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    expect(rowOf("Alpha").dataset.dragging).toBeUndefined();
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    // After the drag ends, dragging over marks nothing.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+  });
+
+  it("clears a section drag's marks on drag end, and ignores a section dragged over a to-do drop", async () => {
+    for (const title of ["One", "Two"]) await mockCommands.plannerCreateTodoSection(title, "");
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Two/ });
+    const dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    expect(dataTransfer.effectAllowed).toBe("move");
+    expect(sectionOf("Two").dataset.sectionDragging).toBe("true");
+    fireEvent.dragOver(sectionOf("One"), { dataTransfer });
+    expect(sectionOf("One").dataset.sectionDrop).toBe("before");
+    // The unsectioned group isn't a place for a section.
+    fireEvent.dragOver(sectionOf("To do"), { dataTransfer });
+    expect(sectionOf("To do").dataset.sectionDrop).toBeUndefined();
+    leave(sectionOf("One"), null);
+    expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
+    fireEvent.dragOver(sectionOf("One"), { dataTransfer });
+    fireEvent.dragEnd(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    expect(sectionOf("Two").dataset.sectionDragging).toBeUndefined();
+    expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
+  });
+});

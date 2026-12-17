@@ -423,7 +423,7 @@ table 4072–4130; query subset 4148–4237.
   163–212) and panes and layout (`layout.ts`).
 - Reduce the 57 module-level `let`s (attention.ts 6, vault.ts 5, chat.ts 4) that make test
   resets fragile: put them in the store or behind a reset function the tests call.
-- **Outcome:** five code commits and a docs commit. Nothing changes for users.
+- **Outcome:** nothing changes for users.
   - **Path helpers.** `parentOf`, `baseName`, `joinPath`, `uniquePath`, `topLevel` and `rangeBetween` moved from `state/vault.ts` to `ui/src/paths.ts`, which imports nothing. Their importers now import from `paths`. Four files that used only `parentOf` no longer reach the store graph at all. `vault.ts` no longer re-exports `remapPath`.
   - **Workspace split.** `state/workspace.ts` went from 880 to 723 lines.
     - `state/buffers.ts` holds the save pipeline's module state and helpers. It imports only `paths`, plus a type.

@@ -26,7 +26,8 @@ test.each(plain)("%s imports no store module, directly or not", (file) => {
 test("the transcript imports nothing from chat, types included", () => {
   // The chat item types live in chatTypes.ts so that this edge, type-only before, is gone too.
   const text = readFileSync(path.join(root, "state/transcript.ts"), "utf8");
-  expect(text).not.toMatch(/from\s+["']\.\/chat["']|import\(\s*["']\.\/chat["']\s*\)/);
+  // Any specifier that names state/chat: "./chat", "./chat.ts", "../state/chat"…
+  expect(text).not.toMatch(/["'](?:\.\/|(?:\.\.\/)+(?:src\/)?state\/)chat(?:\.tsx?)?["']/);
 });
 
 test("chat and its transcript are not in an import cycle together", () => {

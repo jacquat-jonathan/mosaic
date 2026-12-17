@@ -485,7 +485,7 @@ request.
     - `useTodoStorage` holds the collapsed sections and the Done toggle. Every storage write stays exactly where it was, including the one inside a `setState` updater.
   - **Effect order** is the same.
   - **Size:** `TodoView.tsx` goes from 1,222 to 1,042 lines, and the component from 811 to 722. `BoardTaskPicker` stays in the same file, because its logic moved and only its JSX would have been left to move.
-  - **Two keys for one idea:** `"__unassigned__"` (To-do) and `"__unassigned"` (Board and timeline) are left as they are. To-do's never leaves its file.
+  - **Two keys for one idea:** `"__unassigned__"` (To-do) and `"__unassigned"` (Board and timeline) are left as they are. To-do's never leaves the To-do view and its model.
 
 ## Step 12 — Small follow-ups (any time)
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../ipc/api";
 import { mockCommands, resetMock } from "../../ipc/mock";
@@ -434,5 +434,382 @@ describe("to-do sections and redesigned Board task picker", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Rename section Smoke tests" })).toBeNull());
     const inboxList = await screen.findByRole("list", { name: "To do" });
     expect(titles(inboxList)).toEqual(["Inbox task"]);
+  });
+});
+
+describe("to-do and section reordering edge cases", () => {
+  const transfer = (type: string) => {
+    const data = new Map<string, string>();
+    return {
+      types: [type],
+      setData: (kind: string, value: string) => data.set(kind, value),
+      getData: (kind: string) => data.get(kind) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+  };
+  /** jsdom has no layout: give the target a 40px box and put the pointer at `clientY`. */
+  const dragAt = (kind: "dragOver" | "drop", element: HTMLElement, dataTransfer: object, clientY: number) => {
+    vi.spyOn(element, "getBoundingClientRect").mockReturnValue({ top: 0, height: 40 } as DOMRect);
+    const event = createEvent[kind](element, { dataTransfer });
+    Object.defineProperty(event, "clientY", { value: clientY });
+    fireEvent(element, event);
+  };
+  const sectionOf = (title: string) =>
+    screen.getByRole("heading", { name: new RegExp(`^${title}`) }).closest("section") as HTMLElement;
+
+  it("drops a to-do after a row's lower half, and ignores drops that keep its place", async () => {
+    for (const title of ["Alpha", "Bravo", "Charlie"])
+      await mockCommands.plannerCreateTodo({ title, task_id: null }, "");
+    render(<TodoView />);
+    await screen.findByText("Charlie");
+    const list = screen.getByRole("list", { name: "To do" });
+
+    let dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    dragAt("dragOver", rowOf("Bravo"), dataTransfer, 30);
+    expect(rowOf("Bravo").dataset.drop).toBe("after");
+    fireEvent.drop(rowOf("Bravo"), { dataTransfer });
+    await waitFor(() => expect(titles(list)).toEqual(["Bravo", "Alpha", "Charlie"]));
+
+    const moved = vi.spyOn(api, "movePlannerTodo");
+    // Onto itself.
+    dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    fireEvent.dragOver(rowOf("Alpha"), { dataTransfer });
+    fireEvent.drop(rowOf("Alpha"), { dataTransfer });
+    // After the row right above it, or before the row right below it: the same place.
+    dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    dragAt("dragOver", rowOf("Bravo"), dataTransfer, 30);
+    fireEvent.drop(rowOf("Bravo"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    expect(moved).not.toHaveBeenCalled();
+
+    // Before the row right below it is sent (the core keeps it in place).
+    dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    dragAt("dragOver", rowOf("Charlie"), dataTransfer, 5);
+    expect(rowOf("Charlie").dataset.drop).toBe("before");
+    fireEvent.drop(rowOf("Charlie"), { dataTransfer });
+    await waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
+    expect(moved.mock.calls[0].slice(2, 4)).toEqual([
+      (await mockCommands.plannerTodos("")).find((todo) => todo.title === "Charlie")!.id,
+      null,
+    ]);
+    await waitFor(() => expect(titles(list)).toEqual(["Bravo", "Alpha", "Charlie"]));
+  });
+
+  it("moves a to-do to the end of a section that has items, by section drop or dropdown", async () => {
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+    for (const [title, section] of [
+      ["Inbox one", null],
+      ["Inbox two", null],
+      ["Today one", today.id],
+    ] as const)
+      await mockCommands.plannerCreateTodo({ title, task_id: null, section_id: section }, "");
+    render(<TodoView />);
+    await screen.findByText("Today one");
+    const dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(rowOf("Inbox one"), { dataTransfer });
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    fireEvent.drop(sectionOf("Today"), { dataTransfer });
+    await waitFor(() =>
+      expect(titles(screen.getByRole("list", { name: "Today" }))).toEqual(["Today one", "Inbox one"]),
+    );
+    fireEvent.change(screen.getByLabelText("Move Inbox two to section"), { target: { value: today.id } });
+    await waitFor(() =>
+      expect(titles(screen.getByRole("list", { name: "Today" }))).toEqual(["Today one", "Inbox one", "Inbox two"]),
+    );
+    // Moving within a section with the arrow keys keeps it there.
+    fireEvent.keyDown(screen.getByLabelText("Reorder Inbox two"), { key: "ArrowUp" });
+    await waitFor(() =>
+      expect(titles(screen.getByRole("list", { name: "Today" }))).toEqual(["Today one", "Inbox two", "Inbox one"]),
+    );
+  });
+
+  it("reorders sections by dragging their handle before or after another, and ignores drops that keep the order", async () => {
+    for (const title of ["One", "Two", "Three"]) await mockCommands.plannerCreateTodoSection(title, "");
+    const order = async () => (await mockCommands.plannerTodoSections("")).map((section) => section.title);
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Three/ });
+
+    let dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Three"), { dataTransfer });
+    expect(sectionOf("Three").dataset.sectionDragging).toBe("true");
+    dragAt("dragOver", sectionOf("One"), dataTransfer, 5);
+    expect(sectionOf("One").dataset.sectionDrop).toBe("before");
+    fireEvent.drop(sectionOf("One"), { dataTransfer });
+    await waitFor(async () => expect(await order()).toEqual(["Three", "One", "Two"]));
+    expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
+    expect(sectionOf("Three").dataset.sectionDragging).toBeUndefined();
+
+    dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Three"), { dataTransfer });
+    dragAt("dragOver", sectionOf("Two"), dataTransfer, 30);
+    expect(sectionOf("Two").dataset.sectionDrop).toBe("after");
+    fireEvent.drop(sectionOf("Two"), { dataTransfer });
+    await waitFor(async () => expect(await order()).toEqual(["One", "Two", "Three"]));
+
+    const moved = vi.spyOn(api, "movePlannerTodoSection");
+    // Onto itself: no drop indicator and no move.
+    dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    dragAt("dragOver", sectionOf("Two"), dataTransfer, 5);
+    expect(sectionOf("Two").dataset.sectionDrop).toBeUndefined();
+    fireEvent.drop(sectionOf("Two"), { dataTransfer });
+    // After the section right above it: the same place.
+    dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    dragAt("dragOver", sectionOf("One"), dataTransfer, 30);
+    fireEvent.drop(sectionOf("One"), { dataTransfer });
+    // The first section can't move up, nor the last one down.
+    fireEvent.keyDown(screen.getByLabelText("Reorder section One"), { key: "ArrowUp" });
+    fireEvent.keyDown(screen.getByLabelText("Reorder section Three"), { key: "ArrowDown" });
+    expect(moved).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByLabelText("Reorder section One"), { key: "ArrowDown" });
+    await waitFor(async () => expect(await order()).toEqual(["Two", "One", "Three"]));
+  });
+});
+
+describe("Board task picker grouping and filters", () => {
+  it("orders groups by epic position with Unassigned last, and searches titles, epics and statuses", async () => {
+    const zeta = await mockCommands.plannerCreateEpic({ title: "Zeta", description: "", color: "#f00" }, "");
+    const alpha = await mockCommands.plannerCreateEpic({ title: "Alpha", description: "", color: "#0f0" }, "");
+    await newTask("Loose end", null, "blocked");
+    await newTask("Write docs", alpha.id, "new");
+    await newTask("Fix crash", zeta.id, "in-progress");
+    await newTask("Plan launch", zeta.id, "new");
+    render(<TodoView />);
+    await screen.findByText(/Nothing to do yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Add from Board…" }));
+    const dialog = await screen.findByRole("dialog");
+    const groups = () =>
+      within(dialog)
+        .queryAllByRole("region")
+        .map((group) => group.getAttribute("aria-label"));
+    const shown = () => [...dialog.querySelectorAll(".todo-picker-title")].map((node) => node.textContent);
+    expect(groups()).toEqual(["Zeta", "Alpha", "Unassigned"]);
+    expect(shown()).toEqual(["Fix crash", "Plan launch", "Write docs", "Loose end"]);
+    const epicFilter = within(dialog).getByLabelText("Filter by epic") as HTMLSelectElement;
+    expect([...epicFilter.options].map((option) => option.textContent)).toEqual([
+      "All epics (4)",
+      "Zeta (2)",
+      "Alpha (1)",
+      "Unassigned (1)",
+    ]);
+    const chips = () =>
+      within(within(dialog).getByRole("group", { name: "Filter by status" }))
+        .getAllByRole("button")
+        .map((chip) => chip.textContent);
+    expect(chips()).toEqual(["All open 4", "New 2", "Blocked 1", "In progress 1"]);
+
+    const search = within(dialog).getByLabelText("Search tasks");
+    fireEvent.change(search, { target: { value: "  ALPHA " } });
+    expect(shown()).toEqual(["Write docs"]);
+    fireEvent.change(search, { target: { value: "unassigned" } });
+    expect(shown()).toEqual(["Loose end"]);
+    fireEvent.change(search, { target: { value: "in progress" } });
+    expect(shown()).toEqual(["Fix crash"]);
+    fireEvent.change(search, { target: { value: "nothing like this" } });
+    expect(within(dialog).getByText("No task matches your search or filters.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+
+    // The status chips count the chosen epic; a chip with none is hidden unless it is the one chosen.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Blocked/ }));
+    expect(shown()).toEqual(["Loose end"]);
+    fireEvent.change(epicFilter, { target: { value: zeta.id } });
+    expect(chips()).toEqual(["All open 2", "New 1", "Blocked 0", "In progress 1"]);
+    expect(within(dialog).getByText("No task matches your search or filters.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /All open/ }));
+    expect(chips()).toEqual(["All open 2", "New 1", "In progress 1"]);
+    fireEvent.change(epicFilter, { target: { value: "__unassigned__" } });
+    expect(shown()).toEqual(["Loose end"]);
+  });
+
+  it("hides the epic filter when every task is in one group", async () => {
+    await newTask("Only task", null);
+    render(<TodoView />);
+    await screen.findByText(/Nothing to do yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Add from Board…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Only task")).toBeTruthy();
+    expect(within(dialog).queryByLabelText("Filter by epic")).toBeNull();
+  });
+});
+
+describe("to-do drag feedback", () => {
+  const transfer = (type: string) => {
+    const data = new Map<string, string>();
+    return {
+      types: [type],
+      setData: (kind: string, value: string) => data.set(kind, value),
+      getData: (kind: string) => data.get(kind) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+  };
+  const sectionOf = (title: string) =>
+    screen.getByRole("heading", { name: new RegExp(`^${title}`) }).closest("section") as HTMLElement;
+  /** jsdom has no DragEvent, so set where the pointer went by hand. */
+  const leave = (element: HTMLElement, relatedTarget: Element | null) => {
+    const event = createEvent.dragLeave(element);
+    Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+    fireEvent(element, event);
+  };
+
+  it("marks the dragged row and the row or section under it, and clears the marks on leave and drag end", async () => {
+    await mockCommands.plannerCreateTodoSection("Today", "");
+    for (const title of ["Alpha", "Bravo"]) await mockCommands.plannerCreateTodo({ title, task_id: null }, "");
+    render(<TodoView />);
+    await screen.findByText("Bravo");
+    const dataTransfer = transfer("application/x-mosaic-todo");
+
+    // Nothing is marked for a drag that didn't start here.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    expect(within(sectionOf("Today")).queryByText("Drop to move into Today")).toBeNull();
+
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    expect(dataTransfer.getData("application/x-mosaic-todo")).toBeTruthy();
+    expect(dataTransfer.effectAllowed).toBe("move");
+    expect(rowOf("Alpha").dataset.dragging).toBe("true");
+
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("move");
+    const empty = within(sectionOf("Today")).getByText("Drop to move into Today");
+    expect(empty.dataset.dropTarget).toBe("true");
+    expect((sectionOf("Today").querySelector(".todo-section-body") as HTMLElement).dataset.dropTarget).toBe("true");
+
+    // Over a row, the section mark moves to the row.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBe("before");
+    expect(within(sectionOf("Today")).queryByText("Drop to move into Today")).toBeNull();
+    // Over a section, the row mark goes.
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    leave(sectionOf("Today"), null);
+    expect(within(sectionOf("Today")).queryByText("Drop to move into Today")).toBeNull();
+
+    // Leaving a row for one of its own children keeps the mark; leaving it for elsewhere clears it.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    leave(rowOf("Bravo"), rowOf("Bravo").querySelector(".todo-main"));
+    expect(rowOf("Bravo").dataset.drop).toBe("before");
+    leave(rowOf("Bravo"), document.body);
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    fireEvent.dragEnd(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    expect(rowOf("Alpha").dataset.dragging).toBeUndefined();
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    // After the drag ends, dragging over marks nothing.
+    fireEvent.dragOver(rowOf("Bravo"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+  });
+
+  it("clears a section drag's marks on drag end, and ignores a section dragged over a to-do drop", async () => {
+    for (const title of ["One", "Two"]) await mockCommands.plannerCreateTodoSection(title, "");
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Two/ });
+    const dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    expect(dataTransfer.effectAllowed).toBe("move");
+    expect(sectionOf("Two").dataset.sectionDragging).toBe("true");
+    fireEvent.dragOver(sectionOf("One"), { dataTransfer });
+    expect(sectionOf("One").dataset.sectionDrop).toBe("before");
+    // The unsectioned group isn't a place for a section.
+    fireEvent.dragOver(sectionOf("To do"), { dataTransfer });
+    expect(sectionOf("To do").dataset.sectionDrop).toBeUndefined();
+    leave(sectionOf("One"), null);
+    expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
+    fireEvent.dragOver(sectionOf("One"), { dataTransfer });
+    fireEvent.dragEnd(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    expect(sectionOf("Two").dataset.sectionDragging).toBeUndefined();
+    expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
+  });
+});
+
+describe("collapsed to-do sections", () => {
+  afterEach(() => localStorage.clear());
+  const toggleOf = (title: string) =>
+    within(screen.getByRole("heading", { name: new RegExp(`^${title}`) })).getByRole("button");
+
+  it("collapses sections, remembers them per vault, and opens one to add a to-do or show a drop", async () => {
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+    await mockCommands.plannerCreateTodo({ title: "Inbox item", task_id: null }, "");
+    await mockCommands.plannerCreateTodo({ title: "Today item", task_id: null, section_id: today.id }, "");
+    render(<TodoView />);
+    await screen.findByText("Today item");
+
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggleOf("Today"));
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Today item")).toBeNull();
+    fireEvent.click(toggleOf("To do"));
+    expect(screen.queryByText("Inbox item")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("mosaic:todo-sections-collapsed:/vault") ?? "[]").sort()).toEqual(
+      ["__none__", today.id].sort(),
+    );
+    fireEvent.click(toggleOf("To do"));
+    expect(screen.getByText("Inbox item")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("mosaic:todo-sections-collapsed:/vault") ?? "[]")).toEqual([today.id]);
+
+    cleanup();
+    render(<TodoView />);
+    await screen.findByText("Inbox item");
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Today item")).toBeNull();
+
+    // Dragging over a collapsed section marks its header.
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      types: ["application/x-mosaic-todo"],
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    const todaySection = toggleOf("Today").closest("section") as HTMLElement;
+    fireEvent.dragStart(rowOf("Inbox item"), { dataTransfer });
+    fireEvent.dragOver(todaySection, { dataTransfer });
+    expect((todaySection.querySelector(".todo-section-header") as HTMLElement).dataset.dropTarget).toBe("true");
+    fireEvent.dragEnd(rowOf("Inbox item"), { dataTransfer });
+    expect((todaySection.querySelector(".todo-section-header") as HTMLElement).dataset.dropTarget).toBeUndefined();
+
+    // Add in a collapsed section opens it, for good.
+    fireEvent.click(within(todaySection).getByRole("button", { name: "Add" }));
+    expect(screen.getByText("Today item")).toBeTruthy();
+    expect(screen.getByLabelText("New to-do in Today")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("mosaic:todo-sections-collapsed:/vault") ?? "[]")).toEqual([]);
+
+    // Another vault has its own.
+    fireEvent.click(toggleOf("Today"));
+    cleanup();
+    useVault.setState({ vault: { root: "/other", name: "Other" } } as never);
+    render(<TodoView />);
+    await screen.findByText("Today item");
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opens every section when the stored list can't be read", async () => {
+    localStorage.setItem("mosaic:todo-sections-collapsed:/vault", "{not json");
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+    await mockCommands.plannerCreateTodo({ title: "Today item", task_id: null, section_id: today.id }, "");
+    render(<TodoView />);
+    expect(await screen.findByText("Today item")).toBeTruthy();
+    cleanup();
+    localStorage.setItem("mosaic:todo-sections-collapsed:/vault", JSON.stringify({ id: today.id }));
+    render(<TodoView />);
+    expect(await screen.findByText("Today item")).toBeTruthy();
+    cleanup();
+    localStorage.setItem("mosaic:todo-sections-collapsed:/vault", JSON.stringify([today.id, 7]));
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Today/ });
+    expect(screen.queryByText("Today item")).toBeNull();
   });
 });

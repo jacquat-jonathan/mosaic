@@ -10,7 +10,7 @@ import { mockSession, emit } from "../events";
 import { files, storedPath, err, norm, hash, write, checkGeneration, fileEntries, notInMock } from "../files";
 import { track } from "../history";
 import { mockWorkflow, mockCarryOver, mockDays } from "../days";
-import { mockPropsAndTags, mockQuery } from "../query";
+import { frontmatterStrings, mockFrontmatter, mockPropsAndTags, mockQuery } from "../query";
 import { vaultName, switchVault } from "../vault";
 
 /** The text layer of the mock vault's PDFs, page by page, which the core extracts while indexing. */
@@ -351,7 +351,16 @@ export const indexCommands = {
     return [...counts.values()].sort((a, b) => b.count - a.count || byText(a.tag, b.tag));
   },
   aliases: async () => {
-    return [];
+    // Like core: each note's front-matter `aliases` and `alias` (a list or one comma-separated
+    // string, `#` kept) with the note they name. Core doesn't order the notes; the mock goes by path.
+    const out: [string, string][] = [];
+    for (const path of [...files.keys()].filter((p) => kindOf(p) === "markdown").sort(byText)) {
+      const { props } = mockFrontmatter(files.get(path)!.content);
+      for (const [key, value] of Object.entries(props))
+        if (key === "aliases" || key === "alias")
+          for (const alias of frontmatterStrings(value, false)) out.push([alias, path]);
+    }
+    return out;
   },
   outline: async () => notInMock("outline"),
 } satisfies Partial<typeof commands>;

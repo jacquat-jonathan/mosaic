@@ -163,7 +163,17 @@ describe("browser mock file and query behavior", () => {
     expect(await invoke<string>("version_content", { id: history[0].id })).toBeTypeOf("string");
     await invoke("restore_version", { path: "Coverage renamed.md", id: history[0].id, expectedHash: null });
     expect(await invoke<Array<unknown>>("tags")).toEqual(expect.any(Array));
+    // Like the core: front-matter aliases (none in the sample vault), each with the note it names.
     expect(await invoke<Array<unknown>>("aliases")).toEqual([]);
+    await invoke("create_file", {
+      path: "Coverage aliases.md",
+      content: '---\naliases: [Cover, "#c"]\n---\n',
+      root: "/mock/vault",
+    });
+    expect(await invoke<Array<unknown>>("aliases")).toEqual([
+      ["Cover", "Coverage aliases.md"],
+      ["#c", "Coverage aliases.md"],
+    ]);
     expect(await invoke<string>("absolute_path", { path: "Coverage renamed.md" })).toContain("Coverage renamed.md");
     await rejects("print_window", {}, "invalid");
     await rejects("open_in_default_app", { path: "Coverage renamed.md" }, "invalid");

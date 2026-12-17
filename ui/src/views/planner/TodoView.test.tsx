@@ -732,3 +732,84 @@ describe("to-do drag feedback", () => {
     expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
   });
 });
+
+describe("collapsed to-do sections", () => {
+  afterEach(() => localStorage.clear());
+  const toggleOf = (title: string) =>
+    within(screen.getByRole("heading", { name: new RegExp(`^${title}`) })).getByRole("button");
+
+  it("collapses sections, remembers them per vault, and opens one to add a to-do or show a drop", async () => {
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+    await mockCommands.plannerCreateTodo({ title: "Inbox item", task_id: null }, "");
+    await mockCommands.plannerCreateTodo({ title: "Today item", task_id: null, section_id: today.id }, "");
+    render(<TodoView />);
+    await screen.findByText("Today item");
+
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggleOf("Today"));
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Today item")).toBeNull();
+    fireEvent.click(toggleOf("To do"));
+    expect(screen.queryByText("Inbox item")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("mosaic:todo-sections-collapsed:/vault") ?? "[]").sort()).toEqual(
+      ["__none__", today.id].sort(),
+    );
+    fireEvent.click(toggleOf("To do"));
+    expect(screen.getByText("Inbox item")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("mosaic:todo-sections-collapsed:/vault") ?? "[]")).toEqual([today.id]);
+
+    cleanup();
+    render(<TodoView />);
+    await screen.findByText("Inbox item");
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Today item")).toBeNull();
+
+    // Dragging over a collapsed section marks its header.
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      types: ["application/x-mosaic-todo"],
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    const todaySection = toggleOf("Today").closest("section") as HTMLElement;
+    fireEvent.dragStart(rowOf("Inbox item"), { dataTransfer });
+    fireEvent.dragOver(todaySection, { dataTransfer });
+    expect((todaySection.querySelector(".todo-section-header") as HTMLElement).dataset.dropTarget).toBe("true");
+    fireEvent.dragEnd(rowOf("Inbox item"), { dataTransfer });
+    expect((todaySection.querySelector(".todo-section-header") as HTMLElement).dataset.dropTarget).toBeUndefined();
+
+    // Add in a collapsed section opens it, for good.
+    fireEvent.click(within(todaySection).getByRole("button", { name: "Add" }));
+    expect(screen.getByText("Today item")).toBeTruthy();
+    expect(screen.getByLabelText("New to-do in Today")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("mosaic:todo-sections-collapsed:/vault") ?? "[]")).toEqual([]);
+
+    // Another vault has its own.
+    fireEvent.click(toggleOf("Today"));
+    cleanup();
+    useVault.setState({ vault: { root: "/other", name: "Other" } } as never);
+    render(<TodoView />);
+    await screen.findByText("Today item");
+    expect(toggleOf("Today").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opens every section when the stored list can't be read", async () => {
+    localStorage.setItem("mosaic:todo-sections-collapsed:/vault", "{not json");
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+    await mockCommands.plannerCreateTodo({ title: "Today item", task_id: null, section_id: today.id }, "");
+    render(<TodoView />);
+    expect(await screen.findByText("Today item")).toBeTruthy();
+    cleanup();
+    localStorage.setItem("mosaic:todo-sections-collapsed:/vault", JSON.stringify({ id: today.id }));
+    render(<TodoView />);
+    expect(await screen.findByText("Today item")).toBeTruthy();
+    cleanup();
+    localStorage.setItem("mosaic:todo-sections-collapsed:/vault", JSON.stringify([today.id, 7]));
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Today/ });
+    expect(screen.queryByText("Today item")).toBeNull();
+  });
+});

@@ -573,3 +573,69 @@ describe("to-do and section reordering edge cases", () => {
     await waitFor(async () => expect(await order()).toEqual(["Two", "One", "Three"]));
   });
 });
+
+describe("Board task picker grouping and filters", () => {
+  it("orders groups by epic position with Unassigned last, and searches titles, epics and statuses", async () => {
+    const zeta = await mockCommands.plannerCreateEpic({ title: "Zeta", description: "", color: "#f00" }, "");
+    const alpha = await mockCommands.plannerCreateEpic({ title: "Alpha", description: "", color: "#0f0" }, "");
+    await newTask("Loose end", null, "blocked");
+    await newTask("Write docs", alpha.id, "new");
+    await newTask("Fix crash", zeta.id, "in-progress");
+    await newTask("Plan launch", zeta.id, "new");
+    render(<TodoView />);
+    await screen.findByText(/Nothing to do yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Add from Board…" }));
+    const dialog = await screen.findByRole("dialog");
+    const groups = () =>
+      within(dialog)
+        .queryAllByRole("region")
+        .map((group) => group.getAttribute("aria-label"));
+    const shown = () => [...dialog.querySelectorAll(".todo-picker-title")].map((node) => node.textContent);
+    expect(groups()).toEqual(["Zeta", "Alpha", "Unassigned"]);
+    expect(shown()).toEqual(["Fix crash", "Plan launch", "Write docs", "Loose end"]);
+    const epicFilter = within(dialog).getByLabelText("Filter by epic") as HTMLSelectElement;
+    expect([...epicFilter.options].map((option) => option.textContent)).toEqual([
+      "All epics (4)",
+      "Zeta (2)",
+      "Alpha (1)",
+      "Unassigned (1)",
+    ]);
+    const chips = () =>
+      within(within(dialog).getByRole("group", { name: "Filter by status" }))
+        .getAllByRole("button")
+        .map((chip) => chip.textContent);
+    expect(chips()).toEqual(["All open 4", "New 2", "Blocked 1", "In progress 1"]);
+
+    const search = within(dialog).getByLabelText("Search tasks");
+    fireEvent.change(search, { target: { value: "  ALPHA " } });
+    expect(shown()).toEqual(["Write docs"]);
+    fireEvent.change(search, { target: { value: "unassigned" } });
+    expect(shown()).toEqual(["Loose end"]);
+    fireEvent.change(search, { target: { value: "in progress" } });
+    expect(shown()).toEqual(["Fix crash"]);
+    fireEvent.change(search, { target: { value: "nothing like this" } });
+    expect(within(dialog).getByText("No task matches your search or filters.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+
+    // The status chips count the chosen epic; a chip with none is hidden unless it is the one chosen.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Blocked/ }));
+    expect(shown()).toEqual(["Loose end"]);
+    fireEvent.change(epicFilter, { target: { value: zeta.id } });
+    expect(chips()).toEqual(["All open 2", "New 1", "Blocked 0", "In progress 1"]);
+    expect(within(dialog).getByText("No task matches your search or filters.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /All open/ }));
+    expect(chips()).toEqual(["All open 2", "New 1", "In progress 1"]);
+    fireEvent.change(epicFilter, { target: { value: "__unassigned__" } });
+    expect(shown()).toEqual(["Loose end"]);
+  });
+
+  it("hides the epic filter when every task is in one group", async () => {
+    await newTask("Only task", null);
+    render(<TodoView />);
+    await screen.findByText(/Nothing to do yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Add from Board…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Only task")).toBeTruthy();
+    expect(within(dialog).queryByLabelText("Filter by epic")).toBeNull();
+  });
+});

@@ -337,22 +337,35 @@ export const indexCommands = {
     };
   },
   tags: async () => {
-    // Like core: each note counts once for a tag whatever its case, front-matter tags included; most
-    // used first, then by name compared byte for byte. (Core also counts canvas text cards' tags.)
-    const counts = new Map<string, { tag: string; count: number }>();
+    // Like core: a tag counts each note that carries it or a tag nested under it once (`area` counts
+    // `#area/work`), front-matter tags included, as `tag:` search finds them. Only tags a note carries
+    // are listed, spelled as most notes spell them (a tie goes to byte order). Most notes first, then
+    // by name compared byte for byte. (Core also counts canvas text cards' tags.)
+    const spellings = new Map<string, Map<string, number>>();
+    const notes = new Map<string, Set<string>>();
     for (const [path, f] of files) {
       if (kindOf(path) !== "markdown") continue;
       for (const tag of mockPropsAndTags(f.content).tags) {
         const key = tag.toLowerCase();
-        const entry = counts.get(key) ?? counts.set(key, { tag, count: 0 }).get(key)!;
-        entry.count += 1;
+        const spelled = spellings.get(key) ?? spellings.set(key, new Map()).get(key)!;
+        spelled.set(tag, (spelled.get(tag) ?? 0) + 1);
+        for (let i = key.indexOf("/"); ; i = key.indexOf("/", i + 1)) {
+          const counted = i < 0 ? key : key.slice(0, i);
+          (notes.get(counted) ?? notes.set(counted, new Set()).get(counted)!).add(path);
+          if (i < 0) break;
+        }
       }
     }
-    return [...counts.values()].sort((a, b) => b.count - a.count || byText(a.tag, b.tag));
+    return [...spellings]
+      .map(([key, spelled]) => ({
+        tag: [...spelled].sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))[0][0],
+        count: notes.get(key)!.size,
+      }))
+      .sort((a, b) => b.count - a.count || byText(a.tag, b.tag));
   },
   aliases: async () => {
     // Like core: each note's front-matter `aliases` and `alias` (a list or one comma-separated
-    // string, `#` kept) with the note they name. Core doesn't order the notes; the mock goes by path.
+    // string, `#` kept) with the note they name, by path, each note's aliases in order.
     const out: [string, string][] = [];
     for (const path of [...files.keys()].filter((p) => kindOf(p) === "markdown").sort(byText)) {
       const { props } = mockFrontmatter(files.get(path)!.content);

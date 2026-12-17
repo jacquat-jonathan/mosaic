@@ -330,7 +330,8 @@ write the annotation by hand.
 
 ## Links, aliases and moves
 
-- `list_aliases` lists every frontmatter alias and the note it names; `[[Alias]]` opens that note.
+- `list_aliases` lists every frontmatter alias and the note it names, by note path; `[[Alias]]` opens
+  that note, and where two notes share an alias, the one whose path sorts first.
 - `similar_notes` ranks notes related to a note (links either way, notes linked from the same note,
   shared link targets, links of links, shared tags, the same folder, distinctive shared words), each with
   its first line and the reasons. Notes on the same topic in other words don't rank: compare titles too.

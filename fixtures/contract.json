@@ -6184,7 +6184,51 @@
       ]
     },
     {
-      "name": "aliases are each note's front-matter aliases, with the note they name",
+      "name": "a tag counts the notes of its nested tags, once each, with the spelling most notes use",
+      "files": {
+        "Contract/Tags2/A.md": "#garden/roses\n",
+        "Contract/Tags2/B.md": "#garden #garden/herbs\n",
+        "Contract/Tags2/C.md": "#Recipe\n",
+        "Contract/Tags2/D.md": "#recipe\n",
+        "Contract/Tags2/E.md": "---\ntags: [recipe]\n---\n",
+        "Contract/Tags2/F.md": "#Soup\n",
+        "Contract/Tags2/G.md": "#soup #garden-tools\n"
+      },
+      "steps": [
+        {
+          "cmd": "tags",
+          "args": {},
+          "result": [
+            {
+              "tag": "recipe",
+              "count": 3
+            },
+            {
+              "tag": "Soup",
+              "count": 2
+            },
+            {
+              "tag": "garden",
+              "count": 2
+            },
+            {
+              "tag": "garden-tools",
+              "count": 1
+            },
+            {
+              "tag": "garden/herbs",
+              "count": 1
+            },
+            {
+              "tag": "garden/roses",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aliases are each note's front-matter aliases, with the note they name, by note path",
       "files": {
         "Contract/Aliases/A.md": "---\naliases: [Start, \"#1\", Front page]\n---\n# A\n",
         "Contract/Aliases/B.md": "---\nalias: Smith, John\n---\n",
@@ -6239,6 +6283,41 @@
           "cmd": "aliases",
           "args": {},
           "result": [
+            [
+              "Smith",
+              "Contract/Aliases/B.md"
+            ],
+            [
+              "John",
+              "Contract/Aliases/B.md"
+            ],
+            [
+              "Charlie",
+              "Contract/Aliases/C.md"
+            ],
+            [
+              "42",
+              "Contract/Aliases/C.md"
+            ]
+          ]
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Aliases/0.md",
+            "content": "---\naliases: [Zero]\n---\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "aliases",
+          "args": {},
+          "result": [
+            [
+              "Zero",
+              "Contract/Aliases/0.md"
+            ],
             [
               "Smith",
               "Contract/Aliases/B.md"

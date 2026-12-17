@@ -908,7 +908,8 @@ impl Index {
         *self.files.write().expect("fileset lock") = None;
     }
 
-    /// Every indexed path plus aliases, for link resolution.
+    /// Every indexed path plus aliases, for link resolution. Notes are read by path (byte order), so
+    /// where notes share an alias the first note by path wins, whatever order they were indexed in.
     pub fn file_set(&self) -> Result<Arc<FileSet>> {
         let version: i64 = self
             .conn
@@ -921,7 +922,7 @@ impl Index {
         }
         let mut stmt = self
             .conn
-            .prepare_cached("SELECT path, aliases FROM files")
+            .prepare_cached("SELECT path, aliases FROM files ORDER BY path")
             .map_err(sql_err)?;
         let rows: Vec<(String, String)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1888,22 +1889,90 @@ impl Index {
         })
     }
 
-    pub fn tags(&self) -> Result<Vec<TagCount>> {
+    /// Tags carried by the notes `keep` accepts, with counts: a tag counts each kept note that
+    /// carries it or a tag nested under it once (`area` counts `#area/work`), as `paths_with_tag`
+    /// finds them. Only tags a kept note carries are listed. Each is spelled as most kept notes
+    /// spell it, ties going to the first in byte order. Most notes first, then by byte order.
+    pub fn tag_counts(&self, keep: impl Fn(&str) -> bool) -> Result<Vec<TagCount>> {
+        /// Notes counted once each: rows come by path, so a note is new when it isn't the last one.
+        #[derive(Default)]
+        struct Notes {
+            count: usize,
+            last: usize,
+        }
+        impl Notes {
+            fn add(&mut self, note: usize) {
+                if self.last != note {
+                    self.last = note;
+                    self.count += 1;
+                }
+            }
+        }
         let mut stmt = self
             .conn
-            .prepare_cached(
-                "SELECT tag, COUNT(DISTINCT path) FROM tags GROUP BY key ORDER BY 2 DESC, 1",
-            )
+            .prepare_cached("SELECT path, tag, key FROM tags ORDER BY path")
             .map_err(sql_err)?;
-        stmt.query_map([], |r| {
-            Ok(TagCount {
-                tag: r.get(0)?,
-                count: r.get::<_, i64>(1)? as usize,
+        let mut rows = stmt.query([]).map_err(sql_err)?;
+        // Per key, the notes counted (its own and its nested tags') and the notes per spelling.
+        let mut notes: HashMap<String, Notes> = HashMap::new();
+        let mut spellings: HashMap<String, Vec<(String, Notes)>> = HashMap::new();
+        // Notes are numbered from 1 in path order; `keep` is asked once per note.
+        let (mut path, mut note, mut kept) = (String::new(), 0, false);
+        fn text<'r>(r: &'r rusqlite::Row, i: usize) -> Result<&'r str> {
+            r.get_ref(i)
+                .map_err(sql_err)?
+                .as_str()
+                .map_err(|e| sql_err(e.into()))
+        }
+        while let Some(r) = rows.next().map_err(sql_err)? {
+            let p = text(r, 0)?;
+            if note == 0 || p != path {
+                p.clone_into(&mut path);
+                note += 1;
+                kept = keep(p);
+            }
+            if !kept {
+                continue;
+            }
+            let (tag, key) = (text(r, 1)?, text(r, 2)?);
+            for (i, _) in key.match_indices('/').chain([(key.len(), "")]) {
+                match notes.get_mut(&key[..i]) {
+                    Some(n) => n.add(note),
+                    None => notes.entry(key[..i].to_string()).or_default().add(note),
+                }
+            }
+            let spelled = match spellings.get_mut(key) {
+                Some(s) => s,
+                None => spellings.entry(key.to_string()).or_default(),
+            };
+            match spelled.iter_mut().find(|(t, _)| t == tag) {
+                Some((_, n)) => n.add(note),
+                None => {
+                    let mut n = Notes::default();
+                    n.add(note);
+                    spelled.push((tag.to_string(), n));
+                }
+            }
+        }
+        let mut out: Vec<TagCount> = spellings
+            .into_iter()
+            .map(|(key, spelled)| {
+                let tag = spelled
+                    .into_iter()
+                    .max_by(|(a, an), (b, bn)| an.count.cmp(&bn.count).then_with(|| b.cmp(a)))
+                    .map(|(tag, _)| tag)
+                    .unwrap_or_default();
+                let count = notes.get(&key).map_or(0, |n| n.count);
+                TagCount { tag, count }
             })
-        })
-        .map_err(sql_err)?
-        .collect::<std::result::Result<_, _>>()
-        .map_err(sql_err)
+            .collect();
+        out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.cmp(&b.tag)));
+        Ok(out)
+    }
+
+    /// Tags over every note (see `tag_counts`).
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        self.tag_counts(|_| true)
     }
 
     /// Every checkbox task, in note order (for task queries in `crate::query`).
@@ -1951,18 +2020,6 @@ impl Index {
             .prepare_cached("SELECT path FROM files WHERE kind = 'markdown' ORDER BY path")
             .map_err(sql_err)?;
         stmt.query_map([], |r| r.get(0))
-            .map_err(sql_err)?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(sql_err)
-    }
-
-    /// Every (path, tag) pair, for counting tags over the notes a caller may see.
-    pub fn tag_rows(&self) -> Result<Vec<(String, String)>> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT path, tag FROM tags")
-            .map_err(sql_err)?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(sql_err)?
             .collect::<std::result::Result<_, _>>()
             .map_err(sql_err)
@@ -2025,11 +2082,13 @@ impl Index {
             .map_err(sql_err)
     }
 
-    /// Aliases of every note, for link completion in the UI.
+    /// Aliases of every note, for link completion and link resolution in the UI: notes by path
+    /// (byte order), each note's aliases in front-matter order. Where notes share an alias, the
+    /// first note by path wins, as in `file_set`.
     pub fn aliases(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self
             .conn
-            .prepare_cached("SELECT path, aliases FROM files WHERE aliases != '[]'")
+            .prepare_cached("SELECT path, aliases FROM files WHERE aliases != '[]' ORDER BY path")
             .map_err(sql_err)?;
         let rows: Vec<(String, String)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -2518,6 +2577,82 @@ pub(crate) mod tests {
         assert!(
             out.iter()
                 .any(|l| l.target == "Does not exist" && l.resolved.is_none())
+        );
+    }
+
+    /// An index over `files`, each indexed in the order given.
+    fn indexed_in_order(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault, Index) {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let mut idx = Index::in_memory().unwrap();
+        for (path, text) in files {
+            v.write(path, text, None).unwrap();
+            idx.update_path(&v, path).unwrap();
+        }
+        (d, v, idx)
+    }
+
+    fn tag_list(tags: Vec<TagCount>) -> Vec<(String, usize)> {
+        tags.into_iter().map(|t| (t.tag, t.count)).collect()
+    }
+
+    #[test]
+    fn tag_spelling_is_the_most_used_then_byte_order() {
+        let expected = [("plan".to_string(), 3), ("Beta".to_string(), 2)];
+        // The minority spelling indexed last, then first: the row order must not matter.
+        for order in [
+            ["Y.md", "Z.md", "X.md", "P.md", "Q.md"],
+            ["X.md", "Y.md", "Z.md", "Q.md", "P.md"],
+        ] {
+            let text = |p: &str| match p {
+                "X.md" => "#Plan",
+                "Y.md" | "Z.md" => "#plan",
+                "P.md" => "#beta",
+                _ => "#Beta",
+            };
+            let files: Vec<(&str, &str)> = order.iter().map(|p| (*p, text(p))).collect();
+            let (_d, _v, idx) = indexed_in_order(&files);
+            assert_eq!(tag_list(idx.tags().unwrap()), expected, "{order:?}");
+        }
+
+        // Only kept notes count and vote: a nested tag only a hidden note carries stays out of the
+        // list and of its visible parent's count, and the hidden spelling doesn't win.
+        let (_d, _v, idx) = indexed_in_order(&[
+            ("Open/V.md", "#top"),
+            ("Hidden/H.md", "#Top #top/secret"),
+            ("Hidden/I.md", "#Top"),
+        ]);
+        assert_eq!(
+            tag_list(idx.tag_counts(|p| !p.starts_with("Hidden/")).unwrap()),
+            [("top".to_string(), 1)]
+        );
+        assert_eq!(
+            tag_list(idx.tag_counts(|_| true).unwrap()),
+            [("Top".to_string(), 3), ("top/secret".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_shared_alias_resolves_to_the_first_note_by_path() {
+        let shared = "---\naliases: [Shared]\n---\n";
+        let (_d, v, mut idx) = indexed_in_order(&[("A.md", shared), ("B.md", shared)]);
+        // Editing A re-inserts its row after B's.
+        v.write("A.md", &format!("{shared}Edited.\n"), None)
+            .unwrap();
+        idx.update_path(&v, "A.md").unwrap();
+        assert_eq!(
+            idx.file_set()
+                .unwrap()
+                .resolve("Shared", None, false)
+                .as_deref(),
+            Some("A.md")
+        );
+        assert_eq!(
+            idx.aliases().unwrap(),
+            [
+                ("Shared".to_string(), "A.md".to_string()),
+                ("Shared".to_string(), "B.md".to_string())
+            ]
         );
     }
 

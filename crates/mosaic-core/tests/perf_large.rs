@@ -30,8 +30,9 @@ fn profile() -> Value {
     fixture["large"].clone()
 }
 
-/// `notes` notes in `folders` folders; each links to two others and every `alias_every`th note has
-/// a frontmatter alias, so aliases, backlinks and the graph have real work to do.
+/// `notes` notes in `folders` folders; each links to two others, carries a tag and a tag nested
+/// under it, and every `alias_every`th note has a frontmatter alias, so aliases, backlinks, the graph
+/// and tag counts have real work to do.
 fn write_vault(dir: &std::path::Path, notes: usize, folders: usize, alias_every: usize) {
     for i in 0..notes {
         let folder = dir.join(format!("f{}", i % folders));
@@ -42,10 +43,12 @@ fn write_vault(dir: &std::path::Path, notes: usize, folders: usize, alias_every:
             String::new()
         };
         let body = format!(
-            "{front}# Note {i}\n\nSee [[Note {}]] and [[Alias {}]]. #tag{}\n\n- [ ] task {i}\n",
+            "{front}# Note {i}\n\nSee [[Note {}]] and [[Alias {}]]. #tag{} #tag{}/sub{}\n\n- [ ] task {i}\n",
             (i * 7 + 1) % notes,
             (i / alias_every * alias_every + alias_every) % notes,
-            i % 20
+            i % 20,
+            i % 20,
+            i % 7
         );
         std::fs::write(folder.join(format!("Note {i}.md")), body).unwrap();
     }
@@ -79,6 +82,10 @@ fn bench_large_vault_whole_vault_operations() {
         timed(&format!("core.unfinished_renames_{notes}"), || {
             ws.files.unfinished_renames().unwrap()
         });
+        // The Tags pane reloads on every vault revision; a tag counts its nested tags' notes.
+        let tags = timed(&format!("core.tags_{notes}"), || ws.tags().unwrap());
+        assert_eq!(tags.len(), 20 + 20 * 7);
+        assert_eq!(tags[0].count, notes / 20);
 
         // A save commits a write, so the next link lookup rebuilds the cached link-resolution set.
         let target = "f1/Note 1.md";

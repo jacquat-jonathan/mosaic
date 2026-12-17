@@ -1452,19 +1452,19 @@ fn tag_counts_leave_out_notes_hidden_from_agents() {
     let w = w
         .with_agent_rules(vec![rule("Secret", Access::Hidden)])
         .with_source(Source::Agent);
-    let mut counts: Vec<(String, usize)> = w
+    let counts: Vec<(String, usize)> = w
         .tags()
         .unwrap()
         .into_iter()
         .map(|t| (t.tag, t.count))
         .collect();
-    counts.sort();
-    // A tag counts its nested tags' notes too (`area` has A and B), as `paths_with_tag` does.
+    // A tag counts its nested tags' notes too (`area` has A and B), as `paths_with_tag` does, and
+    // the list is in the usual order: most notes first, then by byte order.
     assert_eq!(
         counts,
         [
-            ("Solo".to_string(), 1),
             ("area".to_string(), 2),
+            ("Solo".to_string(), 1),
             ("area/home".to_string(), 1),
             ("area/work".to_string(), 1),
         ]
@@ -1472,6 +1472,74 @@ fn tag_counts_leave_out_notes_hidden_from_agents() {
     for (tag, count) in &counts {
         assert_eq!(w.paths_with_tag(tag).unwrap().len(), *count, "{tag}");
     }
+}
+
+#[test]
+fn tag_counts_match_what_a_click_finds_with_and_without_hidden_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    for (p, c) in [
+        ("Open/A.md", "#a"),
+        ("Open/B.md", "#a #b #area/work"),
+        ("Open/E.md", "#area"),
+        ("Open/F.md", "#plan"),
+        ("Secret/C.md", "#b #PLAN #secret #a/hidden"),
+        ("Secret/D.md", "#b #PLAN"),
+    ] {
+        let full = dir.path().join(p);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, c).unwrap();
+    }
+    let w = Workspace::new(
+        Vault::open(dir.path()).unwrap(),
+        Index::in_memory().unwrap(),
+    );
+    w.sync(|_, _| {}).unwrap();
+    let w = w.with_agent_rules(vec![rule("Secret", Access::Hidden)]);
+    let counts = |w: &Workspace| -> Vec<(String, usize)> {
+        let counts: Vec<(String, usize)> = w
+            .tags()
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.tag, t.count))
+            .collect();
+        // The number shown is the number a click on the tag finds, under the same rules.
+        for (tag, count) in &counts {
+            assert_eq!(w.paths_with_tag(tag).unwrap().len(), *count, "{tag}");
+        }
+        counts
+    };
+    let owned = |v: &[(&str, usize)]| -> Vec<(String, usize)> {
+        v.iter().map(|(t, n)| (t.to_string(), *n)).collect()
+    };
+
+    // The app sees everything: `a` counts `#a/hidden`, `area` counts `#area/work`, each note once,
+    // and `PLAN` (two notes) beats `plan` (one). Ties go by byte order, capitals first.
+    let w = w.with_source(Source::App);
+    assert_eq!(
+        counts(&w),
+        owned(&[
+            ("PLAN", 3),
+            ("a", 3),
+            ("b", 3),
+            ("area", 2),
+            ("a/hidden", 1),
+            ("area/work", 1),
+            ("secret", 1),
+        ])
+    );
+
+    // An agent sees neither the hidden notes' tags nor their spelling, and the list is still sorted.
+    let w = w.with_source(Source::Agent);
+    assert_eq!(
+        counts(&w),
+        owned(&[
+            ("a", 2),
+            ("area", 2),
+            ("area/work", 1),
+            ("b", 1),
+            ("plan", 1),
+        ])
+    );
 }
 
 fn lock(dir: &std::path::Path, locked: bool) {

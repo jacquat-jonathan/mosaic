@@ -32,6 +32,7 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
+import { useCalendarSubscriptions } from "./useCalendarSubscriptions";
 import { useResizeQueue } from "./useResizeQueue";
 import { viewerZone } from "./zonedTime";
 import {
@@ -234,29 +235,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     const subscription = onPlannerReload(root, () => void load());
     return () => subscription.stop();
   }, [root, load]);
-  const refreshSubscriptions = useCallback(
-    async (force = false) => {
-      if (!current()) return;
-      try {
-        await api.refreshCalendarSubscriptions(force);
-        if (current()) await load();
-      } catch (reason) {
-        if (current()) setError(errorMessage(reason));
-      }
-    },
-    [load, current],
-  );
-  useEffect(() => {
-    if (!root) return;
-    void refreshSubscriptions(false);
-    const timer = window.setInterval(() => void refreshSubscriptions(false), 300000);
-    const focus = () => void refreshSubscriptions(false);
-    window.addEventListener("focus", focus);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", focus);
-    };
-  }, [root, refreshSubscriptions]);
+  // Subscribed calendars refresh now, every five minutes and when the window gets focus.
+  const refreshSubscriptions = useCalendarSubscriptions({ root, current, load, setError });
   const setMode = (next: CalendarMode) => {
     if (next === mode) return;
     modeFocus.current = true;

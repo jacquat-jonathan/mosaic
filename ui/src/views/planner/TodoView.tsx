@@ -54,22 +54,9 @@ import {
 } from "./todoModel";
 import "./todoView.css";
 import { DRAG_TYPE, SECTION_DRAG_TYPE, useTodoDrag } from "./useTodoDrag";
-import { vaultStorageKey } from "../../state/vaultStorage";
+import { useTodoStorage } from "./useTodoStorage";
 
 const UNSECTIONED_KEY = "__none__";
-
-const doneOpenKey = (root: string) => vaultStorageKey("todo-done-open", root);
-const collapsedSectionsKey = (root: string) => vaultStorageKey("todo-sections-collapsed", root);
-
-function readCollapsed(root: string): Set<string> {
-  try {
-    const raw = localStorage.getItem(collapsedSectionsKey(root));
-    const parsed = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
 
 /**
  * The to-do list: what to do next, in your own order and optional custom sections. Free to-dos sit
@@ -107,9 +94,7 @@ export function TodoView() {
     dragOverSectionTarget,
     startSectionDrag,
   } = useTodoDrag();
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed(root)),
-    [doneOpen, setDoneOpen] = useState(() => localStorage.getItem(doneOpenKey(root)) !== "false"),
-    [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date());
   const pickReturn = useRef<HTMLButtonElement>(null),
     addInput = useRef<HTMLInputElement>(null),
     newSectionInput = useRef<HTMLInputElement>(null),
@@ -145,9 +130,8 @@ export function TodoView() {
   useEffect(() => {
     void load();
   }, [load]);
-  useEffect(() => {
-    setCollapsed(readCollapsed(root));
-  }, [root]);
+  // Called here so that its effect (re-read the collapsed sections) keeps its place, right after the load.
+  const { collapsed, toggleSectionCollapsed, doneOpen, toggleDone } = useTodoStorage(root);
   useEffect(() => {
     if (draftSection && !sections.some((section) => section.id === draftSection)) setDraftSection(null);
   }, [sections, draftSection]);
@@ -270,20 +254,6 @@ export function TodoView() {
   const listedTasks = new Set(todos.map((todo) => todo.task_id));
   const setReminder = (todo: PlannerTodo, value: string | null) =>
     change(() => api.setPlannerTodoReminder(todo.id, todo.revision, value));
-
-  const toggleSectionCollapsed = (key: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      try {
-        localStorage.setItem(collapsedSectionsKey(root), JSON.stringify([...next]));
-      } catch {
-        /* Only for this session. */
-      }
-      return next;
-    });
-  };
 
   const dropOnTodo = (event: DragEvent<HTMLLIElement>, todo: PlannerTodo) => {
     if (!dragged && !event.dataTransfer.types.includes(DRAG_TYPE)) return;
@@ -631,16 +601,6 @@ export function TodoView() {
         )}
       </section>
     );
-  };
-
-  const toggleDone = () => {
-    const next = !doneOpen;
-    setDoneOpen(next);
-    try {
-      localStorage.setItem(doneOpenKey(root), String(next));
-    } catch {
-      /* Only for this session. */
-    }
   };
 
   const counts = [

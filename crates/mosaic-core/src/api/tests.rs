@@ -1452,19 +1452,19 @@ fn tag_counts_leave_out_notes_hidden_from_agents() {
     let w = w
         .with_agent_rules(vec![rule("Secret", Access::Hidden)])
         .with_source(Source::Agent);
-    let mut counts: Vec<(String, usize)> = w
+    let counts: Vec<(String, usize)> = w
         .tags()
         .unwrap()
         .into_iter()
         .map(|t| (t.tag, t.count))
         .collect();
-    counts.sort();
-    // A tag counts its nested tags' notes too (`area` has A and B), as `paths_with_tag` does.
+    // A tag counts its nested tags' notes too (`area` has A and B), as `paths_with_tag` does, and
+    // the list is in the usual order: most notes first, then by byte order.
     assert_eq!(
         counts,
         [
-            ("Solo".to_string(), 1),
             ("area".to_string(), 2),
+            ("Solo".to_string(), 1),
             ("area/home".to_string(), 1),
             ("area/work".to_string(), 1),
         ]
@@ -1475,7 +1475,6 @@ fn tag_counts_leave_out_notes_hidden_from_agents() {
 }
 
 #[test]
-#[ignore = "fixed in the next commit"]
 fn tag_counts_match_what_a_click_finds_with_and_without_hidden_folders() {
     let dir = tempfile::tempdir().unwrap();
     for (p, c) in [

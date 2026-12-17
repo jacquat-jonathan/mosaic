@@ -750,36 +750,12 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Tags with counts. With hidden folders, only notes agents can see are counted.
+    /// Tags with counts (see `Index::tag_counts`). With hidden folders, only notes agents can see
+    /// are counted, listed and spelled from.
     pub fn tags(&self) -> Result<Vec<TagCount>> {
         let visibility = self.visibility()?;
-        let all = self.reading().tags()?;
-        if !visibility.hides {
-            return Ok(all);
-        }
-        // One pass over the tag rows: each visible note counts for its tag and the tags above it
-        // (`area` counts `area/work`), as `paths_with_tag` does.
-        let mut paths: std::collections::HashMap<String, std::collections::HashSet<String>> =
-            std::collections::HashMap::new();
-        for (path, tag) in self.reading().tag_rows()? {
-            if !visibility.sees(&path) {
-                continue;
-            }
-            let tag = tag.to_lowercase();
-            for (i, _) in tag.match_indices('/').chain([(tag.len(), "")]) {
-                paths
-                    .entry(tag[..i].to_string())
-                    .or_default()
-                    .insert(path.clone());
-            }
-        }
-        Ok(all
-            .into_iter()
-            .filter_map(|t| {
-                let count = paths.get(&t.tag.to_lowercase()).map_or(0, |p| p.len());
-                (count > 0).then_some(TagCount { tag: t.tag, count })
-            })
-            .collect())
+        self.reading()
+            .tag_counts(|p| !visibility.hides || visibility.sees(p))
     }
 
     pub fn paths_with_tag(&self, tag: &str) -> Result<Vec<String>> {

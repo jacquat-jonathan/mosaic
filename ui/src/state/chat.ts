@@ -229,6 +229,25 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** A vault whose saved chats couldn't be read: nothing is saved for it until they can be. */
 let blocked: string | null = null;
 
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ * The chat event listener has no stored unlisten function, so it stays, and `listening` with it:
+ * clearing the flag alone would add a second listener the next time chats are listened to.
+ */
+export function resetChatForTests() {
+  // Timer: cleared.
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
+  // The rest: their initial values.
+  written.clear();
+  writtenDrafts = "{}";
+  blocked = null;
+}
+
 const savedForm = ({ draft: _draft, ...chat }: Conversation) => JSON.stringify(chat);
 const draftsOf = (chats: Record<string, Conversation>) =>
   JSON.stringify(Object.fromEntries(Object.values(chats).flatMap((c) => (c.draft ? [[c.id, c.draft]] : []))));

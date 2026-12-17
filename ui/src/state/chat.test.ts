@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { flushChats, useChat } from "./chat";
+import { flushChats, useChat, resetChatForTests } from "./chat";
 import { useVault } from "./vault";
 
 const root = "/vault";
@@ -22,6 +22,7 @@ const chat = (id: string, text: string) => ({
 });
 
 beforeEach(() => {
+  resetChatForTests();
   localStorage.clear();
   useChat.setState({ root: null, chats: {}, storageError: null });
   vi.useFakeTimers();

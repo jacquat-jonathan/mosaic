@@ -122,6 +122,24 @@ let refreshTicket = 0;
 let batching: { vault: VaultInfo | null; depth: number; pending: boolean } | null = null;
 let activationQueue: Promise<void> = Promise.resolve();
 
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ */
+export function resetVaultForTests() {
+  // Generation guards: bumped.
+  activationRequest++;
+  refreshTicket++;
+  // Held promises: dropped.
+  refreshRun = null;
+  activationQueue = Promise.resolve();
+  // The rest: its initial value.
+  batching = null;
+}
+
 export const useVault = create<VaultState>((set, get) => {
   const fail = (e: unknown) => {
     set({ error: errorMessage(e) });

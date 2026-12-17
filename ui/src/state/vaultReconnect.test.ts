@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
-import { useVault } from "./vault";
+import { useVault, resetVaultForTests } from "./vault";
 import { useWorkspace } from "./workspace";
 import type { Buffer } from "./buffers";
 import { useVaultPreferences } from "./vaultPreferences";
+import { resetLayoutForTests } from "./layout";
+import { resetBuffersForTests } from "./buffers";
 const draft: Buffer = {
   path: "draft.md",
   kind: "markdown",
@@ -17,6 +19,9 @@ const draft: Buffer = {
   version: 1,
 };
 beforeEach(() => {
+  resetVaultForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   useVault.setState({ vault: { root: "/vault", name: "Vault" }, offline: true });
   useWorkspace.setState({
     panes: [{ id: "p", tabs: ["draft.md"], active: "draft.md" }],

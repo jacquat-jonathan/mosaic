@@ -4,16 +4,20 @@ import { api } from "./ipc/api";
 import type { Entry } from "./ipc/types";
 import { startMenu } from "./menu";
 import { useSettings } from "./state/settings";
-import { useVault } from "./state/vault";
+import { useVault, resetVaultForTests } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
-import { AUTOSAVE_MS, isOwnWriteEcho, OWN_WRITE_ECHO_MS } from "./state/buffers";
+import { AUTOSAVE_MS, isOwnWriteEcho, OWN_WRITE_ECHO_MS, resetBuffersForTests } from "./state/buffers";
 import { startVaultSync } from "./sync";
+import { resetLayoutForTests } from "./state/layout";
 
 const ws = () => useWorkspace.getState();
 type Read = Awaited<ReturnType<typeof api.read>>;
 const entry = (path: string): Entry => ({ path, name: path, is_dir: false, kind: "markdown", size: 4, mtime: 1 });
 
 beforeEach(async () => {
+  resetVaultForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   useVault.setState({ vault: { root: "/v", name: "v" } as never, entries: [entry("Note.md"), entry("Other.md")] });
   await ws().restoreLayout("/v");
   useWorkspace.setState({ panes: [{ id: "p", tabs: [], active: null }], focused: "p", buffers: {} });

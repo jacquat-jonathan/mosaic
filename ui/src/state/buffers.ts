@@ -127,3 +127,19 @@ export function clearTimers() {
   for (const p of pipelines.values()) clearTimeout(p.timer);
   pipelines.clear();
 }
+
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ * The saves in flight that `pipelines` holds are dropped with it.
+ */
+export function resetBuffersForTests() {
+  // Timers: cleared, then the maps go back to empty.
+  for (const p of pipelines.values()) clearTimeout(p.timer);
+  pipelines.clear();
+  ownWrites.clear();
+  renameSources.clear();
+}

@@ -1,13 +1,15 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { useWorkspace } from "./workspace";
-import { AUTOSAVE_MS } from "./buffers";
-import { migrateLayout } from "./layout";
+import { AUTOSAVE_MS, resetBuffersForTests } from "./buffers";
+import { migrateLayout, resetLayoutForTests } from "./layout";
 import { api } from "../ipc/api";
 import { uniquePath } from "../paths";
 
 const ws = () => useWorkspace.getState();
 
 beforeEach(() => {
+  resetLayoutForTests();
+  resetBuffersForTests();
   useWorkspace.setState({ panes: [{ id: "p", tabs: [], active: null }], focused: "p", buffers: {}, direction: "row" });
 });
 

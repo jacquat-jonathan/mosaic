@@ -61,6 +61,22 @@ export function setLayoutRoot(root: string | null) {
   layoutRoot = root;
 }
 
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ * `paneSeq` counts like a generation: the workspace store keeps the pane ids it was given (its first
+ * pane is made when it loads), so a rewound count would hand out an id a pane already has.
+ */
+export function resetLayoutForTests() {
+  // Pane id counter: bumped.
+  paneSeq++;
+  // The rest: its initial value.
+  layoutRoot = null;
+}
+
 /** Keep pane weights well-conditioned after removing a split; a lone pane always owns the workspace. */
 export function normalizePaneSizes(panes: Pane[]): Pane[] {
   if (panes.length === 1) return [{ ...panes[0], size: 1 }];

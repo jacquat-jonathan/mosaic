@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import type { VaultInfo } from "../ipc/types";
-import { useUi } from "./ui";
+import { useUi, resetUiForTests } from "./ui";
 import { leaveWorkspace, startQuitGuard } from "./unsaved";
-import { useVault } from "./vault";
+import { useVault, resetVaultForTests } from "./vault";
 import { useVaultPreferences } from "./vaultPreferences";
 import { useWorkspace } from "./workspace";
-import { AUTOSAVE_MS, FLUSH_MS, RETRY_MS, type Buffer } from "./buffers";
+import { AUTOSAVE_MS, FLUSH_MS, RETRY_MS, type Buffer, resetBuffersForTests } from "./buffers";
+import { resetLayoutForTests } from "./layout";
 
 type Written = Awaited<ReturnType<typeof api.write>>;
 const ws = () => useWorkspace.getState();
@@ -43,6 +44,10 @@ function answer(ok: boolean) {
 }
 
 beforeEach(async () => {
+  resetVaultForTests();
+  resetUiForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   localStorage.clear();
   useVault.setState({ vault: vaultA, offline: false });
   await ws().restoreLayout("/a");

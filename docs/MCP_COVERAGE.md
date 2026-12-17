@@ -11,7 +11,7 @@ without a row here, or naming a tool that does not exist, fails the test.
 
 ## Conventions
 
-These follow the existing ~45 tools in `crates/mosaic-cli/src/mcp.rs`.
+These follow the existing tools in `crates/mosaic-cli/src/mcp/` (one module per area, each with its own router).
 
 **Names.** The tool name is the Rust fn name: `snake_case`, verb first, then the object
 (`list_files`, `create_planner_task`). Verbs in use:

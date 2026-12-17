@@ -54,12 +54,12 @@ import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
 import { describeRepeat } from "./taskRepeat";
 import {
   descendantsFrom,
+  dropPlan,
   filterLanes,
   openBlockers,
   openSubtaskCount,
   PLANNER_STATUSES,
   reorderEpics,
-  reorderTasks,
   swimlanes,
   taskChildren,
   taskLifecycles,
@@ -480,24 +480,7 @@ function AvailableBoardView() {
   };
   const dropBefore = async (target: PlannerTask, dragged: PlannerTask) => {
     if (!isCurrent() || busy.has(dragged.id) || dragged.archived_at) return;
-    const siblings = tasks.filter(
-        (item) =>
-          item.id !== dragged.id &&
-          item.epic_id === target.epic_id &&
-          item.parent_id === target.parent_id &&
-          item.status === target.status,
-      ),
-      // reorderTasks renumbers the column when there is no gap left before the target.
-      placed = reorderTasks(
-        [...siblings, { ...dragged, epic_id: target.epic_id, parent_id: target.parent_id, status: target.status }],
-        dragged.id,
-        target.id,
-      ),
-      position = placed.find((item) => item.id === dragged.id)!.position,
-      shifted = placed.filter(
-        (item) =>
-          item.id !== dragged.id && siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
-      );
+    const { position, shifted } = dropPlan(tasks, target, dragged);
     // Moving or renumbering the edited task gives it a new revision, which resets its editor. Asked before
     // anything is written, so Cancel leaves the column as it was.
     if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) return endDrag();

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import {
   descendants,
+  dropPlan,
   filterLanes,
   openBlockers,
   openSubtaskCount,
@@ -204,5 +205,45 @@ describe("filterLanes", () => {
       ["a", ["parent"]],
     ]);
     expect(ids(filterLanes(lanes, hierarchy, { epic: "a", search: "notes", status: "done" }))).toEqual([["a", []]]);
+  });
+});
+
+describe("dropPlan", () => {
+  const at = (id: string, position: number, status: PlannerTask["status"] = "new", epicId: string | null = "e") => ({
+    ...task(id, epicId, null, status),
+    position,
+  });
+  const ids = (tasks: PlannerTask[]) => tasks.map((item) => [item.id, item.position]);
+
+  test("a gap before the target gives the dropped task the middle position and moves no sibling", () => {
+    const tasks = [at("a", 1024), at("b", 2048), at("c", 3072), at("x", 500, "blocked"), at("other", 1536, "new", "f")];
+    const plan = dropPlan(tasks, tasks[1], tasks[3]);
+    expect(plan.position).toBe(1536);
+    expect(plan.shifted).toEqual([]);
+  });
+
+  test("with no gap left, the column is renumbered and the moved siblings are returned", () => {
+    const tasks = [at("a", 1), at("b", 2), at("c", 3), at("x", 9, "blocked")];
+    const plan = dropPlan(tasks, tasks[1], tasks[3]);
+    expect(plan.position).toBe(2048);
+    expect(ids(plan.shifted)).toEqual([
+      ["a", 1024],
+      ["b", 3072],
+      ["c", 4096],
+    ]);
+    // Only positions change: the siblings keep their epic, parent and status.
+    expect(plan.shifted.every((item) => item.epic_id === "e" && item.parent_id === null && item.status === "new")).toBe(
+      true,
+    );
+  });
+
+  test("dropped before the first card, the task goes one step before it", () => {
+    const tasks = [at("a", 1024), at("b", 2048), at("x", 0, "in-qa")];
+    expect(dropPlan(tasks, tasks[0], tasks[2])).toEqual({ position: 0, shifted: [] });
+  });
+
+  test("dropped before the last card, from earlier in the same column, the task goes between the last two", () => {
+    const tasks = [at("x", 1024), at("a", 2048), at("b", 3072)];
+    expect(dropPlan(tasks, tasks[2], tasks[0])).toEqual({ position: 2560, shifted: [] });
   });
 });

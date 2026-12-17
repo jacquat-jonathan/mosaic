@@ -167,6 +167,36 @@ export function reorderTasks(tasks: PlannerTask[], movedId: string, beforeId: st
   return reorderByPosition(tasks, movedId, beforeId);
 }
 
+/**
+ * Where a task dropped on `target`'s card lands: just before it, among the target's siblings (same
+ * epic, parent and status). `shifted` holds the siblings whose positions change, already renumbered.
+ */
+export function dropPlan(
+  tasks: PlannerTask[],
+  target: PlannerTask,
+  dragged: PlannerTask,
+): { position: number; shifted: PlannerTask[] } {
+  const siblings = tasks.filter(
+      (item) =>
+        item.id !== dragged.id &&
+        item.epic_id === target.epic_id &&
+        item.parent_id === target.parent_id &&
+        item.status === target.status,
+    ),
+    // reorderTasks renumbers the column when there is no gap left before the target.
+    placed = reorderTasks(
+      [...siblings, { ...dragged, epic_id: target.epic_id, parent_id: target.parent_id, status: target.status }],
+      dragged.id,
+      target.id,
+    ),
+    position = placed.find((item) => item.id === dragged.id)!.position,
+    shifted = placed.filter(
+      (item) =>
+        item.id !== dragged.id && siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
+    );
+  return { position, shifted };
+}
+
 function reorderByPosition<T extends { id: string; position: number }>(
   items: T[],
   movedId: string,

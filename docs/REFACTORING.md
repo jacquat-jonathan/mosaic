@@ -486,6 +486,22 @@ request.
   - **Effect order** is the same.
   - **Size:** `TodoView.tsx` goes from 1,222 to 1,042 lines, and the component from 811 to 722. `BoardTaskPicker` stays in the same file, because its logic moved and only its JSX would have been left to move.
   - **Two keys for one idea:** `"__unassigned__"` (To-do) and `"__unassigned"` (Board and timeline) are left as they are. To-do's never leaves the To-do view and its model.
+- **Outcome, Calendar (#240):**
+  - **Tests first.** A test-only commit covers the behaviour that had no test, and it passes on the old code:
+    - the stored view at mount, the fallback for an unknown value, and an `initialMode` winning over the stored one;
+    - an event resize showing before its write returns;
+    - subscriptions refreshing on mount, on focus and every 5 minutes, and stopping on unmount.
+  - **`calendarModel.ts`** gets the pure helpers, with tests:
+    - `localInstant`, `plusIsoDays` and `emptyRange`;
+    - `parseCalendarMode`, which parses the stored view;
+    - `withResizes`, the merge that shows pending resizes over loaded data.
+  - **Hooks**, each with its own tests:
+    - `useResizeQueue`: the resize queue, its refs and the effect that ends a resize on reload.
+    - `useCalendarSubscriptions`: the refresh on mount, every 5 minutes and on focus. Its import, export and toggle actions stay in the view, because they drive the editor focus, the overlay details and the import wizard's state.
+    - `useCalendarMode`: the view mode, with storage read and written at the same points and under the same global key.
+  - **Effect order** is unchanged.
+  - **Size:** `CalendarView.tsx` goes from 1,111 to 982 lines, and the component from 1,009 to 904. The drag DOM code was already in `MonthView`, `WeekView` and `UnscheduledTray`.
+- **Step 9 as a whole:** the three views lost about 400 lines, and the logic that moved out now has its own unit tests. The parts that share a lot of view state stay together, and each outcome above says why: Board's loading and selection, To-do's API drops and Calendar's import actions.
 
 ## Step 12 — Small follow-ups (any time)
 
@@ -504,7 +520,7 @@ request.
 | 6 | **Done** | #235 |
 | 7 | **Done** | #236 |
 | 8 | **Done** | #237 |
-| 9 | In progress (Board #238, To-do #239) | |
+| 9 | **Done** | #238, #239, #240 |
 | 10 | **Done** | #229 |
 | 11 | **Done** | #224 |
 | 12 | Ongoing | |

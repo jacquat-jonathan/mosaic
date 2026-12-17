@@ -35,7 +35,6 @@ import {
   type PlannerTaskStatus,
 } from "../../ipc/types";
 import { takeBoardTask, useBoardTask } from "../../state/boardTask";
-import { registerDraft } from "../../state/drafts";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
@@ -44,10 +43,10 @@ import { openEpicAsCanvas } from "../../state/epicCanvas";
 import { TimelineView } from "./TimelineView";
 import { TaskEditor, type TaskDraft } from "./TaskEditor";
 import { ReminderChip } from "./ReminderPicker";
-import { viewPath } from "../specialTabs";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
+import { useBoardDraftGuard } from "./useBoardDraftGuard";
 import { useEpicAutoScroll } from "./useEpicAutoScroll";
 import { isoDay, sessionHours } from "./calendarModel";
 import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
@@ -69,7 +68,6 @@ import {
 const DRAG_TYPE = BOARD_TASK_DRAG;
 const EPIC_DRAG_TYPE = "application/x-mosaic-planner-epic";
 const DEFAULT_EPIC_COLOR = "#6477d4";
-const BOARD = viewPath("board");
 export function BoardView() {
   const unavailable = useVault((state) => state.vault?.planner_unavailable);
   return unavailable ? (
@@ -140,19 +138,7 @@ function AvailableBoardView() {
     draft.current = next;
     setDrafting(!!next);
   }, []);
-  useEffect(() => {
-    if (!drafting) return;
-    const unregister = registerDraft(BOARD, () => draft.current?.leave() ?? Promise.resolve(true));
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => {
-      unregister();
-      window.removeEventListener("beforeunload", beforeUnload);
-    };
-  }, [drafting]);
+  useBoardDraftGuard(drafting, draft);
   const editing = () => !!draft.current?.dirty();
   /** True when the editor has no unsaved edits, or the person chose to discard them. */
   const leaveEditor = () => draft.current?.leave() ?? Promise.resolve(true);

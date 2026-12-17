@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useWorkspace, type Buffer } from "./workspace";
-import { useVault } from "./vault";
+import { useWorkspace } from "./workspace";
+import type { Buffer } from "./buffers";
+import { useVault, resetVaultForTests } from "./vault";
 import { api } from "../ipc/api";
+import { resetLayoutForTests } from "./layout";
+import { resetBuffersForTests } from "./buffers";
 const ws = () => useWorkspace.getState();
 const buffer: Buffer = {
   path: "Same.md",
@@ -19,6 +22,9 @@ function selectRoot(root: string) {
   useVault.setState({ vault: { ...useVault.getState().vault!, root } });
 }
 beforeEach(async () => {
+  resetVaultForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   localStorage.clear();
   selectRoot("/old");
   await ws().restoreLayout("/old");

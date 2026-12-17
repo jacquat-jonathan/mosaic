@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { api } from "../ipc/api";
 import { ConflictBar } from "./ConflictBar";
 

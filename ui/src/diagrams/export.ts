@@ -3,7 +3,7 @@
 
 import { api } from "../ipc/api";
 import { useWorkspace } from "../state/workspace";
-import { parentOf } from "../state/vault";
+import { parentOf } from "../paths";
 import type { CanvasDoc } from "../viewers/canvas/jsonCanvas";
 import { canvasToSvg } from "./canvasToSvg";
 

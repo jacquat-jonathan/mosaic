@@ -4,14 +4,20 @@ import { deletePath, duplicatePath, moveAllInto } from "../actions";
 import { api } from "../ipc/api";
 import { mockCommands } from "../ipc/mock";
 import type { VaultInfo } from "../ipc/types";
-import { useUi } from "./ui";
-import { useVault } from "./vault";
+import { useUi, resetUiForTests } from "./ui";
+import { useVault, resetVaultForTests } from "./vault";
+import { resetLayoutForTests } from "./layout";
+import { resetBuffersForTests } from "./buffers";
 
 const vaultA: VaultInfo = { root: "/a", name: "A", session: { root: "/a", generation: "1", vault_id: "a" } };
 const vaultB: VaultInfo = { root: "/b", name: "B", session: { root: "/b", generation: "2", vault_id: "b" } };
 type Renamed = Awaited<ReturnType<typeof api.rename>>;
 
 beforeEach(() => {
+  resetVaultForTests();
+  resetUiForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   useVault.setState({ vault: vaultA, entries: [] });
   vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
 });

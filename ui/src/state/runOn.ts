@@ -7,7 +7,8 @@ import { type Agent, type AgentRule, errorMessage, type RunSubject, type Subject
 import { useAttention } from "./attention";
 import { watchRunOn } from "./runOnWatch";
 import { type MenuItem, useUi } from "./ui";
-import { baseName, useVault } from "./vault";
+import { useVault } from "./vault";
+import { baseName } from "../paths";
 import { sessionGeneration, vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
 

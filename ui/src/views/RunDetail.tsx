@@ -6,7 +6,7 @@ import { api, onTesseraTranscript } from "../ipc/api";
 import { errorMessage, type RunTranscript, type SubjectRecord } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { openBoardTask } from "../state/boardTask";
-import type { ChatItem } from "../state/chat";
+import type { ChatItem } from "../state/chatTypes";
 import { useReview } from "../state/review";
 import { appendTranscriptEvent } from "../state/transcript";
 import { useUi } from "../state/ui";

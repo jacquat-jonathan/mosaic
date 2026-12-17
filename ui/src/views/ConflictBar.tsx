@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { useVault } from "../state/vault";
 import { api } from "../ipc/api";
 import { errorMessage } from "../ipc/types";

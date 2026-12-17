@@ -9,7 +9,8 @@ import { errorMessage, type PlannerTask } from "../ipc/types";
 import { epicCanvasName } from "../viewers/canvas/epicMerge";
 import { isSpecialTab } from "../views/specialTabs";
 import { useUi } from "./ui";
-import { baseName, joinPath, parentOf, useVault } from "./vault";
+import { useVault } from "./vault";
+import { baseName, joinPath, parentOf } from "../paths";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
 

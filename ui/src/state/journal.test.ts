@@ -13,7 +13,8 @@ import {
 } from "./journal";
 import { useUi } from "./ui";
 import { useVault } from "./vault";
-import { AUTOSAVE_MS, useWorkspace } from "./workspace";
+import { useWorkspace } from "./workspace";
+import { AUTOSAVE_MS } from "./buffers";
 
 const ws = () => useWorkspace.getState();
 type Read = Awaited<ReturnType<typeof api.read>>;

@@ -9,7 +9,8 @@ import { useSettings } from "./state/settings";
 import { modalOpen } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useVaultPreferences } from "./state/vaultPreferences";
-import { type Buffer, useWorkspace } from "./state/workspace";
+import { useWorkspace } from "./state/workspace";
+import type { Buffer } from "./state/buffers";
 
 /** What the menu can run on the Welcome screen, before a vault is open. */
 const WITHOUT_VAULT = new Set(["open-vault", "create-vault", "zoom-in", "zoom-out", "zoom-reset"]);

@@ -1,6 +1,6 @@
 import type { RunState } from "../design-system/patterns";
 import type { Agent, AgentRun, Proposal } from "../ipc/types";
-import { parentOf } from "../state/vault";
+import { parentOf } from "../paths";
 
 export function pendingForRun(run: AgentRun | undefined, pending: Proposal[]) {
   if (!run) return [];

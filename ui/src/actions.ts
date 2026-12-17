@@ -2,7 +2,7 @@
 
 import { treeDragActive } from "./dragOut";
 import { useUi } from "./state/ui";
-import { baseName, joinPath, parentOf, topLevel, uniquePath, useVault } from "./state/vault";
+import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import { kindOf } from "./ipc/kinds";
 import { api, pickFolder } from "./ipc/api";
@@ -14,7 +14,7 @@ import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
 import { CALENDAR_TAB } from "./views/specialTabs";
 import { markdownLinkFor, wikiSafe } from "./links";
-import { isSameOrInside, restBelow } from "./paths";
+import { isSameOrInside, restBelow, baseName, joinPath, parentOf, topLevel, uniquePath } from "./paths";
 
 /** Folder for a new note, per Settings › "New notes go in". */
 export function newNoteDir(): string {

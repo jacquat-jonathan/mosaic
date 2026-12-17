@@ -5,7 +5,8 @@ import { api } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { resolveLink } from "../links";
 import { useUi } from "../state/ui";
-import { parentOf, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
 import { type ConfluenceFlavor, type ConfluenceResult, splitFrontmatter, toConfluence } from "./confluence";
 

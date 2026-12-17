@@ -19,7 +19,8 @@ import {
   Network,
 } from "lucide-react";
 import { errorMessage, type Entry, type FileKind } from "../ipc/types";
-import { parentOf, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
 import { showMenuWhenReady, useUi, type MenuItem } from "../state/ui";
 import { runWorkflowItem } from "../state/runOn";

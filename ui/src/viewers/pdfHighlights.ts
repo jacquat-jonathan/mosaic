@@ -8,7 +8,8 @@
 
 import { api } from "../ipc/api";
 import { linkTextFor, markdownLinkFor, markdownUrlFor, wikiSafe } from "../links";
-import { baseName, parentOf, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { baseName, parentOf } from "../paths";
 import { vaultPrefs } from "../state/vaultPreferences";
 import { useWorkspace } from "../state/workspace";
 import type { Entry } from "../ipc/types";

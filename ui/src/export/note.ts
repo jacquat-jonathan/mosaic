@@ -13,7 +13,8 @@ import { parse as parseYaml } from "yaml";
 import { propertyText } from "./confluence";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { renderBlocksAll } from "../editor/blocks";
-import { useVault, parentOf } from "../state/vault";
+import { useVault } from "../state/vault";
+import { parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

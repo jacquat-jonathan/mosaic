@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useEffect, useId } from "react";
 import { useUi } from "../state/ui";
-import { useVault, parentOf, baseName } from "../state/vault";
+import { useVault } from "../state/vault";
+import { parentOf, baseName } from "../paths";
 import { useWorkspace } from "../state/workspace";
 import { displayName, kindIcon } from "./FileTree";
 import { Button, Dialog, TextField } from "../design-system/components";

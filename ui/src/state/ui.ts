@@ -321,6 +321,21 @@ useUi.subscribe((s, prev) => {
 let cancelPending: (() => void) | null = null;
 let latestRequest = 0;
 
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ */
+export function resetUiForTests() {
+  // The pending menu's listeners: removed through its stored function, then the handle reset.
+  cancelPending?.();
+  cancelPending = null;
+  // Request counter: bumped.
+  latestRequest++;
+}
+
 // Any other menu, picker or dialog taking the place of the overlays makes a pending request stale.
 useUi.subscribe((state, prev) => {
   if (state.menu !== prev.menu || state.picker !== prev.picker) cancelPending?.();

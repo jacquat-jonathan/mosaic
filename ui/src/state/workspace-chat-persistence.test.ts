@@ -1,12 +1,18 @@
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
-import { useWorkspace, migrateLayout } from "./workspace";
-import { useUi } from "./ui";
-import { useChat, chatGroup } from "./chat";
+import { useWorkspace } from "./workspace";
+import { migrateLayout, resetLayoutForTests } from "./layout";
+import { useUi, resetUiForTests } from "./ui";
+import { useChat, chatGroup, resetChatForTests } from "./chat";
 import { contextKind, viewPath } from "../views/specialTabs";
 import { api } from "../ipc/api";
+import { resetBuffersForTests } from "./buffers";
 
 let storage: Map<string, string>;
 beforeEach(() => {
+  resetChatForTests();
+  resetUiForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   storage = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => storage.get(k) ?? null,

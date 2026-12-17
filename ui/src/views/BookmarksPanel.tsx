@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Folder, ListFilter, Ellipsis, Plus, Search } from "lucide-react";
-import { baseName, parentOf, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { baseName, parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
 import { useUi, type MenuItem } from "../state/ui";
 import { kindOf } from "../ipc/kinds";

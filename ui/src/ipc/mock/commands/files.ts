@@ -208,7 +208,9 @@ export const filesCommands = {
   vaultPreferences: async () => {
     {
       const { DEFAULT_VAULT_PREFS } = await import("../../../state/vaultPreferences");
-      return { ...DEFAULT_VAULT_PREFS, ...M.vaultPreferences.get(M.mockRoot) };
+      const stored = M.vaultPreferences.get(M.mockRoot);
+      // Like core: stored preferences without legacy_migrated count as migrated.
+      return { ...DEFAULT_VAULT_PREFS, ...(stored && { legacy_migrated: true }), ...stored };
     }
   },
   setVaultPreferences: async (patch, generation) => {

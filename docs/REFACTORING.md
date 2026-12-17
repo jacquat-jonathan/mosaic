@@ -377,7 +377,7 @@ table 4072–4130; query subset 4148–4237.
     - the owner's call, because matching core would visibly change the dev build: `proposal_base`, `tags`, `aliases`.
 
     `outline` moves to `host_only`, because only the CLI and MCP call it. The `planner_tasks` scenarios compare lists within one column only: across columns core sorts differently from the mock, and the dev build's picker relies on the mock's order.
-  - **A possible core bug, reported and not recorded.** `vault_preferences` reads `legacy_migrated` back as `true` even when `false` is stored (`api/vault_settings.rs`, the flattened `other` map). The scenario leaves that field out.
+  - **A core bug, reported here and fixed in #241.** `vault_preferences` read `legacy_migrated` back as `true` even when `false` was stored (`api/vault_settings.rs`): it put a second `legacy_migrated` in the flattened `other` map, so the app got the key twice and kept the last. Core now reads the stored value, and `true` only for stored preferences without the key; a vault's first preferences and a rename's rewrite no longer store `false` (only the app's 0.17 copy writes the flag), and the `false`s Mosaic 0.22 to 1.1.1 stored that way become `true` once, as the app had read them (`Settings::upgraded`). The scenario compares the field again.
 
 ### Step 7 — Split the MCP server and the workflow runner (M–L, medium risk)
 

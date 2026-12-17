@@ -511,3 +511,147 @@ fn agents_cant_point_the_persons_new_files_where_they_cant_write() {
         .unwrap();
     assert_eq!(app.vault_preferences().unwrap().daily_folder, "Daily/Days");
 }
+
+/// The `legacy_migrated` values in `json`: Tauri sends the app a command's result as
+/// `serde_json::to_string` of it, and the UI's JSON parser keeps the last of two equal keys.
+fn legacy_migrated(json: &str) -> Vec<bool> {
+    json.match_indices("\"legacy_migrated\":")
+        .map(|(at, key)| json[at + key.len()..].starts_with("true"))
+        .collect()
+}
+
+/// `legacy_migrated` as the app and an agent read it, each sent once.
+fn migrated(ws: &Workspace) -> bool {
+    let app = ws.vault_preferences().unwrap();
+    assert!(!app.other.contains_key("legacy_migrated"));
+    let sent = legacy_migrated(&serde_json::to_string(&app).unwrap());
+    assert_eq!(sent, [app.legacy_migrated]);
+    let agent = ws.revised_vault_preferences().unwrap().value;
+    assert_eq!(
+        legacy_migrated(&serde_json::to_string(&agent).unwrap()),
+        sent
+    );
+    app.legacy_migrated
+}
+
+#[test]
+fn legacy_migrated_reads_back_as_stored_once() {
+    if !isolated("legacy_migrated_reads_back_as_stored_once") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    let root = ws.vault.root().to_path_buf();
+    let stored = || Settings::try_load().unwrap().vault_preferences[&root].clone();
+    let store = |value: serde_json::Value| {
+        Settings::update(|s| {
+            s.vault_preferences.insert(root.clone(), value);
+            true
+        })
+        .unwrap()
+    };
+    // No preferences yet: the app copies the per-app settings of Mosaic 0.17 in.
+    assert!(!migrated(&ws));
+    for (value, expected) in [
+        (json!({"legacy_migrated": false}), false),
+        (json!({"legacy_migrated": true}), true),
+        // Stored before the app recorded it: counts as migrated.
+        (json!({"link_style": "markdown"}), true),
+    ] {
+        store(value.clone());
+        assert_eq!(migrated(&ws), expected, "{value}");
+        // Other changes, by the app or an agent, keep it.
+        ws.set_vault_preferences(json!({"daily_folder": "Journal"}))
+            .unwrap();
+        assert_eq!(migrated(&ws), expected, "{value}");
+        let agent = Workspace::open(dir.path())
+            .unwrap()
+            .with_source(Source::Agent);
+        let revision = agent.revised_vault_preferences().unwrap().revision;
+        let changed = agent
+            .change_vault_preferences(json!({"daily_folder": "Days"}), &revision)
+            .unwrap();
+        assert_eq!(changed.value.legacy_migrated, expected, "{value}");
+        assert_eq!(migrated(&ws), expected, "{value}");
+        assert_eq!(
+            stored().get("legacy_migrated"),
+            value.get("legacy_migrated")
+        );
+        // An agent can't set it.
+        let e = agent
+            .change_vault_preferences(json!({"legacy_migrated": !expected}), &changed.revision)
+            .unwrap_err();
+        assert_eq!(e.code(), "invalid", "{value}");
+        assert_eq!(migrated(&ws), expected, "{value}");
+    }
+
+    // The app records it with its copy of the 0.17 settings.
+    store(json!({"legacy_migrated": false}));
+    ws.set_vault_preferences(json!({"daily_folder": "Daily", "legacy_migrated": true}))
+        .unwrap();
+    assert!(migrated(&ws));
+
+    // An agent's (or the CLI's) change to a vault with no preferences yet doesn't record `false`:
+    // they count as migrated, as before, and the app won't copy the 0.17 settings over it.
+    Settings::update(|s| s.vault_preferences.remove(&root).is_some()).unwrap();
+    let agent = Workspace::open(dir.path())
+        .unwrap()
+        .with_source(Source::Agent);
+    let revision = agent.revised_vault_preferences().unwrap().revision;
+    agent
+        .change_vault_preferences(json!({"daily_folder": "Journal"}), &revision)
+        .unwrap();
+    assert_eq!(stored().get("legacy_migrated"), None);
+    assert!(migrated(&ws));
+    // Nor does a rename that moves a folder the preferences name.
+    ws.files.create("Journal/Note.md", "n").unwrap();
+    ws.files.rename("Journal", "Days", true).unwrap();
+    assert_eq!(stored()["daily_folder"], "Days");
+    assert_eq!(stored().get("legacy_migrated"), None);
+    assert!(migrated(&ws));
+}
+
+/// Mosaic 0.22 to 1.1.1 stored `false` when an agent, the CLI or a rename created or rewrote the
+/// preferences, and sent the app `true` all the same: those become `true` once.
+#[test]
+fn a_legacy_migrated_false_stored_by_an_earlier_mosaic_reads_as_migrated() {
+    if !isolated("a_legacy_migrated_false_stored_by_an_earlier_mosaic_reads_as_migrated") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    let root = ws.vault.root().to_path_buf();
+    let file = std::path::PathBuf::from(std::env::var_os("MOSAIC_SETTINGS_DIR").unwrap())
+        .join(mosaic_core::settings::SETTINGS_FILE);
+    std::fs::write(
+        &file,
+        serde_json::to_vec(&json!({"vault_preferences": {
+            root.to_str().unwrap(): {"version": 1, "daily_folder": "Journal", "legacy_migrated": false},
+            other.path().to_str().unwrap(): {"legacy_migrated": true}
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(migrated(&ws));
+    // Saved with the next change; a `false` stored after that is read as it is.
+    ws.set_vault_preferences(json!({"link_style": "markdown"}))
+        .unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["legacy_migrated_checked"], true);
+    assert_eq!(
+        saved["vault_preferences"][root.to_str().unwrap()]["legacy_migrated"],
+        true
+    );
+    assert_eq!(
+        saved["vault_preferences"][root.to_str().unwrap()]["daily_folder"],
+        "Journal"
+    );
+    Settings::update(|s| {
+        s.vault_preferences
+            .insert(root.clone(), json!({"legacy_migrated": false}));
+        true
+    })
+    .unwrap();
+    assert!(!migrated(&ws));
+}

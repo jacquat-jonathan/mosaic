@@ -35,7 +35,6 @@ import {
   type PlannerTaskStatus,
 } from "../../ipc/types";
 import { takeBoardTask, useBoardTask } from "../../state/boardTask";
-import { registerDraft } from "../../state/drafts";
 import { runWorkflowItem } from "../../state/runOn";
 import { showMenuWhenReady, useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
@@ -44,30 +43,32 @@ import { openEpicAsCanvas } from "../../state/epicCanvas";
 import { TimelineView } from "./TimelineView";
 import { TaskEditor, type TaskDraft } from "./TaskEditor";
 import { ReminderChip } from "./ReminderPicker";
-import { viewPath } from "../specialTabs";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
-import { treeAutoScrollStep } from "../treeAutoScroll";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
+import { useBoardDrag } from "./useBoardDrag";
+import { useBoardDraftGuard } from "./useBoardDraftGuard";
+import { useEpicAutoScroll } from "./useEpicAutoScroll";
 import { isoDay, sessionHours } from "./calendarModel";
 import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
 import { describeRepeat } from "./taskRepeat";
 import {
+  boardSlices,
   descendantsFrom,
+  dropPlan,
+  filterLanes,
   openBlockers,
   openSubtaskCount,
   PLANNER_STATUSES,
   reorderEpics,
-  reorderTasks,
+  statusMovePlan,
   swimlanes,
   taskChildren,
-  taskLifecycles,
 } from "./plannerModel";
 
 const DRAG_TYPE = BOARD_TASK_DRAG;
 const EPIC_DRAG_TYPE = "application/x-mosaic-planner-epic";
 const DEFAULT_EPIC_COLOR = "#6477d4";
-const BOARD = viewPath("board");
 export function BoardView() {
   const unavailable = useVault((state) => state.vault?.planner_unavailable);
   return unavailable ? (
@@ -93,12 +94,19 @@ function AvailableBoardView() {
     [historyEpic, setHistoryEpic] = useState<PlannerEpic | null>(null),
     [todoNotice, setTodoNotice] = useState<string | null>(null),
     [columnPick, setColumnPick] = useState<{ title: string; tasks: PlannerTask[] } | null>(null),
-    [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null),
-    [draggedId, setDraggedId] = useState<string | null>(null),
-    [draggedEpicId, setDraggedEpicId] = useState<string | null>(null),
-    [epicDropTarget, setEpicDropTarget] = useState<string | null | undefined>(undefined),
-    [epicsBusy, setEpicsBusy] = useState(false),
-    [dropTarget, setDropTarget] = useState<string | null>(null),
+    [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null);
+  const {
+    draggedId,
+    setDraggedId,
+    draggedEpicId,
+    setDraggedEpicId,
+    epicDropTarget,
+    setEpicDropTarget,
+    dropTarget,
+    setDropTarget,
+    endDrag,
+  } = useBoardDrag();
+  const [epicsBusy, setEpicsBusy] = useState(false),
     // The board remounts per vault (SpecialView keys it by root), so loading once is enough.
     [collapsed, setCollapsed] = useState(() => loadCollapsedLanes(root)),
     [busy, setBusy] = useState(new Set<string>());
@@ -138,19 +146,7 @@ function AvailableBoardView() {
     draft.current = next;
     setDrafting(!!next);
   }, []);
-  useEffect(() => {
-    if (!drafting) return;
-    const unregister = registerDraft(BOARD, () => draft.current?.leave() ?? Promise.resolve(true));
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => {
-      unregister();
-      window.removeEventListener("beforeunload", beforeUnload);
-    };
-  }, [drafting]);
+  useBoardDraftGuard(drafting, draft);
   const editing = () => !!draft.current?.dirty();
   /** True when the editor has no unsaved edits, or the person chose to discard them. */
   const leaveEditor = () => draft.current?.leave() ?? Promise.resolve(true);
@@ -188,40 +184,8 @@ function AvailableBoardView() {
       retryFocus.current = false;
     }
   }, [loading, error]);
-  const boardScrollRef = useRef<HTMLDivElement>(null),
-    epicScrollFrame = useRef<number | null>(null),
-    epicScrollStep = useRef(0);
-  const stopEpicAutoScroll = () => {
-    epicScrollStep.current = 0;
-    if (epicScrollFrame.current !== null) cancelAnimationFrame(epicScrollFrame.current);
-    epicScrollFrame.current = null;
-  };
-  const epicAutoScrollFrame = () => {
-    epicScrollFrame.current = null;
-    const board = boardScrollRef.current,
-      step = epicScrollStep.current;
-    if (!board || step === 0) return;
-    const before = board.scrollTop;
-    board.scrollTop += step;
-    if (board.scrollTop === before) return;
-    epicScrollFrame.current = requestAnimationFrame(epicAutoScrollFrame);
-  };
-  const updateEpicAutoScroll = (clientY: number) => {
-    const board = boardScrollRef.current;
-    if (!board) return;
-    const bounds = board.getBoundingClientRect();
-    epicScrollStep.current = treeAutoScrollStep(clientY, bounds.top, bounds.bottom);
-    if (epicScrollStep.current === 0) return stopEpicAutoScroll();
-    if (epicScrollFrame.current === null) epicScrollFrame.current = requestAnimationFrame(epicAutoScrollFrame);
-  };
-  useEffect(
-    () => () => {
-      epicScrollStep.current = 0;
-      if (epicScrollFrame.current !== null) cancelAnimationFrame(epicScrollFrame.current);
-      epicScrollFrame.current = null;
-    },
-    [],
-  );
+  const boardScrollRef = useRef<HTMLDivElement>(null);
+  const { updateEpicAutoScroll, stopEpicAutoScroll } = useEpicAutoScroll(boardScrollRef);
   /** Clears what could hide a task in this epic. */
   const reveal = useCallback((epicId: string | null) => {
     setCollapsed((current) => {
@@ -247,16 +211,7 @@ function AvailableBoardView() {
             api.plannerEpics(historical, trashed),
             api.plannerTasks(historical, trashed),
           ]),
-          taskLifecycle = taskLifecycles(rawTasks, rawEpics),
-          nextTasks = rawTasks.filter((item) => taskLifecycle.get(item.id) === lifecycle),
-          nextEpics = rawEpics.filter(
-            (item) =>
-              (lifecycle === "active"
-                ? !item.archived_at && !item.trashed_at
-                : lifecycle === "archived"
-                  ? !!item.archived_at && !item.trashed_at
-                  : !!item.trashed_at) || nextTasks.some((task) => task.epic_id === item.id),
-          );
+          { epics: nextEpics, tasks: nextTasks } = boardSlices(rawEpics, rawTasks, lifecycle);
         if (!valid()) return;
         reloads.current?.applied(nextSummary.revision);
         setSummary(nextSummary);
@@ -334,20 +289,7 @@ function AvailableBoardView() {
   const selected = tasks.find((task) => task.id === selectedId) ?? null;
   const allLanes = useMemo(() => swimlanes(epics, tasks), [epics, tasks]);
   const hierarchy = useMemo(() => taskChildren(tasks), [tasks]);
-  const lanes = allLanes
-    .filter((lane) => !epicFilter || (epicFilter === "__unassigned" ? lane.id === null : lane.id === epicFilter))
-    .map((lane) => ({
-      ...lane,
-      tasks: lane.tasks.filter((task) => {
-        const needle = search.trim().toLowerCase();
-        if (!statusFilter && !needle) return true;
-        const family = [task, ...descendantsFrom(hierarchy, task.id)];
-        return (
-          (!statusFilter || family.some((item) => item.status === statusFilter)) &&
-          (!needle || family.some((item) => `${item.title}\n${item.description}`.toLowerCase().includes(needle)))
-        );
-      }),
-    }));
+  const lanes = filterLanes(allLanes, hierarchy, filters);
   const setTaskBusy = (id: string, on: boolean) =>
     setBusy((current) => {
       const next = new Set(current);
@@ -411,10 +353,6 @@ function AvailableBoardView() {
       return "keep" as const;
     return null;
   };
-  const endDrag = () => {
-    setDraggedId(null);
-    setDropTarget(null);
-  };
   const act = async (
     task: PlannerTask,
     epicId: string | null,
@@ -430,20 +368,7 @@ function AvailableBoardView() {
     setError(null);
     try {
       let current = task;
-      const position =
-        requestedPosition ??
-        Math.max(
-          0,
-          ...tasks
-            .filter(
-              (item) =>
-                item.id !== task.id &&
-                item.epic_id === epicId &&
-                item.parent_id === task.parent_id &&
-                item.status === status,
-            )
-            .map((item) => item.position),
-        ) + 1024;
+      const position = statusMovePlan(tasks, task, epicId, status, requestedPosition);
       if (current.status === "done" && status !== "done")
         current = await api.reopenPlannerTask(current.id, current.revision);
       if (!mounted.current || root !== useVault.getState().vault?.root) return;
@@ -492,24 +417,7 @@ function AvailableBoardView() {
   };
   const dropBefore = async (target: PlannerTask, dragged: PlannerTask) => {
     if (!isCurrent() || busy.has(dragged.id) || dragged.archived_at) return;
-    const siblings = tasks.filter(
-        (item) =>
-          item.id !== dragged.id &&
-          item.epic_id === target.epic_id &&
-          item.parent_id === target.parent_id &&
-          item.status === target.status,
-      ),
-      // reorderTasks renumbers the column when there is no gap left before the target.
-      placed = reorderTasks(
-        [...siblings, { ...dragged, epic_id: target.epic_id, parent_id: target.parent_id, status: target.status }],
-        dragged.id,
-        target.id,
-      ),
-      position = placed.find((item) => item.id === dragged.id)!.position,
-      shifted = placed.filter(
-        (item) =>
-          item.id !== dragged.id && siblings.find((sibling) => sibling.id === item.id)?.position !== item.position,
-      );
+    const { position, shifted } = dropPlan(tasks, target, dragged);
     // Moving or renumbering the edited task gives it a new revision, which resets its editor. Asked before
     // anything is written, so Cancel leaves the column as it was.
     if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) return endDrag();

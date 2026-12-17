@@ -453,6 +453,21 @@ table 4072–4130; query subset 4148–4237.
 21 `useState`). Move drag-and-drop, filtering and persistence into hooks or model files, the way
 `plannerModel.ts` and `calendarModel.ts` already do, and unit-test them there. One view per pull
 request.
+- **Outcome, Board (#238):**
+  - **`plannerModel.ts`** takes the pure maths, each with tests:
+    - `filterLanes`, which keeps a parent when a descendant matches (unlike the timeline's per-task `matchesFilters`);
+    - `dropPlan`, which returns the position and the renumbered siblings that the save and the unsaved-edits check use;
+    - `statusMovePlan`;
+    - `boardSlices`.
+  - **Three hooks** take the self-contained pieces, each with tests:
+    - `useEpicAutoScroll`, the epic edge auto-scroll and its cleanup;
+    - `useBoardDraftGuard`, draft registration and `beforeunload`;
+    - `useBoardDrag`, the four drag states and `endDrag`.
+
+    Each hook is called where its effect was declared, so effects run in the same order.
+  - **Size:** `BoardView.tsx` goes from 1,331 to 1,239 lines, and `AvailableBoardView` from 1,072 to 979.
+  - **Kept in the view:** `load`, selection, `choose` and focus retry, the mount effect, `act`, `moveEpic` and `futurePolicy` share the selected id and its refs, the draft, `mounted`, `loadVersion`, the retry refs and the loading state. Splitting them would need one owner for all of it, like Step 5's `useCanvasState`, and the gain didn't justify that here.
+  - **Counts:** the view has 19 `useState`, not the 20 this step's text gives, because that count included the `react` import line. The same applies to To-do (22, plus 6 in the picker) and Calendar (20).
 
 ## Step 12 — Small follow-ups (any time)
 
@@ -471,7 +486,7 @@ request.
 | 6 | **Done** | #235 |
 | 7 | **Done** | #236 |
 | 8 | **Done** | #237 |
-| 9 | Not started | |
+| 9 | In progress (Board #238) | |
 | 10 | **Done** | #229 |
 | 11 | **Done** | #224 |
 | 12 | Ongoing | |

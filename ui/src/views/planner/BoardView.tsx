@@ -47,8 +47,8 @@ import { ReminderChip } from "./ReminderPicker";
 import { viewPath } from "../specialTabs";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
-import { treeAutoScrollStep } from "../treeAutoScroll";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
+import { useEpicAutoScroll } from "./useEpicAutoScroll";
 import { isoDay, sessionHours } from "./calendarModel";
 import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
 import { describeRepeat } from "./taskRepeat";
@@ -190,40 +190,8 @@ function AvailableBoardView() {
       retryFocus.current = false;
     }
   }, [loading, error]);
-  const boardScrollRef = useRef<HTMLDivElement>(null),
-    epicScrollFrame = useRef<number | null>(null),
-    epicScrollStep = useRef(0);
-  const stopEpicAutoScroll = () => {
-    epicScrollStep.current = 0;
-    if (epicScrollFrame.current !== null) cancelAnimationFrame(epicScrollFrame.current);
-    epicScrollFrame.current = null;
-  };
-  const epicAutoScrollFrame = () => {
-    epicScrollFrame.current = null;
-    const board = boardScrollRef.current,
-      step = epicScrollStep.current;
-    if (!board || step === 0) return;
-    const before = board.scrollTop;
-    board.scrollTop += step;
-    if (board.scrollTop === before) return;
-    epicScrollFrame.current = requestAnimationFrame(epicAutoScrollFrame);
-  };
-  const updateEpicAutoScroll = (clientY: number) => {
-    const board = boardScrollRef.current;
-    if (!board) return;
-    const bounds = board.getBoundingClientRect();
-    epicScrollStep.current = treeAutoScrollStep(clientY, bounds.top, bounds.bottom);
-    if (epicScrollStep.current === 0) return stopEpicAutoScroll();
-    if (epicScrollFrame.current === null) epicScrollFrame.current = requestAnimationFrame(epicAutoScrollFrame);
-  };
-  useEffect(
-    () => () => {
-      epicScrollStep.current = 0;
-      if (epicScrollFrame.current !== null) cancelAnimationFrame(epicScrollFrame.current);
-      epicScrollFrame.current = null;
-    },
-    [],
-  );
+  const boardScrollRef = useRef<HTMLDivElement>(null);
+  const { updateEpicAutoScroll, stopEpicAutoScroll } = useEpicAutoScroll(boardScrollRef);
   /** Clears what could hide a task in this epic. */
   const reveal = useCallback((epicId: string | null) => {
     setCollapsed((current) => {

@@ -3,8 +3,9 @@ import type {
   CalendarWorkSession,
   EventOccurrence,
   PlannerCalendarRange,
+  PlannerEvent,
 } from "../../ipc/types";
-import { fromZoned, toZoned, viewerZone } from "./zonedTime";
+import { fromZoned, fromZonedHour, toZoned, viewerZone } from "./zonedTime";
 
 export type CalendarMode = "month" | "week" | "day";
 export type ResizeEdge = "start" | "end";
@@ -191,4 +192,68 @@ export function itemsOnDay(
     (show.sessions ? data.work_sessions.filter((item) => on(item.session)).length : 0) +
     (show.due ? data.due_markers.filter((item) => item.date === day).length : 0)
   );
+}
+/** The calendar view stored for next time: Month or Day view when stored, otherwise Week view. */
+export const parseCalendarMode = (value: string | null): CalendarMode =>
+  value === "month" || value === "day" ? value : "week";
+export const emptyRange = (from: string, to: string): PlannerCalendarRange => ({
+  from,
+  to,
+  events: [],
+  work_sessions: [],
+  due_markers: [],
+  unscheduled_tasks: [],
+  workload: [],
+});
+/** Grid positions are hours on the viewer's clock. */
+export const localInstant = (day: string, hour: number) => fromZonedHour(day, hour, viewerZone());
+export const plusIsoDays = (day: string, count: number) => isoDay(addDays(new Date(`${day}T12:00:00`), count));
+
+/** A resize shown before the reload: its size, the revision its last write made, and the writes still to go. */
+export interface Resizing {
+  start_value: string;
+  end_value: string;
+  revision: number;
+  pending: number;
+  failed: boolean;
+}
+/**
+ * The loaded range with each resize still being written, or not reloaded yet, shown at its new size.
+ * `resizing` is keyed `session:<id>` and `event:<series id>:<occurrence key>`; `events` gives each
+ * series' loaded revision.
+ */
+export function withResizes(
+  loadedData: PlannerCalendarRange,
+  resizing: ReadonlyMap<string, Resizing>,
+  events: PlannerEvent[],
+): PlannerCalendarRange {
+  /** A resize still being written, or not reloaded yet, if the item has one. */
+  const resized = (key: string, loadedRevision: number) => {
+      const entry = resizing.get(key);
+      return entry && (entry.pending > 0 || loadedRevision < entry.revision) ? entry : null;
+    },
+    seriesRevision = (id: string) => events.find((item) => item.id === id)?.revision ?? 0;
+  return resizing.size
+    ? {
+        ...loadedData,
+        work_sessions: loadedData.work_sessions.map((item) => {
+          const entry = resized(`session:${item.session.id}`, item.session.revision);
+          return entry
+            ? {
+                ...item,
+                session: {
+                  ...item.session,
+                  start_value: entry.start_value,
+                  end_value: entry.end_value,
+                  revision: Math.max(entry.revision, item.session.revision),
+                },
+              }
+            : item;
+        }),
+        events: loadedData.events.map((item) => {
+          const entry = resized(`event:${item.series_id}:${item.occurrence_key}`, seriesRevision(item.series_id));
+          return entry ? { ...item, start_value: entry.start_value, end_value: entry.end_value } : item;
+        }),
+      }
+    : loadedData;
 }

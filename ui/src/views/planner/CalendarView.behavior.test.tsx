@@ -667,6 +667,80 @@ describe("planner calendar container", () => {
     await act(async () => finish(icalPreview));
     expect((childProps.importWizard as { fileName: string }).fileName).toBe("B.ics");
   });
+  it("opens in the stored view when none is given, and in Week view for an unknown one", async () => {
+    localStorage.setItem("mosaic:planner-calendar-mode", "month");
+    render(<CalendarView />);
+    expect(await screen.findByTestId("month-view")).toBeTruthy();
+    cleanup();
+    localStorage.setItem("mosaic:planner-calendar-mode", "day");
+    render(<CalendarView />);
+    await screen.findByTestId("week-view");
+    expect((childProps.week as { days: Date[] }).days).toHaveLength(1);
+    cleanup();
+    localStorage.setItem("mosaic:planner-calendar-mode", "year");
+    render(<CalendarView />);
+    await screen.findByTestId("week-view");
+    expect((childProps.week as { days: Date[] }).days).toHaveLength(5);
+    cleanup();
+    // A view given by the caller wins over the stored one.
+    localStorage.setItem("mosaic:planner-calendar-mode", "month");
+    render(<CalendarView initialMode="day" />);
+    await screen.findByTestId("week-view");
+    expect((childProps.week as { days: Date[] }).days).toHaveLength(1);
+    expect(screen.queryByTestId("month-view")).toBeNull();
+  });
+  it("shows an event resize at its new size while it is still being written", async () => {
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect((childProps.week as { data: PlannerCalendarRange }).data.events).toHaveLength(3));
+    const timed = calendarRange.events[0];
+    // The write never finishes here.
+    vi.mocked(api.updatePlannerEvent).mockReturnValue(new Promise(() => {}));
+    act(() => invoke(childProps.week, "onEventResize", timed, 30));
+    await waitFor(() => expect(api.updatePlannerEvent).toHaveBeenCalled());
+    const shown = (childProps.week as { data: PlannerCalendarRange }).data.events;
+    expect(shown[0]).toMatchObject({
+      start_value: new Date(Date.parse(timed.start_value)).toISOString(),
+      end_value: new Date(Date.parse(timed.end_value) + 30 * 60000).toISOString(),
+    });
+    // The other occurrences are shown as loaded.
+    expect(shown[1]).toBe(calendarRange.events[1]);
+    expect(shown[2]).toBe(calendarRange.events[2]);
+  });
+  it("refreshes subscriptions on mount, on focus and every five minutes, until it is closed", async () => {
+    const { unmount } = render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(api.refreshCalendarSubscriptions).toHaveBeenCalledTimes(1));
+    expect(api.refreshCalendarSubscriptions).toHaveBeenLastCalledWith(false);
+    // Each refresh reloads the range.
+    await waitFor(() => expect(api.plannerCalendarRange).toHaveBeenCalledTimes(2));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(api.refreshCalendarSubscriptions).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.plannerCalendarRange).toHaveBeenCalledTimes(3));
+    // Only the interval is faked, so the refresh and reload promises still settle.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      unmount();
+      render(<CalendarView initialMode="week" />);
+      await act(async () => {});
+      const mounted = vi.mocked(api.refreshCalendarSubscriptions).mock.calls.length;
+      act(() => vi.advanceTimersByTime(299_999));
+      expect(api.refreshCalendarSubscriptions).toHaveBeenCalledTimes(mounted);
+      act(() => vi.advanceTimersByTime(1));
+      expect(api.refreshCalendarSubscriptions).toHaveBeenCalledTimes(mounted + 1);
+      expect(api.refreshCalendarSubscriptions).toHaveBeenLastCalledWith(false);
+      cleanup();
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(300_000);
+      });
+      expect(api.refreshCalendarSubscriptions).toHaveBeenCalledTimes(mounted + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 it("disables planning controls when activation reports an unavailable planner", () => {

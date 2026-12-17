@@ -1,5 +1,5 @@
 import { PlannerUnavailable } from "./PlannerUnavailable";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { Button, Notice, SegmentedControl } from "../../design-system/components";
 import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
@@ -32,39 +32,27 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
-import { fromZonedHour, viewerZone } from "./zonedTime";
+import { useCalendarMode } from "./useCalendarMode";
+import { useCalendarSubscriptions } from "./useCalendarSubscriptions";
+import { useResizeQueue } from "./useResizeQueue";
+import { viewerZone } from "./zonedTime";
 import {
   addDays,
   atNoon,
+  emptyRange,
   isoDay,
   itemsOnDay,
   localHour,
-  resizeTimedRange,
+  localInstant,
+  plusIsoDays,
   type ResizeEdge,
   type CalendarMode,
   visibleDays,
   CALENDAR_END_HOUR,
   sessionHours,
+  withResizes,
 } from "./calendarModel";
 
-const MODE_KEY = "mosaic:planner-calendar-mode";
-function storedMode(): CalendarMode {
-  try {
-    const value = localStorage.getItem(MODE_KEY);
-    return value === "month" || value === "day" ? value : "week";
-  } catch {
-    return "week";
-  }
-}
-const emptyRange = (from: string, to: string): PlannerCalendarRange => ({
-  from,
-  to,
-  events: [],
-  work_sessions: [],
-  due_markers: [],
-  unscheduled_tasks: [],
-  workload: [],
-});
 const emptyOverlay: CalendarOverlayRange = { subscriptions: [], occurrences: [] };
 type EditorState = {
   occurrence: EventOccurrence | null;
@@ -76,9 +64,6 @@ type EditorState = {
   reload?: number;
 };
 type SelectedRange = { day: string; startHour: number; endHour: number };
-/** Grid positions are hours on the viewer's clock. */
-const localInstant = (day: string, hour: number) => fromZonedHour(day, hour, viewerZone());
-const plusIsoDays = (day: string, count: number) => isoDay(addDays(new Date(`${day}T12:00:00`), count));
 
 export function CalendarView(props: { initialMode?: CalendarMode }) {
   const unavailable = useVault((state) => state.vault?.planner_unavailable);
@@ -91,21 +76,13 @@ export function CalendarView(props: { initialMode?: CalendarMode }) {
   );
 }
 
-/** A resize shown before the reload: its size, the revision its last write made, and the writes still to go. */
-interface Resizing {
-  start_value: string;
-  end_value: string;
-  revision: number;
-  pending: number;
-  failed: boolean;
-}
-
 function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) {
   const vault = useVault((state) => state.vault);
   const root = vault?.root ?? "",
     sunday = useSettings((state) => state.weekStart === "sunday");
-  const [mode, setModeState] = useState<CalendarMode>(initialMode ?? storedMode),
-    [anchor, setAnchor] = useState(() => atNoon(new Date())),
+  // The view, stored for next time: read once here, written by setMode.
+  const [mode, storeMode] = useCalendarMode(initialMode);
+  const [anchor, setAnchor] = useState(() => atNoon(new Date())),
     [data, setData] = useState<PlannerCalendarRange | null>(null),
     [overlay, setOverlay] = useState<CalendarOverlayRange>(emptyOverlay),
     [epics, setEpics] = useState<PlannerEpic[]>([]),
@@ -251,39 +228,13 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     const subscription = onPlannerReload(root, () => void load());
     return () => subscription.stop();
   }, [root, load]);
-  const refreshSubscriptions = useCallback(
-    async (force = false) => {
-      if (!current()) return;
-      try {
-        await api.refreshCalendarSubscriptions(force);
-        if (current()) await load();
-      } catch (reason) {
-        if (current()) setError(errorMessage(reason));
-      }
-    },
-    [load, current],
-  );
-  useEffect(() => {
-    if (!root) return;
-    void refreshSubscriptions(false);
-    const timer = window.setInterval(() => void refreshSubscriptions(false), 300000);
-    const focus = () => void refreshSubscriptions(false);
-    window.addEventListener("focus", focus);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", focus);
-    };
-  }, [root, refreshSubscriptions]);
+  // Subscribed calendars refresh now, every five minutes and when the window gets focus.
+  const refreshSubscriptions = useCalendarSubscriptions({ root, current, load, setError });
   const setMode = (next: CalendarMode) => {
     if (next === mode) return;
     modeFocus.current = true;
     setSelectedRange(null);
-    setModeState(next);
-    try {
-      localStorage.setItem(MODE_KEY, next);
-    } catch {
-      /* convenience only */
-    }
+    storeMode(next);
   };
   const step = (amount: number) =>
     setAnchor((current) =>
@@ -372,64 +323,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       if (current()) setActionError(errorMessage(reason));
     }
   };
-  /** Resizes in progress, by item: the size they show and the revision their last write made. */
-  const resizing = useRef(new Map<string, Resizing>()),
-    resizeQueue = useRef(new Map<string, Promise<void>>()),
-    [, redraw] = useReducer((count: number) => count + 1, 0);
   /** The newest revision of each event series this view wrote. */
   const seriesWritten = useRef(new Map<string, number>()),
     latestEvents = useRef(events);
   latestEvents.current = events;
-  // A reload that shows a resize's last write ends it.
-  useEffect(() => {
-    for (const [key, entry] of resizing.current) {
-      if (entry.pending) continue;
-      const [kind, id] = key.split(":"),
-        loaded =
-          kind === "session"
-            ? data?.work_sessions.find((item) => item.session.id === id)?.session.revision
-            : events.find((item) => item.id === id)?.revision;
-      if (loaded === undefined || loaded >= entry.revision) resizing.current.delete(key);
-    }
-  }, [data, events]);
-  /**
-   * Resizes an item from the size it shows now, including resizes still being written, and writes
-   * one resize at a time, each expecting the revision the one before it made.
-   */
-  const queueResize = (
-    key: string,
-    item: { start_value: string; end_value: string },
-    revision: number,
-    delta: number,
-    edge: ResizeEdge,
-    write: (range: { start_value: string; end_value: string }, revision: number) => Promise<number>,
-  ) => {
-    const entry = resizing.current.get(key) ?? { ...item, revision, pending: 0, failed: false },
-      range = resizeTimedRange(entry.start_value, entry.end_value, delta, edge);
-    Object.assign(entry, range);
-    entry.pending++;
-    resizing.current.set(key, entry);
-    setActionError(null);
-    redraw();
-    const step = async () => {
-      try {
-        if (entry.failed || !current()) return;
-        entry.revision = await write(range, entry.revision);
-      } catch (reason) {
-        // Later steps built on this one: they are dropped, and the item shows what is stored.
-        entry.failed = true;
-        if (resizing.current.get(key) === entry) resizing.current.delete(key);
-        if (current()) setActionError(errorMessage(reason));
-      } finally {
-        entry.pending--;
-        if (!entry.pending && current()) {
-          redraw();
-          void load();
-        }
-      }
-    };
-    resizeQueue.current.set(key, (resizeQueue.current.get(key) ?? Promise.resolve()).then(step));
-  };
+  // Resizes shown before the reload, written one at a time; a reload that shows the last write ends one.
+  const { resizing, queueResize } = useResizeQueue({ data, events, current, load, setActionError });
   const scheduleTask = (task: PlannerTask, day: string, hour: number | null) => {
     return sessionAction(() =>
       api.createPlannerWorkSession({
@@ -720,35 +619,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     }
   };
   const loadedData = data ?? emptyRange(from, to),
-    /** A resize still being written, or not reloaded yet, if the item has one. */
-    resized = (key: string, loadedRevision: number) => {
-      const entry = resizing.current.get(key);
-      return entry && (entry.pending > 0 || loadedRevision < entry.revision) ? entry : null;
-    },
-    seriesRevision = (id: string) => events.find((item) => item.id === id)?.revision ?? 0,
-    selectedData: PlannerCalendarRange = resizing.current.size
-      ? {
-          ...loadedData,
-          work_sessions: loadedData.work_sessions.map((item) => {
-            const entry = resized(`session:${item.session.id}`, item.session.revision);
-            return entry
-              ? {
-                  ...item,
-                  session: {
-                    ...item.session,
-                    start_value: entry.start_value,
-                    end_value: entry.end_value,
-                    revision: Math.max(entry.revision, item.session.revision),
-                  },
-                }
-              : item;
-          }),
-          events: loadedData.events.map((item) => {
-            const entry = resized(`event:${item.series_id}:${item.occurrence_key}`, seriesRevision(item.series_id));
-            return entry ? { ...item, start_value: entry.start_value, end_value: entry.end_value } : item;
-          }),
-        }
-      : loadedData,
+    selectedData = withResizes(loadedData, resizing.current, events),
     selectedSession = selectedSessionId
       ? (selectedData.work_sessions.find((item) => item.session.id === selectedSessionId) ?? null)
       : null,

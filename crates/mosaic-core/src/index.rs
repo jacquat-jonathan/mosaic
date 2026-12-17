@@ -1888,6 +1888,11 @@ impl Index {
         })
     }
 
+    /// Placeholder so the new tests compile; the next commit implements it.
+    pub fn tag_counts(&self, _keep: impl Fn(&str) -> bool) -> Result<Vec<TagCount>> {
+        self.tags()
+    }
+
     pub fn tags(&self) -> Result<Vec<TagCount>> {
         let mut stmt = self
             .conn
@@ -2518,6 +2523,84 @@ pub(crate) mod tests {
         assert!(
             out.iter()
                 .any(|l| l.target == "Does not exist" && l.resolved.is_none())
+        );
+    }
+
+    /// An index over `files`, each indexed in the order given.
+    fn indexed_in_order(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault, Index) {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let mut idx = Index::in_memory().unwrap();
+        for (path, text) in files {
+            v.write(path, text, None).unwrap();
+            idx.update_path(&v, path).unwrap();
+        }
+        (d, v, idx)
+    }
+
+    fn tag_list(tags: Vec<TagCount>) -> Vec<(String, usize)> {
+        tags.into_iter().map(|t| (t.tag, t.count)).collect()
+    }
+
+    #[test]
+    #[ignore = "fixed in the next commit"]
+    fn tag_spelling_is_the_most_used_then_byte_order() {
+        let expected = [("plan".to_string(), 3), ("Beta".to_string(), 2)];
+        // The minority spelling indexed last, then first: the row order must not matter.
+        for order in [
+            ["Y.md", "Z.md", "X.md", "P.md", "Q.md"],
+            ["X.md", "Y.md", "Z.md", "Q.md", "P.md"],
+        ] {
+            let text = |p: &str| match p {
+                "X.md" => "#Plan",
+                "Y.md" | "Z.md" => "#plan",
+                "P.md" => "#beta",
+                _ => "#Beta",
+            };
+            let files: Vec<(&str, &str)> = order.iter().map(|p| (*p, text(p))).collect();
+            let (_d, _v, idx) = indexed_in_order(&files);
+            assert_eq!(tag_list(idx.tags().unwrap()), expected, "{order:?}");
+        }
+
+        // Only kept notes count and vote: a nested tag only a hidden note carries stays out of the
+        // list and of its visible parent's count, and the hidden spelling doesn't win.
+        let (_d, _v, idx) = indexed_in_order(&[
+            ("Open/V.md", "#top"),
+            ("Hidden/H.md", "#Top #top/secret"),
+            ("Hidden/I.md", "#Top"),
+        ]);
+        assert_eq!(
+            tag_list(idx.tag_counts(|p| !p.starts_with("Hidden/")).unwrap()),
+            [("top".to_string(), 1)]
+        );
+        assert_eq!(
+            tag_list(idx.tag_counts(|_| true).unwrap()),
+            [("Top".to_string(), 3), ("top/secret".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    #[ignore = "fixed in the next commit"]
+    fn a_shared_alias_resolves_to_the_first_note_by_path() {
+        let shared = "---\naliases: [Shared]\n---\n";
+        let (_d, v, mut idx) = indexed_in_order(&[("A.md", shared), ("B.md", shared)]);
+        // Editing A re-inserts its row after B's.
+        v.write("A.md", &format!("{shared}Edited.\n"), None)
+            .unwrap();
+        idx.update_path(&v, "A.md").unwrap();
+        assert_eq!(
+            idx.file_set()
+                .unwrap()
+                .resolve("Shared", None, false)
+                .as_deref(),
+            Some("A.md")
+        );
+        assert_eq!(
+            idx.aliases().unwrap(),
+            [
+                ("Shared".to_string(), "A.md".to_string()),
+                ("Shared".to_string(), "B.md".to_string())
+            ]
         );
     }
 

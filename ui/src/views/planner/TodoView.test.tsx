@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../ipc/api";
 import { mockCommands, resetMock } from "../../ipc/mock";
@@ -434,5 +434,142 @@ describe("to-do sections and redesigned Board task picker", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Rename section Smoke tests" })).toBeNull());
     const inboxList = await screen.findByRole("list", { name: "To do" });
     expect(titles(inboxList)).toEqual(["Inbox task"]);
+  });
+});
+
+describe("to-do and section reordering edge cases", () => {
+  const transfer = (type: string) => {
+    const data = new Map<string, string>();
+    return {
+      types: [type],
+      setData: (kind: string, value: string) => data.set(kind, value),
+      getData: (kind: string) => data.get(kind) ?? "",
+      setDragImage: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+  };
+  /** jsdom has no layout: give the target a 40px box and put the pointer at `clientY`. */
+  const dragAt = (kind: "dragOver" | "drop", element: HTMLElement, dataTransfer: object, clientY: number) => {
+    vi.spyOn(element, "getBoundingClientRect").mockReturnValue({ top: 0, height: 40 } as DOMRect);
+    const event = createEvent[kind](element, { dataTransfer });
+    Object.defineProperty(event, "clientY", { value: clientY });
+    fireEvent(element, event);
+  };
+  const sectionOf = (title: string) =>
+    screen.getByRole("heading", { name: new RegExp(`^${title}`) }).closest("section") as HTMLElement;
+
+  it("drops a to-do after a row's lower half, and ignores drops that keep its place", async () => {
+    for (const title of ["Alpha", "Bravo", "Charlie"])
+      await mockCommands.plannerCreateTodo({ title, task_id: null }, "");
+    render(<TodoView />);
+    await screen.findByText("Charlie");
+    const list = screen.getByRole("list", { name: "To do" });
+
+    let dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    dragAt("dragOver", rowOf("Bravo"), dataTransfer, 30);
+    expect(rowOf("Bravo").dataset.drop).toBe("after");
+    fireEvent.drop(rowOf("Bravo"), { dataTransfer });
+    await waitFor(() => expect(titles(list)).toEqual(["Bravo", "Alpha", "Charlie"]));
+
+    const moved = vi.spyOn(api, "movePlannerTodo");
+    // Onto itself.
+    dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    fireEvent.dragOver(rowOf("Alpha"), { dataTransfer });
+    fireEvent.drop(rowOf("Alpha"), { dataTransfer });
+    // After the row right above it, or before the row right below it: the same place.
+    dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    dragAt("dragOver", rowOf("Bravo"), dataTransfer, 30);
+    fireEvent.drop(rowOf("Bravo"), { dataTransfer });
+    expect(rowOf("Bravo").dataset.drop).toBeUndefined();
+    expect(moved).not.toHaveBeenCalled();
+
+    // Before the row right below it is sent (the core keeps it in place).
+    dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(screen.getByLabelText("Reorder Alpha"), { dataTransfer });
+    dragAt("dragOver", rowOf("Charlie"), dataTransfer, 5);
+    expect(rowOf("Charlie").dataset.drop).toBe("before");
+    fireEvent.drop(rowOf("Charlie"), { dataTransfer });
+    await waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
+    expect(moved.mock.calls[0].slice(2, 4)).toEqual([
+      (await mockCommands.plannerTodos("")).find((todo) => todo.title === "Charlie")!.id,
+      null,
+    ]);
+    await waitFor(() => expect(titles(list)).toEqual(["Bravo", "Alpha", "Charlie"]));
+  });
+
+  it("moves a to-do to the end of a section that has items, by section drop or dropdown", async () => {
+    const today = await mockCommands.plannerCreateTodoSection("Today", "");
+    for (const [title, section] of [
+      ["Inbox one", null],
+      ["Inbox two", null],
+      ["Today one", today.id],
+    ] as const)
+      await mockCommands.plannerCreateTodo({ title, task_id: null, section_id: section }, "");
+    render(<TodoView />);
+    await screen.findByText("Today one");
+    const dataTransfer = transfer("application/x-mosaic-todo");
+    fireEvent.dragStart(rowOf("Inbox one"), { dataTransfer });
+    fireEvent.dragOver(sectionOf("Today"), { dataTransfer });
+    fireEvent.drop(sectionOf("Today"), { dataTransfer });
+    await waitFor(() =>
+      expect(titles(screen.getByRole("list", { name: "Today" }))).toEqual(["Today one", "Inbox one"]),
+    );
+    fireEvent.change(screen.getByLabelText("Move Inbox two to section"), { target: { value: today.id } });
+    await waitFor(() =>
+      expect(titles(screen.getByRole("list", { name: "Today" }))).toEqual(["Today one", "Inbox one", "Inbox two"]),
+    );
+    // Moving within a section with the arrow keys keeps it there.
+    fireEvent.keyDown(screen.getByLabelText("Reorder Inbox two"), { key: "ArrowUp" });
+    await waitFor(() =>
+      expect(titles(screen.getByRole("list", { name: "Today" }))).toEqual(["Today one", "Inbox two", "Inbox one"]),
+    );
+  });
+
+  it("reorders sections by dragging their handle before or after another, and ignores drops that keep the order", async () => {
+    for (const title of ["One", "Two", "Three"]) await mockCommands.plannerCreateTodoSection(title, "");
+    const order = async () => (await mockCommands.plannerTodoSections("")).map((section) => section.title);
+    render(<TodoView />);
+    await screen.findByRole("heading", { name: /^Three/ });
+
+    let dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Three"), { dataTransfer });
+    expect(sectionOf("Three").dataset.sectionDragging).toBe("true");
+    dragAt("dragOver", sectionOf("One"), dataTransfer, 5);
+    expect(sectionOf("One").dataset.sectionDrop).toBe("before");
+    fireEvent.drop(sectionOf("One"), { dataTransfer });
+    await waitFor(async () => expect(await order()).toEqual(["Three", "One", "Two"]));
+    expect(sectionOf("One").dataset.sectionDrop).toBeUndefined();
+    expect(sectionOf("Three").dataset.sectionDragging).toBeUndefined();
+
+    dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Three"), { dataTransfer });
+    dragAt("dragOver", sectionOf("Two"), dataTransfer, 30);
+    expect(sectionOf("Two").dataset.sectionDrop).toBe("after");
+    fireEvent.drop(sectionOf("Two"), { dataTransfer });
+    await waitFor(async () => expect(await order()).toEqual(["One", "Two", "Three"]));
+
+    const moved = vi.spyOn(api, "movePlannerTodoSection");
+    // Onto itself: no drop indicator and no move.
+    dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    dragAt("dragOver", sectionOf("Two"), dataTransfer, 5);
+    expect(sectionOf("Two").dataset.sectionDrop).toBeUndefined();
+    fireEvent.drop(sectionOf("Two"), { dataTransfer });
+    // After the section right above it: the same place.
+    dataTransfer = transfer("application/x-mosaic-todo-section");
+    fireEvent.dragStart(screen.getByLabelText("Reorder section Two"), { dataTransfer });
+    dragAt("dragOver", sectionOf("One"), dataTransfer, 30);
+    fireEvent.drop(sectionOf("One"), { dataTransfer });
+    // The first section can't move up, nor the last one down.
+    fireEvent.keyDown(screen.getByLabelText("Reorder section One"), { key: "ArrowUp" });
+    fireEvent.keyDown(screen.getByLabelText("Reorder section Three"), { key: "ArrowDown" });
+    expect(moved).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByLabelText("Reorder section One"), { key: "ArrowDown" });
+    await waitFor(async () => expect(await order()).toEqual(["Two", "One", "Three"]));
   });
 });

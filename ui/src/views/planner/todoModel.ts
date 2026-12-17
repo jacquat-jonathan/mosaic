@@ -1,5 +1,5 @@
 import { dayStamp } from "../../daily";
-import type { PlannerEpic, PlannerTask, PlannerTodo, PlannerTodoSection } from "../../ipc/types";
+import type { PlannerEpic, PlannerTask, PlannerTaskStatus, PlannerTodo, PlannerTodoSection } from "../../ipc/types";
 import { PLANNER_STATUSES, type PlannerLifecycle } from "./plannerModel";
 
 export const statusTitle = (task: PlannerTask) =>
@@ -115,4 +115,87 @@ export function sectionDropBefore(
   const before = after ? (sections[index + 1]?.id ?? null) : sectionId;
   if (before === source.id) return undefined;
   return before;
+}
+
+/**
+ * The Board task picker's group key for tasks without an epic. The Board and the timeline use
+ * "__unassigned"; this one is internal to the picker, so it stays as it is.
+ */
+export const UNASSIGNED_EPIC = "__unassigned__";
+
+/** One epic group in the Board task picker, with how many of the offered tasks it holds. */
+export interface PickerEpicOption {
+  id: string;
+  title: string;
+  color: string | null;
+  count: number;
+  position: number;
+}
+
+/**
+ * The picker's epic groups for `tasks`, by epic position (then title), with Unassigned last.
+ * Not `unscheduledTaskModel.openTaskGroups`: that one builds subtask trees, splits by status and
+ * keys tasks without an epic "__none".
+ */
+export function pickerEpicOptions(tasks: PlannerTask[], epics: Map<string, PlannerEpic>): PickerEpicOption[] {
+  const counts = new Map<string, number>();
+  for (const task of tasks) {
+    const key = task.epic_id ?? UNASSIGNED_EPIC;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const entries: PickerEpicOption[] = [];
+  for (const [key, count] of counts.entries()) {
+    if (key === UNASSIGNED_EPIC) {
+      entries.push({ id: key, title: "Unassigned", color: null, count, position: Number.MAX_SAFE_INTEGER });
+    } else {
+      const epic = epics.get(key);
+      entries.push({
+        id: key,
+        title: epic?.title ?? "Unassigned",
+        color: epic?.color ?? null,
+        count,
+        position: epic?.position ?? Number.MAX_SAFE_INTEGER - 1,
+      });
+    }
+  }
+  return entries.sort((a, b) => a.position - b.position || a.title.localeCompare(b.title));
+}
+
+/** The tasks in the picker's chosen epic group ("all" keeps every task, as the same array). */
+export const tasksInEpicFilter = (tasks: PlannerTask[], epicFilter: string) =>
+  epicFilter === "all" ? tasks : tasks.filter((task) => (task.epic_id ?? UNASSIGNED_EPIC) === epicFilter);
+
+/**
+ * The tasks with the chosen status whose title, epic title or status title contains `needle`
+ * (already trimmed and lower-cased; empty matches every task).
+ */
+export const pickerMatches = (
+  tasks: PlannerTask[],
+  statusFilter: PlannerTaskStatus | "all",
+  needle: string,
+  epics: Map<string, PlannerEpic>,
+) =>
+  tasks.filter((task) => {
+    if (statusFilter !== "all" && task.status !== statusFilter) return false;
+    if (!needle) return true;
+    const epicTitle = (task.epic_id && epics.get(task.epic_id)?.title) || "Unassigned";
+    return (
+      task.title.toLowerCase().includes(needle) ||
+      epicTitle.toLowerCase().includes(needle) ||
+      statusTitle(task).toLowerCase().includes(needle)
+    );
+  });
+
+/** The `shown` tasks grouped under the epic options that hold any of them, in the options' order. */
+export function pickerGroups(shown: PlannerTask[], epicOptions: PickerEpicOption[]) {
+  const byEpic = new Map<string, PlannerTask[]>();
+  for (const task of shown) {
+    const key = task.epic_id ?? UNASSIGNED_EPIC;
+    const list = byEpic.get(key);
+    if (list) list.push(task);
+    else byEpic.set(key, [task]);
+  }
+  return epicOptions
+    .filter((option) => byEpic.has(option.id))
+    .map((option) => ({ ...option, items: byEpic.get(option.id)! }));
 }

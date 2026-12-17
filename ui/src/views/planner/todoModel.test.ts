@@ -6,10 +6,15 @@ import {
   dueLabel,
   endOfSectionBefore,
   openInSection,
+  pickerEpicOptions,
+  pickerGroups,
+  pickerMatches,
   sectionDropBefore,
   statusTitle,
   stepBefore,
+  tasksInEpicFilter,
   todoDropBefore,
+  UNASSIGNED_EPIC,
 } from "./todoModel";
 
 const todo = (
@@ -56,12 +61,12 @@ const task = (id: string, epic_id: string | null, status: PlannerTask["status"] 
   recurrence_rule: null,
   repeated_as: null,
 });
-const epic = (id: string): PlannerEpic => ({
+const epic = (id: string, position = 1): PlannerEpic => ({
   id,
   title: `Epic ${id}`,
   description: "",
   color: "blue",
-  position: 1,
+  position,
   revision: 1,
   created_at: "",
   updated_at: "",
@@ -229,5 +234,64 @@ describe("sectionDropBefore", () => {
     expect(sectionDropBefore(sections, at("two"), "two", { id: "two", after: true })).toBeUndefined();
     expect(sectionDropBefore(sections, at("two"), "one", { id: "one", after: true })).toBeUndefined();
     expect(sectionDropBefore(sections, at("one"), "two", null)).toBe("two");
+  });
+});
+
+describe("Board task picker", () => {
+  const epics = new Map([
+    ["late", epic("late", 20)],
+    ["early", epic("early", 10)],
+    ["twin-b", { ...epic("twin-b", 15), title: "Bravo" }],
+    ["twin-a", { ...epic("twin-a", 15), title: "Alpha" }],
+  ]);
+  const tasks = [
+    task("1", "late", "new"),
+    task("2", null, "blocked"),
+    task("3", "early", "in-progress"),
+    task("4", "late", "blocked"),
+    task("5", "twin-b"),
+    task("6", "twin-a"),
+    task("7", "gone"),
+  ];
+
+  test("lists epic groups by position, then title, with an unknown epic and Unassigned last", () => {
+    expect(pickerEpicOptions(tasks, epics)).toEqual([
+      { id: "early", title: "Epic early", color: "blue", count: 1, position: 10 },
+      { id: "twin-a", title: "Alpha", color: "blue", count: 1, position: 15 },
+      { id: "twin-b", title: "Bravo", color: "blue", count: 1, position: 15 },
+      { id: "late", title: "Epic late", color: "blue", count: 2, position: 20 },
+      { id: "gone", title: "Unassigned", color: null, count: 1, position: Number.MAX_SAFE_INTEGER - 1 },
+      { id: UNASSIGNED_EPIC, title: "Unassigned", color: null, count: 1, position: Number.MAX_SAFE_INTEGER },
+    ]);
+    expect(UNASSIGNED_EPIC).toBe("__unassigned__");
+    expect(pickerEpicOptions([], epics)).toEqual([]);
+  });
+
+  test("filters by epic group, keeping the same array for all", () => {
+    expect(tasksInEpicFilter(tasks, "all")).toBe(tasks);
+    expect(ids(tasksInEpicFilter(tasks, "late"))).toEqual(["1", "4"]);
+    expect(ids(tasksInEpicFilter(tasks, UNASSIGNED_EPIC))).toEqual(["2"]);
+    expect(tasksInEpicFilter(tasks, "none-such")).toEqual([]);
+  });
+
+  test("matches the status, then the task, epic or status title", () => {
+    expect(ids(pickerMatches(tasks, "all", "", epics))).toEqual(ids(tasks));
+    expect(ids(pickerMatches(tasks, "blocked", "", epics))).toEqual(["2", "4"]);
+    expect(ids(pickerMatches(tasks, "all", "task 3", epics))).toEqual(["3"]);
+    expect(ids(pickerMatches(tasks, "all", "epic late", epics))).toEqual(["1", "4"]);
+    expect(ids(pickerMatches(tasks, "all", "unassigned", epics))).toEqual(["2", "7"]);
+    expect(ids(pickerMatches(tasks, "all", "in progress", epics))).toEqual(["3"]);
+    expect(ids(pickerMatches(tasks, "new", "epic late", epics))).toEqual(["1"]);
+    expect(pickerMatches(tasks, "done", "", epics)).toEqual([]);
+  });
+
+  test("groups the shown tasks under the options that hold them, in the options' order", () => {
+    const options = pickerEpicOptions(tasks, epics);
+    const groups = pickerGroups(pickerMatches(tasks, "blocked", "", epics), options);
+    expect(groups.map((group) => [group.id, ids(group.items), group.count])).toEqual([
+      ["late", ["4"], 2],
+      [UNASSIGNED_EPIC, ["2"], 1],
+    ]);
+    expect(pickerGroups([], options)).toEqual([]);
   });
 });

@@ -45,7 +45,11 @@ export function mockFrontmatter(content: string): { props: Record<string, unknow
   return { props, body: fm ? content.slice(fm[0].length) : content };
 }
 
-/** The inline #tags of a note's body, like the core: not in fenced code or inline code. */
+/**
+ * The inline #tags of a note's body, close to the core's parser: not in fenced code or inline code.
+ * Simpler than core's: it still reads tags inside links (`[x](#y)`) and on `<!-- ai: … -->` lines,
+ * keeps a byte order mark, and doesn't treat fences nested in list items as code.
+ */
 function inlineTags(body: string): string[] {
   const tags: string[] = [];
   let fence: string | null = null;

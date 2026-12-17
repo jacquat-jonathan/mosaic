@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 import { taskLabel } from "../../views/taskBoardModel";
 import { taskStatus } from "../../taskMarks";
 import { files } from "./files";
+import { TAG_RE } from "../../links";
 import { mockDay, mockTasks, mockWorkflow } from "./days";
 
 /** `tags` without repeats, ignoring case; the first spelling stays. */
@@ -13,19 +14,70 @@ export function uniqueTags(tags: string[]): string[] {
   return tags.filter((t) => !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase()));
 }
 
-/** A note's frontmatter properties and its tags (frontmatter `tags:` first, then inline `#tags`). */
-export function mockPropsAndTags(content: string): { props: Record<string, unknown>; tags: string[] } {
-  const fm = /^---\r?\n(?:([\s\S]*?)\r?\n)??---/.exec(content);
+/**
+ * The strings of a frontmatter list property, like the core's `yaml_strings`: a YAML list (items
+ * whole, numbers as text) or one comma-separated string. With `stripHash`, a leading `#` goes
+ * (tags may be written `#tag`); aliases keep theirs.
+ */
+export function frontmatterStrings(value: unknown, stripHash: boolean): string[] {
+  const clean = (s: string) => (stripHash ? s.trim().replace(/^#+/, "") : s.trim());
+  const items =
+    typeof value === "string"
+      ? value.split(",").map(clean)
+      : Array.isArray(value)
+        ? value.flatMap((i) => (typeof i === "string" ? [clean(i)] : typeof i === "number" ? [String(i)] : []))
+        : [];
+  return items.filter((s) => s !== "");
+}
+
+const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/;
+
+/** A note's frontmatter properties, without parsing anything else. */
+export function mockFrontmatter(content: string): { props: Record<string, unknown>; body: string } {
+  const fm = FRONTMATTER.exec(content);
   let props: Record<string, unknown> = {};
   try {
-    props = (fm && (parseYaml(fm[1] ?? "") as Record<string, unknown>)) || {};
+    const parsed = fm && parseYaml(fm[1] ?? "");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) props = parsed as Record<string, unknown>;
   } catch {
     /* keep empty */
   }
-  const tags = [
-    ...(Array.isArray(props.tags) ? props.tags.map(String) : []),
-    ...[...content.matchAll(/(?:^|\s)#([\w/-]+)/g)].map((m) => m[1]),
-  ];
+  return { props, body: fm ? content.slice(fm[0].length) : content };
+}
+
+/** The inline #tags of a note's body, like the core: not in fenced code or inline code. */
+function inlineTags(body: string): string[] {
+  const tags: string[] = [];
+  let fence: string | null = null;
+  for (const line of body.split("\n")) {
+    const f = /^([ \t]*)(`{3,}|~{3,})/.exec(line);
+    if (f && f[1].length <= 3) {
+      if (fence === null) {
+        fence = f[2];
+        continue;
+      }
+      if (f[2][0] === fence[0] && f[2].length >= fence.length) {
+        fence = null;
+        continue;
+      }
+    }
+    if (fence !== null) continue;
+    const scan = line.replace(/(`+)[^`]*?\1/g, (code) => " ".repeat(code.length));
+    for (const m of scan.matchAll(TAG_RE)) tags.push(m[2]);
+  }
+  return tags;
+}
+
+/**
+ * A note's frontmatter properties and its tags, like the core's parser: frontmatter `tags`/`tag`
+ * first, then the body's inline `#tags`, each once whatever its case, as first written.
+ */
+export function mockPropsAndTags(content: string): { props: Record<string, unknown>; tags: string[] } {
+  const { props, body } = mockFrontmatter(content);
+  const tags = uniqueTags([
+    ...Object.entries(props).flatMap(([k, v]) => (k === "tags" || k === "tag" ? frontmatterStrings(v, true) : [])),
+    ...inlineTags(body),
+  ]);
   return { props, tags };
 }
 

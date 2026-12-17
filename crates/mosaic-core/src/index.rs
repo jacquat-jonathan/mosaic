@@ -1894,55 +1894,75 @@ impl Index {
     /// finds them. Only tags a kept note carries are listed. Each is spelled as most kept notes
     /// spell it, ties going to the first in byte order. Most notes first, then by byte order.
     pub fn tag_counts(&self, keep: impl Fn(&str) -> bool) -> Result<Vec<TagCount>> {
+        /// Notes counted once each: rows come by path, so a note is new when it isn't the last one.
+        #[derive(Default)]
+        struct Notes {
+            count: usize,
+            last: usize,
+        }
+        impl Notes {
+            fn add(&mut self, note: usize) {
+                if self.last != note {
+                    self.last = note;
+                    self.count += 1;
+                }
+            }
+        }
         let mut stmt = self
             .conn
-            .prepare_cached("SELECT path, tag, key FROM tags")
+            .prepare_cached("SELECT path, tag, key FROM tags ORDER BY path")
             .map_err(sql_err)?;
         let mut rows = stmt.query([]).map_err(sql_err)?;
-        // Paths as numbers, each checked against `keep` once (None: left out).
-        let mut ids: HashMap<String, Option<u32>> = HashMap::new();
-        // Per tag key: the notes behind each spelling, and the notes counted (its own and nested).
-        let mut spellings: HashMap<String, HashMap<String, HashSet<u32>>> = HashMap::new();
-        let mut notes: HashMap<String, HashSet<u32>> = HashMap::new();
-        while let Some(r) = rows.next().map_err(sql_err)? {
-            let path = r
-                .get_ref(0)
+        // Per key, the notes counted (its own and its nested tags') and the notes per spelling.
+        let mut notes: HashMap<String, Notes> = HashMap::new();
+        let mut spellings: HashMap<String, Vec<(String, Notes)>> = HashMap::new();
+        // Notes are numbered from 1 in path order; `keep` is asked once per note.
+        let (mut path, mut note, mut kept) = (String::new(), 0, false);
+        fn text<'r>(r: &'r rusqlite::Row, i: usize) -> Result<&'r str> {
+            r.get_ref(i)
                 .map_err(sql_err)?
                 .as_str()
-                .map_err(|e| sql_err(e.into()))?;
-            let id = match ids.get(path) {
-                Some(id) => *id,
-                None => {
-                    let next = ids.len() as u32;
-                    let id = keep(path).then_some(next);
-                    ids.insert(path.to_string(), id);
-                    id
-                }
-            };
-            let Some(id) = id else { continue };
-            let tag: String = r.get(1).map_err(sql_err)?;
-            let key: String = r.get(2).map_err(sql_err)?;
-            for (i, _) in key.match_indices('/') {
-                notes.entry(key[..i].to_string()).or_default().insert(id);
+                .map_err(|e| sql_err(e.into()))
+        }
+        while let Some(r) = rows.next().map_err(sql_err)? {
+            let p = text(r, 0)?;
+            if note == 0 || p != path {
+                p.clone_into(&mut path);
+                note += 1;
+                kept = keep(p);
             }
-            notes.entry(key.clone()).or_default().insert(id);
-            spellings
-                .entry(key)
-                .or_default()
-                .entry(tag)
-                .or_default()
-                .insert(id);
+            if !kept {
+                continue;
+            }
+            let (tag, key) = (text(r, 1)?, text(r, 2)?);
+            for (i, _) in key.match_indices('/').chain([(key.len(), "")]) {
+                match notes.get_mut(&key[..i]) {
+                    Some(n) => n.add(note),
+                    None => notes.entry(key[..i].to_string()).or_default().add(note),
+                }
+            }
+            let spelled = match spellings.get_mut(key) {
+                Some(s) => s,
+                None => spellings.entry(key.to_string()).or_default(),
+            };
+            match spelled.iter_mut().find(|(t, _)| t == tag) {
+                Some((_, n)) => n.add(note),
+                None => {
+                    let mut n = Notes::default();
+                    n.add(note);
+                    spelled.push((tag.to_string(), n));
+                }
+            }
         }
         let mut out: Vec<TagCount> = spellings
             .into_iter()
             .map(|(key, spelled)| {
                 let tag = spelled
                     .into_iter()
-                    .map(|(tag, paths)| (paths.len(), tag))
-                    .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
-                    .map(|(_, tag)| tag)
+                    .max_by(|(a, an), (b, bn)| an.count.cmp(&bn.count).then_with(|| b.cmp(a)))
+                    .map(|(tag, _)| tag)
                     .unwrap_or_default();
-                let count = notes.get(&key).map_or(0, |n| n.len());
+                let count = notes.get(&key).map_or(0, |n| n.count);
                 TagCount { tag, count }
             })
             .collect();

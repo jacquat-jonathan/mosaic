@@ -27,6 +27,7 @@ export const largeMetrics = [
   "list_recursive",
   "aliases",
   "unfinished_renames",
+  "tags",
   "backlinks_after_write",
   "backlinks",
   "link_graph",

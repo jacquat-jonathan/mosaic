@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import type { Agent } from "../ipc/types";
-import { useChat, type ChatItem } from "../state/chat";
+import { useChat } from "../state/chat";
+import type { ChatItem } from "../state/chatTypes";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";

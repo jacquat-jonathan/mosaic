@@ -2,7 +2,8 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { AUTOSAVE_MS, useWorkspace } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import { AUTOSAVE_MS } from "../state/buffers";
 import { api } from "../ipc/api";
 import { resetMock } from "../ipc/mock";
 import { CodeEditor } from "./CodeEditor";

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 
 vi.mock("./canvas/CanvasEditor", () => ({
   CanvasEditor: ({ buffer }: { buffer: Buffer }) => {

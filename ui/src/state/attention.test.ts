@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import type { TesseraStatus } from "../ipc/types";
-import { startAttention, useAttention } from "./attention";
+import { resetAttentionForTests, startAttention, useAttention } from "./attention";
 import { useVault } from "./vault";
 
 const status: TesseraStatus = { paused: false, max_chain_depth: 3, agents: [], runs: [] };
 
+beforeEach(() => resetAttentionForTests());
 afterEach(() => vi.restoreAllMocks());
 
 test("a burst of changes costs one refresh more, and Claude Code is checked only on start and focus", async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { jumpToPdfSubpath } from "./pdfJump";
 import { useVault } from "../state/vault";
 import { handleRenderedLinkClick } from "../markdown";

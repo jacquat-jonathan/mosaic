@@ -7,7 +7,8 @@
 import { isMap, isScalar, parse, parseDocument, type YAMLMap } from "yaml";
 import { api } from "../ipc/api";
 import type { SubjectKind } from "../ipc/types";
-import { uniquePath, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { uniquePath } from "../paths";
 import { vaultPrefs } from "../state/vaultPreferences";
 import { RUN_ON_KINDS } from "../views/workflowPresentation";
 import type { WorkflowTemplate } from "./gallery";

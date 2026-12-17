@@ -5,7 +5,8 @@ import { api, onQuitRequested } from "../ipc/api";
 import { leaveAllDrafts } from "./drafts";
 import { forgetJournaled, journalNow } from "./journal";
 import { useUi } from "./ui";
-import { FLUSH_MS, unsavedPaths, useWorkspace } from "./workspace";
+import { useWorkspace } from "./workspace";
+import { FLUSH_MS, unsavedPaths } from "./buffers";
 
 export type Leaving = "quit" | "switch";
 

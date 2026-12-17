@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { CodeEditor } from "./CodeEditor";
 import { ImageViewer } from "./ImageViewer";

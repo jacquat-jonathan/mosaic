@@ -3,7 +3,8 @@ import { type EditorView, keymap, repositionTooltips, showTooltip, type Tooltip 
 import { useAttention } from "../state/attention";
 import { runWorkflowItem, workflowsFor } from "../state/runOn";
 import { showMenuWhenReady, useUi } from "../state/ui";
-import { baseName, parentOf, uniquePath, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { baseName, parentOf, uniquePath } from "../paths";
 import { vaultPrefs } from "../state/vaultPreferences";
 import { linkTextFor, markdownLinkFor, wikiSafe } from "../links";
 import { api } from "../ipc/api";

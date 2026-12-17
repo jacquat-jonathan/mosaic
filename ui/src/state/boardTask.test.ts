@@ -3,7 +3,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { openBoardTask, takeBoardTask } from "./boardTask";
 import { registerDraft } from "./drafts";
 import { useVault } from "./vault";
-import { type Pane, useWorkspace } from "./workspace";
+import { useWorkspace } from "./workspace";
+import type { Pane } from "./layout";
 
 const board = "mosaic:board";
 const run = "mosaic:run/1";

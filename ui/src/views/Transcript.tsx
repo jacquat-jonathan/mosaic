@@ -4,7 +4,7 @@ import { ToolActivity, TranscriptMessage } from "../design-system/patterns";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
 import { offerIfAmbiguous } from "../linkChoices";
 import { resolveLink } from "../links";
-import type { ChatItem } from "../state/chat";
+import type { ChatItem } from "../state/chatTypes";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { jumpToPdfSubpath } from "../viewers/pdfJump";

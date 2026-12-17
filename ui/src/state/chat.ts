@@ -6,28 +6,7 @@ import { api, onChatEvent } from "../ipc/api";
 import { appendTranscriptEvent } from "./transcript";
 import { errorMessage, type ChatEvent } from "../ipc/types";
 import { vaultScope } from "./vaultStorage";
-
-export type ChatItem =
-  | {
-      kind: "user";
-      text: string;
-      agent: string | null;
-      context: string[];
-      selection: { path: string; text: string } | null;
-      model: string | null;
-    }
-  | { kind: "text"; text: string }
-  | {
-      kind: "tool";
-      id: string;
-      summary: string;
-      path: string | null;
-      writes: boolean;
-      error: string | null;
-      review: number | null;
-      done: boolean;
-    }
-  | { kind: "error"; text: string };
+import type { ChatItem } from "./chatTypes";
 
 export interface Conversation {
   id: string;
@@ -249,6 +228,25 @@ let writtenDrafts = "{}";
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** A vault whose saved chats couldn't be read: nothing is saved for it until they can be. */
 let blocked: string | null = null;
+
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ * The chat event listener has no stored unlisten function, so it stays, and `listening` with it:
+ * clearing the flag alone would add a second listener the next time chats are listened to.
+ */
+export function resetChatForTests() {
+  // Timer: cleared.
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
+  // The rest: their initial values.
+  written.clear();
+  writtenDrafts = "{}";
+  blocked = null;
+}
 
 const savedForm = ({ draft: _draft, ...chat }: Conversation) => JSON.stringify(chat);
 const draftsOf = (chats: Record<string, Conversation>) =>

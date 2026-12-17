@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 // Renames and moves of open files, and the per-file save pipeline (one write at a time, follows renames).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AUTOSAVE_MS, useWorkspace } from "./workspace";
-import { useVault } from "./vault";
+import { useWorkspace } from "./workspace";
+import { AUTOSAVE_MS, resetBuffersForTests } from "./buffers";
+import { useVault, resetVaultForTests } from "./vault";
 import { api } from "../ipc/api";
 import { startVaultSync } from "../sync";
+import { resetLayoutForTests } from "./layout";
 
 const ws = () => useWorkspace.getState();
 type Read = Awaited<ReturnType<typeof api.read>>;
@@ -23,6 +25,9 @@ const file = (path: string, content: string, hash: string) =>
   ({ path, kind: "markdown", content, hash, size: content.length, mtime: 1 }) as unknown as Read;
 
 beforeEach(async () => {
+  resetVaultForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
   useVault.setState({ vault: { root: "/v", name: "v" } as never });
   await ws().restoreLayout("/v");
   useWorkspace.setState({ panes: [{ id: "p", tabs: [], active: null }], focused: "p", buffers: {}, direction: "row" });

@@ -7,7 +7,8 @@ import { askQuestion, hiddenFromAi, pickWorkflow, runWorkflowItem, startRunOn, w
 import * as watch from "./runOnWatch";
 import { useUi } from "./ui";
 import { useVault } from "./vault";
-import { type Buffer, useWorkspace } from "./workspace";
+import { useWorkspace } from "./workspace";
+import type { Buffer } from "./buffers";
 
 const agent = (title: string, run_on: Agent["run_on"], ask: string | null = null): Agent => ({
   name: title.toLowerCase().replaceAll(" ", "-"),

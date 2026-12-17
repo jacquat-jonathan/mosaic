@@ -39,6 +39,27 @@ const seenKey = (root: string) => vaultStorageKey("seen-failed-runs", root);
  * update doesn't greet the person with their whole history as unread. */
 let readResults: Set<number> | null = null;
 const readKey = (root: string) => vaultStorageKey("read-run-results", root);
+
+/**
+ * Puts this module's state back for the next test. Tests only.
+ * By kind of value: a counter that guards against stale work (an epoch or generation) is bumped,
+ * never rewound, so work still in flight from an earlier test finds itself stale; a held promise goes
+ * back to its initial value; a timer is cleared; a subscription is unlistened through its stored
+ * function, then its flag or handle is reset; anything else goes back to its declared initial value.
+ */
+export function resetAttentionForTests() {
+  // Generation guard: bumped.
+  generation++;
+  // Held promises: dropped.
+  loading = null;
+  followUp = null;
+  // The rest: their initial values.
+  initialized = false;
+  knownFailures = new Set();
+  seenFailures = new Set();
+  readResults = null;
+}
+
 function loadRead(root: string): Set<number> | null {
   try {
     const raw = localStorage.getItem(readKey(root));
@@ -49,6 +70,7 @@ function loadRead(root: string): Set<number> | null {
     return null;
   }
 }
+
 /** Stores the read results that are still in the run history (older ones can't come back). */
 function saveRead(root: string, runs: AgentRun[]) {
   if (!readResults) return;

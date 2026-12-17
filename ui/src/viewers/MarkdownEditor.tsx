@@ -15,7 +15,7 @@ import { joinRelative, linkTextFor, markdownLinkFor, parseWikiLink, resolveLink,
 import { jumpToPdfSubpath } from "./pdfJump";
 import { offerIfAmbiguous } from "../linkChoices";
 import { droppedItems, embedsFor, importDropped, isFinderDrag, newFileOfKind, newNote } from "../actions";
-import { parentOf, baseName } from "../state/vault";
+import { parentOf, baseName } from "../paths";
 import { useUi } from "../state/ui";
 import { prefs } from "../state/settings";
 import { Notice } from "../design-system/components";

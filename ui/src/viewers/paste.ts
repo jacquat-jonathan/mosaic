@@ -1,7 +1,7 @@
 // Images pasted from the clipboard (a screenshot, an image copied in another app), for notes and canvases.
 
 import { api } from "../ipc/api";
-import { parentOf } from "../state/vault";
+import { parentOf } from "../paths";
 import { vaultPrefs } from "../state/vaultPreferences";
 
 /** "Pasted image 2026-10-02 143005.png" (a second image in one paste gets " 2"). */

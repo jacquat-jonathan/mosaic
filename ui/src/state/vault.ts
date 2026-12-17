@@ -11,49 +11,7 @@ import { useUi } from "./ui";
 import { leaveWorkspace } from "./unsaved";
 import { recoverUnsavedEdits } from "./journal";
 import { isHiddenPath } from "../hidden";
-import { remapPath } from "../paths";
-
-/** Maps a path through a move of `from` to `to` (also for paths inside a moved folder). */
-export { remapPath };
-
-export function parentOf(path: string): string {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? "" : path.slice(0, i);
-}
-
-export function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
-export function joinPath(dir: string, name: string): string {
-  return dir ? `${dir}/${name}` : name;
-}
-
-/** First free "<stem>.<ext>", "<stem> 1.<ext>", … among existing paths. */
-export function uniquePath(existing: Set<string>, dir: string, stem: string, ext: string): string {
-  const dot = ext ? `.${ext}` : "";
-  for (let i = 0; ; i++) {
-    const p = joinPath(dir, `${i === 0 ? stem : `${stem} ${i}`}${dot}`);
-    if (!existing.has(p.toLowerCase())) return p;
-  }
-}
-
-/** Paths from `a` to `b` (inclusive, either order) in the visible `order`; just `[b]` if `a` isn't visible. */
-export function rangeBetween(order: string[], a: string | null, b: string): string[] {
-  const j = order.indexOf(b);
-  const i = a === null ? -1 : order.indexOf(a);
-  if (i < 0 || j < 0) return [b];
-  return order.slice(Math.min(i, j), Math.max(i, j) + 1);
-}
-
-/** Drops paths that sit inside another path of the list, so a folder and its contents move once. */
-export function topLevel(paths: string[]): string[] {
-  const set = new Set(paths);
-  return paths.filter((p) => {
-    for (let d = parentOf(p); d; d = parentOf(d)) if (set.has(d)) return false;
-    return true;
-  });
-}
+import { joinPath, parentOf, rangeBetween, remapPath, uniquePath } from "../paths";
 
 const showHidden = () => !!vaultPrefs().show_hidden_files;
 

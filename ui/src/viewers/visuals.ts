@@ -3,7 +3,7 @@
 
 import Papa from "papaparse";
 import { api } from "../ipc/api";
-import { parentOf } from "../state/vault";
+import { parentOf } from "../paths";
 import { HIGH_CONTRAST, paletteVariables } from "../colorThemes";
 import { isDark, isHighContrast } from "../theme";
 import { sanitizeSvg } from "../sanitizeSvg";

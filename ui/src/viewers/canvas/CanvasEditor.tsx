@@ -16,7 +16,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { X, ChevronDown, ChevronUp } from "lucide-react";
 import type { Buffer } from "../../state/workspace";
-import { parentOf, useVault } from "../../state/vault";
+import { useVault } from "../../state/vault";
+import { parentOf } from "../../paths";
 import { droppedItems, importDropped, isFinderDrag } from "../../actions";
 import { vaultPrefs } from "../../state/vaultPreferences";
 import { useSettings } from "../../state/settings";

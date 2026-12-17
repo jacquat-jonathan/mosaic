@@ -3,7 +3,8 @@ import { Globe2, Minus, Plus, RotateCcw, ShieldAlert, ShieldCheck, WifiOff } fro
 import type { Buffer } from "../state/workspace";
 import { api, htmlPreviewDocumentUrl } from "../ipc/api";
 import { vaultOperation } from "../state/vaultSession";
-import { parentOf, useVault } from "../state/vault";
+import { useVault } from "../state/vault";
+import { parentOf } from "../paths";
 import { errorMessage } from "../ipc/types";
 import { Button, IconButton, Notice, SegmentedControl } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";

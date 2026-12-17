@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { rangeBetween, remapPath, topLevel, useVault } from "./vault";
+import { useVault } from "./vault";
+import { rangeBetween, remapPath, topLevel } from "../paths";
 import { canMoveInto, canvasOfFiles } from "../actions";
 import { reorder } from "../views/BookmarksPanel";
 

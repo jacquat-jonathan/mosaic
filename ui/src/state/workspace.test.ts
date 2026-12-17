@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { useWorkspace, AUTOSAVE_MS, migrateLayout } from "./workspace";
 import { api } from "../ipc/api";
-import { uniquePath } from "./vault";
+import { uniquePath } from "../paths";
 
 const ws = () => useWorkspace.getState();
 

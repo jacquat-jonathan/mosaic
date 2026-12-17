@@ -2,12 +2,12 @@
 
 import { vaultOperation } from "./state/vaultSession";
 import { api, onSettingsChanged, onVaultChanged } from "./ipc/api";
-import { parentOf, useVault } from "./state/vault";
+import { useVault } from "./state/vault";
 import { isOwnWriteEcho, useWorkspace } from "./state/workspace";
 import { loadVaultPreferences, useVaultPreferences, vaultPrefs } from "./state/vaultPreferences";
 import { isHiddenPath } from "./hidden";
 import type { Entry } from "./ipc/types";
-import { isSameOrInside } from "./paths";
+import { isSameOrInside, parentOf } from "./paths";
 
 let treeTimer: ReturnType<typeof setTimeout> | undefined;
 let agentTimer: ReturnType<typeof setTimeout> | undefined;

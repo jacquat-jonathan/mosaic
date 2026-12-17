@@ -6,7 +6,8 @@ import { useUi } from "./state/ui";
 import { addProperty, noteSelection, noteView } from "./editor/noteViews";
 import { moveSelectionToNewNote } from "./editor/selectionToolbar";
 import { addAiNote } from "./editor/aiNotes";
-import { parentOf, useVault } from "./state/vault";
+import { useVault } from "./state/vault";
+import { parentOf } from "./paths";
 import { useWorkspace } from "./state/workspace";
 import {
   createVault,

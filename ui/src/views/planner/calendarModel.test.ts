@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  emptyRange,
   localDate,
+  localInstant,
+  parseCalendarMode,
+  plusIsoDays,
+  withResizes,
+  type Resizing,
   localHour,
   sessionHours,
   CALENDAR_END_HOUR,
@@ -16,7 +22,8 @@ import {
   visibleCalendarHours,
   visibleDays,
 } from "./calendarModel";
-import type { CalendarWorkSession, EventOccurrence } from "../../ipc/types";
+import type { CalendarWorkSession, EventOccurrence, PlannerCalendarRange, PlannerEvent } from "../../ipc/types";
+import { viewerZone } from "./zonedTime";
 
 const event = (id: string, start: string, end: string): EventOccurrence => ({
   event_id: id,
@@ -162,4 +169,120 @@ it("keeps one date formatter per time zone", () => {
   expect(made.mock.calls.length).toBeLessThanOrEqual(2);
   expect(localDate("2026-03-10T20:00:00Z", "Pacific/Auckland")).toBe("2026-03-11");
   made.mockRestore();
+});
+
+it("reads a stored calendar view, falling back to Week view", () => {
+  expect(parseCalendarMode("month")).toBe("month");
+  expect(parseCalendarMode("day")).toBe("day");
+  expect(parseCalendarMode("week")).toBe("week");
+  expect(parseCalendarMode(null)).toBe("week");
+  expect(parseCalendarMode("")).toBe("week");
+  expect(parseCalendarMode("Month")).toBe("week");
+});
+
+it("starts a range with nothing in it", () => {
+  expect(emptyRange("2026-10-26", "2026-11-01")).toEqual({
+    from: "2026-10-26",
+    to: "2026-11-01",
+    events: [],
+    work_sessions: [],
+    due_markers: [],
+    unscheduled_tasks: [],
+    workload: [],
+  });
+  // Each range gets its own lists.
+  expect(emptyRange("a", "b").events).not.toBe(emptyRange("a", "b").events);
+});
+
+it("places a grid hour on the viewer's clock and counts whole days across month ends", () => {
+  const instant = localInstant("2026-10-28", 9.25);
+  expect(localHour(instant, viewerZone())).toBe(9.25);
+  expect(localDate(instant, viewerZone())).toBe("2026-10-28");
+  expect(plusIsoDays("2026-10-28", 1)).toBe("2026-10-29");
+  expect(plusIsoDays("2026-10-31", 1)).toBe("2026-11-01");
+  expect(plusIsoDays("2026-12-31", 2)).toBe("2027-01-02");
+  expect(plusIsoDays("2026-03-01", -1)).toBe("2026-02-28");
+  expect(plusIsoDays("2026-10-28", 0)).toBe("2026-10-28");
+});
+
+describe("resizes shown over the loaded range", () => {
+  const timed = event("series-1", "2026-10-28T09:00:00.000Z", "2026-10-28T10:00:00.000Z"),
+    other = event("series-2", "2026-10-28T11:00:00.000Z", "2026-10-28T12:00:00.000Z"),
+    work = (revision: number): CalendarWorkSession => ({
+      session: {
+        id: "session-1",
+        task_id: "task-1",
+        all_day: false,
+        start_value: "2026-10-28T13:00:00.000Z",
+        end_value: "2026-10-28T14:00:00.000Z",
+        timezone: "UTC",
+        state: "planned",
+        revision,
+        created_at: "2026-10-01T00:00:00.000Z",
+        updated_at: "2026-10-01T00:00:00.000Z",
+      },
+      task_title: "Write tests",
+      task_status: "new",
+      epic_id: null,
+      color: null,
+    }),
+    range = (sessionRevision = 1): PlannerCalendarRange => ({
+      ...emptyRange("2026-10-26", "2026-11-01"),
+      events: [timed, other],
+      work_sessions: [work(sessionRevision)],
+    }),
+    series = (id: string, revision: number) => ({ id, revision }) as PlannerEvent,
+    entry = (overrides: Partial<Resizing>): Resizing => ({
+      start_value: "2026-10-28T13:00:00.000Z",
+      end_value: "2026-10-28T15:00:00.000Z",
+      revision: 2,
+      pending: 0,
+      failed: false,
+      ...overrides,
+    });
+
+  it("returns the loaded range itself when nothing is being resized", () => {
+    const loaded = range();
+    expect(withResizes(loaded, new Map(), [series("series-1", 1)])).toBe(loaded);
+  });
+
+  it("shows a session resize still being written, at the newer of the two revisions", () => {
+    const shown = withResizes(range(1), new Map([["session:session-1", entry({ pending: 1, revision: 1 })]]), []);
+    expect(shown.work_sessions[0].session).toMatchObject({
+      start_value: "2026-10-28T13:00:00.000Z",
+      end_value: "2026-10-28T15:00:00.000Z",
+      revision: 1,
+    });
+    // A reload that came back newer keeps its revision while the write is still pending.
+    const newer = withResizes(range(5), new Map([["session:session-1", entry({ pending: 1, revision: 3 })]]), []);
+    expect(newer.work_sessions[0].session).toMatchObject({ end_value: "2026-10-28T15:00:00.000Z", revision: 5 });
+  });
+
+  it("shows a written session resize until a reload brings its revision", () => {
+    const resizing = new Map([["session:session-1", entry({ revision: 2 })]]);
+    expect(withResizes(range(1), resizing, []).work_sessions[0].session).toMatchObject({
+      end_value: "2026-10-28T15:00:00.000Z",
+      revision: 2,
+    });
+    const reloaded = range(2);
+    expect(withResizes(reloaded, resizing, []).work_sessions[0]).toBe(reloaded.work_sessions[0]);
+  });
+
+  it("shows an event resize by its series' loaded revision, and leaves other events alone", () => {
+    const resizing = new Map([
+      [
+        "event:series-1:2026-10-28",
+        entry({ start_value: timed.start_value, end_value: "2026-10-28T10:30:00.000Z", revision: 2 }),
+      ],
+    ]);
+    const shown = withResizes(range(), resizing, [series("series-1", 1), series("series-2", 1)]);
+    expect(shown.events[0]).toEqual({ ...timed, end_value: "2026-10-28T10:30:00.000Z" });
+    expect(shown.events[1]).toBe(other);
+    expect(shown.work_sessions[0]).toEqual(work(1));
+    // The series reloaded at the written revision: the event shows as loaded.
+    const reloaded = range();
+    expect(withResizes(reloaded, resizing, [series("series-1", 2)]).events[0]).toBe(timed);
+    // A series that isn't loaded counts as revision 0, so the resize still shows.
+    expect(withResizes(reloaded, resizing, []).events[0].end_value).toBe("2026-10-28T10:30:00.000Z");
+  });
 });

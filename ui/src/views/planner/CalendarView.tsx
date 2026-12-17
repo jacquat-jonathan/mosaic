@@ -32,39 +32,35 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
-import { fromZonedHour, viewerZone } from "./zonedTime";
+import { viewerZone } from "./zonedTime";
 import {
   addDays,
   atNoon,
+  emptyRange,
   isoDay,
   itemsOnDay,
   localHour,
+  localInstant,
+  parseCalendarMode,
+  plusIsoDays,
   resizeTimedRange,
   type ResizeEdge,
+  type Resizing,
   type CalendarMode,
   visibleDays,
   CALENDAR_END_HOUR,
   sessionHours,
+  withResizes,
 } from "./calendarModel";
 
 const MODE_KEY = "mosaic:planner-calendar-mode";
 function storedMode(): CalendarMode {
   try {
-    const value = localStorage.getItem(MODE_KEY);
-    return value === "month" || value === "day" ? value : "week";
+    return parseCalendarMode(localStorage.getItem(MODE_KEY));
   } catch {
     return "week";
   }
 }
-const emptyRange = (from: string, to: string): PlannerCalendarRange => ({
-  from,
-  to,
-  events: [],
-  work_sessions: [],
-  due_markers: [],
-  unscheduled_tasks: [],
-  workload: [],
-});
 const emptyOverlay: CalendarOverlayRange = { subscriptions: [], occurrences: [] };
 type EditorState = {
   occurrence: EventOccurrence | null;
@@ -76,9 +72,6 @@ type EditorState = {
   reload?: number;
 };
 type SelectedRange = { day: string; startHour: number; endHour: number };
-/** Grid positions are hours on the viewer's clock. */
-const localInstant = (day: string, hour: number) => fromZonedHour(day, hour, viewerZone());
-const plusIsoDays = (day: string, count: number) => isoDay(addDays(new Date(`${day}T12:00:00`), count));
 
 export function CalendarView(props: { initialMode?: CalendarMode }) {
   const unavailable = useVault((state) => state.vault?.planner_unavailable);
@@ -89,15 +82,6 @@ export function CalendarView(props: { initialMode?: CalendarMode }) {
   ) : (
     <AvailableCalendarView {...props} />
   );
-}
-
-/** A resize shown before the reload: its size, the revision its last write made, and the writes still to go. */
-interface Resizing {
-  start_value: string;
-  end_value: string;
-  revision: number;
-  pending: number;
-  failed: boolean;
 }
 
 function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) {
@@ -720,35 +704,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     }
   };
   const loadedData = data ?? emptyRange(from, to),
-    /** A resize still being written, or not reloaded yet, if the item has one. */
-    resized = (key: string, loadedRevision: number) => {
-      const entry = resizing.current.get(key);
-      return entry && (entry.pending > 0 || loadedRevision < entry.revision) ? entry : null;
-    },
-    seriesRevision = (id: string) => events.find((item) => item.id === id)?.revision ?? 0,
-    selectedData: PlannerCalendarRange = resizing.current.size
-      ? {
-          ...loadedData,
-          work_sessions: loadedData.work_sessions.map((item) => {
-            const entry = resized(`session:${item.session.id}`, item.session.revision);
-            return entry
-              ? {
-                  ...item,
-                  session: {
-                    ...item.session,
-                    start_value: entry.start_value,
-                    end_value: entry.end_value,
-                    revision: Math.max(entry.revision, item.session.revision),
-                  },
-                }
-              : item;
-          }),
-          events: loadedData.events.map((item) => {
-            const entry = resized(`event:${item.series_id}:${item.occurrence_key}`, seriesRevision(item.series_id));
-            return entry ? { ...item, start_value: entry.start_value, end_value: entry.end_value } : item;
-          }),
-        }
-      : loadedData,
+    selectedData = withResizes(loadedData, resizing.current, events),
     selectedSession = selectedSessionId
       ? (selectedData.work_sessions.find((item) => item.session.id === selectedSessionId) ?? null)
       : null,

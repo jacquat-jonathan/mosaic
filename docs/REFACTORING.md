@@ -468,6 +468,24 @@ request.
   - **Size:** `BoardView.tsx` goes from 1,331 to 1,239 lines, and `AvailableBoardView` from 1,072 to 979.
   - **Kept in the view:** `load`, selection, `choose` and focus retry, the mount effect, `act`, `moveEpic` and `futurePolicy` share the selected id and its refs, the draft, `mounted`, `loadVersion`, the retry refs and the loading state. Splitting them would need one owner for all of it, like Step 5's `useCanvasState`, and the gain didn't justify that here.
   - **Counts:** the view has 19 `useState`, not the 20 this step's text gives, because that count included the `react` import line. The same applies to To-do (22, plus 6 in the picker) and Calendar (20).
+- **Outcome, To-do (#239):** each move is preceded by a commit that adds the tests it needs, run against the code before the move. Browser coverage of this view was thin: only the reminders spec.
+  - **The new tests** (in `TodoView.test.tsx`) cover:
+    - reorder edge cases;
+    - the picker's grouping, filters and search;
+    - drag feedback;
+    - collapsed sections.
+  - **`todoModel.ts`** gets the pure parts, with tests:
+    - the labels (`statusTitle`, `describeTodo` and `dueLabel`; `describe` was renamed because Biome took it for a test block);
+    - the reorder maths (`endOfSectionBefore`, `stepBefore`, `openInSection`, `todoDropBefore`, `sectionDropBefore`);
+    - the picker's grouping and filters.
+
+    The picker doesn't reuse `unscheduledTaskModel.openTaskGroups`: that function builds subtask trees, splits groups by status, drops finished tasks and searches different fields, so the results differ.
+  - **The hooks:**
+    - `useTodoDrag` holds the drag state and the handlers that touch only that state. Drops write through the API, so they stay in the view.
+    - `useTodoStorage` holds the collapsed sections and the Done toggle. Every storage write stays exactly where it was, including the one inside a `setState` updater.
+  - **Effect order** is the same.
+  - **Size:** `TodoView.tsx` goes from 1,222 to 1,042 lines, and the component from 811 to 722. `BoardTaskPicker` stays in the same file, because its logic moved and only its JSX would have been left to move.
+  - **Two keys for one idea:** `"__unassigned__"` (To-do) and `"__unassigned"` (Board and timeline) are left as they are. To-do's never leaves its file.
 
 ## Step 12 — Small follow-ups (any time)
 
@@ -486,7 +504,7 @@ request.
 | 6 | **Done** | #235 |
 | 7 | **Done** | #236 |
 | 8 | **Done** | #237 |
-| 9 | In progress (Board #238) | |
+| 9 | In progress (Board #238, To-do #239) | |
 | 10 | **Done** | #229 |
 | 11 | **Done** | #224 |
 | 12 | Ongoing | |

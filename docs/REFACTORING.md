@@ -397,6 +397,19 @@ table 4072–4130; query subset 4148–4237.
 - **`crates/mosaic-core/src/api.rs`** (~2,940 lines; tests already in `api/tests.rs`): move the
   `FileService` (around 1328–1847 and 2126–2870), `LinkService` and `Context` impls into
   `api/files.rs`, `api/links.rs` and `api/context.rs`.
+- **Outcome:** three commits, each a move with no change in behaviour.
+  - **Core API.** `api.rs` goes from 2,953 lines to 854. The `Context` impls and `Visibility` are now in `api/context.rs`, the `FileService` in `api/files.rs`, and the `LinkService` in `api/links.rs`. `api.rs` re-exports `Mention` and `find_mentions` under their old paths. Helpers are `pub(super)` only where a caller ended up in another child module.
+  - **MCP server.** `mcp.rs` goes from 1,972 lines to 682. The tools now sit in four modules: `mcp/files.rs` (30, counting templates and days), `mcp/links.rs` (13), `mcp/history.rs` (7) and `mcp/workflows.rs` (7). Each module follows the pattern of `mcp/planner.rs` and has its own router, and `new` joins them with `+`. The tests are in `mcp/tests.rs` and the logging is in `mcp/logging.rs`.
+    - No committed test checks the descriptions; the README test only checks names and the count. So a throwaway stdio script captured `tools/list` before and after. All 112 tools have byte-identical JSON (name, description, input schema and annotations, with keys sorted), and they come back in the same order.
+  - **Workflow runner.** `tessera.rs` (2,994 lines) is now the folder `src-tauri/src/tessera/`: `mod.rs` (238), `commands.rs`, `events.rs`, `state.rs`, `dispatch.rs`, `launch.rs` and `tests.rs`. `lib.rs` still registers the commands through the old `tessera::…` paths, because `mod.rs` re-exports them. The binding test reads `commands.rs`, which holds all 14 commands.
+  - **What stays in the app.** The scheduler state (`TesseraState`) does not move to core. Several of its methods depend on the app:
+    - `begin` checks the note against the app's chat rules (`hidden_from_ai`);
+    - `stop_run`, `attach` and `enter_vault` signal or probe process groups;
+    - `observe_external` returns an app type;
+    - the store goes through the app's test hook.
+
+    Moving it would mean injecting those dependencies and making its internals public in core, which is a design change rather than a move. The queue itself is already in core (`WorkflowQueue` and `QueuedRun` in `workflow.rs`) and is tested there.
+  - **Correction.** `RunHost` is in `workflow.rs`, not `tessera.rs`, as this step's text says. The MCP server had 57 tools of its own, not 56.
 
 ### Step 8 — Untangle the UI stores (M, medium risk)
 
@@ -434,7 +447,7 @@ request.
 | 4 | **Done** | #231 |
 | 5 | **Done** | #234 |
 | 6 | **Done** | #235 |
-| 7 | Not started | |
+| 7 | **Done** | #236 |
 | 8 | Not started | |
 | 9 | Not started | |
 | 10 | **Done** | #229 |

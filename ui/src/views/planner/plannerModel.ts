@@ -122,6 +122,41 @@ export function swimlanes(epics: PlannerEpic[], tasks: PlannerTask[]): Swimlane[
   return active;
 }
 
+/** The Board's search and filters, as `filterLanes` reads them. */
+export interface LaneFilters {
+  search: string;
+  /** "" for every status. */
+  status: PlannerTaskStatus | "";
+  /** An epic id, "__unassigned", or "" for every epic. */
+  epic: string;
+}
+
+/**
+ * The Board's lanes and cards under its search and filters. A card stays when it, or any task under
+ * it at any depth, matches, so a parent shows when only a subtask matches. This differs on purpose
+ * from the timeline's `matchesFilters` (TimelineView.tsx), which looks at one task at a time.
+ */
+export function filterLanes(
+  lanes: Swimlane[],
+  hierarchy: Map<string, PlannerTask[]>,
+  { search, status: statusFilter, epic: epicFilter }: LaneFilters,
+): Swimlane[] {
+  return lanes
+    .filter((lane) => !epicFilter || (epicFilter === "__unassigned" ? lane.id === null : lane.id === epicFilter))
+    .map((lane) => ({
+      ...lane,
+      tasks: lane.tasks.filter((task) => {
+        const needle = search.trim().toLowerCase();
+        if (!statusFilter && !needle) return true;
+        const family = [task, ...descendantsFrom(hierarchy, task.id)];
+        return (
+          (!statusFilter || family.some((item) => item.status === statusFilter)) &&
+          (!needle || family.some((item) => `${item.title}\n${item.description}`.toLowerCase().includes(needle)))
+        );
+      }),
+    }));
+}
+
 /** Return active epics in their new persisted order. A null target means last, before Unassigned. */
 export function reorderEpics(epics: PlannerEpic[], movedId: string, beforeId: string | null): PlannerEpic[] {
   return reorderByPosition(epics, movedId, beforeId);

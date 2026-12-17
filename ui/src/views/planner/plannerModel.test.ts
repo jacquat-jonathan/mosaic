@@ -2,12 +2,14 @@ import { describe, expect, test } from "vitest";
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import {
   descendants,
+  filterLanes,
   openBlockers,
   openSubtaskCount,
   reorderEpics,
   reorderTasks,
   subtaskProgress,
   swimlanes,
+  taskChildren,
   taskLifecycles,
   taskPath,
   tasksWaitingOn,
@@ -147,5 +149,60 @@ describe("dependencies", () => {
     const child = task("child", null, "open");
     expect(taskPath(child, tasks)).toBe("open › child");
     expect(taskPath(open, tasks)).toBe("open");
+  });
+});
+
+describe("filterLanes", () => {
+  const tasks = [
+    { ...task("parent", "a", null), title: "Plan launch", description: "" },
+    { ...task("child", "a", "parent", "blocked"), title: "Book venue", description: "" },
+    { ...task("grandchild", "a", "child", "done"), title: "Pay deposit", description: "Invoice #42" },
+    { ...task("other", "a", null, "in-progress"), title: "Write notes", description: "" },
+    { ...task("loose", null, null), title: "Loose end", description: "" },
+  ];
+  const lanes = swimlanes([epic("a", 1), epic("b", 2)], tasks),
+    hierarchy = taskChildren(tasks),
+    ids = (filtered: ReturnType<typeof filterLanes>) =>
+      filtered.map((lane) => [lane.id, lane.tasks.map((item) => item.id)]);
+  const none = { search: "", status: "" as const, epic: "" };
+
+  test("without filters every lane and card stays", () => {
+    expect(ids(filterLanes(lanes, hierarchy, none))).toEqual([
+      ["a", ["parent", "other"]],
+      ["b", []],
+      [null, ["loose"]],
+    ]);
+  });
+
+  test("the epic filter keeps one lane, or only Unassigned", () => {
+    expect(ids(filterLanes(lanes, hierarchy, { ...none, epic: "b" }))).toEqual([["b", []]]);
+    expect(ids(filterLanes(lanes, hierarchy, { ...none, epic: "__unassigned" }))).toEqual([[null, ["loose"]]]);
+  });
+
+  test("a parent stays when any descendant matches the status or the search", () => {
+    expect(ids(filterLanes(lanes, hierarchy, { ...none, status: "done" }))).toEqual([
+      ["a", ["parent"]],
+      ["b", []],
+      [null, []],
+    ]);
+    // The search reads titles and descriptions, ignoring case and surrounding spaces.
+    expect(ids(filterLanes(lanes, hierarchy, { ...none, search: "  INVOICE " }))).toEqual([
+      ["a", ["parent"]],
+      ["b", []],
+      [null, []],
+    ]);
+    expect(ids(filterLanes(lanes, hierarchy, { ...none, search: "notes", status: "in-progress" }))).toEqual([
+      ["a", ["other"]],
+      ["b", []],
+      [null, []],
+    ]);
+  });
+
+  test("status and search must both match within the same family", () => {
+    // The family matches "venue" (child) and "done" (grandchild), in different tasks: it stays.
+    expect(ids(filterLanes(lanes, hierarchy, { epic: "a", search: "venue", status: "done" }))).toEqual([
+      ["a", ["parent"]],
+    ]);
+    expect(ids(filterLanes(lanes, hierarchy, { epic: "a", search: "notes", status: "done" }))).toEqual([["a", []]]);
   });
 });

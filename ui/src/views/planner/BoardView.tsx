@@ -54,6 +54,7 @@ import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
 import { describeRepeat } from "./taskRepeat";
 import {
   descendantsFrom,
+  filterLanes,
   openBlockers,
   openSubtaskCount,
   PLANNER_STATUSES,
@@ -334,20 +335,7 @@ function AvailableBoardView() {
   const selected = tasks.find((task) => task.id === selectedId) ?? null;
   const allLanes = useMemo(() => swimlanes(epics, tasks), [epics, tasks]);
   const hierarchy = useMemo(() => taskChildren(tasks), [tasks]);
-  const lanes = allLanes
-    .filter((lane) => !epicFilter || (epicFilter === "__unassigned" ? lane.id === null : lane.id === epicFilter))
-    .map((lane) => ({
-      ...lane,
-      tasks: lane.tasks.filter((task) => {
-        const needle = search.trim().toLowerCase();
-        if (!statusFilter && !needle) return true;
-        const family = [task, ...descendantsFrom(hierarchy, task.id)];
-        return (
-          (!statusFilter || family.some((item) => item.status === statusFilter)) &&
-          (!needle || family.some((item) => `${item.title}\n${item.description}`.toLowerCase().includes(needle)))
-        );
-      }),
-    }));
+  const lanes = filterLanes(allLanes, hierarchy, filters);
   const setTaskBusy = (id: string, on: boolean) =>
     setBusy((current) => {
       const next = new Set(current);

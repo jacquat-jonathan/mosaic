@@ -2125,6 +2125,3917 @@
           ]
         }
       ]
+    },
+    {
+      "name": "planner epics are created in order, reordered and edited",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "  Launch ",
+              "description": "Ship it",
+              "color": "blue"
+            }
+          },
+          "expect": {
+            "title": "Launch",
+            "description": "Ship it",
+            "color": "blue",
+            "position": 1024,
+            "revision": 1,
+            "archived_at": null,
+            "trashed_at": null
+          },
+          "save": "a"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Docs",
+              "description": "",
+              "color": "green"
+            }
+          },
+          "expect": {
+            "title": "Docs",
+            "position": 2048,
+            "revision": 1
+          },
+          "save": "b"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "   ",
+              "description": "",
+              "color": "blue"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "No colour",
+              "description": "",
+              "color": "  "
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 1,
+              "before_id": "$saved.a.id"
+            }
+          },
+          "expect": {
+            "title": "Docs",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Docs"
+            },
+            {
+              "title": "Launch",
+              "revision": 1
+            }
+          ]
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Later",
+              "description": "",
+              "color": "teal"
+            }
+          },
+          "expect": {
+            "title": "Later",
+            "position": 2048,
+            "revision": 1
+          }
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "title": " Launch v2 ",
+              "color": "red"
+            }
+          },
+          "expect": {
+            "title": "Launch v2",
+            "description": "Ship it",
+            "color": "red",
+            "position": 1024,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Stale"
+            }
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "title": " "
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_epic",
+          "args": {
+            "id": "missing",
+            "input": {
+              "expected_revision": 1,
+              "title": "Gone"
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Docs"
+            },
+            {
+              "title": "Launch v2",
+              "revision": 2
+            },
+            {
+              "title": "Later"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner epics are archived before Trash and archiving unblocks waiting tasks",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Old",
+              "description": "",
+              "color": "grey"
+            }
+          },
+          "save": "epic"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Blocker",
+              "description": "",
+              "status": "new",
+              "epic_id": "$saved.epic.id",
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "blocker"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Waiter",
+              "description": "",
+              "status": "blocked",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "waiter"
+        },
+        {
+          "cmd": "planner_add_task_dependency",
+          "args": {
+            "taskId": "$saved.waiter.id",
+            "blockedBy": "$saved.blocker.id"
+          }
+        },
+        {
+          "cmd": "planner_trash_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 1
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_archive_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "title": "Old",
+            "revision": 2,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Old",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Waiter",
+              "status": "new",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_archive_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_trash_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 2
+          },
+          "expect": {
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": true
+          },
+          "expect": [
+            {
+              "title": "Old",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_epic",
+          "args": {
+            "id": "$saved.epic.id",
+            "expectedRevision": 3
+          },
+          "expect": {
+            "revision": 4,
+            "archived_at": null,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_epics",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Old",
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_epic",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "planner to-dos are added, ticked, renamed, removed and cleared",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": " Buy milk ",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "expect": {
+            "title": "Buy milk",
+            "task_id": null,
+            "position": 1024,
+            "revision": 1,
+            "completed_at": null,
+            "remind_at": null,
+            "section_id": null
+          },
+          "save": "milk"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "  ",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Write report",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "task"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "expect": {
+            "title": "",
+            "task_id": "$saved.task.id",
+            "position": 2048,
+            "revision": 1
+          },
+          "save": "linked"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Both",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "missing",
+              "section_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Shelved",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "shelved"
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.shelved.id",
+            "expectedRevision": 1
+          }
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.shelved.id",
+              "section_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.linked.id",
+            "input": {
+              "expected_revision": 1,
+              "title": "Rename"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.milk.id",
+            "input": {
+              "expected_revision": 1,
+              "title": " Oat milk ",
+              "done": true
+            }
+          },
+          "expect": {
+            "title": "Oat milk",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.milk.id",
+            "input": {
+              "expected_revision": 1,
+              "done": false
+            }
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.milk.id",
+            "input": {
+              "expected_revision": 2,
+              "title": " "
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "missing",
+            "input": {
+              "expected_revision": 1,
+              "done": true
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Call",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "save": "call"
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "input": {
+              "expected_revision": 1,
+              "done": true
+            }
+          },
+          "expect": {
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "input": {
+              "expected_revision": 2,
+              "done": false
+            }
+          },
+          "expect": {
+            "title": "Call",
+            "completed_at": null,
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_update_todo",
+          "args": {
+            "id": "$saved.linked.id",
+            "input": {
+              "expected_revision": 1,
+              "done": true
+            }
+          },
+          "expect": {
+            "title": "",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "title": "Oat milk",
+              "revision": 2
+            },
+            {
+              "task_id": "$saved.task.id",
+              "revision": 2
+            },
+            {
+              "title": "Call",
+              "completed_at": null,
+              "position": 3072
+            }
+          ]
+        },
+        {
+          "cmd": "planner_clear_completed_todos",
+          "args": {},
+          "result": 2
+        },
+        {
+          "cmd": "planner_clear_completed_todos",
+          "args": {},
+          "result": 0
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "title": "Call",
+              "position": 3072,
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "",
+              "task_id": "$saved.task.id",
+              "section_id": null
+            }
+          },
+          "expect": {
+            "position": 4096
+          }
+        },
+        {
+          "cmd": "planner_delete_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "expectedRevision": 2
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_delete_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "expectedRevision": 3
+          },
+          "result": null
+        },
+        {
+          "cmd": "planner_delete_todo",
+          "args": {
+            "id": "$saved.call.id",
+            "expectedRevision": 3
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "task_id": "$saved.task.id",
+              "revision": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner to-do sections order to-dos, and removing one keeps its to-dos",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_todo_section",
+          "args": {
+            "title": " Home "
+          },
+          "expect": {
+            "title": "Home",
+            "position": 1024,
+            "revision": 1
+          },
+          "save": "home"
+        },
+        {
+          "cmd": "planner_create_todo_section",
+          "args": {
+            "title": "Work"
+          },
+          "expect": {
+            "title": "Work",
+            "position": 2048,
+            "revision": 1
+          },
+          "save": "work"
+        },
+        {
+          "cmd": "planner_create_todo_section",
+          "args": {
+            "title": " "
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "$saved.home.id",
+            "expectedRevision": 1,
+            "title": " Household "
+          },
+          "expect": {
+            "title": "Household",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "$saved.home.id",
+            "expectedRevision": 1,
+            "title": "Stale"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "$saved.home.id",
+            "expectedRevision": 1,
+            "title": " "
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_update_todo_section",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1,
+            "title": "Gone"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 1,
+            "beforeId": "$saved.home.id"
+          },
+          "expect": [
+            {
+              "title": "Work",
+              "position": 1024,
+              "revision": 2
+            },
+            {
+              "title": "Household",
+              "position": 2048,
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2,
+            "beforeId": "missing"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 1,
+            "beforeId": null
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_move_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2,
+            "beforeId": "$saved.work.id"
+          },
+          "expect": [
+            {
+              "title": "Work",
+              "revision": 2
+            },
+            {
+              "title": "Household",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_todo_sections",
+          "args": {},
+          "expect": [
+            {
+              "title": "Work",
+              "position": 1024
+            },
+            {
+              "title": "Household",
+              "position": 2048
+            }
+          ]
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Laundry",
+              "task_id": null,
+              "section_id": "$saved.home.id"
+            }
+          },
+          "expect": {
+            "section_id": "$saved.home.id",
+            "position": 1024
+          },
+          "save": "laundry"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Email",
+              "task_id": null,
+              "section_id": null
+            }
+          },
+          "expect": {
+            "section_id": null,
+            "position": 2048
+          },
+          "save": "email"
+        },
+        {
+          "cmd": "planner_create_todo",
+          "args": {
+            "input": {
+              "title": "Nope",
+              "task_id": null,
+              "section_id": "missing"
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 1,
+            "beforeId": "$saved.laundry.id",
+            "sectionId": "$saved.work.id"
+          },
+          "expect": [
+            {
+              "title": "Email",
+              "section_id": "$saved.work.id",
+              "position": 1024,
+              "revision": 2
+            },
+            {
+              "title": "Laundry",
+              "section_id": "$saved.home.id",
+              "position": 2048,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.laundry.id",
+            "expectedRevision": 2,
+            "beforeId": "$saved.laundry.id",
+            "sectionId": "$saved.home.id"
+          },
+          "expect": [
+            {
+              "title": "Email",
+              "revision": 2
+            },
+            {
+              "title": "Laundry",
+              "position": 2048,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.laundry.id",
+            "expectedRevision": 2,
+            "beforeId": null,
+            "sectionId": null
+          },
+          "expect": [
+            {
+              "title": "Email",
+              "revision": 2
+            },
+            {
+              "title": "Laundry",
+              "section_id": null,
+              "position": 2048,
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 1,
+            "beforeId": null,
+            "sectionId": null
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 2,
+            "beforeId": null,
+            "sectionId": "missing"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_todo",
+          "args": {
+            "id": "$saved.email.id",
+            "expectedRevision": 2,
+            "beforeId": "missing",
+            "sectionId": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_delete_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_delete_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2
+          },
+          "result": null
+        },
+        {
+          "cmd": "planner_delete_todo_section",
+          "args": {
+            "id": "$saved.work.id",
+            "expectedRevision": 2
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_todos",
+          "args": {},
+          "expect": [
+            {
+              "title": "Email",
+              "section_id": null,
+              "revision": 3
+            },
+            {
+              "title": "Laundry",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_todo_sections",
+          "args": {},
+          "expect": [
+            {
+              "title": "Household",
+              "revision": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner tasks move between columns, parents and epics, and are renumbered when there's no gap",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "A",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "position": 1024
+          },
+          "save": "a"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "B",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "position": 2048
+          },
+          "save": "b"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "C",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "expect": {
+            "position": 3072
+          },
+          "save": "c"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.c.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 99,
+              "before_id": "$saved.a.id"
+            }
+          },
+          "expect": {
+            "title": "C",
+            "position": 0,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 0,
+              "before_id": "$saved.a.id"
+            }
+          },
+          "expect": {
+            "title": "B",
+            "position": 512,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 1,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "position": 1,
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 0,
+              "before_id": "$saved.b.id"
+            }
+          },
+          "expect": {
+            "title": "A",
+            "position": 2048,
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "C",
+              "position": 1024,
+              "revision": 3
+            },
+            {
+              "title": "A",
+              "position": 2048,
+              "revision": 2
+            },
+            {
+              "title": "B",
+              "position": 3072,
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.c.id",
+            "input": {
+              "expected_revision": 3,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "in-progress",
+              "position": 4096,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "status": "in-progress",
+            "position": 4096,
+            "revision": 4,
+            "completed_at": null
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "done",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "missing",
+            "input": {
+              "expected_revision": 1,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 9007199254740992,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": "missing",
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": null,
+              "status": "new",
+              "position": 0,
+              "before_id": "missing"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Old",
+              "description": "",
+              "color": "grey"
+            }
+          },
+          "save": "old"
+        },
+        {
+          "cmd": "planner_archive_epic",
+          "args": {
+            "id": "$saved.old.id",
+            "expectedRevision": 1
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": "$saved.old.id",
+              "parent_id": null,
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Late",
+              "description": "",
+              "status": "new",
+              "epic_id": "$saved.old.id",
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": "$saved.a.id",
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": "missing",
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.a.id",
+            "input": {
+              "expected_revision": 2,
+              "epic_id": null,
+              "parent_id": "$saved.b.id",
+              "status": "new",
+              "position": 2048,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "parent_id": "$saved.b.id",
+            "epic_id": null,
+            "position": 2048,
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 4,
+              "epic_id": null,
+              "parent_id": "$saved.a.id",
+              "status": "new",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_epic",
+          "args": {
+            "input": {
+              "title": "Next",
+              "description": "",
+              "color": "teal"
+            }
+          },
+          "save": "next"
+        },
+        {
+          "cmd": "planner_move_task",
+          "args": {
+            "id": "$saved.b.id",
+            "input": {
+              "expected_revision": 4,
+              "epic_id": "$saved.next.id",
+              "parent_id": null,
+              "status": "in-progress",
+              "position": 1024,
+              "before_id": null
+            }
+          },
+          "expect": {
+            "epic_id": "$saved.next.id",
+            "status": "in-progress",
+            "position": 1024,
+            "revision": 5
+          }
+        },
+        {
+          "cmd": "planner_archive_task",
+          "args": {
+            "id": "$saved.c.id",
+            "expectedRevision": 4
+          },
+          "expect": {
+            "title": "C",
+            "revision": 5
+          }
+        },
+        {
+          "cmd": "planner_tasks",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "B",
+              "epic_id": "$saved.next.id",
+              "parent_id": null
+            },
+            {
+              "title": "A",
+              "epic_id": "$saved.next.id",
+              "parent_id": "$saved.b.id",
+              "status": "new",
+              "revision": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "planner work sessions are listed by day and time, and cancelled ones only when asked",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Plan",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "t"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Other",
+              "description": "",
+              "status": "new",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "o"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.t.id",
+              "all_day": false,
+              "start_value": "2099-03-10T14:00:00Z",
+              "end_value": "2099-03-10T15:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "late"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.t.id",
+              "all_day": false,
+              "start_value": "2099-03-10T08:00:00Z",
+              "end_value": "2099-03-10T09:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "early"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.t.id",
+              "all_day": true,
+              "start_value": "2099-03-12",
+              "end_value": "2099-03-13",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "day"
+        },
+        {
+          "cmd": "planner_create_work_session",
+          "args": {
+            "input": {
+              "task_id": "$saved.o.id",
+              "all_day": false,
+              "start_value": "2099-03-09T08:00:00Z",
+              "end_value": "2099-03-09T09:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "save": "other"
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "$saved.t.id",
+            "includeCancelled": false
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id",
+              "all_day": true,
+              "start_value": "2099-03-12",
+              "end_value": "2099-03-13",
+              "state": "planned"
+            },
+            {
+              "id": "$saved.early.id",
+              "start_value": "2099-03-10T08:00:00.000Z"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_cancel_work_session",
+          "args": {
+            "id": "$saved.early.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "id": "$saved.early.id",
+            "state": "cancelled",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_cancel_work_session",
+          "args": {
+            "id": "$saved.early.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_cancel_work_session",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "$saved.t.id",
+            "includeCancelled": false
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "$saved.t.id",
+            "includeCancelled": true
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id"
+            },
+            {
+              "id": "$saved.early.id",
+              "state": "cancelled"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": null,
+            "includeCancelled": false
+          },
+          "expect": [
+            {
+              "id": "$saved.day.id"
+            },
+            {
+              "id": "$saved.other.id",
+              "task_id": "$saved.o.id"
+            },
+            {
+              "id": "$saved.late.id"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_work_sessions",
+          "args": {
+            "taskId": "missing",
+            "includeCancelled": true
+          },
+          "result": []
+        },
+        {
+          "cmd": "planner_update_work_session",
+          "args": {
+            "id": "$saved.early.id",
+            "input": {
+              "expected_revision": 2,
+              "all_day": false,
+              "start_value": "2099-03-10T10:00:00Z",
+              "end_value": "2099-03-10T11:00:00Z",
+              "timezone": "Europe/Zurich"
+            }
+          },
+          "error": "invalid"
+        }
+      ]
+    },
+    {
+      "name": "planner events are listed by start, archived before Trash and restored",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Late",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-05-02T10:00:00Z",
+              "end_value": "2099-05-02T11:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "save": "late"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Early",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-05-01T10:00:00Z",
+              "end_value": "2099-05-01T11:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "save": "early"
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early",
+              "series_id": null
+            },
+            {
+              "title": "Late"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_trash_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 1
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_archive_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 1
+          },
+          "expect": {
+            "title": "Late",
+            "revision": 2,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_archive_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 1
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            },
+            {
+              "title": "Late",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "cmd": "planner_trash_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 2
+          },
+          "expect": {
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            }
+          ]
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": true
+          },
+          "expect": [
+            {
+              "title": "Early"
+            },
+            {
+              "title": "Late",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_event",
+          "args": {
+            "id": "$saved.late.id",
+            "expectedRevision": 3
+          },
+          "expect": {
+            "revision": 4,
+            "archived_at": null,
+            "trashed_at": null
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "title": "Early"
+            },
+            {
+              "title": "Late",
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_restore_event",
+          "args": {
+            "id": "missing",
+            "expectedRevision": 1
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a repeating event's occurrence is cancelled or replaced, and replacing it again edits the replacement",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Standup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-02T09:00:00Z",
+              "end_value": "2099-03-02T09:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO;COUNT=3"
+            }
+          },
+          "save": "series"
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2099-03-02T09:00:00.000Z"
+              },
+              {
+                "start_value": "2099-03-09T09:00:00.000Z"
+              },
+              {
+                "start_value": "2099-03-16T09:00:00.000Z"
+              }
+            ]
+          },
+          "save": "range"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "$saved.range.events.1.occurrence_key"
+          },
+          "expect": {
+            "id": "$saved.series.id",
+            "title": "Standup",
+            "revision": 2
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "start_value": "2099-03-02T09:00:00.000Z"
+              },
+              {
+                "start_value": "2099-03-16T09:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "$saved.range.events.0.occurrence_key"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "2099-03-03"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "next week"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "missing",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-03-02"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "$saved.range.events.2.occurrence_key",
+            "input": {
+              "title": "Standup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-17T09:00:00Z",
+              "end_value": "2099-03-17T08:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "$saved.range.events.2.occurrence_key",
+            "input": {
+              "title": "Standup moved",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-17T10:00:00Z",
+              "end_value": "2099-03-17T10:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "series_id": "$saved.series.id",
+            "title": "Standup moved",
+            "recurrence_rule": null,
+            "revision": 1,
+            "start_value": "2099-03-17T10:00:00.000Z"
+          },
+          "save": "moved"
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "event_id": "$saved.series.id",
+                "series_id": "$saved.series.id",
+                "title": "Standup",
+                "occurrence_key": "2099-03-02",
+                "recurring": true
+              },
+              {
+                "event_id": "$saved.moved.id",
+                "series_id": "$saved.series.id",
+                "title": "Standup moved",
+                "occurrence_key": "2099-03-16",
+                "start_value": "2099-03-17T10:00:00.000Z",
+                "recurring": true
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 3,
+            "occurrenceKey": "$saved.range.events.2.occurrence_key",
+            "input": {
+              "title": "Standup moved again",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-18T10:00:00Z",
+              "end_value": "2099-03-18T10:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "id": "$saved.moved.id",
+            "series_id": "$saved.series.id",
+            "title": "Standup moved again",
+            "start_value": "2099-03-18T10:00:00.000Z",
+            "revision": 2,
+            "trashed_at": null
+          },
+          "save": "again"
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-03-01",
+            "to": "2099-03-21"
+          },
+          "expect": {
+            "events": [
+              {
+                "title": "Standup"
+              },
+              {
+                "event_id": "$saved.moved.id",
+                "title": "Standup moved again",
+                "occurrence_key": "2099-03-16"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": [
+            {
+              "id": "$saved.series.id",
+              "revision": 4
+            }
+          ]
+        },
+        {
+          "cmd": "planner_archive_event",
+          "args": {
+            "id": "$saved.moved.id",
+            "expectedRevision": "$saved.again.revision"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Once",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-04T09:00:00Z",
+              "end_value": "2099-03-04T10:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "save": "once"
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.once.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-03-04"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.once.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-03-04",
+            "input": {
+              "title": "Once moved",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-03-05T09:00:00Z",
+              "end_value": "2099-03-05T10:00:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "error": "invalid"
+        }
+      ]
+    },
+    {
+      "name": "files are appended to, copied, listed and deleted, and folders made",
+      "files": {
+        "Notes/A.md": "# A\nfirst",
+        "Notes/Sub/B.md": "b\n"
+      },
+      "steps": [
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "Notes/A.md",
+            "content": "second"
+          },
+          "expect": {
+            "path": "Notes/A.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Notes/A.md"
+          },
+          "expect": {
+            "content": "# A\nfirst\nsecond"
+          }
+        },
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "Notes/Sub/B.md",
+            "content": "more"
+          },
+          "expect": {
+            "path": "Notes/Sub/B.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Notes/Sub/B.md"
+          },
+          "expect": {
+            "content": "b\nmore"
+          }
+        },
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "Inbox.md",
+            "content": "idea"
+          },
+          "expect": {
+            "path": "Inbox.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Inbox.md"
+          },
+          "expect": {
+            "content": "idea"
+          }
+        },
+        {
+          "cmd": "append_file",
+          "args": {
+            "path": "../Outside.md",
+            "content": "x"
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Projects/2099"
+          },
+          "result": null
+        },
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Projects"
+          },
+          "result": null
+        },
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Notes/A.md"
+          },
+          "error": "already_exists"
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": false,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Notes",
+              "name": "Notes",
+              "is_dir": true,
+              "kind": null
+            },
+            {
+              "path": "Projects",
+              "name": "Projects",
+              "is_dir": true,
+              "kind": null
+            },
+            {
+              "path": "Inbox.md",
+              "name": "Inbox.md",
+              "is_dir": false,
+              "kind": "markdown",
+              "size": 4
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Projects",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Projects/2099",
+              "name": "2099",
+              "is_dir": true,
+              "kind": null
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Notes",
+            "recursive": true,
+            "includeHidden": true
+          },
+          "expect": [
+            {
+              "path": "Notes/Sub",
+              "is_dir": true
+            },
+            {
+              "path": "Notes/Sub/B.md",
+              "name": "B.md",
+              "is_dir": false,
+              "kind": "markdown",
+              "size": 6
+            },
+            {
+              "path": "Notes/A.md",
+              "is_dir": false,
+              "size": 16
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Missing",
+            "recursive": false,
+            "includeHidden": false
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Notes/A.md",
+            "to": "Copy.md"
+          },
+          "expect": {
+            "path": "Copy.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Copy.md"
+          },
+          "expect": {
+            "content": "# A\nfirst\nsecond"
+          }
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Notes/A.md",
+            "to": "Inbox.md"
+          },
+          "error": "already_exists"
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Missing.md",
+            "to": "Other.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "copy_path",
+          "args": {
+            "from": "Notes",
+            "to": "Notes copy"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Notes/Sub"
+          },
+          "result": null
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Notes",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Notes/A.md",
+              "name": "A.md",
+              "is_dir": false
+            }
+          ]
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Notes/Sub/B.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": ""
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/settings.json"
+          },
+          "error": "denied"
+        }
+      ]
+    },
+    {
+      "name": "vault preferences are patched and checked, and hidden files are shown only when they're on",
+      "files": {
+        "Note.md": "n",
+        ".claude/settings.json": "{}"
+      },
+      "steps": [
+        {
+          "cmd": "vault_preferences",
+          "args": {},
+          "result": {
+            "agents_folder": "Agents",
+            "allow_html_internet": false,
+            "allow_html_scripts": false,
+            "attachment_folder": "",
+            "attachment_location": "next-to-note",
+            "daily_folder": "Daily",
+            "daily_format": "YYYY-MM-DD",
+            "daily_notes_enabled": false,
+            "daily_template": "",
+            "folder_colors": {},
+            "legacy_migrated": false,
+            "link_style": "wiki",
+            "new_note_folder": "",
+            "new_note_location": "current",
+            "show_attachments_in_tree": false,
+            "show_hidden_files": false,
+            "startup_note": "",
+            "version": 1
+          }
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "link_style": "markdown",
+              "daily_folder": "Daily",
+              "from_a_newer_mosaic": 3
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "vault_preferences",
+          "args": {},
+          "expect": {
+            "agents_folder": "Agents",
+            "allow_html_internet": false,
+            "allow_html_scripts": false,
+            "attachment_folder": "",
+            "attachment_location": "next-to-note",
+            "daily_folder": "Daily",
+            "daily_format": "YYYY-MM-DD",
+            "daily_notes_enabled": false,
+            "daily_template": "",
+            "folder_colors": {},
+            "from_a_newer_mosaic": 3,
+            "link_style": "markdown",
+            "new_note_folder": "",
+            "new_note_location": "current",
+            "show_attachments_in_tree": false,
+            "show_hidden_files": false,
+            "startup_note": "",
+            "version": 1
+          }
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "link_style": "fancy"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "daily_folder": "../Daily"
+            }
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "daily_folder": "Daily/"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "agents_folder": ""
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "show_hidden_files": "yes"
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "version": 2
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "vault_preferences",
+          "args": {},
+          "expect": {
+            "link_style": "markdown",
+            "daily_folder": "Daily",
+            "agents_folder": "Agents",
+            "version": 1
+          }
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/settings.json"
+          },
+          "error": "denied"
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": false,
+            "includeHidden": true
+          },
+          "expect": [
+            {
+              "path": "Note.md"
+            }
+          ]
+        },
+        {
+          "cmd": "set_vault_preferences",
+          "args": {
+            "patch": {
+              "show_hidden_files": true
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/settings.json"
+          },
+          "expect": {
+            "path": ".claude/settings.json",
+            "kind": "json",
+            "content": "{}",
+            "size": 2
+          }
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": true,
+            "includeHidden": true
+          },
+          "expect": [
+            {
+              "path": ".claude",
+              "name": ".claude",
+              "is_dir": true,
+              "kind": null
+            },
+            {
+              "path": "Note.md",
+              "name": "Note.md",
+              "is_dir": false,
+              "kind": "markdown"
+            }
+          ]
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Note.md"
+            }
+          ]
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": "Note.md"
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".claude/missing.json"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "read_hidden_file",
+          "args": {
+            "path": ".git/config"
+          },
+          "error": "invalid_path"
+        }
+      ]
+    },
+    {
+      "name": "agents' folder rules are stored and replaced",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "get_agent_rules",
+          "args": {},
+          "result": []
+        },
+        {
+          "cmd": "set_agent_rules",
+          "args": {
+            "rules": [
+              {
+                "path": "Private",
+                "access": "hidden"
+              },
+              {
+                "path": "Shared",
+                "access": "read-only"
+              },
+              {
+                "path": "Inbox",
+                "access": "review"
+              }
+            ]
+          },
+          "result": null
+        },
+        {
+          "cmd": "get_agent_rules",
+          "args": {},
+          "result": [
+            {
+              "access": "hidden",
+              "path": "Private"
+            },
+            {
+              "access": "read-only",
+              "path": "Shared"
+            },
+            {
+              "access": "review",
+              "path": "Inbox"
+            }
+          ]
+        },
+        {
+          "cmd": "set_agent_rules",
+          "args": {
+            "rules": []
+          },
+          "result": null
+        },
+        {
+          "cmd": "get_agent_rules",
+          "args": {},
+          "result": []
+        }
+      ]
+    },
+    {
+      "name": "bookmarks are stored without duplicates and toggled together",
+      "files": {
+        "A.md": "a",
+        "B.md": "b",
+        "Folder/C.md": "c"
+      },
+      "steps": [
+        {
+          "cmd": "get_bookmarks",
+          "args": {},
+          "result": []
+        },
+        {
+          "cmd": "set_bookmarks",
+          "args": {
+            "paths": [
+              "B.md",
+              "A.md",
+              "B.md",
+              "search:todo"
+            ]
+          },
+          "result": null
+        },
+        {
+          "cmd": "get_bookmarks",
+          "args": {},
+          "result": [
+            "B.md",
+            "A.md",
+            "search:todo"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "A.md"
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "A.md",
+              "B.md"
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "Missing.md"
+            ]
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "search:  plan "
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md",
+            "search:plan"
+          ]
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "search: "
+            ]
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "toggle_bookmarks",
+          "args": {
+            "paths": [
+              "Folder"
+            ]
+          },
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md",
+            "search:plan",
+            "Folder"
+          ]
+        },
+        {
+          "cmd": "get_bookmarks",
+          "args": {},
+          "result": [
+            "B.md",
+            "search:todo",
+            "A.md",
+            "search:plan",
+            "Folder"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "template defaults are stored, checked and resolved per folder",
+      "files": {
+        "Templates/Meeting.md": "# {{title}}",
+        "Templates/Sub/Daily.md": "d",
+        "Templates/notes.txt": "t",
+        "Projects/Plan.md": "p",
+        "Other/Template.md": "o"
+      },
+      "steps": [
+        {
+          "cmd": "template_config",
+          "args": {},
+          "result": {
+            "version": 1,
+            "folder": "Templates",
+            "rules": []
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": null
+          },
+          "result": {
+            "default": {
+              "rule_folder": null,
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "Projects",
+                  "template": "Templates/Meeting.md"
+                },
+                {
+                  "folder": "Projects/Archive",
+                  "template": null
+                }
+              ]
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "template_config",
+          "args": {},
+          "result": {
+            "folder": "Templates",
+            "rules": [
+              {
+                "folder": "Projects",
+                "template": "Templates/Meeting.md"
+              },
+              {
+                "folder": "Projects/Archive",
+                "template": null
+              }
+            ],
+            "version": 1
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": "Projects/New.md"
+          },
+          "result": {
+            "default": {
+              "rule_folder": "Projects",
+              "template": "Templates/Meeting.md"
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": "Projects/Archive/Old.md"
+          },
+          "result": {
+            "default": {
+              "rule_folder": "Projects/Archive",
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": "Elsewhere/Note.md"
+          },
+          "result": {
+            "default": {
+              "rule_folder": null,
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Meeting.md",
+                "path": "Templates/Meeting.md"
+              },
+              {
+                "name": "Daily.md",
+                "path": "Templates/Sub/Daily.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "",
+              "rules": []
+            }
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "../T",
+              "rules": []
+            }
+          },
+          "error": "invalid_path"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "projects",
+                  "template": null
+                },
+                {
+                  "folder": "Projects",
+                  "template": null
+                }
+              ]
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "Projects",
+                  "template": "Other/Template.md"
+                }
+              ]
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Templates",
+              "rules": [
+                {
+                  "folder": "Projects",
+                  "template": "Templates/notes.txt"
+                }
+              ]
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 2,
+              "folder": "Templates",
+              "rules": []
+            }
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "template_config",
+          "args": {},
+          "expect": {
+            "rules": [
+              {
+                "folder": "Projects"
+              },
+              {
+                "folder": "Projects/Archive"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "set_template_config",
+          "args": {
+            "config": {
+              "version": 1,
+              "folder": "Other",
+              "rules": []
+            }
+          },
+          "result": null
+        },
+        {
+          "cmd": "list_templates",
+          "args": {
+            "path": null
+          },
+          "result": {
+            "default": {
+              "rule_folder": null,
+              "template": null
+            },
+            "templates": [
+              {
+                "name": "Template.md",
+                "path": "Other/Template.md"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "template_starters",
+          "args": {},
+          "result": [
+            [
+              "Meeting.md",
+              "# {{title}}\n\nDate: {{date}}\n\n## Participants\n\n## Purpose\n\n## Agenda\n\n## Notes\n\n## Decisions\n\n## Actions\n\n- [ ] \n"
+            ],
+            [
+              "Retro.md",
+              "# {{title}}\n\nDate: {{date}}\n\n## Context\n\n## What went well\n\n## What to improve\n\n## Themes\n\n## Agreed actions\n\n- [ ] \n"
+            ],
+            [
+              "Project.md",
+              "# {{title}}\n\n## Purpose\n\n## Outcomes\n\n## Scope\n\n## Stakeholders\n\n## Milestones\n\n## Decisions\n\n## Risks\n\n## Next actions\n\n- [ ] \n"
+            ],
+            [
+              "Analysis.md",
+              "# {{title}}\n\nDate: {{date}}\n\n## Question\n\n## Context\n\n## Evidence\n\n## Assumptions\n\n## Options\n\n## Recommendation\n\n## Open questions\n"
+            ],
+            [
+              "Brainstorm.md",
+              "# {{title}}\n\n## Prompt\n\n## Constraints\n\n## Ideas\n\n## Themes\n\n## Promising directions\n\n## Next experiments\n"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tasks in a note are ticked and moved through workflow states",
+      "files": {
+        "Tasks.md": "# Tasks\n- [ ] Write report\n  - [x] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+      },
+      "steps": [
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 2,
+            "text": "Write report",
+            "done": true
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [x] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 2,
+            "text": "Something else",
+            "done": false
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 99,
+            "text": "Write report",
+            "done": false
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 1,
+            "text": "Tasks",
+            "done": true
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Missing.md",
+            "line": 1,
+            "text": "x",
+            "done": true
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 3,
+            "text": "Draft outline",
+            "done": false
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "new",
+            "next": "in-progress"
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review <!-- mosaic:state=in-progress -->\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "new",
+            "next": "in-qa"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "in-progress",
+            "next": "later"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "expectedState": "in-progress",
+            "next": "done"
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [x] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task",
+          "args": {
+            "path": "Tasks.md",
+            "line": 4,
+            "text": "Review",
+            "done": false
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 5,
+            "text": "Ship ^abc",
+            "expectedState": "new",
+            "next": "blocked"
+          },
+          "expect": {
+            "path": "Tasks.md"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Tasks.md",
+            "line": 5,
+            "text": "Ship",
+            "expectedState": "new",
+            "next": "blocked"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Tasks.md"
+          },
+          "expect": {
+            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship <!-- mosaic:state=blocked --> ^abc\n"
+          }
+        },
+        {
+          "cmd": "set_task_workflow",
+          "args": {
+            "path": "Missing.md",
+            "line": 1,
+            "text": "x",
+            "expectedState": "new",
+            "next": "done"
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a file's versions are read and restored, also after it was deleted",
+      "files": {
+        "Doc.md": "one",
+        "Other.md": "other"
+      },
+      "steps": [
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Doc.md",
+            "content": "two",
+            "expectedHash": "$last.hash",
+            "root": null
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Doc.md"
+          },
+          "save": "h",
+          "expect": [
+            {
+              "action": "edited",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "before",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            }
+          ]
+        },
+        {
+          "cmd": "version_content",
+          "args": {
+            "id": "$saved.h.0.id"
+          },
+          "result": "two"
+        },
+        {
+          "cmd": "version_content",
+          "args": {
+            "id": "$saved.h.1.id"
+          },
+          "result": "one"
+        },
+        {
+          "cmd": "version_content",
+          "args": {
+            "id": 999999
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": "$saved.h.1.id",
+            "expectedHash": "stale"
+          },
+          "error": "conflict"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Other.md",
+            "id": "$saved.h.1.id",
+            "expectedHash": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": 999999,
+            "expectedHash": null
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": "$saved.h.1.id",
+            "expectedHash": null
+          },
+          "expect": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": {
+            "content": "one"
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": [
+            {
+              "action": "restored",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "edited",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "before",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            }
+          ]
+        },
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": [
+            {
+              "action": "deleted",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "restored",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "edited",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            },
+            {
+              "action": "before",
+              "path": "Doc.md",
+              "source": "app",
+              "actor": null,
+              "from_path": null
+            }
+          ]
+        },
+        {
+          "cmd": "restore_version",
+          "args": {
+            "path": "Doc.md",
+            "id": "$saved.h.0.id",
+            "expectedHash": null
+          },
+          "expect": {
+            "path": "Doc.md"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Doc.md"
+          },
+          "expect": {
+            "content": "two"
+          }
+        }
+      ]
+    },
+    {
+      "name": "proposals are listed with their content, and stale once the file changes",
+      "files": {
+        "Contract/Review/Draft.md": "old"
+      },
+      "steps": [
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/Draft.md",
+            "content": "new"
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": null
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/Draft.md",
+              "action": "edited",
+              "status": "pending",
+              "source": "agent",
+              "reason": null,
+              "stale": false,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "new"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Review/Draft.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/Review/Draft.md",
+            "content": "mine",
+            "expectedHash": "$last.hash",
+            "root": null
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": false
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/Draft.md",
+              "action": "edited",
+              "status": "pending",
+              "source": "agent",
+              "reason": null,
+              "stale": true,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "reject_proposal",
+          "args": {
+            "id": "$proposal",
+            "reason": "no"
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": true
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/Draft.md",
+              "action": "edited",
+              "status": "rejected",
+              "source": "agent",
+              "reason": "no",
+              "stale": false,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "new"
+        },
+        {
+          "agent_proposes": {
+            "path": "Contract/Review/New.md",
+            "content": "fresh"
+          }
+        },
+        {
+          "cmd": "proposals",
+          "args": {
+            "includeDecided": null
+          },
+          "expect": [
+            {
+              "id": "$proposal",
+              "path": "Contract/Review/New.md",
+              "action": "created",
+              "status": "pending",
+              "source": "agent",
+              "reason": null,
+              "stale": false,
+              "overwrote": false,
+              "to_path": null,
+              "binary": false,
+              "update_links": true
+            }
+          ]
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": "$proposal"
+          },
+          "result": "fresh"
+        },
+        {
+          "cmd": "proposal_content",
+          "args": {
+            "id": 999999
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "the index answers backlinks, the link graph and a one-hit search",
+      "files": {
+        "Home.md": "---\naliases: [Start, Front page]\ntags: [project]\n---\n# Home\nSee [[Notes/Idea]] and [[Missing]]. #todo\n",
+        "Notes/Idea.md": "# Idea\nBack to [[Home]]. #project #todo/later\n",
+        "Notes/Other.md": "Nothing here about apples.\n"
+      },
+      "steps": [
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Notes/Idea.md"
+          },
+          "result": [
+            {
+              "context": "See [[Notes/Idea]] and [[Missing]]. #todo",
+              "embed": false,
+              "line": 6,
+              "source": "Home.md"
+            }
+          ]
+        },
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Home.md"
+          },
+          "result": [
+            {
+              "context": "Back to [[Home]]. #project #todo/later",
+              "embed": false,
+              "line": 2,
+              "source": "Notes/Idea.md"
+            }
+          ]
+        },
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Notes/Other.md"
+          },
+          "result": []
+        },
+        {
+          "cmd": "link_graph",
+          "args": {},
+          "result": {
+            "edges": [
+              {
+                "source": "Home.md",
+                "target": "Notes/Idea.md"
+              },
+              {
+                "source": "Home.md",
+                "target": "missing:missing"
+              },
+              {
+                "source": "Notes/Idea.md",
+                "target": "Home.md"
+              }
+            ],
+            "nodes": [
+              {
+                "id": "Home.md",
+                "missing": false,
+                "path": "Home.md",
+                "tags": [
+                  "project",
+                  "todo"
+                ],
+                "title": "Home"
+              },
+              {
+                "id": "Notes/Idea.md",
+                "missing": false,
+                "path": "Notes/Idea.md",
+                "tags": [
+                  "project",
+                  "todo/later"
+                ],
+                "title": "Idea"
+              },
+              {
+                "id": "Notes/Other.md",
+                "missing": false,
+                "path": "Notes/Other.md",
+                "tags": [],
+                "title": "Other"
+              },
+              {
+                "id": "missing:missing",
+                "missing": true,
+                "path": null,
+                "tags": [],
+                "title": "Missing"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "apples",
+            "limit": null
+          },
+          "expect": [
+            {
+              "path": "Notes/Other.md",
+              "title": "Other",
+              "page": null,
+              "pdf": null
+            }
+          ]
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "zebra",
+            "limit": null
+          },
+          "expect": []
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Notes/Other.md",
+            "content": "Now about [[Home]] and pears. #fruit\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "backlinks",
+          "args": {
+            "path": "Home.md"
+          },
+          "result": [
+            {
+              "context": "Back to [[Home]]. #project #todo/later",
+              "embed": false,
+              "line": 2,
+              "source": "Notes/Idea.md"
+            },
+            {
+              "context": "Now about [[Home]] and pears. #fruit",
+              "embed": false,
+              "line": 1,
+              "source": "Notes/Other.md"
+            }
+          ]
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "apples",
+            "limit": null
+          },
+          "expect": []
+        }
+      ]
     }
   ]
 }

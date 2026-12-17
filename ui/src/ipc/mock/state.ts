@@ -1,0 +1,92 @@
+// The mock's module state. Every mock module reads and reassigns it through `M` (an imported `let`
+// can't be reassigned), so this file holds data only and imports nothing from the mock.
+
+import type {
+  AgentRun,
+  CalendarSubscription,
+  PlannerActivityEntry,
+  PlannerEpic,
+  PlannerEvent,
+  PlannerTask,
+  PlannerTodo,
+  PlannerTodoSection,
+  PlannerWorkSession,
+  Proposal,
+  RunSubject,
+  Version,
+  TemplateConfig,
+} from "../types";
+import type { commands, DesktopState } from "../bindings";
+
+export type MockVersion = Version & { content: string | null };
+
+/** The vault the mock starts with, holding the sample notes; any other root starts empty. */
+export const DEFAULT_ROOT = "/mock/vault";
+
+/** Everything the mock keeps between calls, as fields so any mock module can reassign them. */
+class MockState {
+  /** Paths the app's own changes touched; the watcher reports them as one `vault-changed` (see `echo`). */
+  readonly pendingEcho = new Set<string>();
+  echoTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Off while the mock fills or swaps its own state, which no watcher would see. */
+  echoing = true;
+  opened = false;
+  mockRoot = "/mock/vault";
+  mockGeneration = 0;
+  readonly templateConfigs = new Map<string, TemplateConfig>();
+  bookmarks: string[] = ["Welcome.md"];
+  updateBuilt = false;
+  updateRunning = false;
+  updateTimers: ReturnType<typeof setTimeout>[] = [];
+  agentRules: { path: string; access: string }[] = [];
+  tesseraPaused = false;
+  tesseraMaxDepth = 3;
+  tesseraMaxMinutes = 30;
+  tesseraNotice: string | null = null;
+  readonly tesseraPausedAgents: string[] = [];
+  readonly tesseraRuns: AgentRun[] = [];
+  /** Approved workflow definitions (path → content hash), as `workflow-approvals.json` keeps them. */
+  readonly workflowApprovals = new Map<string, string>();
+  /** Like a vault already used here before the upgrade: what's there at first look is approved. */
+  approveExistingWorkflows = true;
+  /** The subjects of waiting runs, by run id: a record doesn't keep the selected text. */
+  readonly waitingSubjects = new Map<number, RunSubject>();
+  readonly proposals: (Proposal & { content: string | null })[] = [];
+  plannerRevision = 0;
+  plannerId = 0;
+  readonly plannerWorkSessions: PlannerWorkSession[] = [];
+  readonly plannerEvents: PlannerEvent[] = [];
+  readonly plannerEventExceptions = new Map<string, { action: "cancelled" | "replaced"; replacement: string | null }>();
+  readonly plannerEpics: PlannerEpic[] = [];
+  readonly plannerTasks: PlannerTask[] = [];
+  readonly plannerTodos: PlannerTodo[] = [];
+  readonly plannerTodoSections: PlannerTodoSection[] = [];
+  readonly importedIcal = new Set<string>();
+  readonly mockCalendarSubscriptions: CalendarSubscription[] = [
+    {
+      id: "mock-team",
+      name: "Team calendar",
+      color: "#7c6fd0",
+      source_color: null,
+      visible: true,
+      refresh_minutes: 30,
+      last_success: new Date().toISOString(),
+      last_error: null,
+      has_cache: true,
+    },
+  ];
+  readonly plannerActivities: PlannerActivityEntry[] = [];
+  readonly versions: MockVersion[] = [];
+  nextVersion = 1;
+  chatRuns = 0;
+  /**
+   * Hidden (dot-prefixed) files, kept apart from `files` so every other mock command treats them as
+   * outside the vault, like the core does (crates/mosaic-core/src/vault.rs, `list_shown` / `read_shown`).
+   */
+  readonly hiddenFiles = new Map<string, string>();
+  readonly vaultPreferences = new Map<string, Record<string, unknown>>();
+  mockDesktopState: DesktopState = { state: "not-configured" };
+  commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
+}
+/** The mock's state, shared by every mock module. */
+export const M = new MockState();

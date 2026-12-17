@@ -4,6 +4,7 @@
 use mosaic_core::history::Source;
 use mosaic_core::index::Index;
 use mosaic_core::settings::{Access, AgentRule};
+use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Error, Vault, Workspace};
 use serde_json::{Value, json};
 
@@ -54,6 +55,197 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .restore_task(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        "planner_epics" => json!(ws.planner.epics(
+            a["includeArchived"].as_bool().unwrap_or(false),
+            a["includeTrashed"].as_bool().unwrap_or(false)
+        )?),
+        "planner_create_epic" => json!(
+            ws.planner
+                .create_epic(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_epic" => json!(ws.planner.update_epic(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_archive_epic" => json!(
+            ws.planner
+                .archive_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_restore_epic" => json!(
+            ws.planner
+                .restore_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_trash_epic" => json!(
+            ws.planner
+                .trash_epic(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_todos" => json!(ws.planner.todos()?),
+        "planner_create_todo" => json!(
+            ws.planner
+                .create_todo(serde_json::from_value(a["input"].clone()).unwrap())?
+        ),
+        "planner_update_todo" => json!(ws.planner.update_todo(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_move_todo" => json!(ws.planner.move_todo_to(
+            &s("id").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            s("sectionId").as_deref(),
+            s("beforeId").as_deref()
+        )?),
+        "planner_delete_todo" => {
+            ws.planner
+                .delete_todo(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?;
+            Value::Null
+        }
+        "planner_clear_completed_todos" => json!(ws.planner.clear_completed_todos()? as u32),
+        "planner_todo_sections" => json!(ws.planner.todo_sections()?),
+        "planner_create_todo_section" => {
+            json!(ws.planner.create_todo_section(&s("title").unwrap())?)
+        }
+        "planner_update_todo_section" => json!(ws.planner.update_todo_section(
+            &s("id").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            &s("title").unwrap()
+        )?),
+        "planner_move_todo_section" => json!(ws.planner.move_todo_section(
+            &s("id").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            s("beforeId").as_deref()
+        )?),
+        "planner_delete_todo_section" => {
+            ws.planner
+                .delete_todo_section(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?;
+            Value::Null
+        }
+        "planner_move_task" => json!(ws.planner.move_task(
+            &s("id").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "planner_work_sessions" => json!(ws.planner.work_sessions(
+            s("taskId").as_deref(),
+            a["includeCancelled"].as_bool().unwrap_or(false)
+        )?),
+        "planner_cancel_work_session" => json!(
+            ws.planner
+                .cancel_work_session(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_events" => json!(ws.planner.events(
+            a["includeArchived"].as_bool().unwrap_or(false),
+            a["includeTrashed"].as_bool().unwrap_or(false)
+        )?),
+        "planner_archive_event" => json!(
+            ws.planner
+                .archive_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_restore_event" => json!(
+            ws.planner
+                .restore_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_trash_event" => json!(
+            ws.planner
+                .trash_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
+        ),
+        "planner_cancel_event_occurrence" => json!(ws.planner.cancel_event_occurrence(
+            &s("seriesId").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            &s("occurrenceKey").unwrap()
+        )?),
+        "planner_replace_event_occurrence" => json!(ws.planner.replace_event_occurrence(
+            &s("seriesId").unwrap(),
+            a["expectedRevision"].as_i64().unwrap(),
+            &s("occurrenceKey").unwrap(),
+            serde_json::from_value(a["input"].clone()).unwrap()
+        )?),
+        "append_file" => json!(ws.files.append(&path(), &s("content").unwrap())?),
+        "make_dir" => {
+            ws.files.mkdir(&path())?;
+            Value::Null
+        }
+        "copy_path" => json!(ws.files.copy(&s("from").unwrap(), &s("to").unwrap())?),
+        "delete_path" => {
+            ws.files.delete(&path())?;
+            Value::Null
+        }
+        // As the app's commands: hidden entries only while "Show hidden files" is on.
+        "list_dir" => {
+            let (dir, recursive) = (s("dir").unwrap(), a["recursive"].as_bool().unwrap());
+            if a["includeHidden"].as_bool().unwrap() && ws.vault_preferences()?.show_hidden_files {
+                json!(ws.files.list_with_hidden(&dir, recursive)?)
+            } else {
+                json!(ws.files.list(&dir, recursive)?)
+            }
+        }
+        "read_hidden_file" => {
+            if !ws.vault_preferences()?.show_hidden_files {
+                return Err(Error::Denied("show hidden files is off".into()));
+            }
+            json!(ws.files.read_hidden(&path())?)
+        }
+        // Kept in the settings folder the test gives the child process (see the test below).
+        "vault_preferences" => json!(ws.vault_preferences()?),
+        "set_vault_preferences" => {
+            ws.set_vault_preferences(a["patch"].clone())?;
+            Value::Null
+        }
+        "template_config" => json!(ws.template_config()?),
+        "set_template_config" => {
+            ws.set_template_config(serde_json::from_value(a["config"].clone()).unwrap())?;
+            Value::Null
+        }
+        "list_templates" => json!(ws.list_templates(s("path").as_deref())?),
+        "template_starters" => json!(mosaic_core::templates::STARTERS.to_vec()),
+        "get_agent_rules" => json!(VaultState::open(ws.vault.root())?.rules()?),
+        "set_agent_rules" => {
+            VaultState::open(ws.vault.root())?
+                .set_rules(serde_json::from_value(a["rules"].clone()).unwrap())?;
+            ws.remember_rule_folders();
+            Value::Null
+        }
+        "get_bookmarks" => json!(VaultState::open(ws.vault.root())?.bookmarks()?),
+        "set_bookmarks" => {
+            let paths: Vec<String> = serde_json::from_value(a["paths"].clone()).unwrap();
+            VaultState::open(ws.vault.root())?.update_bookmarks(|list| {
+                *list = paths;
+                true
+            })?;
+            Value::Null
+        }
+        "toggle_bookmarks" => json!(ws.files.toggle_bookmarks(
+            &serde_json::from_value::<Vec<String>>(a["paths"].clone()).unwrap()
+        )?),
+        "set_task" => json!(ws.files.set_task(
+            &path(),
+            a["line"].as_u64().unwrap() as usize,
+            &s("text").unwrap(),
+            a["done"].as_bool().unwrap()
+        )?),
+        "set_task_workflow" => json!(ws.files.set_task_workflow(
+            &path(),
+            a["line"].as_u64().unwrap() as usize,
+            &s("text").unwrap(),
+            &s("expectedState").unwrap(),
+            &s("next").unwrap()
+        )?),
+        "version_content" => json!(ws.files.version_content(a["id"].as_i64().unwrap())?),
+        "restore_version" => json!(ws.files.restore(
+            &path(),
+            a["id"].as_i64().unwrap(),
+            s("expectedHash").as_deref()
+        )?),
+        "proposals" => json!(
+            ws.review()
+                .list(a["includeDecided"].as_bool().unwrap_or(false), 200)?
+        ),
+        "proposal_content" => json!(ws.review().content(a["id"].as_i64().unwrap())?),
+        // The index the runner built with `app.sync`, kept current by each write.
+        "backlinks" => json!(ws.links.backlinks(&path())?),
+        "link_graph" => json!(ws.links.graph()?),
+        "search" => json!(ws.search(
+            &s("query").unwrap(),
+            a["limit"].as_u64().map_or(50, |n| n as usize)
+        )?),
         "render_template" => {
             json!(ws.render_template(&serde_json::from_value(a["request"].clone()).unwrap())?)
         }
@@ -189,8 +381,32 @@ fn assert_subset(actual: &Value, expected: &Value, at: &str) {
     }
 }
 
+/// Settings, vault preferences, template defaults, folder rules and bookmarks live in Application
+/// Support, outside the vault. The scenarios run in a child process with their own settings folder,
+/// so they never read or change the person's real settings, and those commands can be checked.
 #[test]
 fn the_core_follows_the_shared_command_scenarios() {
+    if std::env::var_os("MOSAIC_CONTRACT_TEST_CHILD").is_none() {
+        let settings = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_core_follows_the_shared_command_scenarios",
+                "--nocapture",
+            ])
+            .env("MOSAIC_CONTRACT_TEST_CHILD", "1")
+            .env("MOSAIC_SETTINGS_DIR", settings.path())
+            .env("MOSAIC_CACHE_DIR", settings.path().join("cache"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let fixture: Value =
         serde_json::from_str(include_str!("../../../fixtures/contract.json")).unwrap();
     for scenario in fixture["scenarios"].as_array().unwrap() {

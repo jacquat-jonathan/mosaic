@@ -50,7 +50,9 @@ impl MosaicMcp {
         self.ws().links.backlinks(&a.path).map_err(err).and_then(ok)
     }
 
-    #[tool(description = "All tags used in the vault with how many files carry each.")]
+    #[tool(
+        description = "All tags used in the vault with how many files carry each tag or a tag nested under it (`area` counts `#area/work`)."
+    )]
     async fn list_tags(&self) -> ToolResult {
         self.fresh();
         self.ws().tags().map_err(err).and_then(ok)
@@ -108,7 +110,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Every alias declared in notes' frontmatter (`aliases:`), with the note it names. A [[wiki link]] to an alias opens that note."
+        description = "Every alias declared in notes' frontmatter (`aliases:`), with the note it names, by note path. A [[wiki link]] to an alias opens that note."
     )]
     async fn list_aliases(&self) -> ToolResult {
         self.fresh();

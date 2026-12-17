@@ -140,13 +140,36 @@ impl Default for VaultPreferences {
     }
 }
 impl VaultPreferences {
+    /// The stored preferences (`None`: the vault has none yet), checked. Stored preferences without
+    /// `legacy_migrated` count as migrated: only a vault with no preferences yet still has the
+    /// per-app settings of Mosaic 0.17 to copy in. Otherwise the stored value is read as it is.
+    pub fn read(raw: Option<&serde_json::Value>) -> Result<Self> {
+        let mut preferences: Self = match raw {
+            Some(raw) => serde_json::from_value(raw.clone()).map_err(|e| {
+                Error::Invalid(format!("Repair vault preferences in Settings: {e}"))
+            })?,
+            None => Self::default(),
+        };
+        preferences.validate()?;
+        if raw.is_some_and(|raw| raw.get("legacy_migrated").is_none()) {
+            preferences.legacy_migrated = true;
+        }
+        Ok(preferences)
+    }
+
     pub fn patched(
         raw: Option<&serde_json::Value>,
         patch: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        let mut value = raw
-            .cloned()
-            .unwrap_or(serde_json::to_value(Self::default()).expect("preferences"));
+        // A vault's first preferences start from the defaults without `legacy_migrated`: only the
+        // app's copy of the 0.17 settings records it, and without it they count as migrated.
+        let mut value = raw.cloned().unwrap_or_else(|| {
+            let mut defaults = serde_json::to_value(Self::default()).expect("preferences");
+            if let Some(defaults) = defaults.as_object_mut() {
+                defaults.remove("legacy_migrated");
+            }
+            defaults
+        });
         if value
             .get("version")
             .and_then(|v| v.as_u64())

@@ -25,24 +25,10 @@ pub(super) fn adopt_moved_settings(root: &std::path::Path) {
 
 impl Context {
     pub fn vault_preferences(&self) -> Result<crate::preferences::VaultPreferences> {
-        let raw = Settings::try_load()
-            .map_err(|e| Error::io("settings.json", e))?
-            .vault_preferences
-            .get(self.vault.root())
-            .cloned();
-        let configured = raw.is_some();
-        let mut preferences: crate::preferences::VaultPreferences = match raw {
-            Some(raw) => serde_json::from_value(raw).map_err(|e| {
-                Error::Invalid(format!("Repair vault preferences in Settings: {e}"))
-            })?,
-            None => Default::default(),
-        };
-        preferences.validate()?;
-        preferences
-            .other
-            .entry("legacy_migrated".into())
-            .or_insert(serde_json::Value::Bool(configured));
-        Ok(preferences)
+        let settings = Settings::try_load().map_err(|e| Error::io("settings.json", e))?;
+        crate::preferences::VaultPreferences::read(
+            settings.vault_preferences.get(self.vault.root()),
+        )
     }
 }
 
@@ -93,17 +79,7 @@ impl Workspace {
         &self,
         raw: Option<&serde_json::Value>,
     ) -> Result<Revised<crate::preferences::VaultPreferences>> {
-        let mut preferences: crate::preferences::VaultPreferences = match raw {
-            Some(raw) => serde_json::from_value(raw.clone()).map_err(|e| {
-                Error::Invalid(format!("Repair vault preferences in Settings: {e}"))
-            })?,
-            None => Default::default(),
-        };
-        preferences.validate()?;
-        preferences
-            .other
-            .entry("legacy_migrated".into())
-            .or_insert(serde_json::Value::Bool(raw.is_some()));
+        let mut preferences = crate::preferences::VaultPreferences::read(raw)?;
         let mut hidden = Vec::new();
         let p = &mut preferences;
         for (key, path) in [

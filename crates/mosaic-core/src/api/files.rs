@@ -897,7 +897,14 @@ impl FileService {
                 let old = config.clone();
                 config.remap(from, out);
                 if config != old {
-                    *raw = serde_json::to_value(config).expect("preferences");
+                    let mut value = serde_json::to_value(config).expect("preferences");
+                    // Without it they count as migrated; an explicit `false` would not.
+                    if raw.get("legacy_migrated").is_none()
+                        && let Some(value) = value.as_object_mut()
+                    {
+                        value.remove("legacy_migrated");
+                    }
+                    *raw = value;
                     changed = true;
                 }
             }

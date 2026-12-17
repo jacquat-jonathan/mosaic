@@ -4634,6 +4634,7 @@
             "daily_template": "",
             "folder_colors": {},
             "from_a_newer_mosaic": 3,
+            "legacy_migrated": true,
             "link_style": "markdown",
             "new_note_folder": "",
             "new_note_location": "current",

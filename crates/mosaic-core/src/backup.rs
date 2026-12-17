@@ -770,6 +770,12 @@ fn restore_staged(
                 if let Some(map) = v.as_object_mut() {
                     map.remove("allow_html_scripts");
                     map.remove("allow_html_internet");
+                    // Nor does the app copy its per-app settings of Mosaic 0.17 over the restored
+                    // ones, for the `false` an earlier Mosaic stored by mistake (see
+                    // `Settings::upgraded`).
+                    if let Some(flag) = map.get_mut("legacy_migrated") {
+                        *flag = serde_json::Value::Bool(true);
+                    }
                 }
                 s.vault_preferences.insert(dest.clone(), v);
             }
@@ -863,7 +869,7 @@ mod tests {
                 );
             })
             .unwrap();
-        Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal","allow_html_scripts":true,"allow_html_internet":true}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
+        Settings::try_update_in(&support,|s|{s.templates.insert(vault.clone(),serde_json::json!({"folder":"Templates"}));s.vault_preferences.insert(vault.clone(),serde_json::json!({"daily_folder":"Journal","legacy_migrated":false,"allow_html_scripts":true,"allow_html_internet":true}));s.other.insert("calendar_subscriptions".into(),serde_json::json!({"vault_ids":{id.clone():[{"id":"secret-keychain-ref","url":"https://private.example"}]}}));Ok(((),true))}).unwrap();
         let original_identity = read(&vault.join(crate::vault_id::FILE)).unwrap();
         let original_settings = read(&support.join("settings.json")).unwrap();
         let bundle = temp.path().join("bundle");
@@ -918,6 +924,8 @@ mod tests {
         assert_eq!(state.tessera().unwrap().runs[0].status, "interrupted");
         let settings = Settings::try_load_in(&support).unwrap();
         assert_eq!(settings.vault_preferences[&dest]["daily_folder"], "Journal");
+        // The app doesn't copy its per-app settings of Mosaic 0.17 over the restored ones.
+        assert_eq!(settings.vault_preferences[&dest]["legacy_migrated"], true);
         assert!(
             settings.vault_preferences[&dest]
                 .get("allow_html_scripts")

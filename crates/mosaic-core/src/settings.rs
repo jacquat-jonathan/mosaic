@@ -23,6 +23,9 @@ pub struct Settings {
     /// Raw values preserve invalid/newer configurations so they can be reported and repaired.
     pub templates: BTreeMap<PathBuf, serde_json::Value>,
     pub vault_preferences: BTreeMap<PathBuf, serde_json::Value>,
+    /// Whether the vault preferences were checked for the `legacy_migrated: false` that Mosaic 0.22
+    /// to 1.1.1 stored by mistake (see `Settings::upgraded`).
+    pub legacy_migrated_checked: bool,
     /// Settings a newer Mosaic wrote that this version doesn't know: kept so saving doesn't drop them.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -257,16 +260,38 @@ impl Settings {
     /// `try_load` from the settings.json in `dir`.
     pub fn try_load_in(dir: &Path) -> std::io::Result<Self> {
         match read_or_backup(&dir.join(SETTINGS_FILE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Self::upgraded)
+                .map_err(std::io::Error::other),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default().upgraded()),
             Err(e) => Err(e),
         }
     }
     pub fn load() -> Self {
         app_support_dir()
             .and_then(|d| std::fs::read(d.join(SETTINGS_FILE)).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
             .unwrap_or_default()
+            .upgraded()
+    }
+
+    /// Mosaic 0.22 to 1.1.1 stored `legacy_migrated: false` in the vault preferences that an
+    /// agent's change (through MCP) created or a rename rewrote, and sent the app `true` for every
+    /// vault with stored preferences all the same, so the app never copied the per-app settings
+    /// of Mosaic 0.17 into those vaults. Those `false`s become `true`, once, so it doesn't copy
+    /// them now over what the vault has been using. Saved with the next change to settings.json.
+    fn upgraded(mut self) -> Self {
+        if !self.legacy_migrated_checked {
+            for raw in self.vault_preferences.values_mut() {
+                if let Some(flag) = raw.get_mut("legacy_migrated")
+                    && *flag == serde_json::Value::Bool(false)
+                {
+                    *flag = serde_json::Value::Bool(true);
+                }
+            }
+            self.legacy_migrated_checked = true;
+        }
+        self
     }
 
     pub fn save(&self) -> std::io::Result<()> {

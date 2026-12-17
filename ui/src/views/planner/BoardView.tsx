@@ -46,6 +46,7 @@ import { ReminderChip } from "./ReminderPicker";
 import { EpicEditor, EpicHistoryDialog } from "./EpicEditor";
 import { addToTodoAction, archiveAction, ColumnTasksDialog } from "./ColumnTasksDialog";
 import { loadCollapsedLanes, saveCollapsedLanes } from "./boardCollapse";
+import { useBoardDrag } from "./useBoardDrag";
 import { useBoardDraftGuard } from "./useBoardDraftGuard";
 import { useEpicAutoScroll } from "./useEpicAutoScroll";
 import { isoDay, sessionHours } from "./calendarModel";
@@ -93,12 +94,19 @@ function AvailableBoardView() {
     [historyEpic, setHistoryEpic] = useState<PlannerEpic | null>(null),
     [todoNotice, setTodoNotice] = useState<string | null>(null),
     [columnPick, setColumnPick] = useState<{ title: string; tasks: PlannerTask[] } | null>(null),
-    [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null),
-    [draggedId, setDraggedId] = useState<string | null>(null),
-    [draggedEpicId, setDraggedEpicId] = useState<string | null>(null),
-    [epicDropTarget, setEpicDropTarget] = useState<string | null | undefined>(undefined),
-    [epicsBusy, setEpicsBusy] = useState(false),
-    [dropTarget, setDropTarget] = useState<string | null>(null),
+    [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null);
+  const {
+    draggedId,
+    setDraggedId,
+    draggedEpicId,
+    setDraggedEpicId,
+    epicDropTarget,
+    setEpicDropTarget,
+    dropTarget,
+    setDropTarget,
+    endDrag,
+  } = useBoardDrag();
+  const [epicsBusy, setEpicsBusy] = useState(false),
     // The board remounts per vault (SpecialView keys it by root), so loading once is enough.
     [collapsed, setCollapsed] = useState(() => loadCollapsedLanes(root)),
     [busy, setBusy] = useState(new Set<string>());
@@ -344,10 +352,6 @@ function AvailableBoardView() {
     )
       return "keep" as const;
     return null;
-  };
-  const endDrag = () => {
-    setDraggedId(null);
-    setDropTarget(null);
   };
   const act = async (
     task: PlannerTask,

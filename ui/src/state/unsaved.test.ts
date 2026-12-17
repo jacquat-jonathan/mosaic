@@ -6,7 +6,8 @@ import { useUi } from "./ui";
 import { leaveWorkspace, startQuitGuard } from "./unsaved";
 import { useVault } from "./vault";
 import { useVaultPreferences } from "./vaultPreferences";
-import { AUTOSAVE_MS, FLUSH_MS, RETRY_MS, useWorkspace, type Buffer } from "./workspace";
+import { useWorkspace } from "./workspace";
+import { AUTOSAVE_MS, FLUSH_MS, RETRY_MS, type Buffer } from "./buffers";
 
 type Written = Awaited<ReturnType<typeof api.write>>;
 const ws = () => useWorkspace.getState();

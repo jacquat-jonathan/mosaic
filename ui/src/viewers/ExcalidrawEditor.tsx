@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { CodeEditor } from "./CodeEditor";
 import { DocumentToolbar } from "./Toolbar";
 import { Notice, SegmentedControl } from "../design-system/components";

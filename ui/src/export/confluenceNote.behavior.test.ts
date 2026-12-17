@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
-import { type Buffer, useWorkspace } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import {
   copyNoteForConfluence,
   exportNoteForConfluence,

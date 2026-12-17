@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import { useVault } from "./vault";
-import { useWorkspace, type Buffer } from "./workspace";
+import { useWorkspace } from "./workspace";
+import type { Buffer } from "./buffers";
 import { useVaultPreferences } from "./vaultPreferences";
 const draft: Buffer = {
   path: "draft.md",

@@ -5,7 +5,8 @@ import type { Entry } from "./ipc/types";
 import { startMenu } from "./menu";
 import { useSettings } from "./state/settings";
 import { useVault } from "./state/vault";
-import { AUTOSAVE_MS, isOwnWriteEcho, OWN_WRITE_ECHO_MS, useWorkspace } from "./state/workspace";
+import { useWorkspace } from "./state/workspace";
+import { AUTOSAVE_MS, isOwnWriteEcho, OWN_WRITE_ECHO_MS } from "./state/buffers";
 import { startVaultSync } from "./sync";
 
 const ws = () => useWorkspace.getState();

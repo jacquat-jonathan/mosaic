@@ -1,7 +1,8 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
 import { Plus } from "lucide-react";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { useUi } from "../state/ui";
 import { CodeEditor } from "./CodeEditor";
 import { DocumentToolbar } from "./Toolbar";

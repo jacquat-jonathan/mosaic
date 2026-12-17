@@ -1,5 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { useWorkspace, AUTOSAVE_MS, migrateLayout } from "./workspace";
+import { useWorkspace } from "./workspace";
+import { AUTOSAVE_MS } from "./buffers";
+import { migrateLayout } from "./layout";
 import { api } from "../ipc/api";
 import { uniquePath } from "../paths";
 

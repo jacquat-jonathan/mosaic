@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { mirrorAgentsSoon } from "../sync";
 import { isSpecialTab } from "../views/specialTabs";
 import { api } from "../ipc/api";
-import { errorMessage, isCoreError, type FileKind } from "../ipc/types";
+import { errorMessage, isCoreError } from "../ipc/types";
 import { useVault } from "./vault";
 import { sessionGeneration } from "./vaultSession";
 import { vaultPrefs } from "./vaultPreferences";
@@ -17,60 +17,34 @@ import { useUi } from "./ui";
 import { HIDDEN_FILES_OFF, isHiddenPath } from "../hidden";
 import { vaultStorageKey } from "./vaultStorage";
 import { isSameOrInside, remapPath } from "../paths";
-
-export interface Buffer {
-  path: string;
-  kind: FileKind;
-  /** `null` for binary files (images, PDF). */
-  content: string | null;
-  /** Hash of the content on disk that this buffer is based on. */
-  baseHash: string;
-  dirty: boolean;
-  /** Set when disk and buffer diverged; the UI asks the user what to do. */
-  conflict: { diskHash: string | null } | null;
-  deleted: boolean;
-  error: string | null;
-  /** Bumped when content is replaced from disk, so editors know to reload. */
-  version: number;
-  /** A hidden file shown with "Show hidden files and folders": view-only, never saved. */
-  readOnly?: boolean;
-  /** The file's line break when it isn't "\n". Editors work in "\n"; edits are stored with this. */
-  eol?: "\r\n" | "\r";
-  /** The editor that made the last edit; other editors showing this buffer (a split) apply it. */
-  editedBy?: unknown;
-}
-
-/** The line break a text uses, when it isn't "\n" (the first one found decides). */
-function eolOf(content: string | null): Buffer["eol"] {
-  const found = content ? /\r\n?|\n/.exec(content)?.[0] : undefined;
-  return found === "\r\n" || found === "\r" ? found : undefined;
-}
+import {
+  AUTOSAVE_MS,
+  type Buffer,
+  cancelSave,
+  clearTimers,
+  eolOf,
+  ownWrites,
+  pipelineFor,
+  pipelines,
+  RETRY_MAX_MS,
+  RETRY_MS,
+  type SaveState,
+  underRename,
+  unsavedPaths,
+} from "./buffers";
+import {
+  getLayoutRoot,
+  migrateLayout,
+  newPaneId,
+  normalizePaneSizes,
+  type Pane,
+  setLayoutRoot,
+  type SplitDirection,
+  withPins,
+} from "./layout";
 
 /** Reads a file for a tab: hidden files through the view-only command (see hidden.ts). */
 const readFor = (path: string) => (isHiddenPath(path) ? api.readHidden(path) : api.read(path));
-
-export interface Pane {
-  id: string;
-  tabs: string[];
-  active: string | null;
-  /** Relative size (flex-grow) within the split. */
-  size?: number;
-  /** Pinned tabs: kept at the start of the strip, never replaced by opening another file. */
-  pinned?: string[];
-}
-
-/** Keeps a pane's pinned tabs real and in front of the others, in their own order. */
-export function withPins(pane: Pane): Pane {
-  const pinned = pane.tabs.filter((tab) => pane.pinned?.includes(tab));
-  if (!pinned.length) {
-    if (!pane.pinned) return pane;
-    const { pinned: _, ...rest } = pane;
-    return rest;
-  }
-  return { ...pane, pinned, tabs: [...pinned, ...pane.tabs.filter((tab) => !pinned.includes(tab))] };
-}
-
-export type SplitDirection = "row" | "column";
 
 interface WorkspaceState {
   panes: Pane[];
@@ -114,139 +88,7 @@ interface WorkspaceState {
   detach(): void;
 }
 
-/** Accept the original string-tab layout and sanitize it before using it as workspace state. */
-export function migrateLayout(value: unknown): { panes: Pane[]; direction: SplitDirection; focused: string } | null {
-  if (!value || typeof value !== "object") return null;
-  const saved = value as { panes?: unknown; direction?: unknown; focused?: unknown };
-  if (!Array.isArray(saved.panes)) return null;
-  const panes: Pane[] = saved.panes
-    .filter((p) => p && Array.isArray(p.tabs))
-    .map((p, i) => {
-      const tabs: string[] = [
-        ...new Set<string>(p.tabs.filter((t: unknown): t is string => typeof t === "string" && !!t)),
-      ];
-      return withPins({
-        id: typeof p.id === "string" ? p.id : `restored-${i}`,
-        tabs,
-        active: tabs.includes(p.active) ? p.active : (tabs[0] ?? null),
-        size: typeof p.size === "number" && Number.isFinite(p.size) && p.size > 0 ? p.size : 1,
-        pinned: Array.isArray(p.pinned) ? p.pinned.filter((t: unknown): t is string => typeof t === "string") : [],
-      });
-    });
-  if (!panes.length) return null;
-  return {
-    panes,
-    direction: saved.direction === "column" ? "column" : "row",
-    focused: panes.some((p) => p.id === saved.focused) ? (saved.focused as string) : panes[0].id,
-  };
-}
-
-let paneSeq = 1;
-const newPaneId = () => `pane-${paneSeq++}`;
-/**
- * The save pipeline of one open file. Keyed by the file's current path and re-keyed when it is renamed
- * or moved, so a pending autosave or retry follows the file instead of firing at its old path.
- */
-interface SaveState {
-  /** The file's current path (updated by `renamed`). */
-  path: string;
-  /** The pending autosave or retry. */
-  timer?: ReturnType<typeof setTimeout>;
-  /** The save in flight, including the follow-up asked for while it ran. */
-  running: Promise<void> | null;
-  /** A save was asked for while one was in flight: write again when it returns. */
-  again: boolean;
-  /** The file changed on disk while a save was in flight: check it again when the save returns. */
-  recheck: boolean;
-  /** Failed saves in a row: the next retry waits RETRY_MS doubled that many times, at most RETRY_MAX_MS. */
-  failures: number;
-}
-const pipelines = new Map<string, SaveState>();
-const pipelineFor = (path: string): SaveState => {
-  let p = pipelines.get(path);
-  if (!p) {
-    p = { path, running: null, again: false, recheck: false, failures: 0 };
-    pipelines.set(path, p);
-  }
-  return p;
-};
-/** Drops a file's pending autosave (its changes are being discarded or replaced from disk). */
-function cancelSave(path: string) {
-  const p = pipelines.get(path);
-  if (!p) return;
-  clearTimeout(p.timer);
-  p.timer = undefined;
-  p.again = false;
-}
-
-/**
- * Sources of in-app renames and moves in flight. The watcher reports the old path as gone before the
- * rename command returns; that is not a deletion, and the tab is remapped when the command resolves.
- */
-const renameSources = new Map<string, number>();
-const underRename = (path: string) => {
-  for (const from of renameSources.keys()) if (isSameOrInside(path, from)) return true;
-  return false;
-};
-/** The app's own writes, by path and when they returned: the watcher's report of one is its echo. */
-const ownWrites = new Map<string, number>();
-/** How long after a save the watcher's report of that path is taken for its echo. */
-export const OWN_WRITE_ECHO_MS = 2000;
-/** Whether a change reported at `path` is the echo of a save the app just made. */
-export function isOwnWriteEcho(path: string, now = Date.now()): boolean {
-  const at = ownWrites.get(path);
-  if (at === undefined) return false;
-  if (now - at < OWN_WRITE_ECHO_MS) return true;
-  ownWrites.delete(path);
-  return false;
-}
-
-/** Resolves once no save of `path`, or of a file inside it, is on its way to disk. */
-export async function savesSettled(path: string): Promise<void> {
-  const running = [...pipelines.values()]
-    .filter((p) => p.running && isSameOrInside(p.path, path))
-    .map((p) => p.running);
-  await Promise.all(running.map((r) => r?.catch(() => {})));
-}
-
-/** Marks `from` as being renamed or moved by the app until the returned function is called. */
-export function holdRenameSource(from: string): () => void {
-  renameSources.set(from, (renameSources.get(from) ?? 0) + 1);
-  let done = false;
-  return () => {
-    if (done) return;
-    done = true;
-    const left = (renameSources.get(from) ?? 1) - 1;
-    if (left > 0) renameSources.set(from, left);
-    else renameSources.delete(from);
-  };
-}
-let layoutRoot: string | null = null;
-export const AUTOSAVE_MS = 400;
-export const RETRY_MS = 1000;
-const RETRY_MAX_MS = 30_000;
-/** How long quitting or switching vaults waits for saves before asking about what is still unsaved. */
-export const FLUSH_MS = 5000;
-
-/** Buffers whose changes would be lost if they went now. */
-export const unsavedPaths = (buffers: Record<string, Buffer>) =>
-  Object.values(buffers)
-    .filter((b) => b.dirty && !b.readOnly)
-    .map((b) => b.path);
-
-function clearTimers() {
-  for (const p of pipelines.values()) clearTimeout(p.timer);
-  pipelines.clear();
-}
-
 const remap = remapPath;
-
-/** Keep pane weights well-conditioned after removing a split; a lone pane always owns the workspace. */
-function normalizePaneSizes(panes: Pane[]): Pane[] {
-  if (panes.length === 1) return [{ ...panes[0], size: 1 }];
-  const total = panes.reduce((sum, pane) => sum + (pane.size ?? 1), 0);
-  return panes.map((pane) => ({ ...pane, size: ((pane.size ?? 1) * panes.length) / total }));
-}
 
 export const useWorkspace = create<WorkspaceState>((set, get) => {
   let epoch = 0;
@@ -792,7 +634,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       epoch++;
       const current = operation();
       clearTimers();
-      layoutRoot = root;
+      setLayoutRoot(root);
       let saved: Pick<WorkspaceState, "panes" | "direction" | "focused"> | null = null;
       try {
         saved = migrateLayout(JSON.parse(localStorage.getItem(vaultStorageKey("layout", root)) ?? "null"));
@@ -854,7 +696,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       epoch++;
       clearTimers();
       // Not remembered as the left vault's layout: that was saved as it was.
-      layoutRoot = null;
+      setLayoutRoot(null);
       const id = newPaneId();
       set({ panes: [{ id, tabs: [], active: null }], focused: id, buffers: {}, direction: "row" });
     },
@@ -868,6 +710,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
 // Persist the layout per vault (in the app's own storage, never in the vault).
 useWorkspace.subscribe((s, prev) => {
+  const layoutRoot = getLayoutRoot();
   if (!layoutRoot || (s.panes === prev.panes && s.direction === prev.direction && s.focused === prev.focused)) return;
   try {
     localStorage.setItem(

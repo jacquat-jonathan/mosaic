@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useWorkspace, type Buffer } from "./workspace";
+import { useWorkspace } from "./workspace";
+import type { Buffer } from "./buffers";
 import { useVault } from "./vault";
 import { api } from "../ipc/api";
 const ws = () => useWorkspace.getState();

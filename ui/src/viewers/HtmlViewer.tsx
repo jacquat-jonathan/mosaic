@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Globe2, Minus, Plus, RotateCcw, ShieldAlert, ShieldCheck, WifiOff } from "lucide-react";
-import type { Buffer } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { api, htmlPreviewDocumentUrl } from "../ipc/api";
 import { vaultOperation } from "../state/vaultSession";
 import { useVault } from "../state/vault";

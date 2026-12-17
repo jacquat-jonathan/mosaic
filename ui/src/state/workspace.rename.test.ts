@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Renames and moves of open files, and the per-file save pipeline (one write at a time, follows renames).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AUTOSAVE_MS, useWorkspace } from "./workspace";
+import { useWorkspace } from "./workspace";
+import { AUTOSAVE_MS } from "./buffers";
 import { useVault } from "./vault";
 import { api } from "../ipc/api";
 import { startVaultSync } from "../sync";

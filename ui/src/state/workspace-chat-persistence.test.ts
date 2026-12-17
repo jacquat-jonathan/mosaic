@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
-import { useWorkspace, migrateLayout } from "./workspace";
+import { useWorkspace } from "./workspace";
+import { migrateLayout } from "./layout";
 import { useUi } from "./ui";
 import { useChat, chatGroup } from "./chat";
 import { contextKind, viewPath } from "../views/specialTabs";

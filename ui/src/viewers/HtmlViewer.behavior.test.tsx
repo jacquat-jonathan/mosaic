@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useVault } from "../state/vault";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "../state/vaultPreferences";
-import type { Buffer } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 const mocks = vi.hoisted(() => ({ publish: vi.fn(), fileUrl: vi.fn() }));
 vi.mock("../ipc/api", async (original) => ({
   ...(await original<typeof import("../ipc/api")>()),

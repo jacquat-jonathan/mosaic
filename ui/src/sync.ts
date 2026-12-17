@@ -3,7 +3,8 @@
 import { vaultOperation } from "./state/vaultSession";
 import { api, onSettingsChanged, onVaultChanged } from "./ipc/api";
 import { useVault } from "./state/vault";
-import { isOwnWriteEcho, useWorkspace } from "./state/workspace";
+import { useWorkspace } from "./state/workspace";
+import { isOwnWriteEcho } from "./state/buffers";
 import { loadVaultPreferences, useVaultPreferences, vaultPrefs } from "./state/vaultPreferences";
 import { isHiddenPath } from "./hidden";
 import type { Entry } from "./ipc/types";

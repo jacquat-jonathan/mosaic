@@ -9,7 +9,8 @@ vi.mock("../ipc/api", async (original) => ({
 vi.mock("./CodeEditor", () => ({ CodeEditor: () => null }));
 import { sanitizeSvg } from "../sanitizeSvg";
 import { useVault } from "../state/vault";
-import { useWorkspace, type Buffer } from "../state/workspace";
+import { useWorkspace } from "../state/workspace";
+import type { Buffer } from "../state/buffers";
 import { RenderedSourceViewer } from "./RenderedSourceViewer";
 
 afterEach(() => {

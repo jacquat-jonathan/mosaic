@@ -53,10 +53,9 @@ import {
   todoDropBefore,
 } from "./todoModel";
 import "./todoView.css";
+import { DRAG_TYPE, SECTION_DRAG_TYPE, useTodoDrag } from "./useTodoDrag";
 import { vaultStorageKey } from "../../state/vaultStorage";
 
-const DRAG_TYPE = "application/x-mosaic-todo";
-const SECTION_DRAG_TYPE = "application/x-mosaic-todo-section";
 const UNSECTIONED_KEY = "__none__";
 
 const doneOpenKey = (root: string) => vaultStorageKey("todo-done-open", root);
@@ -92,13 +91,23 @@ export function TodoView() {
     [inlineSection, setInlineSection] = useState<string | null>(null),
     [inlineDraft, setInlineDraft] = useState(""),
     [busy, setBusy] = useState(false),
-    [picking, setPicking] = useState<{ sectionId: string | null } | null>(null),
-    [dragged, setDragged] = useState<string | null>(null),
-    [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null),
-    [dropSection, setDropSection] = useState<string | null | undefined>(undefined),
-    [draggedSection, setDraggedSection] = useState<string | null>(null),
-    [sectionDrop, setSectionDrop] = useState<{ id: string; after: boolean } | null>(null),
-    [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed(root)),
+    [picking, setPicking] = useState<{ sectionId: string | null } | null>(null);
+  const {
+    dragged,
+    drop,
+    setDrop,
+    dropSection,
+    setDropSection,
+    draggedSection,
+    sectionDrop,
+    setSectionDrop,
+    clearDrag,
+    startTodoDrag,
+    dragOverTodo,
+    dragOverSectionTarget,
+    startSectionDrag,
+  } = useTodoDrag();
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed(root)),
     [doneOpen, setDoneOpen] = useState(() => localStorage.getItem(doneOpenKey(root)) !== "false"),
     [now, setNow] = useState(() => new Date());
   const pickReturn = useRef<HTMLButtonElement>(null),
@@ -276,34 +285,6 @@ export function TodoView() {
     });
   };
 
-  const clearDrag = () => {
-    setDragged(null);
-    setDrop(null);
-    setDropSection(undefined);
-    setDraggedSection(null);
-    setSectionDrop(null);
-  };
-
-  const startTodoDrag = (event: DragEvent<HTMLElement>, todo: PlannerTodo) => {
-    event.stopPropagation();
-    event.dataTransfer.setData(DRAG_TYPE, todo.id);
-    event.dataTransfer.effectAllowed = "move";
-    const rowElement = event.currentTarget.closest("li");
-    if (rowElement && event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(rowElement, 24, 20);
-    setDragged(todo.id);
-  };
-
-  const dragOverTodo = (event: DragEvent<HTMLLIElement>, todo: PlannerTodo) => {
-    if (!dragged || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.dataTransfer.dropEffect = "move";
-    const rect = event.currentTarget.getBoundingClientRect();
-    const after = rect.height > 0 && event.clientY >= rect.top + rect.height / 2;
-    if (dropSection !== undefined) setDropSection(undefined);
-    if (drop?.id !== todo.id || drop.after !== after) setDrop({ id: todo.id, after });
-  };
-
   const dropOnTodo = (event: DragEvent<HTMLLIElement>, todo: PlannerTodo) => {
     if (!dragged && !event.dataTransfer.types.includes(DRAG_TYPE)) return;
     event.preventDefault();
@@ -316,30 +297,6 @@ export function TodoView() {
     const before = todoDropBefore(open, source, todo, target);
     if (before === undefined) return;
     void place(source, before, todo.section_id ?? null);
-  };
-
-  const dragOverSectionTarget = (event: DragEvent<HTMLElement>, sectionId: string | null) => {
-    if (dragged && event.dataTransfer.types.includes(DRAG_TYPE)) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.dataTransfer.dropEffect = "move";
-      if (drop !== null) setDrop(null);
-      if (dropSection !== sectionId) setDropSection(sectionId);
-      return;
-    }
-    if (
-      draggedSection &&
-      sectionId &&
-      draggedSection !== sectionId &&
-      event.dataTransfer.types.includes(SECTION_DRAG_TYPE)
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.dataTransfer.dropEffect = "move";
-      const rect = event.currentTarget.getBoundingClientRect();
-      const after = rect.height > 0 && event.clientY >= rect.top + rect.height / 2;
-      if (sectionDrop?.id !== sectionId || sectionDrop.after !== after) setSectionDrop({ id: sectionId, after });
-    }
   };
 
   const dropOnSectionTarget = (event: DragEvent<HTMLElement>, sectionId: string | null) => {
@@ -558,12 +515,7 @@ export function TodoView() {
                   event.preventDefault();
                   moveSectionBy(section, event.key === "ArrowUp" ? -1 : 1);
                 }}
-                onDragStart={(event) => {
-                  event.stopPropagation();
-                  event.dataTransfer.setData(SECTION_DRAG_TYPE, section.id);
-                  event.dataTransfer.effectAllowed = "move";
-                  setDraggedSection(section.id);
-                }}
+                onDragStart={(event) => startSectionDrag(event, section)}
                 onDragEnd={clearDrag}
               >
                 <GripVertical size={15} aria-hidden="true" />

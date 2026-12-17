@@ -32,6 +32,7 @@ import { OverlayDetails } from "./OverlayDetails";
 import { UnscheduledTray, type TaskDragPreview } from "./UnscheduledTray";
 import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
+import { useCalendarMode } from "./useCalendarMode";
 import { useCalendarSubscriptions } from "./useCalendarSubscriptions";
 import { useResizeQueue } from "./useResizeQueue";
 import { viewerZone } from "./zonedTime";
@@ -43,7 +44,6 @@ import {
   itemsOnDay,
   localHour,
   localInstant,
-  parseCalendarMode,
   plusIsoDays,
   type ResizeEdge,
   type CalendarMode,
@@ -53,14 +53,6 @@ import {
   withResizes,
 } from "./calendarModel";
 
-const MODE_KEY = "mosaic:planner-calendar-mode";
-function storedMode(): CalendarMode {
-  try {
-    return parseCalendarMode(localStorage.getItem(MODE_KEY));
-  } catch {
-    return "week";
-  }
-}
 const emptyOverlay: CalendarOverlayRange = { subscriptions: [], occurrences: [] };
 type EditorState = {
   occurrence: EventOccurrence | null;
@@ -88,8 +80,9 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const vault = useVault((state) => state.vault);
   const root = vault?.root ?? "",
     sunday = useSettings((state) => state.weekStart === "sunday");
-  const [mode, setModeState] = useState<CalendarMode>(initialMode ?? storedMode),
-    [anchor, setAnchor] = useState(() => atNoon(new Date())),
+  // The view, stored for next time: read once here, written by setMode.
+  const [mode, storeMode] = useCalendarMode(initialMode);
+  const [anchor, setAnchor] = useState(() => atNoon(new Date())),
     [data, setData] = useState<PlannerCalendarRange | null>(null),
     [overlay, setOverlay] = useState<CalendarOverlayRange>(emptyOverlay),
     [epics, setEpics] = useState<PlannerEpic[]>([]),
@@ -241,12 +234,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     if (next === mode) return;
     modeFocus.current = true;
     setSelectedRange(null);
-    setModeState(next);
-    try {
-      localStorage.setItem(MODE_KEY, next);
-    } catch {
-      /* convenience only */
-    }
+    storeMode(next);
   };
   const step = (amount: number) =>
     setAnchor((current) =>

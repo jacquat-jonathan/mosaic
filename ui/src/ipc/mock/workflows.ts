@@ -46,6 +46,8 @@ export function mockPropose(path: string, content: string | null, actor = "claud
     to_path: null,
     update_links: true,
     content,
+    // Like the core keeping the file as the agent saw it, for the review's "changed since" diff.
+    base: existing ? existing.content : null,
   };
   M.proposals.push(p);
   // Like an agent's MCP server writing the history database.

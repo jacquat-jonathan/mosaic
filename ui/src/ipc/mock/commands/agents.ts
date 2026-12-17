@@ -298,7 +298,7 @@ export const agentsCommands = {
     {
       const list = M.proposals
         .filter((p) => a.includeDecided || p.status === "pending")
-        .map(({ content: _c, ...p }) => ({
+        .map(({ content: _c, base: _b, ...p }) => ({
           ...p,
           overwrote: false,
           stale:
@@ -314,8 +314,11 @@ export const agentsCommands = {
     if (!proposal) throw err("not_found", `proposal ${a.id}`);
     return proposal.content;
   },
-  proposalBase: async (_id) => {
-    return null;
+  proposalBase: async (id) => {
+    const proposal = M.proposals.find((p) => p.id === id);
+    // Like core: the file as the agent first saw it, kept while it proposes again; null for a new file.
+    if (!proposal) throw err("not_found", `proposal ${id}`);
+    return proposal.base;
   },
   acceptProposal: async (id, force, content, seen, generation) => {
     checkGeneration(generation);

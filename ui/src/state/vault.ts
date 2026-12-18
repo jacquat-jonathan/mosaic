@@ -247,9 +247,7 @@ export const useVault = create<VaultState>((set, get) => {
               set({ vault, error: null, offline: false });
               await loadVaultPreferences(vault.root);
               if (!requested() || get().vault !== vault) return;
-              await get().refresh();
-              if (!requested() || get().vault !== vault) return;
-              const bookmarks = await api.bookmarks().catch(() => get().bookmarks);
+              const [, bookmarks] = await Promise.all([get().refresh(), api.bookmarks().catch(() => get().bookmarks)]);
               if (!requested() || get().vault !== vault) return;
               set({ bookmarks });
               await Promise.all(
@@ -280,9 +278,8 @@ export const useVault = create<VaultState>((set, get) => {
             });
             await loadVaultPreferences(vault.root);
             if (!requested() || get().vault !== vault) return;
-            await get().refresh();
-            if (!requested() || get().vault !== vault) return;
-            const bookmarks = await api.bookmarks().catch(() => []);
+            // The tree and the bookmarks don't depend on each other: asked for together.
+            const [, bookmarks] = await Promise.all([get().refresh(), api.bookmarks().catch(() => [])]);
             if (!requested() || get().vault !== vault) return;
             set({ bookmarks });
             void api.mirrorAgents().catch(() => {});

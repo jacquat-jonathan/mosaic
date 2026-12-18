@@ -35,6 +35,7 @@ import {
 import { openBoardTask } from "../../state/boardTask";
 import { useUi } from "../../state/ui";
 import { useVault } from "../../state/vault";
+import { useVisibleInterval } from "../../state/visible";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { PLANNER_STATUSES, taskLifecycles } from "./plannerModel";
 import { ReminderChip, ReminderPicker } from "./ReminderPicker";
@@ -148,10 +149,7 @@ export function TodoView() {
     return () => subscription.stop();
   }, [root, load]);
   // Reminder chips turn "due" with the clock.
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  useVisibleInterval(() => setNow(new Date()), 60_000);
 
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]),
     epicById = useMemo(() => new Map(epics.map((epic) => [epic.id, epic])), [epics]),

@@ -148,9 +148,9 @@ export function findDevOnlyCode(dist) {
  * imports statically (Vite lists them as modulepreload links), and its stylesheets. The webview
  * parses and runs all of it at every launch before the window shows anything, so this is a
  * ratchet: lower it when code moves into lazily loaded chunks, and raise it only on purpose, in
- * the change that needs it, saying why. Measured at 3,412,900 (JS) and 317,641 (CSS) bytes.
+ * the change that needs it, saying why. Measured at 2,186,896 (JS) and 201,763 (CSS) bytes.
  */
-export const ENTRY_BUDGET = { js: 3_500_000, css: 330_000 };
+export const ENTRY_BUDGET = { js: 2_260_000, css: 210_000 };
 
 /**
  * What `dist/index.html` loads before the app can render: `{ files: [{ path, kind, bytes }], js, css }`.

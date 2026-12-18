@@ -3,6 +3,7 @@ import { Maximize, Minus, Plus } from "lucide-react";
 import { api } from "../ipc/api";
 import { errorMessage, type LinkGraph } from "../ipc/types";
 import { useVault } from "../state/vault";
+import { useSettledRevision } from "../state/settledRevision";
 import { useWorkspace } from "../state/workspace";
 import { adjacency, filterGraph, graphFolders, graphTags, layout, localGraph, type Point } from "../graph/graph";
 import { vaultStorageKey } from "../state/vaultStorage";
@@ -60,8 +61,9 @@ const LABEL_ZOOM = 0.9;
  * within a few links of `note`. Click a note to open it (⌘-click: in a new tab).
  */
 export function GraphView({ note }: { note: string | null }) {
-  const root = useVault((s) => s.vault?.root),
-    revision = useVault((s) => s.revision);
+  const root = useVault((s) => s.vault?.root);
+  // The whole link graph is fetched once per burst of saves, and not behind a hidden window.
+  const revision = useSettledRevision();
   const [graph, setGraph] = useState<LinkGraph | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [tick, setTick] = useState(0);

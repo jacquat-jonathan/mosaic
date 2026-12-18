@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { pdfjs } from "./pdfEngine";
-import { openPdf, PdfStale, renderPdfPage } from "./pdfRender";
+import type { pdfjs } from "./pdfEngine";
+import { loadPdfjs, openPdf, PdfStale, renderPdfPage } from "./pdfRender";
 import { Button, Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import { useVault } from "../state/vault";
@@ -353,16 +353,16 @@ function PdfPage({
     if (!el) return;
     el.replaceChildren();
     setText(null);
-    if (!textLayer || !rendered || width < 1 || typeof pdfjs.TextLayer !== "function") return;
+    if (!textLayer || !rendered || width < 1) return;
     let live = true;
     let task: pdfjs.TextLayer | null = null;
-    void doc
-      .getPage(number)
-      .then((page) => {
-        if (!live) return;
+    // The engine is loaded by now (it opened `doc`), so this adds no wait.
+    void Promise.all([loadPdfjs(), doc.getPage(number)])
+      .then(([lib, page]) => {
+        if (!live || typeof lib.TextLayer !== "function") return;
         const fit = Math.min(width, 900) / page.getViewport({ scale: 1 }).width;
         el.style.setProperty("--total-scale-factor", String(fit));
-        const made = new pdfjs.TextLayer({
+        const made = new lib.TextLayer({
           textContentSource: page.streamTextContent(),
           container: el,
           viewport: page.getViewport({ scale: fit }),

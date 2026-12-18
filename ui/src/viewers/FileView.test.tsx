@@ -41,9 +41,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("a viewer that throws shows the error in its tab instead of unmounting the window", () => {
+test("a viewer that throws shows the error in its tab instead of unmounting the window", async () => {
   render(<FileView path="Board.canvas" paneId="right" />);
-  expect(screen.getByRole("alert").textContent).toContain("This file couldn't be shown");
+  // The canvas editor is fetched on first use: the pane is announced busy until it arrives.
+  expect(screen.getByRole("status", { name: "Loading…" }).getAttribute("aria-busy")).toBe("true");
+  expect((await screen.findByRole("alert")).textContent).toContain("This file couldn't be shown");
   expect(screen.getByRole("alert").textContent).toContain("text.replace is not a function");
   expect(console.error).toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Open as text" }));

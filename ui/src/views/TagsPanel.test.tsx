@@ -63,3 +63,60 @@ test("a late tag result cannot overwrite a newer revision", async () => {
   await act(async () => resolve([{ tag: "old", count: 1 }]));
   expect(screen.queryByRole("button", { name: /#old/ })).toBeNull();
 });
+
+test("the list stays on screen while it updates, and a burst of saves asks for the tags once", async () => {
+  const tags = vi.spyOn(api, "tags").mockResolvedValueOnce([{ tag: "draft", count: 1 }]);
+  render(<TagsPanel />);
+  await screen.findByRole("button", { name: /#draft/ });
+  let resolve!: (value: { tag: string; count: number }[]) => void;
+  tags.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  for (let save = 0; save < 3; save++) act(() => useVault.getState().touched());
+  expect(tags).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(tags).toHaveBeenCalledTimes(2));
+  // Updating: the old list is still there to click, announced as busy, with no "Loading tags…".
+  expect(screen.getByRole("button", { name: /#draft/ })).toBeTruthy();
+  expect(screen.queryByText("Loading tags…")).toBeNull();
+  expect(screen.getByRole("group", { name: "Tags" }).getAttribute("aria-busy")).toBe("true");
+  await act(async () =>
+    resolve([
+      { tag: "draft", count: 2 },
+      { tag: "idea", count: 1 },
+    ]),
+  );
+  expect(screen.getByRole("button", { name: /#idea/ })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Tags" }).getAttribute("aria-busy")).toBe("false");
+  expect(tags).toHaveBeenCalledTimes(2);
+});
+
+test("an update that fails replaces the list with the problem instead of leaving stale tags", async () => {
+  const tags = vi.spyOn(api, "tags").mockResolvedValueOnce([{ tag: "draft", count: 1 }]);
+  render(<TagsPanel />);
+  await screen.findByRole("button", { name: /#draft/ });
+  tags.mockRejectedValueOnce(new Error("index offline"));
+  act(() => useVault.getState().touched());
+  expect(await screen.findByText(/index offline/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /#draft/ })).toBeNull();
+});
+
+test("another vault's tags leave at once instead of staying clickable while the new ones load", async () => {
+  const before = useVault.getState().vault;
+  const tags = vi.spyOn(api, "tags").mockResolvedValueOnce([{ tag: "draft", count: 1 }]);
+  try {
+    render(<TagsPanel />);
+    await screen.findByRole("button", { name: /#draft/ });
+    let arrive: (value: { tag: string; count: number }[]) => void = () => {};
+    tags.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    act(() => useVault.setState({ vault: { root: "/other", name: "Other" } as never }));
+    expect(screen.queryByRole("button", { name: /#draft/ })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Loading");
+    await act(async () => arrive([{ tag: "theirs", count: 2 }]));
+    expect(screen.getByRole("button", { name: /#theirs/ })).toBeTruthy();
+  } finally {
+    act(() => useVault.setState({ vault: before }));
+  }
+});

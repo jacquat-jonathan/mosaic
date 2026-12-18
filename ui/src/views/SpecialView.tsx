@@ -2,26 +2,38 @@ import { Notice } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { useVault } from "../state/vault";
 import { parseView } from "./specialTabs";
-import { CalendarView } from "./CalendarView";
-import { ChatPanel } from "./ChatPanel";
 import { ChatHistoryPage } from "./ChatHistory";
 import { Workflows, WorkflowForm, RunDetail } from "./Workflows";
-import { ActivityPanel } from "./ActivityPanel";
 import { galleryWorkflow, type WorkflowTemplate } from "../workflows/gallery";
 import { readUserTemplate, USER_TEMPLATE_PREFIX } from "../workflows/userTemplates";
 import { errorMessage } from "../ipc/types";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
-import { Settings } from "./Settings";
 import { SearchPanel } from "./SearchPanel";
-import { TaskBoard } from "./TaskBoard";
-import { TodoView } from "./planner/TodoView";
-import { TaskQueryView } from "./TaskQueryView";
-import { NotificationsView } from "./NotificationsView";
-import { GraphView } from "./GraphView";
+import { ViewLoading } from "./ViewLoading";
+
+// Views most launches never open are fetched on first use. Search, chat history and workflows stay
+// in the main bundle: the sidebars, which are always there, use them too.
+const CalendarView = lazy(() => import("./CalendarView").then((m) => ({ default: m.CalendarView })));
+const ChatPanel = lazy(() => import("./ChatPanel").then((m) => ({ default: m.ChatPanel })));
+const ActivityPanel = lazy(() => import("./ActivityPanel").then((m) => ({ default: m.ActivityPanel })));
+const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
+const TaskBoard = lazy(() => import("./TaskBoard").then((m) => ({ default: m.TaskBoard })));
+const TodoView = lazy(() => import("./planner/TodoView").then((m) => ({ default: m.TodoView })));
+const TaskQueryView = lazy(() => import("./TaskQueryView").then((m) => ({ default: m.TaskQueryView })));
+const NotificationsView = lazy(() => import("./NotificationsView").then((m) => ({ default: m.NotificationsView })));
+const GraphView = lazy(() => import("./GraphView").then((m) => ({ default: m.GraphView })));
 
 export function SpecialView({ path }: { path: string }) {
+  return (
+    <Suspense fallback={<ViewLoading />}>
+      <View path={path} />
+    </Suspense>
+  );
+}
+
+function View({ path }: { path: string }) {
   const { kind, id } = parseView(path);
   const root = useVault((s) => s.vault?.root);
   switch (kind) {

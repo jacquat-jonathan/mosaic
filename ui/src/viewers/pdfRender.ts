@@ -1,10 +1,27 @@
 // Loading PDFs and drawing their pages, shared by the PDF viewer and the canvas's PDF cards.
 
-import { pdfjs } from "./pdfEngine";
+import type { pdfjs } from "./pdfEngine";
 import { pdfDataOptions } from "./pdfData";
 import { fileUrl } from "../ipc/api";
 import { useVault } from "../state/vault";
 import { pageResolution } from "./pdfScale";
+
+let engine: Promise<typeof pdfjs> | null = null;
+
+/**
+ * PDF.js, fetched when the first PDF is shown: it is the largest library in the app, and most
+ * launches open no PDF. A failed fetch is forgotten, so the next PDF tries again.
+ */
+export function loadPdfjs(): Promise<typeof pdfjs> {
+  engine ??= import("./pdfEngine").then(
+    (module) => module.pdfjs,
+    (cause) => {
+      engine = null;
+      throw cause;
+    },
+  );
+  return engine;
+}
 
 /** The vault changed while the PDF was being fetched: nothing was loaded. */
 export class PdfStale extends Error {}
@@ -14,11 +31,11 @@ function load(path: string, root: string | undefined) {
   let task: pdfjs.PDFDocumentLoadingTask | null = null;
   let destroyed = false;
   const promise = (async () => {
-    const url = await fileUrl(path);
+    const [url, lib] = await Promise.all([fileUrl(path), loadPdfjs()]);
     if (destroyed || useVault.getState().vault?.root !== root) throw new PdfStale("The vault changed.");
     const data = url.startsWith("data:") ? Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0)) : undefined;
     // Without these, scans (CCITT fax, JBIG2), JPEG 2000 images and CJK text render blank.
-    task = pdfjs.getDocument({ ...(data ? { data } : { url }), ...pdfDataOptions(document.baseURI) });
+    task = lib.getDocument({ ...(data ? { data } : { url }), ...pdfDataOptions(document.baseURI) });
     return task.promise;
   })();
   return {

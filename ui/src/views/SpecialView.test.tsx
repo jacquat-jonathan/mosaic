@@ -39,7 +39,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("routes every workspace kind to its surface", () => {
+test("a view that isn't loaded yet leaves its pane announced as busy, never blank and silent", async () => {
+  // Runs first: a view stays loaded for the rest of the file once any test has shown it.
+  render(<SpecialView path="mosaic:board" />);
+  expect(screen.getByRole("status", { name: "Loading…" }).getAttribute("aria-busy")).toBe("true");
+  expect(await screen.findByText("task-board")).toBeTruthy();
+  expect(screen.queryByRole("status", { name: "Loading…" })).toBeNull();
+});
+
+test("routes every workspace kind to its surface", async () => {
   const cases = [
     ["mosaic:calendar", "calendar:"],
     ["mosaic:week", "calendar:week"],
@@ -62,7 +70,8 @@ test("routes every workspace kind to its surface", () => {
   ] as const;
   for (const [path, marker] of cases) {
     const view = render(<SpecialView path={path} />);
-    expect(screen.getByText(new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"))).toBeTruthy();
+    // Views fetched on first use arrive a moment after the pane.
+    expect(await screen.findByText(new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"))).toBeTruthy();
     view.unmount();
   }
 });

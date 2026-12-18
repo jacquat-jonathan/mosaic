@@ -21,7 +21,8 @@ import { rgbOf, type CanvasEdge } from "./jsonCanvas";
 export type DiagramEdgeData = {
   edge: CanvasEdge;
   color: string;
-  flow?: "on" | "dim";
+  /** Lit by hover, a picked flow or presenting: drawn flowing. The rest dim (see `canvas-dimming`). */
+  flow?: "on";
   /** The handles the connection was loaded with (see `commitDoc` in CanvasEditor). */
   loaded?: { sourceHandle: string; targetHandle: string };
 };
@@ -64,7 +65,10 @@ const outward: Record<Position, { x: number; y: number }> = {
  * card's text gives the same key and the route is not searched again.
  */
 export function obstacleKey(nodes: Node[]): string {
-  return nodes
+  // Every routed connection asks on every change to the cards: work it out once per change.
+  if (nodes === keyFor) return lastKey;
+  keyFor = nodes;
+  lastKey = nodes
     .filter((n) => n.zIndex !== -1)
     .map((n) => {
       const width = n.measured?.width ?? n.width ?? 0;
@@ -72,7 +76,10 @@ export function obstacleKey(nodes: Node[]): string {
       return `${n.position.x},${n.position.y},${width},${height}`;
     })
     .join(";");
+  return lastKey;
 }
+let keyFor: Node[] | null = null;
+let lastKey = "";
 
 function obstaclesOf(key: string): Box[] {
   if (!key) return [];
@@ -129,7 +136,7 @@ export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
   const width = selected ? base + 1 : base;
   const from = endLabelAt(sourceX, sourceY, sourcePosition, "from");
   const to = endLabelAt(targetX, targetY, targetPosition, "to");
-  const cls = flow === "on" ? "edge-flow" : flow === "dim" ? "edge-dim" : undefined;
+  const cls = flow === "on" ? "edge-flow" : undefined;
   // A label colour tints each label's chip and outlines it (see `.edge-label-colored`).
   const labelRgb = rgbOf(edge.labelColor);
   const labelClass = labelRgb ? `${cls ?? ""} edge-label-colored` : (cls ?? "");

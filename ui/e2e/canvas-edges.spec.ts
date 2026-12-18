@@ -102,3 +102,21 @@ test("connections, arrowheads and labels draw over cards; groups stay behind", a
   await expect(page.locator('.react-flow__edge[data-id="e1"]')).toHaveClass(/selected/);
   expect(await hitAt(page, { label: true })).toBe("label");
 });
+
+test("hovering a card lights it and its neighbours and dims the rest, never the group", async ({ vault: page }) => {
+  await openCanvas(page);
+  const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  await node("a").hover();
+  await expect(page.locator(".react-flow.canvas-dimming")).toBeAttached();
+  await expect(node("a")).toHaveClass(/node-lit/);
+  await expect(node("b")).toHaveClass(/node-lit/);
+  await expect(node("mid")).toHaveCSS("opacity", "0.35");
+  await expect(node("g")).toHaveCSS("opacity", "1");
+  await expect(node("b")).toHaveCSS("opacity", "1");
+  await expect(page.locator(".react-flow__edge.edge-lit")).toHaveCount(1);
+  await expect(page.locator(".edge-label", { hasText: "crosses" })).toHaveCSS("opacity", "1");
+  // Away from the cards: nothing is dimmed.
+  await page.mouse.move(5, 5);
+  await expect(page.locator(".react-flow.canvas-dimming")).toHaveCount(0);
+  await expect(node("mid")).toHaveCSS("opacity", "1");
+});

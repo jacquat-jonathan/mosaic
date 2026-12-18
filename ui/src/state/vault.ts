@@ -140,6 +140,24 @@ export function resetVaultForTests() {
   batching = null;
 }
 
+let filesIn: Entry[] = [];
+let filesOut: Entry[] = [];
+
+/**
+ * `entries` as links see them: the same array until a file or folder is added, removed or renamed.
+ * Saving a file only changes its size and time, which links don't read, so a view that resolves
+ * links (`useVault((s) => linkEntries(s.entries))`) isn't redrawn by every save.
+ */
+export function linkEntries(entries: Entry[]): Entry[] {
+  if (entries === filesIn) return filesOut;
+  filesIn = entries;
+  const same =
+    entries.length === filesOut.length &&
+    entries.every((e, i) => e.path === filesOut[i].path && e.is_dir === filesOut[i].is_dir);
+  if (!same) filesOut = entries;
+  return filesOut;
+}
+
 export const useVault = create<VaultState>((set, get) => {
   const fail = (e: unknown) => {
     set({ error: errorMessage(e) });

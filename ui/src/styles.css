@@ -2271,15 +2271,17 @@ button.secondary {
     stroke-dashoffset: -15;
   }
 }
-.edge-dim,
-.edge-label.edge-dim,
-.edge-end-label.edge-dim {
+/* What isn't lit steps back. Only the lit cards and connections are marked (usePresent), so
+   hovering redraws a few of them, not the whole canvas. Groups never dim. */
+.canvas-dimming .react-flow__edge:not(.edge-lit),
+.canvas-dimming .edge-label:not(.edge-flow),
+.canvas-dimming .edge-end-label:not(.edge-flow) {
   opacity: 0.2;
 }
-.react-flow__node.node-dim {
+.canvas-dimming .react-flow__node:not(.node-lit):not(.react-flow__node-group-card) {
   opacity: 0.35;
 }
-.edge-dim,
+.react-flow__edge,
 .react-flow__node {
   transition: opacity 0.15s;
 }

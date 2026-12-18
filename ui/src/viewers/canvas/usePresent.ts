@@ -7,6 +7,61 @@ import { plainLines } from "../../diagrams/canvasToSvg";
 import { PRESENT_PADDING, withField, type FlowNode } from "./canvasModel";
 import type { CanvasState } from "./canvasState";
 
+const withClass = (className: string | undefined, add: string) => (className ? `${className} ${add}` : add);
+
+// The lit copies of cards and connections, kept while the original is unchanged: a card or
+// connection that stays lit (dragging the hovered card, say) keeps its identity, so React Flow
+// doesn't redraw it.
+const litNodes = new WeakMap<FlowNode, FlowNode>();
+const litEdges = new WeakMap<Edge, Edge>();
+
+function litNode(n: FlowNode): FlowNode {
+  let lit = litNodes.get(n);
+  if (!lit) {
+    lit = { ...n, className: withClass(n.className, "node-lit") };
+    litNodes.set(n, lit);
+  }
+  return lit;
+}
+
+function litEdge(e: Edge): Edge {
+  let lit = litEdges.get(e);
+  if (!lit) {
+    lit = {
+      ...e,
+      className: withClass(e.className, "edge-lit"),
+      data: { ...(e.data as DiagramEdgeData), flow: "on" as const },
+    };
+    litEdges.set(e, lit);
+  }
+  return lit;
+}
+
+/**
+ * The cards and connections as hover, a picked flow or presenting show them. Only what is lit is
+ * replaced, by the same copy while the original is unchanged; with `dimming` the canvas dims
+ * everything else (`canvas-dimming`), so hovering a card on a big canvas redraws a few cards and
+ * connections, not all of them.
+ */
+export function shownFor(
+  nodes: FlowNode[],
+  edges: Edge[],
+  o: { hovered: string | null; pickedFlow: string | null; presenting: boolean; hoverMode: HoverMode },
+): { nodes: FlowNode[]; edges: Edge[]; dimming: boolean } {
+  if (o.presenting && !o.pickedFlow) return { nodes, edges: edges.map(litEdge), dimming: false };
+  const lit = highlight(
+    edges.map((e) => ({ id: e.id, source: e.source, target: e.target, edge: (e.data as DiagramEdgeData)?.edge })),
+    { hovered: o.presenting ? null : o.hovered, flow: o.pickedFlow, mode: o.hoverMode },
+  );
+  // Nothing to follow: leave the canvas as it is.
+  if (!lit) return { nodes, edges, dimming: false };
+  return {
+    nodes: nodes.map((n) => (lit.nodes.has(n.id) ? litNode(n) : n)),
+    edges: edges.map((e) => (lit.edges.has(e.id) ? litEdge(e) : e)),
+    dimming: true,
+  };
+}
+
 /**
  * Presenting (full window, stepping through groups and frames) and hover: which cards and
  * connections are lit (`shownBase`), the named flows, the hover mode, and the presentation's fit
@@ -19,26 +74,10 @@ export function usePresent(s: CanvasState, flow: ReactFlowInstance<FlowNode, Edg
   const [hovered, setHovered] = useState<string | null>(null);
   const [pickedFlow, setPickedFlow] = useState<string | null>(null);
 
-  const shownBase = useMemo(() => {
-    if (s.presenting && !pickedFlow)
-      return {
-        nodes: s.nodes,
-        edges: s.edges.map((e) => ({ ...e, data: { ...(e.data as DiagramEdgeData), flow: "on" as const } })),
-      };
-    const lit = highlight(
-      s.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, edge: (e.data as DiagramEdgeData)?.edge })),
-      { hovered: s.presenting ? null : hovered, flow: pickedFlow, mode: s.hoverMode },
-    );
-    // Nothing to follow: leave the canvas as it is.
-    if (!lit) return { nodes: s.nodes, edges: s.edges };
-    return {
-      nodes: s.nodes.map((n) => (lit.nodes.has(n.id) || n.type === "group-card" ? n : { ...n, className: "node-dim" })),
-      edges: s.edges.map((e) => ({
-        ...e,
-        data: { ...(e.data as DiagramEdgeData), flow: lit.edges.has(e.id) ? ("on" as const) : ("dim" as const) },
-      })),
-    };
-  }, [hovered, s.nodes, s.edges, s.presenting, s.hoverMode, pickedFlow]);
+  const shownBase = useMemo(
+    () => shownFor(s.nodes, s.edges, { hovered, pickedFlow, presenting: !!s.presenting, hoverMode: s.hoverMode }),
+    [hovered, s.nodes, s.edges, s.presenting, s.hoverMode, pickedFlow],
+  );
 
   const flowNames = useMemo(
     () => canvasFlows(s.edges.map((e) => (e.data as DiagramEdgeData)?.edge).filter((e): e is CanvasEdge => !!e)),

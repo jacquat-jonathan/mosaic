@@ -302,7 +302,14 @@ impl MosaicMcp {
 #[tool_router(router = subscription_router, vis = "pub(super)")]
 impl MosaicMcp {
     #[tool(
-        description = "List the vault's calendar subscriptions: read-only ICS feeds the person subscribed to, shown over the calendar. Each has id, name, color, visible, refresh_minutes, last_success, last_error and has_cache (a download is cached). Feed URLs are never shown: they can carry private tokens and stay in the Keychain."
+        description = "List the vault's calendar subscriptions: read-only ICS feeds the person subscribed to, shown over the calendar. Each has id, name, color, visible, refresh_minutes, last_success, last_error and has_cache (a download is cached). Feed URLs are never shown: they can carry private tokens and stay in the Keychain.",
+        annotations(
+            title = "List calendar subscriptions",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_calendar_subscriptions(&self) -> ToolResult {
         let feeds = self.feeds()?;
@@ -310,7 +317,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Subscribe to a calendar feed (an HTTPS or webcal ICS link) and download it once; a failed download is kept as last_error and the subscription is still added. Returns the subscription, without its URL: the URL goes into the macOS Keychain and no tool returns it again. Use it only when the person gave you the link and asked for it. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`. macOS only (needs the Keychain)."
+        description = "Subscribe to a calendar feed (an HTTPS or webcal ICS link) and download it once; a failed download is kept as last_error and the subscription is still added. Returns the subscription, without its URL: the URL goes into the macOS Keychain and no tool returns it again. Use it only when the person gave you the link and asked for it. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`. macOS only (needs the Keychain).",
+        annotations(
+            title = "Add calendar subscription",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn add_calendar_subscription(
         &self,
@@ -333,7 +347,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Change a calendar subscription: its name, color, whether its events show (visible), its refresh interval, or its feed URL. Only the fields you give change. A new URL replaces the feed in the Keychain and drops the cached events until the next refresh; it is never returned. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`. A new URL needs macOS (the Keychain)."
+        description = "Change a calendar subscription: its name, color, whether its events show (visible), its refresh interval, or its feed URL. Only the fields you give change. A new URL replaces the feed in the Keychain and drops the cached events until the next refresh; it is never returned. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`. A new URL needs macOS (the Keychain).",
+        annotations(
+            title = "Update calendar subscription",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn update_calendar_subscription(
         &self,
@@ -357,7 +378,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Unsubscribe from a calendar feed: forgets its URL (Keychain) and its cached events. Returns the remaining subscriptions. Not undoable: subscribing again needs the URL. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`."
+        description = "Unsubscribe from a calendar feed: forgets its URL (Keychain) and its cached events. Returns the remaining subscriptions. Not undoable: subscribing again needs the URL. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`.",
+        annotations(
+            title = "Remove calendar subscription",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn remove_calendar_subscription(
         &self,
@@ -370,7 +398,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Download the calendar feeds that are due (visible, refresh interval passed), or all of them with force. A failed download is kept as that subscription's last_error; the others still refresh. Returns the subscriptions. The app also refreshes on its own while it is open. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`. macOS only (needs the Keychain)."
+        description = "Download the calendar feeds that are due (visible, refresh interval passed), or all of them with force. A failed download is kept as that subscription's last_error; the others still refresh. Returns the subscriptions. The app also refreshes on its own while it is open. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `subscriptions:`. macOS only (needs the Keychain).",
+        annotations(
+            title = "Refresh calendar subscriptions",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn refresh_calendar_subscriptions(
         &self,
@@ -382,7 +417,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The subscribed calendars' events from `from` to `to` (inclusive), from the cached downloads (never downloads; use refresh_calendar_subscriptions first if they're stale). Returns subscriptions and occurrences (source_id, source_name, title, description, location, meeting_url, all_day, start_value, end_value, timezone, color). Only visible subscriptions contribute events. These are read-only: Board tasks and calendar events of the planner are separate."
+        description = "The subscribed calendars' events from `from` to `to` (inclusive), from the cached downloads (never downloads; use refresh_calendar_subscriptions first if they're stale). Returns subscriptions and occurrences (source_id, source_name, title, description, location, meeting_url, all_day, start_value, end_value, timezone, color). Only visible subscriptions contribute events. These are read-only: Board tasks and calendar events of the planner are separate.",
+        annotations(
+            title = "Get calendar overlay",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_calendar_overlay(&self, Parameters(a): Parameters<OverlayArgs>) -> ToolResult {
         let feeds = self.feeds()?;

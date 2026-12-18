@@ -44,14 +44,30 @@ struct MoveIdArg {
 
 #[tool_router(router = links_router, vis = "pub(super)")]
 impl MosaicMcp {
-    #[tool(description = "Notes and canvases that link to or embed a file, with the linking line.")]
+    #[tool(
+        description = "Notes and canvases that link to or embed a file, with the linking line.",
+        annotations(
+            title = "Get backlinks",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     async fn get_backlinks(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         self.fresh();
         self.ws().links.backlinks(&a.path).map_err(err).and_then(ok)
     }
 
     #[tool(
-        description = "All tags used in the vault with how many files carry each tag or a tag nested under it (`area` counts `#area/work`)."
+        description = "All tags used in the vault with how many files carry each tag or a tag nested under it (`area` counts `#area/work`).",
+        annotations(
+            title = "List tags",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_tags(&self) -> ToolResult {
         self.fresh();
@@ -59,14 +75,28 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The human's bookmarked files, folders, searches (`search:…`) and structured queries (`query:…`), in their order. `exists` is false for a file bookmark whose file is gone."
+        description = "The human's bookmarked files, folders, searches (`search:…`) and structured queries (`query:…`), in their order. `exists` is false for a file bookmark whose file is gone.",
+        annotations(
+            title = "List bookmarks",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_bookmarks(&self) -> ToolResult {
         ok(self.ws().files.bookmarks())
     }
 
     #[tool(
-        description = "Bookmark a file or folder, a full-text search as `search:<words>`, or a structured query as `query:<query>` so the human finds it in Bookmarks. Returns the new list. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `bookmarks:`."
+        description = "Bookmark a file or folder, a full-text search as `search:<words>`, or a structured query as `query:<query>` so the human finds it in Bookmarks. Returns the new list. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `bookmarks:`.",
+        annotations(
+            title = "Add bookmark",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn add_bookmark(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         self.ws()
@@ -77,7 +107,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Remove a bookmark (the file itself is untouched). Returns the new list. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `bookmarks:`."
+        description = "Remove a bookmark (the file itself is untouched). Returns the new list. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `bookmarks:`.",
+        annotations(
+            title = "Remove bookmark",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn remove_bookmark(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         self.ws()
@@ -88,7 +125,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Whether the search index behind search, query, backlinks and tags is current: status (healthy, rebuilding or degraded), watching (this server has no file watcher, so always false here), diagnostic (what failed, if anything) and app_watching (the Mosaic app's watcher is keeping the index current). If search results look wrong or status is degraded, call rebuild_index."
+        description = "Whether the search index behind search, query, backlinks and tags is current: status (healthy, rebuilding or degraded), watching (this server has no file watcher, so always false here), diagnostic (what failed, if anything) and app_watching (the Mosaic app's watcher is keeping the index current). If search results look wrong or status is degraded, call rebuild_index.",
+        annotations(
+            title = "Get index health",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_index_health(&self) -> ToolResult {
         self.fresh();
@@ -99,7 +143,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Rebuild the search index from the vault's files, re-reading every file (a full rescan; it can take a while in a large vault). Changes no notes and no app data: the index is a cache derived from the files, so it is allowed whatever folders you may change. Returns indexed, removed and unchanged counts, and too_large: text files over 32 MB, which are listed but not read."
+        description = "Rebuild the search index from the vault's files, re-reading every file (a full rescan; it can take a while in a large vault). Changes no notes and no app data: the index is a cache derived from the files, so it is allowed whatever folders you may change. Returns indexed, removed and unchanged counts, and too_large: text files over 32 MB, which are listed but not read.",
+        annotations(
+            title = "Rebuild index",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn rebuild_index(&self) -> ToolResult {
         let ws = self.ws();
@@ -110,7 +161,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Every alias declared in notes' frontmatter (`aliases:`), with the note it names, by note path. A [[wiki link]] to an alias opens that note."
+        description = "Every alias declared in notes' frontmatter (`aliases:`), with the note it names, by note path. A [[wiki link]] to an alias opens that note.",
+        annotations(
+            title = "List aliases",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_aliases(&self) -> ToolResult {
         self.fresh();
@@ -122,7 +180,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Notes that mention a note's title or one of its aliases in plain text without linking to it: source, line, context (the line) and text (the words). Turn one into a link with link_mention."
+        description = "Notes that mention a note's title or one of its aliases in plain text without linking to it: source, line, context (the line) and text (the words). Turn one into a link with link_mention.",
+        annotations(
+            title = "List unlinked mentions",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_unlinked_mentions(&self, Parameters(a): Parameters<MentionsArgs>) -> ToolResult {
         self.fresh();
@@ -134,7 +199,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Notes related to a note, best first, without embeddings: ranked by links either way, co-citation (another note links to both), shared link targets, links of links, shared tags (rare ones count more), the same folder and distinctive shared words (TF-IDF over the search index). Each has path, title, score, excerpt (its first line of text), linked (already linked either way) and reasons. Notes on the same topic in other words won't rank: judge titles from list_files too."
+        description = "Notes related to a note, best first, without embeddings: ranked by links either way, co-citation (another note links to both), shared link targets, links of links, shared tags (rare ones count more), the same folder and distinctive shared words (TF-IDF over the search index). Each has path, title, score, excerpt (its first line of text), linked (already linked either way) and reasons. Notes on the same topic in other words won't rank: judge titles from list_files too.",
+        annotations(
+            title = "Similar notes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn similar_notes(&self, Parameters(a): Parameters<SimilarArgs>) -> ToolResult {
         self.fresh();
@@ -146,7 +218,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Turn one unlinked mention from list_unlinked_mentions into a link: the words on that line of source become [[Target]] (or [[Target|words]]). Pass source, line and text from the mention. Normal history, folder permissions and review apply."
+        description = "Turn one unlinked mention from list_unlinked_mentions into a link: the words on that line of source become [[Target]] (or [[Target|words]]). Pass source, line and text from the mention. Normal history, folder permissions and review apply.",
+        annotations(
+            title = "Link mention",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn link_mention(&self, Parameters(a): Parameters<LinkMentionArgs>) -> ToolResult {
         self.fresh();
@@ -158,7 +237,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Moves and renames whose links in other notes weren't all rewritten (some notes couldn't be changed, or Mosaic stopped half-way): id, from, to and started (ms since the epoch). Finish one with fix_links."
+        description = "Moves and renames whose links in other notes weren't all rewritten (some notes couldn't be changed, or Mosaic stopped half-way): id, from, to and started (ms since the epoch). Finish one with fix_links.",
+        annotations(
+            title = "List unfinished renames",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_unfinished_renames(&self) -> ToolResult {
         self.ws()
@@ -169,7 +255,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Finish an interrupted move from list_unfinished_renames: rewrite the links that still point at the old names. Each note goes through the normal write path, so folder permissions and review apply: updated_links_in were changed, proposed_links_in wait for the person's review, failed_links_in couldn't be changed (and why). The move stays unfinished until every note is updated; run it again after the person accepts the proposals."
+        description = "Finish an interrupted move from list_unfinished_renames: rewrite the links that still point at the old names. Each note goes through the normal write path, so folder permissions and review apply: updated_links_in were changed, proposed_links_in wait for the person's review, failed_links_in couldn't be changed (and why). The move stays unfinished until every note is updated; run it again after the person accepts the proposals.",
+        annotations(
+            title = "Fix links",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn fix_links(&self, Parameters(a): Parameters<MoveIdArg>) -> ToolResult {
         self.fresh();

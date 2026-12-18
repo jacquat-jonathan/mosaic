@@ -218,6 +218,56 @@ fn the_tool_list_stays_within_its_context_budget() {
     );
 }
 
+/// Clients show `annotations.title` and decide from the hints what to ask the person about, so no
+/// tool may fall back to the protocol's defaults (not read-only, destructive, open-world) by
+/// omission, and "read-only" must mean what the in-app chat means by it.
+#[test]
+fn every_tool_says_what_it_is_and_whether_it_changes_anything() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let list = c.request("tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let mut titles = std::collections::BTreeSet::new();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let hints = &tool["annotations"];
+        let title = hints["title"].as_str().unwrap_or_default();
+        assert!(!title.is_empty(), "{name} has no title");
+        assert!(
+            titles.insert(title),
+            "{name}: another tool is titled {title:?}"
+        );
+        let hint = |key: &str| {
+            hints[key]
+                .as_bool()
+                .unwrap_or_else(|| panic!("{name} does not set {key}"))
+        };
+        let read_only = hint("readOnlyHint");
+        let destructive = hint("destructiveHint");
+        hint("idempotentHint");
+        hint("openWorldHint");
+        assert_eq!(
+            read_only,
+            !mosaic_core::chat::tool_mutates(&format!("mcp__mosaic__{name}")),
+            "{name}: readOnlyHint and the chat's list of tools that only read disagree \
+             (READ_ONLY_TOOLS in crates/mosaic-core/src/chat.rs)"
+        );
+        assert!(
+            !(read_only && destructive),
+            "{name} only reads, so it destroys nothing"
+        );
+        if ["delete_", "trash_", "remove_"]
+            .iter()
+            .any(|p| name.starts_with(p))
+        {
+            assert!(
+                destructive,
+                "{name} removes something: destructiveHint must be true"
+            );
+        }
+    }
+}
+
 #[test]
 fn templates_are_shared_with_agents_and_keep_review_and_hidden_access() {
     let dir = fixture();

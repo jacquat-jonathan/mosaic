@@ -62,7 +62,14 @@ struct ActivityArgs {
 #[tool_router(router = history_router, vis = "pub(super)")]
 impl MosaicMcp {
     #[tool(
-        description = "Your changes waiting for the person's review (in folders where they review agents' changes), and their decisions on recent ones: status pending, accepted, rejected (with their reason), withdrawn, or undone (accepted, then undone by the person: the file no longer has your change). stale means the file changed since you proposed; overwrote means they accepted it anyway, replacing their own changes made since."
+        description = "Your changes waiting for the person's review (in folders where they review agents' changes), and their decisions on recent ones: status pending, accepted, rejected (with their reason), withdrawn, or undone (accepted, then undone by the person: the file no longer has your change). stale means the file changed since you proposed; overwrote means they accepted it anyway, replacing their own changes made since.",
+        annotations(
+            title = "List proposals",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_proposals(&self, Parameters(a): Parameters<ProposalsArgs>) -> ToolResult {
         self.ws()
@@ -72,7 +79,16 @@ impl MosaicMcp {
             .and_then(ok)
     }
 
-    #[tool(description = "Take back one of your pending proposals (the file stays as it is).")]
+    #[tool(
+        description = "Take back one of your pending proposals (the file stays as it is).",
+        annotations(
+            title = "Withdraw proposal",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn withdraw_proposal(&self, Parameters(a): Parameters<IdArg>) -> ToolResult {
         self.ws()
             .review()
@@ -82,7 +98,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Versions of a file that Mosaic kept (newest first): who changed it (app, cli, agent, external), when and how. Use restore_version to go back to one."
+        description = "Versions of a file that Mosaic kept (newest first): who changed it (app, cli, agent, external), when and how. Use restore_version to go back to one.",
+        annotations(
+            title = "File history",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn file_history(&self, Parameters(a): Parameters<HistoryArgs>) -> ToolResult {
         self.ws()
@@ -93,7 +116,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Put a file back to one of its versions from file_history (also brings back a deleted file). Use it to undo your own mistake."
+        description = "Put a file back to one of its versions from file_history (also brings back a deleted file). Use it to undo your own mistake.",
+        annotations(
+            title = "Restore version",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn restore_version(&self, Parameters(a): Parameters<RestoreArgs>) -> ToolResult {
         self.ws()
@@ -104,7 +134,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read one kept version of a file (an id from file_history or list_ai_activity), without restoring it. Returns id and content."
+        description = "Read one kept version of a file (an id from file_history or list_ai_activity), without restoring it. Returns id and content.",
+        annotations(
+            title = "Read version",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn read_version(&self, Parameters(a): Parameters<VersionIdArg>) -> ToolResult {
         let content = self.ws().files.version_content(a.id).map_err(err)?;
@@ -112,7 +149,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Changes made by AI agents and the command line, newest first, as the person sees them under AI activity: id, path, time (milliseconds since 1970), source (agent or cli), actor (the agent's name), action (created, edited, deleted, renamed, restored) and from_path for renames. With since (a local date like 2026-10-04, or an RFC 3339 time), only changes made at or after it. Undo one with undo_change."
+        description = "Changes made by AI agents and the command line, newest first, as the person sees them under AI activity: id, path, time (milliseconds since 1970), source (agent or cli), actor (the agent's name), action (created, edited, deleted, renamed, restored) and from_path for renames. With since (a local date like 2026-10-04, or an RFC 3339 time), only changes made at or after it. Undo one with undo_change.",
+        annotations(
+            title = "List AI activity",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_ai_activity(&self, Parameters(a): Parameters<ActivityArgs>) -> ToolResult {
         let since = a
@@ -129,7 +173,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Undo one change from list_ai_activity: an edit goes back to the version before it, a created file goes to the Trash, a deleted file comes back, a rename is reversed. Refused with conflict when the file changed again since. It is a change like any other: folder permissions and review apply, so in a reviewed folder (or outside the folders you may change) it becomes a proposal. Returns path, and review when proposed."
+        description = "Undo one change from list_ai_activity: an edit goes back to the version before it, a created file goes to the Trash, a deleted file comes back, a rename is reversed. Refused with conflict when the file changed again since. It is a change like any other: folder permissions and review apply, so in a reviewed folder (or outside the folders you may change) it becomes a proposal. Returns path, and review when proposed.",
+        annotations(
+            title = "Undo change",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn undo_change(&self, Parameters(a): Parameters<ChangeIdArg>) -> ToolResult {
         self.fresh();

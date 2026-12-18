@@ -802,7 +802,14 @@ impl MosaicMcp {
 #[tool_router(router = planner_router, vis = "pub(super)")]
 impl MosaicMcp {
     #[tool(
-        description = "List planner epics with their IDs, colors, positions, revisions and lifecycle state. Use an epic ID when assigning a planner task. These are app-owned planner items, separate from Markdown checkboxes."
+        description = "List planner epics with their IDs, colors, positions, revisions and lifecycle state. Use an epic ID when assigning a planner task. These are app-owned planner items, separate from Markdown checkboxes.",
+        annotations(
+            title = "List planner epics",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_planner_epics(&self, Parameters(a): Parameters<PlannerListArgs>) -> ToolResult {
         self.ws()
@@ -813,7 +820,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), the tasks each one waits on (blocked_by), its repeat rule (recurrence_rule, with repeated_as once its next task exists), board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested."
+        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), the tasks each one waits on (blocked_by), its repeat rule (recurrence_rule, with repeated_as once its next task exists), board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested.",
+        annotations(
+            title = "List planner tasks",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_planner_tasks(&self, Parameters(a): Parameters<PlannerListArgs>) -> ToolResult {
         self.ws()
@@ -824,7 +838,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read one app-owned planner task by UUID. Returns its latest revision, which must be passed to every change so concurrent edits are refused instead of overwritten."
+        description = "Read one app-owned planner task by UUID. Returns its latest revision, which must be passed to every change so concurrent edits are refused instead of overwritten.",
+        annotations(
+            title = "Get planner task",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_planner_task(&self, Parameters(a): Parameters<PlannerTaskIdArgs>) -> ToolResult {
         let task = self
@@ -839,7 +860,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read the complete activity history of one app-owned planner task, oldest first. Each entry says when (occurred_at, UTC), who (source: app, cli, agent or external, plus actor: the agent name; both absent on old entries), what (action and a self-contained summary), exactly which fields changed (changes: field, from, to — status transitions appear as the status field), why when it was a consequence of another change (reason), and a one-line `text` rendering. The full before/after snapshots are included too."
+        description = "Read the complete activity history of one app-owned planner task, oldest first. Each entry says when (occurred_at, UTC), who (source: app, cli, agent or external, plus actor: the agent name; both absent on old entries), what (action and a self-contained summary), exactly which fields changed (changes: field, from, to — status transitions appear as the status field), why when it was a consequence of another change (reason), and a one-line `text` rendering. The full before/after snapshots are included too.",
+        annotations(
+            title = "Planner task history",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn planner_task_history(
         &self,
@@ -861,7 +889,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Create an app-owned planner task or subtask. Use list_planner_epics for epic IDs and list_planner_tasks for parent IDs. A top-level task can repeat (recurrence_rule). Returns the created task and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Create an app-owned planner task or subtask. Use list_planner_epics for epic IDs and list_planner_tasks for parent IDs. A top-level task can repeat (recurrence_rule). Returns the created task and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Create planner task",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_planner_task(
         &self,
@@ -884,7 +919,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Edit an app-owned planner task's title, description, due date, estimate or repeat rule. Pass the latest expected_revision from get/list; a stale revision returns conflict. This does not move, complete or archive the task. Refused (code invalid) while the task, or a task it sits under, is archived or in Trash: restore that task first. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Edit an app-owned planner task's title, description, due date, estimate or repeat rule. Pass the latest expected_revision from get/list; a stale revision returns conflict. This does not move, complete or archive the task. Refused (code invalid) while the task, or a task it sits under, is archived or in Trash: restore that task first. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Update planner task",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn update_planner_task(
         &self,
@@ -911,7 +953,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move or reorder an app-owned planner task by supplying its complete destination epic, parent and non-Done status. Omit position to append in the destination. Use complete_planner_task or reopen_planner_task when crossing Done. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move or reorder an app-owned planner task by supplying its complete destination epic, parent and non-Done status. Omit position to append in the destination. Use complete_planner_task or reopen_planner_task when crossing Done. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Move planner task",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn move_planner_task(
         &self,
@@ -956,7 +1005,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Complete an app-owned planner task. By default this refuses incomplete subtasks and cancels future work sessions. Set the confirmation/policy fields deliberately when another outcome is intended. Tasks in Blocked that wait only on done, archived or trashed tasks move to New. A repeating task creates its next task (with copies of its sub-tasks) once; list_planner_tasks shows it. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Complete an app-owned planner task. By default this refuses incomplete subtasks and cancels future work sessions. Set the confirmation/policy fields deliberately when another outcome is intended. Tasks in Blocked that wait only on done, archived or trashed tasks move to New. A repeating task creates its next task (with copies of its sub-tasks) once; list_planner_tasks shows it. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Complete planner task",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn complete_planner_task(
         &self,
@@ -977,7 +1033,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Make one app-owned planner task wait on another (task_id waits on blocked_by). Refused for a task waiting on itself, on its own parent or sub-task, on or from a task in Trash, and when it would make a loop. Adding an existing pair changes nothing; task revisions don't change. Returns the waiting task with its blocked_by list. When every blocker is done, archived or trashed, a task in Blocked moves to New. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Make one app-owned planner task wait on another (task_id waits on blocked_by). Refused for a task waiting on itself, on its own parent or sub-task, on or from a task in Trash, and when it would make a loop. Adding an existing pair changes nothing; task revisions don't change. Returns the waiting task with its blocked_by list. When every blocker is done, archived or trashed, a task in Blocked moves to New. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Add planner task dependency",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn add_planner_task_dependency(
         &self,
@@ -991,7 +1054,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Stop one app-owned planner task waiting on another. The task keeps its status. Removing a pair that isn't there changes nothing. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Stop one app-owned planner task waiting on another. The task keeps its status. Removing a pair that isn't there changes nothing. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Remove planner task dependency",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn remove_planner_task_dependency(
         &self,
@@ -1005,7 +1075,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Reopen a completed app-owned planner task as New. Pass its latest expected_revision. Move it afterward if another active status is wanted. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Reopen a completed app-owned planner task as New. Pass its latest expected_revision. Move it afterward if another active status is wanted. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Reopen planner task",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn reopen_planner_task(
         &self,
@@ -1019,7 +1096,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Archive an app-owned planner task while keeping it recoverable. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Archive an app-owned planner task while keeping it recoverable. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Archive planner task",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn archive_planner_task(
         &self,
@@ -1033,7 +1117,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Restore an archived or trashed app-owned planner task. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Restore an archived or trashed app-owned planner task. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Restore planner task",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn restore_planner_task(
         &self,
@@ -1047,7 +1138,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move an archived app-owned planner task to Trash, where it remains recoverable. Archive it first and pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move an archived app-owned planner task to Trash, where it remains recoverable. Archive it first and pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Trash planner task",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn trash_planner_task(
         &self,
@@ -1061,7 +1159,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Set when Mosaic reminds the person about an app-owned planner task: a native notification and a Notifications entry once remind_at has passed, unless the task is done, archived or trashed by then. Replaces any earlier reminder (a new time notifies again). remind_at is an RFC 3339 instant with its offset; it is stored and returned in UTC (the task's remind_at). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Set when Mosaic reminds the person about an app-owned planner task: a native notification and a Notifications entry once remind_at has passed, unless the task is done, archived or trashed by then. Replaces any earlier reminder (a new time notifies again). remind_at is an RFC 3339 instant with its offset; it is stored and returned in UTC (the task's remind_at). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Set planner task reminder",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn set_planner_task_reminder(
         &self,
@@ -1075,7 +1180,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Remove the reminder from an app-owned planner task (its remind_at becomes null). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Remove the reminder from an app-owned planner task (its remind_at becomes null). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Clear planner task reminder",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn clear_planner_task_reminder(
         &self,
@@ -1089,7 +1201,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List the person's to-do list in its order: a short list of what to do next, kept in the Mosaic app (Plan › To-do list), separate from Board tasks and Markdown checkboxes. Each to-do has id, revision, text, done, completed_at, remind_at (UTC, or null) and position; a to-do that stands for a Board task also has `task` (id, title, status, epic_id, due_date, archived, trashed) and shows the task's title as its text. Ticked-off to-dos are left out unless include_done."
+        description = "List the person's to-do list in its order: a short list of what to do next, kept in the Mosaic app (Plan › To-do list), separate from Board tasks and Markdown checkboxes. Each to-do has id, revision, text, done, completed_at, remind_at (UTC, or null) and position; a to-do that stands for a Board task also has `task` (id, title, status, epic_id, due_date, archived, trashed) and shows the task's title as its text. Ticked-off to-dos are left out unless include_done.",
+        annotations(
+            title = "List planner todos",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_planner_todos(
         &self,
@@ -1104,7 +1223,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Add a to-do at the end of the person's to-do list: either its own text (title) or a Board task (task_id from list_planner_tasks; not archived or trashed, and not already on the list). With remind_at (an RFC 3339 instant with the person's offset), Mosaic reminds the person then: a notification and a Notifications entry, unless the to-do is ticked off by then. Returns the to-do with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Add a to-do at the end of the person's to-do list: either its own text (title) or a Board task (task_id from list_planner_tasks; not archived or trashed, and not already on the list). With remind_at (an RFC 3339 instant with the person's offset), Mosaic reminds the person then: a notification and a Notifications entry, unless the to-do is ticked off by then. Returns the to-do with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Add planner todo",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn add_planner_todo(&self, Parameters(a): Parameters<AddPlannerTodoArgs>) -> ToolResult {
         let todo = self
@@ -1123,7 +1249,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Change the text of a to-do that has its own text. A Board task's to-do shows the task's title: rename the task with update_planner_task instead. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Change the text of a to-do that has its own text. A Board task's to-do shows the task's title: rename the task with update_planner_task instead. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Update planner todo",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn update_planner_todo(
         &self,
@@ -1145,7 +1278,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Tick off a to-do. For a Board task's to-do this only ticks the to-do: the task keeps its status (complete it with complete_planner_task). A ticked-off to-do no longer reminds the person. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Tick off a to-do. For a Board task's to-do this only ticks the to-do: the task keeps its status (complete it with complete_planner_task). A ticked-off to-do no longer reminds the person. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Complete planner todo",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn complete_planner_todo(
         &self,
@@ -1155,7 +1295,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Untick a ticked-off to-do, so it is to do again. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Untick a ticked-off to-do, so it is to do again. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Reopen planner todo",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn reopen_planner_todo(
         &self,
@@ -1165,7 +1312,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Remove a to-do from the to-do list for good. A Board task's to-do only leaves the list; the task stays on the Board. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Remove a to-do from the to-do list for good. A Board task's to-do only leaves the list; the task stays on the Board. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Remove planner todo",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn remove_planner_todo(
         &self,
@@ -1179,7 +1333,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move a to-do in the list: just before before_id, or to the end when before_id is left out. Returns the whole list in its new order, done to-dos included; other to-dos' revisions may change. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move a to-do in the list: just before before_id, or to the end when before_id is left out. Returns the whole list in its new order, done to-dos included; other to-dos' revisions may change. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Move planner todo",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn move_planner_todo(
         &self,
@@ -1194,7 +1355,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Set when Mosaic reminds the person about a to-do: a notification and a Notifications entry once remind_at has passed, unless the to-do is ticked off by then. Replaces any earlier reminder (a new time notifies again). remind_at is an RFC 3339 instant with the person's offset (5 pm on 10 December in Paris is 2026-12-10T17:00:00+01:00); it is stored and returned in UTC. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Set when Mosaic reminds the person about a to-do: a notification and a Notifications entry once remind_at has passed, unless the to-do is ticked off by then. Replaces any earlier reminder (a new time notifies again). remind_at is an RFC 3339 instant with the person's offset (5 pm on 10 December in Paris is 2026-12-10T17:00:00+01:00); it is stored and returned in UTC. Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Set planner todo reminder",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn set_planner_todo_reminder(
         &self,
@@ -1209,7 +1377,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Remove the reminder from a to-do (its remind_at becomes null). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Remove the reminder from a to-do (its remind_at becomes null). Pass the latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Clear planner todo reminder",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn clear_planner_todo_reminder(
         &self,
@@ -1224,14 +1399,28 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner at a glance: its revision (it rises with every planner change, so a changed revision means something changed since your last read), schema version, how many epics, tasks, work sessions and calendar events it holds (archived and trashed included), and whether it is empty."
+        description = "The planner at a glance: its revision (it rises with every planner change, so a changed revision means something changed since your last read), schema version, how many epics, tasks, work sessions and calendar events it holds (archived and trashed included), and whether it is empty.",
+        annotations(
+            title = "Get planner summary",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_planner_summary(&self) -> ToolResult {
         self.ws().planner.summary().map_err(err).and_then(ok)
     }
 
     #[tool(
-        description = "The planner's activity feed, newest first: what changed on the Board and in the calendar, when (occurred_at, UTC), by whom (source: app, cli, agent or external; actor: the agent name), what (action and a self-contained summary), which fields (changes: field, from, to), why when it was a consequence (reason), plus a one-line `text`. Filter by entity_kind (epic, task, event, work_session, todo) and entity_id for one item. Pages of `limit` entries; pass next_before_id as before_id for older ones (null: no more). Full before/after records only with include_snapshots. For one task's whole history oldest first, use planner_task_history."
+        description = "The planner's activity feed, newest first: what changed on the Board and in the calendar, when (occurred_at, UTC), by whom (source: app, cli, agent or external; actor: the agent name), what (action and a self-contained summary), which fields (changes: field, from, to), why when it was a consequence (reason), plus a one-line `text`. Filter by entity_kind (epic, task, event, work_session, todo) and entity_id for one item. Pages of `limit` entries; pass next_before_id as before_id for older ones (null: no more). Full before/after records only with include_snapshots. For one task's whole history oldest first, use planner_task_history.",
+        annotations(
+            title = "List planner activity",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_planner_activity(
         &self,
@@ -1262,7 +1451,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Create a planner epic: a colored group of Board tasks (and calendar events). Returns the epic with its id and revision; pass the id as epic_id to create_planner_task or move_planner_task. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Create a planner epic: a colored group of Board tasks (and calendar events). Returns the epic with its id and revision; pass the id as epic_id to create_planner_task or move_planner_task. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Create planner epic",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_planner_epic(
         &self,
@@ -1280,7 +1476,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Change a planner epic's title, description, color or Board position. Pass only the fields to change and the latest expected_revision; a stale one returns conflict and changes nothing. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Change a planner epic's title, description, color or Board position. Pass only the fields to change and the latest expected_revision; a stale one returns conflict and changes nothing. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Update planner epic",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn update_planner_epic(
         &self,
@@ -1304,7 +1507,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Archive a planner epic: it leaves the Board but stays recoverable; its tasks are untouched, except that tasks in Blocked waiting only on done, archived or trashed tasks (its tasks now count as archived) move to New. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Archive a planner epic: it leaves the Board but stays recoverable; its tasks are untouched, except that tasks in Blocked waiting only on done, archived or trashed tasks (its tasks now count as archived) move to New. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Archive planner epic",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn archive_planner_epic(
         &self,
@@ -1318,7 +1528,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Restore an archived or trashed planner epic to the Board. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Restore an archived or trashed planner epic to the Board. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Restore planner epic",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn restore_planner_epic(
         &self,
@@ -1332,7 +1549,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move an archived planner epic to Trash, where it remains recoverable. Archive it first and pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move an archived planner epic to Trash, where it remains recoverable. Archive it first and pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Trash planner epic",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn trash_planner_epic(
         &self,
@@ -1346,7 +1570,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Export the whole planner as the app's backup export, returned as the tool result: format json (epics, tasks, work sessions, events with their cancelled or replaced occurrences, to-dos and all activity, archived and trashed included) or csv (one row per epic, task, work session, event, event exception and to-do). Mosaic writes no file; save it with create_file if the person wants one in the vault. Large exports come in pages ending at a line break: `content` is this page, and next_cursor (null on the last page) fetches the next with the same format; the pages joined are one export. A cursor is refused with code conflict once the planner changed; start again without one."
+        description = "Export the whole planner as the app's backup export, returned as the tool result: format json (epics, tasks, work sessions, events with their cancelled or replaced occurrences, to-dos and all activity, archived and trashed included) or csv (one row per epic, task, work session, event, event exception and to-do). Mosaic writes no file; save it with create_file if the person wants one in the vault. Large exports come in pages ending at a line break: `content` is this page, and next_cursor (null on the last page) fetches the next with the same format; the pages joined are one export. A cursor is refused with code conflict once the planner changed; start again without one.",
+        annotations(
+            title = "Export planner",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn export_planner(&self, Parameters(a): Parameters<ExportPlannerArgs>) -> ToolResult {
         let format = a.format.as_str();
@@ -1421,7 +1652,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List the planner calendar's events: one-off events and recurring series (one entry per series, with its recurrence_rule), with id, revision, title, start_value/end_value (timed: RFC 3339 in UTC; all-day: YYYY-MM-DD, end exclusive), timezone, epic and lifecycle state. To see what happens on given days, with each recurrence expanded, use get_planner_calendar. Include archived or trashed events only when requested."
+        description = "List the planner calendar's events: one-off events and recurring series (one entry per series, with its recurrence_rule), with id, revision, title, start_value/end_value (timed: RFC 3339 in UTC; all-day: YYYY-MM-DD, end exclusive), timezone, epic and lifecycle state. To see what happens on given days, with each recurrence expanded, use get_planner_calendar. Include archived or trashed events only when requested.",
+        annotations(
+            title = "List planner events",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_planner_events(&self, Parameters(a): Parameters<PlannerListArgs>) -> ToolResult {
         self.ws()
@@ -1432,7 +1670,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner calendar for a range of days (from/to as YYYY-MM-DD, default today and the 6 days after; at most 371 days). Returns `events`: every occurrence in the range, recurring series expanded, cancelled occurrences left out and replaced ones shown as their replacement on its own dates (replacement: event_id differs from series_id); each has series_id, series_revision and occurrence_key (the key of the occurrence in its series: for a moved occurrence, its original slot's key, not the date it is shown on; pass it back unchanged), which is what update_planner_event, cancel_planner_event_occurrence and replace_planner_event_occurrence take. Also `work_sessions` (Board tasks scheduled in the range: session id and revision, task_id, task title and status), `due_markers` (Board tasks due in the range) and `workload` (scheduled minutes per day). Times are RFC 3339 in UTC; all-day values are dates with an exclusive end. Separate from Markdown checkbox tasks (tasks_by_day)."
+        description = "The planner calendar for a range of days (from/to as YYYY-MM-DD, default today and the 6 days after; at most 371 days). Returns `events`: every occurrence in the range, recurring series expanded, cancelled occurrences left out and replaced ones shown as their replacement on its own dates (replacement: event_id differs from series_id); each has series_id, series_revision and occurrence_key (the key of the occurrence in its series: for a moved occurrence, its original slot's key, not the date it is shown on; pass it back unchanged), which is what update_planner_event, cancel_planner_event_occurrence and replace_planner_event_occurrence take. Also `work_sessions` (Board tasks scheduled in the range: session id and revision, task_id, task title and status), `due_markers` (Board tasks due in the range) and `workload` (scheduled minutes per day). Times are RFC 3339 in UTC; all-day values are dates with an exclusive end. Separate from Markdown checkbox tasks (tasks_by_day).",
+        annotations(
+            title = "Get planner calendar",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_planner_calendar(&self, Parameters(a): Parameters<CalendarArgs>) -> ToolResult {
         let from = a.from.unwrap_or_else(mosaic_core::days::today);
@@ -1470,7 +1715,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Create a planner calendar event, one-off or recurring. Timed events take RFC 3339 times with an offset (2026-11-20T09:00:00+01:00); all-day events take YYYY-MM-DD with an exclusive end. timezone is an IANA name (Europe/Paris). recurrence_rule is an RRULE such as FREQ=WEEKLY;BYDAY=MO. Returns the event with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Create a planner calendar event, one-off or recurring. Timed events take RFC 3339 times with an offset (2026-11-20T09:00:00+01:00); all-day events take YYYY-MM-DD with an exclusive end. timezone is an IANA name (Europe/Paris). recurrence_rule is an RRULE such as FREQ=WEEKLY;BYDAY=MO. Returns the event with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Create planner event",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_planner_event(
         &self,
@@ -1497,7 +1749,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Change a planner calendar event or a whole recurring series. Pass only the fields to change; \"\" removes meeting_url, epic_id, color or recurrence_rule. Pass the latest expected_revision; a stale one returns conflict. To change one occurrence of a series, use replace_planner_event_occurrence. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Change a planner calendar event or a whole recurring series. Pass only the fields to change; \"\" removes meeting_url, epic_id, color or recurrence_rule. Pass the latest expected_revision; a stale one returns conflict. To change one occurrence of a series, use replace_planner_event_occurrence. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Update planner event",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn update_planner_event(
         &self,
@@ -1529,7 +1788,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Archive a planner calendar event or recurring series: it leaves the calendar but stays recoverable. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Archive a planner calendar event or recurring series: it leaves the calendar but stays recoverable. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Archive planner event",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn archive_planner_event(
         &self,
@@ -1543,7 +1809,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Restore an archived or trashed planner calendar event to the calendar. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Restore an archived or trashed planner calendar event to the calendar. Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Restore planner event",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn restore_planner_event(
         &self,
@@ -1557,7 +1830,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move an archived planner calendar event to Trash, where it remains recoverable. Archive it first and pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move an archived planner calendar event to Trash, where it remains recoverable. Archive it first and pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Trash planner event",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn trash_planner_event(
         &self,
@@ -1571,7 +1851,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Cancel one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar. Returns the series with its new revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Cancel one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar. Returns the series with its new revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Cancel planner event occurrence",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn cancel_planner_event_occurrence(
         &self,
@@ -1585,7 +1872,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move or change one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar; give the occurrence's new start_value and end_value, and any field that differs from the series. Replacing it again later replaces the replacement. Returns the replacement event. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move or change one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar; give the occurrence's new start_value and end_value, and any field that differs from the series. Replacing it again later replaces the replacement. Returns the replacement event. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Replace planner event occurrence",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn replace_planner_event_occurrence(
         &self,
@@ -1618,7 +1912,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List work sessions: blocks of time on the calendar for a Board task, optionally for one task. Each has id, task_id, all_day, start_value/end_value (timed: RFC 3339 in UTC; all-day: YYYY-MM-DD, end exclusive), timezone, state and revision. get_planner_calendar shows them by day with their task's title."
+        description = "List work sessions: blocks of time on the calendar for a Board task, optionally for one task. Each has id, task_id, all_day, start_value/end_value (timed: RFC 3339 in UTC; all-day: YYYY-MM-DD, end exclusive), timezone, state and revision. get_planner_calendar shows them by day with their task's title.",
+        annotations(
+            title = "List planner work sessions",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_planner_work_sessions(
         &self,
@@ -1632,7 +1933,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Schedule a Board task on the calendar as a work session. Timed sessions take RFC 3339 times with an offset; all-day sessions take YYYY-MM-DD with an exclusive end. Returns the session with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Schedule a Board task on the calendar as a work session. Timed sessions take RFC 3339 times with an offset; all-day sessions take YYYY-MM-DD with an exclusive end. Returns the session with its id and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Create planner work session",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_planner_work_session(
         &self,
@@ -1652,7 +1960,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move or resize a work session. Pass only the fields to change and its latest expected_revision; a stale one returns conflict. Cancelled sessions can't be changed. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Move or resize a work session. Pass only the fields to change and its latest expected_revision; a stale one returns conflict. Cancelled sessions can't be changed. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Update planner work session",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn update_planner_work_session(
         &self,
@@ -1683,7 +1998,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Cancel a work session: it leaves the calendar (list_planner_work_sessions still shows it with include_cancelled). Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Cancel a work session: it leaves the calendar (list_planner_work_sessions still shows it with include_cancelled). Pass its latest expected_revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Cancel planner work session",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn cancel_planner_work_session(
         &self,
@@ -1697,7 +2019,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read an iCalendar (.ics) text and show what importing it into the planner calendar would add, without changing anything. Returns candidates (key, source_uid, title, times, timezone, recurrence_rule, recurrence_key for an override of one occurrence, and duplicate: already imported before), the number of duplicates and warnings about skipped or adjusted data. Import with import_ical and the same content."
+        description = "Read an iCalendar (.ics) text and show what importing it into the planner calendar would add, without changing anything. Returns candidates (key, source_uid, title, times, timezone, recurrence_rule, recurrence_key for an override of one occurrence, and duplicate: already imported before), the number of duplicates and warnings about skipped or adjusted data. Import with import_ical and the same content.",
+        annotations(
+            title = "Preview iCalendar import",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn preview_ical_import(&self, Parameters(a): Parameters<IcalPreviewArgs>) -> ToolResult {
         let preview = self
@@ -1731,7 +2060,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Import events from iCalendar (.ics) text into the planner calendar: all of them, or those named in `select` (keys or source_uids from preview_ical_import). Events imported before are skipped unless allow_duplicates. Returns imported_event_ids and skipped_duplicates. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`."
+        description = "Import events from iCalendar (.ics) text into the planner calendar: all of them, or those named in `select` (keys or source_uids from preview_ical_import). Events imported before are skipped unless allow_duplicates. Returns imported_event_ids and skipped_duplicates. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Import iCalendar",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn import_ical(&self, Parameters(a): Parameters<IcalImportArgs>) -> ToolResult {
         let ws = self.ws();
@@ -1775,7 +2111,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Export the planner calendar's events (series with their cancelled and replaced occurrences) as iCalendar text, returned as the tool result. Mosaic writes no file; save it with create_file if the person wants one in the vault."
+        description = "Export the planner calendar's events (series with their cancelled and replaced occurrences) as iCalendar text, returned as the tool result. Mosaic writes no file; save it with create_file if the person wants one in the vault.",
+        annotations(
+            title = "Export iCalendar",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn export_ical(&self) -> ToolResult {
         self.ws().planner.export_ical().map_err(err)

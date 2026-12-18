@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { entryAssets } from "../check-ui-bundle.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8" }).trim();
@@ -56,6 +57,32 @@ export function validateCoreSamples(samples, repetitions) {
   }
   if (samples.length !== repetitions * Object.values(counts).reduce((sum, count) => sum + count, 0))
     throw new Error("Unexpected core measurements");
+}
+/**
+ * The packaged launch stage's samples (scripts/native-smoke/run.py writes `measurements.json`), as
+ * report samples. The run must match the fixture's `native` profile, and every launch must have run
+ * on a complete index: anything else is not this workload. WebKit helper memory is attributed on a
+ * best-effort basis, so it is reported only when every launch found its helpers.
+ */
+export function nativeSamples(measured, profile) {
+  if (measured?.notes !== profile.notes || !Array.isArray(measured.launches) || measured.launches.length !== profile.launches)
+    throw new Error("Native measurements do not match the fixture's notes and launches");
+  const webkitAttributed = measured.launches.every((launch) => launch.webkit_rss_bytes > 0);
+  const metrics = [
+    ["native.launch_to_ui_start", "launch_to_ui_start_ms", "ms"],
+    [`native.launch_to_tree_${profile.notes}`, "launch_to_tree_ms", "ms"],
+    [`native.app_rss_${profile.notes}`, "app_rss_bytes", "bytes"],
+    ...(webkitAttributed ? [[`native.webkit_rss_${profile.notes}`, "webkit_rss_bytes", "bytes"]] : []),
+  ];
+  const samples = measured.launches.flatMap((launch, repetition) => {
+    if (launch.indexed_notes !== profile.notes) throw new Error(`Native launch ${repetition} ran on an incomplete index`);
+    return metrics.map(([name, key, unit]) => {
+      const value = launch[key];
+      if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid native measurement: ${key}, launch ${repetition}`);
+      return { name, unit, value, repetition };
+    });
+  });
+  return { samples, webkitAttributed };
 }
 export function workloadFingerprint(coreSource, harnessFiles) {
   const sections = ["search", "concurrent"].map((name) => {
@@ -122,6 +149,14 @@ export function compare(baseline, current, { allowDirty = false } = {}) {
     if (!(name in current.metrics)) rows.push({ name, status: "missing" });
   return rows;
 }
+/** What the report says about the packaged launch stage, present or not. */
+export function nativeNotes(native, profile) {
+  if (!native) return ["Native launch stage missing: this report has no packaged launch time or memory."];
+  return [
+    `Native launch: release-profile smoke bundle started directly (not through LaunchServices), ${profile.notes} generated notes, warm index; memory is resident size from ps.`,
+    ...(native.webkitAttributed ? [] : ["WebKit helper memory could not be attributed to the app in every launch; it is left out."]),
+  ];
+}
 function files(dir) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
@@ -133,6 +168,7 @@ function currentWorkload() {
     Object.fromEntries([
       "scripts/bench.sh", "scripts/performance/report.mjs", "ui/perf/latency.spec.ts", "ui/playwright.perf.config.ts",
       "crates/mosaic-core/tests/perf_large.rs",
+      "scripts/native-smoke.sh", "scripts/native-smoke/run.py", "scripts/native-smoke/measure.py", "ui/src/nativeSmoke.ts",
     ].map((file) => [file, digest(fs.readFileSync(path.join(root, file)))])),
   );
 }
@@ -166,6 +202,22 @@ function main() {
     fs.writeFileSync(path.join(root, "ui/dist/performance-source.json"), JSON.stringify({
       source, node: process.version, pnpm: run("pnpm", ["--version"]),
     }));
+  } else if (command === "native") {
+    // Packaged launch time and memory: macOS only. Run it before `build`, which must be the stage
+    // that leaves ui/dist (the bundle build here rebuilds it with the smoke flag).
+    fs.mkdirSync(destination, { recursive: true });
+    fs.rmSync(path.join(destination, "native.json"), { force: true });
+    const source = measurementSource();
+    const profile = fixtureConfig.native;
+    const artifacts = path.resolve(destination, "native");
+    execFileSync("bash", ["scripts/native-smoke.sh", "--performance", artifacts, String(profile.notes), String(profile.launches)], {
+      cwd: root,
+      stdio: "inherit",
+    });
+    requireSameSource(source, measurementSource());
+    const measurements = JSON.parse(fs.readFileSync(path.join(artifacts, "measurements.json")));
+    nativeSamples(measurements, profile);
+    fs.writeFileSync(path.join(destination, "native.json"), JSON.stringify({ source, measurements }, null, 2));
   } else if (command === "core") {
     fs.mkdirSync(destination, { recursive: true });
     const count = Number(process.env.MOSAIC_PERF_SAMPLES || 5);
@@ -215,6 +267,16 @@ function main() {
         throw new Error(`Missing browser measurements: ${name}`);
     }
     raw.push(...browser.samples);
+    // The packaged launch stage is optional: it needs a Mac with a display, and a failure there
+    // must not cost the week's other measurements. Its absence is stated in the report.
+    const nativePath = path.join(destination, "native.json");
+    let native = null;
+    if (fs.existsSync(nativePath)) {
+      const stage = JSON.parse(fs.readFileSync(nativePath));
+      requireSameSource(stage.source, source);
+      native = nativeSamples(stage.measurements, fixtureConfig.native);
+      raw.push(...native.samples);
+    }
     const chunks = files(path.join(root, "ui/dist"))
       .filter((f) => /\.(js|css)$/.test(f))
       .map((f) => ({
@@ -223,9 +285,13 @@ function main() {
         gzipBytes: gzipSync(fs.readFileSync(f)).length,
       }))
       .sort((a, b) => b.bytes - a.bytes);
+    // What the window loads before it can show anything (scripts/check-ui-bundle.mjs budgets it).
+    const upFront = entryAssets(path.join(root, "ui/dist"));
     raw.push(
       { name: "bundle.js_css_total", unit: "bytes", value: chunks.reduce((n, f) => n + f.bytes, 0) },
       { name: "bundle.js_css_gzip", unit: "bytes", value: chunks.reduce((n, f) => n + f.gzipBytes, 0) },
+      { name: "bundle.entry_js", unit: "bytes", value: upFront.js },
+      { name: "bundle.entry_css", unit: "bytes", value: upFront.css },
     );
     const metrics = {};
     for (const entry of raw) {
@@ -259,6 +325,10 @@ function main() {
             "ui/playwright.perf.config.ts",
             "scripts/performance/report.mjs",
             "scripts/performance/fixture.json",
+            "scripts/native-smoke.sh",
+            "scripts/native-smoke/run.py",
+            "scripts/native-smoke/measure.py",
+            "ui/src/nativeSmoke.ts",
           ].map((p) => [p, digest(fs.readFileSync(path.join(root, p)))]),
         ),
       },
@@ -273,6 +343,7 @@ function main() {
         "Cold index means empty index database, not flushed OS disk cache.",
         "Browser measurements use Vite and in-memory mock IPC, not packaged WKWebView.",
         "Shared runner timings are reporting-only; 25% + absolute margin is provisional, not a release gate.",
+        ...nativeNotes(native, fixtureConfig.native),
       ],
     };
     fs.writeFileSync(path.join(destination, "report.json"), JSON.stringify(report, null, 2) + "\n");
@@ -299,6 +370,6 @@ function main() {
     console.log(JSON.stringify(rows, null, 2));
     if (process.argv.includes("--strict") && rows.some((r) => ["regression signal", "missing", "new", "insufficient samples"].includes(r.status)))
       process.exitCode = 1;
-  } else throw new Error("Use core OUTPUT_DIR, build, report OUTPUT_DIR, or compare BASELINE.json CURRENT.json [--strict]");
+  } else throw new Error("Use core OUTPUT_DIR, native OUTPUT_DIR, build, report OUTPUT_DIR, or compare BASELINE.json CURRENT.json [--strict]");
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

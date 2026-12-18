@@ -12,8 +12,10 @@ bash scripts/check-toolchain.sh node
 # Build, coverage-policy, release and workflow invariants (Node and Python, no browser).
 node --test scripts/build-inputs.test.mjs
 python3 -m unittest discover -s scripts/tests -p 'test_coverage_feedback.py'
+python3 -m unittest discover -s scripts/tests -p 'test_native_measure.py'
 node --test scripts/tests/release-invariants.test.mjs
 node --test scripts/tests/ci-workflows.test.mjs
+node --test scripts/performance/report.test.mjs
 
 pnpm --dir ui lint
 pnpm --dir ui check:biome

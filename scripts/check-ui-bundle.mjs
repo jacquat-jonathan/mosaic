@@ -3,7 +3,9 @@
 // and a regex the engine rejects throws where it is evaluated: at module level that blanks the window.
 // Source maps attribute each occurrence: Mosaic's own code never passes; third-party code passes only
 // for the exact patterns listed in ALLOWANCES below. Anything that can't be attributed fails.
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+// It also fails when what the window loads before it can show anything (the entry script, the chunks
+// it imports statically, and the stylesheets) outgrows ENTRY_BUDGET.
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -142,6 +144,59 @@ export function findDevOnlyCode(dist) {
 }
 
 /**
+ * The most bytes `index.html` may load up front: its module script with the chunks that script
+ * imports statically (Vite lists them as modulepreload links), and its stylesheets. The webview
+ * parses and runs all of it at every launch before the window shows anything, so this is a
+ * ratchet: lower it when code moves into lazily loaded chunks, and raise it only on purpose, in
+ * the change that needs it, saying why. Measured at 3,412,900 (JS) and 317,641 (CSS) bytes.
+ */
+export const ENTRY_BUDGET = { js: 3_500_000, css: 330_000 };
+
+/**
+ * What `dist/index.html` loads before the app can render: `{ files: [{ path, kind, bytes }], js, css }`.
+ * Lazily imported chunks are not referenced from the page, so they are not counted.
+ */
+export function entryAssets(dist) {
+  let html;
+  try { html = readFileSync(join(dist, 'index.html'), 'utf8'); } catch { throw new Error(`${dist} has no index.html: not a UI bundle`); }
+  const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'))?.slice(1).find(v => v !== undefined);
+  const files = [];
+  const add = (reference, kind) => {
+    const path = resolve(dist, `.${reference.startsWith('/') ? '' : '/'}${reference.split(/[?#]/)[0]}`);
+    const inside = relative(dist, path);
+    if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new Error(`index.html loads ${reference}, which is outside the bundle`);
+    let bytes;
+    try { bytes = statSync(path).size; } catch { throw new Error(`index.html loads ${reference}, which the bundle does not contain`); }
+    if (!files.some(f => f.path === inside)) files.push({ path: inside, kind, bytes });
+  };
+  for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) {
+    const src = attribute(tag, 'src');
+    if (src) add(src, 'js');
+  }
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    const rel = (attribute(tag, 'rel') ?? '').toLowerCase().split(/\s+/), href = attribute(tag, 'href');
+    if (!href) continue;
+    if (rel.includes('modulepreload')) add(href, 'js');
+    else if (rel.includes('stylesheet')) add(href, 'css');
+  }
+  const total = kind => files.filter(f => f.kind === kind).reduce((sum, f) => sum + f.bytes, 0);
+  return { files, js: total('js'), css: total('css') };
+}
+
+/** Returns what of the entry (see `entryAssets`) is over `budget`, largest files first. */
+export function checkEntryBudget(dist, budget = ENTRY_BUDGET) {
+  const entry = entryAssets(dist);
+  if (!entry.js) throw new Error('index.html loads no script: the entry size cannot be checked');
+  const problems = [];
+  for (const kind of ['js', 'css']) {
+    if (entry[kind] <= budget[kind]) continue;
+    const files = entry.files.filter(f => f.kind === kind).sort((a, b) => b.bytes - a.bytes);
+    problems.push({ kind, bytes: entry[kind], budget: budget[kind], files });
+  }
+  return { entry, problems };
+}
+
+/**
  * Moves every source map out of `dist` into `target` (emptied first), keeping relative paths. The
  * app embeds all of `dist`, and its maps were about a fifth of each download yet unusable without
  * devtools; the build emits them only for the check above and for debugging from `target`.
@@ -187,5 +242,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exit(1);
   }
   console.log('UI bundle: no in-memory mock.');
+  const { entry, problems: tooBig } = checkEntryBudget(resolve(dist));
+  if (tooBig.length) {
+    console.error('The UI entry is over its size budget: the window loads all of this before it shows anything.');
+    console.error('Load the new code lazily (a dynamic import), or raise ENTRY_BUDGET in scripts/check-ui-bundle.mjs on purpose:');
+    for (const p of tooBig) {
+      console.error(`  ${p.kind.toUpperCase()}: ${p.bytes} bytes, budget ${p.budget}`);
+      for (const f of p.files) console.error(`    ${f.path}: ${f.bytes}`);
+    }
+    process.exit(1);
+  }
+  console.log(`UI bundle: entry is ${entry.js} bytes of JS (budget ${ENTRY_BUDGET.js}) and ${entry.css} of CSS (budget ${ENTRY_BUDGET.css}).`);
   if (maps) console.log(`Moved ${moveMaps(resolve(dist), resolve(maps))} source maps out of the bundle to ${maps}.`);
 }

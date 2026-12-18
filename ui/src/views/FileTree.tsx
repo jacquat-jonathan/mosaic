@@ -55,6 +55,7 @@ import { saveVaultPreferences, useVaultPreferences } from "../state/vaultPrefere
 import { isQuietAttachment } from "../attachments";
 import { isHiddenPath } from "../hidden";
 import { treeAutoScrollStep } from "./treeAutoScroll";
+import { markOnce } from "../perfMarks";
 
 import { FOLDER_COLOR_OPTIONS, IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
@@ -243,6 +244,11 @@ export function FileTree() {
   };
   walk("", 0);
   const order = rows.map((r) => r.entry.path);
+
+  const hasRows = rows.length > 0;
+  useEffect(() => {
+    if (hasRows) markOnce("mosaic:tree-ready");
+  }, [hasRows]);
 
   const onRootMenu = (ev: MouseEvent) => {
     if (ev.target !== ev.currentTarget) return;

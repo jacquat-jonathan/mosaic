@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compare, distribution, workloadFingerprint, validateCoreSamples, requireSameSource, largeMetrics } from "./report.mjs";
+import { compare, distribution, workloadFingerprint, validateCoreSamples, requireSameSource, largeMetrics, nativeSamples, nativeNotes } from "./report.mjs";
 const report = (values) => ({
   schema: 2,
   source: { dirty: false },
@@ -76,4 +76,39 @@ test("mixed or missing stage provenance is rejected", () => {
   assert.throws(() => requireSameSource(undefined, identity), /identity/);
   assert.throws(() => requireSameSource(identity, { ...identity, diffSha256: "new edits" }), /identity/);
   assert.throws(() => requireSameSource(identity, { ...identity, workload: "new benchmark" }), /identity/);
+});
+
+test("packaged launch samples must be the fixture's workload on a complete index", () => {
+  const profile = { notes: 20000, launches: 2 };
+  const launch = (patch = {}) => ({ launch_to_ui_start_ms: 410.5, launch_to_tree_ms: 980, app_rss_bytes: 150_000_000, webkit_rss_bytes: 300_000_000, indexed_notes: 20000, ...patch });
+  const measured = (...launches) => ({ notes: 20000, launches });
+  const { samples, webkitAttributed } = nativeSamples(measured(launch(), launch({ launch_to_tree_ms: 1010 })), profile);
+  assert.equal(webkitAttributed, true);
+  assert.deepEqual(samples.filter((s) => s.name === "native.launch_to_tree_20000"), [
+    { name: "native.launch_to_tree_20000", unit: "ms", value: 980, repetition: 0 },
+    { name: "native.launch_to_tree_20000", unit: "ms", value: 1010, repetition: 1 },
+  ]);
+  assert.deepEqual([...new Set(samples.map((s) => `${s.name} ${s.unit}`))], [
+    "native.launch_to_ui_start ms", "native.launch_to_tree_20000 ms", "native.app_rss_20000 bytes", "native.webkit_rss_20000 bytes",
+  ]);
+  // Another vault size, too few launches or a partial index is another workload, not a sample.
+  assert.throws(() => nativeSamples({ notes: 200, launches: [launch(), launch()] }, profile), /do not match/);
+  assert.throws(() => nativeSamples(measured(launch()), profile), /do not match/);
+  assert.throws(() => nativeSamples(undefined, profile), /do not match/);
+  assert.throws(() => nativeSamples(measured(launch(), launch({ indexed_notes: 19999 })), profile), /incomplete index/);
+  for (const patch of [{ launch_to_tree_ms: undefined }, { launch_to_ui_start_ms: NaN }, { app_rss_bytes: 0 }, { launch_to_tree_ms: -1 }])
+    assert.throws(() => nativeSamples(measured(launch(), launch(patch)), profile), /Invalid native measurement/);
+});
+
+test("helper memory that was not attributed is left out and said so, like a missing native stage", () => {
+  const profile = { notes: 20000, launches: 2 };
+  const launch = (webkit_rss_bytes) => ({ launch_to_ui_start_ms: 400, launch_to_tree_ms: 900, app_rss_bytes: 150_000_000, webkit_rss_bytes, indexed_notes: 20000 });
+  const partial = nativeSamples({ notes: 20000, launches: [launch(300_000_000), launch(0)] }, profile);
+  assert.equal(partial.webkitAttributed, false);
+  assert.ok(!partial.samples.some((s) => s.name.startsWith("native.webkit_rss")));
+  assert.equal(partial.samples.length, 6);
+  assert.match(nativeNotes(partial, profile).join("\n"), /WebKit helper memory could not be attributed/);
+  assert.match(nativeNotes({ webkitAttributed: true }, profile)[0], /20000 generated notes/);
+  assert.equal(nativeNotes({ webkitAttributed: true }, profile).length, 1);
+  assert.deepEqual(nativeNotes(null, profile), ["Native launch stage missing: this report has no packaged launch time or memory."]);
 });

@@ -1,5 +1,13 @@
 import { flushSync } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -11,6 +19,7 @@ import {
   useReactFlow,
   type NodeChangeset,
   type EdgeChangeset,
+  type FitViewOptions,
   type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -86,6 +95,21 @@ import { onEdgeContextMenu, onNodeContextMenu, useColorPicker, type CanvasMenuAc
 import { markCanvasUsed } from "./canvasFocus";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
+/**
+ * From this many cards, only the cards and connections in view are drawn: hovering, dragging and
+ * panning then cost what is on screen, not the whole canvas. Smaller canvases draw everything, so a
+ * card scrolled into view never has to draw itself again.
+ */
+const DRAW_IN_VIEW_FROM = 150;
+const FIT_VIEW_OPTIONS: FitViewOptions = { padding: FIT_PADDING };
+const PRO_OPTIONS = { hideAttribution: true };
+
+/** `fn` as a function that keeps its identity across renders and always runs the latest `fn`. */
+function useStableHandler<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const latest = useRef(fn);
+  latest.current = fn;
+  return useCallback((...args: A) => latest.current(...args), []);
+}
 
 export function CanvasEditor({ buffer }: { buffer: Buffer }) {
   const [mode, setMode] = useState<"canvas" | "source">("canvas");
@@ -322,6 +346,18 @@ function CanvasFlow({
   );
   /** Sizes cards to their text, up or down, as one step; they then keep that size like a resize. */
   const fitToText = (ids: string[]) => {
+    // A big canvas draws only the cards in view (DRAW_IN_VIEW_FROM), and a card's text is measured
+    // on the page: bring them all into view first, then measure once they are drawn.
+    const drawn = (id: string) => hostRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+    if (ids.some((id) => !drawn(id))) {
+      void flow
+        .fitView({ nodes: ids.map((id) => ({ id })), padding: FIT_PADDING, duration: 0 })
+        .then(() => requestAnimationFrame(() => requestAnimationFrame(() => fitDrawnToText(ids))));
+      return;
+    }
+    fitDrawnToText(ids);
+  };
+  const fitDrawnToText = (ids: string[]) => {
     const heights = new Map<string, number>();
     for (const id of ids) {
       const h = heightForText(hostRef.current, id);
@@ -531,6 +567,31 @@ function CanvasFlow({
     [nodesRef, setNodes, userSizedRef, setEdges, commitRef],
   );
 
+  const onNodeDragStart = useCallback(
+    (_e: unknown, n: FlowNode) => {
+      if (n.data.node.type !== "group") return;
+      const g = n.data.node;
+      const x0 = n.position.x;
+      const y0 = n.position.y;
+      const w = n.measured?.width ?? g.width;
+      const h = n.measured?.height ?? g.height;
+      const members = new Map<string, { x: number; y: number }>();
+      for (const m of nodesRef.current) {
+        // A locked card stays where it is when its group moves.
+        if (m.id === n.id || isLocked(m.data.node)) continue;
+        const mw = m.measured?.width ?? m.data.node.width;
+        const mh = m.measured?.height ?? m.data.node.height;
+        if (m.position.x >= x0 && m.position.y >= y0 && m.position.x + mw <= x0 + w && m.position.y + mh <= y0 + h)
+          members.set(m.id, { ...m.position });
+      }
+      groupDrag.current = { id: n.id, start: { ...n.position }, members };
+    },
+    [nodesRef],
+  );
+  const onNodeDragStop = useCallback(() => {
+    groupDrag.current = null;
+  }, []);
+
   const onEdgesChange = useCallback(
     (changes: EdgeChangeset<Edge>) => {
       setEdges((es) => changes.applyTo(es));
@@ -567,6 +628,14 @@ function CanvasFlow({
     onEdgesChange,
     pickColor,
   };
+  // React Flow hands its handlers to every card and connection: new functions on each render
+  // would redraw all of them, so these keep their identity and call the latest code.
+  const onNodeMenu = useStableHandler((e: ReactMouseEvent, n: FlowNode) => onNodeContextMenu(menuActions, e, n));
+  const onEdgeMenu = useStableHandler((e: ReactMouseEvent, edge: Edge) => onEdgeContextMenu(menuActions, e, edge));
+  const onNodeMouseEnter = useStableHandler((_e: ReactMouseEvent, n: FlowNode) => {
+    if (!presenting) setHovered(n.id);
+  });
+  const onNodeMouseLeave = useCallback(() => setHovered(null), [setHovered]);
 
   const onDrop = (e: DragEvent) => {
     const dropped = e.dataTransfer.getData(SHAPE_DRAG);
@@ -846,12 +915,14 @@ function CanvasFlow({
       )}
       <CardActions.Provider value={cardActions}>
         <ReactFlow<FlowNode, Edge>
+          className={shownBase.dimming ? "canvas-dimming" : undefined}
           nodes={shown.nodes}
           edges={shown.edges}
+          onlyRenderVisibleElements={shown.nodes.length >= DRAW_IN_VIEW_FROM}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
-          onNodeMouseEnter={(_e, n) => !presenting && setHovered(n.id)}
-          onNodeMouseLeave={() => setHovered(null)}
+          onNodeMouseEnter={onNodeMouseEnter}
+          onNodeMouseLeave={onNodeMouseLeave}
           // Selecting a card would otherwise lift it above the connections into it.
           elevateNodesOnSelect={false}
           elevateEdgesOnSelect={false}
@@ -865,32 +936,10 @@ function CanvasFlow({
           onConnect={onConnect}
           onConnectEnd={onConnectEnd}
           onClickConnectEnd={onConnectEnd}
-          onNodeDragStart={(_e, n) => {
-            if (n.data.node.type !== "group") return;
-            const g = n.data.node;
-            const x0 = n.position.x;
-            const y0 = n.position.y;
-            const w = n.measured?.width ?? g.width;
-            const h = n.measured?.height ?? g.height;
-            const members = new Map<string, { x: number; y: number }>();
-            for (const m of nodesRef.current) {
-              // A locked card stays where it is when its group moves.
-              if (m.id === n.id || isLocked(m.data.node)) continue;
-              const mw = m.measured?.width ?? m.data.node.width;
-              const mh = m.measured?.height ?? m.data.node.height;
-              if (
-                m.position.x >= x0 &&
-                m.position.y >= y0 &&
-                m.position.x + mw <= x0 + w &&
-                m.position.y + mh <= y0 + h
-              )
-                members.set(m.id, { ...m.position });
-            }
-            groupDrag.current = { id: n.id, start: { ...n.position }, members };
-          }}
-          onNodeDragStop={() => (groupDrag.current = null)}
-          onNodeContextMenu={(e, n) => onNodeContextMenu(menuActions, e, n)}
-          onEdgeContextMenu={(e, edge) => onEdgeContextMenu(menuActions, e, edge)}
+          onNodeDragStart={onNodeDragStart}
+          onNodeDragStop={onNodeDragStop}
+          onNodeContextMenu={onNodeMenu}
+          onEdgeContextMenu={onEdgeMenu}
           connectionMode={ConnectionMode.Loose}
           zoomOnDoubleClick={false}
           // Deleting is handled by the canvas's own key handler, so Backspace elsewhere in the window
@@ -900,8 +949,8 @@ function CanvasFlow({
           minZoom={0.1}
           maxZoom={4}
           fitView
-          fitViewOptions={{ padding: FIT_PADDING }}
-          proOptions={{ hideAttribution: true }}
+          fitViewOptions={FIT_VIEW_OPTIONS}
+          proOptions={PRO_OPTIONS}
         >
           <Background gap={GRID[0]} />
           <ViewportPortal>

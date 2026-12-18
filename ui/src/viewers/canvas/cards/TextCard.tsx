@@ -10,7 +10,8 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useWorkspace } from "../../../state/workspace";
-import { useVault } from "../../../state/vault";
+import type { Entry } from "../../../ipc/types";
+import { linkEntries, useVault } from "../../../state/vault";
 import { jumpToPdfSubpath } from "../../pdfJump";
 import { resolveLink } from "../../../links";
 import { offerIfAmbiguous } from "../../../linkChoices";
@@ -64,6 +65,31 @@ export function useRenderedBlocks(html: string, path: string) {
   return { ref, key: dark ? "dark" : "light" };
 }
 
+/** How many rendered card texts are kept (see `cachedHtml`). */
+const HTML_CACHE_SIZE = 2000;
+const htmlCache = new WeakMap<Entry[], Map<string, string>>();
+
+/**
+ * A card's rendered HTML, kept for the vault files its links were resolved against: a big canvas
+ * draws only the cards in view (see CanvasEditor), and a card scrolled back into view, or the same
+ * text on another card, then reuses it instead of rendering its Markdown again.
+ */
+function cachedHtml(entries: Entry[], key: string, render: () => string): string {
+  let cache = htmlCache.get(entries);
+  if (!cache) {
+    cache = new Map();
+    htmlCache.set(entries, cache);
+  }
+  let html = cache.get(key);
+  if (html === undefined) {
+    html = render();
+    // Oldest first: drop the one rendered longest ago.
+    if (cache.size >= HTML_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+    cache.set(key, html);
+  }
+  return html;
+}
+
 /** The clickable checkbox an event happened on, if any (see `clickableTasks`). */
 const taskBox = (target: EventTarget | null): HTMLInputElement | null =>
   target instanceof HTMLInputElement && target.dataset.task !== undefined ? target : null;
@@ -96,16 +122,19 @@ export function TextCard({
   const [editing, setEditing] = useState(startEditing && text === "" && !locked);
   const ref = useRef<HTMLTextAreaElement>(null);
   const escaped = useRef(false);
-  const entries = useVault((s) => s.entries);
+  // Not redrawn when a save changes a file's size or time (every card on the canvas would be).
+  const entries = useVault((s) => linkEntries(s.entries));
   const html = useMemo(() => {
     if (editing) return "";
-    const render = (t: string) => renderMarkdown(t, (target) => resolveLink(target, entries, canvasPath), lineBreaks);
-    // Checkboxes can be ticked (class boxes split their text, so theirs stay as drawn).
-    if (!compartments) return clickableTasks(render(text));
-    return text
-      .split(/^[ \t]*-{3,}[ \t]*$/m)
-      .map((part) => `<div class="compartment">${render(part.trim())}</div>`)
-      .join("");
+    return cachedHtml(entries, `${canvasPath}\0${Number(compartments)}${Number(lineBreaks)}\0${text}`, () => {
+      const render = (t: string) => renderMarkdown(t, (target) => resolveLink(target, entries, canvasPath), lineBreaks);
+      // Checkboxes can be ticked (class boxes split their text, so theirs stay as drawn).
+      if (!compartments) return clickableTasks(render(text));
+      return text
+        .split(/^[ \t]*-{3,}[ \t]*$/m)
+        .map((part) => `<div class="compartment">${render(part.trim())}</div>`)
+        .join("");
+    });
   }, [editing, text, entries, canvasPath, compartments, lineBreaks]);
   const onLinkClick = useLinkClicks(canvasPath);
   const actions = useContext(CardActions);

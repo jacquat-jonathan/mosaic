@@ -19,3 +19,13 @@ test("routed connections only follow card geometry, not hover, selection or text
   expect(obstacleKey(hovered)).toBe(key);
   expect(obstacleKey([card("a", 10), nodes[1]])).not.toBe(key);
 });
+
+test("the key is worked out once per change to the cards, then shared by every routed connection", () => {
+  const nodes = [card("a", 0), card("b", 300)];
+  const key = obstacleKey(nodes);
+  // Same array: the same answer, even though a card object changed in place (React Flow never does).
+  nodes[0].position.x = 50;
+  expect(obstacleKey(nodes)).toBe(key);
+  // A new array (any change to the cards): worked out again.
+  expect(obstacleKey([...nodes])).toBe("50,0,100,60;300,0,100,60");
+});

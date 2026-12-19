@@ -402,7 +402,7 @@ For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after
 
 ## Personalize Mosaic
 
-Settings contains Appearance (local note/code fonts, size, width, spacing, heading scale, accent,
+Settings contains Appearance (local note/code fonts, size, width, spacing, heading scale, accent, custom CSS,
 interface scale/density and preview), Editor (spellcheck, source line numbers, Trash confirmation),
 Vault folders, Templates, Calendar & links, Workspace, Shortcuts, and About. Search by a setting's name.
 Each field can return to its default; section resets ask first and explain their scope.
@@ -428,6 +428,52 @@ listed under **Yours** in **Start from a ready-made workflow…**; notes there a
 published as MCP prompts or skills, and shell commands are always saved off. Settings › Vault folders ›
 Daily notes › **Use the planning template** creates a daily template with the **Today** and **End of
 day** sections the ready-made Morning plan and End of day workflows fill.
+
+### Custom CSS
+
+Settings › Appearance › **Custom CSS** applies a stylesheet of your own on top of the theme, in every
+Mosaic window, as you type. It is stored with the other app-wide preferences on this Mac (never in a
+vault), up to 200 KB. Nothing in it is loaded from the internet: `@import` and any `url()` that is not
+a `data:` URL are left out (Settings shows how many declarations were removed), and Mosaic's
+Content-Security-Policy blocks remote files anyway. If the stylesheet has an error that keeps it from
+applying, Settings says so and the app looks as it did without it.
+
+**If a stylesheet makes Mosaic hard to use**, choose **View › Turn Off Custom CSS** in the menu bar (or
+run "Turn off custom CSS" from the command palette, ⌘P). It turns the stylesheet off without deleting it;
+the **Use custom CSS** switch turns it back on.
+
+What you can rely on are the CSS custom properties below and the attributes on the root `<html>`
+element: `data-theme` (`light`/`dark`, absent when following the system), `data-color-theme`,
+`data-accent` and `data-density` (`comfortable`/`compact`). Class names and the page's structure are
+not a supported surface and may change between versions. Mosaic sets the palette and typography
+properties on `<html>` itself, so overriding one needs `!important`.
+
+| Property | What |
+|---|---|
+| `--bg`, `--bg-side`, `--fg`, `--muted`, `--faint`, `--border`, `--accent` | Palette: page, sidebar, text, secondary and faint text, lines, accent |
+| `--danger`, `--success`, `--warn-bg`, `--err-bg`, `--selection` | Status colours and the text selection |
+| `--font-text`, `--font-mono` | Note font and code font |
+| `--note-size`, `--note-leading`, `--note-width`, `--heading-scale` | Note text size, line spacing, text column width and heading scale |
+| `--mds-*` (in `ui/src/design-system/tokens.css`) | Controls in Settings, dialogs and menus: spacing, radii, text sizes, colours |
+
+```css
+/* A warmer page and a serif for notes, whatever the theme. */
+:root {
+  --bg: #fbf7ef !important;
+  --font-text: "Iowan Old Style", Georgia, serif !important;
+}
+
+/* Only in dark mode: a softer accent. */
+:root[data-theme="dark"] { /* set when Theme is Dark rather than System */
+  --accent: #9ab8ff !important;
+}
+
+/* Rounder controls in Settings and dialogs. */
+.mosaic-ds {
+  --mds-radius-control: 10px;
+  --mds-radius-dialog: 18px;
+}
+```
 
 ## Develop
 

@@ -21,6 +21,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 - **Tags and graph keep up without flicker:** the Tags list stays on screen while it updates instead of flashing "Loading tags…" after every save, and Tags and the graph update once you pause typing, not on each save. Neither updates while Mosaic's window is hidden; they catch up when you come back.
 - **`mosaic` commands answer sooner while Mosaic is open:** `mosaic search`, `query`, `tags`, `backlinks` and the other commands that use the search index no longer re-read the whole vault first when the app is open on it and keeping the index current.
 - **AI tools say what they do:** each of the tools Mosaic gives AI apps now has a title and says whether it only reads, whether it removes or overwrites something, and whether it reaches the internet, so an AI app can tell you what a call does before running it.
+- **Your own CSS:** **Settings › Appearance › Custom CSS** takes a stylesheet of your own, applied as you type in every Mosaic window. Nothing in it is loaded from the internet: `@import` and `url()` other than `data:` URLs are left out, and Settings says how many declarations were removed. A switch turns it off without deleting it, and if a stylesheet makes Mosaic hard to use, **View › Turn Off Custom CSS** (or "Turn off custom CSS" in the command palette) turns it off. The README lists examples and the design tokens you can rely on.
 
 ## 1.2.0 — 2026-12-17
 

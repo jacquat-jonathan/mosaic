@@ -10,6 +10,7 @@ import {
   type ColorTheme,
   type CustomTheme,
 } from "../colorThemes";
+import { applyCustomCss, fitsCustomCssCap } from "../customCss";
 import { inTauri } from "../ipc/api";
 import { DEFAULT_RAIL, sanitizeRail, type RailLayout } from "../rail";
 
@@ -33,6 +34,10 @@ export interface Prefs {
   /** Palettes the user made; `colorTheme` may name one of them. */
   customThemes: CustomTheme[];
   accent: Accent;
+  /** The user's own stylesheet (Settings › Appearance › Custom CSS), at most CUSTOM_CSS_MAX_BYTES. */
+  customCss: string;
+  /** Whether `customCss` is applied; off keeps the text. */
+  customCssEnabled: boolean;
   uiScale: number;
   density: "comfortable" | "compact";
   sourceLineNumbers: boolean;
@@ -96,6 +101,8 @@ export const DEFAULT_PREFS: Prefs = {
   colorTheme: "classic",
   customThemes: [],
   accent: "theme",
+  customCss: "",
+  customCssEnabled: true,
   uiScale: 1,
   density: "comfortable",
   sourceLineNumbers: false,
@@ -153,6 +160,8 @@ export function sanitize(raw: unknown): Prefs {
     colorTheme: pick("colorTheme", (v) => isColorTheme(v, customThemes)),
     customThemes,
     accent: pick("accent", (v) => ["theme", "blue", "green", "violet", "amber"].includes(String(v))),
+    customCss: pick("customCss", (v) => typeof v === "string" && fitsCustomCssCap(v)),
+    customCssEnabled: pick("customCssEnabled", (v) => typeof v === "boolean"),
     uiScale: pick("uiScale", (v) => typeof v === "number" && v >= 0.85 && v <= 1.3),
     density: pick("density", (v) => v === "comfortable" || v === "compact"),
     sourceLineNumbers: pick("sourceLineNumbers", (v) => typeof v === "boolean"),
@@ -264,6 +273,7 @@ export function applyPrefs(p: Prefs) {
   root.style.setProperty("--ui-scale", String(p.uiScale));
   root.dataset.density = p.density;
   root.dataset.accent = p.accent;
+  applyCustomCss(p.customCssEnabled ? p.customCss : "", document);
   if (inTauri) {
     void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
       getCurrentWindow()
@@ -289,6 +299,24 @@ useSettings.subscribe((s, previous) => {
     // Storage unavailable: preferences last until the app quits.
   }
 });
+
+/**
+ * Custom CSS follows changes made in another window (Settings is in the main window; quick capture
+ * shares its storage): on the `storage` event, and when a window comes to the front in case the
+ * event didn't reach it.
+ */
+export function syncCustomCssFromStorage() {
+  const stored = load();
+  const live = useSettings.getState();
+  if (stored.customCss !== live.customCss || stored.customCssEnabled !== live.customCssEnabled)
+    useSettings.setState({ customCss: stored.customCss, customCssEnabled: stored.customCssEnabled });
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === KEY || event.key === null) syncCustomCssFromStorage();
+  });
+  window.addEventListener("focus", syncCustomCssFromStorage);
+}
 
 // Paired palettes follow macOS without requiring another preference change.
 if (typeof window !== "undefined") {

@@ -2,7 +2,7 @@
 // command here, and the menu shows the shortcut that applies (Settings › Shortcuts can change it) and
 // dims what can't run now.
 
-import { commands, keysFor, type Keys } from "./commands";
+import { commands, keysFor, TURN_OFF_CUSTOM_CSS, type Keys } from "./commands";
 import { api, onMenuCommand } from "./ipc/api";
 import { MENU_COMMANDS, type MenuItemSync } from "./ipc/bindings";
 import { useSettings } from "./state/settings";
@@ -13,7 +13,7 @@ import { useWorkspace } from "./state/workspace";
 import type { Buffer } from "./state/buffers";
 
 /** What the menu can run on the Welcome screen, before a vault is open. */
-const WITHOUT_VAULT = new Set(["open-vault", "create-vault", "zoom-in", "zoom-out", "zoom-reset"]);
+const WITHOUT_VAULT = new Set(["open-vault", "create-vault", "zoom-in", "zoom-out", "zoom-reset", TURN_OFF_CUSTOM_CSS]);
 
 /**
  * The menu accelerator for a shortcut, e.g. "Alt+Shift+Cmd+KeyN". Only ⌘ shortcuts: the menu would take
@@ -35,7 +35,8 @@ function runnable(id: string) {
 export function runMenuCommand(id: string) {
   // A menu accelerator pressed under a dialog would act on the window behind it.
   const command = runnable(id);
-  if (command && !(modalOpen() && !command.global)) command.run();
+  // Turning custom CSS off is the way out of a stylesheet that broke the page, dialogs included.
+  if (command && !(modalOpen() && !command.global && id !== TURN_OFF_CUSTOM_CSS)) command.run();
 }
 
 /** Each menu command's shortcut and whether it can run now. */

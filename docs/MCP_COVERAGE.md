@@ -611,7 +611,7 @@ raw bytes). "No vault open" is `no_vault` on every surface.
 
 ## Open questions
 
-- **Themes.** Color themes and other app-wide appearance settings live only in the UI's
+- **Themes.** Color themes, custom CSS and other app-wide appearance settings live only in the UI's
   `localStorage` (`mosaic:settings`). No Tauri command or core code sees them, so MCP cannot reach
   them. Covering them means moving them into app settings first. Undecided whether that is worth it.
 - **Bookmark order.** `set_bookmarks` can reorder; MCP can only add and remove.

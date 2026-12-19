@@ -36,6 +36,9 @@ import { showTour } from "./state/tour";
 import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 import { requestSimilarNotes } from "./views/SimilarNotes";
 
+/** Turns custom CSS off without deleting it; runs from the menu even on the Welcome screen or under a dialog. */
+export const TURN_OFF_CUSTOM_CSS = "turn-off-custom-css";
+
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
   code: string;
@@ -426,6 +429,13 @@ const buildCommands = (): Command[] => [
   { id: "zoom-in", label: "Zoom in", keys: { code: "Equal", meta: true }, run: () => zoom(1) },
   { id: "zoom-out", label: "Zoom out", keys: { code: "Minus", meta: true }, run: () => zoom(-1) },
   { id: "zoom-reset", label: "Actual size (reset zoom)", keys: { code: "Digit0", meta: true }, run: () => zoom(0) },
+  {
+    // Also in the View menu, which works however a stylesheet has broken the page (README: Personalize Mosaic).
+    id: TURN_OFF_CUSTOM_CSS,
+    label: "Turn off custom CSS",
+    when: () => prefs().customCssEnabled && prefs().customCss.trim() !== "",
+    run: () => useSettings.getState().set("customCssEnabled", false),
+  },
   { id: "feature-tour", label: "Show feature tour", run: () => showTour() },
   { id: "feedback", label: "Send feedback…", run: () => useFeedback.getState().show() },
   { id: "check-updates", label: "Check for updates", run: () => useUi.getState().openSettings("about") },

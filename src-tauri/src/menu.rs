@@ -138,6 +138,9 @@ pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
             Command("zoom-out", "Zoom Out"),
             Command("zoom-reset", "Actual Size"),
             Separator,
+            // The way out when a custom stylesheet has made the window unusable.
+            Command("turn-off-custom-css", "Turn Off Custom CSS"),
+            Separator,
             Entry::Native(Native::Fullscreen),
         ],
     ),
@@ -449,6 +452,16 @@ mod tests {
             Action::RunCommand(CLOSE_TAB)
         );
         assert_eq!(route(action(CLOSE_WINDOW), false), Action::CloseWindow);
+    }
+
+    #[test]
+    fn custom_css_can_be_turned_off_from_the_view_menu() {
+        let view = LAYOUT.iter().find(|(t, _)| *t == "View").unwrap().1;
+        assert!(view.contains(&Command("turn-off-custom-css", "Turn Off Custom CSS")));
+        assert_eq!(
+            action("turn-off-custom-css"),
+            Action::RunCommand("turn-off-custom-css")
+        );
     }
 
     #[test]

@@ -325,12 +325,23 @@ mosaic skill install                      # the `mosaic` skill for Claude Code (
 mosaic templates --for Meetings/Retro.md   # templates and the inherited folder default
 mosaic template render Meetings/Retro.md  # preview without creating a file
 mosaic note create Meetings/Retro.md      # create using its default; --template <path> or --blank to override
+mosaic board                              # the Board's open tasks by column; `board add "Write report" --due 2026-12-24`
+mosaic board done 1a2b3c4d                # ids can be shortened to their start; also: show, move, reopen, epics
+mosaic todo add Call the bank             # the to-do list; also: done, reopen, remove
+mosaic calendar                           # this week's events, scheduled work and due dates
+mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an all-day event; `calendar export -o events.ics`
+mosaic index                              # the search index's health; `mosaic index rebuild` starts it over
+mosaic links unfinished                   # moves whose links weren't all rewritten; `mosaic links fix <id>`
+mosaic tools                              # every MCP tool; `mosaic tools set_task` describes one
+mosaic call set_task '{"path":"Inbox.md","line":4,"text":"follow up","done":true}'   # run any tool
+mosaic doctor                             # check versions, the vault, the index and AI connections
+mosaic completions zsh > ~/.zfunc/_mosaic # shell completion (bash, zsh, fish, …)
 ```
 
 The vault is chosen by `--vault`, then `$MOSAIC_VAULT`, then the vault last opened in the app.
 CLI and MCP task queries, `days`, and `carry-over` continue to operate on Markdown checkboxes only.
-MCP planner tools operate on the separate Board tasks and calendar events and push external changes
-into an open Board or Calendar. Every change to an existing task, event or work session requires the
+The planner tools, and the `board`, `todo` and `calendar` commands built on them, operate on the
+separate Board tasks and calendar events and push external changes into an open Board or Calendar. Every change to an existing task, event or work session requires the
 revision returned by the latest read, so concurrent changes fail with a conflict instead of being
 overwritten.
 

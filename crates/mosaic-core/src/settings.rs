@@ -26,6 +26,10 @@ pub struct Settings {
     /// Whether the vault preferences were checked for the `legacy_migrated: false` that Mosaic 0.22
     /// to 1.1.1 stored by mistake (see `Settings::upgraded`).
     pub legacy_migrated_checked: bool,
+    /// The version of the Mosaic app that last started (see `version::record_app_version`), so an
+    /// older `mosaic` command line can say it has fallen behind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
     /// Settings a newer Mosaic wrote that this version doesn't know: kept so saving doesn't drop them.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,

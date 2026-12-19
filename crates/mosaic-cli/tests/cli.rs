@@ -652,3 +652,465 @@ fn the_skill_is_installed_checked_and_removed_without_a_vault() {
     );
     assert!(!skill.exists());
 }
+
+/// The first 8 characters of an id, as the commands print it and take it back.
+fn short(id: &Value) -> String {
+    id.as_str().unwrap()[..8].to_string()
+}
+
+#[test]
+fn any_tool_runs_from_the_terminal_and_its_errors_are_exit_codes() {
+    let dir = fixture();
+    let v = dir.path();
+    assert_eq!(
+        mosaic(v, &["create", "Callme.md", "-c", "zebrafinch\n"], None).code,
+        0
+    );
+
+    let listed = mosaic(v, &["tools"], None);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(listed.stdout.contains("read_file") && listed.stdout.contains("create_planner_task"));
+    let one = mosaic(v, &["tools", "read_file"], None);
+    assert!(
+        one.stdout.contains("path (string, required)"),
+        "{}",
+        one.stdout
+    );
+    assert_eq!(json(v, &["tools", "read_file"])["name"], "read_file");
+    assert_eq!(mosaic(v, &["tools", "nope"], None).code, 2);
+
+    // No arguments, inline arguments, and arguments on stdin.
+    assert_eq!(
+        json(v, &["call", "list_planner_epics"]),
+        serde_json::json!([])
+    );
+    let read = json(v, &["call", "read_file", r#"{"path":"Callme.md"}"#]);
+    assert!(read["content"].as_str().unwrap().contains("zebrafinch"));
+    let found = mosaic(
+        v,
+        &["call", "search", "-"],
+        Some(r#"{"query":"zebrafinch"}"#),
+    );
+    assert_eq!(found.code, 0, "{}", found.stderr);
+    assert!(found.stdout.contains("Callme.md"), "{}", found.stdout);
+
+    // A tool's own error keeps its code: not found is 2, like `mosaic read`.
+    let missing = mosaic(v, &["call", "read_file", r#"{"path":"Nope.md"}"#], None);
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+    assert!(missing.stderr.starts_with("mosaic: "), "{}", missing.stderr);
+    let stale = mosaic(
+        v,
+        &[
+            "call",
+            "edit_file",
+            r#"{"path":"Callme.md","content":"x","expected_hash":"0000"}"#,
+        ],
+        None,
+    );
+    assert_eq!(stale.code, 3, "{}", stale.stderr);
+
+    // What the server refuses: an unknown tool, arguments that don't fit, arguments that aren't an object.
+    let unknown = mosaic(v, &["call", "nope"], None);
+    assert_eq!(unknown.code, 2);
+    assert!(
+        unknown.stderr.contains("mosaic tools"),
+        "{}",
+        unknown.stderr
+    );
+    let misfit = mosaic(v, &["--json", "call", "read_file", r#"{"pth":"x"}"#], None);
+    assert_eq!(misfit.code, 1);
+    let body: Value = serde_json::from_str(&misfit.stderr).unwrap();
+    assert_eq!(body["code"], "invalid", "{body}");
+    assert!(body["message"].as_str().unwrap().contains("pth"), "{body}");
+    assert_eq!(mosaic(v, &["call", "read_file", "not json"], None).code, 1);
+    assert_eq!(mosaic(v, &["call", "read_file", "[1]"], None).code, 1);
+}
+
+#[test]
+fn the_board_is_worked_from_the_terminal_by_the_start_of_an_id() {
+    let dir = fixture();
+    let v = dir.path();
+    assert!(
+        mosaic(v, &["board"], None)
+            .stdout
+            .starts_with("No open tasks")
+    );
+    assert_eq!(
+        mosaic(v, &["board", "epics"], None).stdout.trim(),
+        "No epics."
+    );
+
+    let added = mosaic(
+        v,
+        &[
+            "board",
+            "add",
+            "Write",
+            "the",
+            "report",
+            "--due",
+            "2026-12-24",
+        ],
+        None,
+    );
+    assert_eq!(added.code, 0, "{}", added.stderr);
+    assert!(added.stdout.starts_with("added "), "{}", added.stdout);
+    let plan = json(v, &["board", "add", "Plan", "--status", "blocked"]);
+    assert_eq!(plan["status"], "blocked");
+    let id = short(&plan["id"]);
+
+    let board = mosaic(v, &["board"], None).stdout;
+    assert!(
+        board.contains("Blocked\n") && board.contains(&format!("{id}  Plan")),
+        "{board}"
+    );
+    assert!(
+        board.contains("Write the report  · due 2026-12-24"),
+        "{board}"
+    );
+
+    let moved = mosaic(v, &["board", "move", &id, "in-progress"], None);
+    assert_eq!(moved.code, 0, "{}", moved.stderr);
+    assert!(moved.stdout.contains("to In progress"), "{}", moved.stdout);
+    assert_eq!(mosaic(v, &["board", "done", &id], None).code, 0);
+    assert!(
+        !mosaic(v, &["board"], None).stdout.contains("Plan"),
+        "done tasks leave the open board"
+    );
+    let all = mosaic(v, &["board", "--all"], None).stdout;
+    assert!(all.contains(&format!("Done\n  {id}  Plan")), "{all}");
+    let shown = mosaic(v, &["board", "show", &id], None).stdout;
+    assert!(
+        shown.starts_with("Plan\n") && shown.contains("status    Done"),
+        "{shown}"
+    );
+    assert_eq!(mosaic(v, &["board", "reopen", &id], None).code, 0);
+    assert_eq!(json(v, &["board", "show", &id])["status"], "new");
+
+    // An id nothing starts with is not found; the changes above were the command line's.
+    let nothing = mosaic(v, &["board", "show", "zzzzzzzz"], None);
+    assert_eq!(nothing.code, 2, "{}", nothing.stderr);
+    let activity = mosaic(v, &["call", "list_planner_activity"], None);
+    assert_eq!(activity.code, 0, "{}", activity.stderr);
+    assert!(activity.stdout.contains("\"cli\""), "{}", activity.stdout);
+    assert!(
+        !activity.stdout.contains("\"agent\""),
+        "{}",
+        activity.stdout
+    );
+}
+
+#[test]
+fn to_dos_are_added_ticked_and_removed_from_the_terminal() {
+    let dir = fixture();
+    let v = dir.path();
+    assert_eq!(mosaic(v, &["todo"], None).stdout.trim(), "Nothing to do.");
+    assert_eq!(mosaic(v, &["todo", "add"], None).code, 1, "nothing to add");
+
+    let call = json(v, &["todo", "add", "Call", "the", "bank"]);
+    assert_eq!(call["text"], "Call the bank");
+    let id = short(&call["id"]);
+    let task = json(v, &["board", "add", "Ship"]);
+    let listed = mosaic(v, &["todo", "add", "--task", &short(&task["id"])], None);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let list = mosaic(v, &["todo"], None).stdout;
+    assert!(list.contains(&format!("[ ] {id}  Call the bank")), "{list}");
+    assert!(list.contains("Ship  · Board: New"), "{list}");
+
+    assert_eq!(mosaic(v, &["todo", "done", &id], None).code, 0);
+    assert!(!mosaic(v, &["todo"], None).stdout.contains("Call the bank"));
+    assert!(
+        mosaic(v, &["todo", "--all"], None)
+            .stdout
+            .contains(&format!("[x] {id}"))
+    );
+    assert_eq!(mosaic(v, &["todo", "reopen", &id], None).code, 0);
+    assert!(
+        mosaic(v, &["todo"], None)
+            .stdout
+            .contains(&format!("[ ] {id}"))
+    );
+    let removed = mosaic(v, &["todo", "remove", &id], None);
+    assert!(removed.stdout.starts_with("removed "), "{}", removed.stdout);
+    assert!(
+        !mosaic(v, &["todo", "--all"], None)
+            .stdout
+            .contains("Call the bank")
+    );
+    assert_eq!(
+        mosaic(v, &["todo", "done", &id], None).code,
+        2,
+        "it is gone"
+    );
+}
+
+#[test]
+fn the_calendar_lists_adds_and_exports_events() {
+    let dir = fixture();
+    let v = dir.path();
+    let empty = mosaic(v, &["calendar", "2026-12-20", "2026-12-26"], None);
+    assert_eq!(
+        empty.stdout.trim(),
+        "Nothing from 2026-12-20 to 2026-12-26."
+    );
+
+    // Midday UTC is the same day in every timezone a test machine is likely to be in.
+    let timed = json(
+        v,
+        &[
+            "calendar",
+            "add",
+            "Dentist",
+            "--start",
+            "2026-12-21T12:00:00+00:00",
+            "--location",
+            "Clinic",
+        ],
+    );
+    assert_eq!(timed["all_day"], false);
+    let end = timed["end_value"].as_str().unwrap();
+    assert!(
+        end.starts_with("2026-12-21T13:00:00"),
+        "an hour unless --end says otherwise: {end}"
+    );
+    let day = json(v, &["calendar", "add", "Holiday", "--start", "2026-12-22"]);
+    assert_eq!(
+        (&day["start_value"], &day["end_value"]),
+        (&"2026-12-22".into(), &"2026-12-23".into())
+    );
+    assert_eq!(
+        mosaic(v, &["calendar", "add", "Odd", "--start", "someday"], None).code,
+        1
+    );
+
+    let week = mosaic(v, &["calendar", "2026-12-20", "2026-12-26"], None).stdout;
+    assert!(week.contains("Mon 2026-12-21\n"), "{week}");
+    assert!(week.contains("  Dentist  (Clinic)"), "{week}");
+    assert!(
+        week.contains("Tue 2026-12-22\n  all day      Holiday"),
+        "{week}"
+    );
+
+    let ics = mosaic(v, &["calendar", "export"], None).stdout;
+    assert!(
+        ics.starts_with("BEGIN:VCALENDAR") && ics.contains("Dentist"),
+        "{ics}"
+    );
+    assert_eq!(json(v, &["calendar", "export"]), Value::String(ics.clone()));
+    let file = v.join("events.ics");
+    let wrote = mosaic(
+        v,
+        &["calendar", "export", "-o", file.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(wrote.code, 0, "{}", wrote.stderr);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), ics);
+}
+
+#[test]
+fn the_index_and_unfinished_moves_are_checked_from_the_terminal() {
+    let dir = fixture();
+    let v = dir.path();
+    let health = mosaic(v, &["index"], None);
+    assert_eq!(health.code, 0, "{}", health.stderr);
+    assert!(
+        health.stdout.starts_with("Search index: healthy"),
+        "{}",
+        health.stdout
+    );
+    assert_eq!(json(v, &["index"])["app_watching"], false);
+    let rebuilt = json(v, &["index", "rebuild"]);
+    assert!(rebuilt["indexed"].as_u64().unwrap() > 0, "{rebuilt}");
+    assert!(
+        mosaic(v, &["index", "rebuild"], None)
+            .stdout
+            .starts_with("Indexed ")
+    );
+
+    assert!(
+        mosaic(v, &["links", "unfinished"], None)
+            .stdout
+            .starts_with("No unfinished moves")
+    );
+    assert_eq!(json(v, &["links", "unfinished"]), serde_json::json!([]));
+    assert_ne!(
+        mosaic(v, &["links", "fix", "999"], None).code,
+        0,
+        "no such move"
+    );
+}
+
+#[test]
+fn completions_are_printed_for_a_shell() {
+    let dir = fixture();
+    let zsh = mosaic(dir.path(), &["completions", "zsh"], None);
+    assert_eq!(zsh.code, 0, "{}", zsh.stderr);
+    assert!(
+        zsh.stdout.starts_with("#compdef mosaic"),
+        "{}",
+        &zsh.stdout[..80.min(zsh.stdout.len())]
+    );
+    let bash = mosaic(dir.path(), &["completions", "bash"], None).stdout;
+    assert!(bash.contains("board") && bash.contains("doctor"));
+    assert_eq!(
+        mosaic(dir.path(), &["completions", "nosuchshell"], None).code,
+        2,
+        "clap's usage error"
+    );
+}
+
+/// `mosaic doctor` in a home of its own, so nothing on the test machine leaks in.
+fn doctor(home: &Path, args: &[&str]) -> Out {
+    let out = Command::new(env!("CARGO_BIN_EXE_mosaic"))
+        .args(args)
+        .env_remove("MOSAIC_VAULT")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
+        .env("HOME", home)
+        .env("MOSAIC_CACHE_DIR", home.join("cache"))
+        .env("MOSAIC_SETTINGS_DIR", home.join("settings"))
+        .env("MOSAIC_LOG_DIR", home.join("log"))
+        .output()
+        .expect("run mosaic");
+    Out {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+#[test]
+fn doctor_checks_the_setup_and_fails_only_when_mosaic_cant_work() {
+    let dir = fixture();
+    let home = tempfile::tempdir().unwrap();
+    let vault = dir.path().to_str().unwrap();
+
+    let well = doctor(home.path(), &["--vault", vault, "doctor"]);
+    assert_eq!(well.code, 0, "{}{}", well.stdout, well.stderr);
+    for name in ["version", "vault", "index", "claude-desktop", "skill"] {
+        assert!(
+            well.stdout
+                .lines()
+                .any(|l| l.starts_with("ok") && l.contains(name)),
+            "{name}: {}",
+            well.stdout
+        );
+    }
+    let report: Value =
+        serde_json::from_str(&doctor(home.path(), &["--vault", vault, "--json", "doctor"]).stdout)
+            .unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["level"] == "ok"),
+        "{report}"
+    );
+
+    // No vault anywhere is worth a look, not a failure: the app may simply not have run yet.
+    let none = doctor(home.path(), &["doctor"]);
+    assert_eq!(none.code, 0, "{}", none.stdout);
+    assert!(
+        none.stdout
+            .lines()
+            .any(|l| l.starts_with("warn") && l.contains("vault")),
+        "{}",
+        none.stdout
+    );
+
+    // A vault that can't be opened is one: exit 1, and the line says what to do.
+    let gone = doctor(home.path(), &["--vault", "/nowhere/at/all", "doctor"]);
+    assert_eq!(gone.code, 1, "{}", gone.stdout);
+    assert!(gone.stdout.contains("FAIL  vault"), "{}", gone.stdout);
+    assert!(gone.stdout.contains("→"), "{}", gone.stdout);
+
+    // An outdated skill and a registration whose command is gone are warnings.
+    let skill = home.path().join(".claude/skills/mosaic");
+    assert_eq!(doctor(home.path(), &["skill", "install"]).code, 0);
+    let text = std::fs::read_to_string(skill.join("SKILL.md")).unwrap();
+    std::fs::write(skill.join("SKILL.md"), format!("{text}\nedited\n")).unwrap();
+    // Where `mcp_setup::claude_desktop_config_path` looks, under this home.
+    let config = home
+        .path()
+        .join(if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        })
+        .join("Claude/claude_desktop_config.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        r#"{"mcpServers":{"mosaic":{"command":"/gone/mosaic","args":["mcp"]}}}"#,
+    )
+    .unwrap();
+    let worn = doctor(home.path(), &["--vault", vault, "doctor"]);
+    assert_eq!(worn.code, 0, "warnings don't fail: {}", worn.stdout);
+    assert!(
+        worn.stdout
+            .lines()
+            .any(|l| l.starts_with("warn") && l.contains("skill")),
+        "{}",
+        worn.stdout
+    );
+    assert!(
+        worn.stdout
+            .lines()
+            .any(|l| l.starts_with("warn") && l.contains("claude-desktop")),
+        "{}",
+        worn.stdout
+    );
+}
+
+#[test]
+fn a_command_line_older_than_the_app_says_so_once_and_not_in_json() {
+    let dir = fixture();
+    let v = dir.path();
+    let settings = v.join(".newer-app");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(
+        settings.join("settings.json"),
+        r#"{"app_version":"99.0.0"}"#,
+    )
+    .unwrap();
+    let cache = v.join(".test-cache");
+
+    let plain = mosaic_in(v, &settings, &cache, &["list"], None);
+    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    assert_eq!(
+        plain
+            .stderr
+            .matches("older than the Mosaic app (99.0.0)")
+            .count(),
+        1,
+        "{}",
+        plain.stderr
+    );
+    let scripted = mosaic_in(v, &settings, &cache, &["--json", "list"], None);
+    assert_eq!(scripted.stderr, "", "scripts read stderr with --json");
+    let checked = mosaic_in(v, &settings, &cache, &["doctor"], None);
+    assert!(
+        checked
+            .stdout
+            .lines()
+            .any(|l| l.starts_with("warn") && l.contains("99.0.0")),
+        "{}",
+        checked.stdout
+    );
+
+    // The same version, an older app, or an app that never recorded one: nothing to say.
+    for recorded in [
+        format!(r#"{{"app_version":"{}"}}"#, env!("CARGO_PKG_VERSION")),
+        r#"{"app_version":"0.0.1"}"#.to_string(),
+        "{}".to_string(),
+    ] {
+        std::fs::write(settings.join("settings.json"), &recorded).unwrap();
+        assert_eq!(
+            mosaic_in(v, &settings, &cache, &["list"], None).stderr,
+            "",
+            "{recorded}"
+        );
+    }
+}

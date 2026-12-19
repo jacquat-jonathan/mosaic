@@ -468,13 +468,141 @@ file):
 
 ## Command line
 
-The `mosaic` subcommands are a third surface over the same core, with no guard test like the
-inventory above. As of 1.0 they have no planner or calendar commands, and nothing for `set_task`,
-`fix_links` or index health; agents reach those through MCP. Known differences between the
-surfaces: the app toggles bookmarks through the core like the CLI and MCP, but still saves the whole
-list to reorder it or follow a rename; the 20 MB import limit belongs to the MCP tool only, because
-it bounds one JSON-RPC message (the app imports larger attachments as raw bytes). "No vault open" is
-`no_vault` on every surface.
+The `mosaic` subcommands are a third surface over the same core. Every MCP tool can be run from a
+terminal: the common ones have a command of their own, and `mosaic call <tool> [JSON arguments]`
+runs any tool (`mosaic tools` lists them, `mosaic tools <name>` describes one). `call` and the
+commands for the Board, the to-do list, the calendar, the index and unfinished moves run the MCP
+server's own tool in the same process, so each operation has one implementation; their changes are
+recorded as the command line's. A unit test (`every_mcp_tool_has_a_command_or_a_reason` in
+`crates/mosaic-cli/src/main.rs`) fails when a tool is missing from the table below, when a row names
+a tool or a command that doesn't exist, or when a `mosaic call` row gives no reason.
+
+Commands that take an id (`board show`, `todo done`, …) accept the start of it. A start that fits
+several ids is refused as `invalid` (exit 1) and names them; one that fits none is `not_found`
+(exit 2).
+
+<!-- cli:start -->
+| MCP tool | Command line |
+| --- | --- |
+| `add_bookmark` | `mosaic bookmarks add` |
+| `add_calendar_subscription` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `add_planner_task_dependency` | `mosaic call` (task details are edited on the Board) |
+| `add_planner_todo` | `mosaic todo add` |
+| `append_to_file` | `mosaic append` |
+| `archive_planner_epic` | `mosaic call` (epics are edited on the Board) |
+| `archive_planner_event` | `mosaic call` (events are edited on the Calendar) |
+| `archive_planner_task` | `mosaic call` (task details are edited on the Board) |
+| `cancel_planner_event_occurrence` | `mosaic call` (events are edited on the Calendar) |
+| `cancel_planner_work_session` | `mosaic call` (work sessions are scheduled on the Calendar) |
+| `carry_over` | `mosaic carry-over` |
+| `clear_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
+| `clear_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
+| `complete_planner_task` | `mosaic board done` |
+| `complete_planner_todo` | `mosaic todo done` |
+| `copy_file` | `mosaic copy` |
+| `create_file` | `mosaic create` |
+| `create_folder` | `mosaic mkdir` |
+| `create_note` | `mosaic note create` |
+| `create_planner_epic` | `mosaic call` (epics are edited on the Board) |
+| `create_planner_event` | `mosaic calendar add` |
+| `create_planner_task` | `mosaic board add` |
+| `create_planner_work_session` | `mosaic call` (work sessions are scheduled on the Calendar) |
+| `delete_file` | `mosaic delete` |
+| `edit_file` | `mosaic write` |
+| `export_ical` | `mosaic calendar export` |
+| `export_planner` | `mosaic call` (a report an agent reads; `--json` output for scripts) |
+| `file_history` | `mosaic history` |
+| `fix_links` | `mosaic links fix` |
+| `get_agent_rules` | `mosaic call` (settings, changed in the app) |
+| `get_backlinks` | `mosaic backlinks` |
+| `get_calendar_overlay` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `get_index_health` | `mosaic index` |
+| `get_planner_calendar` | `mosaic calendar` |
+| `get_planner_summary` | `mosaic call` (a report an agent reads; `--json` output for scripts) |
+| `get_planner_task` | `mosaic board show` |
+| `get_template_config` | `mosaic call` (settings, changed in the app) |
+| `get_tessera_status` | `mosaic call` (workflows are run and paused from the app) |
+| `get_vault_preferences` | `mosaic preferences` |
+| `import_file` | `mosaic call` (takes the file as base64, which a terminal has no use for) |
+| `import_ical` | `mosaic call` (takes the .ics text and a choice of events) |
+| `link_mention` | `mosaic call` (linking mentions is done while reading, in the app) |
+| `list_agents` | `mosaic agents` |
+| `list_ai_activity` | `mosaic activity` |
+| `list_aliases` | `mosaic call` (linking mentions is done while reading, in the app) |
+| `list_bookmarks` | `mosaic bookmarks` |
+| `list_calendar_subscriptions` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `list_files` | `mosaic list` |
+| `list_planner_activity` | `mosaic call` (a report an agent reads; `--json` output for scripts) |
+| `list_planner_epics` | `mosaic board epics` |
+| `list_planner_events` | `mosaic call` (events are edited on the Calendar) |
+| `list_planner_tasks` | `mosaic board` |
+| `list_planner_todos` | `mosaic todo` |
+| `list_planner_work_sessions` | `mosaic call` (work sessions are scheduled on the Calendar) |
+| `list_proposals` | `mosaic proposals` |
+| `list_tags` | `mosaic tags` |
+| `list_template_starters` | `mosaic call` (settings, changed in the app) |
+| `list_templates` | `mosaic templates` |
+| `list_unfinished_renames` | `mosaic links unfinished` |
+| `list_unlinked_mentions` | `mosaic call` (linking mentions is done while reading, in the app) |
+| `move_files` | `mosaic move` |
+| `move_planner_task` | `mosaic board move` |
+| `move_planner_todo` | `mosaic call` (to-dos are edited and reordered in the app) |
+| `outline` | `mosaic outline` |
+| `patch_file` | `mosaic patch` |
+| `pause_agent` | `mosaic call` (workflows are run and paused from the app) |
+| `pause_agents` | `mosaic call` (workflows are run and paused from the app) |
+| `planner_task_history` | `mosaic call` (a report an agent reads; `--json` output for scripts) |
+| `preview_ical_import` | `mosaic call` (takes the .ics text and a choice of events) |
+| `query` | `mosaic query` |
+| `read_file` | `mosaic read` |
+| `read_files` | `mosaic call` (a shell reads several files with `mosaic read` once per file) |
+| `read_version` | `mosaic call` (an old version is put back with `mosaic restore`; reading one is rare) |
+| `rebuild_index` | `mosaic index rebuild` |
+| `refresh_calendar_subscriptions` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `remove_bookmark` | `mosaic bookmarks remove` |
+| `remove_calendar_subscription` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `remove_planner_task_dependency` | `mosaic call` (task details are edited on the Board) |
+| `remove_planner_todo` | `mosaic todo remove` |
+| `rename` | `mosaic rename` |
+| `render` | `mosaic render` |
+| `render_template` | `mosaic template render` |
+| `reopen_planner_task` | `mosaic board reopen` |
+| `reopen_planner_todo` | `mosaic todo reopen` |
+| `replace_planner_event_occurrence` | `mosaic call` (events are edited on the Calendar) |
+| `restore_planner_epic` | `mosaic call` (epics are edited on the Board) |
+| `restore_planner_event` | `mosaic call` (events are edited on the Calendar) |
+| `restore_planner_task` | `mosaic call` (task details are edited on the Board) |
+| `restore_version` | `mosaic restore` |
+| `resume_agent` | `mosaic call` (workflows are run and paused from the app) |
+| `resume_agents` | `mosaic call` (workflows are run and paused from the app) |
+| `run_agent` | `mosaic call` (workflows are run and paused from the app) |
+| `search` | `mosaic search` |
+| `set_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
+| `set_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
+| `set_task` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |
+| `set_task_workflow` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |
+| `set_template_config` | `mosaic call` (settings, changed in the app) |
+| `set_vault_preferences` | `mosaic call` (settings, changed in the app) |
+| `similar_notes` | `mosaic similar` |
+| `tasks_by_day` | `mosaic days` |
+| `trash_planner_epic` | `mosaic call` (epics are edited on the Board) |
+| `trash_planner_event` | `mosaic call` (events are edited on the Calendar) |
+| `trash_planner_task` | `mosaic call` (task details are edited on the Board) |
+| `undo_change` | `mosaic undo` |
+| `update_calendar_subscription` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `update_planner_epic` | `mosaic call` (epics are edited on the Board) |
+| `update_planner_event` | `mosaic call` (events are edited on the Calendar) |
+| `update_planner_task` | `mosaic call` (task details are edited on the Board) |
+| `update_planner_todo` | `mosaic call` (to-dos are edited and reordered in the app) |
+| `update_planner_work_session` | `mosaic call` (work sessions are scheduled on the Calendar) |
+| `vault_guide` | `mosaic guide` |
+| `withdraw_proposal` | `mosaic withdraw` |
+<!-- cli:end -->
+
+Known differences between the surfaces: the app toggles bookmarks through the core like the CLI and
+MCP, but still saves the whole list to reorder it or follow a rename; the 20 MB import limit belongs
+to the MCP tool only, because it bounds one JSON-RPC message (the app imports larger attachments as
+raw bytes). "No vault open" is `no_vault` on every surface.
 
 ## Open questions
 

@@ -27,4 +27,6 @@ content.
 
 The app's install and update replace the skill's own files (`SKILL.md` and `reference/*.md`), so
 changes you made to them are lost; other files you put in the folder are left alone. To customise
-the skill, copy it under another name.
+the skill, copy it under another name. A skill of your own that is already named `mosaic` is never
+touched: Mosaic recognises its own `SKILL.md` by a comment in it and refuses to install over, or
+remove, any other.

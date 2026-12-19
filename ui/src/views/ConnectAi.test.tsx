@@ -349,6 +349,14 @@ test("a limited Claude Desktop setup sets the switches, and a new choice offers 
   expect(screen.queryByText(/differs from what Claude Desktop has/)).toBeNull();
 });
 
+test("another skill named mosaic is reported and offered no install, update or removal", async () => {
+  vi.mocked(api.skillStatus).mockResolvedValue({ path: SKILL_PATH, state: "foreign" });
+  render(<ConnectAiSection />);
+  const skill = await screen.findByRole("region", { name: "Skill for Claude Code" });
+  await within(skill).findByText(/another skill named mosaic, which Mosaic didn't write/);
+  expect(within(skill).queryByRole("button")).toBeNull();
+});
+
 test("the skill for Claude Code is installed, updated and removed from the app", async () => {
   const user = userEvent.setup();
   vi.mocked(api.skillStatus).mockResolvedValue({ path: SKILL_PATH, state: "outdated" });

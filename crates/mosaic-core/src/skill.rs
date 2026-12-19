@@ -17,6 +17,10 @@ pub const NAME: &str = "mosaic";
 
 const SKILL: &str = include_str!("../../../plugins/mosaic/skills/mosaic/SKILL.md");
 
+/// What marks a `SKILL.md` as Mosaic's, in every version: one without it is the person's own
+/// skill that happens to be named `mosaic`, and is left alone.
+const MARKER: &str = "<!-- mosaic-skill:";
+
 /// The skill's files: path inside its folder, and content.
 pub fn files() -> Vec<(String, String)> {
     let mut files = vec![
@@ -50,6 +54,9 @@ pub enum SkillState {
     Current,
     /// Some file is missing or differs: an older Mosaic wrote it, or it was edited.
     Outdated,
+    /// The folder holds a `SKILL.md` Mosaic didn't write: someone's own skill with this name.
+    /// Install and remove refuse to touch it.
+    Foreign,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +73,12 @@ pub fn status(dir: &Path) -> SkillStatus {
         .iter()
         .map(|(rel, _)| std::fs::read_to_string(dir.join(rel)).ok())
         .collect();
-    let state = if on_disk.iter().all(Option::is_none) {
+    // Read by name, so the order of `files()` never decides whose skill this is.
+    let theirs =
+        std::fs::read_to_string(dir.join("SKILL.md")).is_ok_and(|skill| !skill.contains(MARKER));
+    let state = if theirs {
+        SkillState::Foreign
+    } else if on_disk.iter().all(Option::is_none) {
         SkillState::Missing
     } else if files
         .iter()
@@ -90,9 +102,21 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
     }
 }
 
+/// A skill named `mosaic` that Mosaic didn't write stays as it is.
+fn refuse_foreign(dir: &Path) -> Result<()> {
+    if status(dir).state == SkillState::Foreign {
+        return Err(Error::Invalid(format!(
+            "{} holds a skill named `{NAME}` that Mosaic didn't write; rename or move it first",
+            dir.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Writes the skill's files into `dir`, replacing older copies of them and nothing else. Each
 /// file appears whole or not at all.
 pub fn install(dir: &Path) -> Result<SkillStatus> {
+    refuse_foreign(dir)?;
     for (rel, text) in files() {
         let target = dir.join(&rel);
         let parent = target.parent().unwrap_or(dir);
@@ -109,6 +133,7 @@ pub fn install(dir: &Path) -> Result<SkillStatus> {
 
 /// Removes the skill's files from `dir`, then its folders when nothing else is left in them.
 pub fn remove(dir: &Path) -> Result<SkillStatus> {
+    refuse_foreign(dir)?;
     for (rel, _) in files() {
         let target = dir.join(&rel);
         match std::fs::remove_file(&target) {
@@ -189,6 +214,39 @@ mod tests {
             "my notes"
         );
         assert!(!dir.join("SKILL.md").exists());
+    }
+
+    #[test]
+    fn a_skill_of_the_same_name_that_mosaic_didnt_write_is_left_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("mosaic");
+        std::fs::create_dir_all(dir.join("reference")).unwrap();
+        let own = "---\nname: mosaic\ndescription: my tile-laying skill\n---\nGrout last.\n";
+        std::fs::write(dir.join("SKILL.md"), own).unwrap();
+        std::fs::write(dir.join("reference/rules.md"), "my rules").unwrap();
+        assert_eq!(status(&dir).state, SkillState::Foreign);
+        for refused in [install(&dir), remove(&dir)] {
+            let e = refused.unwrap_err();
+            assert_eq!(e.code(), "invalid");
+            assert!(e.to_string().contains("Mosaic didn't write"), "{e}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("SKILL.md")).unwrap(), own);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("reference/rules.md")).unwrap(),
+            "my rules"
+        );
+
+        // Mosaic's own, edited or from another version, still carries the mark: it is outdated.
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("{MARKER} an older one -->\nold text"),
+        )
+        .unwrap();
+        assert_eq!(status(&dir).state, SkillState::Outdated);
+        assert!(
+            SKILL.contains(MARKER),
+            "this version's SKILL.md lost its mark"
+        );
     }
 
     /// The plugin in `plugins/mosaic` ships the same files. Regenerate the checked-in copies with

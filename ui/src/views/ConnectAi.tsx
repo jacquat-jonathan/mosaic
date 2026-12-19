@@ -342,6 +342,8 @@ function skillSummary(status: SkillStatus) {
       return "Not installed.";
     case "outdated":
       return `The copy in ${status.path} is not this version's: an older Mosaic wrote it, or it was edited. Updating replaces it.`;
+    case "foreign":
+      return `${status.path} holds another skill named mosaic, which Mosaic didn't write and leaves alone. Rename or move it to install Mosaic's.`;
   }
 }
 
@@ -391,7 +393,7 @@ function SkillSetup() {
           <span>{skillSummary(status)}</span>
         </div>
       )}
-      {status && (
+      {status && status.state !== "foreign" && (
         <div className="connection-actions">
           {status.state !== "current" && (
             <Button variant="secondary" disabled={busy} onClick={() => void change("install")}>

@@ -290,6 +290,7 @@ pub(super) struct ReadManyArgs {
 #[serde(deny_unknown_fields)]
 pub(super) struct GuideArgs {
     /// Omit for the start of the guide; or `notes`, `canvas`, `workflows`, `planner`, `all`.
+    /// (`rules` is the start without its list of topics.)
     topic: Option<String>,
 }
 

@@ -23,6 +23,9 @@ const START: &[&str] = &["Ground rules", "File types"];
 /// The name that asks for everything at once.
 pub const ALL: &str = "all";
 
+/// The name of the start without its list of topics (the skill's `reference/rules.md`).
+pub const RULES: &str = "rules";
+
 pub const TOPICS: &[Topic] = &[
     Topic {
         name: "notes",
@@ -122,6 +125,9 @@ pub fn topic(name: &str) -> Option<String> {
     if name == ALL {
         return Some(GUIDE.to_string());
     }
+    if name == RULES {
+        return Some(rules());
+    }
     TOPICS
         .iter()
         .find(|t| t.name == name)
@@ -130,7 +136,8 @@ pub fn topic(name: &str) -> Option<String> {
 
 /// The names `topic` accepts, for an error that lists them.
 pub fn topic_names() -> String {
-    let mut names: Vec<&str> = TOPICS.iter().map(|t| t.name).collect();
+    let mut names = vec![RULES];
+    names.extend(TOPICS.iter().map(|t| t.name));
     names.push(ALL);
     names.join(", ")
 }
@@ -193,7 +200,12 @@ mod tests {
         assert!(canvas.contains("## Canvases (JSON Canvas 1.0)") && canvas.contains("## Charts"));
         assert!(!canvas.contains("## Ground rules") && !canvas.contains("## Planner tasks"));
         assert!(topic("nonsense").is_none());
-        assert_eq!(topic_names(), "notes, canvas, workflows, planner, all");
+        assert_eq!(
+            topic_names(),
+            "rules, notes, canvas, workflows, planner, all"
+        );
+        // Every name the skill's reference files go by is a topic name too.
+        assert_eq!(topic(RULES), Some(rules()));
     }
 
     #[test]

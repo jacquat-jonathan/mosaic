@@ -544,6 +544,9 @@ fn the_guide_prints_whole_or_by_topic_and_a_wrong_topic_names_the_right_ones() {
     assert_eq!(canvas.code, 0);
     assert!(canvas.stdout.contains("## Canvases (JSON Canvas 1.0)"));
     assert!(!canvas.stdout.contains("## Ground rules"));
+    let rules = mosaic(dir.path(), &["guide", "rules"], None);
+    assert_eq!(rules.code, 0);
+    assert!(rules.stdout.contains("## Ground rules") && !rules.stdout.contains("## More, when"));
     let start = mosaic(dir.path(), &["guide", "start"], None);
     assert!(
         start.stdout.contains("run `mosaic guide <topic>`"),
@@ -556,7 +559,7 @@ fn the_guide_prints_whole_or_by_topic_and_a_wrong_topic_names_the_right_ones() {
     assert!(
         wrong
             .stderr
-            .contains("start, notes, canvas, workflows, planner, all"),
+            .contains("start, rules, notes, canvas, workflows, planner, all"),
         "{}",
         wrong.stderr
     );

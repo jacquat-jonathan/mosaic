@@ -217,7 +217,8 @@ enum Cmd {
     },
     /// Print the guide for AI agents working with this vault: all of it, or one topic.
     Guide {
-        /// `start` (the rules every session needs), `notes`, `canvas`, `workflows` or `planner`.
+        /// `start` (the rules every session needs, then the topics), `rules`, `notes`, `canvas`,
+        /// `workflows` or `planner`.
         topic: Option<String>,
     },
     /// Read this vault's shared preferences (configured by the person in Settings).
@@ -291,6 +292,7 @@ fn skill(action: &SkillCmd, dir: Option<PathBuf>, json: bool) -> Result<()> {
             SkillState::Missing => "not installed",
             SkillState::Current => "installed",
             SkillState::Outdated => "installed, but not this version's: run `mosaic skill install`",
+            SkillState::Foreign => "holds another skill named `mosaic`, which Mosaic leaves alone",
         };
         format!("{}: {state}", s.path)
     })

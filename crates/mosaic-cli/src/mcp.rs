@@ -225,8 +225,9 @@ pub struct MosaicMcp {
 const GUIDE_TOOL: &str = "vault_guide";
 
 /// The group a tool belongs to, for `--tools`. Total on purpose: a new tool lands in a group
-/// without anyone listing it, and `every_tool_belongs_to_a_tool_set` pins the groups' sizes so the
-/// choice gets looked at.
+/// without anyone listing it. It goes by name, so a new tool can land in the wrong one:
+/// `a_server_limited_to_some_tool_sets_offers_only_those` pins each group's size, which makes
+/// whoever adds a tool look at where it went.
 pub(crate) fn toolset_of(tool: &str) -> Toolset {
     const WORKFLOWS: &[&str] = &[
         "list_agents",

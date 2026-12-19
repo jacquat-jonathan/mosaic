@@ -1285,7 +1285,12 @@ export type SkillState =
 /**  Every file is there, as this version of Mosaic writes it. */
 "current" |
 /**  Some file is missing or differs: an older Mosaic wrote it, or it was edited. */
-"outdated";
+"outdated" |
+/**
+ *  The folder holds a `SKILL.md` Mosaic didn't write: someone's own skill with this name.
+ *  Install and remove refuse to touch it.
+ */
+"foreign";
 
 export type SkillStatus = {
 	/**  The skill's folder. */

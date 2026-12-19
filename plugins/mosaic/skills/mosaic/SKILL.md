@@ -3,6 +3,8 @@ name: mosaic
 description: Work in the person's Mosaic vault (their local notes app, an Obsidian-compatible folder) - read, search, write and reorganise notes, canvases and charts, Board tasks, to-dos and calendar items, through the mosaic MCP tools or the mosaic command line. Use when the person mentions Mosaic, "my vault" or "my notes", asks to capture, find or update a note, task or event there, or when the folder you are working in is a Mosaic vault.
 ---
 
+<!-- mosaic-skill: written by Mosaic, replaced when Mosaic updates it. -->
+
 # Working in a Mosaic vault
 
 A Mosaic vault is a plain folder of files (Markdown notes, canvases, charts, data) that the person
@@ -48,5 +50,6 @@ the kind of work in front of you.
 | create, change or run agents and workflows | [reference/workflows.md](reference/workflows.md) |
 | work with Board tasks, to-dos, epics, the calendar or calendar subscriptions | [reference/planner.md](reference/planner.md) |
 
-With the MCP server connected, `vault_guide` returns the same text (its `topic` names match the
-file names), so there is no need to read both.
+With the MCP server connected, `vault_guide` returns the same text: its `topic` names are the
+file names (`rules`, `notes`, `canvas`, `workflows`, `planner`), so there is no need to read both.
+From a terminal, `mosaic guide <topic>` prints them too.

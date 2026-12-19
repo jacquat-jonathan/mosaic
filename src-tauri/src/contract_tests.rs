@@ -388,6 +388,7 @@ fn event_payloads_serialize_through_tauri_emitter() {
                 hidden_paths: vec![],
                 root_missing: false,
                 renames: vec![],
+                rescan: false,
             },
         },
     )

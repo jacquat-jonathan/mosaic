@@ -18,6 +18,7 @@ pub mod index_health;
 pub mod kind;
 pub mod links;
 pub mod mcp_setup;
+pub mod open_notes;
 pub mod parse;
 pub mod paths;
 pub mod pdf_text;

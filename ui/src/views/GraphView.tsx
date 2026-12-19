@@ -5,7 +5,8 @@ import { errorMessage, type LinkGraph } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useSettledRevision } from "../state/settledRevision";
 import { useWorkspace } from "../state/workspace";
-import { adjacency, filterGraph, graphFolders, graphTags, layout, localGraph, type Point } from "../graph/graph";
+import { adjacency, filterGraph, graphFolders, graphTags, localGraph } from "../graph/graph";
+import { useGraphLayout } from "../graph/useGraphLayout";
 import { vaultStorageKey } from "../state/vaultStorage";
 import { Badge, Button, IconButton, Notice, SegmentedControl, Switch } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
@@ -110,7 +111,8 @@ export function GraphView({ note }: { note: string | null }) {
     }
     return filterGraph(graph, { orphans, missing, folder, tag }, note ?? undefined);
   }, [graph, local, centerKnown, note, depth, orphans, missing, folder, tag]);
-  const positions = useMemo(() => (shown ? layout(shown) : new Map<string, Point>()), [shown]);
+  // A large graph is laid out in a worker: `layingOut` until its positions arrive.
+  const { positions, pending: layingOut } = useGraphLayout(shown);
   const neighbours = useMemo(() => (shown ? adjacency(shown) : new Map<string, Set<string>>()), [shown]);
 
   const svg = useRef<SVGSVGElement>(null);
@@ -135,7 +137,8 @@ export function GraphView({ note }: { note: string | null }) {
     setView({ x: width / 2 - ((minX + maxX) / 2) * k, y: height / 2 - ((minY + maxY) / 2) * k, k });
   }, [positions]);
   // Fit when the graph first shows and when its scope changes, not when a save changes a link.
-  const scopeKey = shown ? `${root}\0${local ? `${note}\0${depth}` : ""}` : null;
+  // Nor before a large graph has its positions: there is nothing to fit yet.
+  const scopeKey = shown && !layingOut ? `${root}\0${local ? `${note}\0${depth}` : ""}` : null;
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
     if (scopeKey === null || fittedFor.current === scopeKey) return;
@@ -388,6 +391,11 @@ export function GraphView({ note }: { note: string | null }) {
       {!graph && !problem && (
         <p className="mds-hint graph-status" role="status">
           Loading graph…
+        </p>
+      )}
+      {layingOut && (
+        <p className="mds-hint graph-status" role="status">
+          Laying out {plural(shown?.nodes.length ?? 0, "note")}…
         </p>
       )}
       {graph && local && !centerKnown && (

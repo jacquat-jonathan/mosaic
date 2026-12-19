@@ -125,6 +125,54 @@ impl MosaicMcp {
     }
 
     #[tool(
+        description = "What the person has open in the Mosaic app: `open` (the notes in its tabs) and `active` (the one in front; null when that tab isn't a note). Use it to tell which note \"this note\" or \"what I'm looking at\" means. `app_running` false: Mosaic isn't open on this vault and nothing is listed. Notes in folders hidden from agents are never listed.",
+        annotations(
+            title = "Get open notes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_open_notes(&self) -> ToolResult {
+        use mosaic_core::vault_state::VaultState;
+        let ws = self.ws();
+        let running = ws.index().watched_within(APP_HEARTBEAT_AGE);
+        // Read only: a vault without a state folder isn't given one.
+        let state = VaultState::peek(ws.vault.root()).map_err(err)?;
+        ok(mosaic_core::open_notes::open_notes(
+            &ws,
+            state.as_ref(),
+            running,
+        ))
+    }
+
+    #[tool(
+        description = "Show a note to the person: opens `path` in a tab of the Mosaic app, or brings its tab to the front, within a few seconds. Use it when the person asks to see or open something, not after every edit. Changes no file. Refused (code unavailable) when Mosaic isn't open on this vault: give the path instead.",
+        annotations(
+            title = "Open in app",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn open_in_app(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
+        use mosaic_core::{open_notes, vault_state::VaultState};
+        let ws = self.ws();
+        let running = ws.index().watched_within(APP_HEARTBEAT_AGE);
+        // Refused before the vault is given a state folder.
+        open_notes::openable(&ws, &a.path, running).map_err(err)?;
+        let state = VaultState::open(ws.vault.root()).map_err(err)?;
+        let path = open_notes::request_open(&ws, &state, &a.path, running, now_ms() / 1_000)
+            .map_err(err)?;
+        ok(serde_json::json!({
+            "path": path,
+            "note": "Asked Mosaic to show it. It opens within a few seconds."
+        }))
+    }
+
+    #[tool(
         description = "Whether the search index behind search, query, backlinks and tags is current: status (healthy, rebuilding or degraded), watching (this server has no file watcher, so always false here), diagnostic (what failed, if anything) and app_watching (the Mosaic app's watcher is keeping the index current). If search results look wrong or status is degraded, call rebuild_index.",
         annotations(
             title = "Get index health",

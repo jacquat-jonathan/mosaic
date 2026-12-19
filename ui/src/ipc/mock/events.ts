@@ -26,6 +26,7 @@ export const mockSession = () => ({ root: M.mockRoot, vault_id: "mock-vault", ge
 
 export const emit = (name: string, detail: unknown) => {
   if (name === "vault-changed") detail = { hidden_paths: [], ...(detail as object), session: mockSession() };
+  else if (name === "open-note") detail = { ...(detail as object), session: mockSession() };
   else if (name === "planner-changed") detail = { ...(detail as object), session: mockSession() };
   window.dispatchEvent(new CustomEvent(`mock-${name}`, { detail }));
 };

@@ -30,6 +30,10 @@ pub struct Changes {
     /// follow them. A move made elsewhere (Finder) isn't recorded and shows as a removal.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub renames: Vec<(String, String)>,
+    /// The watcher lost events (too many at once): `paths` may be incomplete, so whoever keeps a
+    /// picture of the vault (the app's file tree) must list it again in full.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rescan: bool,
 }
 
 /// How far back the history is searched for the moves behind a batch of changes.
@@ -167,7 +171,8 @@ fn handle_events(
             return;
         }
     };
-    if events.iter().any(|e| e.need_rescan()) {
+    let rescan = events.iter().any(|e| e.need_rescan());
+    if rescan {
         ws.watcher_failed(IndexProblem::WatcherEvent, "overflow");
     }
     let (paths, mut hidden_paths) = partition(ws, events.iter().flat_map(|e| &e.paths));
@@ -178,7 +183,8 @@ fn handle_events(
     if root_missing {
         ws.watcher_failed(IndexProblem::WatcherEvent, "root_missing");
     }
-    if paths.is_empty() && hidden_paths.is_empty() && !root_missing {
+    // Lost events are news even when no path came with them.
+    if paths.is_empty() && hidden_paths.is_empty() && !root_missing && !rescan {
         return;
     }
     for path in &paths {
@@ -190,6 +196,7 @@ fn handle_events(
         hidden_paths: hidden_paths.into_iter().collect(),
         root_missing,
         renames,
+        rescan,
     });
 }
 
@@ -360,6 +367,7 @@ mod tests {
         );
         ws.watcher_started();
         ws.sync(|_, _| {}).unwrap();
+        let told = std::sync::Mutex::new(Vec::new());
         handle_events(
             &ws,
             Ok(vec![notify_debouncer_full::DebouncedEvent::new(
@@ -367,9 +375,17 @@ mod tests {
                 Instant::now(),
             )]),
             &|| false,
-            &|_| {},
+            &|changes| told.lock().unwrap().push(changes),
         );
         assert_eq!(ws.index_health().diagnostic.unwrap().error_code, "overflow");
+        // Lost events come with no path: the app is still told, so it lists the vault again.
+        let told = told.into_inner().unwrap();
+        assert_eq!(told.len(), 1);
+        assert!(told[0].rescan && told[0].paths.is_empty() && !told[0].root_missing);
+        assert_eq!(
+            serde_json::to_value(&told[0]).unwrap()["rescan"],
+            serde_json::json!(true)
+        );
         assert!(!ws.index_health().watching);
         std::fs::remove_dir(dir.path()).unwrap();
         assert!(watch(ws.clone(), |_| {}).is_err());

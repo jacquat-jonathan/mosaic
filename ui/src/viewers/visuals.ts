@@ -8,6 +8,7 @@ import { HIGH_CONTRAST, paletteVariables } from "../colorThemes";
 import { isDark, isHighContrast } from "../theme";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { decodeLinkUrl } from "../markdownSource";
+import { cacheGet, cacheSet } from "../renderCache";
 
 function resolveRelative(fromFile: string, rel: string): string {
   const parts = parentOf(fromFile).split("/").filter(Boolean);
@@ -129,15 +130,24 @@ export async function renderChart(source: string, el: HTMLElement, fromFile: str
 }
 
 let vizInstance: Promise<import("@viz-js/viz").Viz> | null = null;
+/** Drawn graphs by ink colour and source: a graph that scrolls back into view isn't laid out again. */
+const graphvizCache = new Map<string, string>();
 
 export async function renderGraphviz(source: string, el: HTMLElement): Promise<void> {
-  vizInstance ??= import("@viz-js/viz").then((m) => m.instance());
-  const viz = await vizInstance;
   const fg = isHighContrast()
     ? paletteVariables(HIGH_CONTRAST, isDark(), "theme").fg
     : isDark()
       ? "#e4e5ea"
       : "#1d1f26";
+  // The colour is the only thing besides the source that the drawing depends on.
+  const key = `${fg}\n${source}`;
+  const drawn = cacheGet(graphvizCache, key);
+  if (drawn !== undefined) {
+    el.innerHTML = drawn;
+    return;
+  }
+  vizInstance ??= import("@viz-js/viz").then((m) => m.instance());
+  const viz = await vizInstance;
   const result = viz.render(source, {
     format: "svg",
     graphAttributes: { bgcolor: "transparent", color: fg, fontcolor: fg, fontname: "Helvetica" },
@@ -148,5 +158,7 @@ export async function renderGraphviz(source: string, el: HTMLElement): Promise<v
     throw new Error(result.errors.map((e) => e.message).join("\n") || "Graphviz couldn't render this graph.");
   }
   // DOT `URL`/`href` attributes are copied into the SVG as links.
-  el.innerHTML = sanitizeSvg(result.output);
+  const svg = sanitizeSvg(result.output);
+  cacheSet(graphvizCache, key, svg);
+  el.innerHTML = svg;
 }

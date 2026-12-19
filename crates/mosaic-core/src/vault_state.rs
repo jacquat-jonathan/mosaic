@@ -29,6 +29,10 @@ pub const TESSERA_FILE: &str = "tessera-state.json";
 /// the runs in `TESSERA_FILE`: they are read from there until this file exists.
 pub const TESSERA_RUNS_FILE: &str = "tessera-runs.json";
 pub const REQUESTS_FILE: &str = "tessera-requests.json";
+/// The app's report of the files open in its tabs (see `open_notes`).
+pub const OPEN_NOTES_FILE: &str = "open-notes.json";
+/// Notes agents asked the app to show, until it picks them up (see `open_notes`).
+pub const OPEN_REQUESTS_FILE: &str = "open-requests.json";
 pub const APPROVALS_FILE: &str = "workflow-approvals.json";
 /// Present while this Mac has no folder rules of its own for a vault it didn't make the id of (see
 /// `rules_unconfirmed`).
@@ -446,6 +450,35 @@ impl VaultState {
             let result = change(&mut list);
             if list != before {
                 self.write(REQUESTS_FILE, &list)?;
+            }
+            Ok(result)
+        })
+    }
+
+    /// The files the app last reported open in its tabs, if it ever did.
+    pub fn open_notes(&self) -> Result<Option<crate::open_notes::OpenNotes>> {
+        self.read(OPEN_NOTES_FILE)
+    }
+
+    /// Replaces the app's report of its open tabs.
+    pub fn set_open_notes(&self, report: &crate::open_notes::OpenNotes) -> Result<()> {
+        self.locked(|| self.write(OPEN_NOTES_FILE, report))
+    }
+
+    /// Read, mutate and persist the notes waiting to be shown in the app, under the state lock.
+    /// Not written when the change leaves the list as it was, so the app's poll doesn't rewrite
+    /// the file.
+    pub fn update_open_requests<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<crate::open_notes::OpenRequest>) -> T,
+    ) -> Result<T> {
+        self.locked(|| {
+            let before: Vec<crate::open_notes::OpenRequest> =
+                self.read(OPEN_REQUESTS_FILE)?.unwrap_or_default();
+            let mut list = before.clone();
+            let result = change(&mut list);
+            if list != before {
+                self.write(OPEN_REQUESTS_FILE, &list)?;
             }
             Ok(result)
         })

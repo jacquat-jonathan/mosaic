@@ -147,6 +147,11 @@ export const commands = {
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
 	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
 	/**
+	 *  The files open in the window's tabs changed: `active` is the one in front, when that tab
+	 *  holds a file. Stored for `get_open_notes`.
+	 */
+	reportOpenNotes: (active: string | null, open: string[], generation: string) => __TAURI_INVOKE<null>("report_open_notes", { active, open, generation }),
+	/**
 	 *  Bookmarks all of `paths`, or removes them all when each is already bookmarked, in one update
 	 *  of the stored list, and returns it (`FileService::toggle_bookmarks`).
 	 */
@@ -166,7 +171,7 @@ export const commands = {
 	rules_unconfirmed?: boolean | null,
 } | null>("current_vault"),
 	lastVault: () => __TAURI_INVOKE<string | null>("last_vault"),
-	listDir: (dir: string, recursive: boolean, includeHidden: boolean) => __TAURI_INVOKE<Entry[]>("list_dir", { dir, recursive, includeHidden }),
+	listDir: (dir: string, recursive: boolean, includeHidden: boolean, asTree: boolean) => __TAURI_INVOKE<Entry[]>("list_dir", { dir, recursive, includeHidden, asTree }),
 	readFile: (path: string) => __TAURI_INVOKE<FileContent_Serialize>("read_file", { path }),
 	/**
 	 *  A hidden file (`.claude/settings.json`) for view-only display, while "Show hidden files and

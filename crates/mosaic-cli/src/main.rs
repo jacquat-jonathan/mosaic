@@ -272,6 +272,12 @@ enum Cmd {
         #[command(subcommand)]
         action: tool_cli::LinksCmd,
     },
+    /// The notes open in the Mosaic app's tabs. `mosaic open Projects/Plan.md` shows that note
+    /// in the app instead.
+    Open {
+        /// A note to show in a tab of the app.
+        path: Option<String>,
+    },
     /// Run any of the MCP server's tools: `mosaic call list_planner_epics`, or with arguments,
     /// `mosaic call set_task '{"path":"Notes/Plan.md","line":4,"done":true}'`.
     Call {
@@ -1196,7 +1202,8 @@ fn run(cli: Cli) -> Result<()> {
         | Cmd::Todo { .. }
         | Cmd::Calendar { .. }
         | Cmd::Index { .. }
-        | Cmd::Links { .. } => unreachable!("run by tool_cli"),
+        | Cmd::Links { .. }
+        | Cmd::Open { .. } => unreachable!("run by tool_cli"),
         Cmd::Skill { .. } => unreachable!("handled above"),
         Cmd::Backup { .. } => unreachable!(),
         Cmd::SwapApps { .. } => unreachable!(),

@@ -381,6 +381,7 @@ names in Notes are proposals for the slice, not commitments.
 | `get_bookmarks` | `list_bookmarks` | |
 | `set_bookmarks` | `add_bookmark`, `remove_bookmark` | no reorder tool yet |
 | `toggle_bookmarks` | `add_bookmark`, `remove_bookmark` | |
+| `report_open_notes` | `get_open_notes` | the window reports the files in its tabs; an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
 | `copy_path` | `copy_file` | |
 | `current_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `last_vault` | excluded (vault scope: the server is bound to one vault) | |
@@ -464,6 +465,8 @@ file):
 - `planner_task_history`: one task's activity; the app reads it through `planner_activity`.
 - `withdraw_proposal`: an agent takes back its own proposal.
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.
+- `open_in_app`: asks the running app to show a note in a tab. The app opens its own tabs without a
+  command; it takes these requests in its poll, from a file in the vault's state folder.
 <!-- mcp-only:end -->
 
 ## Command line
@@ -517,6 +520,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `get_backlinks` | `mosaic backlinks` |
 | `get_calendar_overlay` | `mosaic call` (calendar subscriptions are set up in the app) |
 | `get_index_health` | `mosaic index` |
+| `get_open_notes` | `mosaic open` |
 | `get_planner_calendar` | `mosaic calendar` |
 | `get_planner_summary` | `mosaic call` (a report an agent reads; `--json` output for scripts) |
 | `get_planner_task` | `mosaic board show` |
@@ -547,6 +551,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `move_files` | `mosaic move` |
 | `move_planner_task` | `mosaic board move` |
 | `move_planner_todo` | `mosaic call` (to-dos are edited and reordered in the app) |
+| `open_in_app` | `mosaic open` |
 | `outline` | `mosaic outline` |
 | `patch_file` | `mosaic patch` |
 | `pause_agent` | `mosaic call` (workflows are run and paused from the app) |

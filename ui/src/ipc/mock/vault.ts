@@ -89,6 +89,7 @@ export function resetMock() {
   dirs.clear();
   M.templateConfigs.clear();
   M.vaultPreferences.clear();
+  M.openNotes = null;
   M.versions.length = 0;
   M.proposals.length = 0;
   M.plannerTasks.length = 0;

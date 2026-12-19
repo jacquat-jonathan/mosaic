@@ -13,6 +13,7 @@ import { leaveWorkspace } from "./unsaved";
 import { recoverUnsavedEdits } from "./journal";
 import { isHiddenPath } from "../hidden";
 import { joinPath, parentOf, rangeBetween, remapPath, uniquePath } from "../paths";
+import { MAX_PATCH_LISTINGS, foldersToWalk, patchTree, planTreePatch } from "./treePatch";
 
 const showHidden = () => !!vaultPrefs().show_hidden_files;
 
@@ -51,6 +52,38 @@ async function listHidden(dirs: string[], expanded: Set<string>): Promise<[strin
 const withListings = (hidden: Entry[], listings: [string, Entry[]][]) =>
   listings.reduce((out, [dir, children]) => withHiddenChildren(out, dir, children), hidden);
 
+/**
+ * The hidden entries after a patch of the tree (see `refreshPaths`): each listed folder's hidden
+ * children are the ones just listed, a folder listed with everything inside it brings its own, and
+ * what sat under a folder the tree no longer has is dropped. Like a whole listing, this leaves the
+ * inside of a hidden folder to `listHidden`.
+ */
+export function patchHidden(
+  hidden: Entry[],
+  entries: Entry[],
+  listings: [string, Entry[]][],
+  subtrees: [string, Entry[]][],
+): Entry[] {
+  let out = listings.reduce((kept, [dir, children]) => withHiddenChildren(kept, dir, children), hidden);
+  for (const [dir, inside] of subtrees)
+    out = [...out.filter((e) => !e.path.startsWith(`${dir}/`)), ...inside.filter((e) => isHiddenPath(e.path))];
+  const folders = new Set(entries.filter((e) => e.is_dir).map((e) => e.path));
+  /** The ordinary folder a hidden entry hangs from: what is above its first hidden name. */
+  const anchor = (path: string) => {
+    const parts = path.split("/");
+    return parts
+      .slice(
+        0,
+        parts.findIndex((part) => isHiddenPath(part)),
+      )
+      .join("/");
+  };
+  return out.filter((e) => {
+    const above = anchor(e.path);
+    return !above || folders.has(above);
+  });
+}
+
 interface VaultState {
   vault: VaultInfo | null;
   entries: Entry[];
@@ -83,6 +116,12 @@ interface VaultState {
 
   openVault(path: string, options?: { preserveWorkspace?: boolean }): Promise<void>;
   refresh(): Promise<void>;
+  /**
+   * Brings the tree up to date after these paths changed on disk, by listing the folders they touch
+   * instead of the whole vault (see treePatch.ts). Lists the whole vault when that is the safer or
+   * cheaper way: see `patchOnce`.
+   */
+  refreshPaths(paths: string[]): Promise<void>;
   /** Runs `fn` (several moves or deletions) with one listing of the tree at the end, not one per item. */
   batch<T>(fn: () => Promise<T>): Promise<T>;
   /** Re-lists the hidden children of these folders (see `startVaultSync`). */
@@ -118,6 +157,8 @@ let activationRequest = 0;
 let refreshRun: { vault: VaultInfo | null; promise: Promise<void>; again: boolean } | null = null;
 /** Numbers listings in the order they start: an older one that returns later is never applied. */
 let refreshTicket = 0;
+/** The patch of the tree in flight (see `refreshPaths`); paths that change meanwhile wait in `next`. */
+let patchRun: { vault: VaultInfo | null; promise: Promise<void>; next: Set<string> } | null = null;
 /** A batch of moves or deletions running for this vault: their refreshes wait for its end. */
 let batching: { vault: VaultInfo | null; depth: number; pending: boolean } | null = null;
 let activationQueue: Promise<void> = Promise.resolve();
@@ -135,6 +176,7 @@ export function resetVaultForTests() {
   refreshTicket++;
   // Held promises: dropped.
   refreshRun = null;
+  patchRun = null;
   activationQueue = Promise.resolve();
   // The rest: its initial value.
   batching = null;
@@ -196,6 +238,64 @@ export const useVault = create<VaultState>((set, get) => {
       });
     } catch (e) {
       if (latest()) fail(e);
+    }
+  };
+
+  /**
+   * Patches the tree for `paths` once. False when the whole vault must be listed instead: the change
+   * touches too many folders, a folder vanished while it was being listed, or a whole listing or a
+   * batch of moves started meanwhile (what was read here may be older than what they did).
+   */
+  const patchOnce = async (paths: string[]): Promise<boolean> => {
+    const current = vaultOperation();
+    const vault = get().vault;
+    const ticket = refreshTicket;
+    const usable = () => ticket === refreshTicket && !(batching && batching.vault === vault);
+    const show = showHidden();
+    const ordinary = (listed: [string, Entry[]][]) =>
+      show ? listed.map(([dir, l]): [string, Entry[]] => [dir, l.filter((e) => !isHiddenPath(e.path))]) : listed;
+    const list = (dirs: string[], recursive: boolean) =>
+      Promise.all(
+        dirs.map(async (dir): Promise<[string, Entry[]]> => [dir, await api.listInTree(dir, recursive, show)]),
+      );
+    try {
+      const plan = planTreePatch(get().entries, paths);
+      if (!plan) return false;
+      const [listed, aliases, unfinishedRenames] = await Promise.all([
+        list(plan, false),
+        api.aliases().catch(() => get().aliases),
+        api.unfinishedRenames().catch(() => get().unfinishedRenames),
+      ]);
+      if (!current()) return true;
+      if (!usable()) return false;
+      const walk = foldersToWalk(get().entries, ordinary(listed), paths);
+      if (walk.length > MAX_PATCH_LISTINGS) return false;
+      const walked = await list(walk, true);
+      if (!current()) return true;
+      if (!usable()) return false;
+      // As in a whole listing: hidden folders that are open in the tree are listed one by one.
+      const expanded = get().expanded;
+      const open = [...listed, ...walked]
+        .flatMap(([, l]) => l)
+        .filter((e) => e.is_dir && isHiddenPath(e.path) && expanded.has(e.path))
+        .map((e) => e.path);
+      const hiddenListings = show && open.length ? await listHidden(open, expanded) : [];
+      if (!current()) return true;
+      if (!usable() || show !== showHidden()) return false;
+      set((s) => {
+        const entries = patchTree(s.entries, ordinary(listed), ordinary(walked));
+        const hiddenEntries = show
+          ? withListings(patchHidden(s.hiddenEntries, entries, listed, walked), hiddenListings)
+          : s.hiddenEntries;
+        const shown = new Set([...entries, ...hiddenEntries].map((e) => e.path));
+        const selected = [...s.selected].every((p) => shown.has(p))
+          ? s.selected
+          : new Set([...s.selected].filter((p) => shown.has(p)));
+        return { entries, hiddenEntries, aliases, unfinishedRenames, revision: s.revision + 1, selected };
+      });
+      return true;
+    } catch {
+      return !current();
     }
   };
 
@@ -342,6 +442,39 @@ export const useVault = create<VaultState>((set, get) => {
         }
       })();
       refreshRun = run;
+      return run.promise;
+    },
+
+    refreshPaths(paths) {
+      const vault = get().vault;
+      if (!paths.length) return Promise.resolve();
+      // A whole listing running (or held back by a batch of moves) covers these paths: join it.
+      if ((batching && batching.vault === vault) || (refreshRun && refreshRun.vault === vault)) return get().refresh();
+      // One patch at a time: paths that change while one runs are patched right after it, together.
+      if (patchRun && patchRun.vault === vault) {
+        for (const path of paths) patchRun.next.add(path);
+        return patchRun.promise;
+      }
+      const run: { vault: VaultInfo | null; promise: Promise<void>; next: Set<string> } = {
+        vault,
+        promise: Promise.resolve(),
+        next: new Set(paths),
+      };
+      run.promise = (async () => {
+        try {
+          while (run.next.size && get().vault === vault) {
+            const batch = [...run.next];
+            run.next.clear();
+            if (await patchOnce(batch)) continue;
+            // The whole listing starts now: it covers the paths that arrived during the patch too.
+            run.next.clear();
+            await get().refresh();
+          }
+        } finally {
+          if (patchRun === run) patchRun = null;
+        }
+      })();
+      patchRun = run;
       return run.promise;
     },
 

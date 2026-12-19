@@ -47,6 +47,21 @@ impl FileService {
         Ok(entries)
     }
 
+    /// `dir`'s part of the whole listing (`list("", true)`, or `list_with_hidden` with `hidden`):
+    /// the entries inside it, or only its direct children, exactly as the whole listing has them
+    /// and in its order. So nothing for a folder the whole listing doesn't walk into (see
+    /// `Vault::walks_into`). The app patches its file tree with these.
+    pub fn list_tree(&self, dir: &str, recursive: bool, hidden: bool) -> Result<Vec<Entry>> {
+        if !self.vault.walks_into(dir, hidden)? {
+            return Ok(Vec::new());
+        }
+        if hidden {
+            self.list_with_hidden(dir, recursive)
+        } else {
+            self.list(dir, recursive)
+        }
+    }
+
     /// Reads a hidden file for the app's view-only display (see `Vault::read_shown`). Ordinary
     /// paths are refused: they go through `read`, with its review handling.
     pub fn read_hidden(&self, path: &str) -> Result<FileContent> {

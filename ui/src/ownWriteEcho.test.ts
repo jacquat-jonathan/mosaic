@@ -39,6 +39,7 @@ test("the watcher's echo of an autosave doesn't list the whole vault again", asy
   } as unknown as Read);
   vi.spyOn(api, "write").mockResolvedValue({ path: "Note.md", hash: "h1" } as never);
   const refresh = vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+  const refreshPaths = vi.spyOn(useVault.getState(), "refreshPaths").mockResolvedValue();
   await ws().open("Note.md");
   const before = useVault.getState().revision;
   ws().edit("Note.md", "text and more");
@@ -54,16 +55,18 @@ test("the watcher's echo of an autosave doesn't list the whole vault again", asy
       window.dispatchEvent(new CustomEvent("mock-vault-changed", { detail: { paths, root_missing: false } }));
     emit(["Note.md"]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(refresh).not.toHaveBeenCalled();
-    // A change from elsewhere still lists the tree, and so does the same path once the echo is past.
+    expect(refreshPaths).not.toHaveBeenCalled();
+    // A change from elsewhere still updates the tree, and so does the same path once the echo is past.
     emit(["Note.md", "Other.md"]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refreshPaths.mock.calls).toEqual([[["Other.md"]]]);
     vi.advanceTimersByTime(OWN_WRITE_ECHO_MS);
     expect(isOwnWriteEcho("Note.md")).toBe(false);
     emit(["Note.md"]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refreshPaths.mock.calls).toEqual([[["Other.md"]], [["Note.md"]]]);
+    // Neither listed the whole vault.
+    expect(refresh).not.toHaveBeenCalled();
   } finally {
     stop();
   }
@@ -93,7 +96,7 @@ test("a note saved again after it was deleted shows up in the tree again", async
   useVault.setState({ entries: [entry("Other.md")] }); // the tree no longer lists it
   vi.spyOn(api, "read").mockResolvedValue({ path: "Note.md", kind: "markdown", content: "a", hash: "h0" } as never);
   vi.spyOn(api, "write").mockResolvedValue({ path: "Note.md", hash: "h1" } as never);
-  const refresh = vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+  const refreshPaths = vi.spyOn(useVault.getState(), "refreshPaths").mockResolvedValue();
   await ws().open("Note.md");
   ws().edit("Note.md", "saved again");
   await vi.advanceTimersByTimeAsync(AUTOSAVE_MS + 10);
@@ -104,7 +107,7 @@ test("a note saved again after it was deleted shows up in the tree again", async
       new CustomEvent("mock-vault-changed", { detail: { paths: ["Note.md"], root_missing: false } }),
     );
     await vi.advanceTimersByTimeAsync(100);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refreshPaths.mock.calls).toEqual([[["Note.md"]]]);
   } finally {
     stop();
   }

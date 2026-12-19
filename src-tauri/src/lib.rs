@@ -14,6 +14,7 @@ mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
 mod navigation;
+mod open_notes;
 mod planner;
 mod quit;
 mod tessera;
@@ -489,9 +490,14 @@ fn list_dir(
     dir: String,
     recursive: bool,
     include_hidden: bool,
+    as_tree: bool,
 ) -> CmdResult<Vec<Entry>> {
     let ws = state.get()?;
-    if include_hidden && ws.vault_preferences()?.show_hidden_files {
+    let hidden = include_hidden && ws.vault_preferences()?.show_hidden_files;
+    if as_tree {
+        // A folder as the whole listing has it: what the tree is patched with.
+        ws.files.list_tree(&dir, recursive, hidden)
+    } else if hidden {
         ws.files.list_with_hidden(&dir, recursive)
     } else {
         ws.files.list(&dir, recursive)
@@ -1237,6 +1243,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             forget_vault,
             get_bookmarks,
             set_bookmarks,
+            open_notes::report_open_notes,
             toggle_bookmarks,
             copy_path,
             current_vault,

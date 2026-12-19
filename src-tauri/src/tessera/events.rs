@@ -218,6 +218,8 @@ pub fn start_scheduler(app: AppHandle) {
             }
             if let Ok(ws) = app.state::<AppState>().get() {
                 guarded(|| poll_external(&app, &ws));
+                // The same poll picks up the notes agents asked the app to show.
+                guarded(|| crate::open_notes::poll(&app, &ws));
                 guarded(|| flush_created(&app, &ws));
             }
             if last_tick.elapsed() >= Duration::from_secs(30) {

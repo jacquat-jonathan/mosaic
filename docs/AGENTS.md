@@ -82,6 +82,10 @@ write shows up in the app within a second.
 - **Bookmarks** are the human's shortlist in the app's sidebar (`list_bookmarks`, `add_bookmark`,
   `remove_bookmark`). Bookmark something only when asked or when it is clearly the place to look
   next (e.g. a report you just wrote). They follow renames.
+- **What the person is looking at.** `get_open_notes` lists the notes open in Mosaic's tabs and the
+  one in front: use it when they say "this note". `open_in_app` shows a note in a tab; use it when
+  they ask to see or open something, not after every edit. Both need Mosaic open on the vault and
+  change no file; notes in folders hidden from you are never listed. (CLI: `mosaic open`.)
 - Keep files human-readable: short paragraphs, headings, lists. Don't reformat content you didn't change.
 
 ## Note templates

@@ -391,6 +391,11 @@ export class NoteEmbedWidget extends WidgetType {
 }
 
 /** `![[Diagram.canvas]]` in a note: the canvas drawn as a picture; click it to open the canvas. */
+/** Fewer than other drawings: the key holds the canvas file's whole text. */
+const CANVAS_EMBED_CACHE_SIZE = 20;
+/** Drawn canvas embeds by theme and canvas text: the drawing depends on nothing else. */
+const canvasEmbeds = new Map<string, string>();
+
 export class CanvasEmbedWidget extends WidgetType {
   constructor(
     readonly path: string,
@@ -415,7 +420,14 @@ export class CanvasEmbedWidget extends WidgetType {
       import("../diagrams/canvasToSvg"),
     ]).then(
       ([text, { parseCanvas }, { canvasToSvg }]) => {
-        el.innerHTML = sanitizeSvg(canvasToSvg(parseCanvas(text), this.dark, this.highContrast));
+        // Scrolling away and back rebuilds the widget: the same canvas isn't drawn again.
+        const key = `${this.dark}\n${this.highContrast}\n${text}`;
+        let svg = cacheGet(canvasEmbeds, key, CANVAS_EMBED_CACHE_SIZE);
+        if (svg === undefined) {
+          svg = sanitizeSvg(canvasToSvg(parseCanvas(text), this.dark, this.highContrast));
+          cacheSet(canvasEmbeds, key, svg, CANVAS_EMBED_CACHE_SIZE);
+        }
+        el.innerHTML = svg;
       },
       (e) => showError(el, e),
     );

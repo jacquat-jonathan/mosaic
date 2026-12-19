@@ -11,6 +11,8 @@ import type { Entry } from "./ipc/types";
 import { isSameOrInside, parentOf } from "./paths";
 
 let treeTimer: ReturnType<typeof setTimeout> | undefined;
+/** The paths changed on disk since the tree was last brought up to date, for the vault session they belong to. */
+let treeChanges: { current: () => boolean; paths: Set<string>; rescan: boolean } | null = null;
 let agentTimer: ReturnType<typeof setTimeout> | undefined;
 let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 const hiddenFolders = new Set<string>();
@@ -64,16 +66,25 @@ export function startVaultSync(): Promise<() => void> {
     if (next.root === prev.root && !!next.value.show_hidden_files !== !!prev.value.show_hidden_files)
       void useVault.getState().refresh();
   });
-  return onVaultChanged(({ paths, hidden_paths = [], root_missing, renames = [] }) => {
+  return onVaultChanged(({ paths, hidden_paths = [], root_missing, renames = [], rescan = false }) => {
     const current = vaultOperation();
     useVault.setState({ offline: root_missing });
     if (root_missing) return;
-    // Hidden paths never cost a full reload of the tree: only their folders are listed again. Nor does
-    // the echo of the app's own save: its entry was updated when the save returned.
-    if (paths.some((p) => !isOwnWriteEcho(p))) {
+    // A change costs a listing of the folders it touched, not of the vault (`refreshPaths`). Hidden
+    // paths have their own listing below, and the echo of the app's own save costs nothing: its entry
+    // was updated when the save returned. Only lost events (`rescan`) list the whole vault again.
+    const changed = paths.filter((p) => !isOwnWriteEcho(p));
+    if (changed.length || rescan) {
+      if (!treeChanges?.current()) treeChanges = { current, paths: new Set(), rescan: false };
+      const changes = treeChanges;
+      for (const path of changed) changes.paths.add(path);
+      changes.rescan ||= rescan;
       clearTimeout(treeTimer);
       treeTimer = setTimeout(() => {
-        if (current()) void useVault.getState().refresh();
+        if (treeChanges === changes) treeChanges = null;
+        if (!changes.current()) return;
+        if (changes.rescan) void useVault.getState().refresh();
+        else void useVault.getState().refreshPaths([...changes.paths]);
       }, 50);
     }
     if (hidden_paths.length && vaultPrefs().show_hidden_files) {
@@ -85,9 +96,11 @@ export function startVaultSync(): Promise<() => void> {
     // Moves made by an agent or the CLI: open tabs, unsaved edits and pending saves follow the file.
     for (const [from, to] of renames) useWorkspace.getState().renamed(from, to);
     const ws = useWorkspace.getState();
-    const changed = [...paths, ...hidden_paths];
+    const touched = [...paths, ...hidden_paths];
     for (const open of Object.keys(ws.buffers)) {
-      if (changed.some((p) => isSameOrInside(open, p))) void ws.externalChange(open);
+      // After lost events any open note may have changed: each is compared with the disk.
+      const check = rescan ? !open.startsWith("mosaic:") : touched.some((p) => isSameOrInside(open, p));
+      if (check) void ws.externalChange(open);
     }
   }).then((stop) => () => {
     stop();

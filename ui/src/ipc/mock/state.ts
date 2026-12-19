@@ -86,6 +86,8 @@ class MockState {
    */
   readonly hiddenFiles = new Map<string, string>();
   readonly vaultPreferences = new Map<string, Record<string, unknown>>();
+  /** What the window last reported open in its tabs (`report_open_notes`). */
+  openNotes: { active: string | null; open: string[] } | null = null;
   mockDesktopState: DesktopState = { state: "not-configured" };
   mockDesktopTools: Toolset[] = [];
   mockSkillState: SkillStatus["state"] = "missing";

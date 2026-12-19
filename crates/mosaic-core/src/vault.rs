@@ -404,6 +404,24 @@ impl Vault {
         Ok(out)
     }
 
+    /// Whether the whole listing (`list("", true)`, or `list_shown("", true)` with `hidden`) walks
+    /// into `dir`. It names without walking a folder reached through a symlink and a hidden one.
+    /// The app patches the tree it holds with listings of single folders (`FileService::list_tree`):
+    /// those must give what the whole listing would have.
+    pub fn walks_into(&self, dir: &str, hidden: bool) -> Result<bool> {
+        let norm = normalize_with(dir, hidden)?;
+        Ok(!is_hidden_path(&norm) && !self.through_link(&norm))
+    }
+
+    /// Whether `norm` or a folder above it is a symlink.
+    fn through_link(&self, norm: &str) -> bool {
+        let mut at = self.root.clone();
+        norm.split('/').filter(|part| !part.is_empty()).any(|part| {
+            at.push(part);
+            fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink())
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn list_into(
         &self,

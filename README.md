@@ -248,6 +248,8 @@ The server's tools (a test checks this list against the server):
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
   a date or time), `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
+- The app's window: `get_open_notes` (the notes open in Mosaic's tabs and the one in front, so "this
+  note" means something), `open_in_app` (show a note in a tab).
 - Markdown tasks: `tasks_by_day`, `carry_over`, `set_task` (tick a checkbox), `set_task_workflow`
   (new, blocked, in progress, in QA, done).
 - Planner (revision-safe Board tasks and epics): `get_planner_summary`, `list_planner_activity`
@@ -291,9 +293,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 51 tools, about 34 KB of descriptions), `planner` (Board and to-dos: 34 tools,
+  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 34 tools,
   31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
-  against 113 tools and 92 KB for everything. The switches under **AI › Connections** add the flag
+  against 115 tools and 93 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -332,6 +334,7 @@ mosaic calendar                           # this week's events, scheduled work a
 mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an all-day event; `calendar export -o events.ics`
 mosaic index                              # the search index's health; `mosaic index rebuild` starts it over
 mosaic links unfinished                   # moves whose links weren't all rewritten; `mosaic links fix <id>`
+mosaic open                               # the notes open in the app's tabs; `mosaic open Projects/Plan.md` shows one there
 mosaic tools                              # every MCP tool; `mosaic tools set_task` describes one
 mosaic call set_task '{"path":"Inbox.md","line":4,"text":"follow up","done":true}'   # run any tool
 mosaic doctor                             # check versions, the vault, the index and AI connections

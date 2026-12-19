@@ -115,6 +115,9 @@ const PAIRWISE_MAX = 1500;
  * draws the same way), repel each other, are pulled together along links and gently toward the
  * centre. Positions are around (0, 0). `stats.pairs` counts the pair comparisons made; it stays within
  * about `LAYOUT_WORK` whatever the size of the graph.
+ *
+ * It may read only the nodes' ids, in their order, and the edges' ends: the layout worker is sent
+ * nothing else (layout.worker.ts), and a remembered layout is found by them (`graphKey`).
  */
 export function layout(graph: LinkGraph, iterations = 300, stats?: { pairs: number }): Map<string, Point> {
   const n = graph.nodes.length;

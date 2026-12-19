@@ -150,6 +150,7 @@ pub fn handles(cmd: &Cmd) -> bool {
             | Cmd::Calendar { .. }
             | Cmd::Index { .. }
             | Cmd::Links { .. }
+            | Cmd::Open { .. }
     )
 }
 
@@ -176,6 +177,7 @@ pub fn run(
             }
             Cmd::Index { action } => index(&mut server, action, &out).await,
             Cmd::Links { action } => links(&mut server, action, &out).await,
+            Cmd::Open { path } => open(&mut server, path, &out).await,
             _ => unreachable!("checked by `handles`"),
         }
     })
@@ -950,6 +952,39 @@ fn calendar_view(view: &Value) -> String {
         out.push(format!("  {}", entry.text));
     }
     out.join("\n")
+}
+
+/// `mosaic open`: what the app has open, or a note to show in it.
+async fn open(server: &mut Local, path: Option<String>, out: &Out) -> Result<()> {
+    match path {
+        None => {
+            let view = server.call("get_open_notes", json!({})).await?;
+            out.show(&view, |v| {
+                if !v["app_running"].as_bool().unwrap_or(false) {
+                    return "Mosaic isn't open on this vault.".into();
+                }
+                let active = v["active"].as_str();
+                let open: Vec<&str> = v["open"]
+                    .as_array()
+                    .map(|list| list.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                if open.is_empty() {
+                    return "No note is open in Mosaic.".into();
+                }
+                // The note in front is marked.
+                open.iter()
+                    .map(|path| format!("{} {path}", if Some(*path) == active { "*" } else { " " }))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        }
+        Some(path) => {
+            let asked = server.call("open_in_app", json!({ "path": path })).await?;
+            out.show(&asked, |a| {
+                format!("Showing {} in Mosaic.", text_of(&a["path"]))
+            })
+        }
+    }
 }
 
 async fn index(server: &mut Local, action: Option<IndexCmd>, out: &Out) -> Result<()> {

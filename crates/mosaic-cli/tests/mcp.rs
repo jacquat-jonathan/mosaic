@@ -190,12 +190,14 @@ fn fixture() -> tempfile::TempDir {
 
 /// The most bytes the tool list may put in a model's context: every tool's name, description and
 /// input schema as compact JSON. A client loads all of it into each session before the first
-/// question, so this is a ratchet. Measured at 91,773 for 113 tools; the rest is headroom for
+/// question, so this is a ratchet. Measured at 92,840 for 115 tools; the rest is headroom for
 /// small wording changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
 /// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
-/// costs, and `--tools` now lets a client list a third of this.) To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// costs, and `--tools` now lets a client list a third of this. Raised from 93,100 for
+/// `get_open_notes` and `open_in_app`, 1,067 bytes together: they let an agent act on "this note"
+/// and show its work, which no other tool does.) To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 93_100;
+const TOOL_LIST_BUDGET_BYTES: usize = 94_200;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -479,7 +481,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // when a new tool changes a number here, check it went where it belongs, then update the
     // number and the sizes in the README.
     for (set, count) in [
-        ("notes", 51),
+        ("notes", 53),
         ("planner", 34),
         ("calendar", 23),
         ("workflows", 8),
@@ -4812,4 +4814,155 @@ fn search_finds_pdf_text_with_its_page_and_similar_notes_ranks_related_notes() {
     assert!(similar.iter().all(|s| s["path"] != "Cooking.md"));
     let (err, _) = c.call("similar_notes", json!({ "path": "Nope.md" }));
     assert!(err);
+}
+
+/// Stands in for the running app: opens the index the server made, as the app would have, and
+/// returns a function that marks it as kept current (the heartbeat) for the next few seconds.
+fn app_on(vault: &std::path::Path, cache: &std::path::Path) -> impl Fn() {
+    use mosaic_core::{Vault, Workspace, index::Index};
+    let dbs: Vec<_> = std::fs::read_dir(cache)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("index.db"))
+        .filter(|db| db.exists())
+        .collect();
+    assert_eq!(dbs.len(), 1, "{dbs:?}");
+    let app = Workspace::new(
+        Vault::open(vault).unwrap(),
+        Index::open_at(&dbs[0]).unwrap(),
+    );
+    app.sync(|_, _| {}).unwrap();
+    move || app.heartbeat()
+}
+
+#[test]
+fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
+    use mosaic_core::open_notes;
+    let (_home, vault, settings, cache) = tessera_vault();
+    for (path, text) in [
+        ("Home.md", "# Home\n"),
+        ("Projects/Plan.md", "# Plan\n"),
+        ("Private/Diary.md", "secret\n"),
+    ] {
+        std::fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
+        std::fs::write(vault.join(path), text).unwrap();
+    }
+    let mut c = Client::start_restricted(Some(&vault), &settings, &cache, &[]);
+
+    // Mosaic isn't open on the vault: nothing is listed, nothing can be shown, and looking didn't
+    // give the vault a state folder.
+    let (err, view) = c.call("get_open_notes", json!({}));
+    assert!(!err, "{view}");
+    assert_eq!(
+        view,
+        json!({ "app_running": false, "active": null, "open": [] })
+    );
+    let (err, refused) = c.call("open_in_app", json!({ "path": "Home.md" }));
+    assert!(err, "{refused}");
+    assert_eq!(refused["code"], "unavailable");
+    assert!(
+        refused["message"].as_str().unwrap().contains("isn't open"),
+        "{refused}"
+    );
+    assert!(!settings.join("vaults").exists(), "a state folder was made");
+
+    // The app is running, with three tabs: one of them in a folder hidden from agents.
+    let store = tessera_store(&vault, &settings);
+    store
+        .set_rules(vec![
+            serde_json::from_value(json!({ "path": "Private", "access": "hidden" })).unwrap(),
+        ])
+        .unwrap();
+    open_notes::report(
+        &store,
+        Some("Private/Diary.md".into()),
+        vec![
+            "Home.md".into(),
+            "Private/Diary.md".into(),
+            "Projects/Plan.md".into(),
+        ],
+    )
+    .unwrap();
+    let mut c = Client::start_restricted(Some(&vault), &settings, &cache, &[]);
+    let (err, health) = c.call("get_index_health", json!({}));
+    assert!(!err, "{health}");
+    let heartbeat = app_on(&vault, &cache);
+    heartbeat();
+    let (err, view) = c.call("get_open_notes", json!({}));
+    assert!(!err, "{view}");
+    assert_eq!(
+        view,
+        json!({ "app_running": true, "active": null, "open": ["Home.md", "Projects/Plan.md"] })
+    );
+    assert!(!view.to_string().contains("Diary"));
+    open_notes::report(
+        &store,
+        Some("Projects/Plan.md".into()),
+        vec!["Projects/Plan.md".into()],
+    )
+    .unwrap();
+    heartbeat();
+    let (_, view) = c.call("get_open_notes", json!({}));
+    assert_eq!(view["active"], "Projects/Plan.md");
+
+    // A note the agent may read is queued for the app, which takes it at its next poll.
+    heartbeat();
+    let (err, asked) = c.call("open_in_app", json!({ "path": "Home.md" }));
+    assert!(!err, "{asked}");
+    assert_eq!(asked["path"], "Home.md");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(
+        open_notes::take_open_requests(&store, now).unwrap(),
+        vec!["Home.md".to_string()]
+    );
+
+    // What can't be shown, each with its code; a hidden note answers like one that isn't there.
+    for (path, code) in [
+        ("Private/Diary.md", "not_found"),
+        ("Nowhere.md", "not_found"),
+        ("Projects", "not_found"),
+        ("../outside.md", "invalid_path"),
+        (".git/config", "invalid_path"),
+    ] {
+        heartbeat();
+        let (err, refused) = c.call("open_in_app", json!({ "path": path }));
+        assert!(err, "{path}: {refused}");
+        assert_eq!(refused["code"], code, "{path}: {refused}");
+        assert!(!refused.to_string().contains("Diary.md") || path.contains("Diary"));
+    }
+    assert!(
+        open_notes::take_open_requests(&store, now)
+            .unwrap()
+            .is_empty()
+    );
+    let (err, _) = c.call("open_in_app", json!({ "path": "Home.md", "pane": 2 }));
+    assert!(err, "unknown arguments are refused");
+
+    // A connection limited to other tool sets has neither tool; the notes set has both.
+    let names = |sets: &str| -> Vec<String> {
+        let mut c = Client::start_args(
+            Some(&vault),
+            &settings,
+            &cache,
+            &[],
+            &[],
+            &["--tools", sets],
+        );
+        listed_tools(&mut c)
+            .into_iter()
+            .map(|tool| tool.0)
+            .collect()
+    };
+    let planner = names("planner,calendar,workflows");
+    assert!(
+        !planner
+            .iter()
+            .any(|n| n == "get_open_notes" || n == "open_in_app")
+    );
+    let notes = names("notes");
+    assert!(
+        notes.iter().any(|n| n == "get_open_notes") && notes.iter().any(|n| n == "open_in_app")
+    );
 }

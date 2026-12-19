@@ -2088,6 +2088,117 @@ fn shown_hidden_files_follow_folder_rules_and_stay_out_of_every_other_tool() {
     ));
 }
 
+/// What lets the app patch its file tree instead of listing the vault again: a folder listed on its
+/// own is exactly that folder's part of the whole listing, in the same order.
+#[test]
+fn a_folder_listed_as_the_tree_is_its_part_of_the_whole_listing() {
+    // As the app sees the vault, then as an agent kept out of a folder does.
+    tree_listings_match_the_whole_listing(ws(), false);
+    tree_listings_match_the_whole_listing(agent_ws(), true);
+}
+
+fn tree_listings_match_the_whole_listing((d, w): (tempfile::TempDir, Workspace), agent: bool) {
+    for file in [
+        ".claude/settings.json",
+        ".git/HEAD",
+        ".gitignore",
+        "Projects/.github/ci.yml",
+        "Projects/Deep/Deeper/note.md",
+        "Projects/Deep/Zeta.md",
+        "Projects/Deep/alpha.md",
+        "Projects/Deep/Beta.md",
+        "Projects/deep 2/x.md",
+        "Secret/Inner/s.md",
+        "apple/a.md",
+        "Banana/b.md",
+    ] {
+        let path = d.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x").unwrap();
+    }
+    std::fs::create_dir_all(d.path().join("Projects/Empty")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("Projects/Deep", d.path().join("Linked")).unwrap();
+        std::os::unix::fs::symlink("..", d.path().join("Projects/Deep/Up")).unwrap();
+    }
+    let w = if agent {
+        w.with_agent_rules(vec![rule("Secret", Access::Hidden)])
+    } else {
+        w
+    };
+    let paths = |entries: Vec<Entry>| entries.into_iter().map(|e| e.path).collect::<Vec<_>>();
+    let parent = |p: &str| {
+        p.rsplit_once('/')
+            .map_or(String::new(), |(dir, _)| dir.to_string())
+    };
+    for hidden in [false, true] {
+        let whole = if hidden {
+            w.files.list_with_hidden("", true).unwrap()
+        } else {
+            w.files.list("", true).unwrap()
+        };
+        let folders: Vec<String> = std::iter::once(String::new())
+            .chain(whole.iter().filter(|e| e.is_dir).map(|e| e.path.clone()))
+            .collect();
+        let whole = paths(whole);
+        assert!(whole.contains(&"Projects/Deep/Deeper/note.md".to_string()));
+        assert_eq!(whole.iter().any(|p| p.starts_with("Secret")), !agent);
+        assert_eq!(whole.contains(&"Projects/.github".to_string()), hidden);
+        #[cfg(unix)]
+        assert!(
+            folders.contains(&"Linked".to_string())
+                && folders.contains(&"Projects/Deep/Up".to_string())
+        );
+        for dir in &folders {
+            let children: Vec<String> = whole
+                .iter()
+                .filter(|p| &parent(p) == dir)
+                .cloned()
+                .collect();
+            let inside: Vec<String> = whole
+                .iter()
+                .filter(|p| dir.is_empty() || p.starts_with(&format!("{dir}/")))
+                .cloned()
+                .collect();
+            assert_eq!(
+                paths(w.files.list_tree(dir, false, hidden).unwrap()),
+                children,
+                "children of {dir:?}, hidden: {hidden}"
+            );
+            assert_eq!(
+                paths(w.files.list_tree(dir, true, hidden).unwrap()),
+                inside,
+                "inside {dir:?}, hidden: {hidden}"
+            );
+        }
+        // Named by the whole listing, never walked: a linked folder, a hidden one.
+        #[cfg(unix)]
+        for dir in ["Linked", "Projects/Deep/Up"] {
+            assert!(w.files.list_tree(dir, true, hidden).unwrap().is_empty());
+            assert!(!w.files.list(dir, false).unwrap().is_empty());
+        }
+    }
+    // The app opens a hidden folder with its own listing; as part of the tree it has nothing.
+    assert!(
+        w.files
+            .list_tree(".claude", false, true)
+            .unwrap()
+            .is_empty()
+    );
+    if agent {
+        // A folder the rules hide is refused, as by `list`.
+        assert!(w.files.list_tree("Secret", true, false).is_err());
+    } else {
+        assert!(
+            !w.files
+                .list_with_hidden(".claude", false)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
 #[test]
 fn a_move_interrupted_before_the_move_is_just_closed() {
     let (_d, _db, w) = linked_vault();

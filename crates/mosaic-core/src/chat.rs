@@ -328,6 +328,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "list_bookmarks",
     "file_history",
     "get_index_health",
+    "get_open_notes",
     "list_aliases",
     "list_unlinked_mentions",
     "similar_notes",

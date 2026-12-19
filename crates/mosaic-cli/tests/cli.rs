@@ -1114,3 +1114,72 @@ fn a_command_line_older_than_the_app_says_so_once_and_not_in_json() {
         );
     }
 }
+
+#[test]
+fn the_notes_open_in_the_app_are_listed_and_one_is_shown_from_the_terminal() {
+    use mosaic_core::{Vault, Workspace, index::Index, open_notes, vault_state::VaultState};
+    let dir = fixture();
+    let vault = std::fs::canonicalize(dir.path()).unwrap();
+
+    // Mosaic isn't open on the vault: said plainly, and nothing can be shown in it.
+    let closed = mosaic(&vault, &["open"], None);
+    assert_eq!(closed.code, 0, "{}", closed.stderr);
+    assert_eq!(closed.stdout.trim(), "Mosaic isn't open on this vault.");
+    let refused = mosaic(&vault, &["open", "Home.md"], None);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(refused.stderr.contains("isn't open"), "{}", refused.stderr);
+    assert_eq!(mosaic(&vault, &["open", "Nowhere.md"], None).code, 2);
+
+    // The app, as far as other processes can tell: the same index with a heartbeat, and its
+    // report of the tabs.
+    let dbs: Vec<_> = std::fs::read_dir(vault.join(".test-cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("index.db"))
+        .filter(|db| db.exists())
+        .collect();
+    assert_eq!(dbs.len(), 1, "{dbs:?}");
+    let app = Workspace::new(
+        Vault::open(&vault).unwrap(),
+        Index::open_at(&dbs[0]).unwrap(),
+    );
+    app.sync(|_, _| {}).unwrap();
+    let store = VaultState::open_in(&vault, &vault.join(".test-settings")).unwrap();
+    open_notes::report(
+        &store,
+        Some("Home.md".into()),
+        vec!["Ideas.md".into(), "Home.md".into()],
+    )
+    .unwrap();
+
+    app.heartbeat();
+    let listed = mosaic(&vault, &["open"], None);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    // The note in front is marked.
+    assert_eq!(listed.stdout, "  Ideas.md\n* Home.md\n");
+    app.heartbeat();
+    assert_eq!(
+        json(&vault, &["open"]),
+        serde_json::json!({ "app_running": true, "active": "Home.md", "open": ["Ideas.md", "Home.md"] })
+    );
+
+    app.heartbeat();
+    let shown = mosaic(&vault, &["open", "Ideas.md"], None);
+    assert_eq!(shown.code, 0, "{}", shown.stderr);
+    assert_eq!(shown.stdout, "Showing Ideas.md in Mosaic.\n");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(
+        open_notes::take_open_requests(&store, now).unwrap(),
+        vec!["Ideas.md".to_string()]
+    );
+
+    // No tab is open.
+    open_notes::report(&store, None, vec![]).unwrap();
+    app.heartbeat();
+    assert_eq!(
+        mosaic(&vault, &["open"], None).stdout.trim(),
+        "No note is open in Mosaic."
+    );
+}

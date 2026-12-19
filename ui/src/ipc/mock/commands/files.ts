@@ -105,6 +105,12 @@ export const filesCommands = {
     M.bookmarks = [...new Set(a.paths as string[])];
     return null;
   },
+  reportOpenNotes: async (active, open, generation) => {
+    checkGeneration(generation);
+    // Like core's `open_notes::report`: each file once.
+    M.openNotes = { active, open: [...new Set(open)] };
+    return null;
+  },
   toggleBookmarks: async (paths, generation) => {
     checkGeneration(generation);
     // Like core's `toggle_bookmarks`: one update of the stored list, entries kept as
@@ -148,8 +154,10 @@ export const filesCommands = {
   lastVault: async () => {
     return null;
   },
-  listDir: async (dir, recursive, includeHidden) => {
+  listDir: async (dir, recursive, includeHidden, asTree) => {
     const a: Record<string, unknown> = { dir, recursive, includeHidden };
+    // Like core's `list_tree`: the whole listing names a hidden folder without walking into it.
+    if (asTree && isHiddenMockPath(normShown(a.dir))) return [];
     if (a.includeHidden && showHiddenOn()) return listShown(normShown(a.dir), Boolean(a.recursive));
     const d = norm(a.dir);
     // Like core: the folder asked for must exist.

@@ -67,6 +67,7 @@
     "remove_claude_desktop_entry": "Claude Desktop/CLI setup touches files outside the vault.",
     "dismiss_install_error": "Updater state machine in src-tauri; the mock fakes it for the UI.",
     "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only.",
+    "report_open_notes": "The window telling the backend what its tabs hold; what agents read of it is core behaviour, checked by Rust and MCP tests.",
     "outline": "The CLI/MCP use it; the app doesn't call it."
   },
   "not_contracted": {

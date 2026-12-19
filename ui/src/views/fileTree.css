@@ -25,7 +25,11 @@
   padding: var(--mds-space-2) var(--mds-space-3) var(--mds-space-10);
   min-width: 0;
 }
+/* With a folder of thousands of files open, rows that are off screen skip the layout and painting of
+   what is inside them. Their height is fixed, so scrolling and "reveal in tree" land where they did. */
 .mosaic-ds.files-panel .tree-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
   height: 30px;
   min-height: 30px;
   gap: var(--mds-space-2);
@@ -34,6 +38,7 @@
   color: var(--mds-text);
 }
 .mosaic-ds.files-panel[data-density="compact"] .tree-row {
+  contain-intrinsic-size: auto 28px;
   height: 28px;
   min-height: 28px;
 }

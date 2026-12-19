@@ -105,11 +105,21 @@ export const api = {
   forgetVault: (path: string) => cmd.forgetVault(path),
   bookmarks: () => cmd.getBookmarks(),
   setBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.setBookmarks(paths, generation),
+  /** Tells the backend which files the tabs hold and which is in front, for agents' `get_open_notes`. */
+  reportOpenNotes: (active: string | null, open: string[], generation = sessionGeneration()) =>
+    cmd.reportOpenNotes(active, open, generation),
   /** Bookmarks all of `paths`, or removes them all when each is bookmarked; returns the stored list. */
   toggleBookmarks: (paths: string[], generation = sessionGeneration()) => cmd.toggleBookmarks(paths, generation),
   copy: (from: string, to: string, generation = sessionGeneration()) => cmd.copyPath(from, to, generation),
   importFile,
-  list: (dir = "", recursive = false, includeHidden = false) => cmd.listDir(dir, recursive, includeHidden),
+  list: (dir = "", recursive = false, includeHidden = false) => cmd.listDir(dir, recursive, includeHidden, false),
+  /**
+   * `dir` as the whole listing of the tree has it: its direct children, or everything inside it, in the
+   * same order. Nothing for a folder the whole listing names without walking into (a linked folder, a
+   * hidden one). What the tree is patched with (see `refreshPaths`).
+   */
+  listInTree: (dir: string, recursive: boolean, includeHidden: boolean) =>
+    cmd.listDir(dir, recursive, includeHidden, true),
   read: (path: string) => cmd.readFile(path),
   /** A hidden file, view-only, while "Show hidden files and folders" is on (see hidden.ts). */
   readHidden: (path: string) => cmd.readHiddenFile(path),
@@ -504,6 +514,8 @@ export interface VaultChanges {
   root_missing: boolean;
   /** Moves made through Mosaic among `paths`, as [from, to] (absent when there are none). */
   renames?: [string, string][];
+  /** The watcher lost events: `paths` may be incomplete, so the tree is listed again in full. */
+  rescan?: boolean;
 }
 
 /** Subscribes to changes made on disk outside the app. */
@@ -536,6 +548,11 @@ export async function onChatEvent(cb: (run: number, event: ChatEvent) => void): 
   return listen<{ run: number; event: ChatEvent }>("chat-event", (e) => cb(e.payload.run, e.payload.event));
 }
 
+/** An agent (`open_in_app`) or `mosaic open` asked to see a note: its path, for the vault that is open. */
+export const onOpenNote = (cb: (path: string) => void) =>
+  listenTo<{ session?: VaultSession; path: string }>("open-note", (asked) => {
+    if (isCurrentSession(asked.session)) cb(asked.path);
+  });
 export const onTesseraChanged = (cb: () => void) => listenTo<void>("tessera-changed", cb);
 /** A run's transcript grew; fetch it with `api.tesseraTranscript` if it is shown. */
 export const onTesseraTranscript = (cb: (run: number) => void) =>

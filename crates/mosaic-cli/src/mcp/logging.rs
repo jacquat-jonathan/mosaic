@@ -14,6 +14,41 @@ pub(super) fn internal_failure(tool: &str) -> CallToolResult {
     )])
 }
 
+/// A tool call this slow is written to the diagnostics log, so a slow vault can be told from a slow
+/// client.
+const SLOW_CALL: Duration = Duration::from_secs(1);
+/// Set to record every tool call, not only the slow ones.
+const LOG_CALLS_ENV: &str = "MOSAIC_LOG_TOOL_CALLS";
+
+/// What to write to the log for a call that took `took`: nothing for an ordinary one. Only the
+/// tool's name, the time and whether it failed, never what was asked or answered.
+pub(super) fn call_entry(
+    tool: &str,
+    took: Duration,
+    failed: bool,
+    every: bool,
+) -> Option<(&'static str, String)> {
+    let code = if took >= SLOW_CALL {
+        "slow_tool"
+    } else if every {
+        "tool_call"
+    } else {
+        return None;
+    };
+    let outcome = if failed { "error" } else { "ok" };
+    Some((
+        code,
+        format!("{tool} took {} ms ({outcome})", took.as_millis()),
+    ))
+}
+
+pub(super) fn record_call(tool: &str, took: Duration, failed: bool) {
+    let every = std::env::var_os(LOG_CALLS_ENV).is_some_and(|v| !v.is_empty() && v != "0");
+    if let Some((code, message)) = call_entry(tool, took, failed, every) {
+        mosaic_core::diag::record("mcp", code, &message);
+    }
+}
+
 /// rmcp reports dropped or unreadable messages and transport errors only through `tracing`. This
 /// prints warnings and errors to stderr, which MCP clients keep in their server logs (stdout
 /// carries the protocol).

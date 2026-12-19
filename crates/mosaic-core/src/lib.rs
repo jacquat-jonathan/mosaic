@@ -38,6 +38,7 @@ pub mod validate;
 pub mod vault;
 pub mod vault_id;
 pub mod vault_state;
+pub mod version;
 pub mod watch;
 pub mod workflow;
 pub mod workflow_approval;

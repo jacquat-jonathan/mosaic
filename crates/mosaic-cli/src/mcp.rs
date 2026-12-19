@@ -29,11 +29,13 @@ use std::time::{Duration, Instant};
 mod files;
 mod history;
 mod links;
+mod local;
 mod logging;
 mod planner;
 mod subscriptions;
 mod workflows;
 
+pub use local::{Local, ToolFailure, tools};
 use logging::internal_failure;
 pub use logging::log_warnings_to_stderr;
 
@@ -207,6 +209,9 @@ pub struct MosaicMcp {
     announced: Arc<std::sync::atomic::AtomicBool>,
     /// The MCP client's name, recorded with every change in the file history.
     actor: Arc<RwLock<Option<String>>>,
+    /// False for the command line's own in-process server (`Local`): its changes are the command
+    /// line's, with no client to name.
+    named: bool,
     /// This session's proposal token, kept across vault reopens (see `proposal_session_token`).
     proposal_session: String,
     /// Follow mode: the vault the app switched away from and the one it switched to, until the
@@ -273,6 +278,16 @@ pub fn open_for_agent(
     Ok(ws)
 }
 
+/// For the server's instructions: a warning when this server is older than the app, which a
+/// registration pointing at a separately installed `mosaic` can be.
+fn behind_note() -> Option<String> {
+    let app = mosaic_core::version::app_ahead()?;
+    Some(format!(
+        "Note: {}. Mention it to the person.\n\n",
+        mosaic_core::version::behind_note(&app)
+    ))
+}
+
 /// The app's watcher marks the index every 2 s; older than this, it isn't running.
 pub(crate) const APP_HEARTBEAT_AGE: Duration = Duration::from_secs(5);
 /// Calls closer together than this share one walk of the vault.
@@ -302,6 +317,7 @@ impl MosaicMcp {
             pinned,
             may_change,
             actor: Arc::new(RwLock::new(None)),
+            named: true,
             tool_router: Self::planner_router()
                 + Self::subscription_router()
                 + Self::files_router()
@@ -312,6 +328,12 @@ impl MosaicMcp {
             feeds: subscriptions::app_feeds(),
             last_sync: Default::default(),
         }
+    }
+
+    /// For the command line's in-process server: changes aren't stamped with a client's name.
+    fn unnamed(mut self) -> Self {
+        self.named = false;
+        self
     }
 
     /// Limits the server to these groups of tools (`--tools`): the others are neither listed nor
@@ -392,6 +414,9 @@ impl MosaicMcp {
     /// The MCP client's name, recorded with every change; a vault opened later picks it up in
     /// `workspace()`.
     fn remember_actor(&self, name: String) {
+        if !self.named {
+            return;
+        }
         if let Some(ws) = self.workspace() {
             ws.set_actor(&name);
         }
@@ -514,7 +539,8 @@ impl ServerHandler for MosaicMcp {
         let server = self.clone();
         let tool = request.name.to_string();
         let runtime = tokio::runtime::Handle::current();
-        contained(&tool, move || {
+        let started = Instant::now();
+        let answer = contained(&tool, move || {
             runtime.block_on(async {
                 let tcc =
                     rmcp::handler::server::tool::ToolCallContext::new(&server, request, context);
@@ -525,7 +551,14 @@ impl ServerHandler for MosaicMcp {
                 }
             })
         })
-        .await
+        .await;
+        let failed = match &answer {
+            Ok(CallToolResponse::Complete(done)) => done.is_error.unwrap_or(false),
+            Ok(_) => false,
+            Err(_) => true,
+        };
+        logging::record_call(&tool, started.elapsed(), failed);
+        answer
     }
 
     /// Every note as an MCP resource (`mosaic:///Folder/Note.md`), so clients can attach notes as
@@ -700,7 +733,10 @@ impl ServerHandler for MosaicMcp {
             .with_server_info(Implementation::new("mosaic", env!("CARGO_PKG_VERSION")))
             .with_instructions(format!(
                 "{}Tools for {which}: an Obsidian-compatible folder of Markdown notes, canvases, charts and diagrams that a human reads in the Mosaic app. Call vault_guide once for the conventions, and again with a topic (notes, canvas, workflows, planner) before that kind of work. Use vault-relative paths; read (or outline) before editing, prefer patch_file, and pass expected_hash to avoid overwriting the human's edits.{limited}",
-                self.mismatch_note().unwrap_or_default()
+                [self.mismatch_note(), behind_note()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<String>()
             ))
     }
 }

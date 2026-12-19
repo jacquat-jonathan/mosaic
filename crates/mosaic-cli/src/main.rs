@@ -1,8 +1,10 @@
 //! `mosaic`: command-line access to a Mosaic vault for people, scripts and AI agents, and
 //! `mosaic mcp` — the same operations as an MCP server over stdio.
 
+mod doctor;
 mod mcp;
 mod png;
+mod tool_cli;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -230,6 +232,62 @@ enum Cmd {
         /// The skill's folder. Default: `~/.claude/skills/mosaic`.
         #[arg(long, global = true)]
         dir: Option<PathBuf>,
+    },
+    /// The Board: tasks by column. Without an action, lists the open tasks.
+    #[command(args_conflicts_with_subcommands = true)]
+    Board {
+        #[command(subcommand)]
+        action: Option<tool_cli::BoardCmd>,
+        /// Also list done and archived tasks (with `epics`: archived epics).
+        #[arg(long, global = true)]
+        all: bool,
+    },
+    /// The to-do list. Without an action, lists what is left to do.
+    #[command(args_conflicts_with_subcommands = true)]
+    Todo {
+        #[command(subcommand)]
+        action: Option<tool_cli::TodoCmd>,
+        /// Also list ticked-off to-dos.
+        #[arg(long)]
+        all: bool,
+    },
+    /// The calendar: events, scheduled work and due dates by day (default: today and the 6 days
+    /// after).
+    #[command(args_conflicts_with_subcommands = true)]
+    Calendar {
+        #[command(subcommand)]
+        action: Option<tool_cli::CalendarCmd>,
+        /// First day, YYYY-MM-DD.
+        from: Option<String>,
+        /// Last day, inclusive.
+        to: Option<String>,
+    },
+    /// The search index's health. `mosaic index rebuild` starts it over from the files.
+    Index {
+        #[command(subcommand)]
+        action: Option<tool_cli::IndexCmd>,
+    },
+    /// Moves whose links weren't all rewritten, and finishing them.
+    Links {
+        #[command(subcommand)]
+        action: tool_cli::LinksCmd,
+    },
+    /// Run any of the MCP server's tools: `mosaic call list_planner_epics`, or with arguments,
+    /// `mosaic call set_task '{"path":"Notes/Plan.md","line":4,"done":true}'`.
+    Call {
+        /// A tool's name, from `mosaic tools`.
+        tool: String,
+        /// The tool's arguments as a JSON object, or `-` to read them from stdin.
+        arguments: Option<String>,
+    },
+    /// List the tools `mosaic call` runs, or describe one and its arguments.
+    Tools { name: Option<String> },
+    /// Check this computer's Mosaic setup: versions, the vault, the search index, AI connections.
+    Doctor,
+    /// Print a shell completion script: `mosaic completions zsh > ~/.zfunc/_mosaic`.
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
     },
     #[command(hide = true)]
     SwapApps { staged: PathBuf, installed: PathBuf },
@@ -525,22 +583,39 @@ fn main() {
     mosaic_core::diag::install_panic_hook(None);
     if matches!(cli.cmd, Cmd::Mcp { .. }) {
         mcp::log_warnings_to_stderr();
+    } else {
+        quiet_on_closed_pipe();
     }
     if let Err(e) = run(cli) {
+        // A tool's own error (`mosaic call` and the commands built on tools).
+        let tool = e.downcast_ref::<mcp::ToolFailure>();
         if json {
-            let body = match e.downcast_ref::<Error>() {
-                Some(core) => serde_json::to_value(core).unwrap_or_default(),
-                None => serde_json::json!({ "code": "error", "message": e.to_string() }),
+            let body = match (e.downcast_ref::<Error>(), tool) {
+                (Some(core), _) => serde_json::to_value(core).unwrap_or_default(),
+                (None, Some(tool)) => tool.body.clone(),
+                (None, None) => serde_json::json!({ "code": "error", "message": e.to_string() }),
             };
             eprintln!("{body}");
         } else {
             eprintln!("mosaic: {e:#}");
         }
-        std::process::exit(match e.downcast_ref::<Error>() {
-            Some(Error::NotFound(_)) => 2,
-            Some(Error::Conflict { .. }) => 3,
+        std::process::exit(match (e.downcast_ref::<Error>(), tool) {
+            (Some(Error::NotFound(_)), _) => 2,
+            (Some(Error::Conflict { .. }), _) => 3,
+            (None, Some(tool)) => tool.exit_code(),
             _ => 1,
         });
+    }
+}
+
+/// `mosaic tools | head`: the reader closing the pipe ends the command, as for any Unix tool.
+/// Rust ignores SIGPIPE by default, which would turn it into a panic (and a line in the crash log).
+/// The MCP server keeps Rust's default: its client going away is an error it reports.
+fn quiet_on_closed_pipe() {
+    #[cfg(unix)]
+    // SAFETY: resets one signal to its default handler, before any thread starts.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }
 
@@ -620,6 +695,22 @@ fn run(cli: Cli) -> Result<()> {
         print!("{}", guide(topic.as_deref())?);
         return Ok(());
     }
+    if let Cmd::Tools { name } = &cli.cmd {
+        return tool_cli::tools(name.as_deref(), cli.json);
+    }
+    if let Cmd::Completions { shell } = &cli.cmd {
+        use clap::CommandFactory;
+        clap_complete::generate(
+            *shell,
+            &mut Cli::command(),
+            "mosaic",
+            &mut std::io::stdout(),
+        );
+        return Ok(());
+    }
+    if matches!(cli.cmd, Cmd::Doctor) {
+        return doctor::run(cli.vault, cli.json);
+    }
     let mode = if cli.vault.is_some() {
         mcp::VaultMode::Pinned
     } else {
@@ -634,6 +725,13 @@ fn run(cli: Cli) -> Result<()> {
             .map_err(Error::Invalid)?;
         return serve_mcp(cli.vault, mode, cli.may_change, toolsets);
     }
+    // A `mosaic` older than the app (a separately installed copy): said once, where a person reads
+    // it. Not with --json, whose stderr scripts read.
+    if !cli.json
+        && let Some(app) = mosaic_core::version::app_ahead()
+    {
+        eprintln!("mosaic: {}.", mosaic_core::version::behind_note(&app));
+    }
     let root = vault_path(cli.vault)?;
     // `mcp` returned above, so everything below runs as the command line.
     let mut ws = Workspace::open(&root)
@@ -647,6 +745,11 @@ fn run(cli: Cli) -> Result<()> {
     // `PROPOSAL_SESSION_ENV`).
     ws = ws.with_proposal_session(&mosaic_core::api::proposal_session_token());
     let json = cli.json;
+    if tool_cli::handles(&cli.cmd) {
+        // These run the MCP server's own tools, which keep the index fresh themselves.
+        let restricted = (!cli.may_change.is_empty()).then_some(cli.may_change);
+        return tool_cli::run(cli.cmd, ws, root, restricted, json);
+    }
     // The index is shared with the app (WAL). While the app's watcher keeps it current the command
     // reads it as it is; otherwise an incremental sync picks up what changed (a walk of the vault).
     let needs_index = matches!(
@@ -1087,6 +1190,13 @@ fn run(cli: Cli) -> Result<()> {
             serde_json::to_string_pretty(p).expect("preferences")
         }),
         Cmd::Guide { .. } => unreachable!(),
+        Cmd::Tools { .. } | Cmd::Completions { .. } | Cmd::Doctor => unreachable!("handled above"),
+        Cmd::Call { .. }
+        | Cmd::Board { .. }
+        | Cmd::Todo { .. }
+        | Cmd::Calendar { .. }
+        | Cmd::Index { .. }
+        | Cmd::Links { .. } => unreachable!("run by tool_cli"),
         Cmd::Skill { .. } => unreachable!("handled above"),
         Cmd::Backup { .. } => unreachable!(),
         Cmd::SwapApps { .. } => unreachable!(),
@@ -1120,5 +1230,86 @@ mod may_change_tests {
     fn a_may_change_entry_starting_with_a_hyphen_is_a_value() {
         let cli = Cli::try_parse_from(["mosaic", "--may-change=-archive", "mcp"]).unwrap();
         assert_eq!(cli.may_change, ["-archive"]);
+    }
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+    use clap::CommandFactory;
+    use std::collections::BTreeMap;
+
+    /// The table in docs/MCP_COVERAGE.md between the `cli` markers: tool name → the cell that says
+    /// how a terminal reaches it.
+    fn table() -> BTreeMap<String, String> {
+        let doc = include_str!("../../../docs/MCP_COVERAGE.md");
+        let start = doc.find("<!-- cli:start -->").expect("cli:start marker");
+        let end = doc.find("<!-- cli:end -->").expect("cli:end marker");
+        doc[start..end]
+            .lines()
+            .filter_map(|line| {
+                let mut cells = line.trim().trim_matches('|').split('|').map(str::trim);
+                let tool = cells.next()?.strip_prefix('`')?.strip_suffix('`')?;
+                Some((tool.to_string(), cells.next()?.to_string()))
+            })
+            .collect()
+    }
+
+    /// Whether `mosaic <words…>` is a command in the clap tree.
+    fn is_command(words: &str) -> bool {
+        let mut at = Cli::command();
+        for word in words.split_whitespace() {
+            match at.find_subcommand(word) {
+                Some(next) => at = next.clone(),
+                None => return false,
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn every_mcp_tool_has_a_command_or_a_reason() {
+        let table = table();
+        let tools: Vec<String> = mcp::tools().iter().map(|t| t.name.to_string()).collect();
+        let missing: Vec<&String> = tools.iter().filter(|t| !table.contains_key(*t)).collect();
+        assert!(
+            missing.is_empty(),
+            "MCP tools with no row in docs/MCP_COVERAGE.md's command-line table: {missing:?}. \
+             Give each a `mosaic …` command, or `mosaic call` with the reason in parentheses."
+        );
+        let unknown: Vec<&String> = table.keys().filter(|t| !tools.contains(t)).collect();
+        assert!(
+            unknown.is_empty(),
+            "rows for tools that don't exist: {unknown:?}"
+        );
+
+        for (tool, cell) in &table {
+            let command = cell
+                .strip_prefix("`mosaic ")
+                .and_then(|rest| rest.split_once('`'))
+                .unwrap_or_else(|| {
+                    panic!("{tool}: the cell must start with `mosaic …`, got {cell:?}")
+                });
+            let (words, after) = command;
+            assert!(
+                is_command(words),
+                "{tool}: `mosaic {words}` isn't a command"
+            );
+            if words == "call" {
+                let reason = after.trim();
+                assert!(
+                    reason.starts_with('(') && reason.ends_with(')') && reason.len() > 12,
+                    "{tool}: a `mosaic call` row says why it has no command of its own, in parentheses"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_guard_would_catch_a_command_that_doesnt_exist() {
+        assert!(is_command("board add"));
+        assert!(is_command("index"));
+        assert!(!is_command("board nope"));
+        assert!(!is_command("nope"));
     }
 }

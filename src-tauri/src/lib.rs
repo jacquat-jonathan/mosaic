@@ -1360,6 +1360,7 @@ pub fn run() {
         })
         .setup(|app| {
             update::clean_up_after_earlier_runs();
+            mosaic_core::version::record_app_version();
             #[cfg(target_os = "macos")]
             menu::install(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {

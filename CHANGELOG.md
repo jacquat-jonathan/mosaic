@@ -4,10 +4,14 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **AI: Mosaic takes less of the AI's memory:** the guide Mosaic gives AI apps now comes in parts: the rules every session needs (a fifth of the whole), then one topic at a time (notes, canvases, workflows, Board and calendar) when the AI gets to that kind of work. The AI can also read one section or a few lines of a long note instead of all of it, read several files in one request, and page through search results.
+- **AI: choose which tools Claude gets:** **AI › Connections** has four switches (Notes and files, Board and to-dos, Calendar, Agents and workflows). Turn off the groups you don't use with Claude and it loads far fewer tool descriptions into each session: notes alone is about a third of everything. The Claude Code command and **Add Mosaic to Claude Desktop** follow your choice; run or save the setup again after changing it. From a terminal: `mosaic mcp --tools notes,planner`.
+- **AI: a Mosaic skill for Claude Code:** **AI › Connections › Skill for Claude Code** installs a skill that teaches Claude Code how to work in your vault and costs a session one line until it is used. It works with the Mosaic connection or with the `mosaic` command alone, and **Update the skill** appears when a newer Mosaic ships a newer guide. Also available as `mosaic skill install`, and as the `mosaic` plugin (`/plugin install mosaic@mosaic`).
+- **`mosaic` command:** `mosaic read` takes `--heading` or `--lines` for part of a note, `mosaic search` takes `--offset`, and `mosaic guide <topic>` prints one part of the guide for AI agents.
 - **Faster start:** Mosaic loads about a third less code before its window appears. The PDF engine, the canvas editor, the Board, Calendar, to-do list, Settings, graph, chat and activity views now load the first time you open one.
 - **Tags and graph keep up without flicker:** the Tags list stays on screen while it updates instead of flashing "Loading tags…" after every save, and Tags and the graph update once you pause typing, not on each save. Neither updates while Mosaic's window is hidden; they catch up when you come back.
 - **`mosaic` commands answer sooner while Mosaic is open:** `mosaic search`, `query`, `tags`, `backlinks` and the other commands that use the search index no longer re-read the whole vault first when the app is open on it and keeping the index current.
-- **AI tools say what they do:** each of the 112 tools Mosaic gives AI apps now has a title and says whether it only reads, whether it removes or overwrites something, and whether it reaches the internet, so an AI app can tell you what a call does before running it.
+- **AI tools say what they do:** each of the tools Mosaic gives AI apps now has a title and says whether it only reads, whether it removes or overwrites something, and whether it reaches the internet, so an AI app can tell you what a call does before running it.
 
 ## 1.2.0 — 2026-12-17
 

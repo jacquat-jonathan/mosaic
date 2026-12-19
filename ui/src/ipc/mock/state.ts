@@ -16,7 +16,7 @@ import type {
   Version,
   TemplateConfig,
 } from "../types";
-import type { commands, DesktopState } from "../bindings";
+import type { commands, DesktopState, SkillStatus, Toolset } from "../bindings";
 
 export type MockVersion = Version & { content: string | null };
 
@@ -87,6 +87,8 @@ class MockState {
   readonly hiddenFiles = new Map<string, string>();
   readonly vaultPreferences = new Map<string, Record<string, unknown>>();
   mockDesktopState: DesktopState = { state: "not-configured" };
+  mockDesktopTools: Toolset[] = [];
+  mockSkillState: SkillStatus["state"] = "missing";
   commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
 }
 /** The mock's state, shared by every mock module. */

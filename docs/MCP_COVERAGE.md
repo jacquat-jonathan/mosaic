@@ -64,7 +64,7 @@ per write:
 
 | Class | Tools | Without `--may-change` | With `--may-change` |
 |---|---|---|---|
-| Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
+| Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_files`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
 | Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
 | Empty folder | `create_folder` (and the destination `move_files` makes) | Direct, unless the folder is read-only or in review: **refused**, since an empty folder can't be proposed (a proposed file brings its folder when accepted) | Direct only inside the listed paths; elsewhere **refused** |
 | Derived index | `rebuild_index` | Direct | Direct (no scope) |
@@ -434,6 +434,9 @@ names in Notes are proposals for the slice, not commitments.
 | `write_claude_desktop_config` | excluded (AI client setup; writes outside the vault) | |
 | `remove_claude_desktop_entry` | excluded (AI client setup; writes outside the vault) | |
 | `test_mcp_connection` | excluded (AI client setup: starts this MCP server to check it) | |
+| `skill_status` | excluded (AI client setup: reads Claude Code's skills folder; CLI `mosaic skill status`) | |
+| `install_skill` | excluded (AI client setup; writes outside the vault; CLI `mosaic skill install`) | |
+| `remove_skill` | excluded (AI client setup; writes outside the vault; CLI `mosaic skill remove`) | |
 | `update_status` | excluded (app updates) | |
 | `check_updates` | excluded (app updates) | |
 | `start_update` | excluded (app updates) | |
@@ -456,7 +459,8 @@ MCP tools with no Tauri command of their own (the guard test checks that every t
 file):
 
 <!-- mcp-only:start -->
-- `vault_guide`: the agent guide (`docs/AGENTS.md`).
+- `vault_guide`: the agent guide (`docs/AGENTS.md`), by topic.
+- `read_files`: several files in one call; the app reads them one at a time with `read_file`.
 - `planner_task_history`: one task's activity; the app reads it through `planner_activity`.
 - `withdraw_proposal`: an agent takes back its own proposal.
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.

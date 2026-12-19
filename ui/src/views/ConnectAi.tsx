@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Copy, Terminal, X } from "lucide-react";
-import { Badge, Button, IconButton, Notice, SettingRow } from "../design-system/components";
+import { Badge, Button, IconButton, Notice, SettingRow, Switch } from "../design-system/components";
 import { api } from "../ipc/api";
 import {
   errorMessage,
@@ -9,11 +9,13 @@ import {
   type CliInfo,
   type DesktopStatus,
   type ProbeResult,
+  type SkillStatus,
+  type Toolset,
 } from "../ipc/types";
 import { pathKey } from "../state/runOn";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
-import { aiSetup, problemText, removeCommand } from "../aiSetup";
+import { aiSetup, ALL_TOOLSETS, problemText, removeCommand, TOOLSETS, toolsFlag } from "../aiSetup";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./connectionsSettings.css";
 
@@ -295,17 +297,149 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
     </>
   );
 }
+/** Which groups of tools the setup below offers Claude. One group always stays on. */
+function ToolChoice({ tools, onChange }: { tools: readonly Toolset[]; onChange: (tools: Toolset[]) => void }) {
+  const id = useId();
+  return (
+    <section className="connection-tools" aria-label="Tools Claude gets">
+      <p className="mds-hint connection-note">
+        Claude loads the description of every tool it is offered into each session, before your first question. Turn off
+        the groups you don't use with Claude to leave it more room. The setup below follows your choice: run or save it
+        again after changing it.
+      </p>
+      {TOOLSETS.map((set) => {
+        const on = tools.includes(set.id);
+        return (
+          <SettingRow
+            key={set.id}
+            label={set.label}
+            hint={set.hint}
+            controlId={`${id}-${set.id}`}
+            hintId={`${id}-${set.id}-hint`}
+          >
+            <Switch
+              id={`${id}-${set.id}`}
+              label={set.label}
+              aria-describedby={`${id}-${set.id}-hint`}
+              checked={on}
+              disabled={on && tools.length === 1}
+              onCheckedChange={(next) =>
+                onChange(ALL_TOOLSETS.filter((other) => (other === set.id ? next : tools.includes(other))))
+              }
+            />
+          </SettingRow>
+        );
+      })}
+    </section>
+  );
+}
+
+function skillSummary(status: SkillStatus) {
+  switch (status.state) {
+    case "current":
+      return `Installed in ${status.path}.`;
+    case "missing":
+      return "Not installed.";
+    case "outdated":
+      return `The copy in ${status.path} is not this version's: an older Mosaic wrote it, or it was edited. Updating replaces it.`;
+  }
+}
+
+/** The `mosaic` skill for Claude Code: installed, updated and removed in the person's skills folder. */
+function SkillSetup() {
+  const [status, setStatus] = useState<SkillStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void api.skillStatus().then(
+      (next) => {
+        if (active) setStatus(next);
+      },
+      (cause) => {
+        if (active) setError(errorMessage(cause));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  const change = async (action: "install" | "remove") => {
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await (action === "install" ? api.installSkill() : api.removeSkill()));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="connection-skill" aria-label="Skill for Claude Code">
+      <p className="connection-note">
+        <strong>Skill for Claude Code</strong> (optional)
+      </p>
+      <p className="mds-hint connection-note">
+        Teaches Claude Code how to work in a vault: the rules that prevent damage, and Mosaic's guide by topic, read
+        only when the work needs it. Until Claude uses it, it costs a session one line. It works with the connection
+        above, or with the <code>mosaic</code> command alone.
+      </p>
+      {status && (
+        <div className="connection-cli-status connection-skill-status" role="status">
+          {status.state === "current" && <Badge>Installed</Badge>}
+          <span>{skillSummary(status)}</span>
+        </div>
+      )}
+      {status && (
+        <div className="connection-actions">
+          {status.state !== "current" && (
+            <Button variant="secondary" disabled={busy} onClick={() => void change("install")}>
+              {busy ? "Saving…" : status.state === "outdated" ? "Update the skill" : "Install the skill"}
+            </Button>
+          )}{" "}
+          {status.state !== "missing" && (
+            <Button variant="secondary" disabled={busy} onClick={() => void change("remove")}>
+              Remove the skill
+            </Button>
+          )}
+        </div>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      <p className="mds-hint connection-note">
+        Installing and updating replace the skill's own files (<code>SKILL.md</code> and <code>reference/</code>), so
+        edits you made to them are lost; anything else in the folder is kept. If you installed the <code>mosaic</code>{" "}
+        plugin from the marketplace instead, skip this: Claude Code would list the skill twice.
+      </p>
+    </section>
+  );
+}
+
+function sameSets(a: readonly Toolset[], b: readonly Toolset[]) {
+  return a.length === b.length && a.every((set) => b.includes(set));
+}
+
+/** The sets a configured Desktop entry offers; an entry without `--tools` offers them all. */
+function desktopTools(status: DesktopStatus): readonly Toolset[] {
+  return status.tools.length > 0 ? status.tools : ALL_TOOLSETS;
+}
+
 /** Sections 2 and 3: Claude Code and Claude Desktop, with what's registered now and a live check. */
 function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boolean; name: string }) {
   const [status, setStatus] = useState<AiSetupStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [tools, setTools] = useState<Toolset[]>([...ALL_TOOLSETS]);
+  // Once the person has chosen, what Claude Desktop happens to have no longer sets the switches.
+  const chosen = useRef(false);
   useEffect(() => {
     let active = true;
     setStatusError(null);
     void api.aiSetupStatus().then(
       (next) => {
-        if (active) setStatus(next);
+        if (!active) return;
+        setStatus(next);
+        if (!chosen.current && next.desktop?.state.state === "configured") setTools([...desktopTools(next.desktop)]);
       },
       (cause) => {
         if (active) setStatusError(errorMessage(cause));
@@ -315,7 +449,7 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
       active = false;
     };
   }, [revision, info?.path]);
-  const { claudeCode, desktop } = aiSetup(info);
+  const { claudeCode, desktop } = aiSetup(info, tools);
   if (loading) return null;
   if (!claudeCode || !desktop) {
     return (
@@ -331,6 +465,13 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
   const conflicts = (status?.claude_code ?? []).filter((reg) => reg.problems.length > 0);
   return (
     <>
+      <ToolChoice
+        tools={tools}
+        onChange={(next) => {
+          chosen.current = true;
+          setTools(next);
+        }}
+      />
       <h2>2 · Claude Code</h2>
       <p className="mds-hint connection-note">
         Recommended: available in all your projects, private to your user account. It follows the vault selected in
@@ -378,10 +519,12 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
           })}
         </section>
       )}
+      <SkillSetup />
       <h2>3 · Claude Desktop</h2>
       <DesktopSetup
         status={status?.desktop ?? null}
         json={desktop}
+        tools={tools}
         onChange={(desktopStatus) =>
           setStatus((current) => (current ? { ...current, desktop: desktopStatus } : current))
         }
@@ -401,8 +544,14 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
 
 function desktopSummary(status: DesktopStatus) {
   switch (status.state.state) {
-    case "configured":
-      return "Mosaic is set up in Claude Desktop.";
+    case "configured": {
+      const sets = desktopTools(status);
+      return toolsFlag(sets) === null
+        ? "Mosaic is set up in Claude Desktop."
+        : `Mosaic is set up in Claude Desktop with: ${TOOLSETS.filter((set) => sets.includes(set.id))
+            .map((set) => set.label)
+            .join(", ")}.`;
+    }
     case "missing":
       return "Claude Desktop has no settings file yet. Adding Mosaic creates it.";
     case "not-configured":
@@ -417,11 +566,13 @@ function desktopSummary(status: DesktopStatus) {
 function DesktopSetup({
   status,
   json,
+  tools,
   onChange,
   onRefresh,
 }: {
   status: DesktopStatus | null;
   json: string;
+  tools: readonly Toolset[];
   onChange: (status: DesktopStatus) => void;
   onRefresh: () => void;
 }) {
@@ -429,14 +580,16 @@ function DesktopSetup({
   const [error, setError] = useState<string | null>(null);
   const [written, setWritten] = useState(false);
   const state = status?.state.state;
-  const canWrite = state === "missing" || state === "not-configured" || state === "different";
+  // Set up, but with other groups of tools than the switches above now ask for.
+  const stale = state === "configured" && status !== null && !sameSets(desktopTools(status), tools);
+  const canWrite = state === "missing" || state === "not-configured" || state === "different" || stale;
   const canRemove = state === "configured" || state === "different";
   const [removed, setRemoved] = useState(false);
   const change = async (action: "write" | "remove") => {
     setBusy(true);
     setError(null);
     try {
-      onChange(await (action === "write" ? api.writeClaudeDesktopConfig() : api.removeClaudeDesktopEntry()));
+      onChange(await (action === "write" ? api.writeClaudeDesktopConfig([...tools]) : api.removeClaudeDesktopEntry()));
       setWritten(action === "write");
       setRemoved(action === "remove");
     } catch (cause) {
@@ -455,6 +608,11 @@ function DesktopSetup({
           <span>{desktopSummary(status)}</span>
         </div>
       )}
+      {stale && (
+        <p className="mds-hint connection-note">
+          Your choice of tools above differs from what Claude Desktop has. Update it to apply your choice.
+        </p>
+      )}
       {canWrite && (
         <>
           <p className="mds-hint connection-note">
@@ -465,7 +623,7 @@ function DesktopSetup({
             <Button variant="secondary" disabled={busy} onClick={() => void write()}>
               {busy
                 ? "Saving…"
-                : state === "different"
+                : state === "different" || stale
                   ? "Update Mosaic in Claude Desktop"
                   : "Add Mosaic to Claude Desktop"}
             </Button>
@@ -491,7 +649,7 @@ function DesktopSetup({
           </Button>
         </div>
       )}
-      {written && state === "configured" && (
+      {written && state === "configured" && !stale && (
         <p className="mds-hint connection-note" role="status">
           Saved. Open Claude Desktop again; Mosaic appears under “Connectors” in the chat box.
         </p>

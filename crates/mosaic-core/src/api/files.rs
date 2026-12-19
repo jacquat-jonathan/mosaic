@@ -71,6 +71,53 @@ impl FileService {
         self.vault.read(&norm)
     }
 
+    /// `read`, cut to one section (`heading`) or a range of lines (`lines`, e.g. `40-80`). The
+    /// hash and size stay the whole file's, so `expected_hash` works after a partial read.
+    pub fn read_part(
+        &self,
+        path: &str,
+        heading: Option<&str>,
+        lines: Option<&str>,
+    ) -> Result<FileExcerpt> {
+        let mut file = self.read(path)?;
+        let part = match (heading, lines) {
+            (None, None) => None,
+            (Some(_), Some(_)) => {
+                return Err(Error::Invalid("give `heading` or `lines`, not both".into()));
+            }
+            (heading, lines) => {
+                let Some(text) = file.content.as_deref() else {
+                    return Err(Error::NotText(file.path));
+                };
+                let (text, part) = match (heading, lines) {
+                    (Some(heading), _) => {
+                        crate::excerpt::section(text, heading).map_err(|headings| {
+                            let known = if headings.is_empty() {
+                                "it has no headings".to_string()
+                            } else {
+                                let more = headings.len().saturating_sub(30);
+                                let mut shown = headings[..headings.len() - more].join(" · ");
+                                if more > 0 {
+                                    shown.push_str(&format!(" · … ({more} more)"));
+                                }
+                                format!("its headings: {shown}")
+                            };
+                            Error::NotFound(format!(
+                                "heading `{heading}` in {}; {known}",
+                                file.path
+                            ))
+                        })?
+                    }
+                    (None, Some(spec)) => crate::excerpt::lines(text, spec)?,
+                    (None, None) => unreachable!("handled above"),
+                };
+                file.content = Some(text);
+                Some(part)
+            }
+        };
+        Ok(FileExcerpt { file, part })
+    }
+
     /// A file's bytes as `read` sees it (any kind of file, an image too): a hidden path reads as
     /// "not found", and in a review folder your pending proposal is what you get.
     pub fn read_bytes(&self, path: &str) -> Result<Vec<u8>> {

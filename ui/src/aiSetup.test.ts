@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { aiSetup, removeCommand } from "./aiSetup";
+import { aiSetup, removeCommand, toolsFlag } from "./aiSetup";
 
 const REPLACE = "claude mcp remove --scope user mosaic >/dev/null 2>&1; ";
 
@@ -40,4 +40,16 @@ test("local and project registrations get a removal command run in their folder"
     "cd /code/app && claude mcp remove --scope project mosaic",
   );
   expect(removeCommand({ scope: "user", project: null, entry, problems: ["pins-vault"] })).toBeNull();
+});
+
+test("a limited setup names its groups of tools after `--`, in one order whatever order they were chosen in", () => {
+  const info = { path: "/Applications/Mosaic.app/Contents/MacOS/mosaic", link: "unused", installed: true };
+  const setup = aiSetup(info, ["workflows", "notes"]);
+  expect(setup.claudeCode).toBe(
+    `${REPLACE}claude mcp add --scope user mosaic -- /Applications/Mosaic.app/Contents/MacOS/mosaic mcp --tools notes,workflows`,
+  );
+  expect(JSON.parse(setup.desktop ?? "").mcpServers.mosaic.args).toEqual(["mcp", "--tools", "notes,workflows"]);
+  // Every group is the plain command: no flag to keep in step with future groups.
+  expect(toolsFlag(["calendar", "planner", "notes", "workflows"])).toBeNull();
+  expect(aiSetup(info, ["calendar", "planner", "notes", "workflows"])).toEqual(aiSetup(info));
 });

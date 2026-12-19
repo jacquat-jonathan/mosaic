@@ -10,10 +10,12 @@ import { ConnectAiSection } from "./ConnectAi";
 
 let stored: AgentRule[];
 const DESKTOP_PATH = "/Users/me/Library/Application Support/Claude/claude_desktop_config.json";
+const SKILL_PATH = "/Users/me/.claude/skills/mosaic";
 let setupStatus: AiSetupStatus;
 beforeEach(() => {
-  setupStatus = { desktop: { path: DESKTOP_PATH, state: { state: "not-configured" } }, claude_code: [] };
+  setupStatus = { desktop: { path: DESKTOP_PATH, state: { state: "not-configured" }, tools: [] }, claude_code: [] };
   vi.spyOn(api, "aiSetupStatus").mockImplementation(async () => setupStatus);
+  vi.spyOn(api, "skillStatus").mockResolvedValue({ path: SKILL_PATH, state: "missing" });
   stored = [{ path: "Projects", access: "review" }];
   useVault.setState({
     vault: { root: "/vault", name: "Vault", history_warning: null },
@@ -169,6 +171,7 @@ test("Claude Desktop is set up from the app, showing the real config path", asyn
   const write = vi.spyOn(api, "writeClaudeDesktopConfig").mockResolvedValue({
     path: DESKTOP_PATH,
     state: { state: "configured" },
+    tools: ["notes", "planner", "calendar", "workflows"],
   });
   render(<ConnectAiSection />);
   await screen.findByText("Mosaic isn't in Claude Desktop's settings yet.");
@@ -183,7 +186,11 @@ test("Claude Desktop is set up from the app, showing the real config path", asyn
 test("an older Desktop setup can be updated, and a write failure is shown", async () => {
   const user = userEvent.setup();
   setupStatus = {
-    desktop: { path: DESKTOP_PATH, state: { state: "different", entry: { command: "mosaic", args: ["mcp"] } } },
+    desktop: {
+      path: DESKTOP_PATH,
+      state: { state: "different", entry: { command: "mosaic", args: ["mcp"] } },
+      tools: [],
+    },
     claude_code: [],
   };
   vi.spyOn(api, "writeClaudeDesktopConfig").mockRejectedValue(new Error("Permission denied"));
@@ -195,10 +202,18 @@ test("an older Desktop setup can be updated, and a write failure is shown", asyn
 
 test("Mosaic can be removed from Claude Desktop", async () => {
   const user = userEvent.setup();
-  setupStatus = { desktop: { path: DESKTOP_PATH, state: { state: "configured" } }, claude_code: [] };
+  setupStatus = {
+    desktop: {
+      path: DESKTOP_PATH,
+      state: { state: "configured" },
+      tools: ["notes", "planner", "calendar", "workflows"],
+    },
+    claude_code: [],
+  };
   const remove = vi.spyOn(api, "removeClaudeDesktopEntry").mockResolvedValue({
     path: DESKTOP_PATH,
     state: { state: "not-configured" },
+    tools: [],
   });
   render(<ConnectAiSection />);
   await user.click(await screen.findByRole("button", { name: "Remove Mosaic from Claude Desktop" }));
@@ -268,4 +283,93 @@ test("without a bundled command no broken setup is offered", async () => {
   await screen.findByText(/which this build doesn't include/);
   expect(screen.queryByRole("region", { name: "Run once in any terminal — all your projects" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
+});
+
+test("turning off groups of tools changes the Claude Code command and what Claude Desktop gets", async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(api, "writeClaudeDesktopConfig").mockResolvedValue({
+    path: DESKTOP_PATH,
+    state: { state: "configured" },
+    tools: ["notes", "workflows"],
+  });
+  render(<ConnectAiSection />);
+  const command = await screen.findByRole("region", { name: "Run once in any terminal — all your projects" });
+  // Every group is on at first: the plain command, with no flag.
+  expect(within(command).getByText(/-- \/Applications\/Mosaic\.app\/mosaic mcp$/)).toBeTruthy();
+  const group = screen.getByRole("region", { name: "Tools Claude gets" });
+  await user.click(within(group).getByRole("switch", { name: "Calendar" }));
+  await user.click(within(group).getByRole("switch", { name: "Board and to-dos" }));
+  // The flag comes after `--`, so it reaches `mosaic mcp` rather than `claude`.
+  expect(within(command).getByText(/-- \/Applications\/Mosaic\.app\/mosaic mcp --tools notes,workflows$/)).toBeTruthy();
+  const byHand = screen.getByRole("region", { name: `Or add by hand to ${DESKTOP_PATH}` });
+  expect(byHand.textContent).toContain('"--tools"');
+  expect(byHand.textContent).toContain('"notes,workflows"');
+  await user.click(screen.getByRole("button", { name: "Add Mosaic to Claude Desktop" }));
+  expect(write).toHaveBeenCalledWith(["notes", "workflows"]);
+  await screen.findByText("Mosaic is set up in Claude Desktop with: Notes and files, Agents and workflows.");
+  expect(screen.queryByRole("button", { name: "Update Mosaic in Claude Desktop" })).toBeNull();
+});
+
+test("the last group of tools cannot be turned off", async () => {
+  const user = userEvent.setup();
+  render(<ConnectAiSection />);
+  const group = await screen.findByRole("region", { name: "Tools Claude gets" });
+  for (const name of ["Notes and files", "Board and to-dos", "Calendar"]) {
+    await user.click(within(group).getByRole("switch", { name }));
+  }
+  const last = within(group).getByRole("switch", { name: "Agents and workflows" });
+  expect(last).toHaveProperty("disabled", true);
+  expect(last.getAttribute("aria-checked")).toBe("true");
+});
+
+test("a limited Claude Desktop setup sets the switches, and a new choice offers an update", async () => {
+  const user = userEvent.setup();
+  setupStatus = {
+    desktop: { path: DESKTOP_PATH, state: { state: "configured" }, tools: ["notes"] },
+    claude_code: [],
+  };
+  const write = vi.spyOn(api, "writeClaudeDesktopConfig").mockResolvedValue({
+    path: DESKTOP_PATH,
+    state: { state: "configured" },
+    tools: ["notes", "calendar"],
+  });
+  render(<ConnectAiSection />);
+  await screen.findByText("Mosaic is set up in Claude Desktop with: Notes and files.");
+  const group = screen.getByRole("region", { name: "Tools Claude gets" });
+  const calendar = within(group).getByRole("switch", { name: "Calendar" });
+  expect(calendar.getAttribute("aria-checked")).toBe("false");
+  expect(within(group).getByRole("switch", { name: "Notes and files" }).getAttribute("aria-checked")).toBe("true");
+  // In step with what Claude Desktop has: nothing to update.
+  expect(screen.queryByRole("button", { name: "Update Mosaic in Claude Desktop" })).toBeNull();
+  await user.click(calendar);
+  expect(screen.getByText(/differs from what Claude Desktop has/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Update Mosaic in Claude Desktop" }));
+  expect(write).toHaveBeenCalledWith(["notes", "calendar"]);
+  await screen.findByText("Mosaic is set up in Claude Desktop with: Notes and files, Calendar.");
+  expect(screen.queryByText(/differs from what Claude Desktop has/)).toBeNull();
+});
+
+test("the skill for Claude Code is installed, updated and removed from the app", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.skillStatus).mockResolvedValue({ path: SKILL_PATH, state: "outdated" });
+  const install = vi
+    .spyOn(api, "installSkill")
+    .mockRejectedValueOnce(new Error("Permission denied"))
+    .mockResolvedValue({ path: SKILL_PATH, state: "current" });
+  const remove = vi.spyOn(api, "removeSkill").mockResolvedValue({ path: SKILL_PATH, state: "missing" });
+  render(<ConnectAiSection />);
+  const skill = await screen.findByRole("region", { name: "Skill for Claude Code" });
+  await within(skill).findByText(/is not this version's/);
+  await user.click(within(skill).getByRole("button", { name: "Update the skill" }));
+  expect(await within(skill).findByRole("alert")).toHaveProperty("textContent", "Permission denied");
+  await user.click(within(skill).getByRole("button", { name: "Update the skill" }));
+  await within(skill).findByText(`Installed in ${SKILL_PATH}.`);
+  expect(install).toHaveBeenCalledTimes(2);
+  expect(within(skill).queryByRole("alert")).toBeNull();
+  expect(within(skill).queryByRole("button", { name: /Update|Install/ })).toBeNull();
+  await user.click(within(skill).getByRole("button", { name: "Remove the skill" }));
+  await within(skill).findByText("Not installed.");
+  expect(remove).toHaveBeenCalledOnce();
+  expect(within(skill).getByRole("button", { name: "Install the skill" })).toBeTruthy();
+  expect(within(skill).queryByRole("button", { name: "Remove the skill" })).toBeNull();
 });

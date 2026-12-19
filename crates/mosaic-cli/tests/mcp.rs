@@ -49,6 +49,30 @@ impl Client {
         may_change: &[&str],
         env: &[(&str, &str)],
     ) -> Self {
+        Self::start_args(vault, settings, cache, may_change, env, &[])
+    }
+
+    /// A server limited to some groups of tools: `mosaic mcp --tools <sets>`.
+    fn start_tools(vault: &std::path::Path, sets: &str) -> Self {
+        Self::start_args(
+            Some(vault),
+            &vault.join(".test-settings"),
+            &vault.join(".test-cache"),
+            &[],
+            &[],
+            &["--tools", sets],
+        )
+    }
+
+    /// `start_env` with arguments for the `mcp` command itself.
+    fn start_args(
+        vault: Option<&std::path::Path>,
+        settings: &std::path::Path,
+        cache: &std::path::Path,
+        may_change: &[&str],
+        env: &[(&str, &str)],
+        mcp_args: &[&str],
+    ) -> Self {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mosaic"));
         cmd.env_remove("MOSAIC_TESSERA_RUN");
         for (key, value) in env {
@@ -62,6 +86,7 @@ impl Client {
         }
         let mut child = cmd
             .arg("mcp")
+            .args(mcp_args)
             .env_remove("MOSAIC_VAULT")
             // Keep the test's index out of ~/Library/Caches.
             .env("MOSAIC_CACHE_DIR", cache)
@@ -165,10 +190,12 @@ fn fixture() -> tempfile::TempDir {
 
 /// The most bytes the tool list may put in a model's context: every tool's name, description and
 /// input schema as compact JSON. A client loads all of it into each session before the first
-/// question, so this is a ratchet. Measured at 90,310 for 112 tools; the rest is headroom for
-/// small wording changes. To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// question, so this is a ratchet. Measured at 91,773 for 113 tools; the rest is headroom for
+/// small wording changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
+/// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
+/// costs, and `--tools` now lets a client list a third of this.) To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 91_600;
+const TOOL_LIST_BUDGET_BYTES: usize = 93_100;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -215,6 +242,355 @@ fn the_tool_list_stays_within_its_context_budget() {
         total * 100 >= TOOL_LIST_BUDGET_BYTES * 90,
         "the MCP tool list shrank to {total} bytes: lower TOOL_LIST_BUDGET_BYTES \
          ({TOOL_LIST_BUDGET_BYTES}) to just above it"
+    );
+}
+
+/// The guide is read in parts: the start costs a fraction of the whole, and names the topics.
+#[test]
+fn the_guide_starts_small_and_gives_the_rest_by_topic() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (_, all) = c.call("vault_guide", json!({ "topic": "all" }));
+    let all = all.as_str().unwrap().to_string();
+    assert!(all.contains("## Ground rules") && all.contains("## Calendar subscriptions"));
+
+    let (err, start) = c.call("vault_guide", json!({}));
+    let start = start.as_str().unwrap().to_string();
+    assert!(!err);
+    assert!(start.contains("## Ground rules") && start.contains("## File types"));
+    assert!(!start.contains("## Canvases"), "the start holds a topic");
+    assert!(
+        start.len() * 4 < all.len(),
+        "{} of {}",
+        start.len(),
+        all.len()
+    );
+    for topic in ["notes", "canvas", "workflows", "planner"] {
+        assert!(
+            start.contains(&format!("- `{topic}`: ")),
+            "{topic} is not offered"
+        );
+        let (err, text) = c.call("vault_guide", json!({ "topic": topic }));
+        let text = text.as_str().unwrap();
+        assert!(!err, "{topic}: {text}");
+        assert!(
+            text.len() < all.len() / 2,
+            "{topic} is {} bytes",
+            text.len()
+        );
+        assert!(
+            !text.contains("## Ground rules"),
+            "{topic} repeats the start"
+        );
+    }
+    let (_, canvas) = c.call("vault_guide", json!({ "topic": "canvas" }));
+    assert!(
+        canvas
+            .as_str()
+            .unwrap()
+            .contains("## Canvases (JSON Canvas 1.0)")
+    );
+
+    let (err, refusal) = c.call("vault_guide", json!({ "topic": "recipes" }));
+    assert!(err);
+    assert_eq!(refusal["code"], "invalid");
+    let message = refusal["message"].as_str().unwrap();
+    assert!(
+        message.contains("notes, canvas, workflows, planner, all"),
+        "{message}"
+    );
+}
+
+/// One section or a few lines of a long note, with the whole file's hash so an edit still works.
+#[test]
+fn a_note_can_be_read_in_part() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let text = "# Plan\nintro\n## Goals\nship it\n### Detail\nsoon\n## Risks\nnone\n";
+    let (err, _) = c.call("create_file", json!({ "path": "Long.md", "content": text }));
+    assert!(!err);
+    let (_, whole) = c.call("read_file", json!({ "path": "Long.md" }));
+    assert_eq!(whole["content"], text);
+    assert!(whole.get("part").is_none(), "a whole read names no part");
+
+    let (err, goals) = c.call(
+        "read_file",
+        json!({ "path": "Long.md", "heading": "goals" }),
+    );
+    assert!(!err, "{goals}");
+    assert_eq!(goals["content"], "## Goals\nship it\n### Detail\nsoon\n");
+    assert_eq!(goals["part"], json!({ "lines": [3, 6], "total_lines": 8 }));
+    assert_eq!(goals["hash"], whole["hash"]);
+    assert_eq!(goals["size"], whole["size"]);
+
+    let (_, lines) = c.call("read_file", json!({ "path": "Long.md", "lines": "7-" }));
+    assert_eq!(lines["content"], "## Risks\nnone\n");
+    assert_eq!(lines["part"]["lines"], json!([7, 8]));
+
+    // The hash from a partial read is the file's, so it guards an edit like any other.
+    let (err, _) = c.call(
+        "patch_file",
+        json!({ "path": "Long.md", "find": "none", "replace": "few", "expected_hash": lines["hash"] }),
+    );
+    assert!(!err);
+
+    let (err, missing) = c.call(
+        "read_file",
+        json!({ "path": "Long.md", "heading": "Budget" }),
+    );
+    assert!(err);
+    assert_eq!(missing["code"], "not_found");
+    let message = missing["message"].as_str().unwrap();
+    assert!(
+        message.contains("Plan · Goals · Detail · Risks"),
+        "{message}"
+    );
+
+    for (args, code) in [
+        (
+            json!({ "path": "Long.md", "heading": "Goals", "lines": "1-2" }),
+            "invalid",
+        ),
+        (json!({ "path": "Long.md", "lines": "40-50" }), "invalid"),
+        (json!({ "path": "Long.md", "lines": "two" }), "invalid"),
+        (
+            json!({ "path": "Attachments/diagram.png", "lines": "1-2" }),
+            "not_text",
+        ),
+    ] {
+        let (err, refusal) = c.call("read_file", args.clone());
+        assert!(err, "{args}");
+        assert_eq!(refusal["code"], code, "{args}: {refusal}");
+    }
+}
+
+#[test]
+fn several_files_are_read_in_one_call_and_one_failure_does_not_lose_the_rest() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, files) = c.call(
+        "read_files",
+        json!({ "paths": ["Home.md", "Nowhere.md", "Ideas.md", "../outside.md"] }),
+    );
+    assert!(!err, "{files}");
+    let files = files.as_array().unwrap();
+    assert_eq!(files.len(), 4);
+    let (_, home) = c.call("read_file", json!({ "path": "Home.md" }));
+    assert_eq!(files[0], home);
+    assert_eq!(files[1]["path"], "Nowhere.md");
+    assert_eq!(files[1]["error"]["code"], "not_found");
+    assert_eq!(files[2]["path"], "Ideas.md");
+    assert!(files[2]["content"].is_string());
+    assert_eq!(files[3]["error"]["code"], "invalid_path");
+
+    let (err, refusal) = c.call("read_files", json!({ "paths": [] }));
+    assert!(err);
+    assert_eq!(refusal["code"], "invalid");
+    let many: Vec<String> = (0..21).map(|i| format!("N{i}.md")).collect();
+    let (err, refusal) = c.call("read_files", json!({ "paths": many }));
+    assert!(err);
+    assert!(
+        refusal["message"].as_str().unwrap().contains("1 to 20"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn search_results_can_be_paged() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    for i in 0..5 {
+        let (err, _) = c.call(
+            "create_file",
+            json!({ "path": format!("Paged/N{i}.md"), "content": format!("pagedword number {i}\n") }),
+        );
+        assert!(!err);
+    }
+    let paths = |hits: &Value| -> Vec<String> {
+        hits.as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, all) = c.call("search", json!({ "query": "pagedword" }));
+    let all = paths(&all);
+    assert_eq!(all.len(), 5);
+    let (_, first) = c.call("search", json!({ "query": "pagedword", "limit": 2 }));
+    let (_, second) = c.call(
+        "search",
+        json!({ "query": "pagedword", "limit": 2, "offset": 2 }),
+    );
+    let (_, last) = c.call(
+        "search",
+        json!({ "query": "pagedword", "limit": 2, "offset": 4 }),
+    );
+    let (_, past) = c.call(
+        "search",
+        json!({ "query": "pagedword", "limit": 2, "offset": 9 }),
+    );
+    assert_eq!([paths(&first), paths(&second), paths(&last)].concat(), all);
+    assert!(paths(&past).is_empty());
+    // A limit of 0 used to return nothing; it now means one.
+    let (_, one) = c.call("search", json!({ "query": "pagedword", "limit": 0 }));
+    assert_eq!(paths(&one).len(), 1);
+    let (err, refusal) = c.call("search", json!({ "query": "pagedword", "offset": 10_001 }));
+    assert!(err);
+    assert_eq!(refusal["code"], "invalid");
+}
+
+fn listed_tools(c: &mut Client) -> Vec<(String, usize)> {
+    let list = c.request("tools/list", json!({}));
+    list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let seen = json!({
+                "name": tool["name"],
+                "description": tool["description"],
+                "inputSchema": tool["inputSchema"],
+            });
+            (
+                tool["name"].as_str().unwrap().to_string(),
+                seen.to_string().len(),
+            )
+        })
+        .collect()
+}
+
+/// `--tools` leaves out whole groups: they are neither listed nor callable, and the server says so.
+#[test]
+fn a_server_limited_to_some_tool_sets_offers_only_those() {
+    let dir = fixture();
+    let everything: Vec<String> = listed_tools(&mut Client::start(dir.path()))
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+
+    let mut sizes = vec![];
+    let mut seen: Vec<String> = vec![];
+    for set in ["notes", "planner", "calendar", "workflows"] {
+        let mut c = Client::start_tools(dir.path(), set);
+        let tools = listed_tools(&mut c);
+        assert!(
+            tools.iter().any(|t| t.0 == "vault_guide"),
+            "{set} lost the guide"
+        );
+        let bytes: usize = tools.iter().map(|t| t.1).sum();
+        sizes.push(format!("{set} {} tools, {bytes} bytes", tools.len()));
+        seen.extend(
+            tools
+                .into_iter()
+                .map(|t| t.0)
+                .filter(|name| name != "vault_guide" || set == "notes"),
+        );
+    }
+    println!("MCP tool sets: {}", sizes.join("; "));
+    // Every tool is in exactly one set: together the sets are the whole list, with no repeats.
+    seen.sort();
+    let mut whole = everything.clone();
+    whole.sort();
+    assert_eq!(seen, whole);
+
+    let mut c = Client::start_tools(dir.path(), "notes,workflows");
+    let names: Vec<String> = listed_tools(&mut c).into_iter().map(|t| t.0).collect();
+    for expected in [
+        "read_file",
+        "search",
+        "get_backlinks",
+        "file_history",
+        "list_agents",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "{expected} is missing: {names:?}"
+        );
+    }
+    for absent in [
+        "list_planner_tasks",
+        "create_planner_event",
+        "list_calendar_subscriptions",
+        "import_ical",
+    ] {
+        assert!(names.iter().all(|n| n != absent), "{absent} is offered");
+    }
+    let (err, _) = c.call("read_file", json!({ "path": "Home.md" }));
+    assert!(!err);
+    let refused = c.request(
+        "tools/call",
+        json!({ "name": "list_planner_tasks", "arguments": {} }),
+    );
+    assert!(
+        refused.get("error").is_some() || refused["result"]["isError"] == true,
+        "a tool outside the sets ran: {refused}"
+    );
+}
+
+#[test]
+fn a_limited_server_tells_the_agent_what_is_turned_off() {
+    let dir = fixture();
+    let vault = dir.path();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mosaic"));
+    let mut child = cmd
+        .args([
+            "--vault",
+            vault.to_str().unwrap(),
+            "mcp",
+            "--tools",
+            "planner,notes",
+        ])
+        .env("MOSAIC_CACHE_DIR", vault.join(".test-cache"))
+        .env("MOSAIC_SETTINGS_DIR", vault.join(".test-settings"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut c = Client {
+        stdin: child.stdin.take().unwrap(),
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        child,
+        next_id: 1,
+        notifications: vec![],
+    };
+    let init = c.request(
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }),
+    );
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("only some of Mosaic's tools (notes, planner)"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("the others are calendar, workflows"),
+        "{instructions}"
+    );
+}
+
+#[test]
+fn an_unknown_tool_set_stops_the_server_with_the_valid_names() {
+    let dir = fixture();
+    let out = Command::new(env!("CARGO_BIN_EXE_mosaic"))
+        .args([
+            "--vault",
+            dir.path().to_str().unwrap(),
+            "mcp",
+            "--tools",
+            "notes,plannr",
+        ])
+        .env("MOSAIC_CACHE_DIR", dir.path().join(".test-cache"))
+        .env("MOSAIC_SETTINGS_DIR", dir.path().join(".test-settings"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no tool set `plannr`"), "{stderr}");
+    assert!(
+        stderr.contains("notes, planner, calendar, workflows"),
+        "{stderr}"
     );
 }
 
@@ -400,7 +776,7 @@ fn every_tool_works_end_to_end() {
     }
 
     let (_, guide) = c.call("vault_guide", json!({}));
-    assert!(guide.as_str().unwrap().contains("JSON Canvas"));
+    assert!(guide.as_str().unwrap().contains("## Ground rules"));
     let (_, preferences) = c.call("get_vault_preferences", json!({}));
     assert_eq!(preferences["agents_folder"], "Agents");
 

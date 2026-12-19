@@ -109,3 +109,7 @@
 .mosaic-ds.connections-settings .connection-actions {
   margin: var(--mds-space-6) 0;
 }
+.mosaic-ds.connections-settings .connection-tools,
+.mosaic-ds.connections-settings .connection-skill {
+  margin: var(--mds-space-6) 0;
+}

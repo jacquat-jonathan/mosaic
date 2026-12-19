@@ -8,6 +8,12 @@
   },
   "plugins": [
     {
+      "name": "mosaic",
+      "source": "./plugins/mosaic",
+      "description": "Work in a Mosaic vault from Claude Code: the rules and formats for notes, canvases, charts, workflows, the Board and the calendar, read only when the work needs them.",
+      "category": "productivity"
+    },
+    {
       "name": "mosaic-review",
       "source": "./plugins/mosaic-review",
       "description": "Visual change review: the agent that made a change writes a change story (decisions, steps, architecture canvases, Mermaid diagrams) into your Mosaic vault.",

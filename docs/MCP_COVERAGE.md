@@ -167,7 +167,8 @@ for an agent must do the same.
 - *Not undoable*: `planner_restore_backup` replaces the whole planner database.
 - *The person's review screen*: `proposal_content`, `proposal_base`.
 - *App or window plumbing*: printing, opening in another app, host paths, asset URLs, HTML preview,
-  updates, the CLI installer, setting up and testing AI clients (Connections).
+  updates, the CLI installer, setting up and testing AI clients (Connections), the spell checker's
+  language (a personal app preference, like the other app-wide settings in the UI's storage).
 - *Chat*: the in-app chat is itself an AI client; an agent talking to it over MCP has no use.
 - *Agent skill mirror*: `mirror_agents` rewrites the `.claude/skills` an agent is loaded with; the app
   runs it.
@@ -450,6 +451,8 @@ names in Notes are proposals for the slice, not commitments.
 | `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |
+| `spellcheck_languages` | excluded (app plumbing: the Mac's spell checker languages, a personal app preference) | |
+| `set_spellcheck_language` | excluded (app plumbing: the Mac's spell checker language, a personal app preference) | |
 | `import_file` | `import_file` | raw route in the app |
 | `smoke_context` | excluded (native-smoke test harness) | |
 | `smoke_external` | excluded (native-smoke test harness) | |

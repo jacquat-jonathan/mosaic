@@ -160,7 +160,7 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   appearance:
     "theme palette classic paper forest ocean dusk sepia rosé rose glacier midnight oled black sunset mint sand slate ember meadow aurora mono high contrast custom theme builder create own colors import export share wizard system light dark note text size width font code font line spacing heading scale accent color interface scale density preview local fallback",
   editor:
-    "spellcheck source line numbers trash confirmation HTML preview scripts internet network external resources vault security",
+    "spellcheck spelling language source line numbers trash confirmation HTML preview scripts internet network external resources vault security",
   vault:
     "agents daily notes enable disable file name format folder template new notes attachments folder colors creation discovery current root fixed missing create folder hidden files dotfiles dot .claude .github",
   templates: "templates defaults folder assignments rules starters preview",

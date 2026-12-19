@@ -1,10 +1,11 @@
-import { useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { Button, IconButton, Notice, SettingRow, SettingsGroup, Switch } from "../design-system/components";
 import { DEFAULT_PREFS, useSettings } from "../state/settings";
 import { DEFAULT_VAULT_PREFS, saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
 import { useUi } from "../state/ui";
 import { errorMessage } from "../ipc/types";
+import { spellcheckLanguageName, useSpellcheckLanguages } from "../spellcheckLanguage";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./editorFilesSettings.css";
 
@@ -44,6 +45,53 @@ function EditorPreference({ name, label, hint }: (typeof EDITOR_PREFERENCES)[num
         <RotateCcw aria-hidden="true" />
       </IconButton>
     </SettingRow>
+  );
+}
+
+/** Which language spelling is checked in; Automatic lets macOS detect it from the text. */
+function SpellcheckLanguagePreference() {
+  const spellcheck = useSettings((s) => s.spellcheck);
+  const code = useSettings((s) => s.spellcheckLanguage);
+  const { languages, notice } = useSpellcheckLanguages();
+  const listed = languages ?? [];
+  const id = useId();
+  const choose = (value: string) => {
+    useSpellcheckLanguages.setState({ notice: null });
+    useSettings.getState().set("spellcheckLanguage", value);
+  };
+  return (
+    <>
+      <SettingRow
+        label="Language"
+        hint="Automatic checks each text in the language macOS detects. Choose one if it guesses wrong."
+        controlId={id}
+        hintId={`${id}-hint`}
+      >
+        <select
+          id={id}
+          className="mds-input editor-spellcheck-language"
+          aria-describedby={`${id}-hint${notice ? ` ${id}-notice` : ""}`}
+          value={listed.includes(code) ? code : ""}
+          disabled={!spellcheck}
+          onChange={(event) => choose(event.target.value)}
+        >
+          <option value="">Automatic</option>
+          {listed.map((language) => (
+            <option key={language} value={language}>
+              {spellcheckLanguageName(language)}
+            </option>
+          ))}
+        </select>
+        <IconButton label="Reset spellcheck language" disabled={!spellcheck} onClick={() => choose("")}>
+          <RotateCcw aria-hidden="true" />
+        </IconButton>
+      </SettingRow>
+      {notice && (
+        <div id={`${id}-notice`}>
+          <Notice tone="warning">{notice}</Notice>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -123,7 +171,10 @@ export function EditorFilesSettings() {
     <DesignSystemScope className="editor-files-settings" role="group" aria-label="Editor & files preferences">
       <SettingsGroup title="Editing & files" description="App-wide · Writing aids and file safety">
         {EDITOR_PREFERENCES.map((preference) => (
-          <EditorPreference key={preference.name} {...preference} />
+          <Fragment key={preference.name}>
+            <EditorPreference {...preference} />
+            {preference.name === "spellcheck" && <SpellcheckLanguagePreference />}
+          </Fragment>
         ))}
       </SettingsGroup>
       <SettingsGroup
@@ -149,8 +200,10 @@ export function EditorFilesSettings() {
               confirmLabel: "Reset section",
             })
             .then((accepted) => {
-              if (accepted)
+              if (accepted) {
                 for (const { name } of EDITOR_PREFERENCES) useSettings.getState().set(name, DEFAULT_PREFS[name]);
+                useSettings.getState().set("spellcheckLanguage", DEFAULT_PREFS.spellcheckLanguage);
+              }
               if (opener.isConnected) opener.focus({ preventScroll: true });
             });
         }}

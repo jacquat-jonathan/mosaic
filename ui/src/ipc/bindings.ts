@@ -299,6 +299,13 @@ export const commands = {
 	showCapture: () => __TAURI_INVOKE<void>("show_capture"),
 	/**  Dismisses the quick capture window (Esc, or after saving). */
 	hideCapture: () => __TAURI_INVOKE<void>("hide_capture"),
+	/**  The languages the spell checker offers, preferred ones first. Empty outside macOS. */
+	spellcheckLanguages: () => __TAURI_INVOKE<string[]>("spellcheck_languages"),
+	/**
+	 *  Makes the spell checker use `choice`. A language the Mac doesn't offer is refused and the spell
+	 *  checker goes back to Automatic.
+	 */
+	setSpellcheckLanguage: (choice: SpellcheckLanguage) => __TAURI_INVOKE<null>("set_spellcheck_language", { choice }),
 };
 
 /* Constants */
@@ -1308,6 +1315,12 @@ export type SkippedEvent = {
 	title: string,
 	reason: string,
 };
+
+/**
+ *  What the spell checker checks against: the language it guesses from the text (macOS's own
+ *  default), or one language the Mac's spell checker offers (`en`, `en_GB`, `de_CH`…).
+ */
+export type SpellcheckLanguage = { kind: "automatic" } | { kind: "language"; code: string };
 
 /**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
 export type SubjectKind = "note" | "selection" | "task";

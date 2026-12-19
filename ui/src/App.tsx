@@ -16,6 +16,7 @@ import { StatusMessage } from "./views/StatusMessage";
 import { revealInTree } from "./actions";
 import { useShortcuts } from "./shortcuts";
 import { startCaptureShortcut } from "./captureShortcut";
+import { startSpellcheckLanguage } from "./spellcheckLanguage";
 import { startMenu } from "./menu";
 import { startQuitGuard } from "./state/unsaved";
 import { startUnsavedJournal } from "./state/journal";
@@ -107,6 +108,7 @@ export function App() {
     keep(startQuitGuard());
     keep(Promise.resolve(startUnsavedJournal()));
     keep(Promise.resolve(startCaptureShortcut()));
+    keep(Promise.resolve(startSpellcheckLanguage()));
     keep(
       startUpdateListeners().then((off) => {
         if (cancelled) return off;

@@ -11,7 +11,7 @@ import {
   sessionGeneration,
   type VaultSession,
 } from "../state/vaultSession";
-import { commands, type MenuItemSync, type WorkflowApproval } from "./bindings";
+import { commands, type MenuItemSync, type SpellcheckLanguage, type WorkflowApproval } from "./bindings";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
 import type {
@@ -414,6 +414,9 @@ export const api = {
   setCaptureShortcut: (accelerator: string | null) => cmd.setCaptureShortcut(accelerator),
   showCapture: () => cmd.showCapture(),
   hideCapture: () => cmd.hideCapture(),
+  /** The languages the Mac's spell checker offers (NSSpellChecker identifiers), preferred first. */
+  spellcheckLanguages: () => cmd.spellcheckLanguages(),
+  setSpellcheckLanguage: (choice: SpellcheckLanguage) => cmd.setSpellcheckLanguage(choice),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   /** Notes related to `path` (links, co-citation, tags, folder, shared words), best first. */
   similarNotes: (path: string, limit = 10) => cmd.similarNotes(path, limit),

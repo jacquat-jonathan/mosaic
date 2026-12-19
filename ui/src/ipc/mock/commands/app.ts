@@ -7,6 +7,8 @@ import { updateStatus, fakeUpdate, cancelFakeUpdate } from "../updater";
 
 const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop_config.json";
 const MOCK_SKILL_DIR = "~/.claude/skills/mosaic";
+/** A small fixed spell checker list (NSSpellChecker identifiers), preferred languages first. */
+export const MOCK_SPELLCHECK_LANGUAGES = ["en", "fr_CH", "de", "en_GB", "pt_BR"];
 
 export const appCommands = {
   printWindow: async () => notInMock("print_window"),
@@ -19,6 +21,13 @@ export const appCommands = {
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
   hideCapture: async () => {},
+  // The host sets macOS's spell checker; the mock only refuses what its fixed list doesn't offer.
+  spellcheckLanguages: async () => [...MOCK_SPELLCHECK_LANGUAGES],
+  setSpellcheckLanguage: async (choice) => {
+    if (choice.kind === "language" && !MOCK_SPELLCHECK_LANGUAGES.includes(choice.code))
+      throw err("invalid", `This Mac's spell checker doesn't offer “${choice.code}”.`);
+    return null;
+  },
   cliInfo: async () => {
     const cmd: string = "cli_info";
     return {

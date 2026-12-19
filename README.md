@@ -403,9 +403,13 @@ For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after
 ## Personalize Mosaic
 
 Settings contains Appearance (local note/code fonts, size, width, spacing, heading scale, accent, custom CSS,
-interface scale/density and preview), Editor (spellcheck, source line numbers, Trash confirmation),
-Vault folders, Templates, Calendar & links, Workspace, Shortcuts, and About. Search by a setting's name.
-Each field can return to its default; section resets ask first and explain their scope.
+interface scale/density and preview), Editor (spellcheck and its language, source line numbers, Trash
+confirmation), Vault folders, Templates, Calendar & links, Workspace, Shortcuts, and About. Search by a
+setting's name. Each field can return to its default; section resets ask first and explain their scope.
+
+Spelling is checked in the language macOS detects in each text (**Automatic**). If it guesses wrong, for
+example because you write in several languages, Settings › Editor & files › **Language** picks one of the
+languages your Mac's spell checker offers; it applies in every window, quick capture included.
 
 App-wide preferences include appearance, week start, link opening, startup and sidebar defaults.
 Vault-specific preferences include agents/daily/template folders, new-note and attachment destinations,

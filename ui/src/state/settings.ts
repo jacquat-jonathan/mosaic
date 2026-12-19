@@ -54,6 +54,8 @@ export interface Prefs {
   /** How wide notes may get: a comfortable line length, or the full pane. */
   noteWidth: NoteWidth;
   spellcheck: boolean;
+  /** The spell checker's language (an NSSpellChecker identifier such as "en_GB"); "" = Automatic. */
+  spellcheckLanguage: string;
   /** Where ⌘N and the "New note" button put new notes. */
   newNoteLocation: "root" | "current";
   /** Ask before moving files to the Trash. */
@@ -117,6 +119,7 @@ export const DEFAULT_PREFS: Prefs = {
   noteSize: 16,
   noteWidth: "medium",
   spellcheck: true,
+  spellcheckLanguage: "",
   newNoteLocation: "current",
   confirmTrash: true,
   canvasMinimap: true,
@@ -137,6 +140,10 @@ export const DEFAULT_PREFS: Prefs = {
 export const RECENT_COLORS_MAX = 6;
 const isCanvasColor = (v: unknown): v is string =>
   typeof v === "string" && /^(?:[1-6]|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8}))$/i.test(v);
+
+/** "" (Automatic) or something shaped like a spell checker language identifier: "en", "de_CH", "zh_Hans". */
+export const isSpellcheckLanguage = (v: unknown): v is string =>
+  typeof v === "string" && (v === "" || /^[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{1,8}){0,3}$/.test(v));
 
 export const NOTE_SIZE_MIN = 13;
 export const NOTE_SIZE_MAX = 22;
@@ -182,6 +189,7 @@ export function sanitize(raw: unknown): Prefs {
           ? "full"
           : DEFAULT_PREFS.noteWidth,
     spellcheck: pick("spellcheck", (v) => typeof v === "boolean"),
+    spellcheckLanguage: pick("spellcheckLanguage", isSpellcheckLanguage),
     newNoteLocation: pick("newNoteLocation", (v) => v === "root" || v === "current"),
     confirmTrash: pick("confirmTrash", (v) => typeof v === "boolean"),
     canvasMinimap: pick("canvasMinimap", (v) => typeof v === "boolean"),

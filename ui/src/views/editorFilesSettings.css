@@ -26,3 +26,13 @@
 .mosaic-ds.editor-files-settings .editor-settings-heading:first-child {
   margin-top: 0;
 }
+
+.mosaic-ds.editor-files-settings .mds-setting-control:has(.editor-spellcheck-language) {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.mosaic-ds.editor-files-settings .editor-spellcheck-language {
+  width: 200px;
+  min-width: 0;
+}

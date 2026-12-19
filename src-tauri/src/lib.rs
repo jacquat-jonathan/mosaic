@@ -17,6 +17,7 @@ mod navigation;
 mod open_notes;
 mod planner;
 mod quit;
+mod spellcheck;
 mod tessera;
 mod update;
 mod window_state;
@@ -1313,6 +1314,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             capture::set_capture_shortcut,
             capture::show_capture,
             capture::hide_capture,
+            spellcheck::spellcheck_languages,
+            spellcheck::set_spellcheck_language,
         ])
         .constant("MENU_COMMANDS", menu::command_ids())
 }

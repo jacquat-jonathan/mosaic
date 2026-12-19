@@ -66,6 +66,9 @@ async function openCalendar(page: Page, route = "today", withSession = false, wi
     },
     { route, withSession, withParent },
   );
+  // The calendar is fetched on first use: a test that asks "is this button there?" straight away
+  // would otherwise be asking about a pane that hasn't drawn yet.
+  await page.getByRole("main", { name: "Calendar", exact: true }).waitFor();
 }
 test("day calendar retains period navigation, layer filters and keyboard event creation", async ({ page }) => {
   await openCalendar(page);
@@ -791,8 +794,11 @@ for (const scale of [1, 1.5]) {
   test(`task-list drops keep the grabbed point aligned at ${scale}x scale`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1600, height: 1100 });
     await openCalendar(page, "today", true, true);
-    await page.evaluate((scale) => {
+    // The tray folds itself when its pane gets narrow, one frame after the zoom changes the
+    // layout. Two frames later that has happened, so "is the tray folded?" has its final answer.
+    await page.evaluate(async (scale) => {
       document.documentElement.style.zoom = String(scale);
+      await new Promise((frame) => requestAnimationFrame(() => requestAnimationFrame(frame)));
     }, scale);
     const showTasks = page.getByRole("button", { name: "Show open tasks", exact: true });
     if (await showTasks.isVisible()) await showTasks.click();

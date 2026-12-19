@@ -9,7 +9,9 @@ write shows up in the app within a second.
 - **Paths are vault-relative** and use `/` (`Projects/Plan.md`). Never absolute, never `..`.
   Hidden folders (`.obsidian/`, `.git/`) are not part of the vault.
 - **Read before you change.** `outline` gives a cheap overview (title, headings, links, backlinks);
-  `read` returns the full content and its `hash`.
+  `read` returns the full content and its `hash`. For a long note, read one part: `read_file` with
+  `heading` (one section, as `outline` names it) or `lines` (`40-80`); the `hash` is still the whole
+  file's. `read_files` reads several files in one call.
 - **Edit surgically.** Prefer `patch` (replace one exact, unique snippet) or `append` over rewriting
   a whole file. Pass the `hash` you read as `expected_hash` so you never overwrite a human's newer
   edits — on a `conflict` error, read again and redo your change.
@@ -279,7 +281,8 @@ A Vega-Lite spec, e.g.
 ## Search syntax
 
 Words must all match (prefix match); `"exact phrase"`; filters `tag:project` (includes nested tags)
-and `path:Projects` (folder).
+and `path:Projects` (folder). `search` returns 20 results by default (`limit`, at most 100); pass
+`offset` for the next page.
 
 ## Queries
 

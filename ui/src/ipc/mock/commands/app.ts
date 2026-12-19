@@ -6,6 +6,7 @@ import { err, notInMock } from "../files";
 import { updateStatus, fakeUpdate, cancelFakeUpdate } from "../updater";
 
 const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop_config.json";
+const MOCK_SKILL_DIR = "~/.claude/skills/mosaic";
 
 export const appCommands = {
   printWindow: async () => notInMock("print_window"),
@@ -35,17 +36,30 @@ export const appCommands = {
     };
   },
   aiSetupStatus: async () => ({
-    desktop: { path: MOCK_DESKTOP_CONFIG, state: M.mockDesktopState },
+    desktop: { path: MOCK_DESKTOP_CONFIG, state: M.mockDesktopState, tools: M.mockDesktopTools },
     claude_code: [],
   }),
-  writeClaudeDesktopConfig: async () => {
+  writeClaudeDesktopConfig: async (tools) => {
+    if (tools.length === 0) throw err("invalid", "choose at least one group of tools");
     M.mockDesktopState = { state: "configured" };
-    return { path: MOCK_DESKTOP_CONFIG, state: M.mockDesktopState };
+    M.mockDesktopTools = [...tools];
+    return { path: MOCK_DESKTOP_CONFIG, state: M.mockDesktopState, tools: M.mockDesktopTools };
   },
   removeClaudeDesktopEntry: async () => {
-    if (M.mockDesktopState.state === "configured" || M.mockDesktopState.state === "different")
+    if (M.mockDesktopState.state === "configured" || M.mockDesktopState.state === "different") {
       M.mockDesktopState = { state: "not-configured" };
-    return { path: MOCK_DESKTOP_CONFIG, state: M.mockDesktopState };
+      M.mockDesktopTools = [];
+    }
+    return { path: MOCK_DESKTOP_CONFIG, state: M.mockDesktopState, tools: M.mockDesktopTools };
+  },
+  skillStatus: async () => ({ path: MOCK_SKILL_DIR, state: M.mockSkillState }),
+  installSkill: async () => {
+    M.mockSkillState = "current";
+    return { path: MOCK_SKILL_DIR, state: M.mockSkillState };
+  },
+  removeSkill: async () => {
+    M.mockSkillState = "missing";
+    return { path: MOCK_SKILL_DIR, state: M.mockSkillState };
   },
   testMcpConnection: async () => ({
     ok: true,

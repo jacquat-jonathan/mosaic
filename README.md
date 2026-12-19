@@ -161,6 +161,15 @@ project's `.mcp.json`) takes priority over the one for all projects. In that pro
 uses the older entry. Connections lists these registrations. To remove one, run this in that project:
 `claude mcp remove --scope local mosaic` (or `--scope project`).
 
+**The `mosaic` skill.** Claude Code can also learn how to work in a vault from a skill: the rules
+that prevent damage, plus the guide by topic as files it reads only when the work needs them. Until
+Claude uses it, the skill costs a session one line. It works with the MCP connection, or with the
+`mosaic` command alone. Install it from **AI › Connections › Skill for Claude Code**, or with
+`mosaic skill install` (it goes to `~/.claude/skills/mosaic`; **Update** appears when a newer Mosaic
+ships a newer guide). It is also the `mosaic` plugin of this repository's marketplace
+(`/plugin marketplace add jacquat-jonathan/mosaic`, then `/plugin install mosaic@mosaic`); use one
+way or the other, not both. See [plugins/mosaic](plugins/mosaic/README.md).
+
 ### Claude Desktop
 
 In **AI › Connections**, quit Claude Desktop, choose **Add Mosaic to Claude Desktop**, then open
@@ -225,8 +234,8 @@ The server's tools (a test checks this list against the server):
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder
   colors included), `get_agent_rules` (read only), `list_agents`.
-- Read: `list_files`, `read_file`, `outline`, `search`, `query` (notes by tag, frontmatter field,
-  date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
+- Read: `list_files`, `read_file` (whole, one section or a range of lines), `read_files` (several
+  at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
   what it drew).
 - Write: `create_file`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`,
   `copy_file`, `delete_file`, `create_folder`, `import_file`.
@@ -273,6 +282,20 @@ something (deleting, trashing, replacing content or fields), `idempotentHint` wh
 changes nothing more, and `openWorldHint` for the few that reach the internet or start a workflow.
 A test keeps them in step with the app's own list of tools that only read.
 
+**Spending less of the AI's context.** Three things keep Mosaic cheap for an agent to use:
+
+- *The guide comes in parts.* `vault_guide` returns the rules every session needs (about 9 KB
+  instead of the whole 45 KB guide) and lists the topics; the agent asks for `notes`, `canvas`,
+  `workflows` or `planner` when it gets to that kind of work, or `all`.
+- *Reads can be partial.* `read_file` takes a `heading` (one section) or `lines` (`40-80`),
+  `read_files` reads several files in one call, and `search` pages with `offset`.
+- *A connection can offer fewer tools.* A client loads the description of every tool it is offered
+  into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
+  links, history: 51 tools, about 34 KB of descriptions), `planner` (Board and to-dos: 34 tools,
+  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
+  against 113 tools and 92 KB for everything. The switches under **AI › Connections** add the flag
+  to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
+
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
 resources (`mosaic:///Folder/Note.md`). [MCP coverage](docs/MCP_COVERAGE.md) maps every app feature
 to its tool, the slice that will add it, or why it stays out of MCP. In AI › Connections you can make
@@ -295,7 +318,10 @@ mosaic similar Projects/Plan.md           # related notes, with why
 mosaic render Architecture.canvas -o map.png   # a canvas as a picture (or .svg)
 mosaic history Projects/Plan.md           # versions Mosaic kept; `mosaic restore <path> <id>` puts one back
 mosaic activity                           # what agents changed; `mosaic undo <id>` reverts one
-mosaic guide                              # conventions for AI agents (docs/AGENTS.md)
+mosaic guide                              # conventions for AI agents (docs/AGENTS.md); `mosaic guide canvas` for one topic
+mosaic read Projects/Plan.md --heading Risks   # one section; or --lines 40-80
+mosaic search "release plan" --offset 20  # the next page of results
+mosaic skill install                      # the `mosaic` skill for Claude Code (also: status, remove)
 mosaic templates --for Meetings/Retro.md   # templates and the inherited folder default
 mosaic template render Meetings/Retro.md  # preview without creating a file
 mosaic note create Meetings/Retro.md      # create using its default; --template <path> or --blank to override

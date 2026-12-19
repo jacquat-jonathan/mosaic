@@ -365,6 +365,19 @@ pub struct Bookmark {
     pub exists: bool,
 }
 
+/// The furthest `search_page` pages: past it, a narrower search is the answer.
+pub const SEARCH_OFFSET_MAX: usize = 10_000;
+
+/// What a partial read returns: the file as `read` gives it, its content cut to the part asked
+/// for, and which lines that is. `part` is absent for a whole-file read.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileExcerpt {
+    #[serde(flatten)]
+    pub file: FileContent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<crate::excerpt::Part>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Outline {
@@ -738,6 +751,18 @@ impl Workspace {
             }
             want = want.saturating_mul(4).min(100_000);
         }
+    }
+
+    /// One page of `search`: `limit` hits after skipping `offset` visible ones, so a hidden
+    /// folder never shifts a page.
+    pub fn search_page(&self, query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
+        if offset > SEARCH_OFFSET_MAX {
+            return Err(Error::Invalid(format!(
+                "offset is limited to {SEARCH_OFFSET_MAX}: narrow the search instead"
+            )));
+        }
+        let mut hits = self.search(query, offset.saturating_add(limit))?;
+        Ok(hits.split_off(offset.min(hits.len())))
     }
 
     /// Notes matching a structured query (see `crate::query` for the language). Agents only see

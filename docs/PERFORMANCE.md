@@ -56,7 +56,7 @@ Read the numbers for what they are:
 
 Two sizes are exact and free of runner noise, so they are checked on every pull request instead of being weekly signals:
 
-- **MCP tool list.** `the_tool_list_stays_within_its_context_budget` (`crates/mosaic-cli/tests/mcp.rs`) sums what a client puts in the model's context for every tool (name, description and input schema as compact JSON; 90,310 bytes for 112 tools when the budget was set) and fails above `TOOL_LIST_BUDGET_BYTES`, naming the five largest tools. It also fails when the list falls more than 10% below the budget, so a saving is locked in by lowering the budget in the same change.
+- **MCP tool list.** `the_tool_list_stays_within_its_context_budget` (`crates/mosaic-cli/tests/mcp.rs`) sums what a client puts in the model's context for every tool (name, description and input schema as compact JSON; 90,310 bytes for 112 tools when the budget was set; 91,773 for 113 since partial reads and `read_files`) and fails above `TOOL_LIST_BUDGET_BYTES`, naming the five largest tools. It also fails when the list falls more than 10% below the budget, so a saving is locked in by lowering the budget in the same change. `mosaic mcp --tools` lets a client list one group instead of everything (`notes`: 33,825 bytes).
 - **UI entry.** `scripts/check-ui-bundle.mjs` fails a production build whose entry JavaScript or CSS is over `ENTRY_BUDGET` ([BUILD_INPUTS.md](BUILD_INPUTS.md)).
 
 Raise either limit only in a change that says what the extra bytes buy.

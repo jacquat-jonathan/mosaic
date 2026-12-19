@@ -21,6 +21,74 @@ use std::time::{Duration, Instant};
 /// The name Mosaic registers itself under in both clients.
 pub const SERVER_NAME: &str = "mosaic";
 
+/// A group of MCP tools a registration can limit the server to (`mosaic mcp --tools notes,planner`).
+/// Fewer tools listed means less of the client's context spent before the first question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum Toolset {
+    /// Files and notes: reading, searching, editing, links, history.
+    Notes,
+    /// Board tasks, to-dos and epics.
+    Planner,
+    /// Calendar events, work sessions, iCal and calendar subscriptions.
+    Calendar,
+    /// Agents and workflow runs.
+    Workflows,
+}
+
+impl Toolset {
+    pub const ALL: [Toolset; 4] = [
+        Toolset::Notes,
+        Toolset::Planner,
+        Toolset::Calendar,
+        Toolset::Workflows,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Toolset::Notes => "notes",
+            Toolset::Planner => "planner",
+            Toolset::Calendar => "calendar",
+            Toolset::Workflows => "workflows",
+        }
+    }
+
+    /// The sets a `--tools` value names, in `ALL`'s order and without repeats. `all` is every set.
+    /// An unknown or empty name is an error that lists the valid ones: a misspelt set must not
+    /// quietly take tools away.
+    pub fn parse_list(value: &str) -> std::result::Result<Vec<Toolset>, String> {
+        let mut sets = vec![];
+        for name in value.split(',').map(str::trim) {
+            if name == "all" {
+                return Ok(Self::ALL.to_vec());
+            }
+            match Self::ALL.into_iter().find(|s| s.name() == name) {
+                Some(set) if !sets.contains(&set) => sets.push(set),
+                Some(_) => {}
+                None => {
+                    return Err(format!(
+                        "no tool set `{name}`: choose from {}, or all",
+                        Self::ALL.map(Self::name).join(", ")
+                    ));
+                }
+            }
+        }
+        sets.sort();
+        Ok(sets)
+    }
+
+    /// The `--tools` value for these sets; `None` when they are all there (no flag needed).
+    pub fn flag_value(sets: &[Toolset]) -> Option<String> {
+        let chosen: Vec<&str> = Self::ALL
+            .into_iter()
+            .filter(|s| sets.contains(s))
+            .map(Self::name)
+            .collect();
+        (chosen.len() < Self::ALL.len()).then(|| chosen.join(","))
+    }
+}
+
 /// A stdio server registration: what the client runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -36,6 +104,28 @@ impl ServerEntry {
             command: cli.display().to_string(),
             args: vec!["mcp".into()],
         }
+    }
+
+    /// `for_cli`, limited to some groups of tools (`--tools`). Every set means no flag.
+    pub fn for_cli_tools(cli: &Path, sets: &[Toolset]) -> Self {
+        let mut entry = Self::for_cli(cli);
+        if let Some(value) = Toolset::flag_value(sets) {
+            entry.args.extend(["--tools".to_string(), value]);
+        }
+        entry
+    }
+
+    /// The tool sets this entry offers, when its arguments are ones Mosaic writes: `mcp` alone
+    /// (every set) or `mcp --tools <sets>`. `None` for anything else (a pinned vault, extra flags).
+    pub fn toolsets(&self) -> Option<Vec<Toolset>> {
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        match args.as_slice() {
+            ["mcp"] => Some(Toolset::ALL.to_vec()),
+            ["mcp", "--tools", value] => Toolset::parse_list(value).ok(),
+            ["mcp", flag] => Toolset::parse_list(flag.strip_prefix("--tools=")?).ok(),
+            _ => None,
+        }
+        .filter(|sets| !sets.is_empty())
     }
 
     fn from_json(v: &Value) -> Self {
@@ -76,7 +166,7 @@ pub enum DesktopState {
     Missing,
     /// The file exists without a `mosaic` server.
     NotConfigured,
-    /// `mosaic` runs exactly the expected command.
+    /// `mosaic` runs the expected command, for every tool set or the ones `--tools` names.
     Configured,
     /// `mosaic` runs something else (an old path, a pinned vault, a bare `mosaic`).
     Different { entry: ServerEntry },
@@ -89,6 +179,9 @@ pub enum DesktopState {
 pub struct DesktopStatus {
     pub path: String,
     pub state: DesktopState,
+    /// The groups of tools the configured entry offers (every one unless it has `--tools`);
+    /// empty unless `state` is `Configured`.
+    pub tools: Vec<Toolset>,
 }
 
 fn parse_config(text: &str) -> std::result::Result<Map<String, Value>, String> {
@@ -108,6 +201,7 @@ fn parse_config(text: &str) -> std::result::Result<Map<String, Value>, String> {
 
 /// How Mosaic is (or isn't) registered in the Claude Desktop config at `path`.
 pub fn desktop_status(path: &Path, expected: &ServerEntry) -> DesktopStatus {
+    let mut tools = vec![];
     let state = match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => DesktopState::Missing,
         Err(e) => DesktopState::Invalid {
@@ -121,10 +215,12 @@ pub fn desktop_status(path: &Path, expected: &ServerEntry) -> DesktopStatus {
                     let entry = ServerEntry::from_json(v);
                     // `env` could pin a vault (MOSAIC_VAULT) behind an otherwise correct entry.
                     let env_set = v["env"].as_object().is_some_and(|e| !e.is_empty());
-                    if &entry == expected && !env_set {
-                        DesktopState::Configured
-                    } else {
-                        DesktopState::Different { entry }
+                    match entry.toolsets() {
+                        Some(sets) if entry.command == expected.command && !env_set => {
+                            tools = sets;
+                            DesktopState::Configured
+                        }
+                        _ => DesktopState::Different { entry },
                     }
                 }
             },
@@ -133,6 +229,7 @@ pub fn desktop_status(path: &Path, expected: &ServerEntry) -> DesktopStatus {
     DesktopStatus {
         path: path.display().to_string(),
         state,
+        tools,
     }
 }
 
@@ -778,6 +875,78 @@ mod tests {
 
     fn entry() -> ServerEntry {
         ServerEntry::for_cli(Path::new("/Applications/Mosaic.app/Contents/MacOS/mosaic"))
+    }
+
+    #[test]
+    fn tool_sets_are_named_in_one_order_and_a_wrong_name_is_refused() {
+        use Toolset::*;
+        assert_eq!(
+            Toolset::parse_list("planner, notes,notes").unwrap(),
+            [Notes, Planner]
+        );
+        assert_eq!(Toolset::parse_list("all").unwrap(), Toolset::ALL);
+        assert_eq!(Toolset::parse_list("calendar,all").unwrap(), Toolset::ALL);
+        for wrong in ["", "notes,", "plannr", "Notes"] {
+            let e = Toolset::parse_list(wrong).unwrap_err();
+            assert!(
+                e.contains("notes, planner, calendar, workflows"),
+                "{wrong}: {e}"
+            );
+        }
+        assert_eq!(
+            Toolset::flag_value(&[Workflows, Notes]).as_deref(),
+            Some("notes,workflows")
+        );
+        assert_eq!(Toolset::flag_value(&Toolset::ALL), None);
+    }
+
+    #[test]
+    fn an_entry_limited_to_some_tool_sets_is_still_mosaics_own() {
+        use Toolset::*;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude_desktop_config.json");
+        let cli = Path::new("/Applications/Mosaic.app/Contents/MacOS/mosaic");
+        let plain = ServerEntry::for_cli(cli);
+        assert_eq!(ServerEntry::for_cli_tools(cli, &Toolset::ALL), plain);
+
+        let limited = ServerEntry::for_cli_tools(cli, &[Planner, Notes]);
+        assert_eq!(limited.args, ["mcp", "--tools", "notes,planner"]);
+        let status = write_desktop_config(&path, &limited).unwrap();
+        assert_eq!(status.state, DesktopState::Configured);
+        assert_eq!(status.tools, [Notes, Planner]);
+        // Asked with the plain entry (as the status command does), it reads the same.
+        assert_eq!(desktop_status(&path, &plain), status);
+
+        // An entry an older Mosaic wrote offers everything.
+        let status = write_desktop_config(&path, &plain).unwrap();
+        assert_eq!(
+            (status.state, status.tools),
+            (DesktopState::Configured, Toolset::ALL.to_vec())
+        );
+
+        // `--tools=` in one argument is the same registration; a misspelt set is not Mosaic's.
+        let joined = ServerEntry {
+            args: vec!["mcp".into(), "--tools=calendar".into()],
+            ..plain.clone()
+        };
+        assert_eq!(joined.toolsets().unwrap(), [Calendar]);
+        for args in [
+            vec!["mcp", "--tools", "plannr"],
+            vec!["mcp", "--tools"],
+            vec!["--vault", "/v", "mcp"],
+        ] {
+            let odd = ServerEntry {
+                args: args.iter().map(|a| a.to_string()).collect(),
+                ..plain.clone()
+            };
+            assert_eq!(odd.toolsets(), None, "{args:?}");
+            let status = write_desktop_config(&path, &odd).unwrap();
+            assert!(
+                matches!(status.state, DesktopState::Different { .. }),
+                "{args:?}"
+            );
+            assert!(status.tools.is_empty());
+        }
     }
 
     #[test]

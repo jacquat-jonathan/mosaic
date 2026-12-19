@@ -2,6 +2,7 @@
 //! (`is_error`) with a stable code, so the model can recover (e.g. re-read after a `conflict`).
 
 use base64::Engine;
+use mosaic_core::mcp_setup::Toolset;
 use mosaic_core::planner::{
     CreateEpic, CreateEvent, CreateTask, CreateTodo, CreateWorkSession, FutureSessionPolicy,
     MoveTask, PlannerEvent, PlannerTask, TaskStatus, Todo, UpdateEpic, UpdateEvent, UpdateTask,
@@ -212,10 +213,41 @@ pub struct MosaicMcp {
     /// next tool call is refused once to tell the agent (see `call_tool`).
     switched: Arc<Mutex<Option<(PathBuf, PathBuf)>>>,
     tool_router: ToolRouter<Self>,
+    /// `--tools`: the groups of tools this server offers; `None` for all of them.
+    toolsets: Option<Vec<Toolset>>,
     /// The app's calendar subscriptions (see `subscriptions`); `None` without an app data folder.
     feeds: Option<Arc<dyn subscriptions::Feeds>>,
     /// When this server last walked the vault, and which vault (it can follow the app's).
     last_sync: Arc<Mutex<Option<(PathBuf, Instant)>>>,
+}
+
+/// The tool that explains the vault. It is offered whatever `--tools` says.
+const GUIDE_TOOL: &str = "vault_guide";
+
+/// The group a tool belongs to, for `--tools`. Total on purpose: a new tool lands in a group
+/// without anyone listing it. It goes by name, so a new tool can land in the wrong one:
+/// `a_server_limited_to_some_tool_sets_offers_only_those` pins each group's size, which makes
+/// whoever adds a tool look at where it went.
+pub(crate) fn toolset_of(tool: &str) -> Toolset {
+    const WORKFLOWS: &[&str] = &[
+        "list_agents",
+        "get_tessera_status",
+        "pause_agents",
+        "resume_agents",
+        "pause_agent",
+        "resume_agent",
+        "run_agent",
+    ];
+    let calendar = ["_event", "work_session", "ical", "calendar"];
+    if WORKFLOWS.contains(&tool) {
+        Toolset::Workflows
+    } else if calendar.iter().any(|part| tool.contains(part)) {
+        Toolset::Calendar
+    } else if tool.contains("planner") {
+        Toolset::Planner
+    } else {
+        Toolset::Notes
+    }
 }
 
 /// Opens `root` for an agent: as the agent, with `--may-change` and the workflow run this server
@@ -276,9 +308,22 @@ impl MosaicMcp {
                 + Self::links_router()
                 + Self::history_router()
                 + Self::workflows_router(),
+            toolsets: None,
             feeds: subscriptions::app_feeds(),
             last_sync: Default::default(),
         }
+    }
+
+    /// Limits the server to these groups of tools (`--tools`): the others are neither listed nor
+    /// callable. The guide stays, since it is how an agent learns what the vault is.
+    pub fn with_toolsets(mut self, sets: Vec<Toolset>) -> Self {
+        for tool in self.tool_router.list_all() {
+            if tool.name != GUIDE_TOOL && !sets.contains(&toolset_of(&tool.name)) {
+                self.tool_router.remove_route(&tool.name);
+            }
+        }
+        self.toolsets = Some(sets);
+        self
     }
 
     /// The workspace for this call, with the folder rules read once for the whole call (see
@@ -631,6 +676,20 @@ impl ServerHandler for MosaicMcp {
                 self.pinned.as_deref().unwrap_or(std::path::Path::new("?")).display()
             ),
         };
+        // An agent asked for something this registration left out should say so, not guess.
+        let limited = match &self.toolsets {
+            Some(sets) if sets.len() < Toolset::ALL.len() => format!(
+                " This connection offers only some of Mosaic's tools ({}); if the person asks for something else (the others are {}), tell them it is turned off in Mosaic › AI › Connections.",
+                sets.iter().map(|s| s.name()).collect::<Vec<_>>().join(", "),
+                Toolset::ALL
+                    .iter()
+                    .filter(|s| !sets.contains(s))
+                    .map(|s| s.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => String::new(),
+        };
         ServerConfig::new(ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
@@ -640,7 +699,7 @@ impl ServerHandler for MosaicMcp {
                 .build())
             .with_server_info(Implementation::new("mosaic", env!("CARGO_PKG_VERSION")))
             .with_instructions(format!(
-                "{}Tools for {which}: an Obsidian-compatible folder of Markdown notes, canvases, charts and diagrams that a human reads in the Mosaic app. Call vault_guide once for the conventions. Use vault-relative paths; read (or outline) before editing, prefer patch_file, and pass expected_hash to avoid overwriting the human's edits.",
+                "{}Tools for {which}: an Obsidian-compatible folder of Markdown notes, canvases, charts and diagrams that a human reads in the Mosaic app. Call vault_guide once for the conventions, and again with a topic (notes, canvas, workflows, planner) before that kind of work. Use vault-relative paths; read (or outline) before editing, prefer patch_file, and pass expected_hash to avoid overwriting the human's edits.{limited}",
                 self.mismatch_note().unwrap_or_default()
             ))
     }
@@ -664,8 +723,13 @@ pub async fn serve(
     mode: VaultMode,
     pinned: Option<PathBuf>,
     may_change: Option<Vec<String>>,
+    toolsets: Option<Vec<Toolset>>,
 ) -> anyhow::Result<()> {
-    let service = MosaicMcp::new(ws, mode, pinned, may_change)
+    let mut server = MosaicMcp::new(ws, mode, pinned, may_change);
+    if let Some(sets) = toolsets {
+        server = server.with_toolsets(sets);
+    }
+    let service = server
         .serve(
             rmcp::transport::async_rw::AsyncRwTransport::new_server(
                 tokio::io::stdin(),

@@ -2,7 +2,7 @@
 // (the dev server, Playwright, Vitest) use the in-memory mock vault when run in a plain browser; a
 // production build has no mock at all and, outside Tauri, shows an error (see `noBackend`).
 
-import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject } from "./types";
+import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject, Toolset } from "./types";
 import { errorMessage, isCoreError } from "./types";
 import {
   assetGeneration,
@@ -388,9 +388,12 @@ export const api = {
   cliInfo: () => cmd.cliInfo(),
   installCli: () => cmd.installCli(),
   aiSetupStatus: () => cmd.aiSetupStatus(),
-  writeClaudeDesktopConfig: () => cmd.writeClaudeDesktopConfig(),
+  writeClaudeDesktopConfig: (tools: Toolset[]) => cmd.writeClaudeDesktopConfig(tools),
   removeClaudeDesktopEntry: () => cmd.removeClaudeDesktopEntry(),
   testMcpConnection: () => cmd.testMcpConnection(),
+  skillStatus: () => cmd.skillStatus(),
+  installSkill: () => cmd.installSkill(),
+  removeSkill: () => cmd.removeSkill(),
   updateStatus: () => cmd.updateStatus(),
   checkUpdates: () => cmd.checkUpdates(),
   fileHistory: (path: string) => cmd.fileHistory(path),

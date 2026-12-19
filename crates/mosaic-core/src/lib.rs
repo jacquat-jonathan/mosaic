@@ -1,5 +1,6 @@
 //! Mosaic core: the only code that touches a vault. The app, CLI and MCP server are thin front ends over it.
 
+pub mod agent_guide;
 pub mod agents;
 pub mod api;
 pub mod app_install;
@@ -9,6 +10,7 @@ pub mod chat;
 pub mod days;
 pub mod diag;
 pub mod error;
+pub mod excerpt;
 pub mod history;
 pub mod http;
 pub mod index;
@@ -27,6 +29,7 @@ pub mod review;
 pub mod route;
 pub mod schedule;
 pub mod settings;
+pub mod skill;
 pub mod task_board;
 pub mod templates;
 pub mod tessera;

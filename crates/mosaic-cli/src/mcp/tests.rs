@@ -108,8 +108,9 @@ async fn a_call_keeps_the_vault_it_started_with_when_the_app_switches() {
     );
     let started = mcp.workspace().unwrap();
     let read = |mcp: MosaicMcp| async move {
-        mcp.read_file(Parameters(PathArg {
+        mcp.read_file(Parameters(files::ReadArgs {
             path: "Only in A.md".into(),
+            ..Default::default()
         }))
         .await
     };
@@ -144,6 +145,7 @@ async fn opening_doesnt_index_and_the_first_search_does() {
         .search(Parameters(SearchArgs {
             query: "findme".into(),
             limit: None,
+            offset: None,
         }))
         .await
         .unwrap();

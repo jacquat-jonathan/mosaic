@@ -533,3 +533,122 @@ fn preferences_leave_out_paths_hidden_from_agents() {
     let text = mosaic(&root, &["preferences"], None);
     assert!(!text.stdout.contains("Private"), "{}", text.stdout);
 }
+
+#[test]
+fn the_guide_prints_whole_or_by_topic_and_a_wrong_topic_names_the_right_ones() {
+    let dir = fixture();
+    let whole = mosaic(dir.path(), &["guide"], None);
+    assert_eq!(whole.code, 0);
+    assert!(whole.stdout.contains("## Ground rules") && whole.stdout.contains("## Planner tasks"));
+    let canvas = mosaic(dir.path(), &["guide", "canvas"], None);
+    assert_eq!(canvas.code, 0);
+    assert!(canvas.stdout.contains("## Canvases (JSON Canvas 1.0)"));
+    assert!(!canvas.stdout.contains("## Ground rules"));
+    let rules = mosaic(dir.path(), &["guide", "rules"], None);
+    assert_eq!(rules.code, 0);
+    assert!(rules.stdout.contains("## Ground rules") && !rules.stdout.contains("## More, when"));
+    let start = mosaic(dir.path(), &["guide", "start"], None);
+    assert!(
+        start.stdout.contains("run `mosaic guide <topic>`"),
+        "{}",
+        start.stdout
+    );
+    assert!(start.stdout.len() * 4 < whole.stdout.len());
+    let wrong = mosaic(dir.path(), &["guide", "recipes"], None);
+    assert_ne!(wrong.code, 0);
+    assert!(
+        wrong
+            .stderr
+            .contains("start, rules, notes, canvas, workflows, planner, all"),
+        "{}",
+        wrong.stderr
+    );
+}
+
+#[test]
+fn part_of_a_note_is_read_by_heading_or_lines_and_search_pages() {
+    let dir = fixture();
+    std::fs::write(
+        dir.path().join("Long.md"),
+        "# Plan\nintro\n## Goals\nship it\n## Risks\nnone\n",
+    )
+    .unwrap();
+    let goals = mosaic(dir.path(), &["read", "Long.md", "--heading", "Goals"], None);
+    assert_eq!(goals.code, 0, "{}", goals.stderr);
+    assert_eq!(goals.stdout.trim_end(), "## Goals\nship it");
+    let part = json(dir.path(), &["read", "Long.md", "--lines", "5-"]);
+    assert_eq!(part["content"], "## Risks\nnone\n");
+    assert_eq!(part["part"]["lines"], serde_json::json!([5, 6]));
+    let whole = json(dir.path(), &["read", "Long.md"]);
+    assert!(whole.get("part").is_none());
+    assert_eq!(whole["hash"], part["hash"]);
+    let both = mosaic(
+        dir.path(),
+        &["read", "Long.md", "--heading", "Goals", "--lines", "1"],
+        None,
+    );
+    assert_ne!(both.code, 0);
+    let missing = mosaic(
+        dir.path(),
+        &["read", "Long.md", "--heading", "Budget"],
+        None,
+    );
+    assert_eq!(
+        missing.code, 2,
+        "a missing heading is `not found`: {}",
+        missing.stderr
+    );
+    assert!(
+        missing.stderr.contains("Plan · Goals · Risks"),
+        "{}",
+        missing.stderr
+    );
+
+    for i in 0..3 {
+        std::fs::write(dir.path().join(format!("P{i}.md")), "pagedword here\n").unwrap();
+    }
+    let all = json(dir.path(), &["search", "pagedword"]);
+    let rest = json(dir.path(), &["search", "pagedword", "--offset", "2"]);
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    assert_eq!(rest.as_array().unwrap().len(), 1);
+    assert_eq!(rest[0]["path"], all[2]["path"]);
+}
+
+#[test]
+fn the_skill_is_installed_checked_and_removed_without_a_vault() {
+    let home = tempfile::tempdir().unwrap();
+    let skill = home.path().join("skills/mosaic");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mosaic"))
+            .args(args)
+            .arg("--dir")
+            .arg(&skill)
+            .env_remove("MOSAIC_VAULT")
+            .env("MOSAIC_SETTINGS_DIR", home.path().join("settings"))
+            .env("MOSAIC_CACHE_DIR", home.path().join("cache"))
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    let (code, text) = run(&["skill", "status"]);
+    assert_eq!(code, Some(0));
+    assert!(text.contains("not installed"), "{text}");
+    let (code, text) = run(&["--json", "skill", "install"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["state"],
+        "current"
+    );
+    assert!(skill.join("SKILL.md").is_file() && skill.join("reference/canvas.md").is_file());
+    std::fs::write(skill.join("reference/canvas.md"), "old").unwrap();
+    assert!(run(&["skill", "status"]).1.contains("not this version's"));
+    let (_, text) = run(&["--json", "skill", "remove"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["state"],
+        "missing"
+    );
+    assert!(!skill.exists());
+}

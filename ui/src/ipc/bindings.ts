@@ -247,12 +247,21 @@ export const commands = {
 	installCli: () => __TAURI_INVOKE<CliInfo>("install_cli"),
 	/**  How Mosaic is registered in Claude Desktop and Claude Code (read-only). */
 	aiSetupStatus: () => __TAURI_INVOKE<AiSetupStatus>("ai_setup_status"),
-	/**  Adds (or updates) Mosaic in Claude Desktop's config, keeping its other servers. */
-	writeClaudeDesktopConfig: () => __TAURI_INVOKE<DesktopStatus>("write_claude_desktop_config"),
+	/**
+	 *  Adds (or updates) Mosaic in Claude Desktop's config, keeping its other servers. `tools` are
+	 *  the groups of tools to offer there; every group means the plain `mosaic mcp`.
+	 */
+	writeClaudeDesktopConfig: (tools: Toolset[]) => __TAURI_INVOKE<DesktopStatus>("write_claude_desktop_config", { tools }),
 	/**  Takes Mosaic out of Claude Desktop's config, keeping everything else. */
 	removeClaudeDesktopEntry: () => __TAURI_INVOKE<DesktopStatus>("remove_claude_desktop_entry"),
 	/**  Starts the bundled `mosaic mcp` the way Claude Desktop would and checks the MCP handshake. */
 	testMcpConnection: () => __TAURI_INVOKE<ProbeResult>("test_mcp_connection"),
+	/**  Whether the `mosaic` skill for Claude Code is installed, and whether it is this version's. */
+	skillStatus: () => __TAURI_INVOKE<SkillStatus>("skill_status"),
+	/**  Writes (or updates) the `mosaic` skill in the person's Claude Code skills folder. */
+	installSkill: () => __TAURI_INVOKE<SkillStatus>("install_skill"),
+	/**  Removes the `mosaic` skill's files, leaving anything else in its folder. */
+	removeSkill: () => __TAURI_INVOKE<SkillStatus>("remove_skill"),
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),
 	/**  Asks GitHub for the newest signed release, manually or according to the app update preference. */
 	checkUpdates: () => __TAURI_INVOKE<UpdateCheck>("check_updates"),
@@ -626,7 +635,7 @@ export type DesktopState =
 { state: "missing" } |
 /**  The file exists without a `mosaic` server. */
 { state: "not-configured" } |
-/**  `mosaic` runs exactly the expected command. */
+/**  `mosaic` runs the expected command, for every tool set or the ones `--tools` names. */
 { state: "configured" } |
 /**  `mosaic` runs something else (an old path, a pinned vault, a bare `mosaic`). */
 { state: "different"; entry: ServerEntry } |
@@ -636,6 +645,11 @@ export type DesktopState =
 export type DesktopStatus = {
 	path: string,
 	state: DesktopState,
+	/**
+	 *  The groups of tools the configured entry offers (every one unless it has `--tools`);
+	 *  empty unless `state` is `Configured`.
+	 */
+	tools: Toolset[],
 };
 
 export type DueMarker = {
@@ -1265,6 +1279,25 @@ export type SimilarNote = {
 	reasons: string[],
 };
 
+export type SkillState =
+/**  None of the skill's files is there. */
+"missing" |
+/**  Every file is there, as this version of Mosaic writes it. */
+"current" |
+/**  Some file is missing or differs: an older Mosaic wrote it, or it was edited. */
+"outdated" |
+/**
+ *  The folder holds a `SKILL.md` Mosaic didn't write: someone's own skill with this name.
+ *  Install and remove refuse to touch it.
+ */
+"foreign";
+
+export type SkillStatus = {
+	/**  The skill's folder. */
+	path: string,
+	state: SkillState,
+};
+
 export type SkippedEvent = {
 	event_id: string,
 	title: string,
@@ -1422,6 +1455,20 @@ export type TodoSection = {
 	created_at: string,
 	updated_at: string,
 };
+
+/**
+ *  A group of MCP tools a registration can limit the server to (`mosaic mcp --tools notes,planner`).
+ *  Fewer tools listed means less of the client's context spent before the first question.
+ */
+export type Toolset =
+/**  Files and notes: reading, searching, editing, links, history. */
+"notes" |
+/**  Board tasks, to-dos and epics. */
+"planner" |
+/**  Calendar events, work sessions, iCal and calendar subscriptions. */
+"calendar" |
+/**  Agents and workflow runs. */
+"workflows";
 
 /**
  *  A move whose link rewrites didn't all finish (some failed, or Mosaic stopped half-way). Its

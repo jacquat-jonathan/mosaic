@@ -1,4 +1,20 @@
-import type { CliInfo, Registration, RegistrationProblem } from "./ipc/types";
+import type { CliInfo, Registration, RegistrationProblem, Toolset } from "./ipc/types";
+
+/** The groups of tools a connection can offer, in the order `mosaic mcp --tools` names them. */
+export const TOOLSETS: readonly { id: Toolset; label: string; hint: string }[] = [
+  { id: "notes", label: "Notes and files", hint: "Read, search, write and reorganise files; links, history and undo." },
+  { id: "planner", label: "Board and to-dos", hint: "Board tasks, epics and the to-do list." },
+  { id: "calendar", label: "Calendar", hint: "Events, work sessions, iCal import and export, calendar subscriptions." },
+  { id: "workflows", label: "Agents and workflows", hint: "List, pause and run your agents." },
+];
+
+export const ALL_TOOLSETS: readonly Toolset[] = TOOLSETS.map((set) => set.id);
+
+/** The `--tools` value for these sets, in the fixed order; `null` when every set is on (no flag). */
+export function toolsFlag(sets: readonly Toolset[]) {
+  const chosen = ALL_TOOLSETS.filter((id) => sets.includes(id));
+  return chosen.length === ALL_TOOLSETS.length ? null : chosen.join(",");
+}
 
 /** POSIX shell quoting (zsh/bash: the app is macOS-only). */
 export function shellQuote(text: string) {
@@ -8,14 +24,20 @@ export function shellQuote(text: string) {
 /** Setup for both Claude clients, from the bundled command's absolute path. Never a bare `mosaic`:
  * Claude Desktop (and Claude Code started outside a terminal) don't have the terminal's PATH. Never
  * pinned to the current vault: the server follows the vault open in the app. `null` without a path. */
-export function aiSetup(info: CliInfo | null) {
+export function aiSetup(info: CliInfo | null, sets: readonly Toolset[] = ALL_TOOLSETS) {
   const bin = info?.path ?? null;
   if (!bin) return { claudeCode: null, desktop: null };
+  const flag = toolsFlag(sets);
   return {
     // `claude mcp add` refuses (and keeps the old entry) when `mosaic` already exists, so an older
     // registration (a pinned vault, an old path) is removed first.
-    claudeCode: `claude mcp remove --scope user mosaic >/dev/null 2>&1; claude mcp add --scope user mosaic -- ${shellQuote(bin)} mcp`,
-    desktop: JSON.stringify({ mcpServers: { mosaic: { command: bin, args: ["mcp"] } } }, null, 2),
+    // Everything after `--` is Mosaic's own command line, so `--tools` reaches `mosaic mcp`, not `claude`.
+    claudeCode: `claude mcp remove --scope user mosaic >/dev/null 2>&1; claude mcp add --scope user mosaic -- ${shellQuote(bin)} mcp${flag ? ` --tools ${flag}` : ""}`,
+    desktop: JSON.stringify(
+      { mcpServers: { mosaic: { command: bin, args: flag ? ["mcp", "--tools", flag] : ["mcp"] } } },
+      null,
+      2,
+    ),
   };
 }
 

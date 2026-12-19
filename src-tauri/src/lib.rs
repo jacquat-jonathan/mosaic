@@ -1047,12 +1047,47 @@ fn ai_setup_status() -> AiSetupStatus {
     }
 }
 
-/// Adds (or updates) Mosaic in Claude Desktop's config, keeping its other servers.
+/// Adds (or updates) Mosaic in Claude Desktop's config, keeping its other servers. `tools` are
+/// the groups of tools to offer there; every group means the plain `mosaic mcp`.
 #[tauri::command(async)]
 #[specta::specta]
-fn write_claude_desktop_config() -> CmdResult<mosaic_core::mcp_setup::DesktopStatus> {
-    let (path, entry) = desktop_target()?;
+fn write_claude_desktop_config(
+    tools: Vec<mosaic_core::mcp_setup::Toolset>,
+) -> CmdResult<mosaic_core::mcp_setup::DesktopStatus> {
+    if tools.is_empty() {
+        return Err(Error::Invalid("choose at least one group of tools".into()));
+    }
+    let (path, _) = desktop_target()?;
+    let cli = bundled_cli()
+        .ok_or_else(|| Error::Invalid("the mosaic command isn't bundled in this build".into()))?;
+    let entry = mosaic_core::mcp_setup::ServerEntry::for_cli_tools(&cli, &tools);
     mosaic_core::mcp_setup::write_desktop_config(&path, &entry)
+}
+
+fn skill_dir() -> CmdResult<PathBuf> {
+    mosaic_core::skill::default_dir()
+        .ok_or_else(|| Error::Invalid("can't tell where Claude Code keeps its skills".into()))
+}
+
+/// Whether the `mosaic` skill for Claude Code is installed, and whether it is this version's.
+#[tauri::command(async)]
+#[specta::specta]
+fn skill_status() -> CmdResult<mosaic_core::skill::SkillStatus> {
+    Ok(mosaic_core::skill::status(&skill_dir()?))
+}
+
+/// Writes (or updates) the `mosaic` skill in the person's Claude Code skills folder.
+#[tauri::command(async)]
+#[specta::specta]
+fn install_skill() -> CmdResult<mosaic_core::skill::SkillStatus> {
+    mosaic_core::skill::install(&skill_dir()?)
+}
+
+/// Removes the `mosaic` skill's files, leaving anything else in its folder.
+#[tauri::command(async)]
+#[specta::specta]
+fn remove_skill() -> CmdResult<mosaic_core::skill::SkillStatus> {
+    mosaic_core::skill::remove(&skill_dir()?)
 }
 
 /// Takes Mosaic out of Claude Desktop's config, keeping everything else.
@@ -1256,6 +1291,9 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             write_claude_desktop_config,
             remove_claude_desktop_entry,
             test_mcp_connection,
+            skill_status,
+            install_skill,
+            remove_skill,
             update::update_status,
             update::check_updates,
             update::start_update,

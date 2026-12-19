@@ -29,8 +29,10 @@ const LIST_LIMIT: usize = 2000;
 pub(super) struct SearchArgs {
     /// Words to find (all must match, prefix match). Supports "exact phrase", tag:name, path:folder.
     pub(super) query: String,
-    /// Maximum results (default 20).
+    /// Maximum results (default 20, at most 100).
     pub(super) limit: Option<usize>,
+    /// Results to skip, for the next page.
+    pub(super) offset: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -260,10 +262,42 @@ struct SetTaskWorkflowArgs {
     state: TaskWorkflowArg,
 }
 
+/// The most hits one `search` call returns; `offset` reaches the rest.
+const SEARCH_LIMIT_MAX: usize = 100;
+
+/// The most files one `read_files` call reads.
+const READ_FILES_MAX: usize = 20;
+
+#[derive(Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadArgs {
+    /// Vault-relative path, e.g. `Projects/Plan.md`.
+    pub(super) path: String,
+    /// Read only the section under this heading (its text, as `outline` lists it).
+    pub(super) heading: Option<String>,
+    /// Read only these lines: `40-80`, `40-` or `40` (from 1, both ends included).
+    pub(super) lines: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadManyArgs {
+    /// Vault-relative paths.
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GuideArgs {
+    /// Omit for the start of the guide; or `notes`, `canvas`, `workflows`, `planner`, `all`.
+    /// (`rules` is the start without its list of topics.)
+    topic: Option<String>,
+}
+
 #[tool_router(router = files_router, vis = "pub(super)")]
 impl MosaicMcp {
     #[tool(
-        description = "Explain the vault's conventions: link syntax, frontmatter, canvases, charts, diagrams and editing rules. Read this once before editing.",
+        description = "Explain the vault's conventions. Call it once before editing: without `topic` it returns the rules every session needs and lists the topics. Call it again with a topic before that kind of work: `notes` (Markdown, links, queries), `canvas` (canvases, charts), `workflows`, `planner` (Board, to-dos, calendar), or `all` for the whole guide.",
         annotations(
             title = "Vault guide",
             read_only_hint = true,
@@ -272,12 +306,23 @@ impl MosaicMcp {
             open_world_hint = false
         )
     )]
-    async fn vault_guide(&self) -> String {
-        format!(
-            "{}{}",
-            self.mismatch_note().unwrap_or_default(),
-            crate::AGENT_GUIDE
-        )
+    async fn vault_guide(&self, Parameters(a): Parameters<GuideArgs>) -> ToolResult {
+        use mosaic_core::agent_guide;
+        let text = match a.topic.as_deref() {
+            None | Some("") | Some("start") => agent_guide::start(
+                "call `vault_guide` again with `topic` set to one of these names",
+            ),
+            Some(name) => agent_guide::topic(name).ok_or_else(|| {
+                err(Error::Invalid(format!(
+                    "no guide topic `{name}`: choose {}",
+                    agent_guide::topic_names()
+                )))
+            })?,
+        };
+        Ok(format!(
+            "{}{text}",
+            self.mismatch_note().unwrap_or_default()
+        ))
     }
 
     #[tool(
@@ -309,7 +354,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read a file. Returns its content (null for binary files) and a hash to pass as expected_hash when editing.",
+        description = "Read a file. Returns its content (null for binary files) and a hash to pass as expected_hash when editing. For a long note, pass `heading` (one section) or `lines` to read only that part: `part` then says which lines you got, and the hash is still the whole file's.",
         annotations(
             title = "Read file",
             read_only_hint = true,
@@ -318,8 +363,41 @@ impl MosaicMcp {
             open_world_hint = false
         )
     )]
-    pub(super) async fn read_file(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
-        self.ws().files.read(&a.path).map_err(err).and_then(ok)
+    pub(super) async fn read_file(&self, Parameters(a): Parameters<ReadArgs>) -> ToolResult {
+        self.ws()
+            .files
+            .read_part(&a.path, a.heading.as_deref(), a.lines.as_deref())
+            .map_err(err)
+            .and_then(ok)
+    }
+
+    #[tool(
+        description = "Read several files in one call (up to 20). Returns an array in the same order: each entry is what read_file returns, or {path, error} for a file that could not be read.",
+        annotations(
+            title = "Read files",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read_files(&self, Parameters(a): Parameters<ReadManyArgs>) -> ToolResult {
+        if a.paths.is_empty() || a.paths.len() > READ_FILES_MAX {
+            return Err(err(Error::Invalid(format!(
+                "pass 1 to {READ_FILES_MAX} paths (got {})",
+                a.paths.len()
+            ))));
+        }
+        let ws = self.ws();
+        let files: Vec<serde_json::Value> = a
+            .paths
+            .iter()
+            .map(|path| match ws.files.read(path) {
+                Ok(file) => serde_json::to_value(file).unwrap_or_default(),
+                Err(e) => serde_json::json!({ "path": path, "error": e }),
+            })
+            .collect();
+        ok(files)
     }
 
     #[tool(
@@ -338,7 +416,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Full-text search over file names, titles and contents. Returns paths, titles and snippets with matches in **bold**.",
+        description = "Full-text search over file names, titles and contents. Returns paths, titles and snippets with matches in **bold**. For more results, call again with `offset`.",
         annotations(
             title = "Search vault",
             read_only_hint = true,
@@ -351,7 +429,11 @@ impl MosaicMcp {
         self.fresh();
         let mut hits = self
             .ws()
-            .search(&a.query, a.limit.unwrap_or(20))
+            .search_page(
+                &a.query,
+                a.offset.unwrap_or(0),
+                a.limit.unwrap_or(20).clamp(1, SEARCH_LIMIT_MAX),
+            )
             .map_err(err)?;
         for h in &mut hits {
             h.snippet = h.snippet_marked("**", "**");

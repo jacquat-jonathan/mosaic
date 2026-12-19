@@ -1,0 +1,10 @@
+{
+  "name": "mosaic",
+  "description": "Work in a Mosaic vault from Claude Code: the rules and formats for its notes, canvases, charts, workflows, Board, to-dos and calendar, read only when the work needs them.",
+  "author": {
+    "name": "Jacquat Jonathan"
+  },
+  "repository": "https://github.com/jacquat-jonathan/mosaic",
+  "license": "MIT",
+  "keywords": ["mosaic", "notes", "vault", "obsidian", "canvas", "planner"]
+}

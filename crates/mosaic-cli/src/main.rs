@@ -13,8 +13,6 @@ use serde::Serialize;
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 
-pub const AGENT_GUIDE: &str = include_str!("../../../docs/AGENTS.md");
-
 #[derive(Parser)]
 #[command(
     name = "mosaic",
@@ -68,12 +66,23 @@ enum Cmd {
         recursive: bool,
     },
     /// Print a file's content.
-    Read { path: String },
+    Read {
+        path: String,
+        /// Only the section under this heading.
+        #[arg(long, conflicts_with = "lines")]
+        heading: Option<String>,
+        /// Only these lines: `40-80`, `40-` or `40` (from 1, both ends included).
+        #[arg(long)]
+        lines: Option<String>,
+    },
     /// Full-text search (supports "phrases", tag:name and path:folder).
     Search {
         query: Vec<String>,
         #[arg(short, long, default_value_t = 20)]
         limit: usize,
+        /// Results to skip, for the next page.
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
     },
     /// Notes matching a structured query, e.g. `tag:project status=active due<today+7 sort:due`.
     /// Filters: tag:, folder:, kind:, links-to:, linked-from:, has: (prefix - to negate); field=value,
@@ -206,14 +215,41 @@ enum Cmd {
         #[arg(long)]
         sync: bool,
     },
-    /// Print the guide for AI agents working with this vault.
-    Guide,
+    /// Print the guide for AI agents working with this vault: all of it, or one topic.
+    Guide {
+        /// `start` (the rules every session needs, then the topics), `rules`, `notes`, `canvas`,
+        /// `workflows` or `planner`.
+        topic: Option<String>,
+    },
     /// Read this vault's shared preferences (configured by the person in Settings).
     Preferences,
+    /// The `mosaic` skill for Claude Code: how to work in a vault, read only when needed.
+    Skill {
+        #[command(subcommand)]
+        action: SkillCmd,
+        /// The skill's folder. Default: `~/.claude/skills/mosaic`.
+        #[arg(long, global = true)]
+        dir: Option<PathBuf>,
+    },
     #[command(hide = true)]
     SwapApps { staged: PathBuf, installed: PathBuf },
     /// Run as an MCP server over stdio (for Claude Code, Claude Desktop, …).
-    Mcp,
+    Mcp {
+        /// Offer only these groups of tools: notes, planner, calendar, workflows (comma-separated).
+        /// Without it, every tool is offered.
+        #[arg(long, value_name = "SETS")]
+        tools: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// Write the skill, or update it to this version's. Replaces only the skill's own files.
+    Install,
+    /// Remove the skill's files; anything else in the folder stays.
+    Remove,
+    /// Whether the skill is installed and current.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -240,10 +276,52 @@ fn warn_unknown_scopes(may_change: &[String]) {
     }
 }
 
+/// `mosaic skill …`: needs no vault, like `guide`.
+fn skill(action: &SkillCmd, dir: Option<PathBuf>, json: bool) -> Result<()> {
+    use mosaic_core::skill::{self, SkillState};
+    let dir = dir.or_else(skill::default_dir).ok_or_else(|| {
+        Error::Invalid("can't tell where Claude Code keeps skills: pass --dir <folder>".into())
+    })?;
+    let status = match action {
+        SkillCmd::Install => skill::install(&dir)?,
+        SkillCmd::Remove => skill::remove(&dir)?,
+        SkillCmd::Status => skill::status(&dir),
+    };
+    print(json, &status, |s| {
+        let state = match s.state {
+            SkillState::Missing => "not installed",
+            SkillState::Current => "installed",
+            SkillState::Outdated => "installed, but not this version's: run `mosaic skill install`",
+            SkillState::Foreign => "holds another skill named `mosaic`, which Mosaic leaves alone",
+        };
+        format!("{}: {state}", s.path)
+    })
+}
+
+/// The agent guide for `mosaic guide`: everything without a topic, as it always was.
+fn guide(topic: Option<&str>) -> Result<String, Error> {
+    use mosaic_core::agent_guide;
+    match topic {
+        None => Ok(agent_guide::GUIDE.to_string()),
+        Some("start") => Ok(agent_guide::start("run `mosaic guide <topic>`")),
+        Some(name) => agent_guide::topic(name).ok_or_else(|| {
+            Error::Invalid(format!(
+                "no guide topic `{name}`: choose start, {}",
+                agent_guide::topic_names()
+            ))
+        }),
+    }
+}
+
 /// `mosaic mcp` always completes the MCP handshake, even when no vault can be opened (none open
 /// in the app yet, or a pinned `--vault` that moved): clients would otherwise only say "failed to
 /// connect". Its tools then explain what to do, and the vault opens as soon as it can.
-fn serve_mcp(vault: Option<PathBuf>, mode: mcp::VaultMode, may_change: Vec<String>) -> Result<()> {
+fn serve_mcp(
+    vault: Option<PathBuf>,
+    mode: mcp::VaultMode,
+    may_change: Vec<String>,
+    toolsets: Option<Vec<mosaic_core::mcp_setup::Toolset>>,
+) -> Result<()> {
     let root = vault.clone().or_else(|| Settings::load().last_vault);
     let restricted = (!may_change.is_empty()).then_some(may_change.as_slice());
     // Not indexed before serving: the client gets its handshake answer at once (see
@@ -266,7 +344,7 @@ fn serve_mcp(vault: Option<PathBuf>, mode: mcp::VaultMode, may_change: Vec<Strin
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(mcp::serve(ws, mode, vault, may_change))
+    rt.block_on(mcp::serve(ws, mode, vault, may_change, toolsets))
 }
 
 fn vault_path(flag: Option<PathBuf>) -> Result<PathBuf> {
@@ -439,13 +517,13 @@ enum BackupCmd {
 fn main() {
     let cli = Cli::parse();
     let json = cli.json;
-    mosaic_core::diag::set_process(if matches!(cli.cmd, Cmd::Mcp) {
+    mosaic_core::diag::set_process(if matches!(cli.cmd, Cmd::Mcp { .. }) {
         "mcp"
     } else {
         "cli"
     });
     mosaic_core::diag::install_panic_hook(None);
-    if matches!(cli.cmd, Cmd::Mcp) {
+    if matches!(cli.cmd, Cmd::Mcp { .. }) {
         mcp::log_warnings_to_stderr();
     }
     if let Err(e) = run(cli) {
@@ -535,8 +613,11 @@ fn run(cli: Cli) -> Result<()> {
         mosaic_core::app_install::swap_apps(staged, installed)?;
         return Ok(());
     }
-    if matches!(cli.cmd, Cmd::Guide) {
-        print!("{AGENT_GUIDE}");
+    if let Cmd::Skill { action, dir } = &cli.cmd {
+        return skill(action, dir.clone(), cli.json);
+    }
+    if let Cmd::Guide { topic } = &cli.cmd {
+        print!("{}", guide(topic.as_deref())?);
         return Ok(());
     }
     let mode = if cli.vault.is_some() {
@@ -545,8 +626,13 @@ fn run(cli: Cli) -> Result<()> {
         mcp::VaultMode::FollowApp
     };
     warn_unknown_scopes(&cli.may_change);
-    if matches!(cli.cmd, Cmd::Mcp) {
-        return serve_mcp(cli.vault, mode, cli.may_change);
+    if let Cmd::Mcp { tools } = &cli.cmd {
+        let toolsets = tools
+            .as_deref()
+            .map(mosaic_core::mcp_setup::Toolset::parse_list)
+            .transpose()
+            .map_err(Error::Invalid)?;
+        return serve_mcp(cli.vault, mode, cli.may_change, toolsets);
     }
     let root = vault_path(cli.vault)?;
     // `mcp` returned above, so everything below runs as the command line.
@@ -615,18 +701,29 @@ fn run(cli: Cli) -> Result<()> {
                 .collect::<Vec<_>>()
                 .join("\n")
         }),
-        Cmd::Read { path } => {
-            let f = ws.files.read(&path)?;
-            print(json, &f, |f| match &f.content {
+        Cmd::Read {
+            path,
+            heading,
+            lines,
+        } => {
+            let f = ws
+                .files
+                .read_part(&path, heading.as_deref(), lines.as_deref())?;
+            print(json, &f, |f| match &f.file.content {
                 Some(c) => c.trim_end_matches('\n').to_string(),
                 None => format!(
                     "({:?} file, {} bytes — binary content not shown)",
-                    f.kind, f.size
+                    f.file.kind, f.file.size
                 ),
             })
         }
-        Cmd::Search { query, limit } => {
-            print(json, &marked(ws.search(&query.join(" "), limit)?), |hits| {
+        Cmd::Search {
+            query,
+            limit,
+            offset,
+        } => {
+            let hits = ws.search_page(&query.join(" "), offset, limit)?;
+            print(json, &marked(hits), |hits| {
                 hits.iter()
                     .map(|h| {
                         // A PDF's page, or the PDF page a highlight quotes.
@@ -989,10 +1086,11 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Preferences => print(json, &ws.revised_vault_preferences()?.value, |p| {
             serde_json::to_string_pretty(p).expect("preferences")
         }),
-        Cmd::Guide => unreachable!(),
+        Cmd::Guide { .. } => unreachable!(),
+        Cmd::Skill { .. } => unreachable!("handled above"),
         Cmd::Backup { .. } => unreachable!(),
         Cmd::SwapApps { .. } => unreachable!(),
-        Cmd::Mcp => unreachable!("served above"),
+        Cmd::Mcp { .. } => unreachable!("served above"),
     }
 }
 

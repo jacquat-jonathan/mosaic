@@ -163,6 +163,61 @@ fn fixture() -> tempfile::TempDir {
     dir
 }
 
+/// The most bytes the tool list may put in a model's context: every tool's name, description and
+/// input schema as compact JSON. A client loads all of it into each session before the first
+/// question, so this is a ratchet. Measured at 90,310 for 112 tools; the rest is headroom for
+/// small wording changes. To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
+const TOOL_LIST_BUDGET_BYTES: usize = 91_600;
+
+#[test]
+fn the_tool_list_stays_within_its_context_budget() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let list = c.request("tools/list", json!({}));
+    let result = &list["result"];
+    // One page holds every tool, so the sum below is the whole list.
+    assert!(
+        result.get("nextCursor").is_none_or(Value::is_null),
+        "tools/list is paged: measure every page"
+    );
+    let mut sizes: Vec<(usize, &str)> = result["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let seen = json!({
+                "name": tool["name"],
+                "description": tool["description"],
+                "inputSchema": tool["inputSchema"],
+            });
+            (seen.to_string().len(), tool["name"].as_str().unwrap())
+        })
+        .collect();
+    let total: usize = sizes.iter().map(|(bytes, _)| bytes).sum();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    let largest: Vec<String> = sizes
+        .iter()
+        .take(5)
+        .map(|(bytes, name)| format!("{name} {bytes}"))
+        .collect();
+    println!("MCP tool list: {} tools, {total} bytes", sizes.len());
+    assert!(
+        total <= TOOL_LIST_BUDGET_BYTES,
+        "the MCP tool list is {total} bytes for {} tools, over its budget of \
+         {TOOL_LIST_BUDGET_BYTES}. Trim tool descriptions, or raise TOOL_LIST_BUDGET_BYTES on \
+         purpose in this change. Largest: {}",
+        sizes.len(),
+        largest.join(", ")
+    );
+    // A budget far above the list would no longer guard anything.
+    assert!(
+        total * 100 >= TOOL_LIST_BUDGET_BYTES * 90,
+        "the MCP tool list shrank to {total} bytes: lower TOOL_LIST_BUDGET_BYTES \
+         ({TOOL_LIST_BUDGET_BYTES}) to just above it"
+    );
+}
+
 #[test]
 fn templates_are_shared_with_agents_and_keep_review_and_hidden_access() {
     let dir = fixture();

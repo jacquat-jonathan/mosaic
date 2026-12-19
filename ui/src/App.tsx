@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, onIndexProgress } from "./ipc/api";
+import { markOnce } from "./perfMarks";
 import { Welcome } from "./views/Welcome";
 import { WindowChrome } from "./views/WindowChrome";
 import { FeedbackHost } from "./views/FeedbackDialog";
@@ -62,7 +63,10 @@ export function App() {
       } catch (cause) {
         if (live) useVault.getState().setError(errorMessage(cause));
       } finally {
-        if (live) setBooting(false);
+        if (live) {
+          markOnce("mosaic:boot-done");
+          setBooting(false);
+        }
       }
     })();
     return () => {

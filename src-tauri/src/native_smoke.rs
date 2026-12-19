@@ -28,12 +28,36 @@ pub fn validate_environment() -> Result<PathBuf, String> {
     Ok(root)
 }
 
+/// The phases the runner (scripts/native-smoke/run.py) starts the bundle in: the two journeys, and
+/// `measure`, which only waits for the restored vault's tree and index (docs/PERFORMANCE.md).
+const PHASES: [&str; 3] = ["first", "restart", "measure"];
+
+fn phase() -> String {
+    std::env::var("MOSAIC_SMOKE_PHASE").unwrap_or_else(|_| "first".into())
+}
+
+/// A whole number the runner set in the environment, or `default` when it set none.
+fn number(key: &str, default: u64) -> Result<u64, String> {
+    match std::env::var(key) {
+        Ok(value) => value
+            .parse()
+            .map_err(|_| format!("{key} must be a whole number")),
+        Err(_) => Ok(default),
+    }
+}
+
 #[tauri::command(async)]
 pub fn smoke_context() -> Result<Value, String> {
     let root = validate_environment()?;
-    Ok(
-        json!({"vault": root.join("Vault"), "phase": std::env::var("MOSAIC_SMOKE_PHASE").unwrap_or_else(|_| "first".into())}),
-    )
+    Ok(json!({
+        "vault": root.join("Vault"),
+        "phase": phase(),
+        // Echoed in every report, so the runner never takes an earlier launch's report for this one.
+        "launch": std::env::var("MOSAIC_SMOKE_LAUNCH").unwrap_or_default(),
+        // `measure` only: the generated notes the index must hold, and how long to wait for them.
+        "notes": number("MOSAIC_SMOKE_NOTES", 0)?,
+        "indexWaitMs": number("MOSAIC_SMOKE_INDEX_WAIT_S", 30)?.saturating_mul(1000),
+    }))
 }
 
 /// Talks to the bundled sidecar as an external MCP client, through real JSON-RPC stdio.
@@ -111,8 +135,8 @@ pub fn smoke_external() -> Result<Value, String> {
 #[tauri::command(async)]
 pub fn smoke_report(report: Value) -> Result<(), String> {
     let root = validate_environment()?;
-    let phase = std::env::var("MOSAIC_SMOKE_PHASE").unwrap_or_else(|_| "first".into());
-    if !["first", "restart"].contains(&phase.as_str()) {
+    let phase = phase();
+    if !PHASES.contains(&phase.as_str()) {
         return Err("unknown phase".into());
     }
     std::fs::write(

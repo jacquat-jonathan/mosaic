@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../ipc/api";
 import type { Entry, FileKind } from "../ipc/types";
@@ -10,6 +10,9 @@ import { useWorkspace } from "../state/workspace";
 import { displayName, FileTree, kindIcon } from "./FileTree";
 import { treeDragActive } from "../dragOut";
 import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
+import { markOnce } from "../perfMarks";
+
+vi.mock("../perfMarks", () => ({ markOnce: vi.fn() }));
 
 vi.mock("../export/confluenceNote", () => ({
   copyNoteForConfluence: vi.fn(async () => {}),
@@ -190,6 +193,21 @@ describe("file tree rendering and navigation", () => {
     const collapse = menu.items.find((item) => item.label === "Collapse all")!;
     collapse.action!();
     expect(useVault.getState().expanded.size).toBe(0);
+  });
+});
+
+describe("file tree launch timing", () => {
+  it("marks the tree ready once it has rows, not while the vault is empty", () => {
+    vi.mocked(markOnce).mockClear();
+    useVault.setState({ entries: [] });
+    render(<FileTree />);
+    expect(markOnce).not.toHaveBeenCalled();
+    act(() => useVault.setState({ entries }));
+    expect(screen.getByText("Other")).toBeTruthy();
+    expect(vi.mocked(markOnce).mock.calls).toEqual([["mosaic:tree-ready"]]);
+    // More rows later are not another launch.
+    act(() => useVault.setState({ entries: [...entries, entry("Later.md")] }));
+    expect(markOnce).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -40,7 +40,9 @@ jobs:
   measure:
     name: Reference performance report
     runs-on: macos-15
-    timeout-minutes: 45
+    # The packaged launch stage adds a release build of the app (LTO, one codegen unit); it has its
+    # own limit below, so the other stages always keep the time they had.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,6 +63,17 @@ jobs:
         run: node scripts/performance/report.mjs core target/performance
       - name: Measure headless Chrome mock journeys
         run: pnpm --dir ui exec playwright test --config playwright.perf.config.ts
+      # Before the production build: packaging rebuilds ui/dist with the smoke flag, and the report
+      # must measure the ordinary bundle. A failure here leaves the report without native rows (it
+      # says so) instead of losing the week's core, browser and bundle measurements.
+      - name: Measure packaged launch and memory
+        id: native
+        continue-on-error: true
+        timeout-minutes: 40
+        run: node scripts/performance/report.mjs native target/performance
+      - name: Say that the packaged launch stage failed
+        if: steps.native.outcome != 'success'
+        run: echo '### Packaged launch stage failed; its log and artifacts are in target/performance/native' >> "$GITHUB_STEP_SUMMARY"
       - name: Build production assets
         run: node scripts/performance/report.mjs build
       - name: Record distributions, tools and bundle sizes

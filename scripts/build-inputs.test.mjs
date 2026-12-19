@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { collectInputs } from './build-inputs.mjs';
-import { decodeMappings, findDevOnlyCode, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
+import { ENTRY_BUDGET, checkEntryBudget, decodeMappings, entryAssets, findDevOnlyCode, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) { const dir = mkdtempSync(join(tmpdir(), 'mosaic-inputs-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -59,6 +59,8 @@ function chunk(dir, name, lines, sources, { map = true } = {}) {
   let previous = 0;
   const mappings = lines.map(([source]) => { const segment = vlq(0) + vlq(source - previous) + vlq(0) + vlq(0); previous = source; return segment; }).join(';');
   mkdirSync(join(dir, 'assets'), { recursive: true });
+  // The first chunk of a fixture bundle is its entry: the page loads it, as Vite's index.html does.
+  if (!existsSync(join(dir, 'index.html'))) writeFileSync(join(dir, 'index.html'), `<script type="module" crossorigin src="/assets/${name}"></script>`);
   writeFileSync(join(dir, 'assets', name), lines.map(([, code]) => code).join('\n'));
   if (map) writeFileSync(join(dir, 'assets', `${name}.map`), JSON.stringify({ version: 3, sources, mappings }));
 }
@@ -114,6 +116,61 @@ test('UI bundle check rejects the in-memory mock in a production bundle', t => {
   const cli = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
   assert.equal(cli.status, 1);
   assert.match(cli.stderr, /index-b\.js: built from \.\.\/\.\.\/src\/ipc\/mock\.ts/);
+});
+
+test('UI bundle check limits what the window loads before it can show anything', t => {
+  const dist = fixture(t), assets = join(dist, 'assets');
+  mkdirSync(assets);
+  const file = (name, bytes) => writeFileSync(join(assets, name), 'x'.repeat(bytes));
+  file('index-a.js', 700); file('runtime-b.js', 200); file('index-c.css', 300); file('lazy-d.js', 5000); file('lazy-e.css', 5000);
+  writeFileSync(join(dist, 'index.html'), `<!doctype html><html><head>
+    <script>var inline = 1;</script>
+    <script type="module" crossorigin src="/assets/index-a.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/runtime-b.js">
+    <link rel='stylesheet' crossorigin href='assets/index-c.css?v=1'>
+    <link rel="icon" href="/icon.png">
+  </head><body><div id="root"></div></body></html>`);
+  // The script, the chunks it imports statically and the stylesheet count; lazily loaded chunks don't.
+  assert.deepEqual(entryAssets(dist), {
+    files: [
+      { path: 'assets/index-a.js', kind: 'js', bytes: 700 },
+      { path: 'assets/runtime-b.js', kind: 'js', bytes: 200 },
+      { path: 'assets/index-c.css', kind: 'css', bytes: 300 },
+    ],
+    js: 900,
+    css: 300,
+  });
+  assert.deepEqual(checkEntryBudget(dist, { js: 900, css: 300 }).problems, []);
+  // Splitting the entry into statically imported chunks can't dodge the budget: they are summed.
+  assert.deepEqual(checkEntryBudget(dist, { js: 899, css: 299 }).problems, [
+    { kind: 'js', bytes: 900, budget: 899, files: [{ path: 'assets/index-a.js', kind: 'js', bytes: 700 }, { path: 'assets/runtime-b.js', kind: 'js', bytes: 200 }] },
+    { kind: 'css', bytes: 300, budget: 299, files: [{ path: 'assets/index-c.css', kind: 'css', bytes: 300 }] },
+  ]);
+  const cli = () => spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
+  const within = cli();
+  assert.equal(within.status, 0, within.stderr);
+  assert.match(within.stdout, /entry is 900 bytes of JS \(budget \d+\) and 300 of CSS/);
+  // Over the real budget, the build fails and names the files.
+  file('index-a.js', ENTRY_BUDGET.js);
+  const over = cli();
+  assert.equal(over.status, 1);
+  assert.match(over.stderr, /over its size budget/);
+  assert.match(over.stderr, new RegExp(`JS: ${ENTRY_BUDGET.js + 200} bytes, budget ${ENTRY_BUDGET.js}\\n\\s+assets/index-a\\.js: ${ENTRY_BUDGET.js}`));
+  file('index-a.js', 700); file('index-c.css', ENTRY_BUDGET.css + 1);
+  assert.match(cli().stderr, new RegExp(`CSS: ${ENTRY_BUDGET.css + 1} bytes, budget ${ENTRY_BUDGET.css}`));
+  // A page the check can't measure fails instead of passing unmeasured.
+  writeFileSync(join(dist, 'index.html'), '<script type="module" src="/assets/missing.js"></script>');
+  assert.throws(() => entryAssets(dist), /does not contain/);
+  writeFileSync(join(dist, 'index.html'), '<script type="module" src="/../outside.js"></script>');
+  assert.throws(() => entryAssets(dist), /outside the bundle/);
+  writeFileSync(join(dist, 'index.html'), '<div id="root"></div>');
+  assert.throws(() => checkEntryBudget(dist), /loads no script/);
+  assert.equal(cli().status, 1);
+  rmSync(join(dist, 'index.html'));
+  assert.throws(() => entryAssets(dist), /no index\.html/);
+  assert.equal(cli().status, 1);
+  // The budget is a ratchet just above the measured entry, not a number nothing could reach.
+  assert.ok(ENTRY_BUDGET.js > 0 && ENTRY_BUDGET.js <= 4_000_000 && ENTRY_BUDGET.css > 0 && ENTRY_BUDGET.css <= 400_000);
 });
 
 test('UI bundle check decodes source maps and package names', () => {

@@ -5,6 +5,7 @@ import { CaptureWindow } from "./views/CaptureWindow";
 import { ErrorBoundary } from "./views/ErrorBoundary";
 import { noBackend } from "./ipc/api";
 import { installNavigationGuard } from "./navigationGuard";
+import { markOnce } from "./perfMarks";
 import "./styles.css";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
@@ -54,6 +55,7 @@ function NoBackend() {
   );
 }
 
+markOnce("mosaic:ui-start");
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>

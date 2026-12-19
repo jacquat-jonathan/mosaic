@@ -1102,12 +1102,40 @@ fn decode_feed(bytes: &[u8], content_type: &str) -> Result<String> {
         })
         .unwrap_or((encoding_rs::UTF_8, 0));
     let (text, errors) = encoding.decode_without_bom_handling(&bytes[offset..]);
-    if errors {
-        return Err(Error::Invalid(
-            "calendar feed contains invalid text for its character encoding".into(),
-        ));
+    if !errors {
+        return Ok(text.into_owned());
     }
-    Ok(text.into_owned())
+    // RFC 5545 3.1: a producer may fold a line inside a multi-octet character, so a UTF-8 feed
+    // that doesn't read as text is unfolded as bytes and read again.
+    if encoding == encoding_rs::UTF_8 {
+        let unfolded = unfolded_bytes(&bytes[offset..]);
+        let (text, errors) = encoding.decode_without_bom_handling(&unfolded);
+        if !errors {
+            return Ok(text.into_owned());
+        }
+    }
+    Err(Error::Invalid(
+        "calendar feed contains invalid text for its character encoding".into(),
+    ))
+}
+
+/// `bytes` with every folded line joined back: a line break followed by a space or tab is
+/// removed with that one space or tab.
+fn unfolded_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match &bytes[index..] {
+            [b'\r', b'\n', b' ' | b'\t', ..] => index += 3,
+            [b'\r' | b'\n', b' ' | b'\t', ..] => index += 2,
+            [byte, ..] => {
+                result.push(*byte);
+                index += 1;
+            }
+            [] => break,
+        }
+    }
+    result
 }
 
 fn url_hash(url: &Url) -> String {

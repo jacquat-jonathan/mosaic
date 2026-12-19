@@ -161,6 +161,39 @@ fn templates_create_complete_notes_and_follow_renames_without_changing_raw_creat
 }
 
 #[test]
+fn index_backed_commands_read_the_index_as_it_is_while_the_app_keeps_it_current() {
+    use mosaic_core::{Vault, Workspace, index::Index};
+    let dir = fixture();
+    let vault = std::fs::canonicalize(dir.path()).unwrap();
+    let found = |word: &str| json(&vault, &["search", word]).as_array().unwrap().len();
+    // No app: the command walks the vault (and creates the index this test then shares).
+    assert_eq!(found("zebrafinch"), 0);
+    let caches: Vec<_> = std::fs::read_dir(vault.join(".test-cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("index.db"))
+        .filter(|db| db.exists())
+        .collect();
+    assert_eq!(caches.len(), 1, "{caches:?}");
+    let db = &caches[0];
+
+    // The app, as far as other processes can tell: the same index, reconciled, and a heartbeat.
+    let app = Workspace::new(Vault::open(&vault).unwrap(), Index::open_at(db).unwrap());
+    app.sync(|_, _| {}).unwrap();
+    std::fs::write(vault.join("Unseen.md"), "A zebrafinch sings.\n").unwrap();
+    // Marked right before the command, which must start within the heartbeat's 5 seconds.
+    app.heartbeat();
+    assert_eq!(
+        found("zebrafinch"),
+        0,
+        "the command walked the vault although the app keeps the index current"
+    );
+
+    // The app quit: nothing vouches for the index any more, so the command looks for changes.
+    std::fs::remove_file(db.with_extension("db.watched")).unwrap();
+    assert_eq!(found("zebrafinch"), 1);
+}
+
+#[test]
 fn notes_never_wait_on_the_planner() {
     let dir = fixture();
     let v = dir.path();

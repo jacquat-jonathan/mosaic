@@ -24,11 +24,9 @@ import { DesignSystemScope } from "../views/DesignSystemScope";
 import { countAiNotes } from "../aiNotes";
 import { aiNotesMayChange, aiNotesMenu } from "../editor/aiNotes";
 import { attachmentDir, importPastedImages, pastedImages } from "./paste";
+import { LARGE_FILE_BYTES } from "./largeFile";
 import "./sourceControls.css";
 import "../editor/editorControls.css";
-
-/** Files above this size open read-only so the UI stays responsive. */
-export const LARGE_FILE_BYTES = 5 * 1024 * 1024;
 
 export function editorContextFor(path: string): EditorContext {
   const entries = () => useVault.getState().entries;

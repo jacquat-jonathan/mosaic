@@ -5,7 +5,7 @@ import { CodeMirror } from "../editor/CodeMirror";
 import { codeExtensions } from "../editor/setup";
 import { useWorkspace } from "../state/workspace";
 import type { Buffer } from "../state/buffers";
-import { LARGE_FILE_BYTES } from "./MarkdownEditor";
+import { LARGE_FILE_BYTES } from "./largeFile";
 import { lineNumbers } from "@codemirror/view";
 import { Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";

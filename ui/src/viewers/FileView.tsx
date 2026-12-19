@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useWorkspace } from "../state/workspace";
 import type { Buffer } from "../state/buffers";
 import { MarkdownEditor } from "./MarkdownEditor";
@@ -8,7 +8,6 @@ import { HtmlViewer } from "./HtmlViewer";
 import { PdfViewer } from "./PdfViewer";
 import { CsvEditor } from "./CsvEditor";
 import { ConflictBar } from "../views/ConflictBar";
-import { CanvasEditor } from "./canvas/CanvasEditor";
 import { ExcalidrawEditor } from "./ExcalidrawEditor";
 import { RenderedSourceViewer } from "./RenderedSourceViewer";
 import { renderChart, renderGraphviz } from "./visuals";
@@ -19,6 +18,10 @@ import { ErrorBoundary } from "../views/ErrorBoundary";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./documentStates.css";
 import { SpecialView } from "../views/SpecialView";
+import { ViewLoading } from "../views/ViewLoading";
+
+// The canvas editor and its diagram libraries are fetched when the first canvas is opened.
+const CanvasEditor = lazy(() => import("./canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })));
 
 /** Picks the viewer or editor for a file by its kind. */
 export function FileView({ path, paneId }: { path: string; paneId?: string }) {
@@ -102,7 +105,9 @@ function ViewerBoundary({ buffer, paneId }: { buffer: Buffer; paneId?: string })
         </DesignSystemScope>
       )}
     >
-      <Viewer buffer={buffer} />
+      <Suspense fallback={<ViewLoading />}>
+        <Viewer buffer={buffer} />
+      </Suspense>
     </ErrorBoundary>
   );
 }

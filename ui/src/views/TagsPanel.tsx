@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../ipc/api";
 import { errorMessage, type TagCount } from "../ipc/types";
 import { useVault } from "../state/vault";
+import { useSettledRevision } from "../state/settledRevision";
 import { useUi } from "../state/ui";
 import { Badge, Button, Notice } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
@@ -9,8 +10,9 @@ import "./tagsPanel.css";
 
 export function TagsPanel() {
   const root = useVault((s) => s.vault?.root);
-  const revision = useVault((s) => s.revision);
-  const [tags, setTags] = useState<TagCount[]>([]);
+  // One refetch per burst of saves, and none behind a hidden window (see useSettledRevision).
+  const revision = useSettledRevision();
+  const [tags, setTags] = useState<TagCount[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -18,6 +20,7 @@ export function TagsPanel() {
   const first = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
+  const loadedRoot = useRef(root);
   useEffect(() => {
     if (!loading && retryFocus) {
       (problem ? retry.current : (first.current ?? summary.current))?.focus({ preventScroll: true });
@@ -26,6 +29,11 @@ export function TagsPanel() {
   }, [loading, problem, retryFocus]);
   useEffect(() => {
     let live = true;
+    // Another vault's tags are not this vault's: they go at once, not when the new ones arrive.
+    if (loadedRoot.current !== root) {
+      loadedRoot.current = root;
+      setTags(null);
+    }
     setLoading(true);
     setProblem(null);
     api.tags().then(
@@ -37,6 +45,8 @@ export function TagsPanel() {
       },
       (cause) => {
         if (live) {
+          // The list on screen may be wrong by now: the problem replaces it.
+          setTags(null);
           setProblem(errorMessage(cause));
           setLoading(false);
         }
@@ -46,9 +56,11 @@ export function TagsPanel() {
       live = false;
     };
   }, [root, revision, attempt]);
+  const shown = tags ?? [];
   return (
     <DesignSystemScope className="tags-panel" role="group" aria-label="Tags" aria-busy={loading}>
-      {loading ? (
+      {/* A refetch keeps the list that is there: only the first load has nothing to show. */}
+      {loading && !tags ? (
         <p className="mds-hint" role="status">
           Loading tags…
         </p>
@@ -72,12 +84,12 @@ export function TagsPanel() {
       ) : (
         <>
           <p ref={summary} tabIndex={-1} className="mds-hint" role="status">
-            {tags.length
-              ? `${tags.length} ${tags.length === 1 ? "tag" : "tags"}`
+            {shown.length
+              ? `${shown.length} ${shown.length === 1 ? "tag" : "tags"}`
               : "No tags yet. Add #tags to your notes."}
           </p>
           <div className="tags-list" role="list" aria-label="Note tags">
-            {tags.map((tag, index) => (
+            {shown.map((tag, index) => (
               <div key={tag.tag} role="listitem">
                 <Button
                   ref={index === 0 ? first : undefined}

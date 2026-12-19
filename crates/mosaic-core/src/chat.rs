@@ -336,6 +336,9 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "get_tessera_status",
     "list_calendar_subscriptions",
     "get_calendar_overlay",
+    "export_ical",
+    "export_planner",
+    "render",
 ];
 
 /// Whether a tool call may change the vault or app data: a Mosaic tool not known to only read.

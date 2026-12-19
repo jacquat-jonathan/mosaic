@@ -263,7 +263,14 @@ struct SetTaskWorkflowArgs {
 #[tool_router(router = files_router, vis = "pub(super)")]
 impl MosaicMcp {
     #[tool(
-        description = "Explain the vault's conventions: link syntax, frontmatter, canvases, charts, diagrams and editing rules. Read this once before editing."
+        description = "Explain the vault's conventions: link syntax, frontmatter, canvases, charts, diagrams and editing rules. Read this once before editing.",
+        annotations(
+            title = "Vault guide",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn vault_guide(&self) -> String {
         format!(
@@ -274,7 +281,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List files and folders (vault-relative paths, kind, size, modified time). Returns an array. When there are more than `limit` entries (default 2000), it returns {entries, truncated: true, total, next_offset} instead: call again with that offset for the rest."
+        description = "List files and folders (vault-relative paths, kind, size, modified time). Returns an array. When there are more than `limit` entries (default 2000), it returns {entries, truncated: true, total, next_offset} instead: call again with that offset for the rest.",
+        annotations(
+            title = "List files",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_files(&self, Parameters(a): Parameters<ListArgs>) -> ToolResult {
         let entries = self.ws().files.list(&a.dir, a.recursive).map_err(err)?;
@@ -295,14 +309,28 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read a file. Returns its content (null for binary files) and a hash to pass as expected_hash when editing."
+        description = "Read a file. Returns its content (null for binary files) and a hash to pass as expected_hash when editing.",
+        annotations(
+            title = "Read file",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub(super) async fn read_file(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         self.ws().files.read(&a.path).map_err(err).and_then(ok)
     }
 
     #[tool(
-        description = "Cheap overview of a file: title, frontmatter, tags, headings, outgoing links (resolved) and backlinks. Use before reading large notes."
+        description = "Cheap overview of a file: title, frontmatter, tags, headings, outgoing links (resolved) and backlinks. Use before reading large notes.",
+        annotations(
+            title = "Outline file",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn outline(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         self.fresh();
@@ -310,7 +338,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Full-text search over file names, titles and contents. Returns paths, titles and snippets with matches in **bold**."
+        description = "Full-text search over file names, titles and contents. Returns paths, titles and snippets with matches in **bold**.",
+        annotations(
+            title = "Search vault",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub(super) async fn search(&self, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
         self.fresh();
@@ -325,7 +360,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Structured query over the vault's notes: by tag, folder, frontmatter field, date and links. More precise than search. Filters (prefix - to negate): tag:project (nested tags match; tag:a|b for either), folder:Projects, kind:markdown|canvas, links-to:Note (notes linking to it), linked-from:Note (notes it links to), has:field. Comparisons on frontmatter fields and on title, name, folder, tags, modified: status=active, status!=done, priority>2, due<=today+7, title~draft (contains); a|b matches either; list fields match if any item does; dates as 2026-10-02, today, today-7. Uppercase OR separates alternative AND groups, e.g. `tag:work status=active OR tag:idea priority>2`. Also sort:due or sort:-modified (descending), limit:N (default 100), show:a,b (columns), and plain words for full-text search. Quote values with spaces: status=\"in progress\". Returns matching notes with title, modified time, tags and frontmatter, the columns worth showing, and the total before limit. Tasks: task:open (or done, moved, cancelled, all; task:open|moved) returns Markdown checkbox tasks (`- [ ] text`) instead of notes, not the app-only planner's tasks. Each row has a `task` (line, status, mark, text, workflow, depth, parent line, due). Filters then apply per task: its own text, status, due (from 📅 2026-10-05 on its line, else the note's due) and line, then its note's fields; tag: matches #tags in the task or the note's frontmatter tags; plain words must appear in the task text. E.g. task:open folder:Daily, task:open due<=today sort:due. Tick one with set_task; move it between workflow states (task.workflow) with set_task_workflow."
+        description = "Structured query over the vault's notes: by tag, folder, frontmatter field, date and links. More precise than search. Filters (prefix - to negate): tag:project (nested tags match; tag:a|b for either), folder:Projects, kind:markdown|canvas, links-to:Note (notes linking to it), linked-from:Note (notes it links to), has:field. Comparisons on frontmatter fields and on title, name, folder, tags, modified: status=active, status!=done, priority>2, due<=today+7, title~draft (contains); a|b matches either; list fields match if any item does; dates as 2026-10-02, today, today-7. Uppercase OR separates alternative AND groups, e.g. `tag:work status=active OR tag:idea priority>2`. Also sort:due or sort:-modified (descending), limit:N (default 100), show:a,b (columns), and plain words for full-text search. Quote values with spaces: status=\"in progress\". Returns matching notes with title, modified time, tags and frontmatter, the columns worth showing, and the total before limit. Tasks: task:open (or done, moved, cancelled, all; task:open|moved) returns Markdown checkbox tasks (`- [ ] text`) instead of notes, not the app-only planner's tasks. Each row has a `task` (line, status, mark, text, workflow, depth, parent line, due). Filters then apply per task: its own text, status, due (from 📅 2026-10-05 on its line, else the note's due) and line, then its note's fields; tag: matches #tags in the task or the note's frontmatter tags; plain words must appear in the task text. E.g. task:open folder:Daily, task:open due<=today sort:due. Tick one with set_task; move it between workflow states (task.workflow) with set_task_workflow.",
+        annotations(
+            title = "Query notes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn query(&self, Parameters(a): Parameters<QueryArgs>) -> ToolResult {
         self.fresh();
@@ -333,7 +375,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Markdown checkbox tasks by day, separate from the app-only planner: for each day from `from` to `to` (default: today and the 6 days after), its daily note (a note named after the date, e.g. `Daily/2026-10-04.md`) and its tasks — the daily note's checkboxes (daily: true) plus tasks in other notes due that day with `📅 2026-10-04` (daily: false). Each task has path, line, status (open, done, moved, cancelled), text, depth and parent (subtasks). Also `overdue`: dated tasks still open after their day. Use it to plan or summarise a week."
+        description = "Markdown checkbox tasks by day, separate from the app-only planner: for each day from `from` to `to` (default: today and the 6 days after), its daily note (a note named after the date, e.g. `Daily/2026-10-04.md`) and its tasks — the daily note's checkboxes (daily: true) plus tasks in other notes due that day with `📅 2026-10-04` (daily: false). Each task has path, line, status (open, done, moved, cancelled), text, depth and parent (subtasks). Also `overdue`: dated tasks still open after their day. Use it to plan or summarise a week.",
+        annotations(
+            title = "Tasks by day",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn tasks_by_day(&self, Parameters(a): Parameters<DaysArgs>) -> ToolResult {
         self.fresh();
@@ -347,7 +396,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Carry unfinished Markdown checkbox tasks over to a day (default today), without changing app-only planner tasks: the open tasks of the most recent daily note before that day move into the day's note (created beside it if missing), each with its open subtasks; the old note keeps them as `- [>] task`. Returns from, to, moved (count) and created. Running it again moves nothing more."
+        description = "Carry unfinished Markdown checkbox tasks over to a day (default today), without changing app-only planner tasks: the open tasks of the most recent daily note before that day move into the day's note (created beside it if missing), each with its open subtasks; the old note keeps them as `- [>] task`. Returns from, to, moved (count) and created. Running it again moves nothing more.",
+        annotations(
+            title = "Carry over tasks",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn carry_over(&self, Parameters(a): Parameters<CarryOverArgs>) -> ToolResult {
         self.fresh();
@@ -359,7 +415,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Create a new file (fails if it exists). Use .md for notes, .canvas for boards, .vl.json for charts, .dot for graphs."
+        description = "Create a new file (fails if it exists). Use .md for notes, .canvas for boards, .vl.json for charts, .dot for graphs.",
+        annotations(
+            title = "Create file",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_file(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         self.ws()
@@ -370,7 +433,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Discover readable Markdown templates. Provide the destination note path to see its folder default and inherited rule. For a new report, render the chosen/default template, fill its sections using your investigation instructions, then create_file with the completed report."
+        description = "Discover readable Markdown templates. Provide the destination note path to see its folder default and inherited rule. For a new report, render the chosen/default template, fill its sections using your investigation instructions, then create_file with the completed report.",
+        annotations(
+            title = "List templates",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_templates(&self, Parameters(a): Parameters<TemplatesArgs>) -> ToolResult {
         self.fresh();
@@ -381,7 +451,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read vault-scoped preferences from Settings: agents and daily folders, daily filename format, where new notes and attachments go, generated link syntax, startup note and folder colors, plus the `revision` set_vault_preferences needs. Settings changes never move existing files. Settings naming a path hidden from you come back blank and are listed in `hidden`."
+        description = "Read vault-scoped preferences from Settings: agents and daily folders, daily filename format, where new notes and attachments go, generated link syntax, startup note and folder colors, plus the `revision` set_vault_preferences needs. Settings changes never move existing files. Settings naming a path hidden from you come back blank and are listed in `hidden`.",
+        annotations(
+            title = "Get vault preferences",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_vault_preferences(&self) -> ToolResult {
         self.ws()
@@ -391,7 +468,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Change vault preferences, as the person would in Settings. Pass only the keys to change and the `revision` from get_vault_preferences; a stale revision returns conflict (read again). Settable: daily_notes_enabled, daily_folder, daily_template, daily_format (YYYY-MM-DD, DD-MM-YYYY, YYYYMMDD), new_note_location (current, root, folder), new_note_folder, attachment_location (next-to-note, folder), attachment_folder, show_attachments_in_tree, link_style (wiki, markdown), startup_note, and folder_colors: per folder a preset (red, orange, green, blue, purple) or null to remove it; other folders keep theirs. Paths are vault-relative. The agents folder and HTML preview permissions are the person's alone and are refused. Changes never move files. Returns the new preferences and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `settings:`."
+        description = "Change vault preferences, as the person would in Settings. Pass only the keys to change and the `revision` from get_vault_preferences; a stale revision returns conflict (read again). Settable: daily_notes_enabled, daily_folder, daily_template, daily_format (YYYY-MM-DD, DD-MM-YYYY, YYYYMMDD), new_note_location (current, root, folder), new_note_folder, attachment_location (next-to-note, folder), attachment_folder, show_attachments_in_tree, link_style (wiki, markdown), startup_note, and folder_colors: per folder a preset (red, orange, green, blue, purple) or null to remove it; other folders keep theirs. Paths are vault-relative. The agents folder and HTML preview permissions are the person's alone and are refused. Changes never move files. Returns the new preferences and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `settings:`.",
+        annotations(
+            title = "Set vault preferences",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn set_vault_preferences(
         &self,
@@ -404,7 +488,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read the template defaults from Settings › Templates: the templates `folder` and per-folder `rules` (a folder's default template, or null for Blank; subfolders inherit, the longest match wins), plus the `revision` set_template_config needs. Rules for folders hidden from you are left out (`hidden` then lists `rules`)."
+        description = "Read the template defaults from Settings › Templates: the templates `folder` and per-folder `rules` (a folder's default template, or null for Blank; subfolders inherit, the longest match wins), plus the `revision` set_template_config needs. Rules for folders hidden from you are left out (`hidden` then lists `rules`).",
+        annotations(
+            title = "Get template config",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_template_config(&self) -> ToolResult {
         self.ws()
@@ -414,7 +505,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Replace the template defaults, as the person would in Settings › Templates: the templates folder and the full list of per-folder rules (send every rule you want to keep). Each template must be a .md file inside the templates folder, and each folder may have one rule. Pass the `revision` from get_template_config; a stale revision returns conflict (read again). Rules you can't see are kept. Template files themselves are ordinary notes: write them with create_file. Returns the new config and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `settings:`."
+        description = "Replace the template defaults, as the person would in Settings › Templates: the templates folder and the full list of per-folder rules (send every rule you want to keep). Each template must be a .md file inside the templates folder, and each folder may have one rule. Pass the `revision` from get_template_config; a stale revision returns conflict (read again). Rules you can't see are kept. Template files themselves are ordinary notes: write them with create_file. Returns the new config and revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `settings:`.",
+        annotations(
+            title = "Set template config",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn set_template_config(
         &self,
@@ -439,7 +537,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The starter templates Settings › Templates offers (meeting, retro, …): file name and Markdown with placeholders such as {{title}} and {{date}}. Writes nothing; to add one, create_file it in the templates folder from get_template_config."
+        description = "The starter templates Settings › Templates offers (meeting, retro, …): file name and Markdown with placeholders such as {{title}} and {{date}}. Writes nothing; to add one, create_file it in the templates folder from get_template_config.",
+        annotations(
+            title = "List template starters",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_template_starters(&self) -> ToolResult {
         ok(mosaic_core::templates::STARTERS
@@ -449,14 +554,28 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Read the vault's folder rules for agents (Settings › AI): which folders are read-only to you, and where your changes become proposals for review. Rules on or inside folders hidden from you are only counted (`hidden_rules`). Read only: the person sets these rules and no tool changes them."
+        description = "Read the vault's folder rules for agents (Settings › AI): which folders are read-only to you, and where your changes become proposals for review. Rules on or inside folders hidden from you are only counted (`hidden_rules`). Read only: the person sets these rules and no tool changes them.",
+        annotations(
+            title = "Get agent rules",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_agent_rules(&self) -> ToolResult {
         self.ws().agent_rules_view().map_err(err).and_then(ok)
     }
 
     #[tool(
-        description = "Preview a new note using its folder default, an explicit template or Blank. Returns rendered Markdown, source hash, default provenance and title/date/time context; writes nothing. Use the same timestamp and expected_template_hash when creating a scaffold."
+        description = "Preview a new note using its folder default, an explicit template or Blank. Returns rendered Markdown, source hash, default provenance and title/date/time context; writes nothing. Use the same timestamp and expected_template_hash when creating a scaffold.",
+        annotations(
+            title = "Render template",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn render_template(&self, Parameters(a): Parameters<NoteArgs>) -> ToolResult {
         self.fresh();
@@ -467,7 +586,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Create a new Markdown note scaffold using its folder default, explicit template or Blank. Never overwrites. Normal history, folder permissions and review apply. To save an AI report whose template sections you have filled, use create_file with the completed content instead."
+        description = "Create a new Markdown note scaffold using its folder default, explicit template or Blank. Never overwrites. Normal history, folder permissions and review apply. To save an AI report whose template sections you have filled, use create_file with the completed content instead.",
+        annotations(
+            title = "Create note",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_note(&self, Parameters(a): Parameters<NoteArgs>) -> ToolResult {
         self.fresh();
@@ -481,7 +607,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Replace the whole content of a file (creates it if missing). Prefer patch_file for small changes."
+        description = "Replace the whole content of a file (creates it if missing). Prefer patch_file for small changes.",
+        annotations(
+            title = "Replace file content",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn edit_file(&self, Parameters(a): Parameters<EditArgs>) -> ToolResult {
         self.ws()
@@ -492,7 +625,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Replace one exact, unique snippet of a text file. The safest way to make a targeted edit."
+        description = "Replace one exact, unique snippet of a text file. The safest way to make a targeted edit.",
+        annotations(
+            title = "Patch file",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn patch_file(&self, Parameters(a): Parameters<PatchArgs>) -> ToolResult {
         self.ws()
@@ -503,7 +643,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Append text to the end of a file (created if missing). Good for logs and journals."
+        description = "Append text to the end of a file (created if missing). Good for logs and journals.",
+        annotations(
+            title = "Append to file",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn append_to_file(&self, Parameters(a): Parameters<AppendArgs>) -> ToolResult {
         self.ws()
@@ -514,7 +661,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move or rename a file or folder. Links in other notes are updated to follow it: updated_links_in were changed; proposed_links_in wait for the person's review (notes outside the folders you may change), and the move then stays unfinished until they are accepted and fix_links runs."
+        description = "Move or rename a file or folder. Links in other notes are updated to follow it: updated_links_in were changed; proposed_links_in wait for the person's review (notes outside the folders you may change), and the move then stays unfinished until they are accepted and fix_links runs.",
+        annotations(
+            title = "Rename or move",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn rename(&self, Parameters(a): Parameters<RenameArgs>) -> ToolResult {
         self.fresh();
@@ -527,7 +681,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move several files and folders into one folder in one call (created if missing). Links in other notes follow, as with rename (proposed_links_in wait for review). Nothing moves if a destination is taken."
+        description = "Move several files and folders into one folder in one call (created if missing). Links in other notes follow, as with rename (proposed_links_in wait for review). Nothing moves if a destination is taken.",
+        annotations(
+            title = "Move files",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn move_files(&self, Parameters(a): Parameters<MoveArgs>) -> ToolResult {
         self.fresh();
@@ -543,7 +704,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Add a binary file (image, PDF…) from base64 data. Never overwrites: a taken name gets \" 1\", \" 2\"… Returns the path used. Embed images in notes with ![[name.png]]."
+        description = "Add a binary file (image, PDF…) from base64 data. Never overwrites: a taken name gets \" 1\", \" 2\"… Returns the path used. Embed images in notes with ![[name.png]].",
+        annotations(
+            title = "Import file",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn import_file(&self, Parameters(a): Parameters<ImportArgs>) -> ToolResult {
         let bytes = decode_import(&a.data).map_err(err)?;
@@ -555,7 +723,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Duplicate a file (any kind, including binary). Never overwrites: fails if `to` exists."
+        description = "Duplicate a file (any kind, including binary). Never overwrites: fails if `to` exists.",
+        annotations(
+            title = "Copy file",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn copy_file(&self, Parameters(a): Parameters<CopyArgs>) -> ToolResult {
         self.ws()
@@ -565,7 +740,16 @@ impl MosaicMcp {
             .and_then(written)
     }
 
-    #[tool(description = "Move a file or folder to the macOS Trash (recoverable).")]
+    #[tool(
+        description = "Move a file or folder to the macOS Trash (recoverable).",
+        annotations(
+            title = "Move to Trash",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn delete_file(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         match self.ws().files.delete(&a.path).map_err(err)? {
             Some(id) => {
@@ -575,7 +759,16 @@ impl MosaicMcp {
         }
     }
 
-    #[tool(description = "Create a folder (and any missing parents).")]
+    #[tool(
+        description = "Create a folder (and any missing parents).",
+        annotations(
+            title = "Create folder",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     async fn create_folder(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
         self.ws()
             .files
@@ -585,7 +778,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Draw a canvas (.canvas, including diagrams) or an SVG file as a PNG image, to check what you wrote: layout, overlaps, labels, arrows. Fix the canvas and render again until it looks right."
+        description = "Draw a canvas (.canvas, including diagrams) or an SVG file as a PNG image, to check what you wrote: layout, overlaps, labels, arrows. Fix the canvas and render again until it looks right.",
+        annotations(
+            title = "Render as image",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn render(
         &self,
@@ -614,7 +814,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Tick or untick one Markdown checkbox task (`- [ ] …` in a note, not an app-only planner task). Pass path, task.line and task.text from a `query task:…` row; refused with conflict when that line no longer holds the task. Normal history, folder permissions and review apply."
+        description = "Tick or untick one Markdown checkbox task (`- [ ] …` in a note, not an app-only planner task). Pass path, task.line and task.text from a `query task:…` row; refused with conflict when that line no longer holds the task. Normal history, folder permissions and review apply.",
+        annotations(
+            title = "Tick or untick task",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn set_task(&self, Parameters(a): Parameters<SetTaskArgs>) -> ToolResult {
         self.ws()
@@ -625,7 +832,14 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Move one Markdown checkbox task between workflow states: new, blocked, in-progress, in-qa, done (`query` rows show it as task.workflow). The state is kept on the task's line as `<!-- mosaic:state=… -->`, which Mosaic shows as a board; done ticks the checkbox, any other state unticks it. Pass path, task.line, task.text and task.workflow (as expected_state) from a `query task:…` row; refused with conflict when the task or its state changed since. Normal history, folder permissions and review apply."
+        description = "Move one Markdown checkbox task between workflow states: new, blocked, in-progress, in-qa, done (`query` rows show it as task.workflow). The state is kept on the task's line as `<!-- mosaic:state=… -->`, which Mosaic shows as a board; done ticks the checkbox, any other state unticks it. Pass path, task.line, task.text and task.workflow (as expected_state) from a `query task:…` row; refused with conflict when the task or its state changed since. Normal history, folder permissions and review apply.",
+        annotations(
+            title = "Set task workflow state",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn set_task_workflow(
         &self,

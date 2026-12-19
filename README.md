@@ -267,6 +267,12 @@ The server's tools (a test checks this list against the server):
   `resume_agent`, `run_agent` (queued for the app, under the workflow-chain limit).
 <!-- mcp-tools:end -->
 
+Every tool has a title and the standard MCP hints, so a client can say what a call does before it
+runs: `readOnlyHint` for tools that only read, `destructiveHint` for tools that remove or overwrite
+something (deleting, trashing, replacing content or fields), `idempotentHint` where repeating a call
+changes nothing more, and `openWorldHint` for the few that reach the internet or start a workflow.
+A test keeps them in step with the app's own list of tools that only read.
+
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
 resources (`mosaic:///Folder/Note.md`). [MCP coverage](docs/MCP_COVERAGE.md) maps every app feature
 to its tool, the slice that will add it, or why it stays out of MCP. In AI › Connections you can make

@@ -149,3 +149,15 @@ test("folder and tag filters narrow the graph, keep the centre note, and are rem
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Show notes with tag" }), "");
   expect(await screen.findByText("3 notes · 2 links")).toBeTruthy();
 });
+
+test("a burst of saves fetches the whole graph once, after the vault goes quiet", async () => {
+  const fetch = vi.spyOn(api, "linkGraph").mockResolvedValue(graph);
+  render(<GraphView note={null} />);
+  expect(await screen.findByText("4 notes · 2 links")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  for (let save = 0; save < 4; save++) act(() => useVault.getState().touched());
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await act(async () => {});
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

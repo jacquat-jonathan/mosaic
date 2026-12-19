@@ -561,7 +561,8 @@ fn run(cli: Cli) -> Result<()> {
     // `PROPOSAL_SESSION_ENV`).
     ws = ws.with_proposal_session(&mosaic_core::api::proposal_session_token());
     let json = cli.json;
-    // The index is shared with the app (WAL); an incremental sync is fast and keeps results current.
+    // The index is shared with the app (WAL). While the app's watcher keeps it current the command
+    // reads it as it is; otherwise an incremental sync picks up what changed (a walk of the vault).
     let needs_index = matches!(
         cli.cmd,
         Cmd::Search { .. }
@@ -577,7 +578,7 @@ fn run(cli: Cli) -> Result<()> {
             // Undoing a rename renames back, rewriting links found through the index.
             | Cmd::Undo { .. }
     );
-    if needs_index {
+    if needs_index && !ws.index().watched_within(mcp::APP_HEARTBEAT_AGE) {
         ws.sync(|_, _| {})?;
     }
     // A command is one agent request: its folder rules are read once (see `freeze_rules`).

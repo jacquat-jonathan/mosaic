@@ -4,6 +4,11 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Faster start:** Mosaic loads about a third less code before its window appears. The PDF engine, the canvas editor, the Board, Calendar, to-do list, Settings, graph, chat and activity views now load the first time you open one.
+- **Tags and graph keep up without flicker:** the Tags list stays on screen while it updates instead of flashing "Loading tags…" after every save, and Tags and the graph update once you pause typing, not on each save. Neither updates while Mosaic's window is hidden; they catch up when you come back.
+- **`mosaic` commands answer sooner while Mosaic is open:** `mosaic search`, `query`, `tags`, `backlinks` and the other commands that use the search index no longer re-read the whole vault first when the app is open on it and keeping the index current.
+- **AI tools say what they do:** each of the 112 tools Mosaic gives AI apps now has a title and says whether it only reads, whether it removes or overwrites something, and whether it reaches the internet, so an AI app can tell you what a call does before running it.
+
 ## 1.2.0 — 2026-12-17
 
 - **Before you update: every Mac that opens the vault needs 1.2:** the first time 1.2 opens a vault it upgrades the Board and Calendar database, after saving a backup of it. Mosaic 1.1 and older, and an older `mosaic` command installed separately, then can't open that vault's Board, to-do list and Calendar until they are updated too; notes are not affected. The search index is also rebuilt once, so the first start after updating takes longer.

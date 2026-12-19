@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { useUi } from "./ui";
 import { dayStamp } from "../daily";
 import { vaultStorageKey } from "./vaultStorage";
+import { useVisibleInterval } from "./visible";
 export interface PlanningView {
   id: string;
   title: string;
@@ -60,17 +61,13 @@ export const usePlanning = create<Planning>((set, get) => ({
 
 /** Keeps `selectedDay` on today while the app stays open overnight: checked every minute and when
  *  the window comes back. */
+const follow = () => usePlanning.getState().followToday();
+
 export function useFollowToday() {
+  // Every minute while the window is visible, and at once when it is shown again.
+  useVisibleInterval(follow, 60_000);
   useEffect(() => {
-    const follow = () => usePlanning.getState().followToday();
-    const visible = () => document.visibilityState === "visible" && follow();
-    const timer = window.setInterval(follow, 60_000);
     window.addEventListener("focus", follow);
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", follow);
-      document.removeEventListener("visibilitychange", visible);
-    };
+    return () => window.removeEventListener("focus", follow);
   }, []);
 }

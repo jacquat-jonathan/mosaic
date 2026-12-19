@@ -242,7 +242,7 @@ pub fn open_for_agent(
 }
 
 /// The app's watcher marks the index every 2 s; older than this, it isn't running.
-const APP_HEARTBEAT_AGE: Duration = Duration::from_secs(5);
+pub(crate) const APP_HEARTBEAT_AGE: Duration = Duration::from_secs(5);
 /// Calls closer together than this share one walk of the vault.
 const RESYNC_AFTER: Duration = Duration::from_millis(500);
 

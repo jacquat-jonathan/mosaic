@@ -149,6 +149,12 @@ impl SyncShared {
         }
     }
 
+    /// The scheduler itself, for tests that set up a state no command reaches on its own.
+    #[cfg(test)]
+    pub(crate) fn with_scheduler<T>(&self, work: impl FnOnce(&mut Scheduler) -> T) -> T {
+        work(&mut lock(&self.scheduler))
+    }
+
     /// Gives up a pass that was asked for and could not be started.
     pub(crate) fn abandon(&self, account: &str) {
         let mut scheduler = lock(&self.scheduler);
@@ -426,9 +432,19 @@ pub(crate) fn owed_accounts(planner: &PlannerService, shared: &SyncShared) -> Ve
         return owed;
     }
     let known = planner.sync_accounts().unwrap_or_default();
-    owed.into_iter()
-        .filter(|id| known.iter().any(|account| &account.id == id))
-        .collect()
+    let (owed, dropped): (Vec<_>, Vec<_>) = owed
+        .into_iter()
+        .partition(|id| known.iter().any(|account| &account.id == id));
+    // A pass that is dropped (its vault is no longer the open one) takes its "Sync now" with
+    // it: otherwise the next pass of that account, whenever its vault is open again, would skip
+    // Mosaic's wait for a person who asked long before.
+    if !dropped.is_empty() {
+        let mut scheduler = lock(&shared.scheduler);
+        for id in &dropped {
+            scheduler.take_person(id);
+        }
+    }
+    owed
 }
 
 /// The accounts a change made in Mosaic starts a pass for now: those that have something to

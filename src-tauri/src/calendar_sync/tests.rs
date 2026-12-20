@@ -780,6 +780,33 @@ impl SecretStore for Breaks<'_> {
 }
 
 #[test]
+fn a_sync_now_owed_in_a_vault_that_is_no_longer_open_is_dropped_with_its_pass() {
+    let (bench, account) = Bench::synced(1);
+    // "Sync now" for an account of another vault, asked while a command held it, owed when
+    // the hold ended; that vault was closed meanwhile.
+    let elsewhere = "account-of-another-vault";
+    bench.shared.with_scheduler(|scheduler| {
+        let now = Utc::now();
+        assert!(scheduler.hold(elsewhere));
+        assert_eq!(scheduler.request_by_person(elsewhere, now), Asked::Queued);
+        scheduler.free(elsewhere);
+        // The same for an account of this vault.
+        assert!(scheduler.hold(&account.id));
+        assert_eq!(scheduler.request_by_person(&account.id, now), Asked::Queued);
+        scheduler.free(&account.id);
+    });
+    assert_eq!(
+        service::owed_accounts(bench.planner(), &bench.shared),
+        std::slice::from_ref(&account.id)
+    );
+    // The dropped pass took the person's request with it; the one that is owed keeps it.
+    bench.shared.with_scheduler(|scheduler| {
+        assert!(!scheduler.take_person(elsewhere));
+        assert!(scheduler.take_person(&account.id));
+    });
+}
+
+#[test]
 fn a_pass_or_a_dry_run_that_panics_leaves_the_account_free() {
     let (bench, account) = Bench::synced(2);
     let breaks = Backend {

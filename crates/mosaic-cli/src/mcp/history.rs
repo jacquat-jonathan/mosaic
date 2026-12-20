@@ -45,7 +45,8 @@ struct ChangeIdArg {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct OperationIdArg {
-    /// `operation` from rename_tag, or `operation.id` of a change in list_ai_activity.
+    /// `operation` from rename_tag, replace_in_files or delete_file, or `operation.id` of a
+    /// change in list_ai_activity.
     id: i64,
 }
 
@@ -200,7 +201,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Undo every change of one operation together (a tag rename): each note goes back to how it was, saved searches too. Notes that changed again since are skipped and reported. Folder permissions and review apply, as for undo_change. Returns operation, the undo's own id, which redoes it.",
+        description = "Undo every change of one operation together (a tag rename, a replace, a move to the Trash): each file goes back to how it was, a rename's saved searches too. Files that changed again since are skipped and reported. Folder permissions and review apply, as for undo_change. Returns operation, the undo's own id, which redoes it.",
         annotations(
             title = "Undo operation",
             read_only_hint = false,

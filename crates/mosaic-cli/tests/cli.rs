@@ -528,6 +528,165 @@ fn text_is_replaced_from_the_terminal_and_the_replace_undone() {
     );
 }
 
+/// A replace, a tag rename and an operation's undo that left files as they were print what they
+/// did and what they left, then exit with the conflict code, so a script doesn't take a partial
+/// run for a whole one.
+#[test]
+fn a_run_that_left_files_as_they_were_says_which_and_exits_with_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    std::fs::write(v.join("A.md"), "old a\n").unwrap();
+    // One byte under the largest file Mosaic keeps a version of: any growth is too much.
+    let big = format!("old{}\n", "x".repeat(2 * 1024 * 1024 - 5));
+    std::fs::write(v.join("Big.md"), &big).unwrap();
+
+    let out = mosaic(v, &["replace", "old", "newer"], None);
+    assert_eq!(out.code, 3, "{}", out.stdout);
+    assert!(
+        out.stdout.starts_with(
+            "replaced: 1 replacement in 1 file\nskipped Big.md: the result would be over 2 MB"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("Undo it with `mosaic undo --operation "),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        out.stderr.trim(),
+        "mosaic: 1 file left as it was (listed above)"
+    );
+    assert_eq!(
+        std::fs::read_to_string(v.join("A.md")).unwrap(),
+        "newer a\n"
+    );
+    assert_eq!(std::fs::read_to_string(v.join("Big.md")).unwrap(), big);
+    // A dry run only reports, so it is no partial run.
+    let out = mosaic(v, &["replace", "newer", "newest", "--dry-run"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    std::fs::remove_file(v.join("Big.md")).unwrap();
+
+    // With --json the result is on stdout as ever, and the reason on stderr.
+    std::fs::write(v.join("A.md"), "old a\n").unwrap();
+    std::fs::write(v.join("B.md"), "old b\n").unwrap();
+    let out = mosaic(v, &["--json", "replace", "old", "new"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let replaced: Value = serde_json::from_str(&out.stdout).unwrap();
+    let operation = replaced["operation"].as_i64().unwrap().to_string();
+    // B.md is edited after the replace: the undo takes A.md back and leaves B.md.
+    std::fs::write(v.join("B.md"), "new b, and more\n").unwrap();
+    let out = mosaic(v, &["--json", "undo", "--operation", &operation], None);
+    assert_eq!(out.code, 3, "{}", out.stdout);
+    let undone: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(undone["restored"], serde_json::json!(["A.md"]));
+    assert_eq!(undone["skipped"][0]["path"], "B.md");
+    assert_eq!(
+        serde_json::from_str::<Value>(&out.stderr).unwrap(),
+        serde_json::json!({ "code": "conflict", "message": "1 file left as it was (listed above)" })
+    );
+    assert_eq!(std::fs::read_to_string(v.join("A.md")).unwrap(), "old a\n");
+    assert_eq!(
+        std::fs::read_to_string(v.join("B.md")).unwrap(),
+        "new b, and more\n"
+    );
+
+    // A tag written in a way that can't be rewritten safely is left, and the rename says so.
+    let odd = "---\ntags: |\n  project\n---\nBody\n";
+    std::fs::write(v.join("Odd.md"), odd).unwrap();
+    std::fs::write(v.join("N.md"), "#project\n").unwrap();
+    let out = mosaic(v, &["tags", "rename", "project", "work", "--dry-run"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let out = mosaic(v, &["tags", "rename", "project", "work"], None);
+    assert_eq!(out.code, 3, "{}", out.stdout);
+    assert!(out.stdout.contains("skipped Odd.md: "), "{}", out.stdout);
+    assert_eq!(std::fs::read_to_string(v.join("N.md")).unwrap(), "#work\n");
+    assert_eq!(std::fs::read_to_string(v.join("Odd.md")).unwrap(), odd);
+    let operation = out
+        .stdout
+        .split("mosaic tags undo ")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .unwrap_or_else(|| panic!("{}", out.stdout))
+        .to_string();
+    // Its undo with every note changed since brings nothing back, and doesn't say "undone".
+    std::fs::write(v.join("N.md"), "#work, edited\n").unwrap();
+    let out = mosaic(v, &["tags", "undo", &operation], None);
+    assert_eq!(out.code, 3, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .starts_with("nothing undone: Renamed #project to #work\nskipped N.md: "),
+        "{}",
+        out.stdout
+    );
+}
+
+/// One run stops at 5000 replacements and says more remain; `--tag` keeps it to tagged notes.
+#[test]
+fn a_replace_says_when_it_stopped_at_its_limit_and_keeps_to_a_tag() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    std::fs::write(v.join("Many.md"), "old\n".repeat(5_001)).unwrap();
+    std::fs::write(v.join("Tagged.md"), "---\ntags: [work/q3]\n---\nold\n").unwrap();
+    std::fs::write(v.join("Other.md"), "old, #home\n").unwrap();
+
+    let out = mosaic(v, &["replace", "old", "new", "--tag", "#work"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("replaced: 1 replacement in 1 file\n"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(v.join("Other.md")).unwrap(),
+        "old, #home\n"
+    );
+    let preview = json(v, &["replace", "old", "new", "--tag", "home", "--dry-run"]);
+    assert_eq!(preview["files"].as_array().unwrap().len(), 1, "{preview}");
+    assert_eq!(preview["files"][0]["path"], "Other.md");
+
+    // The dry run and the run both stop at the limit and say so; the next run does the rest.
+    let out = mosaic(v, &["replace", "old", "new", "--dry-run"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let limit =
+        "more matches remain: one run stops at 5000 replacements; run it again for the next ones";
+    assert!(
+        out.stdout
+            .contains("would make 5000 replacements in 1 file (nothing was changed)")
+            && out.stdout.contains(limit),
+        "{}",
+        &out.stdout[out.stdout.len().saturating_sub(300)..]
+    );
+    let out = mosaic(v, &["replace", "old", "new"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("replaced: 5000 replacements in 1 file\n")
+            && out.stdout.contains(limit),
+        "{}",
+        out.stdout
+    );
+    let rest = json(v, &["replace", "old", "new"]);
+    assert_eq!(rest["replacements"], 2, "{rest}");
+    assert_eq!(rest["capped"], false);
+    assert_eq!(rest["changed"], serde_json::json!(["Many.md", "Other.md"]));
+}
+
+/// A file too large to keep a version of still goes to the Trash, with no undo offered.
+#[test]
+fn a_move_to_the_trash_that_cant_be_undone_offers_no_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    std::fs::write(v.join("Huge.md"), "x".repeat(2 * 1024 * 1024 + 1)).unwrap();
+    let out = mosaic(v, &["delete", "Huge.md"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout, "moved Huge.md to the Trash\n");
+    assert!(!v.join("Huge.md").exists());
+}
+
 #[test]
 fn a_stale_hash_is_a_conflict_with_exit_code_3() {
     let dir = fixture();

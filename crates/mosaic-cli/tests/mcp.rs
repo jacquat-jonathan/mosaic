@@ -3654,6 +3654,91 @@ fn a_tag_is_renamed_in_every_note_and_the_rename_undone_as_one_step() {
     assert!(err && refused["code"] == "not_found", "{refused}");
 }
 
+/// A vault-wide replace answers with counts for everything and names for the first files only,
+/// says when it stopped at its limit, and keeps to a tag when given one.
+#[test]
+fn a_long_replace_result_is_cut_and_says_how_much_more_and_whether_it_stopped() {
+    let names: Vec<String> = (0..101).map(|i| format!("N{i:03}.md")).collect();
+    let body = "old\n".repeat(6);
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), body.as_str())).collect();
+    files.push(("Tagged.md", "---\ntags: [work/q3]\n---\nolder\n"));
+    let many = "word\n".repeat(5_001);
+    files.push(("Many.md", &many));
+    let (_dir, root) = vault_with(&files);
+    let mut c = Client::start(&root);
+
+    // Only notes with the tag (or one nested under it).
+    let (err, tagged) = c.call(
+        "replace_in_files",
+        json!({ "find": "older", "replace": "newer", "tag": "#work" }),
+    );
+    assert!(!err, "{tagged}");
+    assert_eq!(tagged["changed"], json!(["Tagged.md"]));
+    let (err, none) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new", "tag": "work", "dry_run": true }),
+    );
+    assert!(!err, "{none}");
+    assert_eq!(
+        (&none["files"], &none["changes_more"]),
+        (&json!(0), &json!(0))
+    );
+
+    // A dry run: 50 files by name with 5 lines each, the rest counted.
+    let (err, preview) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new", "dry_run": true }),
+    );
+    assert!(!err, "{preview}");
+    assert_eq!(
+        (&preview["replacements"], &preview["files"]),
+        (&json!(606), &json!(101))
+    );
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 50);
+    assert_eq!(preview["changes_more"], 51);
+    assert_eq!(preview["changes"][0]["count"], 6);
+    assert_eq!(preview["changes"][0]["lines"].as_array().unwrap().len(), 5);
+    assert_eq!(preview["capped"], false);
+
+    // The run: every file changed, the first 100 by name.
+    let (err, replaced) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new" }),
+    );
+    assert!(!err, "{replaced}");
+    assert_eq!(
+        (&replaced["replacements"], &replaced["files"]),
+        (&json!(606), &json!(101))
+    );
+    assert_eq!(replaced["changed"].as_array().unwrap().len(), 100);
+    assert_eq!(replaced["changed_more"], 1);
+    assert!(replaced["skipped_more"].is_null(), "{replaced}");
+    assert_eq!(read(&root, "N100.md"), "new\n".repeat(6));
+
+    // One call stops at 5000 replacements and says so, in the dry run and in the run.
+    for dry_run in [true, false] {
+        let (err, capped) = c.call(
+            "replace_in_files",
+            json!({ "find": "word", "replace": "w", "dry_run": dry_run }),
+        );
+        assert!(!err, "{capped}");
+        assert_eq!(
+            (&capped["replacements"], &capped["capped"]),
+            (&json!(5000), &json!(true)),
+            "dry_run {dry_run}"
+        );
+    }
+    let (_, rest) = c.call(
+        "replace_in_files",
+        json!({ "find": "word", "replace": "w" }),
+    );
+    assert_eq!(
+        (&rest["replacements"], &rest["capped"]),
+        (&json!(1), &json!(false)),
+        "{rest}"
+    );
+}
+
 #[test]
 fn text_is_replaced_across_the_vault_after_a_dry_run_and_undone_as_one_step() {
     let a = "---\ntitle: old plan\n---\n# Old\n\n`old` code and [[old note]].\n";

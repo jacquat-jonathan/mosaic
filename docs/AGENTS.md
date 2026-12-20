@@ -369,7 +369,8 @@ write the annotation by hand.
   before[-old-]{+new+}after`): narrow `find` or the scope until only what you mean changes, because
   the real call takes no list of exceptions. For one file, or when some matches must stay, use
   `patch_file`. An empty `replace` deletes each match. `skipped` lists files left alone with the
-  reason, `proposed` those waiting for review, `unsearched` counts files too large to search (over
+  reason (one the replace would make larger than 2 MB, or a JSON file it would break, is among them),
+  `proposed` those waiting for review, `unsearched` counts files too large to search (over
   2 MB), and `capped` says a call stopped at 5,000 replacements: call it again. `operation` undoes the
   whole replace with `undo_operation`.
 
@@ -386,6 +387,8 @@ again since. A tag rename or a replace is one entry there, with `operation` (`id
 that changed again since; its own `operation` redoes it. `delete_file` moves a file or folder to the Trash and returns
 an `operation` too: `undo_operation` brings back everything it moved (text and attachments, empty
 folders included), or nothing with `already_exists` when something has one of those names again.
+Redoing that undo moves them to the Trash again, except files edited since they came back, which stay
+and are listed in `skipped`.
 `operation` is null when there was too much to keep (over 500 files or 50 MB, a file over 2 MB, or
 hidden files in the folder): it is then only in the person's Trash.
 

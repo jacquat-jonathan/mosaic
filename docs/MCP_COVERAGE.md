@@ -98,8 +98,10 @@ reviewed folder (or outside `--may-change`) becomes a proposal listed under `pro
 hidden from the agent is neither searched nor named. It reads the text an agent would edit, so a
 pending proposal of its own is replaced in, not the file under it. Canvases, drawings and binary
 files are never searched; a file over 2 MB, or one that is not UTF-8, is counted in `unsearched`. A
-JSON file the replace would leave invalid is skipped. One call makes at most 5,000 replacements and
-says `capped` when more are left. The files changed together are one operation, undone with
+JSON file the replace would leave invalid is skipped, and so is a file the replace would make
+larger than 2 MB: the size is checked while the replacement is built, so a pattern that copies its
+match many times is refused without the text ever being made. A skipped file takes none of the
+limit. One call makes at most 5,000 replacements and says `capped` when more are left. The files changed together are one operation, undone with
 `undo_operation`. With `dry_run` it writes nothing and returns each change with its line.
 
 **A move to the Trash can be undone.** Before `delete_file` moves a file or folder to the Trash,
@@ -108,7 +110,10 @@ subfolders) as one operation, returned as `operation` and undone with `undo_oper
 writes each file back through the normal path: the same folder rules apply to the undo, and a
 deletion holding something hidden from the agent reads as not found. Nothing is kept past 500
 files, 50 MB, a file over 2 MB, or hidden files in a folder (`operation` is null). A file deleted
-by another program has nothing kept and nothing to undo.
+by another program has nothing kept and nothing to undo. The undo brings back all of a deletion or
+nothing: a name taken again, or a kept file that is no longer in the history, refuses it and names
+the file. Undoing the undo moves the files to the Trash again, but leaves any that changed since
+they came back (and any file added to a folder since), listed under `skipped`.
 
 **Undo and link repair are writes.** `undo_change` restores, deletes or renames through the same
 core calls as `restore_version`, `delete_file` and `rename`, so an agent's undo outside its allowlist
@@ -520,6 +525,13 @@ a tool or a command that doesn't exist, or when a `mosaic call` row gives no rea
 Commands that take an id (`board show`, `todo done`, …) accept the start of it. A start that fits
 several ids is refused as `invalid` (exit 1) and names them; one that fits none is `not_found`
 (exit 2).
+
+Exit codes: 0 when the command did what was asked, 1 for an error, 2 for not found, 3 for a
+conflict (the file changed since it was read). `mosaic replace`, `mosaic tags rename`,
+`mosaic tags undo` and `mosaic undo --operation` also exit with 3 when they left any file as it
+was: they print what they changed and each skipped file with the reason first (with `--json`, the
+result on stdout and `{"code":"conflict",…}` on stderr), so a script that reads only the exit code
+doesn't take a partial run for a whole one. A dry run only reports and exits with 0.
 
 <!-- cli:start -->
 | MCP tool | Command line |

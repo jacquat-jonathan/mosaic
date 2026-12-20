@@ -19,7 +19,8 @@ use std::path::PathBuf;
 #[command(
     name = "mosaic",
     version,
-    about = "Read, search and edit a Mosaic (Obsidian-compatible) vault."
+    about = "Read, search and edit a Mosaic (Obsidian-compatible) vault.",
+    after_help = "Exit codes: 0 done; 1 an error; 2 not found; 3 a conflict (the file changed since it was read), or a replace, tag rename or operation undo that left some files as they were."
 )]
 struct Cli {
     /// Vault folder. Defaults to $MOSAIC_VAULT, then the vault open in the Mosaic app (which `mosaic mcp`
@@ -89,6 +90,7 @@ enum Cmd {
     /// Find and replace text in every Markdown and plain-text file of the vault (not canvases,
     /// drawings or binary files). Frontmatter, code and links are text and change too. Run it
     /// with --dry-run first. One run makes at most 5000 replacements; run it again for more.
+    /// A run that skipped any file says which and why, and exits with 3.
     /// Put `--` before a text that starts with a dash.
     Replace {
         /// The text to find, in any case (a pattern with --regex).
@@ -241,7 +243,8 @@ enum Cmd {
         limit: usize,
     },
     /// Undo one change from `activity` (refused if the file changed again since). With
-    /// --operation, the id is an operation's (a replace, a tag rename): all its changes go back.
+    /// --operation, the id is an operation's (a replace, a tag rename, a move to the Trash): all
+    /// its changes go back; files that changed again since are skipped, and it then exits with 3.
     Undo {
         id: i64,
         #[arg(long)]
@@ -465,7 +468,8 @@ fn vault_path(flag: Option<PathBuf>) -> Result<PathBuf> {
 #[derive(Subcommand)]
 enum TagsCmd {
     /// Rename a tag in every note: frontmatter tags and inline #tags, with the tags nested under
-    /// it. When the new name is a tag already in use, the two merge.
+    /// it. When the new name is a tag already in use, the two merge. A run that skipped any note
+    /// says which and why, and exits with 3.
     Rename {
         /// The tag to rename, with or without `#` (quote it with: '#old').
         from: String,
@@ -476,7 +480,8 @@ enum TagsCmd {
         dry_run: bool,
     },
     /// Undo a tag rename: every note it changed goes back (the id `tags rename` printed, or the
-    /// operation shown in `activity`).
+    /// operation shown in `activity`). Notes that changed again since are skipped, and it then
+    /// exits with 3.
     Undo { operation: i64 },
 }
 
@@ -649,11 +654,13 @@ fn replaced_text(r: &mosaic_core::api::Replaced) -> String {
 
 /// What undoing an operation did; `again` is the command that redoes it.
 fn operation_undone_text(u: &mosaic_core::api::OperationUndone, again: &str) -> String {
-    let mut lines = vec![format!(
-        "undone: {} ({})",
-        u.summary,
-        notes(u.restored.len())
-    )];
+    // An undo that brought nothing back doesn't say "undone".
+    let nothing = u.restored.is_empty() && u.proposed.is_empty() && u.bookmarks == 0;
+    let mut lines = vec![if nothing {
+        format!("nothing undone: {}", u.summary)
+    } else {
+        format!("undone: {} ({})", u.summary, notes(u.restored.len()))
+    }];
     lines.extend(left_alone(&u.skipped, u.proposed.len(), u.bookmarks));
     if let Some(id) = u.operation {
         lines.push(format!("Do it again with `mosaic {again} {id}`."));
@@ -791,6 +798,30 @@ fn done(w: &mosaic_core::Written, verb: &str) -> String {
     }
 }
 
+/// A replace, a tag rename or an operation's undo left files as they were. Its result is printed
+/// like any other; the command then exits with the conflict code (3), so a script that only
+/// reads the exit code doesn't take a partial run for a whole one.
+#[derive(Debug)]
+struct LeftAsTheyWere(usize);
+
+impl std::fmt::Display for LeftAsTheyWere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} left as {} (listed above)", files(self.0), {
+            if self.0 == 1 { "it was" } else { "they were" }
+        })
+    }
+}
+
+impl std::error::Error for LeftAsTheyWere {}
+
+/// `Ok` when nothing was skipped (see `LeftAsTheyWere`).
+fn none_skipped(skipped: &[mosaic_core::api::FailedLink]) -> Result<()> {
+    match skipped.len() {
+        0 => Ok(()),
+        n => Err(LeftAsTheyWere(n).into()),
+    }
+}
+
 fn print<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> String) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(value)?);
@@ -840,10 +871,14 @@ fn main() {
     if let Err(e) = run(cli) {
         // A tool's own error (`mosaic call` and the commands built on tools).
         let tool = e.downcast_ref::<mcp::ToolFailure>();
+        let skipped = e.downcast_ref::<LeftAsTheyWere>().is_some();
         if json {
             let body = match (e.downcast_ref::<Error>(), tool) {
                 (Some(core), _) => serde_json::to_value(core).unwrap_or_default(),
                 (None, Some(tool)) => tool.body.clone(),
+                (None, None) if skipped => {
+                    serde_json::json!({ "code": "conflict", "message": e.to_string() })
+                }
                 (None, None) => serde_json::json!({ "code": "error", "message": e.to_string() }),
             };
             eprintln!("{body}");
@@ -854,6 +889,7 @@ fn main() {
             (Some(Error::NotFound(_)), _) => 2,
             (Some(Error::Conflict { .. }), _) => 3,
             (None, Some(tool)) => tool.exit_code(),
+            (None, None) if skipped => 3,
             _ => 1,
         });
     }
@@ -1117,7 +1153,8 @@ fn run(cli: Cli) -> Result<()> {
                 print(json, &preview, replace_preview_text)
             } else {
                 let replaced = ws.files.replace_everywhere(&query)?;
-                print(json, &replaced, replaced_text)
+                print(json, &replaced, replaced_text)?;
+                none_skipped(&replaced.skipped)
             }
         }
         Cmd::Query { query } => print(json, &ws.query(&query.join(" "))?, |r| {
@@ -1392,14 +1429,17 @@ fn run(cli: Cli) -> Result<()> {
                 print(json, &preview, tag_preview_text)
             } else {
                 let renamed = ws.files.rename_tag(&from, &to, None)?;
-                print(json, &renamed, tag_renamed_text)
+                print(json, &renamed, tag_renamed_text)?;
+                none_skipped(&renamed.skipped)
             }
         }
         Cmd::Tags {
             cmd: Some(TagsCmd::Undo { operation }),
-        } => print(json, &ws.files.undo_operation(operation)?, |u| {
-            operation_undone_text(u, "tags undo")
-        }),
+        } => {
+            let undone = ws.files.undo_operation(operation)?;
+            print(json, &undone, |u| operation_undone_text(u, "tags undo"))?;
+            none_skipped(&undone.skipped)
+        }
         Cmd::Outline { path } => print(json, &ws.links.outline(&path)?, |o| {
             serde_json::to_string_pretty(o).unwrap_or_default()
         }),
@@ -1485,9 +1525,13 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Undo {
             id,
             operation: true,
-        } => print(json, &ws.files.undo_operation(id)?, |u| {
-            operation_undone_text(u, "undo --operation")
-        }),
+        } => {
+            let undone = ws.files.undo_operation(id)?;
+            print(json, &undone, |u| {
+                operation_undone_text(u, "undo --operation")
+            })?;
+            none_skipped(&undone.skipped)
+        }
         Cmd::Undo { id, .. } => {
             // Under review (or `--may-change`) the undo is only proposed: say so.
             let undone = ws.files.undo_detailed(id)?;

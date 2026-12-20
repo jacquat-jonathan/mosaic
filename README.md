@@ -117,8 +117,9 @@ Links you click open in your browser.
 - **History and undo:** every change keeps a version (right-click › File history…), and the AI activity
   tab lists what agents changed, with Undo.
 - **Safe editing:** deletes go to the macOS Trash, and the message that says so has **Undo** (⌘Z in
-  the file tree too), which puts the files back where they were, with their history; renames update
-  links everywhere. When a file
+  the file tree too), which puts the files back where they were, with their history. A deletion too
+  large to keep (over 500 files or 50 MB, a file over 2 MB, or a folder with hidden files) is only in
+  the Trash, and the message says so. Renames update links everywhere. When a file
   changes on disk while you're editing it, Mosaic asks you what to do instead of overwriting.
 
 ### Calendar and Board from the keyboard

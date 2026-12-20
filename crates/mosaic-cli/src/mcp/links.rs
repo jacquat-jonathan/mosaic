@@ -102,7 +102,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Rename a tag in every note, or merge it into one already in use (merge: true): frontmatter tags and inline #tags, and the tags nested under it (from/x becomes to/x). Code, URLs and link targets stay. Folder permissions and review apply per note: skipped lists notes left alone, with the reason; proposed those waiting for review. Saved searches naming the tag follow. Returns operation, the id undo_operation takes.",
+        description = "Rename a tag in every note: frontmatter tags and inline #tags, and the tags nested under it (from/x becomes to/x). If `to` is already in use the two merge (the result says merge). Code, URLs and link targets stay. Folder permissions and review apply per note: skipped lists notes left alone, with the reason; proposed those waiting for review. Saved searches naming the tag follow. Returns operation, the id undo_operation takes.",
         annotations(
             title = "Rename or merge tag",
             read_only_hint = false,

@@ -5,7 +5,8 @@ import type { Locator, Page } from "@playwright/test";
 // t(): `⟦Ŏƥéń ƒőĺđéŕ…·····⟧`. Text that bypasses it stands out as plain English. This walks the main
 // views in Pseudo and fails on any plain English word, except:
 // - what the person wrote: elements marked `data-user-content`, the editor's text, rendered Markdown
-//   and diagrams;
+//   and diagrams, and the tooltip and accessible name of an element marked `data-user-label` (a
+//   tree row's or tab's path) while its other text is still read;
 // - what stays English by decision: elements marked `data-untranslated` (release notes, install
 //   paths), code samples and commands (`code`, `pre`, `kbd`), Excalidraw's own interface;
 // - names, file formats and key names (ALLOWED).
@@ -49,7 +50,7 @@ async function plainEnglish(page: Page): Promise<string[]> {
     for (let node = walker.nextNode(); node; node = walker.nextNode())
       if (shown(node.parentElement)) parts.push(node.textContent ?? "");
     for (const element of document.body.querySelectorAll("[aria-label], [title], [placeholder]")) {
-      if (!shown(element)) continue;
+      if (!shown(element) || element.matches("[data-user-label]")) continue;
       for (const name of ["aria-label", "title", "placeholder"]) parts.push(`\n${element.getAttribute(name) ?? ""}\n`);
     }
     return parts.join("");

@@ -221,8 +221,9 @@ export function NoteDetails({ path }: { path: string }) {
           <p className="mds-hint">{t("No other notes link here yet.")}</p>
         ) : (
           grouped.map(([source, links]) => (
-            <div className="backlink" key={source} data-user-content>
+            <div className="backlink" key={source}>
               <Button
+                data-user-content
                 className="detail-link backlink-source"
                 disabled={busy}
                 onClick={(event) => open(source, event.metaKey)}
@@ -233,6 +234,7 @@ export function NoteDetails({ path }: { path: string }) {
                 link.context ? (
                   <p
                     className="backlink-context"
+                    data-user-content
                     key={index}
                     title={link.line ? t("Line {line}", { line: link.line }) : undefined}
                   >
@@ -415,8 +417,9 @@ function UnlinkedMentions({ path, root, revision }: { path: string; root: string
       {open &&
         !loading &&
         mentions?.map((mention) => (
-          <div key={`${mention.source}:${mention.line}`} className="backlink mention" data-user-content>
+          <div key={`${mention.source}:${mention.line}`} className="backlink mention">
             <Button
+              data-user-content
               className="detail-link backlink-source"
               disabled={busy}
               onClick={(event) =>
@@ -428,7 +431,9 @@ function UnlinkedMentions({ path, root, revision }: { path: string; root: string
             >
               {mention.source.replace(/\.md$/, "")}
             </Button>
-            <p className="backlink-context">{mention.context}</p>
+            <p className="backlink-context" data-user-content>
+              {mention.context}
+            </p>
             <Button
               variant="secondary"
               disabled={busy}

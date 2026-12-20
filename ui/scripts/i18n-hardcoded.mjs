@@ -74,6 +74,8 @@ export function scan(code, file) {
     if (MARKER.test(line)) markerLines.add(i + 1);
   });
   const findings = [];
+  // Elements the pseudo-locale run skips as English by decision (release notes, paths, samples).
+  let untranslated = 0;
   const usedMarkers = new Set();
   const seen = new Set();
   const report = (node, what) => {
@@ -158,6 +160,7 @@ export function scan(code, file) {
     },
     JSXAttribute(path) {
       const name = path.node.name.type === 'JSXIdentifier' ? path.node.name.name : null;
+      if (name === 'data-untranslated') untranslated += 1;
       const value = path.node.value;
       if (!TEXT_PROPS.has(name) || !value) return;
       if (value.type === 'StringLiteral') leaves(value, `${name}=`);
@@ -198,7 +201,7 @@ export function scan(code, file) {
       if (TEXT_KEYS.has(key)) leaves(path.node.value, `${key}:`);
     },
   });
-  return { findings, markers: markerLines.size, unusedMarkers: [...markerLines].filter((l) => !usedMarkers.has(l)) };
+  return { findings, markers: markerLines.size, untranslated, unusedMarkers: [...markerLines].filter((l) => !usedMarkers.has(l)) };
 }
 
 /** Every finding and marker under ui/src (or in the given files). */
@@ -206,20 +209,22 @@ export function scanAll(files = sourceFiles().filter(isInterface)) {
   const findings = [];
   const unused = [];
   let markers = 0;
+  let untranslated = 0;
   for (const file of files) {
     const rel = relative(UI, file);
     const out = scan(readFileSync(file, 'utf8'), rel);
     findings.push(...out.findings);
     markers += out.markers;
+    untranslated += out.untranslated;
     unused.push(...out.unusedMarkers.map((line) => `${rel}:${line}`));
   }
-  return { findings, markers, unused };
+  return { findings, markers, untranslated, unused };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const files = process.argv.slice(2);
-  const { findings, markers, unused } = scanAll(files.length ? files.map((f) => (f.startsWith('/') ? f : `${process.cwd()}/${f}`)) : undefined);
+  const { findings, markers, untranslated, unused } = scanAll(files.length ? files.map((f) => (f.startsWith('/') ? f : `${process.cwd()}/${f}`)) : undefined);
   for (const f of findings) console.log(`${f.file}:${f.line}: ${f.what} ${f.text}`);
   for (const u of unused) console.log(`${u}: marker with nothing to allow`);
-  console.log(`${findings.length} finding(s), ${markers} marker(s)`);
+  console.log(`${findings.length} finding(s), ${markers} marker(s), ${untranslated} data-untranslated`);
 }

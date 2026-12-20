@@ -18,7 +18,7 @@ import * as i18n from "./index";
 type Finding = { file: string; line: number; what: string; text: string };
 const { scan, scanAll, NOT_INTERFACE } = gate as {
   scan: (code: string, file: string) => { findings: Finding[]; markers: number; unusedMarkers: number[] };
-  scanAll: () => { findings: Finding[]; markers: number; unused: string[] };
+  scanAll: () => { findings: Finding[]; markers: number; untranslated: number; unused: string[] };
   NOT_INTERFACE: RegExp;
 };
 
@@ -27,6 +27,13 @@ const { scan, scanAll, NOT_INTERFACE } = gate as {
  * reviewer sees each one.
  */
 const MARKERS = 18;
+
+/**
+ * Every `data-untranslated` element in ui/src: English by decision, so the pseudo-locale run skips
+ * it (the calendar account fields' examples, an event's participants example, the custom CSS sample,
+ * the install path, the release notes). Change it in the same diff as one added or removed.
+ */
+const UNTRANSLATED = 6;
 
 test("what the gate skips by path is exactly the listed files", () => {
   // Change these in the same diff as the lists in the scripts, so a reviewer sees each exclusion.
@@ -54,7 +61,7 @@ test("the gate knows exactly the functions that mark interface text", () => {
 });
 
 test("the gate finds no interface literal outside t, tn, tc, tx, msg and msgc, and every marker allows something", () => {
-  const { findings, markers, unused } = scanAll();
+  const { findings, markers, untranslated, unused } = scanAll();
   const hint = "wrap it in t()/msg() (src/i18n), or mark it `// i18n-ignore: <reason>` and update MARKERS";
   expect(
     findings.map((f) => `${f.file}:${f.line}: ${f.what} ${f.text}`),
@@ -62,6 +69,7 @@ test("the gate finds no interface literal outside t, tn, tc, tx, msg and msgc, a
   ).toEqual([]);
   expect(unused, "a marker with nothing to allow").toEqual([]);
   expect(markers, "the number of i18n-ignore markers changed: update MARKERS in the same diff").toBe(MARKERS);
+  expect(untranslated, "the number of data-untranslated elements changed: update UNTRANSLATED").toBe(UNTRANSLATED);
 });
 
 const found = (code: string) => scan(`import { t, msg } from "./i18n";\n${code}`, "src/sample.tsx");

@@ -326,13 +326,13 @@ export function ReleaseNotes({ releases, tag }: { releases: Release[]; tag?: (re
   return (
     <>
       {releases.map((release) => (
-        // Release notes stay in English, as written in the changelog.
-        <div key={release.version} className="about-release" data-untranslated>
+        <div key={release.version} className="about-release">
           <h3>
             {release.version} {release.date && <span className="mds-hint">{release.date}</span>}
             {tag?.(release)}
           </h3>
-          <ul>
+          {/* Release notes stay in English, as written in the changelog; the tag beside the version doesn't. */}
+          <ul data-untranslated>
             {release.notes.map((note, index) => (
               // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
               // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline

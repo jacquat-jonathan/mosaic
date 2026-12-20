@@ -687,7 +687,8 @@ function TreeRow({
     // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
     // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
     <div
-      data-user-content
+      // Its tooltip (the path) and name are the person's; the row's other text is checked.
+      data-user-label
       className={`tree-row ${active ? "active" : ""} ${selected ? "selected" : ""} ${dropping ? "drop" : ""} ${hidden ? "hidden-entry" : ""}`}
       role="treeitem"
       aria-selected={selected}
@@ -726,7 +727,9 @@ function TreeRow({
       {renaming ? (
         <RenameInput entry={entry} />
       ) : (
-        <span className="tree-name">{entry.is_dir ? entry.name : displayName(entry)}</span>
+        <span className="tree-name" data-user-content>
+          {entry.is_dir ? entry.name : displayName(entry)}
+        </span>
       )}
       {bookmarked && !renaming && <Bookmark size={11} className="tree-mark" aria-label={t("Bookmarked")} />}
     </div>

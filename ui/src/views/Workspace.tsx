@@ -331,7 +331,8 @@ function Tab({
   return (
     <div
       className={`tab ${active ? "active" : ""} ${pinned ? "pinned" : ""}`}
-      data-user-content
+      // Its tooltip is the file's path (a view's tooltip is its translated name).
+      data-user-label={!special || undefined}
       data-pinned={pinned || undefined}
       role="tab"
       aria-selected={active}
@@ -408,7 +409,10 @@ function Tab({
       }}
     >
       <span className="tab-icon">{special ? specialTabIcon(path) : kindIcon(kind, 13)}</span>
-      <span className="tab-name">{name}</span>
+      {/* A file's or chat's name is the person's; a view's name (Board, Search…) is interface text. */}
+      <span className="tab-name" data-user-content={!special || name === chatTitle || undefined}>
+        {name}
+      </span>
       {pinned && (
         <IconButton
           className="tab-pin"

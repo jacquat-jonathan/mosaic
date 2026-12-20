@@ -975,9 +975,23 @@ pub(crate) fn deletion_undone<R: Runtime>(app: &AppHandle<R>, operation: i64) {
     }
 }
 
+/// The watcher reported `changes` in the open vault, at `root` (what `activate` hands on for
+/// each of them): note windows follow the moves an agent or the CLI made, and one whose deleted
+/// note is there again forgets what its deletion did.
+pub(crate) fn vault_changed<R: Runtime>(
+    app: &AppHandle<R>,
+    root: &std::path::Path,
+    changes: &mosaic_core::watch::Changes,
+) {
+    for (from, to) in &changes.renames {
+        moved(app, from, to);
+    }
+    files_changed(app, |path| root.join(path).is_file());
+}
+
 /// The vault's files changed: a note window whose deleted note `exists` again forgets what its
 /// deletion did.
-pub(crate) fn files_changed<R: Runtime>(app: &AppHandle<R>, exists: impl Fn(&str) -> bool) {
+fn files_changed<R: Runtime>(app: &AppHandle<R>, exists: impl Fn(&str) -> bool) {
     registry(app).back(exists);
 }
 
@@ -1443,7 +1457,15 @@ mod tests {
         .unwrap();
         let root = host.vault.path().to_path_buf();
         std::fs::write(root.join("Notes/Plan.md"), "back").unwrap();
-        files_changed(host.app.handle(), |path| root.join(path).is_file());
+        // What `activate` hands on for the watcher's report of that.
+        let changes = mosaic_core::watch::Changes {
+            paths: vec!["Notes/Plan.md".into()],
+            hidden_paths: vec![],
+            root_missing: false,
+            renames: vec![],
+            rescan: false,
+        };
+        vault_changed(host.app.handle(), &root, &changes);
         std::fs::remove_file(root.join("Notes/Plan.md")).unwrap();
         close_note_window(host.window("note-2"), true);
         let sent = host.sent();

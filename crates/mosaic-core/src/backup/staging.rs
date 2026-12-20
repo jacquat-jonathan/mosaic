@@ -63,20 +63,34 @@ impl State {
 }
 
 /// The staging of the backups and restores running in a process.
-pub(super) struct Live(Mutex<State>);
+pub(super) struct Live {
+    state: Mutex<State>,
+    /// How many stops found the lock held and waited for it: what a test sees of a stop that
+    /// arrived in the middle of a step.
+    #[cfg(test)]
+    waited: std::sync::atomic::AtomicUsize,
+}
 
 impl Default for Live {
     fn default() -> Self {
-        Live(Mutex::new(State::default()))
+        Live {
+            state: Mutex::new(State::default()),
+            #[cfg(test)]
+            waited: Default::default(),
+        }
     }
 }
 
 /// Everything staged by the backups and restores running in this process.
-static LIVE: Live = Live(Mutex::new(State {
-    paths: Vec::new(),
-    stopping: false,
-    finished: false,
-}));
+static LIVE: Live = Live {
+    state: Mutex::new(State {
+        paths: Vec::new(),
+        stopping: false,
+        finished: false,
+    }),
+    #[cfg(test)]
+    waited: std::sync::atomic::AtomicUsize::new(0),
+};
 
 fn stopped() -> io::Error {
     io::Error::other("stopped before it finished")
@@ -84,7 +98,17 @@ fn stopped() -> io::Error {
 
 impl Live {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// [`Live::state`] for a stop, counting in tests whether it had to wait for the lock.
+    fn state_for_stop(&self) -> std::sync::MutexGuard<'_, State> {
+        #[cfg(test)]
+        if let Err(std::sync::TryLockError::WouldBlock) = self.state.try_lock() {
+            self.waited
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.state()
     }
 
     #[cfg(test)]
@@ -110,7 +134,7 @@ impl Live {
     /// lock is held from the first removal to the last, so no operation publishes or forgets a
     /// folder that is being removed, and none stages or publishes afterwards.
     pub(super) fn remove_all(&self) -> Stopped {
-        let mut state = self.state();
+        let mut state = self.state_for_stop();
         state.stopping = true;
         for path in &state.paths {
             for _ in 0..REMOVE_ATTEMPTS {
@@ -515,7 +539,6 @@ mod tests {
         let destination = temp.path().join("Vault");
 
         let (publishing, is_publishing) = mpsc::channel();
-        let (go_on, may_go_on) = mpsc::channel::<()>();
         let stop_returned = Arc::new(AtomicBool::new(false));
         std::thread::scope(|scope| {
             let stopper = {
@@ -529,9 +552,16 @@ mod tests {
             };
             live.publish(&[stage.path()], true, || {
                 publishing.send(()).unwrap();
-                // The stop has been asked for by now, and must not get in while this runs.
-                let waited = may_go_on.recv_timeout(Duration::from_millis(300));
-                assert!(waited.is_err());
+                // The stop has reached the lock and waits for it: it must not get in while this
+                // runs.
+                let asked = std::time::Instant::now();
+                while live.waited.load(Ordering::SeqCst) == 0 {
+                    assert!(
+                        asked.elapsed() < Duration::from_secs(60),
+                        "the stop never reached the lock"
+                    );
+                    std::thread::yield_now();
+                }
                 assert!(!stop_returned.load(Ordering::SeqCst));
                 assert!(stage.path().join("Folder/Note.md").is_file());
                 assert!(
@@ -542,9 +572,9 @@ mod tests {
                 fs::rename(stage.path(), &destination).map_err(|e| Error::Invalid(e.to_string()))
             })
             .unwrap();
-            drop(go_on);
             assert_eq!(stopper.join().unwrap(), Stopped::Finished);
         });
+        assert_eq!(live.waited.load(Ordering::SeqCst), 1);
         assert_eq!(
             fs::read(destination.join("Folder/Note.md")).unwrap(),
             b"restored",

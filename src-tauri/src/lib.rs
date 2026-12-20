@@ -277,14 +277,8 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
                 return;
             }
             tessera::vault_changed(&events, &event_ws, &changes.paths);
-            // Moves made by an agent or the CLI: a note in a window of its own follows its file.
-            for (from, to) in &changes.renames {
-                note_windows::moved(&events, from, to);
-            }
-            // A note a window deleted is there again: that deletion is no longer the window's
-            // to report.
-            let root = event_ws.vault.root().to_path_buf();
-            note_windows::files_changed(&events, |path| root.join(path).is_file());
+            // Moves made by an agent or the CLI, and notes a window deleted that are there again.
+            note_windows::vault_changed(&events, event_ws.vault.root(), &changes);
             let _ = events.emit(
                 "vault-changed",
                 VaultChanges {

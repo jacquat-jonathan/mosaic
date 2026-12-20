@@ -474,7 +474,11 @@ mod encrypted {
             let stage = loop {
                 let note = staged(&bench)
                     .into_iter()
-                    .find(|stage| stage.join("bundle/content/Note.md").is_file());
+                    // Whole: the file is there from its first byte on.
+                    .find(|stage| {
+                        fs::read(stage.join("bundle/content/Note.md"))
+                            .is_ok_and(|b| b == b"persisted")
+                    });
                 if let Some(stage) = note {
                     break stage;
                 }
@@ -548,6 +552,8 @@ mod encrypted {
                 .collect()
         };
 
+        // Stopped while the bundle is unpacked (INT), then while the new vault is filled from it
+        // (TERM): each staging is its owner's alone while it holds the notes.
         for (signal, status) in [("INT", 130), ("TERM", 143)] {
             let mut child = bench
                 .command()
@@ -560,11 +566,19 @@ mod encrypted {
                 .spawn()
                 .unwrap();
             let started = std::time::Instant::now();
+            // The unpacked bundle holds the note under `mosaic-backup/content`, the new vault at
+            // its root.
+            let note = if signal == "INT" {
+                "mosaic-backup/content/Note.md"
+            } else {
+                "Note.md"
+            };
             let stage = loop {
-                let unpacked = restoring(".mosaic-restore-")
+                let found = restoring(".mosaic-restore-")
                     .into_iter()
-                    .find(|stage| stage.join("mosaic-backup/content/Note.md").is_file());
-                if let Some(stage) = unpacked {
+                    // Whole: the file is there from its first byte on.
+                    .find(|stage| fs::read(stage.join(note)).is_ok_and(|b| b == b"persisted"));
+                if let Some(stage) = found {
                     break stage;
                 }
                 assert!(
@@ -575,10 +589,7 @@ mod encrypted {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             };
             // What the passphrase protected is on disk again, and only its owner can open it.
-            assert_eq!(
-                fs::read(stage.join("mosaic-backup/content/Note.md")).unwrap(),
-                b"persisted"
-            );
+            assert_eq!(fs::read(stage.join(note)).unwrap(), b"persisted");
             let mode = fs::metadata(&stage).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o700, "{signal}");
 

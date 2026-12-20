@@ -11,6 +11,17 @@ use std::time::Duration;
 // A test network reaches servers on this computer over plain HTTP. It is for tests of this
 // crate and of the app and the command-line tool, which name the feature among their
 // dev-dependencies only; an optimised build that has it is a mistake in a manifest.
+//
+// The guard also stops an optimised build of the app's or the tool's own tests
+// (`cargo test --release --workspace`, `cargo clippy --release --all-targets`): there this
+// crate is built as a plain library with the feature on. Nothing in the repository does that.
+// Checked: every workflow in .github/workflows, every script in scripts/, and
+// docs/RELEASING.md. The only optimised test run is scripts/bench.sh (`cargo test --release
+// -p mosaic-core`, which the Performance workflow runs through scripts/performance/report.mjs);
+// it selects this crate alone, so the feature is off and the guard passes. Release and smoke
+// builds (`tauri build`, `cargo build --release -p mosaic-cli`) build no tests and so no
+// dev-dependency. `no_job_builds_the_workspaces_tests_optimised` keeps it so: whoever adds
+// such a command is told to build the tests unoptimised or to name this crate alone.
 #[cfg(all(feature = "test-support", not(debug_assertions), not(test)))]
 compile_error!(
     "mosaic-core's `test-support` feature (calendar servers on this computer, over plain HTTP) \
@@ -219,6 +230,91 @@ mod tests {
             (true, false)
         );
         assert!(rest.contains("a = 1") && rest.contains("[x]"));
+    }
+
+    /// Whether a line of a script or a workflow builds tests of more than this crate with
+    /// optimisation: the build the `compile_error!` at the top of this file refuses.
+    fn builds_workspace_tests_optimised(line: &str) -> bool {
+        let line = line.trim();
+        if line.starts_with('#') || !line.contains("cargo") {
+            return false;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let has = |word: &str| words.contains(&word);
+        let tests = has("test")
+            || has("bench")
+            || has("llvm-cov")
+            || has("nextest")
+            || ((has("clippy") || has("check") || has("build"))
+                && (has("--all-targets") || has("--tests")));
+        let optimised = has("--release")
+            || words
+                .iter()
+                .any(|word| word.starts_with("--profile") && !word.ends_with("dev"));
+        let this_crate_alone = words
+            .windows(2)
+            .filter(|pair| pair[0] == "-p" || pair[0] == "--package")
+            .map(|pair| pair[1])
+            .collect::<Vec<_>>()
+            == ["mosaic-core"];
+        tests && optimised && !this_crate_alone
+    }
+
+    #[test]
+    fn no_job_builds_the_workspaces_tests_optimised() {
+        // The check reads a command the way it claims to.
+        for refused in [
+            "cargo test --locked --release --workspace",
+            "run: cargo clippy --release --workspace --all-targets -- -D warnings",
+            "cargo test --release -p mosaic-cli",
+            "cargo test --release -p mosaic-core -p mosaic-cli",
+            "cargo test --profile=release",
+            "cargo llvm-cov --release --workspace",
+        ] {
+            assert!(builds_workspace_tests_optimised(refused), "{refused}");
+        }
+        for allowed in [
+            "cargo test --locked --workspace --no-fail-fast",
+            "cargo clippy --locked --workspace --all-targets -- -D warnings",
+            "cargo test --locked --release -p mosaic-core -- --ignored bench",
+            "cargo build --locked --release -p mosaic-cli",
+            "# cargo test --release --workspace",
+            "pnpm tauri build -- --locked",
+        ] {
+            assert!(!builds_workspace_tests_optimised(allowed), "{allowed}");
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = vec![root.join("docs/RELEASING.md")];
+        for (folder, extensions) in [
+            (".github/workflows", &["yml", "yaml"][..]),
+            ("scripts", &["sh", "mjs", "py"][..]),
+            ("scripts/performance", &["sh", "mjs"][..]),
+        ] {
+            for entry in std::fs::read_dir(root.join(folder)).unwrap() {
+                let path = entry.unwrap().path();
+                let known = path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extensions.contains(&extension));
+                if known {
+                    files.push(path);
+                }
+            }
+        }
+        assert!(files.len() > 10, "the scripts and workflows were not found");
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for line in text.lines() {
+                assert!(
+                    !builds_workspace_tests_optimised(line),
+                    "{}: `{}` builds tests of the app or the command-line tool optimised, \
+                     which mosaic-core refuses with its test network on (see the top of \
+                     calendar_sync/net.rs): build them unoptimised, or name mosaic-core alone",
+                    file.display(),
+                    line.trim()
+                );
+            }
+        }
     }
 
     #[test]

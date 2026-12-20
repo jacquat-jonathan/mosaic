@@ -2281,6 +2281,33 @@ fn a_change_the_service_cant_take_is_counted_on_its_account_and_starts_no_pass()
 }
 
 #[test]
+fn changes_the_service_cant_take_are_counted_per_account_and_a_failed_read_counts_none() {
+    use mosaic_core::planner::{EventSyncInfo, SyncLinkState};
+    let info = |account: &str, unsendable: Option<&str>| EventSyncInfo {
+        event_id: "event".into(),
+        calendar_id: "calendar".into(),
+        account_id: account.into(),
+        state: SyncLinkState::Synced,
+        read_only: None,
+        pending: false,
+        unsendable: unsendable.map(str::to_string),
+    };
+    let counts = service::counted(Ok(vec![
+        info("a", Some("too many participants")),
+        info("a", Some("too many participants")),
+        info("a", None),
+        info("b", Some("too many participants")),
+        info("c", None),
+    ]));
+    assert_eq!(counts.get("a"), Some(&2));
+    assert_eq!(counts.get("b"), Some(&1));
+    assert_eq!(counts.get("c"), None);
+    // The overview reads the events once for every account; when that read fails the accounts
+    // are still shown, with no count.
+    assert!(service::counted(Err(mosaic_core::Error::Invalid("planner busy".into()))).is_empty());
+}
+
+#[test]
 fn an_event_whose_series_times_are_fixed_is_shown_as_locked_in_its_times_only() {
     use mosaic_core::calendar_sync::ReadOnlyReason;
     use mosaic_core::planner::{EventSyncInfo, SyncLinkState};

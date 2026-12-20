@@ -19,8 +19,12 @@ export const RESTART_NOTICE = msg("Restart Mosaic to finish changing the languag
 export interface ApplyDeps {
   /** The stored choice, read from storage now. */
   stored(): InterfaceLanguage;
-  /** Saves what can be saved and asks about the rest; true when nothing would be lost. */
-  leave(): Promise<boolean>;
+  /**
+   * Saves what can be saved and asks about the rest; true when nothing would be lost. It calls
+   * `mayAsk` before any question: false means the change gave up waiting, so it must ask nothing,
+   * change nothing (the crash-recovery journal included) and resolve false.
+   */
+  leave(mayAsk: () => boolean): Promise<boolean>;
   /** Asked when saving failed outright: true to reload anyway, losing what wasn't saved. */
   discard(): Promise<boolean>;
   reload(): void;
@@ -35,15 +39,30 @@ export async function applyLanguageChange(language: string, deps: ApplyDeps): Pr
   // An event older than the stored choice (two quick changes) is ignored: the newer one follows.
   if (language !== deps.stored()) return "stale";
   if (resolveLanguage(language as InterfaceLanguage) === activeLanguage()) return "current";
+  // Only the saving is timed. Once a question is open the person answers at their own pace; a
+  // question that would come after the timeout is never asked.
+  let gaveUp = false;
+  let asking = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">((done) => {
+    timer = setTimeout(() => {
+      if (asking) return;
+      gaveUp = true;
+      done("timeout");
+    }, deps.timeoutMs ?? FLUSH_TIMEOUT_MS);
+  });
+  const mayAsk = () => {
+    if (gaveUp) return false;
+    asking = true;
+    clearTimeout(timer);
+    return true;
+  };
   const outcome = await Promise.race([
-    deps.leave().then(
+    deps.leave(mayAsk).then(
       (saved) => (saved ? "saved" : "kept"),
       () => "failed",
     ),
-    new Promise<"timeout">((done) => {
-      timer = setTimeout(() => done("timeout"), deps.timeoutMs ?? FLUSH_TIMEOUT_MS);
-    }),
+    timeout,
   ]);
   clearTimeout(timer);
   if (outcome === "saved" || (outcome === "failed" && (await deps.discard()))) {

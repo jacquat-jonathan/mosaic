@@ -35,7 +35,7 @@ export function onLanguageChanged(language: string, capture: boolean, reload = (
   }
   void applyLanguageChange(language, {
     stored: storedInterfaceLanguage,
-    leave: () => leaveWorkspace("language"),
+    leave: (mayAsk) => leaveWorkspace("language", mayAsk),
     discard: () =>
       useUi.getState().ask({
         title: t("Your changes couldn't be saved"),

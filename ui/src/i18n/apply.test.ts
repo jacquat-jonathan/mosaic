@@ -62,3 +62,37 @@ test("a save that never settles gives up after the timeout, without reloading", 
   expect(d.reload).not.toHaveBeenCalled();
   expect(d.notify).toHaveBeenCalledWith(RESTART_NOTICE);
 });
+
+test("the question about unsaved notes is not timed: an answer after 6 s still changes the language", async () => {
+  vi.useFakeTimers();
+  const d = deps({
+    leave: async (mayAsk) => {
+      expect(mayAsk()).toBe(true);
+      await new Promise((done) => setTimeout(done, 6000));
+      return true;
+    },
+  });
+  const outcome = applyLanguageChange("pseudo", d);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(await outcome).toBe("reloaded");
+  expect(d.reload).toHaveBeenCalledOnce();
+  expect(d.notify).not.toHaveBeenCalled();
+});
+
+test("after the timeout, a question that would come late is never asked", async () => {
+  vi.useFakeTimers();
+  let late: boolean | undefined;
+  const d = deps({
+    leave: async (mayAsk) => {
+      await new Promise((done) => setTimeout(done, 6000));
+      late = mayAsk();
+      return false;
+    },
+  });
+  const outcome = applyLanguageChange("pseudo", d);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await outcome).toBe("timeout");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(late).toBe(false);
+  expect(d.reload).not.toHaveBeenCalled();
+});

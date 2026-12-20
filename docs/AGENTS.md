@@ -548,7 +548,10 @@ day. `list_planner_events` lists the events themselves (a recurring series once)
   `update_planner_event` with only the fields to change (`""` removes `meeting_url`, `epic_id`,
   `color` or `recurrence_rule`). To change
   one occurrence use `cancel_planner_event_occurrence` or `replace_planner_event_occurrence` (new
-  start and end, plus any field that differs from the series). `archive_planner_event`,
+  start and end, plus any field that differs from the series). With `scope: "following"` either
+  covers that occurrence and every later one: the series ends before it, and a replacement
+  continues as a new event with its own id (pass `recurrence_rule` to change how it repeats).
+  `archive_planner_event`,
   `trash_planner_event` (after archiving) and `restore_planner_event` work as for tasks.
 - **Work sessions.** `create_planner_work_session` schedules a Board task;
   `update_planner_work_session` moves or resizes it; `cancel_planner_work_session` removes it.

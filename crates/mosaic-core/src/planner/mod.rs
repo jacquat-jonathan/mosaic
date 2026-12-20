@@ -10,9 +10,12 @@ mod ical_color;
 mod recurrence;
 mod schema;
 mod service;
+mod split;
 mod tasks;
 mod todos;
 
+#[cfg(test)]
+mod split_tests;
 #[cfg(test)]
 mod tests;
 
@@ -366,6 +369,17 @@ pub struct UpdateEvent {
     pub timezone: String,
     #[serde(default)]
     pub recurrence_rule: Option<String>,
+}
+
+/// How much of a recurring series a change to one of its occurrences covers: that `occurrence`
+/// only, or it and every later one (`following`, "This and following events").
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum OccurrenceScope {
+    #[default]
+    Occurrence,
+    Following,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

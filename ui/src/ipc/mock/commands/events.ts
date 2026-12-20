@@ -27,6 +27,8 @@ import {
   eventFields,
   mockFindOccurrence,
   mockRetireReplacements,
+  mockCut,
+  mockCarryExceptions,
 } from "../planner";
 
 export const eventsCommands = {
@@ -261,13 +263,36 @@ export const eventsCommands = {
       return structuredClone(event);
     }
   },
-  plannerCancelEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, generation) => {
+  plannerCancelEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, scope, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { seriesId, expectedRevision, occurrenceKey };
     {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (scope === "following") {
+        // Like core's cancel_event_following: the series ends before that occurrence, or is
+        // archived when nothing of it shows before.
+        const cut = mockCut(event, String(a.occurrenceKey)),
+          at = plannerNow();
+        if (cut.whole) event.archived_at ??= at;
+        else {
+          for (const exception of cut.exceptions)
+            if (exception.day >= cut.day) M.plannerEventExceptions.delete(exception.id);
+          mockRetireReplacements(event.id, at);
+          event.recurrence_rule = cut.truncatedRule();
+        }
+        event.revision++;
+        event.updated_at = at;
+        plannerRecord(
+          "event",
+          event.id,
+          cut.whole ? "archived" : "following-cancelled",
+          cut.whole ? "Archived event" : `Cancelled occurrence ${cut.day} and every later one`,
+        );
+        plannerChanged([event.id]);
+        return structuredClone(event);
+      }
       if (!event.recurrence_rule || !mockFindOccurrence(event, String(a.occurrenceKey)))
         throw err("invalid", "the requested occurrence does not belong to this series");
       const at = plannerNow();
@@ -279,13 +304,54 @@ export const eventsCommands = {
       return structuredClone(event);
     }
   },
-  plannerReplaceEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, input, generation) => {
+  plannerReplaceEventOccurrence: async (seriesId, expectedRevision, occurrenceKey, input, scope, generation) => {
     checkGeneration(generation);
     const a: Record<string, unknown> = { seriesId, expectedRevision, occurrenceKey, input };
     {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      if (scope === "following") {
+        // Like core's replace_event_following: the series keeps its earlier occurrences and the
+        // input continues as a new event, or rewrites the series when nothing of it shows before.
+        const cut = mockCut(event, String(a.occurrenceKey)),
+          input = a.input as CreatePlannerEvent,
+          title = input.title.trim(),
+          recurrence_rule = cut.continuedRule(input.recurrence_rule ?? null);
+        if (!title) throw err("invalid", "Event title cannot be empty");
+        const fields = { ...eventFields(structuredClone(input)), title, recurrence_rule },
+          at = plannerNow();
+        if (cut.whole) {
+          Object.assign(event, fields, { revision: event.revision + 1, updated_at: at });
+          for (const exception of cut.exceptions)
+            if (exception.day < cut.day || !recurrence_rule) M.plannerEventExceptions.delete(exception.id);
+          if (!recurrence_rule) mockRetireReplacements(event.id, at);
+          plannerRecord("event", event.id, "updated", "Updated event");
+          plannerChanged([event.id]);
+          return structuredClone(event);
+        }
+        const continued: PlannerEvent = {
+          ...fields,
+          id: nextPlannerId("event"),
+          series_id: null,
+          revision: 1,
+          created_at: at,
+          updated_at: at,
+          archived_at: null,
+          trashed_at: null,
+        };
+        M.plannerEvents.push(continued);
+        mockCarryExceptions(event, cut, continued, at);
+        Object.assign(event, { recurrence_rule: cut.truncatedRule(), revision: event.revision + 1, updated_at: at });
+        plannerRecord(
+          "event",
+          event.id,
+          "following-replaced",
+          `Edited occurrence ${cut.day} and every later one, which continue as event ${continued.id}`,
+        );
+        plannerChanged([event.id, continued.id]);
+        return structuredClone(continued);
+      }
       if (!event.recurrence_rule || !mockFindOccurrence(event, String(a.occurrenceKey)))
         throw err("invalid", "the requested occurrence does not belong to this series");
       const input = a.input as CreatePlannerEvent,

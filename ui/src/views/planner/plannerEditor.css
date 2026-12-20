@@ -132,6 +132,9 @@
   border: 1px solid var(--mds-border);
   border-radius: var(--mds-radius-control);
   padding: var(--mds-space-5);
+  /* Three choices do not fit on one line of the editor pane. */
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 .mosaic-ds.planner-editor-design .event-scope legend {
   font-size: var(--mds-text-body);

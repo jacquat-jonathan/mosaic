@@ -613,6 +613,14 @@ struct UpdatePlannerEventArgs {
     recurrence_rule: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum OccurrenceScopeArg {
+    #[default]
+    Occurrence,
+    Following,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CancelOccurrenceArgs {
@@ -623,6 +631,9 @@ struct CancelOccurrenceArgs {
     /// The occurrence's key in its series: occurrence_key from get_planner_calendar, passed back
     /// unchanged. For a moved occurrence it is its original slot's key, not the date it is shown on.
     occurrence_key: String,
+    /// `following`: this occurrence and every later one (default `occurrence`).
+    #[serde(default)]
+    scope: OccurrenceScopeArg,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -658,6 +669,13 @@ struct ReplaceOccurrenceArgs {
     all_day: Option<bool>,
     #[serde(default)]
     timezone: Option<String>,
+    /// `following`: this occurrence and every later one (default `occurrence`).
+    #[serde(default)]
+    scope: OccurrenceScopeArg,
+    /// Scope `following` only: the rule from this occurrence on. Left out, the series' own
+    /// continues (COUNT: what is left of it); "" makes this the last event.
+    #[serde(default)]
+    recurrence_rule: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1851,7 +1869,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Cancel one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar. Returns the series with its new revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        description = "Cancel one occurrence of a recurring planner event, leaving the rest of the series; with scope `following`, it and every later one (the series ends before it, or is archived when it was the first). Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar. Returns the series with its new revision. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
         annotations(
             title = "Cancel planner event occurrence",
             read_only_hint = false,
@@ -1864,15 +1882,23 @@ impl MosaicMcp {
         &self,
         Parameters(a): Parameters<CancelOccurrenceArgs>,
     ) -> ToolResult {
-        self.ws()
-            .planner
-            .cancel_event_occurrence(&a.series_id, a.expected_revision, &a.occurrence_key)
-            .map_err(err)
-            .and_then(ok)
+        let planner = &self.ws().planner;
+        match a.scope {
+            OccurrenceScopeArg::Occurrence => planner.cancel_event_occurrence(
+                &a.series_id,
+                a.expected_revision,
+                &a.occurrence_key,
+            ),
+            OccurrenceScopeArg::Following => {
+                planner.cancel_event_following(&a.series_id, a.expected_revision, &a.occurrence_key)
+            }
+        }
+        .map_err(err)
+        .and_then(ok)
     }
 
     #[tool(
-        description = "Move or change one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar; give the occurrence's new start_value and end_value, and any field that differs from the series. Replacing it again later replaces the replacement. Returns the replacement event. Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
+        description = "Move or change one occurrence of a recurring planner event, leaving the rest of the series. Take series_id, series_revision (as expected_revision) and occurrence_key from get_planner_calendar; give the occurrence's new start_value and end_value, and any field that differs from the series. Replacing it again later replaces the replacement. Returns the replacement event. With scope `following` the change covers it and every later one: the series ends before it and they continue as a new event, which is returned (from the first occurrence the series itself changes). Applied directly, never reviewed; refused (code denied) when you are restricted to certain folders without `planner:`.",
         annotations(
             title = "Replace planner event occurrence",
             read_only_hint = false,
@@ -1886,29 +1912,43 @@ impl MosaicMcp {
         Parameters(a): Parameters<ReplaceOccurrenceArgs>,
     ) -> ToolResult {
         let series = self.planner_event(&a.series_id)?;
-        self.ws()
-            .planner
-            .replace_event_occurrence(
+        let following = matches!(a.scope, OccurrenceScopeArg::Following);
+        let input = CreateEvent {
+            title: a.title.unwrap_or(series.title),
+            description: a.description.unwrap_or(series.description),
+            location: a.location.unwrap_or(series.location),
+            meeting_url: merged(a.meeting_url, series.meeting_url),
+            participants: a.participants.unwrap_or(series.participants),
+            epic_id: merged(a.epic_id, series.epic_id),
+            color: merged(a.color, series.color),
+            all_day: a.all_day.unwrap_or(series.all_day),
+            start_value: a.start_value,
+            end_value: a.end_value,
+            timezone: a.timezone.unwrap_or(series.timezone),
+            // One occurrence can't repeat: a rule given for it is refused by the planner.
+            recurrence_rule: merged(
+                a.recurrence_rule,
+                series.recurrence_rule.filter(|_| following),
+            ),
+        };
+        let planner = &self.ws().planner;
+        if following {
+            planner.replace_event_following(
                 &a.series_id,
                 a.expected_revision,
                 &a.occurrence_key,
-                CreateEvent {
-                    title: a.title.unwrap_or(series.title),
-                    description: a.description.unwrap_or(series.description),
-                    location: a.location.unwrap_or(series.location),
-                    meeting_url: merged(a.meeting_url, series.meeting_url),
-                    participants: a.participants.unwrap_or(series.participants),
-                    epic_id: merged(a.epic_id, series.epic_id),
-                    color: merged(a.color, series.color),
-                    all_day: a.all_day.unwrap_or(series.all_day),
-                    start_value: a.start_value,
-                    end_value: a.end_value,
-                    timezone: a.timezone.unwrap_or(series.timezone),
-                    recurrence_rule: None,
-                },
+                input,
             )
-            .map_err(err)
-            .and_then(ok)
+        } else {
+            planner.replace_event_occurrence(
+                &a.series_id,
+                a.expected_revision,
+                &a.occurrence_key,
+                input,
+            )
+        }
+        .map_err(err)
+        .and_then(ok)
     }
 
     #[tool(

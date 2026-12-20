@@ -181,7 +181,7 @@ In this order (the numbering is the roadmap's, not the order). Each slice adds i
 rows below from `planned` to the tool names, adds tests, and updates the README list.
 
 1. **M2 Calendar (done).** Events (list, create, update, archive, restore, trash), recurring
-   occurrences (cancel, replace), work sessions (list, create, update, cancel), the calendar range,
+   occurrences (cancel, replace; one occurrence or it and every later one), work sessions (list, create, update, cancel), the calendar range,
    and iCal (preview, import, export as text).
 2. **M3 Planner rest (done).** Summary, activity feed, epic writes (create, update, archive, restore,
    trash), and export (backup content as returned JSON/CSV, paged).
@@ -336,8 +336,8 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_archive_event` | `archive_planner_event` |  |
 | `planner_restore_event` | `restore_planner_event` |  |
 | `planner_trash_event` | `trash_planner_event` |  |
-| `planner_cancel_event_occurrence` | `cancel_planner_event_occurrence` |  |
-| `planner_replace_event_occurrence` | `replace_planner_event_occurrence` |  |
+| `planner_cancel_event_occurrence` | `cancel_planner_event_occurrence` | `scope: "following"` ends the series before the occurrence |
+| `planner_replace_event_occurrence` | `replace_planner_event_occurrence` | `scope: "following"` continues as a new event |
 | `planner_ical_preview` | `preview_ical_import` |  |
 | `planner_ical_import` | `import_ical` | takes the `.ics` text and re-runs the preview; source `ics-file`, as in the app |
 | `planner_ical_export` | `export_ical` | returns the text |

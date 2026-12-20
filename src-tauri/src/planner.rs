@@ -4,8 +4,8 @@ use mosaic_core::Workspace;
 use mosaic_core::planner::{
     ActivityEntry, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateTodo,
     CreateWorkSession, Epic, FutureSessionPolicy, IcalImportPreview, IcalImportResult, MoveTask,
-    PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, TaskSpan, Todo, TodoSection,
-    UpdateEpic, UpdateEvent, UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
+    OccurrenceScope, PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, TaskSpan, Todo,
+    TodoSection, UpdateEpic, UpdateEvent, UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -719,20 +719,30 @@ pub(crate) fn planner_cancel_event_occurrence(
     series_id: String,
     expected_revision: i64,
     occurrence_key: String,
+    scope: Option<OccurrenceScope>,
     generation: String,
 ) -> CmdResult<PlannerEvent> {
     let workspace = state.get_for(&generation)?;
-    let event = workspace.planner.cancel_event_occurrence(
-        &series_id,
-        expected_revision,
-        &occurrence_key,
-    )?;
+    let event = match scope.unwrap_or_default() {
+        OccurrenceScope::Occurrence => workspace.planner.cancel_event_occurrence(
+            &series_id,
+            expected_revision,
+            &occurrence_key,
+        )?,
+        OccurrenceScope::Following => workspace.planner.cancel_event_following(
+            &series_id,
+            expected_revision,
+            &occurrence_key,
+        )?,
+    };
     changed(&app, &workspace, vec![series_id])?;
     Ok(event)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
+// Tauri injects app/state alongside the flat arguments shared with the generated UI bindings.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn planner_replace_event_occurrence(
     app: AppHandle,
     state: State<AppState>,
@@ -740,15 +750,25 @@ pub(crate) fn planner_replace_event_occurrence(
     expected_revision: i64,
     occurrence_key: String,
     input: CreateEvent,
+    scope: Option<OccurrenceScope>,
     generation: String,
 ) -> CmdResult<PlannerEvent> {
     let workspace = state.get_for(&generation)?;
-    let event = workspace.planner.replace_event_occurrence(
-        &series_id,
-        expected_revision,
-        &occurrence_key,
-        input,
-    )?;
+    let event = match scope.unwrap_or_default() {
+        OccurrenceScope::Occurrence => workspace.planner.replace_event_occurrence(
+            &series_id,
+            expected_revision,
+            &occurrence_key,
+            input,
+        )?,
+        // The series from that occurrence on: a new event, or the same one when it was the first.
+        OccurrenceScope::Following => workspace.planner.replace_event_following(
+            &series_id,
+            expected_revision,
+            &occurrence_key,
+            input,
+        )?,
+    };
     changed(&app, &workspace, vec![series_id, event.id.clone()])?;
     Ok(event)
 }

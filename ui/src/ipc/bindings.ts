@@ -78,8 +78,8 @@ export const commands = {
 	plannerArchiveEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_archive_event", { id, expectedRevision, generation }),
 	plannerRestoreEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_restore_event", { id, expectedRevision, generation }),
 	plannerTrashEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_trash_event", { id, expectedRevision, generation }),
-	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey, generation }),
-	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input, generation }),
+	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, scope: "occurrence" | "following" | null, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey, scope, generation }),
+	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent, scope: "occurrence" | "following" | null, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input, scope, generation }),
 	plannerIcalPreview: (sourceKind: string, content: string, fallbackTimezone: string, generation: string) => __TAURI_INVOKE<IcalImportPreview>("planner_ical_preview", { sourceKind, content, fallbackTimezone, generation }),
 	plannerIcalImport: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean, generation: string) => __TAURI_INVOKE<IcalImportResult>("planner_ical_import", { preview, selectedKeys, allowDuplicates, generation }),
 	plannerIcalExport: (generation: string) => __TAURI_INVOKE<string>("planner_ical_export", { generation }),
@@ -897,6 +897,12 @@ export type MoveTask = {
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
+
+/**
+ *  How much of a recurring series a change to one of its occurrences covers: that `occurrence`
+ *  only, or it and every later one (`following`, "This and following events").
+ */
+export type OccurrenceScope = "occurrence" | "following";
 
 export type OutLink = {
 	target: string,

@@ -55,7 +55,8 @@ Links you click open in your browser.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
-  events, import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
+  events (change or delete one occurrence, that one and the following ones, or the entire series),
+  import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
   separate from planner tasks.
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
@@ -267,7 +268,8 @@ The server's tools (a test checks this list against the server):
 - Calendar (revision-safe planner events and work sessions): `get_planner_calendar` (a range of days
   with recurrences expanded, work sessions and due Board tasks), `list_planner_events`,
   `create_planner_event`, `update_planner_event`, `archive_planner_event`, `restore_planner_event`,
-  `trash_planner_event`, `cancel_planner_event_occurrence`, `replace_planner_event_occurrence`,
+  `trash_planner_event`, `cancel_planner_event_occurrence`, `replace_planner_event_occurrence`
+  (one occurrence of a recurring event, or that one and every later one),
   `list_planner_work_sessions`, `create_planner_work_session`, `update_planner_work_session`,
   `cancel_planner_work_session`, `preview_ical_import`, `import_ical`, `export_ical` (returns the
   iCalendar text).
@@ -294,8 +296,8 @@ A test keeps them in step with the app's own list of tools that only read.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
   links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 34 tools,
-  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
-  against 115 tools and 93 KB for everything. The switches under **AI › Connections** add the flag
+  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 25 KB) and `workflows` (8 tools, 5 KB),
+  against 115 tools and 94 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP

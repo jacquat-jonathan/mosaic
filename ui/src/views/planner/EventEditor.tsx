@@ -20,6 +20,8 @@ import { ActivityTimeline } from "./ActivityTimeline";
 import { sessionGeneration } from "../../state/vaultSession";
 
 type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly" | "custom";
+/** How much of a repeating event the editor changes: one occurrence, it and every later one, or all. */
+type Scope = "occurrence" | "following" | "series";
 /** A rule's parts in order, keys upper-cased. */
 export function ruleParts(rule: string | null): [string, string][] {
   return (rule ?? "")
@@ -191,8 +193,9 @@ export function EventEditor({
     };
   }, []);
   const scopeName = useId();
-  const [scope, setScope] = useState<"occurrence" | "series">(occurrence?.recurring ? "occurrence" : "series");
+  const [scope, setScope] = useState<Scope>(occurrence?.recurring ? "occurrence" : "series");
   // The entire series starts and ends on its own dates, and keeps its own details, not the occurrence's.
+  // "This and following" starts at the occurrence, with the occurrence's details.
   const original = (scope === "series" ? series : occurrence) ?? occurrence ?? series,
     timezone = original?.timezone ?? viewerZone();
   const [title, setTitle] = useState(original?.title ?? ""),
@@ -203,8 +206,9 @@ export function EventEditor({
     [epic, setEpic] = useState(original?.epic_id ?? ""),
     [color, setColor] = useState(original?.color ?? ""),
     [allDay, setAllDay] = useState(original?.all_day ?? initialAllDay);
-  /** Switches between this occurrence and the entire series. Details typed here stay; the others follow. */
-  const chooseScope = (next: "occurrence" | "series") => {
+  /** Switches between this occurrence (alone or with the following ones) and the entire series.
+   *  Details typed here stay; the others follow. */
+  const chooseScope = (next: Scope) => {
     const from = original,
       to = (next === "series" ? series : occurrence) ?? from;
     setScope(next);
@@ -303,7 +307,7 @@ export function EventEditor({
       untilChanged,
     ],
   );
-  const validation = eventError(input, scope === "series" && repeat !== "none", interval);
+  const validation = eventError(input, scope !== "occurrence" && repeat !== "none", interval);
   // What the fields held when the editor opened: anything else is an unsaved edit.
   const baseline = useRef<string | null>(null);
   if (baseline.current === null) baseline.current = JSON.stringify(input);
@@ -360,14 +364,31 @@ export function EventEditor({
         ? api.createPlannerEvent(input, generation)
         : recurring && scope === "occurrence"
           ? api.replacePlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, input, generation)
-          : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation),
+          : recurring && scope === "following"
+            ? api.replacePlannerEventOccurrence(
+                series.id,
+                series.revision,
+                occurrence!.occurrence_key,
+                input,
+                generation,
+                "following",
+              )
+            : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation),
     );
   const remove = () =>
     series &&
     run(() =>
       recurring && scope === "occurrence"
         ? api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, generation)
-        : api.archivePlannerEvent(series.id, series.revision, generation),
+        : recurring && scope === "following"
+          ? api.cancelPlannerEventOccurrence(
+              series.id,
+              series.revision,
+              occurrence!.occurrence_key,
+              generation,
+              "following",
+            )
+          : api.archivePlannerEvent(series.id, series.revision, generation),
     );
   /** Converts the fields shown now, keeping their days. */
   const toggleAllDay = (checked: boolean) => {
@@ -423,6 +444,15 @@ export function EventEditor({
                 onChange={() => chooseScope("occurrence")}
               />{" "}
               This occurrence
+            </label>
+            <label>
+              <input
+                name={scopeName}
+                type="radio"
+                checked={scope === "following"}
+                onChange={() => chooseScope("following")}
+              />{" "}
+              This and following events
             </label>
             <label>
               <input
@@ -490,7 +520,7 @@ export function EventEditor({
           {timezone !== viewerZone() && ` · the event's time zone is ${timezone}`}
         </p>
         {validation && validation !== "Enter a title." && <Notice tone="error">{validation}</Notice>}
-        {scope === "series" && (
+        {scope !== "occurrence" && (
           <>
             <div className="planner-editor-row">
               <label>
@@ -609,7 +639,11 @@ export function EventEditor({
       <footer>
         {series ? (
           <Button variant="danger" disabled={busy} onClick={() => void remove()}>
-            {recurring && scope === "occurrence" ? "Delete occurrence" : "Archive"}
+            {recurring && scope === "occurrence"
+              ? "Delete occurrence"
+              : recurring && scope === "following"
+                ? "Delete this and following"
+                : "Archive"}
           </Button>
         ) : (
           <span />

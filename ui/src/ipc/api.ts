@@ -17,6 +17,7 @@ import type { TemplateConfig, TemplateRequest } from "./types";
 import type {
   CreatePlannerEpic,
   CreatePlannerEvent,
+  OccurrenceScope,
   CreatePlannerTask,
   CreatePlannerTodo,
   UpdatePlannerTodo,
@@ -329,14 +330,17 @@ export const api = {
     expectedRevision: number,
     occurrenceKey: string,
     generation = sessionGeneration(),
-  ) => cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey, generation),
+    scope: OccurrenceScope = "occurrence",
+  ) => cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey, scope, generation),
+  /** With scope "following", `input` (its repeat rule included) is the series from that occurrence on. */
   replacePlannerEventOccurrence: (
     seriesId: string,
     expectedRevision: number,
     occurrenceKey: string,
     input: CreatePlannerEvent,
     generation = sessionGeneration(),
-  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input, generation),
+    scope: OccurrenceScope = "occurrence",
+  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input, scope, generation),
   previewPlannerIcal: (
     content: string,
     sourceKind = "ics-file",

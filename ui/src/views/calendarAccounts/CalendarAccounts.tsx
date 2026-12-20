@@ -54,6 +54,7 @@ type Asking =
 export default function CalendarAccounts() {
   const root = useVault((state) => state.vault?.root ?? null);
   const live = useRef(true),
+    asked = useRef(0),
     lock = useRef(false),
     opener = useRef<HTMLElement | null>(null),
     keep = useRef<HTMLButtonElement>(null);
@@ -77,14 +78,18 @@ export default function CalendarAccounts() {
 
   const load = useCallback(async () => {
     if (!root) return;
+    // Every change is announced and each asks again: only the newest question's answer is
+    // shown, so an answer that was overtaken (taken while a pass ran, say) can't come last.
+    const mine = ++asked.current,
+      valid = () => current() && mine === asked.current;
     try {
       const next = await calendarSync.overview();
       const open = next.open_conflicts ? await calendarSync.conflicts(false) : [];
-      if (!current()) return;
+      if (!valid()) return;
       setOverview(next);
       setConflicts(open);
     } catch (reason) {
-      if (current()) setError(sentence(errorMessage(reason)));
+      if (valid()) setError(sentence(errorMessage(reason)));
     }
   }, [root, current]);
   useEffect(() => {

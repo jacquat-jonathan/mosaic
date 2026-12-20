@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Settings › Calendar accounts against the in-memory backend: every state the section shows, and
 // that nothing secret outlives the form it was typed into.
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../ipc/api";
@@ -438,6 +438,39 @@ describe("the account list", () => {
     expect(within(account("iCloud")).getByText("Syncing…")).toBeTruthy();
     await hook("finish_pass");
     expect(await within(account("iCloud")).findByText("Up to date")).toBeTruthy();
+    expect((within(account("iCloud")).getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  test("an overview answered late does not replace a newer one: Syncing… does not stick", async () => {
+    await connectAndSync();
+    await show();
+    // The answers to the next two questions are held, to be given in the wrong order.
+    const real = calendarSync.overview.bind(calendarSync);
+    const held: (() => void)[] = [];
+    const overview = vi.spyOn(calendarSync, "overview").mockImplementation(async () => {
+      const answer = await real();
+      await new Promise<void>((release) => held.push(release));
+      return answer;
+    });
+    await hook("hold_pass");
+    // A pass starts: asked while it runs, the overview says "running".
+    await calendarSync.now();
+    await waitFor(() => expect(held).toHaveLength(1));
+    // It ends: asked again, the overview says it is over.
+    await hook("finish_pass");
+    await waitFor(() => expect(held).toHaveLength(2));
+    const older = overview.mock.results[0].value as Promise<unknown>;
+    overview.mockRestore();
+    // The newer answer arrives first, the older one after it.
+    held[1]();
+    expect(await within(account("iCloud")).findByText("Up to date")).toBeTruthy();
+    held[0]();
+    // The older answer has been given, and what the view does with it has been rendered.
+    await act(async () => void (await older));
+    expect(within(account("iCloud")).queryByText("Syncing…")).toBeNull();
+    expect(within(account("iCloud")).getByText("Up to date")).toBeTruthy();
     expect((within(account("iCloud")).getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(
       false,
     );

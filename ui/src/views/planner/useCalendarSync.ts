@@ -19,8 +19,9 @@ export interface CalendarSyncState {
   /**
    * {@link CalendarSyncState.info}, asked of the host first when the events' sync state has not
    * been read yet (the view just opened, or the last read failed): before that, a read-only synced
-   * event would look like one Mosaic may change. Rejects when it can't be read: the event may be a
-   * read-only synced one, so it is not known to be changeable.
+   * event would look like one Mosaic may change. Rejects when it can't be read while the vault has a
+   * calendar account: the event may be a read-only synced one, so it is not known to be
+   * changeable. A vault with no account (or none known) is never held up by sync: `null`.
    */
   infoNow(eventId: string | null | undefined): Promise<SyncEventView | null>;
   /** What needs the person in Settings › Calendar accounts, one sentence each. */
@@ -77,6 +78,9 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
     // The vault whose events' sync state `infos` holds, once it has been read.
     [readFor, setReadFor] = useState<string | null>(null);
   const version = useRef(0);
+  // Whether this vault has a calendar account, as last read (`null`: not read yet). Kept when a
+  // later read fails: an account doesn't go away because the planner was busy.
+  const accounts = useRef<{ root: string; any: boolean } | null>(null);
   // Read when a request starts and when it answers: a caller's new function is no new request.
   const isCurrent = useRef(current);
   isCurrent.current = current;
@@ -88,6 +92,7 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
       try {
         const next = await calendarSync.overview();
         if (!valid()) return;
+        accounts.current = { root, any: next.accounts.length > 0 };
         setOverview(next);
         const list = next.accounts.length ? await calendarSync.eventInfos() : [];
         if (valid()) {
@@ -128,13 +133,28 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
       [infos],
     ),
     read = readFor === root,
+    hasAccount = useCallback(async () => {
+      const known = accounts.current;
+      if (known?.root === root) return known.any;
+      try {
+        return (await calendarSync.overview()).accounts.length > 0;
+      } catch {
+        return false;
+      }
+    }, [root]),
     infoNow = useCallback(
       async (eventId: string | null | undefined) => {
         if (read || !eventId) return info(eventId);
-        // A failed read rejects: not read is not known (a vault with no account was read above).
-        return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
+        try {
+          return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
+        } catch (error) {
+          // Not read is not known, but only an account's calendar can make an event read-only:
+          // a vault with no account, or none Mosaic can tell of, keeps its events changeable.
+          if (await hasAccount()) throw error;
+          return null;
+        }
       },
-      [read, info],
+      [read, info, hasAccount],
     );
   return useMemo(
     () => ({ calendars, info, infoNow, attention, reload }),

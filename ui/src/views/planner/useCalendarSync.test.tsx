@@ -185,3 +185,43 @@ test("an event's sync state that can't be read is not taken for an event that do
   infos.mockResolvedValue([]);
   await expect(result.current.infoNow("any-event")).resolves.toBeNull();
 });
+
+test("a vault with no calendar account never has its events held up by a failed sync read", async () => {
+  // The view's first read fails, so it isn't known yet whether there is an account at all.
+  const overview = vi.spyOn(calendarSync, "overview").mockRejectedValueOnce(new Error("planner busy"));
+  const infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(overview).toHaveBeenCalledTimes(1));
+  await settled();
+  // Asked again, the mock says there is no account: the event is changeable.
+  await expect(result.current.infoNow("any-event")).resolves.toBeNull();
+  expect(infos).toHaveBeenCalledTimes(1);
+  // Nothing can be read at all: no account is known, so none holds the event up either.
+  overview.mockRejectedValue(new Error("planner busy"));
+  await expect(result.current.infoNow("any-event")).resolves.toBeNull();
+});
+
+test("a vault whose account is known keeps refusing to guess while its events can't be read", async () => {
+  const account = await connect();
+  await calendarSync.setCalendar(account.calendars[0].id, { enabled: true });
+  const overview = vi.spyOn(calendarSync, "overview"),
+    infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(infos).toHaveBeenCalled());
+  await settled();
+  // The account was read before the events' state failed; a later failure to read the accounts
+  // doesn't make it go away.
+  overview.mockRejectedValue(new Error("planner busy"));
+  await expect(result.current.infoNow("any-event")).rejects.toThrow("planner busy");
+});
+
+test("an account found only when the event is deleted still refuses a guess", async () => {
+  const account = await connect();
+  await calendarSync.setCalendar(account.calendars[0].id, { enabled: true });
+  vi.spyOn(calendarSync, "overview").mockRejectedValueOnce(new Error("planner busy"));
+  const infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await settled();
+  expect(infos).not.toHaveBeenCalled();
+  await expect(result.current.infoNow("any-event")).rejects.toThrow("planner busy");
+});

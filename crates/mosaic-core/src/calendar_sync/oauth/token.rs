@@ -24,15 +24,16 @@ pub(super) struct Granted {
     pub scopes: Option<Vec<String>>,
 }
 
-/// Why a request to the token endpoint failed.
+/// Why a request to the token endpoint failed. A refusal carries the service's own numbered
+/// code when the answer named one (`error_codes`), for [`super::OAuthConfig::service_codes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TokenError {
     /// The code or the refresh token is not (or no longer) good.
-    InvalidGrant,
+    InvalidGrant(Option<u32>),
     /// The client id or secret is not accepted.
-    ClientRefused,
+    ClientRefused(Option<u32>),
     /// Refused for another reason.
-    Refused,
+    Refused(Option<u32>),
     Busy(Option<Duration>),
     Unreachable,
     /// The endpoint is not one this service's tokens may be sent to, or not one this network
@@ -52,6 +53,9 @@ struct Answer {
 #[derive(serde::Deserialize)]
 struct Failure {
     error: Option<String>,
+    /// A service's numbered codes for the error (Microsoft's `AADSTS` numbers); only the
+    /// first is read.
+    error_codes: Option<Vec<u64>>,
 }
 
 /// Sends `form` to `endpoint`. Returns the status and the answer's text.
@@ -101,18 +105,19 @@ async fn post(
 fn granted(status: u16, body: &str) -> Result<Granted, TokenError> {
     match status {
         200 => {
-            let answer: Answer = serde_json::from_str(body).map_err(|_| TokenError::Refused)?;
+            let answer: Answer =
+                serde_json::from_str(body).map_err(|_| TokenError::Refused(None))?;
             if answer
                 .token_type
                 .as_deref()
                 .is_some_and(|kind| !kind.eq_ignore_ascii_case("bearer"))
             {
-                return Err(TokenError::Refused);
+                return Err(TokenError::Refused(None));
             }
             let access = answer
                 .access_token
                 .filter(|token| !token.is_empty())
-                .ok_or(TokenError::Refused)?;
+                .ok_or(TokenError::Refused(None))?;
             Ok(Granted {
                 access: Secret::new(access),
                 // Capped: a number no clock can hold is not a life.
@@ -129,19 +134,24 @@ fn granted(status: u16, body: &str) -> Result<Granted, TokenError> {
             })
         }
         400 | 401 | 403 => {
-            let code = serde_json::from_str::<Failure>(body)
-                .ok()
+            let failure = serde_json::from_str::<Failure>(body).ok();
+            let number = failure
+                .as_ref()
+                .and_then(|failure| failure.error_codes.as_ref())
+                .and_then(|codes| codes.first())
+                .and_then(|code| u32::try_from(*code).ok());
+            let code = failure
                 .and_then(|failure| failure.error)
                 .unwrap_or_default();
             Err(match code.as_str() {
-                "invalid_grant" => TokenError::InvalidGrant,
-                "invalid_client" | "unauthorized_client" => TokenError::ClientRefused,
-                _ => TokenError::Refused,
+                "invalid_grant" => TokenError::InvalidGrant(number),
+                "invalid_client" | "unauthorized_client" => TokenError::ClientRefused(number),
+                _ => TokenError::Refused(number),
             })
         }
         500..=599 => Err(TokenError::Unreachable),
         // A redirect is never followed: a token endpoint that moved is a settings error.
-        _ => Err(TokenError::Refused),
+        _ => Err(TokenError::Refused(None)),
     }
 }
 
@@ -153,7 +163,7 @@ fn client_fields<'a>(
     let mut fields = vec![("client_id", client.id.as_str())];
     match (config.client_secret, &client.secret) {
         (ClientSecret::Never, _) | (ClientSecret::Optional, None) => {}
-        (ClientSecret::Required, None) => return Err(TokenError::ClientRefused),
+        (ClientSecret::Required, None) => return Err(TokenError::ClientRefused(None)),
         (ClientSecret::Required | ClientSecret::Optional, Some(secret)) => {
             fields.push(("client_secret", secret.expose()));
         }
@@ -242,23 +252,63 @@ mod tests {
                 400,
                 r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#
             ),
-            Some(TokenError::InvalidGrant)
+            Some(TokenError::InvalidGrant(None))
         );
         assert_eq!(
             error(401, r#"{"error":"invalid_client"}"#),
-            Some(TokenError::ClientRefused)
+            Some(TokenError::ClientRefused(None))
         );
         assert_eq!(
             error(400, r#"{"error":"invalid_scope"}"#),
-            Some(TokenError::Refused)
+            Some(TokenError::Refused(None))
         );
-        assert_eq!(error(400, "<html>"), Some(TokenError::Refused));
-        assert_eq!(error(200, "{}"), Some(TokenError::Refused));
+        assert_eq!(error(400, "<html>"), Some(TokenError::Refused(None)));
+        assert_eq!(error(200, "{}"), Some(TokenError::Refused(None)));
         assert_eq!(
             error(200, r#"{"access_token":"a","token_type":"mac"}"#),
-            Some(TokenError::Refused)
+            Some(TokenError::Refused(None))
         );
-        assert_eq!(error(302, ""), Some(TokenError::Refused));
+        assert_eq!(error(302, ""), Some(TokenError::Refused(None)));
         assert_eq!(error(500, ""), Some(TokenError::Unreachable));
+    }
+
+    #[test]
+    fn a_services_numbered_code_is_read_from_error_codes_and_nothing_else() {
+        let error = |status, body| granted(status, body).err();
+        assert_eq!(
+            error(
+                400,
+                r#"{"error":"invalid_grant","error_description":"AADSTS700082: expired.","error_codes":[700082,1]}"#
+            ),
+            Some(TokenError::InvalidGrant(Some(700082)))
+        );
+        assert_eq!(
+            error(
+                401,
+                r#"{"error":"unauthorized_client","error_codes":[7000218]}"#
+            ),
+            Some(TokenError::ClientRefused(Some(7000218)))
+        );
+        assert_eq!(
+            error(400, r#"{"error":"invalid_request","error_codes":[65001]}"#),
+            Some(TokenError::Refused(Some(65001)))
+        );
+        // A description alone names no code, and neither does a number no code can be.
+        for body in [
+            r#"{"error":"invalid_grant","error_description":"AADSTS50173: changed."}"#,
+            r#"{"error":"invalid_grant","error_codes":[]}"#,
+            r#"{"error":"invalid_grant","error_codes":[99999999999]}"#,
+        ] {
+            assert_eq!(
+                error(400, body),
+                Some(TokenError::InvalidGrant(None)),
+                "{body}"
+            );
+        }
+        // Codes that aren't numbers make the answer unreadable, as any malformed one.
+        assert_eq!(
+            error(400, r#"{"error":"invalid_grant","error_codes":["65001"]}"#),
+            Some(TokenError::Refused(None))
+        );
     }
 }

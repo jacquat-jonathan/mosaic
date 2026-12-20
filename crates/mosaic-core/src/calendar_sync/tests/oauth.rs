@@ -6,9 +6,10 @@ use crate::calendar_subscriptions::SecretStore;
 use crate::calendar_sync::ProviderError;
 use crate::calendar_sync::net::{Network, Origin};
 use crate::calendar_sync::oauth::{
-    self, Authorizer, ClientSecret, OAuthBearer, OAuthClient, OAuthConfig, PendingSignIn, Secret,
-    SignInError, TokenCache, Tokens,
+    self, Authorizer, ClientSecret, OAuthBearer, OAuthClient, OAuthConfig, PendingSignIn,
+    RenewalRefusal, Secret, ServiceCode, SignInError, TokenCache, Tokens,
 };
+use crate::calendar_sync::provider::SetupProblem;
 use crate::calendar_sync::testing::{
     CALENDAR_SCOPE, CLIENT_ID, CLIENT_SECRET, FakeOAuth, GOOGLE_TOKEN_HOST, MemorySecrets, browse,
 };
@@ -42,6 +43,8 @@ fn config(oauth: &FakeOAuth) -> OAuthConfig {
         client_secret: ClientSecret::Required,
         redirect_path: "/".into(),
         scope_resource: None,
+        service_codes: &[],
+        description_code_prefix: None,
     }
 }
 
@@ -978,4 +981,130 @@ fn nothing_secret_shows_when_these_types_are_printed() {
     for secret in hidden {
         assert!(!printed.contains(&secret), "{secret} in {printed}");
     }
+}
+
+/// Numbered codes as a service like Microsoft's would describe them (fake numbers and words).
+const CODES: &[ServiceCode] = &[
+    ServiceCode {
+        code: 11111,
+        sentence: Some("An administrator has to approve this app first (CODE11111)."),
+        on_renewal: Some(RenewalRefusal::Setup(
+            SetupProblem::AccessNotGranted,
+            "An administrator has to approve this app first (CODE11111).",
+        )),
+    },
+    ServiceCode {
+        code: 22222,
+        sentence: None,
+        on_renewal: Some(RenewalRefusal::Auth),
+    },
+];
+
+fn coded(oauth: &FakeOAuth) -> OAuthConfig {
+    OAuthConfig {
+        service_codes: CODES,
+        description_code_prefix: Some("CODE"),
+        ..config(oauth)
+    }
+}
+
+#[test]
+fn a_services_numbered_codes_become_its_fixed_sentences_at_sign_in_and_renewal() {
+    let oauth = FakeOAuth::start();
+    let begin = || oauth::begin(&network(&oauth), &coded(&oauth), &test_client()).unwrap();
+    let described = |pending: &PendingSignIn, error: &str, description: &str| {
+        let back = with_parameter(&oauth.deny(pending.url()), "error", error);
+        with_parameter(&back, "error_description", description)
+    };
+    // A redirect: the known code's sentence, and nothing else of the description.
+    let pending = begin();
+    assert_eq!(
+        status(&described(
+            &pending,
+            "access_denied",
+            "CODE11111: secret words"
+        )),
+        Some(200)
+    );
+    let error = block_on(pending.finish(&network(&oauth))).unwrap_err();
+    assert_eq!(
+        error,
+        SignInError::Service("An administrator has to approve this app first (CODE11111).")
+    );
+    assert!(!error.to_string().contains("secret words"));
+    // A code without a sentence, or an unknown one, ends the sign-in as before.
+    for (code, expected) in [
+        ("CODE22222", SignInError::Denied),
+        ("CODE33333", SignInError::Denied),
+    ] {
+        let pending = begin();
+        assert_eq!(
+            status(&described(&pending, "access_denied", code)),
+            Some(200)
+        );
+        assert_eq!(
+            block_on(pending.finish(&network(&oauth))).unwrap_err(),
+            expected
+        );
+    }
+    let pending = begin();
+    assert_eq!(
+        status(&described(&pending, "server_error", "CODE33333")),
+        Some(200)
+    );
+    assert_eq!(
+        block_on(pending.finish(&network(&oauth))).unwrap_err(),
+        SignInError::Failed
+    );
+    assert!(oauth.requests().is_empty());
+    // The token endpoint: the code of `error_codes`.
+    let pending = begin();
+    assert_eq!(status(&oauth.consent(pending.url())), Some(200));
+    oauth.fail_next(
+        400,
+        r#"{"error":"invalid_grant","error_description":"secret words","error_codes":[11111]}"#,
+    );
+    let error = block_on(pending.finish(&network(&oauth))).unwrap_err();
+    assert!(matches!(error, SignInError::Service(_)), "{error:?}");
+    assert!(!error.to_string().contains("secret words"));
+
+    // A renewal: the code's meaning for the account.
+    let secrets = stored(&oauth);
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    let renewing = || {
+        OAuthBearer::stored(
+            &TokenCache::new(),
+            network(&oauth),
+            coded(&oauth),
+            test_client(),
+            vec![Origin::parse(RESOURCE).unwrap()],
+            &secrets,
+            "calsync-account",
+        )
+    };
+    oauth.fail_next(400, r#"{"error":"invalid_request","error_codes":[11111]}"#);
+    assert_eq!(
+        signed(&renewing(), &inside).unwrap_err(),
+        ProviderError::Setup(
+            SetupProblem::AccessNotGranted,
+            "An administrator has to approve this app first (CODE11111)."
+        )
+    );
+    oauth.fail_next(400, r#"{"error":"invalid_request","error_codes":[22222]}"#);
+    assert_eq!(
+        signed(&renewing(), &inside).unwrap_err(),
+        ProviderError::Auth
+    );
+    // An unknown code, or a service without codes, reads the `error` as always.
+    oauth.fail_next(400, r#"{"error":"invalid_request","error_codes":[33333]}"#);
+    assert!(matches!(
+        signed(&renewing(), &inside).unwrap_err(),
+        ProviderError::Unavailable(_)
+    ));
+    oauth.fail_next(400, r#"{"error":"invalid_request","error_codes":[22222]}"#);
+    assert!(matches!(
+        signed(&bearer(&oauth, &TokenCache::new(), &secrets), &inside).unwrap_err(),
+        ProviderError::Unavailable(_)
+    ));
+    assert!(signed(&renewing(), &inside).is_ok());
 }

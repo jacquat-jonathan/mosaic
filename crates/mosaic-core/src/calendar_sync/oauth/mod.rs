@@ -20,6 +20,7 @@ mod flow;
 mod listener;
 mod token;
 
+use super::provider::SetupProblem;
 pub use bearer::{OAuthBearer, TokenCache};
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use flow::begin_within;
@@ -111,6 +112,36 @@ pub struct OAuthConfig {
     /// whose token answer may name a scope with or without it and in another case. `None`: a
     /// granted scope must equal a required one exactly (Google).
     pub scope_resource: Option<String>,
+    /// The service's own numbered error codes that Mosaic knows a sentence or a meaning for.
+    /// Empty: none (Google). A code is read from a token answer's `error_codes`, and from the
+    /// start of a redirect's `error_description` when `description_code_prefix` is set.
+    pub service_codes: &'static [ServiceCode],
+    /// What a redirect's `error_description` starts with before the code's digits (`AADSTS`).
+    /// Only that prefix and at most ten digits right after it are read; nothing else of the
+    /// description is kept. `None`: the description is not read at all.
+    pub description_code_prefix: Option<&'static str>,
+}
+
+/// One numbered error code of a sign-in service, and what Mosaic makes of it. All of it is
+/// fixed text: nothing the service sent is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServiceCode {
+    pub code: u32,
+    /// What a sign-in that fails with this code says ([`SignInError::Service`]). `None`: the
+    /// sign-in ends as it would without the code.
+    pub sentence: Option<&'static str>,
+    /// What a renewal of the access token that fails with this code means for the account.
+    /// `None`: what the token endpoint's `error` says, as without the code.
+    pub on_renewal: Option<RenewalRefusal>,
+}
+
+/// What a numbered code met while renewing an access token means for the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenewalRefusal {
+    /// The sign-in is no longer good: the account asks to be signed in again.
+    Auth,
+    /// Something outside Mosaic has to be set up first; the account shows the sentence.
+    Setup(SetupProblem, &'static str),
 }
 
 impl OAuthConfig {
@@ -121,6 +152,19 @@ impl OAuthConfig {
                 .iter()
                 .any(|scope| self.same_scope(scope.as_str(), required.as_str()))
         })
+    }
+
+    /// What Mosaic knows about a service's numbered code.
+    pub(super) fn service_code(&self, code: Option<u32>) -> Option<&'static ServiceCode> {
+        let code = code?;
+        self.service_codes.iter().find(|known| known.code == code)
+    }
+
+    /// The fixed sentence a sign-in that failed with `code` ends with, if Mosaic has one.
+    pub(super) fn sign_in_sentence(&self, code: Option<u32>) -> Option<SignInError> {
+        self.service_code(code)
+            .and_then(|known| known.sentence)
+            .map(SignInError::Service)
     }
 
     /// Two scope names mean the same scope: equal, or, with a resource set, equal ignoring
@@ -224,6 +268,10 @@ pub enum SignInError {
     Busy,
     #[error("the sign-in service couldn't be reached")]
     Unreachable,
+    /// The service named a numbered error Mosaic has a fixed sentence for
+    /// ([`OAuthConfig::service_codes`]).
+    #[error("{0}")]
+    Service(&'static str),
 }
 
 impl From<SignInError> for crate::error::Error {
@@ -333,6 +381,8 @@ mod tests {
             client_secret: ClientSecret::Never,
             redirect_path: "/".into(),
             scope_resource: resource.map(str::to_string),
+            service_codes: &[],
+            description_code_prefix: None,
         };
         let granted = |scopes: &[&str]| scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let exact = config(None);

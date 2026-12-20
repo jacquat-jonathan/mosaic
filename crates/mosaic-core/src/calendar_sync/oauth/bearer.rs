@@ -8,7 +8,7 @@
 use super::super::net::{Network, Origin, within};
 use super::super::provider::{ProviderError, SetupProblem};
 use super::token::{self, TokenError};
-use super::{Authorizer, OAuthClient, OAuthConfig, Secret, Tokens};
+use super::{Authorizer, OAuthClient, OAuthConfig, RenewalRefusal, Secret, Tokens};
 use crate::calendar_subscriptions::SecretStore;
 use reqwest::Url;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
@@ -242,14 +242,35 @@ impl<'a, S: SecretStore> OAuthBearer<'a, S> {
             .map_err(|_| ProviderError::Keychain)?;
         let granted = token::refresh(&renewal.network, &renewal.config, &renewal.client, &stored)
             .await
-            .map_err(|error| match error {
-                TokenError::InvalidGrant => ProviderError::Auth,
-                TokenError::ClientRefused => {
-                    ProviderError::Setup(SetupProblem::ClientRefused, CLIENT_REFUSED)
+            .map_err(|error| {
+                // A numbered code the service's settings give a meaning decides first.
+                let code = match error {
+                    TokenError::InvalidGrant(code)
+                    | TokenError::ClientRefused(code)
+                    | TokenError::Refused(code) => code,
+                    _ => None,
+                };
+                if let Some(refusal) = renewal
+                    .config
+                    .service_code(code)
+                    .and_then(|known| known.on_renewal)
+                {
+                    return match refusal {
+                        RenewalRefusal::Auth => ProviderError::Auth,
+                        RenewalRefusal::Setup(problem, sentence) => {
+                            ProviderError::Setup(problem, sentence)
+                        }
+                    };
                 }
-                TokenError::Busy(retry_after) => ProviderError::Busy { retry_after },
-                TokenError::Refused | TokenError::Unreachable | TokenError::NotAllowed => {
-                    ProviderError::Unavailable("the sign-in service gave no new token".into())
+                match error {
+                    TokenError::InvalidGrant(_) => ProviderError::Auth,
+                    TokenError::ClientRefused(_) => {
+                        ProviderError::Setup(SetupProblem::ClientRefused, CLIENT_REFUSED)
+                    }
+                    TokenError::Busy(retry_after) => ProviderError::Busy { retry_after },
+                    TokenError::Refused(_) | TokenError::Unreachable | TokenError::NotAllowed => {
+                        ProviderError::Unavailable("the sign-in service gave no new token".into())
+                    }
                 }
             })?;
         if let Some(rotated) = &granted.refresh

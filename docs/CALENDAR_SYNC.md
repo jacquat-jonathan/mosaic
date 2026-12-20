@@ -622,6 +622,7 @@ a provider; what differs between providers is an `OAuthConfig`:
 | `client_secret` | `Required`, `Optional` or `Never` (then none is sent). |
 | `redirect_path` | The path of the loopback redirect. |
 | `scope_resource` | Optional. The resource the scopes are named under. With it, a granted scope counts as a required one when the two are equal ignoring ASCII case once that prefix is taken off either (a service whose answer names `Calendars.ReadWrite` for `https://graph.microsoft.com/Calendars.ReadWrite`). Without it (Google) only the exact name counts. |
+| `service_codes`, `description_code_prefix` | Optional (empty and `None` for Google). The service's own numbered error codes Mosaic knows (`ServiceCode { code, sentence, on_renewal }`), and what a redirect's `error_description` starts with before such a number. A known code with a sentence ends a sign-in with that fixed sentence (`SignInError::Service`); `on_renewal` says what a failed renewal with it means (`Auth` or `Setup`). |
 
 **The client is the owner's own.** No client id ships with Mosaic. `OAuthClient { id, secret }`
 comes from what the owner enters, or from the JSON file the provider lets them download
@@ -651,7 +652,10 @@ comes from what the owner enters, or from the JSON file the provider lets them d
 - Only one request ends the sign-in: a `GET` on the redirect path, with exactly one `Host`
   header that reads `127.0.0.1:<port>`, and exactly one `state` that equals the sign-in's
   (compared without stopping at the first difference). With a `code` the sign-in goes on; with
-  `error=access_denied` it ends as refused, with another `error` as failed. The state works
+  `error=access_denied` it ends as refused, with another `error` as failed. Where the
+  service sets `description_code_prefix`, only that prefix and at most ten digits right after
+  it are read from `error_description`, nothing else of it, and a known code gives its
+  sentence. The state works
   once: the port closes with the first request that carries it.
 - Once that request is accepted, the sign-in's result is what it brought: the time cannot
   run out while the browser is being told "You can close this window", however long the
@@ -674,7 +678,8 @@ that must be within `origins` and pass the network rules (public addresses only)
 read up to 64 KB and never logged; of an error only the `error` code is looked at:
 `invalid_grant` (the code or refresh token is no good), `invalid_client` and
 `unauthorized_client` (the client id or secret was refused), 429 and 503 (busy, with
-`Retry-After`). Revoking sends the token in the form body, never in the address.
+`Retry-After`). A service's numbered code is read from the first number of `error_codes` only;
+the description is never read. Revoking sends the token in the form body, never in the address.
 
 **Signing requests** (`OAuthBearer`, an `Authorizer` like `BasicAuth`):
 

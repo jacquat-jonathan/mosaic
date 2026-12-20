@@ -23,7 +23,7 @@ mod window_state;
 
 use mosaic_core::api::{
     Mention, OperationUndone, Outline, Renamed, ReplacePreview, ReplaceSelection, Replaced,
-    TagFile, TagRenamePreview, TagRenamed,
+    TagFile, TagRenamePreview, TagRenamed, Trashed,
 };
 use mosaic_core::history::{UnfinishedRename, Version};
 use mosaic_core::index::{Backlink, LinkGraph, SearchHit, TagCount};
@@ -662,10 +662,22 @@ fn fix_links(state: State<AppState>, id: i64, generation: String) -> CmdResult<R
     state.get_for(&generation)?.files.fix_links(id)
 }
 
+/// Moves a file or folder to the Trash; `Trashed::operation` undoes it (`undo_operation`).
 #[tauri::command(async)]
 #[specta::specta]
-fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<()> {
-    state.get_for(&generation)?.files.delete(&path).map(|_| ())
+fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<Trashed> {
+    state.get_for(&generation)?.files.trash(&[path])
+}
+
+/// Moves several files and folders to the Trash as one deletion, undone at once.
+#[tauri::command(async)]
+#[specta::specta]
+fn delete_paths(
+    state: State<AppState>,
+    paths: Vec<String>,
+    generation: String,
+) -> CmdResult<Trashed> {
+    state.get_for(&generation)?.files.trash(&paths)
 }
 
 /// Opens the macOS print dialog for the window ("Save as PDF" is in it). The UI shows only the
@@ -1340,6 +1352,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             make_dir,
             rename_path,
             delete_path,
+            delete_paths,
             file_history,
             unlinked_mentions,
             similar_notes,

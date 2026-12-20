@@ -4537,7 +4537,12 @@
           "args": {
             "path": "Notes/Sub"
           },
-          "result": null
+          "expect": {
+            "deleted": [
+              "Notes/Sub"
+            ],
+            "proposed": []
+          }
         },
         {
           "cmd": "list_dir",
@@ -8198,6 +8203,321 @@
           "expect": {
             "content": "a word\n"
           }
+        }
+      ]
+    },
+    {
+      "name": "a note moved to the Trash comes back with its exact text when the deletion is undone, and undoing that moves it to the Trash again",
+      "files": {
+        "Contract/Trash/Note.md": "line one\r\nline two\n"
+      },
+      "steps": [
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Contract/Trash/Note.md"
+          },
+          "expect": {
+            "deleted": [
+              "Contract/Trash/Note.md"
+            ],
+            "proposed": []
+          },
+          "save": "trashed"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Trash/Note.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.trashed.operation"
+          },
+          "expect": {
+            "summary": "Moved “Note.md” to the Trash",
+            "restored": [
+              "Contract/Trash/Note.md"
+            ],
+            "skipped": [],
+            "proposed": [],
+            "bookmarks": 0
+          },
+          "save": "undone"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Trash/Note.md"
+          },
+          "expect": {
+            "content": "line one\r\nline two\n"
+          }
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.undone.operation"
+          },
+          "expect": {
+            "summary": "Undid: Moved “Note.md” to the Trash",
+            "restored": [
+              "Contract/Trash/Note.md"
+            ],
+            "skipped": []
+          },
+          "save": "redone"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Trash/Note.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.redone.operation"
+          },
+          "expect": {
+            "summary": "Redid: Moved “Note.md” to the Trash",
+            "restored": [
+              "Contract/Trash/Note.md"
+            ]
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Trash/Note.md"
+          },
+          "expect": {
+            "content": "line one\r\nline two\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "undoing a move to the Trash is refused, changing nothing, once something has that name again",
+      "files": {
+        "Contract/Taken/Note.md": "old",
+        "Contract/Taken/Other.md": "other"
+      },
+      "steps": [
+        {
+          "cmd": "delete_paths",
+          "args": {
+            "paths": [
+              "Contract/Taken/Note.md",
+              "Contract/Taken/Other.md"
+            ]
+          },
+          "save": "trashed"
+        },
+        {
+          "cmd": "create_file",
+          "args": {
+            "path": "Contract/Taken/Note.md",
+            "content": "new",
+            "root": null
+          }
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.trashed.operation"
+          },
+          "error": "already_exists"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Taken/Note.md"
+          },
+          "expect": {
+            "content": "new"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Taken/Other.md"
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a folder and a note moved to the Trash together come back whole, empty folders too, with one undo",
+      "files": {
+        "Contract/Folder/A.md": "a",
+        "Contract/Folder/Sub/B.md": "b",
+        "Contract/Loose.md": "l"
+      },
+      "steps": [
+        {
+          "cmd": "make_dir",
+          "args": {
+            "path": "Contract/Folder/Empty"
+          }
+        },
+        {
+          "cmd": "delete_paths",
+          "args": {
+            "paths": [
+              "Contract/Folder",
+              "Contract/Folder/A.md",
+              "Contract/Loose.md"
+            ]
+          },
+          "expect": {
+            "deleted": [
+              "Contract/Folder",
+              "Contract/Loose.md"
+            ],
+            "proposed": []
+          },
+          "save": "trashed"
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Contract",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "result": []
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.trashed.operation"
+          },
+          "expect": {
+            "summary": "Moved 2 items to the Trash",
+            "skipped": [],
+            "proposed": []
+          }
+        },
+        {
+          "cmd": "list_dir",
+          "args": {
+            "dir": "Contract",
+            "recursive": true,
+            "includeHidden": false
+          },
+          "expect": [
+            {
+              "path": "Contract/Folder",
+              "is_dir": true
+            },
+            {
+              "path": "Contract/Folder/Empty",
+              "is_dir": true
+            },
+            {
+              "path": "Contract/Folder/Sub",
+              "is_dir": true
+            },
+            {
+              "path": "Contract/Folder/Sub/B.md"
+            },
+            {
+              "path": "Contract/Folder/A.md"
+            },
+            {
+              "path": "Contract/Loose.md"
+            }
+          ]
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Folder/Sub/B.md"
+          },
+          "expect": {
+            "content": "b"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a deletion with a file too large to keep offers no undo",
+      "files": {
+        "Contract/Huge/Small.md": "s"
+      },
+      "large_files": {
+        "Contract/Huge/Big.md": 2097153
+      },
+      "steps": [
+        {
+          "cmd": "delete_path",
+          "args": {
+            "path": "Contract/Huge"
+          },
+          "result": {
+            "deleted": [
+              "Contract/Huge"
+            ],
+            "proposed": [],
+            "operation": null
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Huge/Small.md"
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a file another program deleted offers no undo",
+      "files": {
+        "Contract/External/Note.md": "one"
+      },
+      "steps": [
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/External/Note.md"
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/External/Note.md",
+            "content": "two",
+            "expectedHash": "$last.hash",
+            "root": null
+          }
+        },
+        {
+          "external_delete": "Contract/External/Note.md"
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/External/Note.md"
+          },
+          "error": "not_found"
+        },
+        {
+          "cmd": "file_history",
+          "args": {
+            "path": "Contract/External/Note.md"
+          },
+          "expect": [
+            {
+              "action": "edited"
+            },
+            {}
+          ]
         }
       ]
     }

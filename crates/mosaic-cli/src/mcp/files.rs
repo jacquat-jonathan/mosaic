@@ -923,11 +923,17 @@ impl MosaicMcp {
         )
     )]
     async fn delete_file(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
-        match self.ws().files.delete(&a.path).map_err(err)? {
-            Some(id) => {
-                ok(serde_json::json!({ "path": a.path, "review": id, "note": REVIEW_NOTE }))
+        let t = self
+            .ws()
+            .files
+            .trash(std::slice::from_ref(&a.path))
+            .map_err(err)?;
+        match t.proposed.first() {
+            Some(p) => {
+                ok(serde_json::json!({ "path": a.path, "review": p.review, "note": REVIEW_NOTE }))
             }
-            None => ok(serde_json::json!({ "deleted": a.path })),
+            // The operation puts it back (`undo_operation`); none when it was too large to keep.
+            None => ok(serde_json::json!({ "deleted": a.path, "operation": t.operation })),
         }
     }
 

@@ -61,6 +61,12 @@ export function undoVersion(id: unknown): string {
   return v.path;
 }
 
+/** The undo's name for an operation: undoing an undo does it again. */
+export function undoSummary(summary: string): string {
+  if (summary.startsWith("Undid: ")) return `Redid: ${summary.slice(7)}`;
+  return `Undid: ${summary.startsWith("Redid: ") ? summary.slice(7) : summary}`;
+}
+
 /** Starts an operation: `replace` marks one that later batches of the same replace may join. */
 export function beginOperation(summary: string, bookmarks: [string, string][] = [], replace = false): number {
   const id = M.nextOperation++;

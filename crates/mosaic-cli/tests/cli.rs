@@ -1351,3 +1351,26 @@ fn the_notes_open_in_the_app_are_listed_and_one_is_shown_from_the_terminal() {
         "No note is open in Mosaic."
     );
 }
+
+#[test]
+fn a_move_to_the_trash_says_how_to_undo_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    std::fs::write(v.join("Gone.md"), "keep me\n").unwrap();
+    let out = mosaic(v, &["delete", "Gone.md"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let id = out
+        .stdout
+        .split("mosaic undo --operation ")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .unwrap_or_else(|| panic!("{}", out.stdout))
+        .to_string();
+    assert!(!v.join("Gone.md").exists());
+    let out = mosaic(v, &["undo", "--operation", &id], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        std::fs::read_to_string(v.join("Gone.md")).unwrap(),
+        "keep me\n"
+    );
+}

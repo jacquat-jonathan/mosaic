@@ -157,6 +157,8 @@ export const api = {
   /** Rewrites the links an unfinished move left pointing at the old name. */
   fixLinks: (id: number, generation = sessionGeneration()) => cmd.fixLinks(id, generation),
   remove: (path: string, generation = sessionGeneration()) => cmd.deletePath(path, generation),
+  /** Moves several items to the Trash as one deletion (one Undo). */
+  removeAll: (paths: string[], generation = sessionGeneration()) => cmd.deletePaths(paths, generation),
   absolutePath: (path: string) => cmd.absolutePath(path),
   /** Drag-out to Finder (dragOut.ts): adds, restores and forgets the tree drag's files. */
   dragOutAttach: (paths: string[]) => cmd.dragOutAttach(paths),

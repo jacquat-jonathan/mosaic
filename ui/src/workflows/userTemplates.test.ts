@@ -102,9 +102,9 @@ describe("your own ready-made workflows", () => {
     const ask = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     useUi.setState({ openPicker, ask });
     const remove = vi.spyOn(useVault.getState(), "remove").mockImplementation(async (path) => {
-      await api.remove(path);
+      const trashed = await api.remove(path);
       await syncEntries();
-      return true;
+      return trashed;
     });
     await openWorkflowGallery();
     const spec = openPicker.mock.calls[0][0];

@@ -31,6 +31,7 @@ import { mockInvoke } from "../invoke";
 import { track, keepBefore, shownVersion, undoVersion } from "../history";
 import { mockDay } from "../days";
 import { vaultName } from "../vault";
+import { mockTrash } from "../trash";
 
 /** Like core's `VaultPreferences::patched` and `validate`: the patch applied to what's stored (or
  *  the defaults) must still be valid preferences, or nothing is saved. */
@@ -482,20 +483,11 @@ export const filesCommands = {
   },
   deletePath: async (path, generation) => {
     checkGeneration(generation);
-    const a: Record<string, unknown> = { path };
-    {
-      const p = storedPath(norm(a.path));
-      if (!p) throw err("invalid_path", "cannot delete the vault root");
-      if (!exists(p)) throw err("not_found", `not found: ${p}`);
-      const under = (x: string) => x === p || x.startsWith(`${p}/`);
-      for (const k of [...files.keys()])
-        if (under(k)) {
-          track(k, "deleted", files.get(k)!.content);
-          files.delete(k);
-        }
-      for (const d of [...dirs]) if (under(d)) dirs.delete(d);
-      return null;
-    }
+    return mockTrash([path]);
+  },
+  deletePaths: async (paths, generation) => {
+    checkGeneration(generation);
+    return mockTrash(paths);
   },
   fileHistory: async (path) => {
     const a: Record<string, unknown> = { path };

@@ -6,7 +6,8 @@ import type { commands, FailedLink, TagFile, TagRenamePreview } from "../../bind
 import { kindOf } from "../../kinds";
 import { M } from "../state";
 import { files, err, hash, write, checkGeneration } from "../files";
-import { beginOperation, keepBefore, track, undoVersion, withinOperation } from "../history";
+import { beginOperation, keepBefore, track, undoSummary, undoVersion, withinOperation } from "../history";
+import { redoTrash, undoTrash } from "../trash";
 import { mockPropsAndTags } from "../query";
 import { isUnderTag, isValidTag, normalizeTag, renameTagIn, tagRename, type TagRename, UNSAFE } from "../tagRename";
 
@@ -104,12 +105,6 @@ function tagScope(fromTyped: unknown, toTyped: unknown) {
   return { rename: tagRename(fromKey, to), same: fromKey === toKey, candidates, preview };
 }
 
-/** The undo's name for an operation: undoing an undo does it again. */
-function undoSummary(summary: string): string {
-  if (summary.startsWith("Undid: ")) return `Redid: ${summary.slice(7)}`;
-  return `Undid: ${summary.startsWith("Redid: ") ? summary.slice(7) : summary}`;
-}
-
 /** Runs `work` as a new operation: the versions it tracks belong to it. Dropped if it changed nothing. */
 function asOperation<T>(summary: string, bookmarks: [string, string][], work: () => T): { id: number; out: T } {
   const id = beginOperation(summary, bookmarks);
@@ -184,6 +179,9 @@ export const tagsCommands = {
   undoOperation: async (id, generation) => {
     checkGeneration(generation);
     const operation = M.operations.get(id as number);
+    // A move to the Trash, and the undo of one (like the core's `api::trash`).
+    if (operation?.trash) return undoTrash(id as number, operation, operation.trash);
+    if (operation?.untrash) return redoTrash(id as number, operation, operation.untrash);
     const versions = M.versions.filter((v) => v.operation?.id === id);
     const pairs = (operation?.bookmarks ?? []).map(([before, after]): [string, string] => [after, before]);
     if (!operation || (!versions.length && !pairs.length)) throw err("not_found", `operation ${id}`);

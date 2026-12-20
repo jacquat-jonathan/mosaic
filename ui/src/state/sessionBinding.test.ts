@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 test("commands carry the activation they were made in", async () => {
-  const remove = vi.spyOn(mockCommands, "deletePath").mockResolvedValue(null);
+  const remove = vi.spyOn(mockCommands, "deletePath").mockResolvedValue({ deleted: [], proposed: [], operation: null });
   const accept = vi.spyOn(mockCommands, "acceptProposal").mockResolvedValue("Note.md");
   const undo = vi.spyOn(mockCommands, "undoChange").mockResolvedValue("Note.md");
   await api.remove("Note.md");
@@ -143,9 +143,9 @@ test("files dropped on one vault are imported there or not at all", async () => 
 test("a deletion, move, bookmark or link fix keeps the vault it was started in", async () => {
   const remove = vi.spyOn(api, "remove").mockImplementation(async () => {
     useVault.setState({ vault: vaultB });
-    return null;
+    return { deleted: ["Note.md"], proposed: [], operation: 1 };
   });
-  expect(await useVault.getState().remove("Note.md")).toBe(false);
+  expect(await useVault.getState().remove("Note.md")).toBeNull();
   expect(remove).toHaveBeenCalledWith("Note.md", "1");
   useVault.setState({ vault: vaultA });
   const rename = vi.spyOn(api, "rename").mockResolvedValue({ path: "B.md", updated_links_in: [] } as never);

@@ -1323,20 +1323,33 @@ fn run(cli: Cli) -> Result<()> {
             let w = ws.files.copy(&from, &to)?;
             print(json, &w, |w| done(w, "copied to"))
         }
-        Cmd::Delete { path } => match ws.files.delete(&path)? {
-            Some(id) => print(
-                json,
-                &serde_json::json!({ "path": path, "review": id }),
-                |_| {
-                    format!(
-                        "proposed deleting {path}: waiting for the person's review (proposal {id})"
+        Cmd::Delete { path } => {
+            let t = ws.files.trash(std::slice::from_ref(&path))?;
+            match t.proposed.first() {
+                Some(p) => {
+                    let id = p.review;
+                    print(
+                        json,
+                        &serde_json::json!({ "path": path, "review": id }),
+                        |_| {
+                            format!(
+                                "proposed deleting {path}: waiting for the person's review (proposal {id})"
+                            )
+                        },
                     )
-                },
-            ),
-            None => print(json, &serde_json::json!({ "deleted": path }), |_| {
-                format!("moved {path} to the Trash")
-            }),
-        },
+                }
+                None => print(
+                    json,
+                    &serde_json::json!({ "deleted": path, "operation": t.operation }),
+                    |_| match t.operation {
+                        Some(id) => format!(
+                            "moved {path} to the Trash\nUndo it with `mosaic undo --operation {id}`."
+                        ),
+                        None => format!("moved {path} to the Trash"),
+                    },
+                ),
+            }
+        }
         Cmd::Mkdir { path } => {
             ws.files.mkdir(&path)?;
             print(json, &serde_json::json!({ "created": path }), |_| {

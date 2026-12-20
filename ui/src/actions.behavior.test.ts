@@ -50,6 +50,8 @@ const fileEntry = (path: string, is_dir = false): Entry => ({
   mtime: 0,
 });
 
+const trashed = (deleted: string[], operation: number | null = 1) => ({ deleted, proposed: [], operation });
+
 const buffer = (path: string, dirty = false) => ({
   path,
   kind: "markdown" as const,
@@ -160,11 +162,12 @@ describe("file actions", () => {
   });
 
   it("deletes one or many paths with confirmation, dirty-buffer cleanup and early failure", async () => {
-    const remove = vi.fn().mockResolvedValue(true);
+    const remove = vi.fn().mockResolvedValue(trashed(["One.md"]));
+    const removeAll = vi.fn();
     const deleted = vi.fn();
     const clearSelection = vi.fn();
     const ask = vi.fn().mockResolvedValue(false);
-    useVault.setState({ entries: [fileEntry("One.md")], remove, clearSelection });
+    useVault.setState({ entries: [fileEntry("One.md")], remove, removeAll, clearSelection });
     useWorkspace.setState({ deleted, buffers: { "One.md": buffer("One.md", true) } });
     useUi.setState({ ask });
     await deletePaths([]);
@@ -176,15 +179,24 @@ describe("file actions", () => {
     expect(useWorkspace.getState().buffers["One.md"].dirty).toBe(false);
 
     useSettings.setState({ confirmTrash: false });
-    remove.mockClear().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    removeAll.mockResolvedValueOnce(trashed(["A", "B.md", "C.md"]));
     useWorkspace.setState({
       buffers: { "A/dirty.md": buffer("A/dirty.md", true), "B.md": buffer("B.md") },
     });
     ask.mockResolvedValue(true);
     await deletePaths(["A", "A/inside.md", "B.md", "C.md"]);
-    expect(remove).toHaveBeenCalledTimes(2);
+    // One deletion, so one Undo.
+    expect(removeAll).toHaveBeenCalledExactlyOnceWith(["A", "B.md", "C.md"]);
+    expect(useWorkspace.getState().buffers["A/dirty.md"].dirty).toBe(false);
+    expect(deleted).toHaveBeenCalledWith("C.md");
     expect(clearSelection).toHaveBeenCalled();
     expect(ask).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("unsaved") }));
+    expect(useUi.getState().message).toMatchObject({ text: "Moved 3 items to the Trash.", action: { label: "Undo" } });
+    // A failure changes nothing here.
+    removeAll.mockResolvedValueOnce(null);
+    deleted.mockClear();
+    await deletePaths(["B.md", "C.md"]);
+    expect(deleted).not.toHaveBeenCalled();
 
     useWorkspace.setState({ buffers: {} });
     ask.mockClear().mockResolvedValue(false);
@@ -322,7 +334,7 @@ describe("workspace and system actions", () => {
   });
 
   it("deletes files and folders with all confirmation descriptions", async () => {
-    const remove = vi.fn().mockResolvedValue(true);
+    const remove = vi.fn().mockImplementation(async (path: string) => trashed([path]));
     const deleted = vi.fn();
     const ask = vi.fn().mockResolvedValue(true);
     useVault.setState({ remove });
@@ -334,7 +346,7 @@ describe("workspace and system actions", () => {
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: expect.stringContaining("file") }));
     ask.mockResolvedValueOnce(false);
     await deletePath("Cancel.md", false);
-    remove.mockResolvedValueOnce(false);
+    remove.mockResolvedValueOnce(null);
     await deletePath("Failure.md", false);
     expect(deleted).toHaveBeenCalledTimes(2);
   });

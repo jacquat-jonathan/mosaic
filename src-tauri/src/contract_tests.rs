@@ -41,6 +41,7 @@ impl Host {
                 import_file,
                 make_dir,
                 delete_path,
+                delete_paths,
                 accept_proposal,
                 undo_change,
                 undo_operation,
@@ -147,6 +148,10 @@ fn requests_made_for_another_activation_change_nothing() {
     );
     stale("make_dir", json!({"path":"Folder", "generation":"2"}));
     stale("delete_path", json!({"path":"Note.md", "generation":""}));
+    stale(
+        "delete_paths",
+        json!({"paths":["Note.md"], "generation":"0"}),
+    );
     stale("accept_proposal", json!({"id":1, "generation":"0"}));
     stale("undo_change", json!({"id":1, "generation":"0"}));
     stale("undo_operation", json!({"id":1, "generation":"0"}));

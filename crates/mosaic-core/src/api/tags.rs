@@ -276,6 +276,14 @@ impl FileService {
         self.require_history()?;
         let missing = || Error::NotFound(format!("operation {id}"));
         let (operation, detail) = self.hist().operation(id)?.ok_or_else(missing)?;
+        let summary = undo_summary(&operation.summary);
+        // A move to the Trash, and the undo of one (see `api::trash`).
+        if detail.get("trash").is_some() {
+            return self.undo_trash(id, operation, &detail, summary);
+        }
+        if detail.get("untrash").is_some() {
+            return self.redo_trash(operation, &detail, summary);
+        }
         let versions: Vec<Version> = self
             .hist()
             .operation_versions(id)?
@@ -293,16 +301,6 @@ impl FileService {
         if versions.is_empty() && bookmarks.is_empty() {
             return Err(missing());
         }
-        let summary = match operation.summary.strip_prefix("Undid: ") {
-            Some(original) => format!("Redid: {original}"),
-            None => format!(
-                "Undid: {}",
-                operation
-                    .summary
-                    .strip_prefix("Redid: ")
-                    .unwrap_or(&operation.summary)
-            ),
-        };
         let undo = self
             .hist()
             .begin_operation(&summary, &serde_json::json!({ "bookmarks": bookmarks }))
@@ -491,6 +489,18 @@ impl FileService {
             replaced > 0
         });
         replaced
+    }
+}
+
+/// What undoing an operation summed up as `summary` is called: "Undid: …", or "Redid: …" for
+/// the undo of an undo.
+fn undo_summary(summary: &str) -> String {
+    match summary.strip_prefix("Undid: ") {
+        Some(original) => format!("Redid: {original}"),
+        None => format!(
+            "Undid: {}",
+            summary.strip_prefix("Redid: ").unwrap_or(summary)
+        ),
     }
 }
 

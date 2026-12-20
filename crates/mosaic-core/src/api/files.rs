@@ -376,44 +376,14 @@ impl FileService {
         self.vault.mkdir(&self.vault.spelled(path)?)
     }
 
-    /// Moves a file or folder to the Trash. Under review, proposes the deletion instead and
-    /// returns the proposal's id.
+    /// Moves a file or folder to the Trash (see `trash`). Under review, proposes the deletion
+    /// instead and returns the proposal's id.
     pub fn delete(&self, path: &str) -> Result<Option<i64>> {
-        self.check_write(path)?;
-        let norm = self.vault.spelled(path)?;
-        if self.in_review(&norm) {
-            return self.propose_delete(&norm);
-        }
-        // Keep what's deleted (every text file, for a folder), so the deletion can be undone.
-        let files: Vec<String> = match self.vault.stat(&norm) {
-            Ok(e) if e.is_dir => self
-                .vault
-                .list(&norm, true)?
-                .into_iter()
-                .filter(|e| !e.is_dir)
-                .map(|e| e.path)
-                .collect(),
-            _ => vec![norm.clone()],
-        };
-        let kept: Vec<(String, String, String)> = files
-            .into_iter()
-            .filter_map(|p| self.history_text_of(&p).map(|(t, h)| (p, t, h)))
-            .collect();
-        self.vault.delete(&norm)?;
-        let actor = self.actor();
-        for (p, text, hash) in kept {
-            let _ = self.hist().record(
-                &p,
-                Some(&text),
-                &hash,
-                &self.source(),
-                actor.as_deref(),
-                Action::Deleted,
-                None,
-            );
-        }
-        self.reindex(&norm);
-        Ok(None)
+        Ok(self
+            .trash(&[path.to_string()])?
+            .proposed
+            .first()
+            .map(|p| p.review))
     }
 
     /// Moves several files and folders into `folder` (created if missing), keeping their names;
@@ -674,16 +644,10 @@ impl FileService {
                     review,
                 })
             }
-            "deleted" => {
-                if self.vault.stat(&v.path).is_ok() {
-                    return Err(Error::AlreadyExists(v.path));
-                }
-                let w = self.restore(&v.path, id, None)?;
-                Ok(Undone {
-                    path: v.path,
-                    review: w.review,
-                })
-            }
+            "deleted" => self.restore_deleted(&v).map(|u| Undone {
+                path: v.path.clone(),
+                review: u.review,
+            }),
             "renamed" => {
                 let from = v
                     .from_path

@@ -11,6 +11,7 @@ import {
   mockInvoke,
   mockPropose,
   mockAgentInvoke,
+  mockExternalDelete,
   mockExternalDirectory,
   mockHiddenFile,
   resetMock,
@@ -25,6 +26,7 @@ type Step = {
   save?: string;
   actor?: string;
   external_directory?: string;
+  external_delete?: string;
   agent_proposes?: { path: string; content: string };
 };
 function lookup(value: unknown, path: string): unknown {
@@ -52,6 +54,9 @@ for (const scenario of shared.scenarios) {
     for (const [path, content] of Object.entries(scenario.files))
       if (path.split("/").some((part) => part.startsWith("."))) mockHiddenFile(path, content);
       else await mockInvoke("create_file", { path, content, root: null });
+    // Files too large to spell out: this many bytes of "x".
+    for (const [path, size] of Object.entries((scenario as { large_files?: Record<string, number> }).large_files ?? {}))
+      await mockInvoke("create_file", { path, content: "x".repeat(size), root: null });
     if ("rules" in scenario) await mockInvoke("set_agent_rules", { rules: scenario.rules });
     let last: unknown = null;
     let proposal: number | null = null;
@@ -60,6 +65,10 @@ for (const scenario of shared.scenarios) {
       const at = `${scenario.name}, step ${i + 1}`;
       if (step.agent_proposes) {
         proposal = mockPropose(step.agent_proposes.path, step.agent_proposes.content);
+        continue;
+      }
+      if (step.external_delete) {
+        mockExternalDelete(step.external_delete);
         continue;
       }
       if (step.external_directory) {

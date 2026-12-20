@@ -110,7 +110,9 @@ Links you click open in your browser.
   brainstorming are opt-in. `{{title}}`, `{{date}}`, `{{time}}` and `{{weekday}}` are filled at creation.
 - **History and undo:** every change keeps a version (right-click › File history…), and the AI activity
   tab lists what agents changed, with Undo.
-- **Safe editing:** deletes go to the macOS Trash; renames update links everywhere. When a file
+- **Safe editing:** deletes go to the macOS Trash, and the message that says so has **Undo** (⌘Z in
+  the file tree too), which puts the files back where they were, with their history; renames update
+  links everywhere. When a file
   changes on disk while you're editing it, Mosaic asks you what to do instead of overwriting.
 
 ## Install on a Mac
@@ -283,7 +285,7 @@ The server's tools (a test checks this list against the server):
   links, tags, folder and shared words).
 - Search index: `get_index_health`, `rebuild_index`.
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
-  a date or time), `undo_change` (reviewed like any change), `undo_operation` (a whole tag rename or replace at once),
+  a date or time), `undo_change` (reviewed like any change), `undo_operation` (a whole tag rename, replace or move to the Trash at once),
   `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
 - The app's window: `get_open_notes` (the notes open in Mosaic's tabs and the one in front, so "this

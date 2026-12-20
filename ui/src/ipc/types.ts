@@ -70,6 +70,7 @@ export type TagFile = B.TagFile;
 export type TagRenamePreview = B.TagRenamePreview;
 export type TagRenamed = B.TagRenamed;
 export type OperationUndone = B.OperationUndone;
+export type Trashed = B.Trashed;
 export type FailedLink = B.FailedLink;
 export type ReplaceQuery = B.ReplaceQuery;
 export type ReplaceMatch = B.ReplaceMatch;

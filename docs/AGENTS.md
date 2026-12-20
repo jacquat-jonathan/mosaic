@@ -383,7 +383,11 @@ deletion or a move). Undoing is a change like any other: in a folder the person 
 folders you may change, it becomes a proposal. It is refused with `conflict` when the file changed
 again since. A tag rename or a replace is one entry there, with `operation` (`id`, `summary`, how many `changes`):
 `undo_operation` with that id puts every note it changed back in one call, skipping (and listing) those
-that changed again since; its own `operation` redoes it.
+that changed again since; its own `operation` redoes it. `delete_file` moves a file or folder to the Trash and returns
+an `operation` too: `undo_operation` brings back everything it moved (text and attachments, empty
+folders included), or nothing with `already_exists` when something has one of those names again.
+`operation` is null when there was too much to keep (over 500 files or 50 MB, a file over 2 MB, or
+hidden files in the folder): it is then only in the person's Trash.
 
 ## Search index
 

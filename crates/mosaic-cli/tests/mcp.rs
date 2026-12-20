@@ -5165,3 +5165,28 @@ fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
         notes.iter().any(|n| n == "get_open_notes") && notes.iter().any(|n| n == "open_in_app")
     );
 }
+
+#[test]
+fn an_agents_move_to_the_trash_is_undone_with_undo_operation() {
+    let (_dir, root) = vault_with(&[("Notes/A.md", "a\n"), ("Notes/Sub/B.md", "b\n")]);
+    let mut c = Client::start(&root);
+    let (err, deleted) = c.call("delete_file", json!({ "path": "Notes" }));
+    assert!(!err, "{deleted}");
+    assert!(!root.join("Notes").exists());
+    let operation = deleted["operation"].as_i64().expect("an operation id");
+    let (_, activity) = c.call("list_ai_activity", json!({}));
+    assert_eq!(
+        activity[0]["operation"],
+        json!({ "id": operation, "summary": "Moved “Notes” to the Trash", "changes": 2 })
+    );
+    let (err, undone) = c.call("undo_operation", json!({ "id": operation }));
+    assert!(!err, "{undone}");
+    assert_eq!(read(&root, "Notes/Sub/B.md"), "b\n");
+    // Something at the name again: refused, nothing changes.
+    let (err, deleted) = c.call("delete_file", json!({ "path": "Notes/A.md" }));
+    assert!(!err, "{deleted}");
+    std::fs::write(root.join("Notes/A.md"), "new\n").unwrap();
+    let (err, refused) = c.call("undo_operation", json!({ "id": deleted["operation"] }));
+    assert!(err && refused["code"] == "already_exists", "{refused}");
+    assert_eq!(read(&root, "Notes/A.md"), "new\n");
+}

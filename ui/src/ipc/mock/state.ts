@@ -20,6 +20,17 @@ import type { commands, DesktopState, SkillStatus, Toolset } from "../bindings";
 
 export type MockVersion = Version & { content: string | null };
 
+/** Changes made together: what they did, the bookmarks they replaced, whether a later batch of a
+ *  replace may join them, and for a move to the Trash what it deleted (and its folders) or, for the
+ *  undo of one, what that brought back. */
+export interface MockOperation {
+  summary: string;
+  bookmarks: [string, string][];
+  replace?: boolean;
+  trash?: { paths: string[]; folders: string[] };
+  untrash?: string[];
+}
+
 /** The vault the mock starts with, holding the sample notes; any other root starts empty. */
 export const DEFAULT_ROOT = "/mock/vault";
 
@@ -81,7 +92,7 @@ class MockState {
   nextVersion = 1;
   /** Changes made together (a tag rename, a replace, an undo of either), by id: what they did, the
    *  bookmarks they replaced, and whether a later batch of a replace may join them. */
-  readonly operations = new Map<number, { summary: string; bookmarks: [string, string][]; replace?: boolean }>();
+  readonly operations = new Map<number, MockOperation>();
   nextOperation = 1;
   /** The operation being made: the versions tracked meanwhile belong to it (like the core's `within_operation`). */
   operation: { id: number; summary: string } | null = null;

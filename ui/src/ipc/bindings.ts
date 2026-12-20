@@ -192,7 +192,10 @@ export const commands = {
 	appendFile: (path: string, content: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, generation }),
 	makeDir: (path: string, generation: string) => __TAURI_INVOKE<null>("make_dir", { path, generation }),
 	renamePath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to, generation }),
-	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
+	/**  Moves a file or folder to the Trash; `Trashed::operation` undoes it (`undo_operation`). */
+	deletePath: (path: string, generation: string) => __TAURI_INVOKE<Trashed>("delete_path", { path, generation }),
+	/**  Moves several files and folders to the Trash as one deletion, undone at once. */
+	deletePaths: (paths: string[], generation: string) => __TAURI_INVOKE<Trashed>("delete_paths", { paths, generation }),
 	fileHistory: (path: string) => __TAURI_INVOKE<Version_Serialize[]>("file_history", { path }),
 	unlinkedMentions: (path: string) => __TAURI_INVOKE<Mention[]>("unlinked_mentions", { path }),
 	similarNotes: (path: string, limit: number | null) => __TAURI_INVOKE<SimilarNote[]>("similar_notes", { path, limit }),
@@ -1671,6 +1674,20 @@ export type Toolset =
 "calendar" |
 /**  Agents and workflow runs. */
 "workflows";
+
+/**  What a move to the Trash did. */
+export type Trashed = {
+	/**  What was moved to the Trash, as the vault spells it. */
+	deleted: string[],
+	/**  Deletions proposed instead, waiting for the person's review. */
+	proposed: ProposedLink[],
+	/**
+	 *  The operation that undoes it (`undo_operation`). `None` when not everything could be kept
+	 *  to bring it back (too many or too large files, hidden files in a folder): it is only in the
+	 *  Trash.
+	 */
+	operation: number | null,
+};
 
 /**
  *  A move whose link rewrites didn't all finish (some failed, or Mosaic stopped half-way). Its

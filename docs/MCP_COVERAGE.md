@@ -102,6 +102,14 @@ JSON file the replace would leave invalid is skipped. One call makes at most 5,0
 says `capped` when more are left. The files changed together are one operation, undone with
 `undo_operation`. With `dry_run` it writes nothing and returns each change with its line.
 
+**A move to the Trash can be undone.** Before `delete_file` moves a file or folder to the Trash,
+the core keeps what it needs to put it back (a note's text, an attachment's bytes, the folder's
+subfolders) as one operation, returned as `operation` and undone with `undo_operation`, which
+writes each file back through the normal path: the same folder rules apply to the undo, and a
+deletion holding something hidden from the agent reads as not found. Nothing is kept past 500
+files, 50 MB, a file over 2 MB, or hidden files in a folder (`operation` is null). A file deleted
+by another program has nothing kept and nothing to undo.
+
 **Undo and link repair are writes.** `undo_change` restores, deletes or renames through the same
 core calls as `restore_version`, `delete_file` and `rename`, so an agent's undo outside its allowlist
 or in a reviewed folder becomes a proposal (`review` in the result). When the person accepts it, the
@@ -422,7 +430,8 @@ names in Notes are proposals for the slice, not commitments.
 | `append_file` | `append_to_file` | quick capture's daily note and inbox |
 | `make_dir` | `create_folder` | |
 | `rename_path` | `rename`, `move_files` | |
-| `delete_path` | `delete_file` | |
+| `delete_path` | `delete_file` | returns the operation that undoes it (`undo_operation`) |
+| `delete_paths` | `delete_file` | one path per call: an agent's deletions are one operation each |
 | `file_history` | `file_history` | |
 | `unlinked_mentions` | `list_unlinked_mentions` | |
 | `similar_notes` | `similar_notes` | |

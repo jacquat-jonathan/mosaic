@@ -162,6 +162,11 @@ export function mockExternalDirectory(path: string) {
   file.unreadable = true;
 }
 
+/** Another program deletes the file, and the watcher reports it: nothing is kept to bring it back. */
+export function mockExternalDelete(path: string) {
+  if (!files.delete(norm(path))) throw err("not_found", path);
+}
+
 export function addParents(p: string) {
   const parts = p.split("/");
   for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));

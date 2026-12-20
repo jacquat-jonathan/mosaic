@@ -11,6 +11,7 @@ import { displayName, FileTree, kindIcon } from "./FileTree";
 import { treeDragActive } from "../dragOut";
 import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
 import { markOnce } from "../perfMarks";
+import { announceTrash, resetTrashUndo } from "../trashUndo";
 
 vi.mock("../perfMarks", () => ({ markOnce: vi.fn() }));
 
@@ -140,6 +141,32 @@ describe("file tree rendering and navigation", () => {
     useVault.setState({ expanded: new Set(["Folder", "Folder/Sub", "Attachments"]) });
     rerender(<FileTree />);
     expect(screen.getByTitle("Attachments/quiet.png")).toBeTruthy();
+  });
+
+  it("undoes the last move to the Trash with ⌘Z, and lets ⌘Z through when there is none", async () => {
+    resetTrashUndo();
+    const undo = vi.spyOn(api, "undoOperation").mockResolvedValue({
+      summary: "Moved “Other” to the Trash",
+      restored: ["Other.md"],
+      skipped: [],
+      proposed: [],
+      bookmarks: 0,
+      operation: 8,
+    });
+    vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+    render(<FileTree />);
+    const tree = screen.getByRole("tree");
+    const none = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true });
+    tree.dispatchEvent(none);
+    expect(none.defaultPrevented).toBe(false);
+    announceTrash({ deleted: ["Other.md"], proposed: [], operation: 7 }, []);
+    const pressed = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true });
+    tree.dispatchEvent(pressed);
+    expect(pressed.defaultPrevented).toBe(true);
+    await waitFor(() => expect(undo).toHaveBeenCalledWith(7));
+    // Once: the deletion is undone.
+    fireEvent.keyDown(tree, { key: "z", metaKey: true });
+    expect(undo).toHaveBeenCalledTimes(1);
   });
 
   it("handles all keyboard commands, ignores inputs and clears selection from the root", () => {

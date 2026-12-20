@@ -22,6 +22,9 @@ const PRUNE_EVERY_MS: i64 = 24 * 3600 * 1000;
 pub const MAX_PROPOSAL_BYTES: usize = 64 * 1024 * 1024;
 /// Text files above this size get no history.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// How long the bytes of a binary file Mosaic moved to the Trash are kept to undo that (a deleted
+/// note's text follows the versions' own retention).
+const KEEP_DELETED_BYTES_DAYS: i64 = 7;
 
 /// Who made a change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -145,6 +148,11 @@ thread_local! {
 
 /// Runs `work`; every version this thread records meanwhile belongs to operation `id`. Per
 /// thread, so a save made by another request at the same moment stays out of it.
+/// The operation this thread is recording into, if any (see `within_operation`).
+pub(crate) fn current_operation() -> Option<i64> {
+    OPERATION.with(|op| op.get())
+}
+
 pub(crate) fn within_operation<T>(id: i64, work: impl FnOnce() -> T) -> T {
     struct Reset(Option<i64>);
     impl Drop for Reset {
@@ -412,6 +420,9 @@ impl History {
             ("versions", "lineage", "INTEGER"),
             // After 1.2.0: the operation a change is part of (see `Operation`).
             ("versions", "op", "INTEGER"),
+            // After 1.2.0: a binary file's bytes when Mosaic moved it to the Trash, so that can be
+            // undone (`record_deleted_bytes`). Text stays in `content`.
+            ("versions", "bytes", "BLOB"),
         ];
         let has = |table: &str, col: &str| -> Result<bool> {
             conn.query_row(
@@ -609,6 +620,60 @@ impl History {
         }
         self.insert(path, content, hash, source, actor, action, from)?;
         self.prune_path(path)
+    }
+
+    /// Records that Mosaic moved a binary file to the Trash, keeping its bytes (at most
+    /// `MAX_BYTES`) so the deletion can be undone (`bytes`).
+    pub fn record_deleted_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        source: &Source,
+        actor: Option<&str>,
+    ) -> Result<()> {
+        if bytes.len() > MAX_BYTES {
+            return Ok(());
+        }
+        let hash = crate::vault::hash_bytes(bytes);
+        self.insert(path, None, &hash, source, actor, Action::Deleted, None)?;
+        self.conn
+            .execute(
+                "UPDATE versions SET bytes = ?1, size = ?2 WHERE id = ?3",
+                params![bytes, bytes.len() as i64, self.conn.last_insert_rowid()],
+            )
+            .map_err(sql_err)?;
+        self.prune_path(path)
+    }
+
+    /// Records a change to a binary file, which history keeps no content of (its hash and size).
+    pub fn record_binary(
+        &self,
+        path: &str,
+        hash: &str,
+        size: usize,
+        source: &Source,
+        actor: Option<&str>,
+        action: Action,
+    ) -> Result<()> {
+        self.insert(path, None, hash, source, actor, action, None)?;
+        self.conn
+            .execute(
+                "UPDATE versions SET size = ?1 WHERE id = ?2",
+                params![size as i64, self.conn.last_insert_rowid()],
+            )
+            .map_err(sql_err)?;
+        self.prune_path(path)
+    }
+
+    /// The bytes kept with version `id` (a binary file Mosaic moved to the Trash), if still kept.
+    pub fn bytes(&self, id: i64) -> Result<Option<Vec<u8>>> {
+        self.conn
+            .query_row("SELECT bytes FROM versions WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)
+            .map(Option::flatten)
     }
 
     /// Starts a write transaction (`BEGIN IMMEDIATE`: the write lock is taken first, so another
@@ -1013,6 +1078,12 @@ impl History {
             .execute(
                 "DELETE FROM versions WHERE time < ?1 AND id NOT IN (SELECT MAX(id) FROM versions GROUP BY path)",
                 [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "UPDATE versions SET bytes = NULL WHERE bytes IS NOT NULL AND time < ?1",
+                [now - KEEP_DELETED_BYTES_DAYS * 24 * 3600 * 1000],
             )
             .map_err(sql_err)?;
         self.conn

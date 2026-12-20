@@ -12,6 +12,7 @@ import { displayName } from "./views/FileTree";
 import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
+import { announceTrash, closeDeleted, tabsUnder } from "./trashUndo";
 import { CALENDAR_TAB } from "./views/specialTabs";
 import { markdownLinkFor, wikiSafe } from "./links";
 import { isSameOrInside, restBelow, baseName, joinPath, parentOf, topLevel, uniquePath } from "./paths";
@@ -111,19 +112,14 @@ export async function deletePaths(paths: string[]) {
           confirmLabel: "Move to Trash",
           danger: true,
         });
-  if (!ok) return;
-  // The tree is listed once, after the last deletion.
-  await useVault.getState().batch(async () => {
-    for (const p of targets) {
-      if (!current() || !(await useVault.getState().remove(p))) break;
-      for (const b of Object.values(useWorkspace.getState().buffers)) {
-        if (isSameOrInside(b.path, p))
-          useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
-      }
-      useWorkspace.getState().deleted(p);
-    }
-  });
+  if (!ok || !current()) return;
+  // One deletion, so one Undo puts all of it back.
+  const tabs = tabsUnder(targets);
+  const trashed = await useVault.getState().removeAll(targets);
+  if (!trashed || !current()) return;
+  for (const p of trashed.deleted) closeDeleted(p);
   useVault.getState().clearSelection();
+  announceTrash(trashed, tabs);
 }
 
 /** Copies a file next to itself as "Name 1.ext" and starts renaming the copy. */
@@ -246,13 +242,11 @@ export async function deletePath(path: string, isDir: boolean) {
           danger: true,
         });
   if (!ok || !current()) return;
-  if (await useVault.getState().remove(path)) {
-    for (const b of Object.values(useWorkspace.getState().buffers)) {
-      if (isSameOrInside(b.path, path))
-        useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
-    }
-    ws.deleted(path);
-  }
+  const tabs = tabsUnder([path]);
+  const trashed = await useVault.getState().remove(path);
+  if (!trashed || !current()) return;
+  closeDeleted(path);
+  announceTrash(trashed, tabs);
 }
 
 const CHART_TEMPLATE = JSON.stringify(

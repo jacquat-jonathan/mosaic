@@ -56,6 +56,7 @@ import { isQuietAttachment } from "../attachments";
 import { isHiddenPath } from "../hidden";
 import { treeAutoScrollStep } from "./treeAutoScroll";
 import { markOnce } from "../perfMarks";
+import { undoLastTrash } from "../trashUndo";
 
 import { FOLDER_COLOR_OPTIONS, IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
@@ -323,7 +324,10 @@ export function FileTree() {
     const sel = [...vault.selected];
     if (ev.key === "Escape") vault.clearSelection();
     else if (ev.key === "Backspace" && ev.metaKey && changeable(sel).length) void deletePaths(changeable(sel));
-    else if (ev.key === "Enter" && sel.length === 1 && changeable(sel).length) vault.setRenaming(sel[0]);
+    // ⌘Z here undoes the last move to the Trash (nothing else in the tree is undoable).
+    else if (ev.key.toLowerCase() === "z" && (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey) {
+      if (!undoLastTrash()) return;
+    } else if (ev.key === "Enter" && sel.length === 1 && changeable(sel).length) vault.setRenaming(sel[0]);
     else if (ev.key === "a" && ev.metaKey) vault.setSelection(order);
     else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       // ⇧ extends the selection from the anchor; plain arrows move a single selection.

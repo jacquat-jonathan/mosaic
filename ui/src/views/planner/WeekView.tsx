@@ -55,7 +55,7 @@ import {
 } from "./calendarKeys";
 import { announce, usePlannerAnnouncer } from "./plannerAnnouncer";
 import { viewerZone } from "./zonedTime";
-import { EventMarks, markedLabel, UnsentMark } from "./eventMarks";
+import { EventMarks, markedLabel, timesFixed, UnsentMark } from "./eventMarks";
 import "./calendarKeyboard.css";
 
 const MIN_HOUR_HEIGHT = 40;
@@ -921,8 +921,10 @@ function TimedItem({
     const origin = resizeStart.current!;
     return clampDelta(Math.round((y - origin.y) / (origin.pixelsPerHour / 4)) * CALENDAR_MINUTES_PER_STEP, origin.edge);
   };
+  // No handle where the planner would refuse the change: a read-only synced event says why when
+  // it is dragged or opened instead.
   const handle =
-    item.kind !== "overlay"
+    item.kind !== "overlay" && !(item.event && timesFixed(eventMark(item.event.series_id), item.event))
       ? (["start", "end"] as const)
           // An edge cut at midnight is not the item's real start or end.
           .filter((edge) => (edge === "start" ? !item.continued : !item.continues))

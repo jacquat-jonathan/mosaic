@@ -577,7 +577,9 @@ describe("week calendar", () => {
 
 describe("events whose change the calendar service can't take", () => {
   const marks = (seriesId: string): EventMark | null =>
-    seriesId === "series-1" || seriesId === "all-series" ? { unsent: "it has too many participants" } : null;
+    seriesId === "series-1" || seriesId === "all-series"
+      ? { unsent: "it has too many participants", fixed: null }
+      : null;
   const handlers = {
     onEvent: vi.fn(),
     onSession: vi.fn(),
@@ -649,6 +651,77 @@ describe("events whose change the calendar service can't take", () => {
       />,
     );
     expect(screen.queryAllByRole("button", { name: new RegExp(`${notSent}$`) })).toEqual([]);
+  });
+});
+
+describe("read-only synced events in Week view", () => {
+  const week = (marks: (seriesId: string) => EventMark | null, events: EventOccurrence[]) =>
+    render(
+      <EventMarks.Provider value={marks}>
+        <WeekView
+          days={[new Date("2026-10-28T12:00:00")]}
+          data={{ ...range(), events, work_sessions: [], due_markers: [] }}
+          overlays={[]}
+          show={{ events: true, sessions: true, due: true }}
+          selectedRange={null}
+          onEvent={vi.fn()}
+          onSession={vi.fn()}
+          onOverlay={vi.fn()}
+          onEmptyRange={vi.fn()}
+          onTaskDrop={vi.fn()}
+          onSessionMove={vi.fn()}
+          onEventMove={vi.fn()}
+          onEventResize={vi.fn()}
+          onSessionResize={vi.fn()}
+          onEventDelete={vi.fn()}
+          onSessionCancel={vi.fn()}
+        />
+      </EventMarks.Provider>,
+    );
+  const handles = (title: string) =>
+    screen.queryAllByRole("button", { name: new RegExp(`^Resize ${title} (start|end) in 15 minute steps$`) });
+
+  it("offer no resize handle where the planner would refuse the change, and keep them elsewhere", () => {
+    const fixed: Record<string, EventMark["fixed"]> = {
+      locked: "all",
+      "times-single": "series",
+      "times-series": "series",
+    };
+    week(
+      (seriesId) => (fixed[seriesId] ? { unsent: null, fixed: fixed[seriesId] } : null),
+      [
+        event({ event_id: "e1", series_id: "locked", title: "Locked" }),
+        // A series whose times are fixed: one of its occurrences moves, the event itself doesn't.
+        event({
+          event_id: "e2",
+          series_id: "times-series",
+          title: "Occurrence",
+          start_value: "2026-10-28T11:00:00.000Z",
+          end_value: "2026-10-28T12:00:00.000Z",
+        }),
+        event({
+          event_id: "e3",
+          series_id: "times-single",
+          title: "Single",
+          recurring: false,
+          start_value: "2026-10-28T13:00:00.000Z",
+          end_value: "2026-10-28T14:00:00.000Z",
+        }),
+        event({
+          event_id: "e4",
+          series_id: "free",
+          title: "Free",
+          start_value: "2026-10-28T15:00:00.000Z",
+          end_value: "2026-10-28T16:00:00.000Z",
+        }),
+      ],
+    );
+    expect(handles("Locked")).toEqual([]);
+    expect(handles("Single")).toEqual([]);
+    expect(handles("Occurrence")).toHaveLength(2);
+    expect(handles("Free")).toHaveLength(2);
+    // The event itself is still there to open, and says nothing it isn't.
+    expect(screen.getByRole("button", { name: /^Locked, / }).getAttribute("aria-label")).not.toMatch(/Not sent/);
   });
 });
 

@@ -141,8 +141,18 @@ test("an event whose change the service can't take is marked in the grid, and no
   await waitFor(() => expect(result.current.info(made.id)).not.toBeNull());
   expect(result.current.mark(made.id)).toBeNull();
   await act(() => hook("unsendable", { event_id: made.id, sentence: "it can't repeat this way" }));
-  await waitFor(() => expect(result.current.mark(made.id)).toEqual({ unsent: "it can't repeat this way" }));
+  await waitFor(() =>
+    expect(result.current.mark(made.id)).toEqual({ unsent: "it can't repeat this way", fixed: null }),
+  );
   expect(result.current.mark("no-such-event")).toBeNull();
+  // A read-only event is marked as such, so the grid offers no handle the planner would refuse.
+  await act(async () => {
+    for (const calendar of account.calendars) await calendarSync.setCalendar(calendar.id, { enabled: true });
+  });
+  const planning = ((await api.plannerEvents(false, false)) as PlannerEvent[]).find(
+    (item) => item.title === "Sprint planning",
+  )!;
+  await waitFor(() => expect(result.current.mark(planning.id)).toEqual({ unsent: null, fixed: "all" }));
 });
 
 test("accounts that can't be read leave the calendar as it is without them", async () => {

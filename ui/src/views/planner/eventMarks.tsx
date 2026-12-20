@@ -1,10 +1,19 @@
 import { CloudOff } from "lucide-react";
 import { createContext } from "react";
+import type { EventOccurrence } from "../../ipc/types";
 
 /** What the grid marks on a synced event, from what calendar sync knows of it. */
 export interface EventMark {
   /** The calendar service can't take the change made in Mosaic, so none of it was sent: why. */
   unsent: string | null;
+  /** Read-only in Mosaic: `all` for every change, `series` for the times of a series only (its
+   *  occurrences still move). `null`: free. */
+  fixed: "all" | "series" | null;
+}
+
+/** Whether the planner would refuse to move or resize this occurrence: the grid offers no handle. */
+export function timesFixed(mark: EventMark | null, event: EventOccurrence): boolean {
+  return mark?.fixed === "all" || (mark?.fixed === "series" && !event.recurring);
 }
 
 /** The marks of the events in view, by series id; none outside the calendar view. */

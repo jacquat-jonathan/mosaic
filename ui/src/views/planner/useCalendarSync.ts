@@ -138,7 +138,11 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
     mark = useCallback(
       (seriesId: string): EventMark | null => {
         const known = infos.get(seriesId);
-        return known?.unsendable ? { unsent: known.unsendable } : null;
+        if (!known?.unsendable && !known?.read_only) return null;
+        return {
+          unsent: known.unsendable,
+          fixed: known.read_only ? (known.times_only ? "series" : "all") : null,
+        };
       },
       [infos],
     ),

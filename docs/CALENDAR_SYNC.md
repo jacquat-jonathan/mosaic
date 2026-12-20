@@ -1608,8 +1608,9 @@ host's tests pins it.
   to "Mosaic only" or to a writable synced calendar; a local event (as a whole series, never
   one occurrence) can be moved into one; an event that is synced shows its calendar and
   stays in it. A read-only event opens with "This event can't be changed here because …"
-  (the core's reason), its fields disabled and no Save or Archive; dragging or resizing it in
-  the grid, or deleting it from its context menu, is refused with the same sentence before
+  (the core's reason), its fields disabled and no Save or Archive; in Week view it has no
+  resize handles, and dragging it in the grid, resizing it from the keyboard, or deleting it
+  from its context menu, is refused with the same sentence before
   anything is sent (the planner allows archiving a read-only event, so a delete that was
   only refused at the Trash would leave it archived). In "Archived local events…" such an
   event can be restored from the archive, but has no Delete, and none can be restored from
@@ -1621,7 +1622,7 @@ host's tests pins it.
   disables All day, the start and end fields, Repeat, Every, Repeat until and "This and
   following", and saves the series with its stored times, so a title edit can't read as a
   change to them. One occurrence ("This occurrence") opens with every field free. In the grid,
-  dragging or resizing the series itself is refused ("… can't be moved here because …");
+  the series itself has no resize handles and dragging it is refused ("… can't be moved here because …");
   moving or resizing one of its occurrences, Delete and the archive's buttons work as for any
   event.
 - **A change the service can't take** (`SyncEventView.unsendable`): the editor says "The

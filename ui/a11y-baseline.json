@@ -199,7 +199,7 @@
         },
         "nested-interactive": {
           "match": ".planner-timed-item, [role=tab]",
-          "count": 4
+          "count": 3
         }
       },
       "calendar-week": {

@@ -16,16 +16,26 @@
 //      title… attributes, or passed to createTextNode, append, prepend, replaceChildren, or drawn
 //      with a canvas's fillText or strokeText;
 //   8. a value put in typographic quotation marks by a template (`“${name}”`), anywhere: the
-//      marks belong in the sentence ("Moved “{name}” to the Trash."), so a translation can use its own.
+//      marks belong in the sentence ("Moved “{name}” to the Trash."), so a translation can use its own;
+//   9. a module-level label table (a const whose value holds msg()/msgc() calls) rendered as a JSX
+//      child or in a template without t(): `{LABELS[kind]}` shows the key, not its translation (and
+//      a msgc key shows its context). Only names declared in the same file are known.
 // A finding is allowed when the line before it, or its own line, carries `i18n-ignore: <reason>`.
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { traverse } from '@babel/core';
-import { FUNCTIONS, UI, parse, sourceFiles } from './i18n-extract.mjs';
+import { FUNCTIONS, I18N_MACHINERY, UI, parse, sourceFiles, uiPath } from './i18n-extract.mjs';
 
-/** Files whose text isn't interface text: the mock vault, the design-system gallery and its examples, i18n itself (but for the language change's questions and notices, apply.ts and listen.ts), generated bindings, the native smoke run. */
+/**
+ * Files whose text isn't interface text, by path: the mock vault, generated bindings, the
+ * design-system gallery and its examples, the native smoke run. The i18n module's machinery is
+ * I18N_MACHINERY (i18n-extract.mjs), shared with the extractor. hardcoded.test.ts pins both, so a
+ * path can't be silenced without the test changing in the same diff.
+ */
 export const NOT_INTERFACE =
-  /(^|\/)src\/(ipc\/mock(\.ts|\/)|ipc\/bindings\.ts$|i18n\/(?!(apply|listen)\.ts$)|design-system\/(gallery|IconCatalog|PlanningExamples|ProductExamples)\.tsx$|nativeSmoke(Diagnostics)?\.ts$)/;
+  /(^|\/)src\/(ipc\/mock(\.ts|\/)|ipc\/bindings\.ts$|design-system\/(gallery|IconCatalog|PlanningExamples|ProductExamples)\.tsx$|nativeSmoke(Diagnostics)?\.ts$)/;
+/** Whether the gate reads a source file (an absolute path). */
+export const isInterface = (path) => !NOT_INTERFACE.test(uiPath(path)) && !I18N_MACHINERY.includes(uiPath(path));
 
 export const TEXT_PROPS = new Set([
   'label', 'title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'aria-placeholder',
@@ -110,8 +120,35 @@ export function scan(code, file) {
     }
   };
   const ast = parse(code, file);
+  // 9. Module-level consts whose value holds a msg()/msgc() call: label tables, shown with t().
+  const labelTables = new Set();
+  for (const statement of ast.program.body) {
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+    if (declaration?.type !== 'VariableDeclaration') continue;
+    for (const d of declaration.declarations) {
+      if (d.id.type !== 'Identifier' || !d.init) continue;
+      let holds = false;
+      traverse(d.init, { noScope: true, CallExpression(p) { if (p.node.callee.type === 'Identifier' && (p.node.callee.name === 'msg' || p.node.callee.name === 'msgc')) holds = true; } });
+      if (holds) labelTables.add(d.id.name);
+    }
+  }
+  /** The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, if it is one. */
+  const tableOf = (node) => {
+    let n = node;
+    while (n?.type === 'MemberExpression' || n?.type === 'OptionalMemberExpression' || n?.type === 'TSNonNullExpression') n = n.object ?? n.expression;
+    return n?.type === 'Identifier' && labelTables.has(n.name) ? n.name : null;
+  };
+  const rawLabel = (node, where) => {
+    if (!node || isI18nCall(node)) return;
+    if (node.type === 'ConditionalExpression') {
+      rawLabel(node.consequent, where);
+      rawLabel(node.alternate, where);
+    } else if (node.type === 'LogicalExpression') rawLabel(node.right, where);
+    else if (tableOf(node)) report(node, `label from ${tableOf(node)} without t() (${where})`);
+  };
   traverse(ast, {
     TemplateLiteral(path) {
+      for (const expression of path.node.expressions) rawLabel(expression, 'template');
       // 8. Quotation marks around a value, with no words of their own.
       const pieces = path.node.quasis.map((q) => q.value.cooked ?? '');
       if (path.node.expressions.length && !pieces.some(hasLetter) && pieces.some((p) => QUOTES.test(p))) report(path.node, 'quoted value');
@@ -127,8 +164,13 @@ export function scan(code, file) {
       else if (value.type === 'JSXExpressionContainer') leaves(value.expression, `${name}=`);
     },
     JSXExpressionContainer(path) {
-      if (path.parent.type === 'JSXAttribute') return;
+      if (path.parent.type === 'JSXAttribute') {
+        const name = path.parent.name.type === 'JSXIdentifier' ? path.parent.name.name : null;
+        if (TEXT_PROPS.has(name)) rawLabel(path.node.expression, `${name}=`);
+        return;
+      }
       leaves(path.node.expression, 'JSX child');
+      rawLabel(path.node.expression, 'JSX child');
     },
     CallExpression(path) {
       // 6. A placeholder value that is itself English text: a sentence put together from pieces.
@@ -160,7 +202,7 @@ export function scan(code, file) {
 }
 
 /** Every finding and marker under ui/src (or in the given files). */
-export function scanAll(files = sourceFiles().filter((f) => !NOT_INTERFACE.test(f))) {
+export function scanAll(files = sourceFiles().filter(isInterface)) {
   const findings = [];
   const unused = [];
   let markers = 0;

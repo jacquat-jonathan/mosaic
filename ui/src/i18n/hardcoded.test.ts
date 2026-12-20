@@ -1,17 +1,25 @@
-// The static gate (plan 6, §5): no interface text outside t, tn, tc, tx, msg and msgc, except where an
-// `i18n-ignore: <reason>` marker says why. The scan is ui/scripts/i18n-hardcoded.mjs; run it by hand to
-// list what it finds: `node ui/scripts/i18n-hardcoded.mjs [file …]`.
+// The static gate (plan 6, §5): interface text written as a literal outside t, tn, tc, tx, msg and
+// msgc is refused, except where an `i18n-ignore: <reason>` marker says why. The scan is
+// ui/scripts/i18n-hardcoded.mjs; run it by hand to list what it finds:
+// `node ui/scripts/i18n-hardcoded.mjs [file …]`.
+//
+// What it cannot see: text a helper returns or throws and a caller shows; literals held in arrays,
+// tuples or variables before they reach the screen; a msg()/msgc() value rendered without t() when
+// its table is imported from another file (a table declared in the same file is checked, rule 9).
+// tsc closes part of that gap: t(), tc() and tn() accept only extracted text (keys.ts) or a msg
+// value, so a literal held in a variable that no call extracts is a type error.
 import { expect, test } from "vitest";
 // @ts-expect-error: a plain JavaScript module of the dev scripts, without types.
 import * as gate from "../../scripts/i18n-hardcoded.mjs";
 // @ts-expect-error: a plain JavaScript module of the dev scripts, without types.
-import { FUNCTIONS } from "../../scripts/i18n-extract.mjs";
+import { FUNCTIONS, I18N_MACHINERY } from "../../scripts/i18n-extract.mjs";
 import * as i18n from "./index";
 
 type Finding = { file: string; line: number; what: string; text: string };
-const { scan, scanAll } = gate as {
+const { scan, scanAll, NOT_INTERFACE } = gate as {
   scan: (code: string, file: string) => { findings: Finding[]; markers: number; unusedMarkers: number[] };
   scanAll: () => { findings: Finding[]; markers: number; unused: string[] };
+  NOT_INTERFACE: RegExp;
 };
 
 /**
@@ -20,13 +28,32 @@ const { scan, scanAll } = gate as {
  */
 const MARKERS = 18;
 
+test("what the gate skips by path is exactly the listed files", () => {
+  // Change these in the same diff as the lists in the scripts, so a reviewer sees each exclusion.
+  expect(NOT_INTERFACE.source).toBe(
+    String.raw`(^|\/)src\/(ipc\/mock(\.ts|\/)|ipc\/bindings\.ts$|design-system\/(gallery|IconCatalog|PlanningExamples|ProductExamples)\.tsx$|nativeSmoke(Diagnostics)?\.ts$)`,
+  );
+  expect(I18N_MACHINERY).toEqual([
+    "src/i18n/catalogue.ts",
+    "src/i18n/format.ts",
+    "src/i18n/index.ts",
+    "src/i18n/keys.ts",
+    "src/i18n/languages.ts",
+    "src/i18n/loader.ts",
+    "src/i18n/pseudo.ts",
+  ]);
+  // A new file in src/i18n/ is read unless it is listed: apply.ts and listen.ts show text.
+  expect(NOT_INTERFACE.test("src/i18n/apply.ts")).toBe(false);
+  expect(I18N_MACHINERY).not.toContain("src/i18n/apply.ts");
+});
+
 test("the gate knows exactly the functions that mark interface text", () => {
   for (const name of FUNCTIONS as string[])
     expect(typeof (i18n as Record<string, unknown>)[name], name).toBe("function");
   expect([...(FUNCTIONS as string[])].sort()).toEqual(["msg", "msgc", "t", "tc", "tn", "tx"]);
 });
 
-test("no interface text is left outside t, tn, tc, tx, msg and msgc, and every marker allows something", () => {
+test("the gate finds no interface literal outside t, tn, tc, tx, msg and msgc, and every marker allows something", () => {
   const { findings, markers, unused } = scanAll();
   const hint = "wrap it in t()/msg() (src/i18n), or mark it `// i18n-ignore: <reason>` and update MARKERS";
   expect(
@@ -61,6 +88,16 @@ test("the gate finds each kind of text the plan names", () => {
     ),
   ).toHaveLength(3);
   expect(whats(`const A = () => <div role="textbox" aria-placeholder="Type here" />;`)).toHaveLength(1);
+  // 9. A label table of this file shown without t().
+  expect(
+    whats(
+      `const LABELS = { a: msg("First") }; const A = ({ k }) => <p title={LABELS[k]}>{LABELS[k]} {t(LABELS[k])} {\`\${LABELS.a}\`}</p>;`,
+    ),
+  ).toEqual([
+    "label from LABELS without t() (title=)",
+    "label from LABELS without t() (JSX child)",
+    "label from LABELS without t() (template)",
+  ]);
   // 8. Quotation marks put around a value, outside the sentence.
   expect(whats(`const names = paths.map((p) => \`“\${p}”\`); const s = \`«\${n}»\`;`)).toEqual([
     "quoted value",

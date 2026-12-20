@@ -202,16 +202,32 @@ export function extractFile(code, file) {
   return { found, problems };
 }
 
+/**
+ * The i18n module's machinery, which holds no interface text: neither the extractor nor the gate
+ * (i18n-hardcoded.mjs) reads these. Any other file in src/i18n/ is read like the rest of the app
+ * (apply.ts and listen.ts show the language change's questions and notices); a new file there is
+ * read unless it is added here, and hardcoded.test.ts pins this list.
+ */
+export const I18N_MACHINERY = Object.freeze([
+  'src/i18n/catalogue.ts',
+  'src/i18n/format.ts',
+  'src/i18n/index.ts',
+  'src/i18n/keys.ts',
+  'src/i18n/languages.ts',
+  'src/i18n/loader.ts',
+  'src/i18n/pseudo.ts',
+]);
+/** The path of a source file as the lists above write it: `src/…`, with forward slashes. */
+export const uiPath = (path) => relative(UI, path).split('\\').join('/');
+
 /** Reads every source file: the sorted keys, their places, and the problems. */
-/** The i18n module's own files that show text: the language change's questions and notices. */
-export const I18N_INTERFACE = new Set(['src/i18n/apply.ts', 'src/i18n/listen.ts']);
 
 export function extract(files = sourceFiles()) {
   const keys = new Map();
   const problems = [];
   for (const path of files) {
-    const file = relative(UI, path).split('\\').join('/');
-    if (file.startsWith('src/i18n/') && !I18N_INTERFACE.has(file)) continue;
+    const file = uiPath(path);
+    if (I18N_MACHINERY.includes(file)) continue;
     const result = extractFile(readFileSync(path, 'utf8'), file);
     problems.push(...result.problems);
     for (const { key, plural, place } of result.found) {

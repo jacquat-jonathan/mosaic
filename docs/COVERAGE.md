@@ -175,29 +175,30 @@ To regenerate the record after a large rewrite, drop the `a11y baseline` comment
 `biome lint --only=a11y/<rule> --suppress --reason="a11y baseline" src e2e` from `ui/` for each of
 the five rules, then `biome format --write`, and rebuild the record from the comments.
 
-`ui/e2e/a11y.spec.ts` scans 38 states of the mock app (main views, menus, dialogs, every Settings
-section) with axe's WCAG 2.0-2.2 A and AA rules, in the **E2E Chrome** shards only (the `webkit`
-project ignores it). Every rule must pass except the entries in `axe.allowed` of
-`ui/a11y-baseline.json`: per state, a rule, a selector every failing element must match, and the
-exact number of failing elements, so a new element failing it, or a fixed one, fails the test
-until the entry is updated (the selector is tested on the element axe names, with
+`ui/e2e/a11y.spec.ts` scans 49 states of the mock app (main views, menus, dialogs, every Settings
+section, Calendar accounts with its dialogs) with axe's WCAG 2.0-2.2 A and AA rules, in the **E2E
+Chrome** shards only (the `webkit` project ignores it). Every rule must pass except the entries in
+`axe.allowed` of `ui/a11y-baseline.json`: per state, a rule, a selector every failing element must
+match, and the exact number of failing elements, so a new element failing it, or a fixed one, fails
+the test until the entry is updated (the selector is tested on the element axe names, with
 `Element.matches`). They cover `nested-interactive` and `label-content-name-mismatch`.
 
 `nested-interactive` is allowed on two kinds of element:
 
 - **Workspace tabs** (`[role=tab]`, every state): each tab holds its own pin and close buttons.
-- **Calendar items** (`.planner-timed-item`, in `calendar-week`, `event-editor` and
-  `work-session-editor`): an event or work session in Week view is a `role="button"` block that
-  opens its editor, and it holds two `role="button"` resize handles, one per edge, which Tab
-  reaches after the block and which move that edge by 15 minutes with ↑ and ↓. Taking the handles
-  out of the block means a positioned wrapper per item that takes over the block's geometry,
-  hover and focus styling, new selectors in the calendar's stylesheet, and a new way to tell a
-  press on a handle from the start of a drag; it is left for the next change to the calendar grid.
-  What a screen-reader user meets today: Tab stops on the block, then on each handle, and each is
-  announced with its own name ("Resize Design review end in 15 minute steps"); but a button's
-  content is presentational, so reading the block in browse mode or with VoiceOver's item
+- **Calendar items** (`.planner-timed-item`, in `calendar-week`, `event-editor`,
+  `work-session-editor` and `calendar-synced-event`): an event or work session in Week view is a
+  `role="button"` block that opens its editor, and it holds two `role="button"` resize handles, one
+  per edge, which Tab reaches after the block and which move that edge by 15 minutes with ↑ and ↓.
+  Taking the handles out of the block means a positioned wrapper per item that takes over the
+  block's geometry, hover and focus styling, new selectors in the calendar's stylesheet, and a new
+  way to tell a press on a handle from the start of a drag; it is left for the next change to the
+  calendar grid. What a screen-reader user meets today: Tab stops on the block, then on each handle,
+  and each is announced with its own name ("Resize Design review end in 15 minute steps"); but a
+  button's content is presentational, so reading the block in browse mode or with VoiceOver's item
   navigation may not offer the handles as separate controls. The end can also be moved from the
-  block itself with ⇧⌥↑ and ⇧⌥↓.
+  block itself with ⇧⌥↑ and ⇧⌥↓. An event of a synced calendar that opens read-only keeps its
+  handles (and the finding); using one says why the event can't be changed.
 
 `label-content-name-mismatch` is allowed on buttons whose spoken name differs from their visible
 text, such as shortcut keys; renaming them changes what tests and screen-reader users call them,
@@ -214,7 +215,7 @@ What these checks do not cover:
 
 - No screen reader is run: neither VoiceOver nor any other reads the app in CI, so what is
   announced, and in what order, is checked only through names, roles and states.
-- axe runs in Chrome only, on the 38 recorded states of the mock app; WebKit (the engine the app
+- axe runs in Chrome only, on the 49 recorded states of the mock app; WebKit (the engine the app
   ships in) and screens outside those states are not scanned.
 - Colour contrast, target size and scrollable regions are reported, never failed.
 - The known findings stay: the Biome baseline (`a11y baseline` suppressions) and the `axe.allowed`

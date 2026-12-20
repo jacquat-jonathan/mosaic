@@ -164,6 +164,24 @@
           "count": 1
         }
       },
+      "calendar-accounts": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-accounts-empty": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-accounts-password": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
       "calendar-month": {
         "label-content-name-mismatch": {
           "match": ".planner-month-cell",
@@ -172,6 +190,16 @@
         "nested-interactive": {
           "match": "[role=tab]",
           "count": 1
+        }
+      },
+      "calendar-synced-event": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, [role=tab]",
+          "count": 4
         }
       },
       "calendar-week": {

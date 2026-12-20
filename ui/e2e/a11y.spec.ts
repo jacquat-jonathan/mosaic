@@ -4,7 +4,7 @@ import { freezeCalendarTime } from "./calendar-clock";
 import { openMockVault } from "./mock-vault";
 
 // Accessibility scan of the app's main screens and dialogs with axe (Chrome only: the webkit project
-// ignores this file). Each test loads the mock vault once and walks through a group of states.
+// ignores this file). Each test loads the mock vault and scans one state, or a few quick ones.
 
 const NOTE = `---
 title: Accessibility sample
@@ -76,14 +76,23 @@ test("welcome screen", async ({ page }, info) => {
   await checkA11y(page, info, "welcome");
 });
 
-test("editor", async ({ page }, info) => {
-  // Two states, each scanned three times, in the slowest view to load.
-  test.setTimeout(90_000);
+/** Opens the sample note in a tab. */
+async function openNote(page: Page) {
   await start(page);
   await write(page, "Sample.md", NOTE);
   await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("Sample.md", { newTab: true }));
   await expect(page.locator(".cm-content")).toContainText("Heading");
+}
+
+// One test per state from here on: each scans three times (once to gate, twice for layout), and a
+// group of them in one test would not fit the default timeout on CI.
+test("editor: live preview", async ({ page }, info) => {
+  await openNote(page);
   await checkA11y(page, info, "editor-live");
+});
+
+test("editor: a selection with its toolbar", async ({ page }, info) => {
+  await openNote(page);
   await page.locator(".cm-content").getByText("bold").dblclick();
   await expect(page.getByRole("toolbar", { name: "Format text" }).first()).toBeVisible();
   await checkA11y(page, info, "editor-selection");
@@ -185,35 +194,50 @@ async function openCalendar(page: Page, route: string) {
   return calendar;
 }
 
-test("calendar", async ({ page }, info) => {
-  // Five states, each scanned once to gate and twice for layout: more than the default 30 s on CI.
-  test.setTimeout(90_000);
+/** The Week view with its event. */
+async function openWeek(page: Page) {
   const calendar = await openCalendar(page, "week");
   await expect(calendar.locator(".planner-timed-item.event", { hasText: "Calendar demo" })).toBeVisible();
+  return calendar;
+}
+
+test("calendar: week", async ({ page }, info) => {
+  await openWeek(page);
   await checkA11y(page, info, "calendar-week");
+});
+
+test("calendar: event editor", async ({ page }, info) => {
+  const calendar = await openWeek(page);
   await calendar.getByRole("button", { name: /^Calendar demo, / }).press("Enter");
   await expect(page.getByRole("complementary", { name: "Edit Calendar demo", exact: true })).toBeVisible();
   await checkA11y(page, info, "event-editor");
-  await page.getByRole("button", { name: "Close event editor", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "Edit Calendar demo", exact: true })).toHaveCount(0);
+});
+
+test("calendar: work session editor", async ({ page }, info) => {
+  const calendar = await openWeek(page);
   await calendar.locator(".planner-timed-item.session").press("Enter");
   const session = page.getByRole("complementary", { name: "Edit work session for Session demo", exact: true });
   await expect(session).toBeVisible();
   await checkA11y(page, info, "work-session-editor");
-  await session.getByRole("button", { name: "Close work session editor", exact: true }).click();
-  await expect(session).toHaveCount(0);
+});
+
+test("calendar: month", async ({ page }, info) => {
+  const calendar = await openWeek(page);
   await calendar.getByRole("radio", { name: "Month", exact: true }).click();
   await expect(calendar.locator(".planner-month")).toBeVisible();
   await checkA11y(page, info, "calendar-month");
+});
+
+test("calendar: subscriptions", async ({ page }, info) => {
+  const calendar = await openWeek(page);
   await calendar.locator(".calendar-chooser summary").click();
   await page.getByRole("button", { name: "Manage subscriptions…", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Calendar subscriptions", exact: true })).toBeVisible();
   await checkA11y(page, info, "calendar-sources");
 });
 
-test("board", async ({ page }, info) => {
-  // Four states, each scanned three times, as in the calendar.
-  test.setTimeout(90_000);
+/** The Board with an epic and two tasks in progress. */
+async function openBoard(page: Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await start(page);
   await page.evaluate(async () => {
@@ -240,19 +264,33 @@ test("board", async ({ page }, info) => {
   });
   const board = page.getByRole("main", { name: "Task board", exact: true });
   await expect(board.getByRole("article", { name: "Book the venue", exact: true })).toBeVisible();
+  return board;
+}
+
+test("board", async ({ page }, info) => {
+  await openBoard(page);
   await checkA11y(page, info, "board");
+});
+
+test("board: column limit", async ({ page }, info) => {
+  const board = await openBoard(page);
   await board.getByRole("button", { name: "More for Launch: In progress", exact: true }).click();
   await page.getByRole("menuitem", { name: "Set limit…" }).click();
   await expect(page.getByRole("dialog", { name: "Limit for In progress" })).toBeVisible();
   await checkA11y(page, info, "column-limit");
-  await closeDialog(page);
-  const card = board.getByRole("article", { name: "Write the brief", exact: true });
-  await card.focus();
+});
+
+test("board: schedule a task", async ({ page }, info) => {
+  const board = await openBoard(page);
+  await board.getByRole("article", { name: "Write the brief", exact: true }).focus();
   await page.keyboard.press("s");
   await expect(page.getByRole("dialog", { name: "Schedule “Write the brief”", exact: true })).toBeVisible();
   await checkA11y(page, info, "schedule-task");
-  await closeDialog(page);
-  await card.click();
+});
+
+test("board: task editor", async ({ page }, info) => {
+  const board = await openBoard(page);
+  await board.getByRole("article", { name: "Write the brief", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Edit Write the brief", exact: true })).toBeVisible();
   await checkA11y(page, info, "task-editor");
 });
@@ -281,6 +319,204 @@ test("settings", async ({ page }, info) => {
     ).toBeVisible();
     await checkA11y(page, info, `settings-${section}`);
   }
+});
+
+// Calendar accounts, against the mock's calendar servers (ui/src/ipc/mock/calendarSync.ts), whose
+// events are dated from the fixed clock.
+const APP_PASSWORD = "app-password-for-the-scan";
+
+/** Connects an iCloud-style CalDAV account and syncs its "Personal" calendar (`calendars` more if named). */
+const connectCaldav = (page: Page, calendars: string[] = [], before?: { adds: number }) =>
+  page.evaluate(
+    async ({ password, calendars, before }) => {
+      const { mockInvoke } = window.__mosaic;
+      const account = await mockInvoke<{ id: string; calendars: { id: string; name: string }[] }>(
+        "calendar_sync_connect_caldav",
+        { name: "iCloud", server: "https://caldav.icloud.com", username: "ada@example.com", password, timezone: "UTC" },
+      );
+      if (before)
+        await mockInvoke("mock_calendar_sync", {
+          op: "server_adds",
+          calendar: "Personal",
+          count: before.adds,
+          title: "Standup",
+        });
+      for (const calendar of account.calendars.filter((item) => ["Personal", ...calendars].includes(item.name)))
+        await mockInvoke("calendar_sync_set_calendar", { calendarId: calendar.id, enabled: true, readOnly: null });
+      return account.id;
+    },
+    { password: APP_PASSWORD, calendars, before },
+  );
+
+/** Sets up Google sign-in with a client and signs a Google account in (the mock needs no browser). */
+const connectGoogle = (page: Page) =>
+  page.evaluate(async () => {
+    const { mockInvoke } = window.__mosaic;
+    await mockInvoke("calendar_sync_save_google_client", {
+      file: null,
+      clientId: "1234-scan.apps.googleusercontent.com",
+      clientSecret: "client-secret-for-the-scan",
+    });
+    const account = await mockInvoke<{ calendars: { id: string }[] }>("calendar_sync_sign_in_google", {
+      name: "Google",
+      address: "ada@gmail.com",
+      timezone: "UTC",
+    });
+    const first = account.calendars[0];
+    if (first) await mockInvoke("calendar_sync_set_calendar", { calendarId: first.id, enabled: true, readOnly: null });
+  });
+
+/** Settings › Calendar accounts after `setup` ran against the mock. */
+async function openAccounts(page: Page, setup?: () => Promise<unknown>) {
+  await freezeCalendarTime(page);
+  await start(page);
+  await setup?.();
+  await ui(page, "settings", "accounts");
+  const section = page.getByRole("group", { name: "Calendar accounts", exact: true });
+  await expect(section.getByRole("button", { name: "Add account…", exact: true })).toBeEnabled();
+  return section;
+}
+
+test("calendar accounts: none connected", async ({ page }, info) => {
+  const section = await openAccounts(page);
+  await expect(section.getByText("No calendar account is connected to this vault.")).toBeVisible();
+  await checkA11y(page, info, "calendar-accounts-empty");
+});
+
+test("calendar accounts: a CalDAV and a Google account", async ({ page }, info) => {
+  const section = await openAccounts(page, async () => {
+    await connectCaldav(page);
+    await connectGoogle(page);
+  });
+  for (const name of ["iCloud", "Google"])
+    await expect(
+      section.getByRole("article", { name, exact: true }).getByText("Up to date", { exact: true }),
+    ).toBeVisible();
+  await checkA11y(page, info, "calendar-accounts");
+});
+
+test("calendar accounts: an account needs its password", async ({ page }, info) => {
+  const section = await openAccounts(page, async () => {
+    await connectCaldav(page);
+    await page.evaluate(() =>
+      window.__mosaic.mockInvoke("mock_calendar_sync", {
+        op: "account",
+        set: { status: "needs_credentials", status_detail: "the calendar server refused the sign-in" },
+      }),
+    );
+  });
+  const account = section.getByRole("article", { name: "iCloud", exact: true });
+  await expect(account.getByText("Needs your password", { exact: true })).toBeVisible();
+  await expect(account.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+  await checkA11y(page, info, "calendar-accounts-password");
+});
+
+/** The add-account dialog at its first step, the choice of kind. */
+async function addAccount(page: Page, setup?: () => Promise<unknown>) {
+  const section = await openAccounts(page, setup);
+  await section.getByRole("button", { name: "Add account…", exact: true }).click();
+  const kinds = page.getByRole("dialog", { name: "Add a calendar account", exact: true });
+  await expect(kinds.getByRole("button", { name: /^CalDAV/ })).toBeFocused();
+  return kinds;
+}
+
+test("add account: choose the kind", async ({ page }, info) => {
+  await addAccount(page);
+  await checkA11y(page, info, "add-account-kind");
+});
+
+test("add account: CalDAV sign-in", async ({ page }, info) => {
+  const kinds = await addAccount(page);
+  await kinds.getByRole("button", { name: /^CalDAV/ }).click();
+  const form = page.getByRole("dialog", { name: "Connect a CalDAV account", exact: true });
+  await expect(form.getByLabel("Server address", { exact: true })).toHaveValue("https://caldav.icloud.com");
+  await checkA11y(page, info, "add-account-caldav");
+});
+
+test("add account: Google client set-up", async ({ page }, info) => {
+  const kinds = await addAccount(page);
+  await kinds.getByRole("button", { name: /^Google/ }).click();
+  const setup = page.getByRole("dialog", { name: "Set up Google sign-in", exact: true });
+  await expect(setup.getByLabel("Or paste the file's contents", { exact: true })).toBeVisible();
+  await checkA11y(page, info, "add-account-google-client");
+});
+
+test("add account: Google sign-in", async ({ page }, info) => {
+  const kinds = await addAccount(page, () =>
+    page.evaluate(() =>
+      window.__mosaic.mockInvoke("calendar_sync_save_google_client", {
+        file: null,
+        clientId: "1234-scan.apps.googleusercontent.com",
+        clientSecret: "client-secret-for-the-scan",
+      }),
+    ),
+  );
+  await kinds.getByRole("button", { name: /^Google/ }).click();
+  const signIn = page.getByRole("dialog", { name: "Sign in with Google", exact: true });
+  await expect(signIn.getByLabel("Google address", { exact: true })).toBeFocused();
+  await checkA11y(page, info, "add-account-google");
+});
+
+test("add account: choose the calendars to sync", async ({ page }, info) => {
+  const kinds = await addAccount(page);
+  await kinds.getByRole("button", { name: /^CalDAV/ }).click();
+  const form = page.getByRole("dialog", { name: "Connect a CalDAV account", exact: true });
+  await form.getByLabel("User name", { exact: true }).fill("ada@example.com");
+  await form.getByLabel("App password", { exact: true }).fill(APP_PASSWORD);
+  await form.getByRole("button", { name: "Connect", exact: true }).click();
+  const choose = page.getByRole("dialog", { name: "Choose calendars to sync", exact: true });
+  await expect(choose.getByText("3 events would be added to Mosaic.")).toBeVisible();
+  await checkA11y(page, info, "add-account-calendars");
+});
+
+/** The deletion guard's dialog for 12 of the 30 events of "Personal". */
+async function deletionGuard(page: Page) {
+  const section = await openAccounts(page, async () => {
+    await connectCaldav(page, [], { adds: 27 });
+    await page.evaluate(async () => {
+      const { mockInvoke } = window.__mosaic;
+      await mockInvoke("mock_calendar_sync", { op: "server_removes", calendar: "Personal", count: 12 });
+      await mockInvoke("calendar_sync_now", { accountId: null });
+    });
+  });
+  await section
+    .getByRole("article", { name: "iCloud", exact: true })
+    .getByRole("button", { name: "Review…", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "12 events would be deleted", exact: true });
+  await expect(dialog.getByRole("button", { name: "Keep the events", exact: true })).toBeFocused();
+  return dialog;
+}
+
+test("calendar accounts: deletions waiting for an answer", async ({ page }, info) => {
+  await deletionGuard(page);
+  await checkA11y(page, info, "deletion-guard");
+});
+
+test("calendar accounts: the deletions changed while the dialog was open", async ({ page }, info) => {
+  await deletionGuard(page);
+  await page.evaluate(async () => {
+    const { mockInvoke } = window.__mosaic;
+    await mockInvoke("mock_calendar_sync", { op: "server_removes", calendar: "Personal", count: 18 });
+    await mockInvoke("calendar_sync_now", { accountId: null });
+  });
+  const dialog = page.getByRole("dialog", { name: "30 events would be deleted", exact: true });
+  await expect(dialog.getByRole("status").filter({ hasText: /changed while you were looking at them/ })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Keep the events", exact: true })).toBeFocused();
+  await checkA11y(page, info, "deletion-guard-changed");
+});
+
+test("calendar: a synced event that opens read-only", async ({ page }, info) => {
+  await freezeCalendarTime(page);
+  await start(page);
+  await connectCaldav(page, ["Work"]);
+  await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("mosaic:week", { newTab: true }));
+  const calendar = page.getByRole("main", { name: "Calendar", exact: true });
+  await calendar.getByRole("button", { name: /^Sprint planning, / }).click();
+  const editor = page.getByRole("complementary", { name: "Edit Sprint planning", exact: true });
+  await expect(editor.getByText("This event can't be changed here because someone else organizes it.")).toBeVisible();
+  await expect(editor.getByLabel("Title", { exact: true })).toBeDisabled();
+  await checkA11y(page, info, "calendar-synced-event");
 });
 
 test("dialogs", async ({ page }, info) => {

@@ -11,6 +11,66 @@
       "scrollable-region-focusable": []
     }
   },
+  "add-account-caldav": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-calendars": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-google": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-google-client": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-kind": {
+    "light": {
+      "color-contrast": [".mds-button--secondary.mds-button:nth-child(2) > span"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
   "board": {
     "light": {
       "color-contrast": [],
@@ -19,6 +79,66 @@
     },
     "dark": {
       "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-accounts": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-accounts-empty": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-accounts-password": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
       "target-size": [".tab-close"],
       "scrollable-region-focusable": []
     }
@@ -44,6 +164,18 @@
     "dark": {
       "color-contrast": [],
       "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-synced-event": {
+    "light": {
+      "color-contrast": ["time"],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
       "scrollable-region-focusable": []
     }
   },
@@ -119,6 +251,30 @@
       "color-contrast": ["#useId > kbd"],
       "target-size": [],
       "scrollable-region-focusable": []
+    }
+  },
+  "deletion-guard": {
+    "light": {
+      "color-contrast": [".mds-button--danger"],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    }
+  },
+  "deletion-guard-changed": {
+    "light": {
+      "color-contrast": [".mds-button--danger"],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
     }
   },
   "editor-live": {

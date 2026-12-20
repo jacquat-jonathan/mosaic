@@ -165,6 +165,15 @@ for an agent must do the same.
 - *Writes outside the vault*: `planner_export_file`, `planner_ical_export_file` (the data is planned
   as returned content); `install_cli`.
 - *Not undoable*: `planner_restore_backup` replaces the whole planner database.
+- *Calendar accounts (two-way sync)*: every `calendar_sync_*` command. Connecting an account takes a
+  password or a sign-in in the person's browser; removing one, confirming deletions that sync held
+  back, listing a calendar again, choosing which calendars sync and which version of an event stays
+  are the person's decisions; and an agent must not be able to start a pass. There is no read-only
+  status tool either: the tool list is at 93,820 of its 94,200 bytes, and the state of the
+  accounts is the person's to see in Settings › Calendar accounts. Agents still read and change
+  events with the planner tools: a change to a synced event is sent by the app's next pass, and
+  one to an event that is read-only (it has attendees, or someone else organizes it) is refused
+  with the reason. See [CALENDAR_SYNC.md](CALENDAR_SYNC.md#the-app).
 - *The person's review screen*: `proposal_content`, `proposal_base`.
 - *App or window plumbing*: printing, opening in another app, host paths, asset URLs, HTML preview,
   updates, the CLI installer, setting up and testing AI clients (Connections).
@@ -350,6 +359,29 @@ names in Notes are proposals for the slice, not commitments.
 | `update_calendar_subscription` | `update_calendar_subscription` | partial update; scope `subscriptions:` |
 | `remove_calendar_subscription` | `remove_calendar_subscription` | scope `subscriptions:` |
 | `refresh_calendar_subscriptions` | `refresh_calendar_subscriptions` | scope `subscriptions:` |
+| `calendar_sync_overview` | excluded (calendar accounts are app-only; a read-only status tool did not earn its place in the tool-list budget) | accounts, calendars, state, last pass, next retry |
+| `calendar_sync_connect_caldav` | excluded (calendar accounts are app-only: takes an account's password, which only a person enters) | the password goes to the Keychain |
+| `calendar_sync_update_password` | excluded (calendar accounts are app-only: takes an account's password, which only a person enters) |  |
+| `calendar_sync_save_google_client` | excluded (calendar accounts are app-only: takes the owner's OAuth client secret) | the secret goes to the Keychain |
+| `calendar_sync_forget_google_client` | excluded (calendar accounts are app-only: removes the owner's OAuth client) |  |
+| `calendar_sync_sign_in_google` | excluded (calendar accounts are app-only: a person signs in in their browser) |  |
+| `calendar_sync_cancel_sign_in` | excluded (calendar accounts are app-only: ends a sign-in the person started) |  |
+| `calendar_sync_reauthorize` | excluded (calendar accounts are app-only: a person signs in in their browser) |  |
+| `calendar_sync_preview` | excluded (calendar accounts are app-only: asks the calendar server what a first sync would bring in) | writes nothing |
+| `calendar_sync_set_calendar` | excluded (calendar accounts are app-only: a person chooses which calendars sync) |  |
+| `calendar_sync_now` | excluded (calendar accounts are app-only: agents must not start a sync pass) | the app syncs on its own schedule |
+| `calendar_sync_confirm_deletions` | excluded (calendar accounts are app-only: only a person confirms deletions that sync held back) |  |
+| `calendar_sync_relist_calendar` | excluded (calendar accounts are app-only: a person decides to list a calendar again) |  |
+| `calendar_sync_set_account_enabled` | excluded (calendar accounts are app-only: a person pauses and resumes an account) |  |
+| `calendar_sync_remove_account` | excluded (calendar accounts are app-only: a person removes an account and decides what happens to its events) |  |
+| `calendar_sync_adopt_vault` | excluded (calendar accounts are app-only: a person decides that a copy of a vault syncs) |  |
+| `calendar_sync_conflicts` | excluded (calendar accounts are app-only: the person's list of versions that sync replaced) |  |
+| `calendar_sync_restore_conflict` | excluded (calendar accounts are app-only: a person decides which version of an event stays) |  |
+| `calendar_sync_dismiss_conflict` | excluded (calendar accounts are app-only: a person decides which version of an event stays) |  |
+| `calendar_sync_log` | excluded (calendar accounts are app-only: the sync log is shown in Settings) |  |
+| `calendar_sync_event_infos` | excluded (calendar accounts are app-only; the planner refuses a change to a read-only synced event with its reason) | which events sync, and why one is read-only |
+| `calendar_sync_create_event` | excluded (calendar accounts are app-only: agents add events with `create_planner_event`, which stay in Mosaic) | a new event in a synced calendar |
+| `calendar_sync_move_event` | excluded (calendar accounts are app-only: putting an event into a synced calendar uploads it to the account) |  |
 | `calendar_overlay_range` | `get_calendar_overlay` | |
 | `agents` | `list_agents` | |
 | `mirror_agents` | excluded (rewrites the `.claude/skills` agents are loaded with; the app runs it) | |

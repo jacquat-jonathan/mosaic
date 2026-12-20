@@ -2,6 +2,7 @@
 
 mod assets;
 mod calendar_subscriptions;
+mod calendar_sync;
 mod capture;
 mod chat;
 #[cfg(test)]
@@ -48,6 +49,8 @@ pub(crate) struct AppState {
     /// Reports planner writes made by agents or other Mosaic processes as `planner-changed`.
     planner_watcher: Mutex<Option<mosaic_core::watch::Watcher>>,
     settings_watcher: Mutex<Option<mosaic_core::watch::Watcher>>,
+    /// Calendar accounts: which passes run, and the sign-in that waits for the browser.
+    pub(crate) calendar_sync: calendar_sync::SyncState,
 }
 
 impl AppState {
@@ -1214,6 +1217,30 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar_subscriptions::remove_calendar_subscription,
             calendar_subscriptions::refresh_calendar_subscriptions,
             calendar_subscriptions::calendar_overlay_range,
+            // Calendar accounts (two-way sync). All of these are for the main window only.
+            calendar_sync::calendar_sync_overview,
+            calendar_sync::calendar_sync_connect_caldav,
+            calendar_sync::calendar_sync_update_password,
+            calendar_sync::calendar_sync_save_google_client,
+            calendar_sync::calendar_sync_forget_google_client,
+            calendar_sync::calendar_sync_sign_in_google,
+            calendar_sync::calendar_sync_cancel_sign_in,
+            calendar_sync::calendar_sync_reauthorize,
+            calendar_sync::calendar_sync_preview,
+            calendar_sync::calendar_sync_set_calendar,
+            calendar_sync::calendar_sync_now,
+            calendar_sync::calendar_sync_confirm_deletions,
+            calendar_sync::calendar_sync_relist_calendar,
+            calendar_sync::calendar_sync_set_account_enabled,
+            calendar_sync::calendar_sync_remove_account,
+            calendar_sync::calendar_sync_adopt_vault,
+            calendar_sync::calendar_sync_conflicts,
+            calendar_sync::calendar_sync_restore_conflict,
+            calendar_sync::calendar_sync_dismiss_conflict,
+            calendar_sync::calendar_sync_log,
+            calendar_sync::calendar_sync_event_infos,
+            calendar_sync::calendar_sync_create_event,
+            calendar_sync::calendar_sync_move_event,
             agents,
             mirror_agents,
             chat::chat_check,
@@ -1388,6 +1415,8 @@ pub fn run() {
                 .settings_watcher
                 .lock()
                 .expect("watcher lock poisoned") = watcher;
+            // Passes of calendar accounts: shortly after launch, then when they are due.
+            calendar_sync::start_timer(app.handle());
             Ok(())
         })
         .invoke_handler({

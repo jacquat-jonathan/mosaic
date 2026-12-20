@@ -1,0 +1,519 @@
+// @vitest-environment jsdom
+// The mock's calendar accounts behave like the host's commands for every state the views show.
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "../api";
+import { calendarSync, onCalendarSyncChanged } from "../calendarSync";
+import { mockCommands, mockInvoke, resetMock } from "../mock";
+import type { CreatePlannerEvent, PlannerEvent } from "../types";
+import { ACCESS_NOT_CONFIRMED, SIGN_IN_WAITING, VAULT_COPY } from "./calendarSync";
+import { M } from "./state";
+import { useVault } from "../../state/vault";
+
+const PASSWORD = "app-password-for-the-test";
+const CLIENT_SECRET = "test-client-secret";
+const hook = (op: string, args: Record<string, unknown> = {}) => mockInvoke("mock_calendar_sync", { op, ...args });
+const refuses = (promise: Promise<unknown>, code: string, message?: string | RegExp) =>
+  expect(promise).rejects.toMatchObject(message ? { code, message: expect.stringMatching(message) } : { code });
+
+const connect = (password = PASSWORD) =>
+  calendarSync.connectCaldav({
+    name: "",
+    server: "https://caldav.icloud.com",
+    username: "ada@example.com",
+    password,
+    timezone: "UTC",
+  });
+const event = (title: string): CreatePlannerEvent => ({
+  title,
+  description: "",
+  location: "",
+  meeting_url: null,
+  participants: [],
+  epic_id: null,
+  color: null,
+  all_day: false,
+  start_value: "2026-11-02T09:00:00Z",
+  end_value: "2026-11-02T10:00:00Z",
+  timezone: "UTC",
+  recurrence_rule: null,
+});
+const calendarNamed = async (name: string) => {
+  const overview = await calendarSync.overview();
+  const found = overview.accounts.flatMap((account) => account.calendars).find((item) => item.name === name);
+  if (!found) throw new Error(`no calendar ${name}`);
+  return found;
+};
+const events = () => api.plannerEvents(false, true) as Promise<PlannerEvent[]>;
+const titled = async (title: string) => (await events()).find((item) => item.title === title)!;
+
+beforeEach(() => {
+  resetMock();
+  useVault.setState({ vault: null });
+});
+
+describe("accounts", () => {
+  test("a vault without accounts lists the account kinds and nothing else", async () => {
+    const overview = await calendarSync.overview();
+    expect(overview.accounts).toEqual([]);
+    expect(overview.kinds.map((kind) => [kind.id, kind.sign_in])).toEqual([
+      ["caldav", "password"],
+      ["google", "browser"],
+    ]);
+    expect(overview.kinds[0].presets.map((preset) => preset.id)).toEqual(["icloud", "fastmail", "nextcloud", "other"]);
+    expect(overview).toMatchObject({ vault_copy: false, open_conflicts: 0, signing_in: false });
+    expect(await calendarSync.eventInfos()).toEqual([]);
+    expect(await calendarSync.conflicts()).toEqual([]);
+    expect(await calendarSync.log()).toEqual([]);
+    expect(await calendarSync.now()).toEqual({ started: [], queued: [] });
+  });
+
+  test("connecting imports nothing, and the password is in no answer and not in the mock's state", async () => {
+    const account = await connect();
+    expect(account).toMatchObject({ kind: "caldav", name: "ada@example.com", status: "active", running: false });
+    expect(account.calendars.map((item) => [item.name, item.enabled, item.server_read_only])).toEqual([
+      ["Personal", false, false],
+      ["Work", false, false],
+      ["Holidays", false, true],
+    ]);
+    expect(await events()).toEqual([]);
+    expect(JSON.stringify(account)).not.toContain(PASSWORD);
+    expect(JSON.stringify(await calendarSync.overview())).not.toContain(PASSWORD);
+    expect(JSON.stringify(M.sync)).not.toContain(PASSWORD);
+  });
+
+  test("a connection is refused with the core's sentences", async () => {
+    await refuses(connect("wrong"), "invalid", /^the calendar server refused the sign-in$/);
+    await refuses(
+      calendarSync.connectCaldav({ name: "", server: " ", username: "ada", password: PASSWORD, timezone: "UTC" }),
+      "invalid",
+    );
+    await refuses(
+      calendarSync.connectCaldav({
+        name: "",
+        server: "https://dav.example",
+        username: " ",
+        password: "",
+        timezone: "UTC",
+      }),
+      "invalid",
+    );
+    await refuses(mockCommands.calendarSyncOverview("999"), "stale_session");
+    expect((await calendarSync.overview()).accounts).toEqual([]);
+  });
+
+  test("a new password is checked, and resumes an account that needed one", async () => {
+    const account = await connect();
+    await hook("account", {
+      set: { status: "needs_credentials", status_detail: "the calendar server refused the sign-in" },
+    });
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({ status: "needs_credentials" });
+    await refuses(calendarSync.updatePassword(account.id, "wrong"), "invalid", /refused the sign-in/);
+    await refuses(calendarSync.updatePassword(account.id, ""), "invalid");
+    await refuses(calendarSync.updatePassword("nobody", PASSWORD), "not_found");
+    expect(await calendarSync.updatePassword(account.id, PASSWORD)).toMatchObject({
+      status: "active",
+      status_detail: null,
+    });
+    await refuses(calendarSync.reauthorize(account.id), "invalid", /not a Google account/);
+  });
+
+  test("pausing stops the passes and resuming runs one", async () => {
+    const account = await connect();
+    const personal = await calendarNamed("Personal");
+    expect(await calendarSync.setAccountEnabled(account.id, false)).toMatchObject({ status: "disabled" });
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    expect(await events()).toEqual([]);
+    expect(await calendarSync.setAccountEnabled(account.id, true)).toMatchObject({ status: "active" });
+    expect((await events()).map((item) => item.title).sort()).toEqual(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
+  });
+
+  test("removing an account keeps its events or moves them to Trash", async () => {
+    const kept = await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    expect(await calendarSync.removeAccount(kept.id, false)).toEqual({ notice: null });
+    expect((await events()).filter((item) => !item.trashed_at)).toHaveLength(3);
+    expect(await calendarSync.eventInfos()).toEqual([]);
+
+    const trashed = await connect();
+    await calendarSync.setCalendar((await calendarNamed("Work")).id, { enabled: true });
+    await calendarSync.removeAccount(trashed.id, true);
+    const after = await events();
+    expect(
+      after
+        .filter((item) => item.trashed_at)
+        .map((item) => item.title)
+        .sort(),
+    ).toEqual(["Focus block", "Sprint planning"]);
+    expect((await calendarSync.overview()).accounts).toEqual([]);
+    await refuses(calendarSync.removeAccount(trashed.id, false), "not_found");
+  });
+});
+
+describe("calendars and passes", () => {
+  test("the preview says what a first pass would add, and writes nothing", async () => {
+    const account = await connect();
+    const [personal, work] = account.calendars;
+    const report = await calendarSync.preview(account.id, [personal.id, work.id]);
+    expect(report).toMatchObject({ dry_run: true, outcome: { kind: "completed" } });
+    expect(report.calendars.map((item) => [item.name, item.changes.map((change) => change.title)])).toEqual([
+      ["Personal", ["Dentist", "Lunch with Sam", "Trip to Lisbon"]],
+      ["Work", ["Sprint planning", "Focus block"]],
+    ]);
+    expect(report.calendars.every((item) => item.changes.every((change) => change.action === "pull_create"))).toBe(
+      true,
+    );
+    expect(await events()).toEqual([]);
+    // With no calendar named, it is the calendars that are on: none yet.
+    expect((await calendarSync.preview(account.id, [])).calendars).toEqual([]);
+    await refuses(calendarSync.preview(account.id, ["nothing"]), "not_found");
+    await refuses(calendarSync.preview("nobody", []), "not_found");
+  });
+
+  test("switching a calendar on pulls its events and announces the change", async () => {
+    // The views listen as the open vault's session, as in the app.
+    useVault.setState({ vault: await mockCommands.openVault("/mock/vault") });
+    const heard = vi.fn();
+    const stop = await onCalendarSyncChanged(heard);
+    await connect();
+    const personal = await calendarNamed("Personal");
+    const view = await calendarSync.setCalendar(personal.id, { enabled: true });
+    expect(view).toMatchObject({ enabled: true, events: 3, needs_confirmation: null });
+    expect(view.last_sync_at).not.toBeNull();
+    expect(heard.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((await calendarSync.eventInfos()).map((info) => [info.state, info.pending, info.read_only])).toEqual([
+      ["synced", false, null],
+      ["synced", false, null],
+      ["synced", false, null],
+    ]);
+    // An announcement of a vault that is no longer the open one is not for this view.
+    const before = heard.mock.calls.length;
+    await mockCommands.openVault("/mock/other");
+    await mockInvoke("mock_calendar_sync", { op: "vault_copy", value: false });
+    expect(heard.mock.calls.length).toBe(before);
+    stop();
+    await mockCommands.openVault("/mock/vault");
+    useVault.setState({ vault: null });
+    await refuses(calendarSync.setCalendar("nothing", { enabled: true }), "not_found");
+  });
+
+  test("events with a foreign organizer or in a read-only calendar can't be changed, with the core's reason", async () => {
+    await connect();
+    await calendarSync.setCalendar((await calendarNamed("Work")).id, { enabled: true });
+    await calendarSync.setCalendar((await calendarNamed("Holidays")).id, { enabled: true });
+    const planning = await titled("Sprint planning"),
+      holiday = await titled("Public holiday");
+    const infos = await calendarSync.eventInfos();
+    expect(infos.find((info) => info.event_id === planning.id)).toMatchObject({
+      read_only: "organizer_is_someone_else",
+      read_only_explanation: "someone else organizes it",
+    });
+    expect(infos.find((info) => info.event_id === holiday.id)).toMatchObject({
+      read_only: "calendar_read_only_on_server",
+      read_only_explanation: "its calendar can't be changed from this account",
+    });
+    await refuses(
+      api.updatePlannerEvent(planning.id, { ...event("Mine now"), expected_revision: planning.revision }),
+      "invalid",
+      /^this event is read-only in Mosaic: someone else organizes it$/,
+    );
+    await refuses(api.archivePlannerEvent(holiday.id, holiday.revision), "invalid", /read-only in Mosaic/);
+    expect((await titled("Sprint planning")).revision).toBe(planning.revision);
+  });
+
+  test("a change made in Mosaic waits, and the next pass sends it", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    const dentist = await titled("Dentist");
+    await api.updatePlannerEvent(dentist.id, { ...event("Dentist, moved"), expected_revision: dentist.revision });
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === dentist.id)).toMatchObject({
+      pending: true,
+    });
+    await calendarSync.now();
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === dentist.id)).toMatchObject({
+      pending: false,
+      state: "synced",
+    });
+    expect((await calendarSync.log()).map((entry) => [entry.action, entry.title])).toContainEqual([
+      "push_update",
+      "Dentist, moved",
+    ]);
+    expect((await calendarSync.log(null, 1)).length).toBe(1);
+  });
+
+  test("a pass that would delete most of a calendar is held until the person confirms", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await refuses(calendarSync.confirmDeletions(personal.id), "invalid", /no deletions waiting for confirmation/);
+    await hook("server_removes", { calendar: "Personal", count: 3 });
+    await calendarSync.now();
+    const held = await calendarNamed("Personal");
+    expect(held.needs_confirmation).toMatchObject({ direction: "pull", deletions: 3, total: 3 });
+    expect(held.needs_confirmation?.titles).toEqual(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    // Another pass holds them again: nothing is deleted by waiting.
+    await calendarSync.now();
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+
+    const after = await calendarSync.confirmDeletions(personal.id);
+    expect(after).toMatchObject({ needs_confirmation: null, events: 0 });
+    expect((await events()).filter((item) => item.trashed_at)).toHaveLength(3);
+    await refuses(calendarSync.confirmDeletions("nothing"), "not_found");
+  });
+
+  test("a few deletions among many are applied without asking", async () => {
+    await connect();
+    await hook("server_adds", { calendar: "Personal", count: 9, title: "Standup" });
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await hook("server_removes", { calendar: "Personal", count: 1 });
+    await calendarSync.now();
+    expect((await calendarNamed("Personal")).needs_confirmation).toBeNull();
+    expect((await events()).filter((item) => item.trashed_at).map((item) => item.title)).toEqual(["Dentist"]);
+  });
+
+  test("an event changed on both sides shows the account's version and keeps Mosaic's to restore", async () => {
+    await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    const dentist = await titled("Dentist");
+    await api.updatePlannerEvent(dentist.id, { ...event("Dentist (mine)"), expected_revision: dentist.revision });
+    await hook("server_edits", { event_id: dentist.id, title: "Dentist (theirs)" });
+    await calendarSync.now();
+    expect((await calendarSync.overview()).open_conflicts).toBe(1);
+    const [conflict] = await calendarSync.conflicts();
+    expect(conflict).toMatchObject({ kind: "both_changed", title: "Dentist (theirs)", local_title: "Dentist (mine)" });
+    expect((await events()).find((item) => item.id === dentist.id)?.title).toBe("Dentist (theirs)");
+
+    const restored = await calendarSync.restoreConflict(conflict.id);
+    expect(restored.title).toBe("Dentist (mine)");
+    expect((await calendarSync.overview()).open_conflicts).toBe(0);
+    expect(await calendarSync.conflicts(true)).toHaveLength(1);
+    await refuses(calendarSync.restoreConflict(conflict.id), "invalid", /already restored or dismissed/);
+    await refuses(calendarSync.dismissConflict(conflict.id), "not_found");
+    await refuses(calendarSync.restoreConflict(12345), "not_found");
+  });
+
+  test("a conflict can be dismissed to keep the account's version", async () => {
+    await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    const dentist = await titled("Dentist");
+    await api.updatePlannerEvent(dentist.id, { ...event("Mine"), expected_revision: dentist.revision });
+    await hook("server_edits", { event_id: dentist.id, title: "Theirs" });
+    await calendarSync.now();
+    const [conflict] = await calendarSync.conflicts();
+    await calendarSync.dismissConflict(conflict.id);
+    expect(await calendarSync.conflicts()).toEqual([]);
+    expect((await events()).find((item) => item.id === dentist.id)?.title).toBe("Theirs");
+  });
+
+  test("a calendar whose changes can't be read is listed again on request", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await hook("calendar", {
+      calendar: "Personal",
+      set: { cannot_read_changes: true, last_error: "the server said no" },
+    });
+    expect(await calendarNamed("Personal")).toMatchObject({ cannot_read_changes: true });
+    expect(await calendarSync.relistCalendar(personal.id)).toMatchObject({
+      cannot_read_changes: false,
+      last_error: null,
+    });
+    await refuses(calendarSync.relistCalendar("nothing"), "not_found");
+  });
+
+  test("an account that waits is not asked before its retry time", async () => {
+    const account = await connect();
+    await hook("account", {
+      set: { last_error: "the server is busy", retry_at: new Date(Date.now() + 600_000).toISOString() },
+    });
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    expect(await events()).toEqual([]);
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({
+      id: account.id,
+      last_error: "the server is busy",
+    });
+  });
+});
+
+describe("events in synced calendars", () => {
+  test("a new event goes into a synced calendar and is sent by the next pass", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal");
+    await refuses(
+      calendarSync.createEvent(event("Too early"), personal.id),
+      "invalid",
+      /^events can only be added to a calendar that is being synced$/,
+    );
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    const made = await calendarSync.createEvent(event("Walk"), personal.id);
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === made.id)).toMatchObject({
+      state: "pending_create",
+      pending: true,
+      calendar_id: personal.id,
+    });
+    await calendarSync.now();
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === made.id)).toMatchObject({
+      state: "synced",
+      pending: false,
+    });
+    await refuses(calendarSync.createEvent(event(" "), personal.id), "invalid");
+    await refuses(calendarSync.createEvent(event("Nowhere"), "nothing"), "not_found");
+  });
+
+  test("events can't be added to a calendar that is read-only on either side", async () => {
+    await connect();
+    const holidays = await calendarNamed("Holidays"),
+      work = await calendarNamed("Work");
+    await calendarSync.setCalendar(holidays.id, { enabled: true });
+    await calendarSync.setCalendar(work.id, { enabled: true, readOnly: true });
+    await refuses(
+      calendarSync.createEvent(event("Mine"), holidays.id),
+      "invalid",
+      /^events can't be added to this calendar: it can't be changed from this account$/,
+    );
+    await refuses(
+      calendarSync.createEvent(event("Mine"), work.id),
+      "invalid",
+      /^events can't be added to this calendar: it is set to read-only in Mosaic$/,
+    );
+  });
+
+  test("a local event moves into a synced calendar once, and not from Trash", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    const local = (await api.createPlannerEvent(event("Local"))) as PlannerEvent;
+    expect(await calendarSync.moveEvent(local.id, personal.id)).toMatchObject({
+      event_id: local.id,
+      state: "pending_create",
+      pending: true,
+    });
+    await refuses(calendarSync.moveEvent(local.id, personal.id), "invalid", /already belongs to a synced calendar/);
+    await refuses(calendarSync.moveEvent("nothing", personal.id), "not_found");
+    const other = (await api.createPlannerEvent(event("Gone"))) as PlannerEvent;
+    const archived = (await api.archivePlannerEvent(other.id, other.revision)) as PlannerEvent;
+    await api.trashPlannerEvent(other.id, archived.revision);
+    await refuses(calendarSync.moveEvent(other.id, personal.id), "invalid", /restore the event from Trash/);
+  });
+
+  test("a create the server refused for good is said so, and an edit tries again", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    const made = await calendarSync.createEvent(event("Walk"), personal.id);
+    await hook("refuse_create", { event_id: made.id });
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === made.id)).toMatchObject({
+      create_refused: true,
+      pending: false,
+      state: "pending_create",
+    });
+    await api.updatePlannerEvent(made.id, { ...event("Walk, later"), expected_revision: made.revision });
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === made.id)).toMatchObject({
+      create_refused: false,
+      pending: true,
+    });
+    await refuses(hook("refuse_create", { event_id: "nothing" }), "not_found");
+    await refuses(hook("server_edits", { event_id: "nothing", title: "x" }), "not_found");
+    await refuses(hook("server_adds", { calendar: "No such", count: 1 }), "not_found");
+    await refuses(hook("nonsense"), "invalid");
+  });
+});
+
+describe("Google accounts", () => {
+  const client = JSON.stringify({ installed: { client_id: "test-client-id", client_secret: CLIENT_SECRET } });
+  const signIn = (address = "ada@example.com") => calendarSync.signInGoogle({ name: "Ada", address, timezone: "UTC" });
+
+  test("the client's id is kept and its secret is not", async () => {
+    await refuses(calendarSync.saveGoogleClient({ file: "{}" }), "invalid", /Desktop app/);
+    await refuses(calendarSync.saveGoogleClient({ file: "not json" }), "invalid");
+    await refuses(calendarSync.saveGoogleClient({ clientId: "test-client-id", clientSecret: " " }), "invalid");
+    expect(await calendarSync.saveGoogleClient({ file: client })).toEqual({ client_id: "test-client-id", ready: true });
+    expect(JSON.stringify(M)).not.toContain(CLIENT_SECRET);
+    expect(await calendarSync.forgetGoogleClient()).toEqual({ client_id: null, ready: false });
+    expect(await calendarSync.saveGoogleClient({ clientId: "typed-client-id", clientSecret: CLIENT_SECRET })).toEqual({
+      client_id: "typed-client-id",
+      ready: true,
+    });
+    expect(JSON.stringify(M)).not.toContain(CLIENT_SECRET);
+    expect((await calendarSync.overview()).google_client).toEqual({ client_id: "typed-client-id", ready: true });
+  });
+
+  test("signing in needs a client and an address, and completes without a browser", async () => {
+    await refuses(signIn(), "invalid", /enter the OAuth client id and secret in Settings first/);
+    await calendarSync.saveGoogleClient({ file: client });
+    await refuses(signIn("not an address"), "invalid");
+    const account = await signIn();
+    expect(account).toMatchObject({ kind: "google", name: "Ada", user: "ada@example.com", status: "active" });
+    expect(account.calendars.map((item) => item.name)).toEqual(["ada@example.com", "Holidays"]);
+    await refuses(calendarSync.forgetGoogleClient(), "invalid", /remove that account first/);
+    await refuses(calendarSync.updatePassword(account.id, "x"), "invalid", /doesn't sign in with a password/);
+    // An event with attendees is read-only once it is pulled.
+    await calendarSync.setCalendar(account.calendars[0].id, { enabled: true });
+    const dinner = await titled("Dinner with Noor");
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === dinner.id)).toMatchObject({
+      read_only: "has_attendees",
+      read_only_explanation: "it has attendees, and changing it could send them e-mail",
+    });
+  });
+
+  test("a sign-in that waits can be cancelled, and a second one is refused meanwhile", async () => {
+    await calendarSync.saveGoogleClient({ file: client });
+    await hook("hold_sign_in");
+    const waiting = signIn();
+    const outcome = waiting.then(
+      () => "connected",
+      (reason: { message: string }) => reason.message,
+    );
+    await vi.waitFor(async () => expect((await calendarSync.overview()).signing_in).toBe(true));
+    await refuses(signIn("other@example.com"), "invalid", new RegExp(SIGN_IN_WAITING));
+    await calendarSync.cancelSignIn();
+    expect(await outcome).toBe("the sign-in was cancelled");
+    expect(await calendarSync.overview()).toMatchObject({ signing_in: false, accounts: [] });
+
+    const second = signIn();
+    await vi.waitFor(async () => expect((await calendarSync.overview()).signing_in).toBe(true));
+    await hook("finish_sign_in");
+    expect(await second).toMatchObject({ kind: "google" });
+    await hook("hold_sign_in", { value: false });
+    // Cancelling when nothing waits changes nothing.
+    await calendarSync.cancelSignIn();
+  });
+
+  test("signing in again resumes an account, and removal says when Google didn't confirm", async () => {
+    await calendarSync.saveGoogleClient({ file: client });
+    const account = await signIn();
+    await hook("account", { id: account.id, set: { status: "needs_credentials" } });
+    expect(await calendarSync.reauthorize(account.id)).toMatchObject({ status: "active" });
+    await hook("account", { id: account.id, set: { status_detail: "revoke-fails" } });
+    expect(await calendarSync.removeAccount(account.id, false)).toEqual({ notice: ACCESS_NOT_CONFIRMED });
+    await refuses(calendarSync.reauthorize(account.id), "not_found");
+  });
+});
+
+describe("a vault that is a copy", () => {
+  test("nothing syncs and nothing connects until the person chooses this copy", async () => {
+    const account = await connect();
+    const personal = await calendarNamed("Personal");
+    await hook("vault_copy");
+    const overview = await calendarSync.overview();
+    expect(overview).toMatchObject({ vault_copy: true, vault_copy_message: VAULT_COPY });
+    await refuses(calendarSync.now(), "invalid", /this vault is a copy/);
+    await refuses(connect(), "invalid", /this vault is a copy/);
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    expect(await events()).toEqual([]);
+    await calendarSync.adoptVault();
+    expect((await calendarSync.overview()).vault_copy).toBe(false);
+    expect((await calendarSync.now(account.id)).started).toEqual([account.id]);
+    expect(await events()).toHaveLength(3);
+  });
+
+  test("the accounts belong to the vault they were connected in", async () => {
+    await connect();
+    await mockInvoke("open_vault", { path: "/mock/other" });
+    expect((await calendarSync.overview()).accounts).toEqual([]);
+    await mockInvoke("open_vault", { path: "/mock/vault" });
+    expect((await calendarSync.overview()).accounts).toHaveLength(1);
+  });
+});

@@ -11,6 +11,7 @@ import type { commands } from "../../bindings";
 import { M } from "../state";
 import { err, checkGeneration } from "../files";
 import { mockInvoke } from "../invoke";
+import { mockSyncEdited } from "../calendarSync";
 import {
   plannerNow,
   nextPlannerId,
@@ -146,6 +147,7 @@ export const eventsCommands = {
       if (!event) throw err("not_found", "Planner event not found");
       const input = a.input as UpdatePlannerEvent;
       plannerConflict(event, input.expected_revision);
+      mockSyncEdited(event.id);
       if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
       const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
       Object.assign(event, structuredClone(input), range, {
@@ -166,6 +168,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      mockSyncEdited(event.id);
       if (event.series_id)
         throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
       const at = plannerNow();
@@ -201,6 +204,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      mockSyncEdited(event.id);
       if (event.series_id)
         throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
       const at = plannerNow();
@@ -236,6 +240,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      mockSyncEdited(event.id);
       if (event.series_id)
         throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
       const at = plannerNow();
@@ -270,6 +275,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      mockSyncEdited(event.id);
       if (scope === "following") {
         // Like core's cancel_event_following: the series ends before that occurrence, or is
         // archived when nothing of it shows before.
@@ -311,6 +317,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
+      mockSyncEdited(event.id);
       if (scope === "following") {
         // Like core's replace_event_following: the series keeps its earlier occurrences and the
         // input continues as a new event, or rewrites the series when nothing of it shows before.

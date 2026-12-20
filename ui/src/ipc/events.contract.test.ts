@@ -43,3 +43,19 @@ test("mock emits the same vault, history and planner envelopes as Tauri", async 
     for (const remove of listeners) remove();
   }
 });
+
+test("the mock announces calendar sync with the same envelope as Tauri", async () => {
+  resetMock();
+  let received: unknown;
+  const listener = (event: Event) => {
+    received = (event as CustomEvent).detail;
+  };
+  window.addEventListener("mock-calendar-sync-changed", listener);
+  try {
+    // It names no account and carries no detail: the views ask for the overview again.
+    await mockInvoke("mock_calendar_sync", { op: "vault_copy", value: false });
+    expect(received).toEqual(events["calendar-sync-changed"]);
+  } finally {
+    window.removeEventListener("mock-calendar-sync-changed", listener);
+  }
+});

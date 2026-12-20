@@ -7,5 +7,6 @@
     "root": "/mock/vault",
     "revision": 1,
     "affected_ids": ["task-1"]
-  }
+  },
+  "calendar-sync-changed": { "session": { "vault_id": "mock-vault", "root": "/mock/vault", "generation": "0" } }
 }

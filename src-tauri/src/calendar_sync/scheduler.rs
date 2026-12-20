@@ -1,0 +1,178 @@
+//! When a pass of an account runs. The engine does one pass when asked; deciding when to ask
+//! is the app's part, and it is all here, without a thread, a clock or a network in it, so
+//! every rule can be tested as a plain function.
+//!
+//! The rules:
+//! - One pass per account at a time. A request that comes while one runs starts nothing; the
+//!   running pass is followed by exactly one more, however many requests came.
+//! - An account is due on the timer when it is running normally (or waits for something to be
+//!   set up, which the engine retries), the wait the engine set after a failure is over, and
+//!   the last pass the app started for it is at least [`INTERVAL`] ago.
+//! - A change made in Mosaic is sent by a pass of its account a few seconds later
+//!   ([`DEBOUNCE`]), under the same wait.
+//! - A pass that ends with something still to send right away (which the engine's own waits
+//!   normally rule out) is not repeated at once: the wait before the next pass that a change
+//!   starts doubles each time, up to [`INTERVAL`]. "Sync now" and the timer are not held back.
+//! - A pass that was the first one of a calendar only brought its events in; one more follows
+//!   at once, to send what was put into the calendar in Mosaic meanwhile.
+//! - With no account there is nothing to do, and nothing is done.
+
+use chrono::{DateTime, Duration, Utc};
+use mosaic_core::planner::{SyncAccount, SyncAccountStatus, SyncCalendar};
+use std::collections::HashMap;
+
+/// How long after the app started the first passes run.
+pub(crate) const LAUNCH_DELAY: std::time::Duration = std::time::Duration::from_secs(20);
+/// How often the timer looks for accounts that are due.
+pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(30);
+/// The time between two passes of an account when nothing else asks for one.
+pub(crate) const INTERVAL: Duration = Duration::minutes(15);
+/// The first wait before sending is tried again for an account whose pass left something to
+/// send right away.
+const STUCK_WAIT: Duration = Duration::seconds(30);
+/// How long Mosaic waits after a change before it sends it, so that a burst of edits is one pass.
+pub(crate) const DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[derive(Debug, Default)]
+struct Slot {
+    running: bool,
+    /// Asked for again while running.
+    again: bool,
+    /// When the app last started a pass for the account.
+    started: Option<DateTime<Utc>>,
+    /// How many passes in a row ended with the account still having something to send now.
+    stuck: u32,
+    /// No pass is started for a change made in Mosaic before this time.
+    send_not_before: Option<DateTime<Utc>>,
+}
+
+/// What asking for a pass of an account did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// Nothing was running: the caller runs the pass now.
+    Start,
+    /// A pass is running: one more will follow it. The caller starts nothing.
+    Queued,
+}
+
+/// Which accounts have a pass running or owed.
+#[derive(Debug, Default)]
+pub(crate) struct Scheduler {
+    slots: HashMap<String, Slot>,
+}
+
+impl Scheduler {
+    /// Asks for a pass of `account` at `now`.
+    pub(crate) fn request(&mut self, account: &str, now: DateTime<Utc>) -> Asked {
+        let slot = self.slots.entry(account.to_string()).or_default();
+        if slot.running {
+            slot.again = true;
+            return Asked::Queued;
+        }
+        slot.running = true;
+        slot.started = Some(now);
+        Asked::Start
+    }
+
+    /// A pass of `account` ended at `now`. `true`: one more is to run at once, because one was
+    /// asked for meanwhile or because `follow_up` says this pass left work a second one does.
+    /// The account stays "running" then; otherwise it is free again.
+    pub(crate) fn finished(&mut self, account: &str, follow_up: bool, now: DateTime<Utc>) -> bool {
+        let Some(slot) = self.slots.get_mut(account) else {
+            return false;
+        };
+        let more = slot.again || follow_up;
+        slot.again = false;
+        slot.running = more;
+        if more {
+            slot.started = Some(now);
+        }
+        more
+    }
+
+    /// Ends a hold on `account` that was not a pass (a dry run, a sign-in): the account is
+    /// free. `true`: a pass was asked for meanwhile, and the caller asks for it again.
+    pub(crate) fn free(&mut self, account: &str) -> bool {
+        let Some(slot) = self.slots.get_mut(account) else {
+            return false;
+        };
+        let owed = slot.again;
+        slot.again = false;
+        slot.running = false;
+        owed
+    }
+
+    pub(crate) fn running(&self, account: &str) -> bool {
+        self.slots.get(account).is_some_and(|slot| slot.running)
+    }
+
+    /// Forgets an account that was removed.
+    pub(crate) fn forget(&mut self, account: &str) {
+        if !self.running(account) {
+            self.slots.remove(account);
+        }
+    }
+
+    /// A pass of `account` ended at `now`; `unsent` says whether the account still has
+    /// something to send right away. Normally it has not: what a pass could not send waits
+    /// with a time of its own, or waits for the person. When it has all the same, sending is
+    /// not tried again at once but after a wait that doubles each time, up to [`INTERVAL`], so
+    /// that no state of an account makes Mosaic ask its server in a loop.
+    pub(crate) fn sent(&mut self, account: &str, unsent: bool, now: DateTime<Utc>) {
+        let slot = self.slots.entry(account.to_string()).or_default();
+        if !unsent {
+            slot.stuck = 0;
+            slot.send_not_before = None;
+            return;
+        }
+        slot.stuck = slot.stuck.saturating_add(1);
+        let wait = STUCK_WAIT
+            .checked_mul(1 << slot.stuck.saturating_sub(1).min(16))
+            .unwrap_or(INTERVAL)
+            .min(INTERVAL);
+        slot.send_not_before = Some(now + wait);
+    }
+
+    /// Whether a change made in Mosaic starts a pass of `account` at `now`.
+    pub(crate) fn may_send(&self, account: &str, now: DateTime<Utc>) -> bool {
+        self.slots
+            .get(account)
+            .and_then(|slot| slot.send_not_before)
+            .is_none_or(|not_before| now >= not_before)
+    }
+
+    /// Whether the engine would make a pass of `account` at `now` at all: it is not paused, not
+    /// waiting for a new sign-in, and not inside the wait a failed pass set.
+    pub(crate) fn may_run(account: &SyncAccount, now: DateTime<Utc>) -> bool {
+        matches!(
+            account.status,
+            SyncAccountStatus::Active | SyncAccountStatus::NeedsSetup
+        ) && !account
+            .backoff_until
+            .as_deref()
+            .and_then(|until| DateTime::parse_from_rfc3339(until).ok())
+            .is_some_and(|until| until > now)
+    }
+
+    /// Whether the timer starts a pass of `account` at `now`.
+    pub(crate) fn due(&self, account: &SyncAccount, now: DateTime<Utc>) -> bool {
+        let slot = self.slots.get(&account.id);
+        Self::may_run(account, now)
+            && !slot.is_some_and(|slot| slot.running)
+            && slot
+                .and_then(|slot| slot.started)
+                .is_none_or(|started| now - started >= INTERVAL)
+    }
+}
+
+/// Whether a pass was the first one of some calendar: it had never synced before, and has now.
+/// Such a pass only pulled, so one more is owed for what waits to be sent.
+pub(crate) fn first_pass_done(before: &[SyncCalendar], after: &[SyncCalendar]) -> bool {
+    after.iter().any(|calendar| {
+        calendar.enabled
+            && calendar.last_sync_at.is_some()
+            && before
+                .iter()
+                .any(|was| was.id == calendar.id && was.last_sync_at.is_none())
+    })
+}

@@ -53,3 +53,7 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std
 muda = { version = "=0.22.2", default-features = false }
 tauri = { version = "2.12", features = ["test"] }
 tempfile = "3.27.0"
+# The fake calendar and sign-in servers of the core, for the tests of calendar accounts. Only
+# here: the feature lets requests go to this computer over plain HTTP, which no build that
+# ships may do (a test in the core reads this file to make sure).
+mosaic-core = { workspace = true, features = ["specta", "test-support"] }

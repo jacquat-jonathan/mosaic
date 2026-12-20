@@ -342,6 +342,47 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             )?;
             Value::Null
         }
+        // Calendar accounts: what src-tauri/src/calendar_sync/service.rs asks the planner for.
+        "calendar_sync_event_infos" => json!(ws.planner.sync_event_infos()?),
+        "calendar_sync_conflicts" => json!(
+            ws.planner
+                .sync_conflicts(a["includeResolved"].as_bool().unwrap_or(false))?
+        ),
+        "calendar_sync_log" => json!(ws.planner.sync_log(
+            a["beforeId"].as_i64(),
+            a["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize
+        )?),
+        "calendar_sync_set_calendar" => json!(ws.planner.sync_set_calendar(
+            &s("calendarId").unwrap(),
+            a["enabled"].as_bool(),
+            a["readOnly"].as_bool()
+        )?),
+        "calendar_sync_confirm_deletions" => json!(
+            ws.planner
+                .sync_confirm_deletions(&s("calendarId").unwrap())?
+        ),
+        "calendar_sync_relist_calendar" => {
+            json!(ws.planner.sync_relist_calendar(&s("calendarId").unwrap())?)
+        }
+        "calendar_sync_restore_conflict" => {
+            json!(
+                ws.planner
+                    .sync_restore_conflict(a["id"].as_i64().unwrap())?
+            )
+        }
+        "calendar_sync_dismiss_conflict" => {
+            ws.planner
+                .sync_dismiss_conflict(a["id"].as_i64().unwrap())?;
+            Value::Null
+        }
+        "calendar_sync_create_event" => json!(ws.planner.sync_create_event_in_calendar(
+            serde_json::from_value(a["input"].clone()).unwrap(),
+            &s("calendarId").unwrap()
+        )?),
+        "calendar_sync_move_event" => json!(
+            ws.planner
+                .sync_move_event_to_calendar(&s("eventId").unwrap(), &s("calendarId").unwrap())?
+        ),
         other => panic!(
             "contract.rs doesn't know the command {other}; add it here and in contract.test.ts"
         ),

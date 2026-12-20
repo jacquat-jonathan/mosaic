@@ -1734,6 +1734,12 @@ impl Drop for FakeOAuth {
     }
 }
 
+/// A planner on the vault folder `vault`, as opening that vault gives it, for tests in other
+/// crates that need the planner's file (a copy of a vault, say).
+pub fn planner_in(vault: &std::path::Path) -> crate::planner::PlannerService {
+    crate::planner::PlannerService::new(Some(vault.to_path_buf()))
+}
+
 /// What a browser does with an address: one `GET`, with the `Host` header a browser sends (or
 /// `host`). Returns the status and the whole answer; `None` when nothing listens there.
 pub fn browse(address: &str, host: Option<&str>) -> Option<(u16, String)> {

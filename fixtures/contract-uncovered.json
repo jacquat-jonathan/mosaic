@@ -68,7 +68,12 @@
     "dismiss_install_error": "Updater state machine in src-tauri; the mock fakes it for the UI.",
     "reveal_in_finder": "macOS integration (Finder/default app, asset protocol, absolute paths); the mock has stubs only.",
     "report_open_notes": "The window telling the backend what its tabs hold; what agents read of it is core behaviour, checked by Rust and MCP tests.",
-    "outline": "The CLI/MCP use it; the app doesn't call it."
+    "outline": "The CLI/MCP use it; the app doesn't call it.",
+    "calendar_sync_overview": "Put together in src-tauri from the planner's accounts, the host's scheduler (which account is syncing), app settings (the OAuth client's id) and the Keychain; the account kinds and presets are the host's own list.",
+    "calendar_sync_save_google_client": "Stores the owner's OAuth client: its secret in the Keychain, its id in the app's settings. Neither is in the vault, and there is no core state to compare.",
+    "calendar_sync_forget_google_client": "Removes the OAuth client from the Keychain and the app's settings; nothing in the vault changes.",
+    "calendar_sync_cancel_sign_in": "Ends the wait for the browser in the host; it answers nothing and changes nothing in the vault.",
+    "calendar_sync_now": "Asks the host's scheduler for a pass (coalescing and backoff live there); what a pass does needs a calendar server. Scheduler tests in src-tauri/src/calendar_sync/tests.rs."
   },
   "not_contracted": {
     "ai_activity": "Time-dependent, so Step 6 left it out: agent and CLI changes, newest first by the time they were made.",
@@ -84,6 +89,14 @@
     "planner_summary": "Counts and the planner revision, which every planner write before it moves on; Step 6 left it out with the time-dependent planner commands.",
     "similar_notes": "Core ranking (links, tags, folder, shared words) with a simpler mock re-implementation for the dev build; Rust and MCP tests check it.",
     "unfinished_renames": "Needs a rename whose link rewrites didn't all finish; core tests cover it, and a scenario would build on the external_directory step.",
-    "unlinked_mentions": "Ranking-dependent: core finds and caps mentions with its own word rules; the mock's matching is simpler. Rust and MCP tests check it."
+    "unlinked_mentions": "Ranking-dependent: core finds and caps mentions with its own word rules; the mock's matching is simpler. Rust and MCP tests check it.",
+    "calendar_sync_connect_caldav": "Needs a calendar server over the network and the Keychain for the password; src-tauri/src/calendar_sync/tests.rs runs it against the core's fake server, and ui/src/ipc/mock/calendarSync.test.ts holds the mock to the same refusals.",
+    "calendar_sync_update_password": "Needs a calendar server over the network and the Keychain for the password; src-tauri/src/calendar_sync/tests.rs runs it against the core's fake server, and ui/src/ipc/mock/calendarSync.test.ts holds the mock to the same refusals.",
+    "calendar_sync_preview": "A dry run of a pass against a calendar server over the network; src-tauri/src/calendar_sync/tests.rs checks it against the core's fake server and that it writes nothing.",
+    "calendar_sync_sign_in_google": "Needs the system browser, Google's token endpoint and the Keychain; the mock completes a sign-in without a browser. Host tests use the core's fake OAuth server.",
+    "calendar_sync_reauthorize": "Needs the system browser, Google's token endpoint and the Keychain, and an account to sign in to again; host tests use the core's fake OAuth server.",
+    "calendar_sync_set_account_enabled": "Needs an account, which only a calendar server over the network gives; pausing and resuming are checked in src-tauri/src/calendar_sync/tests.rs and in the mock's tests.",
+    "calendar_sync_remove_account": "Needs an account, which only a calendar server over the network gives, and ends its sign-in in the Keychain and at Google; host tests cover keeping and trashing its events.",
+    "calendar_sync_adopt_vault": "Needs a vault that is a copy of one with accounts, on disk; the mock plays that state through its test hook. Host test: a_copy_of_a_vault_syncs_nothing_until_the_person_chooses_it in src-tauri/src/calendar_sync/tests.rs."
   }
 }

@@ -87,19 +87,24 @@ const stepOf = (member) => {
   const p = member.property;
   return p.type === 'StringLiteral' || p.type === 'NumericLiteral' ? String(p.value) : null;
 };
-/** The values a chain of steps reads from a table's value, or null where its shape can't be followed. */
-function reach(value, steps) {
+/**
+ * The values a chain of steps reads from a table's value, or null where its shape can't be followed
+ * (a call, a spread, a getter or method that the step may read). A field that names another label
+ * table of the file is followed into it.
+ */
+function reach(value, steps, tables) {
   let nodes = [value];
   for (const step of steps) {
     const next = [];
     for (const raw of nodes) {
-      const n = unwrap(raw);
+      const n = follow(raw, tables);
       if (n?.type === 'ObjectExpression') {
         for (const p of n.properties) {
           if (p.type === 'SpreadElement') return null;
-          if (p.type !== 'ObjectProperty') continue;
           const key = p.computed ? null : (p.key.name ?? String(p.key.value));
-          if (step === null || key === null || key === step) next.push(p.value);
+          if (step !== null && key !== null && key !== step) continue;
+          if (p.type !== 'ObjectProperty') return null;
+          next.push(p.value);
         }
       } else if (n?.type === 'ArrayExpression') {
         if (step === 'length') continue;
@@ -114,11 +119,32 @@ function reach(value, steps) {
   }
   return nodes;
 }
-/** Whether a value a table holds is a label: a msg()/msgc() call, or a value other than an object or array that holds one. */
-function isLabel(node) {
+/** A value, with a name of another label table of the file replaced by that table's value. */
+function follow(node, tables, seen = new Set()) {
   const n = unwrap(node);
-  if (n?.type === 'ObjectExpression' || n?.type === 'ArrayExpression') return false;
+  if (n?.type !== 'Identifier' || !tables.has(n.name) || seen.has(n.name)) return n;
+  seen.add(n.name);
+  return follow(tables.get(n.name), tables, seen);
+}
+/**
+ * Whether a value a table holds is shown as a label: a msg()/msgc() call, the name of another label
+ * table, an array of labels, or a value other than an object or array that holds a msg() call.
+ */
+function isLabel(node, tables) {
+  const n = unwrap(node);
+  if (n?.type === 'Identifier') return tables.has(n.name);
+  if (n?.type === 'ArrayExpression') return n.elements.some((e) => e && e.type !== 'SpreadElement' && isLabel(e, tables));
+  if (n?.type === 'ObjectExpression') return false;
   return holdsMsg(n);
+}
+/** Whether a value names a label table directly: itself, a field, an element or a branch. */
+function namesTable(node, tables) {
+  const n = unwrap(node);
+  if (n?.type === 'Identifier') return tables.has(n.name);
+  if (n?.type === 'ObjectExpression') return n.properties.some((p) => p.type === 'ObjectProperty' && namesTable(p.value, tables));
+  if (n?.type === 'ArrayExpression') return n.elements.some((e) => e && namesTable(e, tables));
+  if (n?.type === 'ConditionalExpression') return namesTable(n.consequent, tables) || namesTable(n.alternate, tables);
+  return false;
 }
 
 /** Findings and markers of one file's code. */
@@ -181,12 +207,21 @@ export function scan(code, file) {
   };
   const ast = parse(code, file);
   // 9. Module-level consts whose value holds a msg()/msgc() call: label tables, shown with t().
+  // A const that names another table (`const T = { a: W }`, W a msg()) is one too: repeat until none is added.
   const labelTables = new Map();
+  const declarators = [];
   for (const statement of ast.program.body) {
     const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
     if (declaration?.type !== 'VariableDeclaration') continue;
-    for (const d of declaration.declarations)
-      if (d.id.type === 'Identifier' && d.init && holdsMsg(d.init)) labelTables.set(d.id.name, d.init);
+    for (const d of declaration.declarations) if (d.id.type === 'Identifier' && d.init) declarators.push(d);
+  }
+  for (let added = true; added; ) {
+    added = false;
+    for (const d of declarators)
+      if (!labelTables.has(d.id.name) && (holdsMsg(d.init) || namesTable(d.init, labelTables))) {
+        labelTables.set(d.id.name, d.init);
+        added = true;
+      }
   }
   /**
    * The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, when what it
@@ -202,9 +237,9 @@ export function scan(code, file) {
       n = n.object ?? n.expression;
     }
     if (n?.type !== 'Identifier' || !labelTables.has(n.name)) return null;
-    const reached = reach(labelTables.get(n.name), steps);
+    const reached = reach(labelTables.get(n.name), steps, labelTables);
     if (reached === null) return steps.at(-1) === 'length' ? null : n.name;
-    return reached.some(isLabel) ? n.name : null;
+    return reached.some((value) => isLabel(value, labelTables)) ? n.name : null;
   };
   const rawLabel = (node, where) => {
     if (!node || isI18nCall(node)) return;

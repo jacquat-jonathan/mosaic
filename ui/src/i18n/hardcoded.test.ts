@@ -240,6 +240,28 @@ test("the gate finds each kind of text the plan names", () => {
       );
     `),
   ).toEqual(["label from STEPS without t() (JSX child)", "label from LABELS without t() (JSX child)"]);
+  // An array of labels shown whole, a field naming another label, and a getter or method are labels.
+  expect(
+    whats(`
+      const HINTS = [msg("First"), msg("Second")];
+      const WARNING = msg("Careful");
+      const T = { hints: [msg("Third")], b: WARNING, n: 3, get label() { return msg("Fourth"); }, make() { return 1; } };
+      const ONLY = { b: WARNING, id: "only" };
+      const A = () => (
+        <p>
+          {HINTS} {\`\${HINTS}\`} {T.hints} {T.b} {T.label} {ONLY.b}
+          {HINTS.length} {T.hints.length} {T.n} {ONLY.id} {t(T.b)}
+        </p>
+      );
+    `),
+  ).toEqual([
+    "label from HINTS without t() (JSX child)",
+    "label from HINTS without t() (template)",
+    "label from T without t() (JSX child)",
+    "label from T without t() (JSX child)",
+    "label from T without t() (JSX child)",
+    "label from ONLY without t() (JSX child)",
+  ]);
   // A table whose shape can't be followed counts whatever is read from it, except its length.
   expect(
     whats(

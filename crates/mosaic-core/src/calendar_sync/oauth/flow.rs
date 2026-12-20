@@ -114,6 +114,18 @@ impl PendingSignIn {
         self.listener.canceller()
     }
 
+    /// The address the sign-in listens on for the browser.
+    #[cfg(test)]
+    pub(in super::super) fn listens_at(&self) -> std::net::SocketAddr {
+        self.listener.address()
+    }
+
+    /// Whether the sign-in's port is closed, also after the sign-in itself is gone.
+    #[cfg(test)]
+    pub(in super::super) fn port_watch(&self) -> super::listener::PortWatch {
+        self.listener.port_watch()
+    }
+
     pub(in super::super) fn client(&self) -> &OAuthClient {
         &self.client
     }

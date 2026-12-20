@@ -81,6 +81,27 @@ fn status(address: &str) -> Option<u16> {
     browse(address, None).map(|(status, _)| status)
 }
 
+/// The status the listener answers `address` with when it is asked with another method.
+fn sent_as(method: &str, address: &str) -> Option<u16> {
+    use std::io::{Read, Write};
+    let url = reqwest::Url::parse(address).ok()?;
+    let port = url.port()?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let target = format!("{}?{}", url.path(), url.query().unwrap_or_default());
+    stream
+        .write_all(
+            format!(
+                "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .ok()?;
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    answer.split(' ').nth(1)?.parse().ok()
+}
+
 #[test]
 fn a_sign_in_sends_the_browser_off_with_pkce_and_comes_back_with_tokens() {
     let oauth = FakeOAuth::start();
@@ -105,6 +126,7 @@ fn a_sign_in_sends_the_browser_off_with_pkce_and_comes_back_with_tokens() {
     );
 
     let back = oauth.consent(pending.url());
+    let port = pending.port_watch();
     let (code, page) = browse(&back, None).unwrap();
     assert_eq!(code, 200);
     // The page is fixed text: nothing of the request, nothing to load, nothing to pass on.
@@ -151,8 +173,8 @@ fn a_sign_in_sends_the_browser_off_with_pkce_and_comes_back_with_tokens() {
     assert_ne!(form["code_verifier"], asked["code_challenge"]);
     assert_eq!(exchange.header("referer"), None);
 
-    // The redirect worked once. The port is closed: the same address reaches nothing.
-    assert_eq!(status(&back), None);
+    // The redirect worked once: the port is closed.
+    assert!(port.closes());
 }
 
 #[test]
@@ -161,9 +183,13 @@ fn the_listener_ignores_everything_but_its_own_redirect_and_keeps_waiting() {
     let pending = begin(&oauth);
     let back = oauth.consent(pending.url());
     let port = reqwest::Url::parse(&back).unwrap().port().unwrap();
-    // It listens on 127.0.0.1 and on nothing else of this computer.
+    // It listens on 127.0.0.1 and on nothing else of this computer: the socket itself is bound
+    // to that address, not to every address with only the redirect naming this one.
     assert!(back.starts_with(&format!("http://127.0.0.1:{port}/?")));
-    assert!(std::net::TcpStream::connect(("::1", port)).is_err());
+    assert_eq!(
+        pending.listens_at(),
+        std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port))
+    );
 
     let started = Instant::now();
     // A wrong state, no state, another path, another site's name for this computer.
@@ -187,10 +213,13 @@ fn the_listener_ignores_everything_but_its_own_redirect_and_keeps_waiting() {
         browse(&back, Some(&format!("localhost:{port}"))).map(|(status, _)| status),
         Some(400)
     );
+    // The right address with the right state, sent as anything but a GET.
+    assert_eq!(sent_as("POST", &back), Some(405));
+    assert_eq!(sent_as("HEAD", &back), Some(405));
     // Whoever knocks is answered a few times a second at most.
     assert!(
-        started.elapsed() >= Duration::from_millis(900),
-        "five stray requests were answered in {:?}",
+        started.elapsed() >= Duration::from_millis(1400),
+        "seven stray requests were answered in {:?}",
         started.elapsed()
     );
     assert!(
@@ -272,7 +301,7 @@ fn a_sign_in_nobody_finishes_times_out_and_one_that_is_cancelled_stops() {
         Duration::from_millis(150),
     )
     .unwrap();
-    let back = oauth.consent(pending.url());
+    let port = pending.port_watch();
     let started = Instant::now();
     assert_eq!(
         block_on(pending.finish(&network(&oauth))).unwrap_err(),
@@ -281,16 +310,16 @@ fn a_sign_in_nobody_finishes_times_out_and_one_that_is_cancelled_stops() {
     assert!(started.elapsed() >= Duration::from_millis(150));
     assert!(started.elapsed() < Duration::from_secs(5));
     // Too late: nobody listens any more.
-    assert_eq!(status(&back), None);
+    assert!(port.closes());
 
     let pending = begin(&oauth);
-    let back = oauth.consent(pending.url());
+    let port = pending.port_watch();
     pending.canceller().cancel();
     assert_eq!(
         block_on(pending.finish(&network(&oauth))).unwrap_err(),
         SignInError::Cancelled
     );
-    assert_eq!(status(&back), None);
+    assert!(port.closes());
     assert!(oauth.requests().is_empty());
 }
 

@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 /// The most of a request that is read: a redirect's request line and headers are far smaller.
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
-/// How long one connection may take to send its request.
+/// How long one connection may take to send its request, from the moment it is accepted and
+/// however it spaces its bytes; also the longest an answer may take to be written.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// The pause after each request: at most four are answered a second, whoever sends them.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -49,9 +50,28 @@ struct Wait {
 struct Shared {
     wait: Mutex<Wait>,
     cancelled: AtomicBool,
+    /// The port is open. It closes when the listening thread ends, however it ends.
+    listening: AtomicBool,
+}
+
+/// Marks the port as closed once the listening thread has let go of it.
+struct Closing(Arc<Shared>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.listening.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Shared {
+    fn ended(&self) -> bool {
+        self.wait
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .outcome
+            .is_some()
+    }
+
     fn finish(&self, outcome: Outcome) {
         let mut wait = self.wait.lock().unwrap_or_else(|lock| lock.into_inner());
         if wait.outcome.is_none() {
@@ -79,6 +99,23 @@ impl std::fmt::Debug for Cancel {
     }
 }
 
+/// Tells a test whether a sign-in's port is closed, by the listener's own word: a connection
+/// attempt could reach a port another test was given meanwhile.
+#[cfg(test)]
+pub(in super::super) struct PortWatch(Arc<Shared>);
+
+#[cfg(test)]
+impl PortWatch {
+    /// Whether the port is closed, or closes within two seconds.
+    pub(in super::super) fn closes(&self) -> bool {
+        let until = Instant::now() + Duration::from_secs(2);
+        while self.0.listening.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(TICK);
+        }
+        !self.0.listening.load(Ordering::SeqCst)
+    }
+}
+
 pub(super) struct Listener {
     address: SocketAddr,
     shared: Arc<Shared>,
@@ -91,20 +128,38 @@ enum Seen {
     Ended(Outcome),
 }
 
-/// Reads a request as far as its headers. `None`: it didn't arrive, or is too large.
-fn read_head(stream: &mut TcpStream) -> Option<String> {
+/// Reads a request as far as its headers, until `until` at the latest. `None`: it didn't arrive
+/// in time, is too large, or the sign-in was cancelled meanwhile.
+///
+/// The time is counted for the whole request, not for each read: a sender that trickles a byte
+/// at a time holds the listener no longer than one that sends nothing.
+fn read_head(stream: &mut TcpStream, until: Instant, cancelled: &AtomicBool) -> Option<String> {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 2048];
     loop {
         if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
             return Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
         }
-        if bytes.len() > MAX_REQUEST_BYTES {
+        if bytes.len() > MAX_REQUEST_BYTES || cancelled.load(Ordering::SeqCst) {
             return None;
         }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        // Short waits, so a cancellation is noticed while a request is still arriving.
+        stream.set_read_timeout(Some(left.min(TICK * 5))).ok()?;
         match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return None,
+            Ok(0) => return None,
             Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return None,
         }
     }
 }
@@ -188,12 +243,16 @@ impl Listener {
         let shared = Arc::new(Shared {
             wait: Mutex::new(Wait::default()),
             cancelled: AtomicBool::new(false),
+            listening: AtomicBool::new(true),
         });
         let background = shared.clone();
         let deadline = Instant::now() + timeout;
         std::thread::Builder::new()
             .name("mosaic-sign-in".into())
             .spawn(move || {
+                // Declared before the socket, so it is dropped after it.
+                let _closing = Closing(background.clone());
+                let listener = listener;
                 let port = address.port();
                 loop {
                     if background.cancelled.load(Ordering::SeqCst) {
@@ -207,17 +266,25 @@ impl Listener {
                         continue;
                     };
                     let ready = stream.set_nonblocking(false).is_ok()
-                        && stream.set_read_timeout(Some(READ_TIMEOUT)).is_ok()
                         && stream.set_write_timeout(Some(READ_TIMEOUT)).is_ok();
-                    let seen = match read_head(&mut stream) {
-                        Some(head) if ready => judge(&head, port, &path, &state),
-                        _ => Seen::Ignored(400),
+                    // One request gets two seconds in all, and none outlives the sign-in.
+                    let until = (Instant::now() + READ_TIMEOUT).min(deadline);
+                    let head = if ready {
+                        read_head(&mut stream, until, &background.cancelled)
+                    } else {
+                        None
+                    };
+                    let seen = match head {
+                        Some(head) => judge(&head, port, &path, &state),
+                        None => Seen::Ignored(400),
                     };
                     match seen {
                         Seen::Ignored(status) => {
                             answer(&mut stream, status);
                             drop(stream);
-                            std::thread::sleep(PAUSE);
+                            if !background.cancelled.load(Ordering::SeqCst) {
+                                std::thread::sleep(PAUSE);
+                            }
                         }
                         Seen::Ended(outcome) => {
                             answer(&mut stream, 200);
@@ -229,11 +296,42 @@ impl Listener {
                     }
                 }
             })?;
+        // A second pair of eyes on the clock and on Cancel, so that neither depends on what the
+        // listening thread is busy with: the wait ends on time whatever is connected.
+        let watch = shared.clone();
+        std::thread::Builder::new()
+            .name("mosaic-sign-in-clock".into())
+            .spawn(move || {
+                loop {
+                    if watch.ended() {
+                        return;
+                    }
+                    if watch.cancelled.load(Ordering::SeqCst) {
+                        return watch.finish(Outcome::Cancelled);
+                    }
+                    if Instant::now() >= deadline + TICK * 5 {
+                        return watch.finish(Outcome::TimedOut);
+                    }
+                    std::thread::sleep(TICK);
+                }
+            })?;
         Ok(Self { address, shared })
     }
 
     pub(super) fn port(&self) -> u16 {
         self.address.port()
+    }
+
+    /// The address the listener is bound to.
+    #[cfg(test)]
+    pub(super) fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// A view of the port that outlives the sign-in.
+    #[cfg(test)]
+    pub(super) fn port_watch(&self) -> PortWatch {
+        PortWatch(self.shared.clone())
     }
 
     pub(super) fn canceller(&self) -> Cancel {
@@ -322,6 +420,126 @@ mod tests {
         ] {
             assert_eq!(outcome(&ignored), None, "{ignored}");
         }
+    }
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// A program that connects and sends one byte every 100 ms, for as long as it is let.
+    /// Returns when its connection ends.
+    fn trickle(port: u16) -> std::thread::JoinHandle<Duration> {
+        let (ready, started) = std::sync::mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            let begun = Instant::now();
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            ready.send(()).unwrap();
+            for byte in b"GET /".iter().chain(std::iter::repeat(&b'a')).take(600) {
+                if stream.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            begun.elapsed()
+        });
+        started.recv().unwrap();
+        // Long enough for the listener to have accepted it and be reading.
+        std::thread::sleep(Duration::from_millis(150));
+        sender
+    }
+
+    fn closes(listener: &Listener) -> bool {
+        listener.port_watch().closes()
+    }
+
+    #[test]
+    fn a_sender_that_trickles_its_request_holds_up_neither_the_redirect_nor_cancel_nor_the_timeout()
+    {
+        // The real redirect, sent while the slow sender is being read, is served once that
+        // sender's two seconds are over.
+        let listener = Listener::start(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let port = listener.port();
+        let slow = trickle(port);
+        let browser = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream
+                .write_all(
+                    format!(
+                        "GET /?state=the-state&code=abc HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut answer = String::new();
+            let _ = stream.read_to_string(&mut answer);
+            answer
+        });
+        let begun = Instant::now();
+        assert_eq!(
+            block_on(listener.outcome()),
+            Outcome::Code(Secret::new("abc"))
+        );
+        let waited = begun.elapsed();
+        assert!(waited < Duration::from_secs(4), "{waited:?}");
+        assert!(browser.join().unwrap().starts_with("HTTP/1.1 200 "));
+        assert!(slow.join().unwrap() < Duration::from_secs(5));
+        assert!(closes(&listener));
+
+        // Cancel ends the wait at once, whatever is connected, and the port closes.
+        let listener = Listener::start(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let port = listener.port();
+        let slow = trickle(port);
+        let begun = Instant::now();
+        listener.canceller().cancel();
+        assert_eq!(block_on(listener.outcome()), Outcome::Cancelled);
+        let waited = begun.elapsed();
+        assert!(waited < Duration::from_millis(500), "{waited:?}");
+        assert!(slow.join().unwrap() < Duration::from_secs(3));
+        assert!(closes(&listener));
+
+        // So does the sign-in's own timeout, which a request being read can't outlast.
+        let listener = Listener::start(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_millis(600),
+        )
+        .unwrap();
+        let port = listener.port();
+        let begun = Instant::now();
+        let slow = trickle(port);
+        assert_eq!(block_on(listener.outcome()), Outcome::TimedOut);
+        let waited = begun.elapsed();
+        assert!(waited < Duration::from_millis(1200), "{waited:?}");
+        assert!(slow.join().unwrap() < Duration::from_secs(3));
+        assert!(closes(&listener));
+
+        // A sign-in nobody waits for any more lets go of a slow sender too.
+        let listener = Listener::start(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let port = listener.port();
+        let slow = trickle(port);
+        let port = listener.port_watch();
+        drop(listener);
+        assert!(slow.join().unwrap() < Duration::from_secs(3));
+        assert!(port.closes());
     }
 
     #[test]

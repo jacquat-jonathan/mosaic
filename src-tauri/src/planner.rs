@@ -2,7 +2,7 @@ use crate::{AppState, CmdResult};
 use mosaic_core::Error;
 use mosaic_core::Workspace;
 use mosaic_core::planner::{
-    ActivityEntry, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateTodo,
+    ActivityEntry, BoardColumn, CalendarRange, CreateEpic, CreateEvent, CreateTask, CreateTodo,
     CreateWorkSession, Epic, FutureSessionPolicy, IcalImportPreview, IcalImportResult, MoveTask,
     OccurrenceScope, PlannerEvent, PlannerStore, PlannerSummary, PlannerTask, TaskSpan, Todo,
     TodoSection, UpdateEpic, UpdateEvent, UpdateTask, UpdateTodo, UpdateWorkSession, WorkSession,
@@ -85,6 +85,32 @@ pub(crate) fn planner_summary(
     generation: String,
 ) -> CmdResult<PlannerSummary> {
     state.get_for(&generation)?.planner.summary()
+}
+
+/// The Board's columns with their card counts and work-in-progress limits.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_board_columns(
+    state: State<AppState>,
+    generation: String,
+) -> CmdResult<Vec<BoardColumn>> {
+    state.get_for(&generation)?.planner.board_columns()
+}
+
+/// Sets a Board column's limit, or removes it with `limit: null`.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn planner_set_column_limit(
+    app: AppHandle,
+    state: State<AppState>,
+    status: mosaic_core::planner::TaskStatus,
+    limit: Option<u32>,
+    generation: String,
+) -> CmdResult<Vec<BoardColumn>> {
+    let workspace = state.get_for(&generation)?;
+    let columns = workspace.planner.set_column_limit(status, limit)?;
+    changed(&app, &workspace, Vec::new())?;
+    Ok(columns)
 }
 
 #[tauri::command(async)]

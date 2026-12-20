@@ -16,6 +16,10 @@ export const commands = {
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
 	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
 	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),
+	/**  The Board's columns with their card counts and work-in-progress limits. */
+	plannerBoardColumns: (generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_board_columns", { generation }),
+	/**  Sets a Board column's limit, or removes it with `limit: null`. */
+	plannerSetColumnLimit: (status: TaskStatus, limit: number | null, generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_set_column_limit", { status, limit, generation }),
 	plannerActivity: (entityKind: string, entityId: string, generation: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId, generation }),
 	plannerEpics: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed, generation }),
 	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
@@ -463,6 +467,22 @@ export type Backlink = {
 	/**  The source line containing the link. */
 	context: string,
 	embed: boolean,
+};
+
+/**  One Board column: how many cards it holds and its work-in-progress limit. */
+export type BoardColumn = {
+	status: TaskStatus,
+	/**
+	 *  The cards in this column on the active Board, in every epic and whatever the app's search or
+	 *  filters show: top-level tasks that aren't archived or in Trash, nor in an archived or
+	 *  trashed epic. Subtasks are shown inside their task's card and don't count.
+	 */
+	tasks: number,
+	/**
+	 *  At most this many cards are meant to be in the column; `None`: no limit. Never enforced:
+	 *  moving a task into a full column works and the Board shows it as over its limit.
+	 */
+	limit: number | null,
 };
 
 export type CalendarRange = {

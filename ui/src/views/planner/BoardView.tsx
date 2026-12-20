@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import { Badge, Button, Notice, SegmentedControl, Select, TextField } from "../../design-system/components";
+import { Badge, Button, MenuButton, Notice, SegmentedControl, Select, TextField } from "../../design-system/components";
 import {
   BoardCard,
   BoardColumn,
@@ -55,6 +55,9 @@ import { announce, usePlannerAnnouncer } from "./plannerAnnouncer";
 import { ScheduleTaskDialog } from "./ScheduleTaskDialog";
 import { useBoardKeyboard, type BoardMove } from "./useBoardKeyboard";
 import { describeRepeat } from "./taskRepeat";
+import { BoardColumnLimit } from "./BoardColumnLimit";
+import { ColumnLimitDialog } from "./ColumnLimitDialog";
+import { boardColumnCounts, limitedColumnName, overLimitNote, type ColumnLimits } from "./boardLimits";
 import {
   boardSlices,
   descendantsFrom,
@@ -102,6 +105,8 @@ function AvailableBoardView() {
     [scheduling, setScheduling] = useState<PlannerTask | null>(null),
     [scheduledNotice, setScheduledNotice] = useState<string | null>(null),
     [columnPick, setColumnPick] = useState<{ title: string; tasks: PlannerTask[] } | null>(null),
+    [limits, setLimits] = useState<ColumnLimits>({}),
+    [limitDialog, setLimitDialog] = useState<PlannerTaskStatus | null>(null),
     [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null);
   const {
     draggedId,
@@ -183,7 +188,8 @@ function AvailableBoardView() {
   const epicReturn = useRef<HTMLElement | null>(null),
     scheduleReturn = useRef<HTMLElement | null>(null),
     historyReturn = useRef<HTMLElement | null>(null),
-    columnReturn = useRef<HTMLElement | null>(null);
+    columnReturn = useRef<HTMLElement | null>(null),
+    limitReturn = useRef<HTMLElement | null>(null);
   const retryFocus = useRef(false),
     retryTask = useRef<string | null>(null),
     boardHeading = useRef<HTMLHeadingElement>(null),
@@ -217,9 +223,10 @@ function AvailableBoardView() {
         const nextSummary = await api.plannerSummary();
         const historical = lifecycle !== "active",
           trashed = lifecycle === "trash",
-          [rawEpics, rawTasks] = await Promise.all([
+          [rawEpics, rawTasks, columns] = await Promise.all([
             api.plannerEpics(historical, trashed),
             api.plannerTasks(historical, trashed),
+            api.plannerBoardColumns(),
           ]),
           { epics: nextEpics, tasks: nextTasks } = boardSlices(rawEpics, rawTasks, lifecycle);
         if (!valid()) return;
@@ -227,6 +234,9 @@ function AvailableBoardView() {
         setSummary(nextSummary);
         setEpics(nextEpics);
         setTasks(nextTasks);
+        setLimits(
+          Object.fromEntries(columns.flatMap((column) => (column.limit ? [[column.status, column.limit]] : []))),
+        );
         useBoardViews.getState().setEpicNames(Object.fromEntries(rawEpics.map((item) => [item.id, item.title])));
         const wanted = takeBoardTask() ?? (lifecycle === "active" ? heldTask.current : null) ?? retry,
           requested = lifecycle === "active" ? nextTasks.find((item) => item.id === wanted) : undefined;
@@ -300,6 +310,10 @@ function AvailableBoardView() {
   const allLanes = useMemo(() => swimlanes(epics, tasks), [epics, tasks]);
   const hierarchy = useMemo(() => taskChildren(tasks), [tasks]);
   const lanes = filterLanes(allLanes, hierarchy, filters);
+  /** Each status's cards on the whole Board, for its limit: every lane, whatever the filters show. */
+  const columnCounts = useMemo(() => boardColumnCounts(allLanes), [allLanes]);
+  /** The archive and Deleted views have no limits: only the active Board's columns hold work. */
+  const limitOf = (status: PlannerTaskStatus) => (lifecycle === "active" ? limits[status] : undefined);
   const setTaskBusy = (id: string, on: boolean) =>
     setBusy((current) => {
       const next = new Set(current);
@@ -524,6 +538,12 @@ function AvailableBoardView() {
     cardTitle: (id) => tasks.find((item) => item.id === id)?.title ?? "The task",
     statusTitle: (status) => PLANNER_STATUSES.find((item) => item.id === status)?.title ?? status,
     laneTitle: (lane) => lanes.find((item) => laneKey(item.id) === lane)?.title ?? "another epic",
+    note: (intent) => {
+      const task = tasks.find((item) => item.id === intent.id);
+      if (intent.kind !== "status" || !task || task.status === intent.status) return "";
+      const title = PLANNER_STATUSES.find((item) => item.id === intent.status)?.title ?? intent.status;
+      return overLimitNote(title, columnCounts[intent.status], limitOf(intent.status));
+    },
   });
   const schedule = (task: PlannerTask, from: HTMLElement | null) => {
     scheduleReturn.current = from;
@@ -999,28 +1019,49 @@ function AvailableBoardView() {
                       <BoardGrid label={`${lane.title} tasks`}>
                         {PLANNER_STATUSES.map((status) => {
                           const target = `${key}:${status.id}`,
-                            columnTasks = lane.tasks.filter((task) => task.status === status.id);
+                            columnTasks = lane.tasks.filter((task) => task.status === status.id),
+                            limit = limitOf(status.id),
+                            onBoard = columnCounts[status.id];
                           return (
                             <BoardColumn
                               key={status.id}
                               title={status.title}
-                              label={`${lane.title}: ${status.title}`}
+                              label={`${lane.title}: ${
+                                limit === undefined ? status.title : limitedColumnName(status.title, onBoard, limit)
+                              }`}
                               headingLevel={3}
                               count={columnTasks.length}
+                              countBadge={
+                                limit === undefined ? undefined : <BoardColumnLimit count={onBoard} limit={limit} />
+                              }
                               dropTarget={dropTarget === target}
                               actions={
-                                lifecycle === "active" && columnTasks.length > 0 ? (
-                                  <Button
-                                    className="board-column-select"
-                                    aria-label={`Select tasks in ${lane.title}: ${status.title}`}
-                                    title="Select tasks to archive or add to your to-do list"
-                                    onClick={(event) => {
-                                      columnReturn.current = event.currentTarget;
-                                      setColumnPick({ title: `${lane.title}: ${status.title}`, tasks: columnTasks });
-                                    }}
-                                  >
-                                    Select…
-                                  </Button>
+                                lifecycle === "active" ? (
+                                  <>
+                                    {columnTasks.length > 0 && (
+                                      <Button
+                                        className="board-column-select"
+                                        aria-label={`Select tasks in ${lane.title}: ${status.title}`}
+                                        title="Select tasks to archive or add to your to-do list"
+                                        onClick={(event) => {
+                                          columnReturn.current = event.currentTarget;
+                                          setColumnPick({
+                                            title: `${lane.title}: ${status.title}`,
+                                            tasks: columnTasks,
+                                          });
+                                        }}
+                                      >
+                                        Select…
+                                      </Button>
+                                    )}
+                                    <ColumnMenu
+                                      name={`${lane.title}: ${status.title}`}
+                                      onSetLimit={() => {
+                                        limitReturn.current = document.activeElement as HTMLElement | null;
+                                        setLimitDialog(status.id);
+                                      }}
+                                    />
+                                  </>
                                 ) : undefined
                               }
                               onDragOver={(event) => {
@@ -1154,6 +1195,28 @@ function AvailableBoardView() {
           returnFocusRef={columnReturn}
         />
       )}
+      {limitDialog && (
+        <ColumnLimitDialog
+          key={limitDialog}
+          status={limitDialog}
+          title={PLANNER_STATUSES.find((item) => item.id === limitDialog)?.title ?? limitDialog}
+          limit={limits[limitDialog]}
+          count={columnCounts[limitDialog]}
+          returnFocusRef={limitReturn}
+          onClose={() => setLimitDialog(null)}
+          onSaved={(limit) => {
+            const title = PLANNER_STATUSES.find((item) => item.id === limitDialog)?.title ?? limitDialog;
+            setLimits((current) => ({ ...current, [limitDialog]: limit ?? undefined }));
+            setLimitDialog(null);
+            void load();
+            // Said once the dialog has closed: while it is open, the rest of the page is silent.
+            setTimeout(
+              () => announce(limit === null ? `Removed the limit on ${title}.` : `${title} is limited to ${limit}.`),
+              0,
+            );
+          }}
+        />
+      )}
       {historyEpic && (
         <EpicHistoryDialog epic={historyEpic} onClose={() => setHistoryEpic(null)} returnFocusRef={historyReturn} />
       )}
@@ -1173,6 +1236,19 @@ function AvailableBoardView() {
         />
       )}
     </div>
+  );
+}
+
+/** A column's menu: "Set limit…" for the column's work-in-progress limit. */
+function ColumnMenu({ name, onSetLimit }: { name: string; onSetLimit(): void }) {
+  return (
+    <span className="board-column-menu">
+      <MenuButton
+        label="More"
+        ariaLabel={`More for ${name}`}
+        items={[{ id: "limit", label: "Set limit…", onSelect: onSetLimit }]}
+      />
+    </span>
   );
 }
 

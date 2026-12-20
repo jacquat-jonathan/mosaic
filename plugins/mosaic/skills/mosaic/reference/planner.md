@@ -71,6 +71,14 @@ epic's `expected_revision`. `archive_planner_epic`, `restore_planner_epic` and `
 are lifecycle steps like the task ones: archive before trashing, and archiving an epic leaves its
 tasks as they are.
 
+Each Board column (`new`, `blocked`, `in-progress`, `in-qa`, `done`) can have a work-in-progress
+limit, the same for everyone who opens the vault. `get_planner_summary` lists the `columns` with
+their `tasks` (the cards on the active Board: top-level tasks outside the archive and Trash, in every
+epic; subtasks are part of their task's card) and `limit` (`null`: none).
+`set_planner_column_limit` sets one (1 to 999) or removes it (`limit: null`). A limit never blocks:
+moving or creating a task in a full column works, and the Board shows the column over its limit.
+Mention it to the person when a move you make takes a column over.
+
 `get_planner_summary` returns the planner's `revision`, which rises with every change, and counts of
 epics, tasks, work sessions and events: compare revisions to see whether anything changed since you
 last looked. `list_planner_activity` is the activity feed for the whole planner, newest first, in

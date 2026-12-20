@@ -196,9 +196,11 @@ fn fixture() -> tempfile::TempDir {
 /// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
 /// costs, and `--tools` now lets a client list a third of this. Raised from 93,100 for
 /// `get_open_notes` and `open_in_app`, 1,067 bytes together: they let an agent act on "this note"
-/// and show its work, which no other tool does.) To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// and show its work, which no other tool does. Raised from 94,200 for `set_planner_column_limit`
+/// and the Board columns in `get_planner_summary`, 719 bytes together: the Board's WIP limits,
+/// which an agent can't read or set otherwise.) To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 94_200;
+const TOOL_LIST_BUDGET_BYTES: usize = 94_920;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -483,7 +485,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // number and the sizes in the README.
     for (set, count) in [
         ("notes", 53),
-        ("planner", 34),
+        ("planner", 35),
         ("calendar", 23),
         ("workflows", 8),
     ] {
@@ -4280,6 +4282,60 @@ fn files_under(dir: &std::path::Path) -> std::collections::BTreeSet<std::path::P
         }
     }
     found
+}
+
+/// An agent reads each Board column's cards and limit in the summary and sets a limit; a limit
+/// never stops a move, and an agent without `planner:` can't set one.
+#[test]
+fn agents_read_and_set_board_column_limits() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, columns) = c.call(
+        "set_planner_column_limit",
+        json!({ "status": "in-progress", "limit": 1 }),
+    );
+    assert!(!err, "{columns}");
+    assert_eq!(
+        columns[2],
+        json!({ "status": "in-progress", "tasks": 0, "limit": 1 })
+    );
+    for title in ["One", "Two"] {
+        let (err, task) = c.call(
+            "create_planner_task",
+            json!({ "title": title, "status": "in-progress" }),
+        );
+        assert!(!err, "{task}");
+    }
+    let (_, summary) = c.call("get_planner_summary", json!({}));
+    assert_eq!(summary["tasks"], 2, "{summary}");
+    assert_eq!(summary["columns"][2]["tasks"], 2, "{summary}");
+    assert_eq!(summary["columns"][2]["limit"], 1, "{summary}");
+    assert_eq!(summary["columns"][0]["limit"], Value::Null, "{summary}");
+    let (err, refused) = c.call(
+        "set_planner_column_limit",
+        json!({ "status": "done", "limit": 1000 }),
+    );
+    assert!(err);
+    assert_eq!(refused["code"], "invalid", "{refused}");
+    let (err, cleared) = c.call(
+        "set_planner_column_limit",
+        json!({ "status": "in-progress", "limit": null }),
+    );
+    assert!(!err);
+    assert_eq!(cleared[2]["limit"], Value::Null, "{cleared}");
+
+    let mut restricted = Client::start_restricted(
+        Some(dir.path()),
+        &dir.path().join(".test-settings"),
+        &dir.path().join(".test-cache"),
+        &["Daily"],
+    );
+    let (err, denied) = restricted.call(
+        "set_planner_column_limit",
+        json!({ "status": "new", "limit": 2 }),
+    );
+    assert!(err);
+    assert_eq!(denied["code"], "denied", "{denied}");
 }
 
 #[test]

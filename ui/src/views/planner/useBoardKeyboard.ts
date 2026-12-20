@@ -25,6 +25,8 @@ export function useBoardKeyboard<Status extends string>(options: {
   cardTitle(id: string): string;
   statusTitle(status: Status): string;
   laneTitle(lane: string): string;
+  /** What else a move does, said after it (a column now over its limit), or "". Asked before the move. */
+  note?(intent: BoardMove<Status>): string;
 }) {
   const latest = useRef(options);
   latest.current = options;
@@ -48,10 +50,11 @@ export function useBoardKeyboard<Status extends string>(options: {
           : intent.kind === "status"
             ? `${title} moved to ${statusTitle(intent.status)}${landing(from.lane, intent.status)}.`
             : `${title} moved to ${laneTitle(intent.lane)}, ${statusTitle(from.status)}${landing(intent.lane, from.status)}.`;
+    const note = latest.current.note?.(intent) ?? "";
     focus.keep(intent.id);
     try {
       // A failed move shows its reason in the Board's own alert.
-      if (await move(intent)) announce(said);
+      if (await move(intent)) announce(note ? `${said} ${note}` : said);
     } finally {
       focus.settle();
     }

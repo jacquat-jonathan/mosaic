@@ -727,6 +727,36 @@ fn any_tool_runs_from_the_terminal_and_its_errors_are_exit_codes() {
 }
 
 #[test]
+fn a_board_column_limit_is_set_shown_and_removed_from_the_terminal() {
+    let dir = fixture();
+    let v = dir.path();
+    for title in ["One", "Two"] {
+        let added = mosaic(v, &["board", "add", title, "--status", "in-progress"], None);
+        assert_eq!(added.code, 0, "{}", added.stderr);
+    }
+    let set = mosaic(v, &["board", "limit", "in-progress", "1"], None);
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    assert_eq!(set.stdout.trim(), "In progress: 2/1  over limit");
+    let board = mosaic(v, &["board"], None).stdout;
+    assert!(
+        board.starts_with("In progress  2/1  over limit\n"),
+        "{board}"
+    );
+    assert_eq!(
+        mosaic(v, &["board", "limit", "in-progress", "0"], None).code,
+        1
+    );
+    assert_eq!(
+        mosaic(v, &["board", "limit", "in-progress", "many"], None).code,
+        1
+    );
+    let cleared = mosaic(v, &["board", "limit", "in-progress", "none"], None);
+    assert_eq!(cleared.stdout.trim(), "In progress: no limit");
+    let board = mosaic(v, &["board"], None).stdout;
+    assert!(board.starts_with("In progress\n"), "{board}");
+}
+
+#[test]
 fn the_board_is_worked_from_the_terminal_by_the_start_of_an_id() {
     let dir = fixture();
     let v = dir.path();

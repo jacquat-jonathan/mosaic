@@ -165,8 +165,16 @@ const summary: PlannerSummary = {
   events: 0,
   is_empty: false,
 };
+/** The Board's columns as core returns them, with these limits. */
+const columns = (limits: Partial<Record<PlannerTask["status"], number>> = {}) =>
+  (["new", "blocked", "in-progress", "in-qa", "done"] as const).map((status) => ({
+    status,
+    tasks: 0,
+    limit: limits[status] ?? null,
+  }));
 const stubLoads = () => {
   vi.spyOn(api, "plannerSummary").mockResolvedValue(summary);
+  vi.spyOn(api, "plannerBoardColumns").mockResolvedValue(columns());
   vi.spyOn(api, "plannerEpics").mockImplementation(async (historical, trashed) => {
     if (!historical) return activeEpics;
     return trashed
@@ -1382,6 +1390,26 @@ describe("the Board from the keyboard", () => {
     expect(editor()).toBeNull();
   });
 
+  it("says when a move takes a column over its limit", async () => {
+    vi.mocked(api.plannerBoardColumns).mockResolvedValue(columns({ "in-progress": 1, blocked: 1 }));
+    await open();
+    act(() => card("k5").focus());
+    // Into an empty Blocked: at its limit, not over it.
+    press("ArrowRight", alt);
+    await moved(1);
+    expect(said()).toBe("Task k5 moved to Blocked, position 1 of 1.");
+    // In progress holds k4 already: k5 takes it over, and is moved all the same.
+    press("ArrowRight", alt);
+    await moved(2);
+    expect(move).toHaveBeenLastCalledWith("k5", expect.objectContaining({ status: "in-progress" }));
+    expect(said()).toBe("Task k5 moved to In progress, position 1 of 1. In progress is now over its limit of 1.");
+    // A reorder within a column changes no count.
+    act(() => card("k1").focus());
+    press("ArrowDown", alt);
+    await moved(3);
+    expect(said()).toBe("Task k1 moved to position 2 of 3 in New.");
+  });
+
   it("moves a card to the lane above or below with Alt, Shift and the arrows, opening a closed lane", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Collapse Epic e2" }));
@@ -1494,5 +1522,101 @@ describe("the Board from the keyboard", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Schedule…" }));
     expect(screen.getByRole("dialog", { name: "Schedule “Child of k1”" })).toBeTruthy();
     useUi.setState({ menu: null });
+  });
+});
+
+describe("work-in-progress limits on the Board's columns", () => {
+  const region = (name: string) => screen.queryByRole("region", { name });
+  const badge = (name: string) => region(name)?.querySelector(".board-column-limit") ?? null;
+  // In progress: t2 (Epic e2) and t6 (Epic e1). New: t1, whose subtask t4 is part of its card. Done: t3.
+  const tasks = [...activeTasks, task("t6", "in-progress")];
+  beforeEach(() =>
+    vi
+      .mocked(api.plannerTasks)
+      .mockImplementation(async (historical) =>
+        historical ? [task("archived-task", "in-progress", { epic_id: "archived", archived_at: "2026-10-02" })] : tasks,
+      ),
+  );
+
+  it("shows the count on the whole Board against the limit, full, and over the limit in words in every lane", async () => {
+    vi.mocked(api.plannerBoardColumns).mockResolvedValue(columns({ new: 1, "in-progress": 1, done: 3 }));
+    render(<BoardView />);
+    await screen.findByText("Task t6");
+    for (const lane of ["Epic e1", "Epic e2", "Unassigned"]) {
+      const over = badge(`${lane}: In progress, 2 tasks, limit 1, over limit`);
+      expect(over?.getAttribute("data-state")).toBe("over");
+      expect(over?.textContent).toBe("2 / 1Over limit");
+      expect(over?.querySelector("svg")).toBeTruthy();
+      // A subtask isn't a card: New holds one.
+      expect(badge(`${lane}: New, 1 task, limit 1, full`)?.textContent).toBe("1 / 1Full");
+      expect(badge(`${lane}: Done, 1 task, limit 3`)?.textContent).toBe("1 / 3");
+      // No limit: the lane's own count, as before.
+      expect(region(`${lane}: Blocked`)?.querySelector(".mds-badge")?.textContent).toBe("0");
+    }
+    expect(region("Epic e1: In progress, 2 tasks, limit 1, over limit")?.querySelector(".mds-badge")).toBeNull();
+  });
+
+  it("counts the work, not what the search, the filters or a saved view show", async () => {
+    vi.mocked(api.plannerBoardColumns).mockResolvedValue(columns({ "in-progress": 1 }));
+    render(<BoardView />);
+    await screen.findByText("Task t6");
+    act(() => useBoardViews.getState().setFilters({ search: "Task t2" }));
+    await waitFor(() => expect(screen.queryByText("Task t6")).toBeNull());
+    expect(badge("Epic e2: In progress, 2 tasks, limit 1, over limit")?.textContent).toBe("2 / 1Over limit");
+    act(() => useBoardViews.getState().setFilters({ search: "", epic: "e2", status: "in-progress" }));
+    await waitFor(() => expect(region("Epic e1: In progress, 2 tasks, limit 1, over limit")).toBeNull());
+    expect(badge("Epic e2: In progress, 2 tasks, limit 1, over limit")).toBeTruthy();
+  });
+
+  it("has no limits or column menus in the archive", async () => {
+    vi.mocked(api.plannerBoardColumns).mockResolvedValue(columns({ "in-progress": 1 }));
+    render(<BoardView />);
+    await screen.findByText("Task t6");
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    await screen.findByText("Task archived-task");
+    expect(document.querySelector(".board-column-limit")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^More for / })).toBeNull();
+    expect(region("Epic archived: In progress")).toBeTruthy();
+  });
+
+  it("sets a limit from the column's menu, refusing what isn't a whole number, and removes it", async () => {
+    const set = vi.spyOn(api, "plannerSetColumnLimit").mockResolvedValue(columns());
+    render(<BoardView />);
+    await screen.findByText("Task t6");
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: "More for Epic e2: In progress" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: "Set limit…" }));
+    const dialog = screen.getByRole("dialog", { name: "Limit for In progress" });
+    expect(dialog.textContent).toContain("It holds 2 now.");
+    const field = within(dialog).getByRole("spinbutton", { name: "Limit" });
+    // No limit yet: nothing to remove.
+    expect(within(dialog).queryByRole("button", { name: "Remove limit" })).toBeNull();
+    for (const wrong of ["0", "2.5", "1000"]) {
+      await user.clear(field);
+      await user.type(field, `${wrong}{Enter}`);
+      expect(within(dialog).getByText("Enter a whole number from 1 to 999.")).toBeTruthy();
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+    }
+    expect(set).not.toHaveBeenCalled();
+    await user.clear(field);
+    await user.type(field, "4");
+    vi.mocked(api.plannerBoardColumns).mockResolvedValue(columns({ "in-progress": 4 }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(set).toHaveBeenCalledWith("in-progress", 4, expect.any(String));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("region", { name: "Epic e2: In progress, 2 tasks, limit 4" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: "Set limit…" }));
+    const again = screen.getByRole("dialog", { name: "Limit for In progress" });
+    expect((within(again).getByRole("spinbutton", { name: "Limit" }) as HTMLInputElement).value).toBe("4");
+    vi.mocked(api.plannerBoardColumns).mockResolvedValue(columns());
+    await user.click(within(again).getByRole("button", { name: "Remove limit" }));
+    expect(set).toHaveBeenLastCalledWith("in-progress", null, expect.any(String));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("region", { name: "Epic e2: In progress" })).toBeTruthy();
+    expect(document.querySelector(".board-column-limit")).toBeNull();
   });
 });

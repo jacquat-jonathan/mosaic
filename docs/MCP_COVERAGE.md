@@ -293,6 +293,8 @@ names in Notes are proposals for the slice, not commitments.
 | `days` | `tasks_by_day` | |
 | `carry_over` | `carry_over` | |
 | `planner_summary` | `get_planner_summary` | |
+| `planner_board_columns` | `get_planner_summary` | its `columns`: each Board column's cards and work-in-progress limit |
+| `planner_set_column_limit` | `set_planner_column_limit` | null `limit` removes it |
 | `planner_activity` | `list_planner_activity` | also the planner-wide feed, newest first and paged; one task's whole history is `planner_task_history` |
 | `planner_epics` | `list_planner_epics` | |
 | `planner_tasks` | `list_planner_tasks`, `get_planner_task` | |
@@ -582,6 +584,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `resume_agents` | `mosaic call` (workflows are run and paused from the app) |
 | `run_agent` | `mosaic call` (workflows are run and paused from the app) |
 | `search` | `mosaic search` |
+| `set_planner_column_limit` | `mosaic board limit` |
 | `set_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_task` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |

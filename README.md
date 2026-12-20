@@ -57,7 +57,9 @@ Links you click open in your browser.
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
   events (change or delete one occurrence, that one and the following ones, or the entire series),
   import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
-  separate from planner tasks. Both work without a mouse: see
+  separate from planner tasks. Each Board column can have a work-in-progress limit, shared by
+  everyone who opens the vault: its header shows `3 / 5`, and says **Full** or **Over limit**
+  (moving a card in is never blocked). Both work without a mouse: see
   [Calendar and Board from the keyboard](#calendar-and-board-from-the-keyboard).
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
@@ -307,7 +309,8 @@ The server's tools (a test checks this list against the server):
   `move_planner_task`, `complete_planner_task`, `reopen_planner_task`, `archive_planner_task`,
   `restore_planner_task`, `trash_planner_task`, `set_planner_task_reminder`,
   `clear_planner_task_reminder`, `add_planner_task_dependency`, `remove_planner_task_dependency`
-  (one task waits on another), `export_planner` (the backup as JSON or CSV, returned in pages).
+  (one task waits on another), `set_planner_column_limit` (a Board column's work-in-progress limit;
+  `get_planner_summary` lists each column's cards and limit), `export_planner` (the backup as JSON or CSV, returned in pages).
 - To-do list (the person's list of what to do next, revision-safe): `list_planner_todos`,
   `add_planner_todo` (text or a Board task, optionally with a reminder), `update_planner_todo`,
   `complete_planner_todo`, `reopen_planner_todo`, `remove_planner_todo`, `move_planner_todo`,
@@ -342,9 +345,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 34 tools,
+  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 35 tools,
   31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 25 KB) and `workflows` (8 tools, 5 KB),
-  against 115 tools and 94 KB for everything. The switches under **AI › Connections** add the flag
+  against 116 tools and 95 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -378,6 +381,7 @@ mosaic template render Meetings/Retro.md  # preview without creating a file
 mosaic note create Meetings/Retro.md      # create using its default; --template <path> or --blank to override
 mosaic board                              # the Board's open tasks by column; `board add "Write report" --due 2026-12-24`
 mosaic board done 1a2b3c4d                # ids can be shortened to their start; also: show, move, reopen, epics
+mosaic board limit in-progress 5          # a column's work-in-progress limit (`none` removes it); `mosaic board` shows `2/5`
 mosaic todo add Call the bank             # the to-do list; also: done, reopen, remove
 mosaic calendar                           # this week's events, scheduled work and due dates
 mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an all-day event; `calendar export -o events.ics`

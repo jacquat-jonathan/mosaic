@@ -62,6 +62,8 @@ class MockState {
   readonly plannerTasks: PlannerTask[] = [];
   readonly plannerTodos: PlannerTodo[] = [];
   readonly plannerTodoSections: PlannerTodoSection[] = [];
+  /** The Board's work-in-progress limits by status, like core's `board_columns` table. */
+  readonly plannerColumnLimits = new Map<string, number>();
   readonly importedIcal = new Set<string>();
   readonly mockCalendarSubscriptions: CalendarSubscription[] = [
     {

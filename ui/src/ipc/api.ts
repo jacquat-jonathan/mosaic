@@ -25,6 +25,7 @@ import type {
   IcalImportPreview,
   MovePlannerTask,
   PlannerChanged,
+  PlannerTaskStatus,
   UpdatePlannerEpic,
   UpdatePlannerEvent,
   UpdatePlannerTask,
@@ -215,6 +216,9 @@ export const api = {
     generation = sessionGeneration(),
   ) => cmd.setTaskWorkflow(path, line, text, expectedState, next, generation),
   plannerSummary: (generation = sessionGeneration()) => cmd.plannerSummary(generation),
+  plannerBoardColumns: (generation = sessionGeneration()) => cmd.plannerBoardColumns(generation),
+  plannerSetColumnLimit: (status: PlannerTaskStatus, limit: number | null, generation = sessionGeneration()) =>
+    cmd.plannerSetColumnLimit(status, limit, generation),
   plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string, generation = sessionGeneration()) =>
     cmd.plannerActivity(entityKind, entityId, generation),
   plannerEpics: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>

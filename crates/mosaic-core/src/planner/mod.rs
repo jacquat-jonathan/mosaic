@@ -1,6 +1,8 @@
 //! Independent per-vault planning data. Markdown checkboxes remain note content; this module owns
 //! epics, tasks, work sessions and their activity history in `<vault>/.mosaic/planner.sqlite3`.
 
+mod board;
+pub use board::{BoardColumn, MAX_COLUMN_LIMIT, status_title};
 mod calendar;
 mod epics;
 mod export;

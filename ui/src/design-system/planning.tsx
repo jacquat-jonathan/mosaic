@@ -23,6 +23,7 @@ export function BoardColumn({
   label,
   headingLevel = 4,
   actions,
+  countBadge,
   ...dropEvents
 }: {
   title: string;
@@ -33,6 +34,8 @@ export function BoardColumn({
   headingLevel?: 3 | 4;
   /** Controls shown in the column header after the count. */
   actions?: ReactNode;
+  /** Shown in place of the count badge, such as a count against a limit. */
+  countBadge?: ReactNode;
 } & Pick<HTMLAttributes<HTMLElement>, "onDragOver" | "onDragLeave" | "onDrop">) {
   const id = useId();
   const Heading = headingLevel === 3 ? "h3" : "h4";
@@ -46,7 +49,7 @@ export function BoardColumn({
     >
       <header>
         <Heading id={id}>{title}</Heading>
-        <Badge aria-label={`${count} tasks`}>{count}</Badge>
+        {countBadge ?? <Badge aria-label={`${count} tasks`}>{count}</Badge>}
         {actions}
       </header>
       <div className="mds-board-column-body">{children}</div>

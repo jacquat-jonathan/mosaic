@@ -73,6 +73,36 @@ pub enum BoardCmd {
     Reopen { id: String },
     /// List the epics.
     Epics,
+    /// Set a column's work-in-progress limit, or `none` to remove it. Never a block: tasks can
+    /// still be moved into a full column, which `mosaic board` then marks over its limit.
+    Limit {
+        #[arg(value_enum)]
+        column: LimitColumn,
+        /// A whole number from 1 to 999, or `none`.
+        limit: String,
+    },
+}
+
+/// Every Board column, for `board limit`.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum LimitColumn {
+    New,
+    Blocked,
+    InProgress,
+    InQa,
+    Done,
+}
+
+impl LimitColumn {
+    fn name(self) -> &'static str {
+        match self {
+            LimitColumn::New => "new",
+            LimitColumn::Blocked => "blocked",
+            LimitColumn::InProgress => "in-progress",
+            LimitColumn::InQa => "in-qa",
+            LimitColumn::Done => "done",
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -402,7 +432,44 @@ async fn board(server: &mut Local, action: Option<BoardCmd>, all: bool, out: &Ou
         None => {
             let tasks = tasks(server, all).await?;
             let epics = epics(server, true).await?;
-            out.show(&Value::Array(tasks), |tasks| board_view(tasks, &epics, all))
+            let columns =
+                list(server.call("get_planner_summary", json!({})).await?["columns"].clone());
+            out.show(&Value::Array(tasks), |tasks| {
+                board_view(tasks, &epics, &columns, all)
+            })
+        }
+        Some(BoardCmd::Limit { column, limit }) => {
+            let limit = match limit.trim() {
+                "none" => Value::Null,
+                given => json!(given.parse::<u32>().map_err(|_| anyhow::anyhow!(
+                    "the limit is a whole number from 1 to 999, or `none` to remove it"
+                ))?),
+            };
+            let columns = server
+                .call(
+                    "set_planner_column_limit",
+                    json!({ "status": column.name(), "limit": limit }),
+                )
+                .await?;
+            out.show(&columns, |columns| {
+                let set = list(columns.clone())
+                    .into_iter()
+                    .find(|c| c["status"] == column.name())
+                    .unwrap_or_default();
+                let name = self::column(&set["status"]);
+                match set["limit"].as_u64() {
+                    Some(limit) => format!(
+                        "{name}: {}{}",
+                        limit_label(&set),
+                        if set["tasks"].as_u64() > Some(limit) {
+                            "  over limit"
+                        } else {
+                            ""
+                        }
+                    ),
+                    None => format!("{name}: no limit"),
+                }
+            })
         }
         Some(BoardCmd::Show { id }) => {
             let all_tasks = tasks(server, true).await?;
@@ -544,20 +611,45 @@ fn epic_title<'a>(epics: &'a [Value], id: &Value) -> Option<&'a str> {
         .and_then(|e| e["title"].as_str())
 }
 
-/// The Board as columns of one-line tasks. Done tasks are listed only with `--all`.
-fn board_view(tasks: &Value, epics: &[Value], all: bool) -> String {
+/// `3/5`: a column's cards on the Board and its limit.
+fn limit_label(column: &Value) -> String {
+    format!(
+        "{}/{}",
+        column["tasks"].as_u64().unwrap_or(0),
+        column["limit"].as_u64().unwrap_or(0)
+    )
+}
+
+/// The Board as columns of one-line tasks. Done tasks are listed only with `--all`. A column with
+/// a limit (`columns`, from `get_planner_summary`) shows its cards on the Board against it, and
+/// says when it is over, also when nothing in it is listed.
+fn board_view(tasks: &Value, epics: &[Value], columns: &[Value], all: bool) -> String {
     let tasks = list(tasks.clone());
     let mut out = Vec::new();
     for (key, name) in COLUMNS {
         if key == "done" && !all {
             continue;
         }
+        let limited = columns
+            .iter()
+            .find(|c| c["status"] == key && c["limit"].is_u64());
         let mut rows: Vec<&Value> = tasks.iter().filter(|t| t["status"] == key).collect();
-        if rows.is_empty() {
+        if rows.is_empty() && limited.is_none() {
             continue;
         }
         rows.sort_by_key(|t| t["position"].as_i64().unwrap_or(0));
-        out.push(name.to_string());
+        out.push(match limited {
+            Some(column) => format!(
+                "{name}  {}{}",
+                limit_label(column),
+                if column["tasks"].as_u64() > column["limit"].as_u64() {
+                    "  over limit"
+                } else {
+                    ""
+                }
+            ),
+            None => name.to_string(),
+        });
         for task in rows {
             let mut line = format!(
                 "  {}  {}{}",
@@ -1163,13 +1255,31 @@ mod tests {
             { "id": "33333333-c", "title": "Ship", "status": "done", "position": 1 },
         ]);
         let epics = vec![json!({ "id": "e1", "title": "Launch" })];
-        let open = board_view(&tasks, &epics, false);
+        let open = board_view(&tasks, &epics, &[], false);
         assert_eq!(
             open,
             "In progress\n  11111111  Write  · due 2026-12-24  · Launch\nNew\n  22222222  Plan"
         );
-        assert!(board_view(&tasks, &epics, true).ends_with("Done\n  33333333  Ship"));
-        assert!(board_view(&json!([]), &epics, false).starts_with("No open tasks"));
+        assert!(board_view(&tasks, &epics, &[], true).ends_with("Done\n  33333333  Ship"));
+        assert!(board_view(&json!([]), &epics, &[], false).starts_with("No open tasks"));
+    }
+
+    #[test]
+    fn the_board_shows_column_limits_and_marks_a_column_over_its_limit() {
+        let tasks = json!([
+            { "id": "11111111-a", "title": "Write", "status": "in-progress", "position": 1 },
+            { "id": "22222222-b", "title": "Plan", "status": "new", "position": 1 },
+        ]);
+        let columns = vec![
+            json!({ "status": "new", "tasks": 1, "limit": 3 }),
+            json!({ "status": "in-progress", "tasks": 2, "limit": 1 }),
+            json!({ "status": "in-qa", "tasks": 0, "limit": 2 }),
+            json!({ "status": "blocked", "tasks": 0, "limit": null }),
+        ];
+        assert_eq!(
+            board_view(&tasks, &[], &columns, false),
+            "In progress  2/1  over limit\n  11111111  Write\nIn QA  0/2\nNew  1/3\n  22222222  Plan"
+        );
     }
 
     #[test]

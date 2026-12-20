@@ -60,6 +60,11 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .restore_task(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        "planner_board_columns" => json!(ws.planner.board_columns()?),
+        "planner_set_column_limit" => json!(ws.planner.set_column_limit(
+            serde_json::from_value(a["status"].clone()).unwrap(),
+            serde_json::from_value(a["limit"].clone()).unwrap()
+        )?),
         "planner_epics" => json!(ws.planner.epics(
             a["includeArchived"].as_bool().unwrap_or(false),
             a["includeTrashed"].as_bool().unwrap_or(false)

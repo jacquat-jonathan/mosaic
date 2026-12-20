@@ -43,7 +43,7 @@ export function plannerChanged(ids: string[]) {
   emit("planner-changed", { root: M.mockRoot, revision: M.plannerRevision, affected_ids: ids });
 }
 export function plannerRecord(
-  entity_kind: "epic" | "task" | "event",
+  entity_kind: "epic" | "task" | "event" | "board_column",
   entity_id: string,
   action: string,
   summary: string,

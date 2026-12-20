@@ -55,6 +55,14 @@ struct PlannerListArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PlannerColumnLimitArgs {
+    status: PlannerTaskStatusArg,
+    /// 1 to 999, or null.
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlannerTaskIdArgs {
     /// Planner task UUID, obtained from list_planner_tasks.
     id: String,
@@ -1417,7 +1425,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner at a glance: its revision (it rises with every planner change, so a changed revision means something changed since your last read), schema version, how many epics, tasks, work sessions and calendar events it holds (archived and trashed included), and whether it is empty.",
+        description = "The planner at a glance: its revision (it rises with every planner change, so a changed revision means something changed since your last read), schema version, how many epics, tasks, work sessions and calendar events it holds (archived and trashed included), whether it is empty, and each Board column's card count and WIP limit.",
         annotations(
             title = "Get planner summary",
             read_only_hint = true,
@@ -1427,7 +1435,32 @@ impl MosaicMcp {
         )
     )]
     async fn get_planner_summary(&self) -> ToolResult {
-        self.ws().planner.summary().map_err(err).and_then(ok)
+        let planner = &self.ws().planner;
+        let mut summary =
+            serde_json::to_value(planner.summary().map_err(err)?).map_err(|e| e.to_string())?;
+        summary["columns"] = serde_json::json!(planner.board_columns().map_err(err)?);
+        ok(summary)
+    }
+
+    #[tool(
+        description = "Set or remove (null) a Board column's WIP limit. Never a block: moves into a full column still work. Returns every column. Refused (code denied) when you are restricted to certain folders without `planner:`.",
+        annotations(
+            title = "Set planner column limit",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_planner_column_limit(
+        &self,
+        Parameters(a): Parameters<PlannerColumnLimitArgs>,
+    ) -> ToolResult {
+        self.ws()
+            .planner
+            .set_column_limit(a.status.into(), a.limit)
+            .map_err(err)
+            .and_then(ok)
     }
 
     #[tool(

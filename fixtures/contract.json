@@ -7415,6 +7415,263 @@
           ]
         }
       ]
+    },
+    {
+      "name": "a Board column's limit is set, read back, refused when invalid and removed, and counts only cards",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "First",
+              "description": "",
+              "status": "in-progress",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          },
+          "save": "first"
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "Second",
+              "description": "",
+              "status": "in-progress",
+              "epic_id": null,
+              "parent_id": null,
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          }
+        },
+        {
+          "cmd": "planner_create_task",
+          "args": {
+            "input": {
+              "title": "A subtask",
+              "description": "",
+              "status": "in-progress",
+              "epic_id": null,
+              "parent_id": "$saved.first.id",
+              "due_date": null,
+              "estimate_minutes": null
+            }
+          }
+        },
+        {
+          "cmd": "planner_board_columns",
+          "args": {},
+          "result": [
+            {
+              "status": "new",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "blocked",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "in-progress",
+              "tasks": 2,
+              "limit": null
+            },
+            {
+              "status": "in-qa",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "done",
+              "tasks": 0,
+              "limit": null
+            }
+          ]
+        },
+        {
+          "cmd": "planner_set_column_limit",
+          "args": {
+            "status": "in-progress",
+            "limit": 1
+          },
+          "result": [
+            {
+              "status": "new",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "blocked",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "in-progress",
+              "tasks": 2,
+              "limit": 1
+            },
+            {
+              "status": "in-qa",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "done",
+              "tasks": 0,
+              "limit": null
+            }
+          ]
+        },
+        {
+          "cmd": "planner_board_columns",
+          "args": {},
+          "result": [
+            {
+              "status": "new",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "blocked",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "in-progress",
+              "tasks": 2,
+              "limit": 1
+            },
+            {
+              "status": "in-qa",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "done",
+              "tasks": 0,
+              "limit": null
+            }
+          ]
+        },
+        {
+          "cmd": "planner_set_column_limit",
+          "args": {
+            "status": "in-progress",
+            "limit": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_set_column_limit",
+          "args": {
+            "status": "done",
+            "limit": 1000
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "planner_board_columns",
+          "args": {},
+          "result": [
+            {
+              "status": "new",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "blocked",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "in-progress",
+              "tasks": 2,
+              "limit": 1
+            },
+            {
+              "status": "in-qa",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "done",
+              "tasks": 0,
+              "limit": null
+            }
+          ]
+        },
+        {
+          "cmd": "planner_set_column_limit",
+          "args": {
+            "status": "in-progress",
+            "limit": null
+          },
+          "result": [
+            {
+              "status": "new",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "blocked",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "in-progress",
+              "tasks": 2,
+              "limit": null
+            },
+            {
+              "status": "in-qa",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "done",
+              "tasks": 0,
+              "limit": null
+            }
+          ]
+        },
+        {
+          "cmd": "planner_board_columns",
+          "args": {},
+          "result": [
+            {
+              "status": "new",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "blocked",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "in-progress",
+              "tasks": 2,
+              "limit": null
+            },
+            {
+              "status": "in-qa",
+              "tasks": 0,
+              "limit": null
+            },
+            {
+              "status": "done",
+              "tasks": 0,
+              "limit": null
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,53 @@
+/* A Board column's work-in-progress limit: its header count and the dialog that sets it. */
+.mosaic-ds .board-column-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  margin-left: auto;
+  padding: var(--mds-space-1) var(--mds-space-4);
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-control);
+  background: var(--mds-surface-subtle);
+  color: var(--mds-text-muted);
+  font-size: var(--mds-text-small);
+  white-space: nowrap;
+}
+.mosaic-ds .board-column-limit-count {
+  font-variant-numeric: tabular-nums;
+}
+.mosaic-ds .board-column-limit[data-state="full"] {
+  color: var(--mds-text);
+  background: var(--mds-surface);
+}
+.mosaic-ds .board-column-limit[data-state="over"] {
+  color: var(--mds-text);
+  background: var(--mds-error-surface);
+  border-color: var(--mds-danger);
+  font-weight: var(--mds-weight-strong);
+}
+.mosaic-ds .board-column-limit[data-state="over"] svg {
+  flex: none;
+  color: var(--mds-danger);
+}
+/* The header wraps its controls under the title rather than squeezing a narrow column. */
+.mosaic-ds.board-design .mds-board-column > header {
+  flex-wrap: wrap;
+}
+.column-limit-scope .column-limit-form {
+  display: grid;
+  gap: var(--mds-space-5);
+}
+.column-limit-scope .column-limit-remove {
+  margin-right: auto;
+}
+/* The column's "More" menu, as light as its "Select…" button beside it. */
+.mosaic-ds.board-design .board-column-menu .mds-menu-anchor > .mds-button {
+  min-height: 0;
+  padding: var(--mds-space-1) var(--mds-space-3);
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--mds-text-small);
+}
+.mosaic-ds.board-design .board-column-menu .mds-menu-anchor > .mds-button:hover {
+  background: var(--mds-surface-hover);
+}

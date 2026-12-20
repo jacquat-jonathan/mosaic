@@ -15,6 +15,7 @@ publishing; a browser mock is useful evidence, but does not replace native file 
 | Confirm planner recovery | The last valid backup becomes active, the damaged database is retained as `planner-corrupt-<timestamp>.sqlite3`, and Markdown is untouched | Core recovery test plus native confirmation flow |
 | Copy a closed vault | Planner objects and activity history travel with the copy | `a_closed_vault_copy_keeps_planner_content_and_history` |
 | Open a planner from before task dependencies (schema v6) | Dependencies and repeat rules are added once, existing tasks are unchanged, and a second process finding the migration done skips it | `v7_adds_dependencies_and_repeats_to_a_v6_planner_once` |
+| Open a planner with Board column limits in Mosaic 1.2.0 | The limits live in an additive `board_columns` table made with the first limit, without a schema bump: 1.2.0 opens the schema-7 planner, its writes leave the limits alone, and a later version shows them again | `limits_keep_the_planner_readable_and_writable_by_mosaic_1_2_0` |
 | CLI/MCP note-task workflows | `query task:…`, `days` and `carry-over` retain their pre-planner behavior | Full Rust regression suite |
 
 ## Performance budgets
@@ -52,6 +53,9 @@ to catch accidental quadratic queries.
   into a Calendar pane has a keyboard equivalent: **Schedule…** in the card's menu, or S on the card,
   asks for the day and time; in the Calendar's Open tasks tray a task's button schedules it and S
   asks the same question.
+- A Board column over its work-in-progress limit says **Over limit** with an icon as well as the
+  error colours, and its name says it ("In progress, 6 tasks, limit 5, over limit"); a keyboard move
+  that takes a column over adds that to its announcement. A limit never blocks a move.
 - Status is never conveyed only by epic color: labels, lifecycle text, task state and event source are
   present in text.
 - Dialogs have accessible names, labelled close buttons and in-app confirmations for destructive or

@@ -1,0 +1,117 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { calendarSync, onCalendarSyncChanged, type SyncEventView, type SyncOverview } from "../../ipc/calendarSync";
+import { onPlannerReload } from "../../state/plannerChanges";
+import { sentence } from "../calendarAccounts/words";
+
+/** A synced calendar the event editor can put an event into, or show as an event's calendar. */
+export interface SyncedCalendarChoice {
+  id: string;
+  /** "Personal (iCloud)": the calendar's name and its account's. */
+  label: string;
+  /** Events can be added from Mosaic: it is being synced and neither side made it read-only. */
+  writable: boolean;
+}
+
+export interface CalendarSyncState {
+  calendars: SyncedCalendarChoice[];
+  /** What sync knows of an event of this vault, by the event's id. */
+  info(eventId: string | null | undefined): SyncEventView | null;
+  /** What needs the person in Settings › Calendar accounts, one sentence each. */
+  attention: string[];
+  /** Reads the accounts and the events' sync state again. */
+  reload(): void;
+}
+
+const plural = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
+
+/** What the calendar view says above the grid, from the accounts as they are. */
+export function syncAttention(overview: SyncOverview | null): string[] {
+  if (!overview?.accounts.length) return [];
+  if (overview.vault_copy) return [sentence(overview.vault_copy_message)];
+  const out: string[] = [];
+  for (const account of overview.accounts) {
+    if (account.status === "needs_credentials")
+      out.push(
+        `“${account.name}” is not syncing: ${account.kind === "google" ? "it needs you to sign in again" : "it needs a new password"}.`,
+      );
+    for (const calendar of account.calendars)
+      if (calendar.needs_confirmation)
+        out.push(
+          `Sync of “${calendar.name}” stopped before deleting ${plural(calendar.needs_confirmation.deletions, "event", "events")}. Nothing is deleted until you decide.`,
+        );
+  }
+  if (overview.open_conflicts)
+    out.push(
+      `Sync replaced ${plural(overview.open_conflicts, "change", "changes")} you made in Mosaic. Your versions are kept for you to restore.`,
+    );
+  return out;
+}
+
+/** The synced calendars of `overview`, for the event editor's calendar picker. */
+export function syncedCalendars(overview: SyncOverview | null): SyncedCalendarChoice[] {
+  return (overview?.accounts ?? []).flatMap((account) =>
+    account.calendars
+      .filter((calendar) => calendar.enabled && !calendar.missing)
+      .map((calendar) => ({
+        id: calendar.id,
+        label: `${calendar.name} (${account.name})`,
+        writable: !calendar.server_read_only && !calendar.user_read_only && !overview?.vault_copy,
+      })),
+  );
+}
+
+/**
+ * The calendar accounts as the calendar view needs them: which synced calendars there are and
+ * what sync knows of each event. A vault with no account costs one small request and no more.
+ */
+export function useCalendarSync(root: string, current: () => boolean): CalendarSyncState {
+  const [overview, setOverview] = useState<SyncOverview | null>(null),
+    [infos, setInfos] = useState<Map<string, SyncEventView>>(() => new Map());
+  const version = useRef(0);
+  // Read when a request starts and when it answers: a caller's new function is no new request.
+  const isCurrent = useRef(current);
+  isCurrent.current = current;
+  const reload = useCallback(() => {
+    if (!root || !isCurrent.current()) return;
+    const mine = ++version.current,
+      valid = () => isCurrent.current() && mine === version.current;
+    void (async () => {
+      try {
+        const next = await calendarSync.overview();
+        if (!valid()) return;
+        setOverview(next);
+        const list = next.accounts.length ? await calendarSync.eventInfos() : [];
+        if (valid()) setInfos(new Map(list.map((item) => [item.event_id, item])));
+      } catch {
+        // The planner view says why the planner can't be read; sync adds nothing to that.
+        if (valid()) {
+          setOverview(null);
+          setInfos(new Map());
+        }
+      }
+    })();
+  }, [root]);
+  useEffect(() => {
+    let stopped = false;
+    const again = () => {
+      if (!stopped) reload();
+    };
+    again();
+    // A pass that ends, an account that changes, and an edit that now waits to be sent.
+    const listening = onCalendarSyncChanged(again),
+      planner = onPlannerReload(root, again);
+    return () => {
+      stopped = true;
+      version.current++;
+      planner.stop();
+      void listening.then((stop) => stop());
+    };
+  }, [root, reload]);
+  const calendars = useMemo(() => syncedCalendars(overview), [overview]),
+    attention = useMemo(() => syncAttention(overview), [overview]),
+    info = useCallback(
+      (eventId: string | null | undefined) => (eventId ? (infos.get(eventId) ?? null) : null),
+      [infos],
+    );
+  return useMemo(() => ({ calendars, info, attention, reload }), [calendars, info, attention, reload]);
+}

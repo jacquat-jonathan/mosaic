@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { api } from "../../ipc/api";
+import { calendarSync, type SyncEventView } from "../../ipc/calendarSync";
 import { useVault } from "../../state/vault";
 import { EventEditor, type EventDraft, recurrence, repeatFrom } from "./EventEditor";
 import type { EventOccurrence, PlannerEvent } from "../../ipc/types";
@@ -521,5 +522,263 @@ describe("unsaved changes", () => {
     expect(update).toHaveBeenCalledWith("series", expect.objectContaining({ expected_revision: 1 }), "");
     await userEvent.click(screen.getByRole("button", { name: "Reload latest" }));
     expect(reload).toHaveBeenCalled();
+  });
+});
+
+describe("synced calendars", () => {
+  const calendars = [
+    { id: "cal-personal", label: "Personal (iCloud)", writable: true },
+    { id: "cal-holidays", label: "Holidays (iCloud)", writable: false },
+  ];
+  const local: PlannerEvent = {
+    id: "local",
+    series_id: null,
+    title: "Lunch",
+    description: "",
+    location: "",
+    meeting_url: null,
+    participants: [],
+    epic_id: null,
+    color: null,
+    all_day: false,
+    start_value: "2026-11-12T12:00:00Z",
+    end_value: "2026-11-12T13:00:00Z",
+    timezone: "UTC",
+    recurrence_rule: null,
+    revision: 4,
+    created_at: "",
+    updated_at: "",
+    archived_at: null,
+    trashed_at: null,
+  };
+  const synced = (over: Partial<SyncEventView> = {}): SyncEventView => ({
+    event_id: "local",
+    calendar_id: "cal-personal",
+    account_id: "account",
+    state: "synced",
+    read_only: null,
+    read_only_explanation: null,
+    pending: false,
+    create_refused: false,
+    ...over,
+  });
+
+  test("without a calendar account there is no calendar to choose", () => {
+    render(<EventEditor {...props} onDone={vi.fn()} />);
+    expect(screen.queryByLabelText("Calendar")).toBeNull();
+  });
+
+  test("a new event is kept in Mosaic only unless a synced calendar is chosen", async () => {
+    const create = vi.spyOn(api, "createPlannerEvent").mockResolvedValue(local),
+      inCalendar = vi.spyOn(calendarSync, "createEvent").mockResolvedValue(local);
+    const done = vi.fn();
+    render(<EventEditor {...props} calendars={calendars} onDone={done} />);
+    const picker = screen.getByLabelText("Calendar") as HTMLSelectElement;
+    // Calendars that can't take events from Mosaic are not offered.
+    expect([...picker.options].map((option) => option.textContent)).toEqual([
+      "Mosaic only (not synced)",
+      "Personal (iCloud)",
+    ]);
+    expect(screen.getByText("Kept in this vault only.")).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Title"), "Walk");
+    await userEvent.selectOptions(picker, "cal-personal");
+    expect(screen.getByText("Saved here first, then sent to the calendar account at the next sync.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(inCalendar).toHaveBeenCalledWith(expect.objectContaining({ title: "Walk" }), "cal-personal", "");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("a local event moves into a synced calendar, after its other edits are saved", async () => {
+    const update = vi.spyOn(api, "updatePlannerEvent").mockResolvedValue({ ...local, revision: 5 }),
+      move = vi.spyOn(calendarSync, "moveEvent").mockResolvedValue(synced({ state: "pending_create", pending: true }));
+    const done = vi.fn();
+    let draft: EventDraft | null = null;
+    render(
+      <EventEditor
+        {...props}
+        series={local}
+        calendars={calendars}
+        onDone={done}
+        onDraft={(next) => {
+          draft = next;
+        }}
+      />,
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Calendar"), "cal-personal");
+    // The choice alone is an unsaved edit.
+    expect(draft!.dirty()).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(update).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledWith("local", "cal-personal", "");
+
+    cleanup();
+    move.mockClear();
+    render(<EventEditor {...props} series={local} calendars={calendars} onDone={done} />);
+    await userEvent.type(screen.getByLabelText("Title"), " out");
+    await userEvent.selectOptions(screen.getByLabelText("Calendar"), "cal-personal");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(
+      "local",
+      expect.objectContaining({ title: "Lunch out", expected_revision: 4 }),
+      "",
+    );
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(move.mock.invocationCallOrder[0]);
+  });
+
+  test("a move the planner refuses is said in its words, and the editor stays open", async () => {
+    vi.spyOn(calendarSync, "moveEvent").mockRejectedValue({
+      code: "invalid",
+      message: "events can only be added to a calendar that is being synced",
+    });
+    const done = vi.fn();
+    render(<EventEditor {...props} series={local} calendars={calendars} onDone={done} />);
+    await userEvent.selectOptions(screen.getByLabelText("Calendar"), "cal-personal");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "events can only be added to a calendar that is being synced",
+    );
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  test("only a whole repeating event can be put into a synced calendar", async () => {
+    const series = { ...local, recurrence_rule: "FREQ=WEEKLY" };
+    const occurrence: EventOccurrence = {
+      ...series,
+      event_id: "local",
+      series_id: "local",
+      occurrence_key: "2026-11-19T12:00:00Z",
+      start_value: "2026-11-19T12:00:00Z",
+      end_value: "2026-11-19T13:00:00Z",
+      recurring: true,
+    };
+    const move = vi.spyOn(calendarSync, "moveEvent").mockResolvedValue(synced()),
+      replace = vi.spyOn(api, "replacePlannerEventOccurrence").mockResolvedValue(series);
+    const done = vi.fn();
+    render(<EventEditor {...props} series={series} occurrence={occurrence} calendars={calendars} onDone={done} />);
+    const picker = screen.getByLabelText("Calendar") as HTMLSelectElement;
+    expect(picker.disabled).toBe(true);
+    expect(screen.getByText("Choose “Entire series” to put a repeating event into a synced calendar.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Entire series" }));
+    expect(picker.disabled).toBe(false);
+    await userEvent.selectOptions(picker, "cal-personal");
+    // Back to one occurrence: the choice is dropped, and saving changes that occurrence only.
+    await userEvent.click(screen.getByRole("radio", { name: "This occurrence" }));
+    expect(picker.value).toBe("");
+    await userEvent.type(screen.getByLabelText("Title"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  test("a synced event shows its calendar and stays in it", () => {
+    render(<EventEditor {...props} series={local} calendars={calendars} sync={synced()} onDone={vi.fn()} />);
+    const picker = screen.getByLabelText("Calendar") as HTMLSelectElement;
+    expect(picker.disabled).toBe(true);
+    expect(picker.selectedOptions[0].textContent).toBe("Personal (iCloud)");
+    expect(screen.getByText("Synced. An event stays in the calendar it is in.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+
+    render(
+      <EventEditor
+        {...props}
+        series={local}
+        calendars={calendars}
+        sync={synced({ pending: true, calendar_id: "cal-gone" })}
+        onDone={vi.fn()}
+      />,
+    );
+    // Its calendar is no longer among the synced ones: it is still named as one.
+    expect((screen.getByLabelText("Calendar") as HTMLSelectElement).selectedOptions[0].textContent).toBe(
+      "A synced calendar",
+    );
+    expect(screen.getByText("Synced. A change made in Mosaic is waiting to be sent.")).toBeTruthy();
+  });
+
+  test("sync state that arrives after the editor opened is no unsaved edit", () => {
+    let draft: EventDraft | null = null;
+    const editor = (sync: SyncEventView | null) => (
+      <EventEditor
+        {...props}
+        series={local}
+        calendars={calendars}
+        sync={sync}
+        onDone={vi.fn()}
+        onDraft={(next) => {
+          draft = next;
+        }}
+      />
+    );
+    const { rerender } = render(editor(null));
+    expect((screen.getByLabelText("Calendar") as HTMLSelectElement).value).toBe("");
+    rerender(editor(synced({ pending: true })));
+    const picker = screen.getByLabelText("Calendar") as HTMLSelectElement;
+    expect(picker.value).toBe("cal-personal");
+    expect(picker.disabled).toBe(true);
+    expect(draft!.dirty()).toBe(false);
+  });
+
+  test("an event the account refused says so", () => {
+    render(
+      <EventEditor
+        {...props}
+        series={local}
+        calendars={calendars}
+        sync={synced({ state: "pending_create", create_refused: true })}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("The calendar account refused this event, so it is in Mosaic only. Changing it sends it again."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+  });
+
+  test("a read-only event opens read-only with the reason, and offers no change", async () => {
+    const update = vi.spyOn(api, "updatePlannerEvent"),
+      archive = vi.spyOn(api, "archivePlannerEvent");
+    const close = vi.fn();
+    render(
+      <EventEditor
+        {...props}
+        series={local}
+        calendars={calendars}
+        sync={synced({
+          read_only: "has_attendees",
+          read_only_explanation: "it has attendees, and changing it could send them e-mail",
+        })}
+        onClose={close}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This event can't be changed here because it has attendees, and changing it could send them e-mail.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Title").matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText("Calendar").matches(":disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(update).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+    cleanup();
+
+    // A reason this version has no sentence for is still a reason.
+    render(
+      <EventEditor
+        {...props}
+        series={local}
+        sync={synced({ read_only: "unreadable", read_only_explanation: null })}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("This event can't be changed here because it is read-only in Mosaic.")).toBeTruthy();
   });
 });

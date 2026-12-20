@@ -34,6 +34,8 @@ import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
 import { useCalendarMode } from "./useCalendarMode";
 import { useCalendarSubscriptions } from "./useCalendarSubscriptions";
+import { useCalendarSync } from "./useCalendarSync";
+import { useUi } from "../../state/ui";
 import { useResizeQueue } from "./useResizeQueue";
 import { viewerZone } from "./zonedTime";
 import {
@@ -230,6 +232,17 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   }, [root, load]);
   // Subscribed calendars refresh now, every five minutes and when the window gets focus.
   const refreshSubscriptions = useCalendarSubscriptions({ root, current, load, setError });
+  // Calendar accounts: which calendars sync, and which events can't be changed from Mosaic.
+  const sync = useCalendarSync(root, current);
+  /** Says why a read-only synced event stays where it is; the planner would refuse the change. */
+  const refusedAsReadOnly = (occurrence: EventOccurrence) => {
+    const info = sync.info(occurrence.series_id);
+    if (!info?.read_only) return false;
+    setActionError(
+      `“${occurrence.title}” can't be changed here because ${info.read_only_explanation ?? "it is read-only in Mosaic"}.`,
+    );
+    return true;
+  };
   const setMode = (next: CalendarMode) => {
     if (next === mode) return;
     modeFocus.current = true;
@@ -431,7 +444,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const resizeEvent = (occurrence: EventOccurrence, delta: number, edge: ResizeEdge = "end") => {
     if (!current()) return;
     const series = events.find((item) => item.id === occurrence.series_id);
-    if (!series || occurrence.all_day || !delta) return;
+    if (!series || occurrence.all_day || !delta || refusedAsReadOnly(occurrence)) return;
     const key = `event:${occurrence.series_id}:${occurrence.occurrence_key}`;
     queueResize(key, occurrence, series.revision, delta, edge, async (range) => {
       // Resizing another occurrence of the series makes a newer revision too.
@@ -475,6 +488,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series) return;
     setActionError(null);
+    if (refusedAsReadOnly(occurrence)) return;
     let start: string, end: string;
     if (occurrence.all_day) {
       const duration = Math.max(
@@ -703,6 +717,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
               <Button onClick={(event) => openFromCalendars(event.currentTarget, setSourcesOpen)}>
                 Manage subscriptions…
               </Button>
+              <Button onClick={() => useUi.getState().openSettings("accounts")}>Calendar accounts…</Button>
             </div>
           </details>
           <input
@@ -768,6 +783,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             <Button onClick={() => setActionError(null)}>Dismiss</Button>
           </Notice>
         )}
+        {sync.attention.map((text) => (
+          <Notice key={text} tone="warning">
+            {text}
+            <Button onClick={() => useUi.getState().openSettings("accounts")}>Open Calendar accounts</Button>
+          </Notice>
+        ))}
         {!!loadedData.skipped?.length && (
           <Notice tone="warning">
             {loadedData.skipped.length === 1 ? "1 event can't" : `${loadedData.skipped.length} events can't`} be shown
@@ -892,6 +913,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           {...editor}
           latest={editor.series ? (events.find((item) => item.id === editor.series?.id) ?? null) : null}
           epics={epics}
+          calendars={sync.calendars}
+          sync={sync.info(editor.series?.id)}
           onDraft={(draft) => {
             editorDraft.current = draft;
           }}

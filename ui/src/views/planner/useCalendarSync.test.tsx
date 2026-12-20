@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { api } from "../../ipc/api";
+import { calendarSync, type SyncOverview } from "../../ipc/calendarSync";
+import { mockCommands, mockInvoke, resetMock } from "../../ipc/mock";
+import type { PlannerEvent } from "../../ipc/types";
+import { useVault } from "../../state/vault";
+import { syncAttention, syncedCalendars, useCalendarSync } from "./useCalendarSync";
+
+const hook = (op: string, args: Record<string, unknown> = {}) => mockInvoke("mock_calendar_sync", { op, ...args });
+const connect = () =>
+  calendarSync.connectCaldav({
+    name: "iCloud",
+    server: "https://caldav.icloud.com",
+    username: "ada@example.com",
+    password: "app-password-for-the-test",
+    timezone: "UTC",
+  });
+
+beforeEach(async () => {
+  resetMock();
+  useVault.setState({ vault: await mockCommands.openVault("/mock/vault") });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  useVault.setState({ vault: null });
+});
+
+test("a vault with no account asks once and offers nothing", async () => {
+  const overview = vi.spyOn(calendarSync, "overview"),
+    infos = vi.spyOn(calendarSync, "eventInfos");
+  const { result, rerender } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(overview).toHaveBeenCalledTimes(1));
+  // Rendering again, with another function for "is this view current", asks nothing new.
+  rerender();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(overview).toHaveBeenCalledTimes(1);
+  expect(result.current.calendars).toEqual([]);
+  expect(result.current.attention).toEqual([]);
+  expect(result.current.info("anything")).toBeNull();
+  expect(result.current.info(null)).toBeNull();
+  expect(infos).not.toHaveBeenCalled();
+});
+
+test("without a vault, or once the view is not current, nothing is asked", async () => {
+  const overview = vi.spyOn(calendarSync, "overview");
+  renderHook(() => useCalendarSync("", () => true));
+  renderHook(() => useCalendarSync("/mock/vault", () => false));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(overview).not.toHaveBeenCalled();
+});
+
+test("synced calendars and each event's state follow the accounts and the planner", async () => {
+  const account = await connect();
+  const { result, unmount } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  expect(result.current.calendars).toEqual([]);
+
+  // Switching calendars on is announced: the hook reads again by itself.
+  await act(async () => {
+    for (const calendar of account.calendars) await calendarSync.setCalendar(calendar.id, { enabled: true });
+  });
+  await waitFor(() => expect(result.current.calendars).toHaveLength(3));
+  expect(result.current.calendars.map((item) => [item.label, item.writable])).toEqual([
+    ["Personal (iCloud)", true],
+    ["Work (iCloud)", true],
+    ["Holidays (iCloud)", false],
+  ]);
+  const events = (await api.plannerEvents(false, false)) as PlannerEvent[];
+  const planning = events.find((item) => item.title === "Sprint planning")!,
+    dentist = events.find((item) => item.title === "Dentist")!;
+  await waitFor(() => expect(result.current.info(planning.id)).not.toBeNull());
+  expect(result.current.info(planning.id)).toMatchObject({
+    read_only: "organizer_is_someone_else",
+    read_only_explanation: "someone else organizes it",
+  });
+  expect(result.current.info(dentist.id)).toMatchObject({ read_only: null, pending: false });
+
+  // An edit in the planner now waits to be sent: the planner's change brings it here.
+  await act(async () => {
+    await api.updatePlannerEvent(dentist.id, {
+      title: "Dentist, moved",
+      description: "",
+      location: "",
+      meeting_url: null,
+      participants: [],
+      epic_id: null,
+      color: null,
+      all_day: false,
+      start_value: dentist.start_value,
+      end_value: dentist.end_value,
+      timezone: "UTC",
+      recurrence_rule: null,
+      expected_revision: dentist.revision,
+    });
+  });
+  await waitFor(() => expect(result.current.info(dentist.id)).toMatchObject({ pending: true }));
+
+  // After the view is gone, an announcement reads nothing.
+  unmount();
+  const overview = vi.spyOn(calendarSync, "overview");
+  await hook("account", { set: {} });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(overview).not.toHaveBeenCalled();
+});
+
+test("accounts that can't be read leave the calendar as it is without them", async () => {
+  await connect();
+  const overview = vi.spyOn(calendarSync, "overview").mockRejectedValue({ code: "io", message: "no" });
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(overview).toHaveBeenCalled());
+  expect(result.current.calendars).toEqual([]);
+  expect(result.current.attention).toEqual([]);
+});
+
+const overviewOf = async (): Promise<SyncOverview> => calendarSync.overview();
+
+test("what needs the person is said above the calendar, one sentence each", async () => {
+  expect(syncAttention(null)).toEqual([]);
+  expect(syncedCalendars(null)).toEqual([]);
+  expect(syncAttention(await overviewOf())).toEqual([]);
+
+  const account = await connect();
+  await calendarSync.setCalendar(account.calendars[0].id, { enabled: true });
+  expect(syncAttention(await overviewOf())).toEqual([]);
+
+  await hook("server_removes", { calendar: "Personal", count: 3 });
+  await calendarSync.now();
+  await hook("account", { set: { status: "needs_credentials" } });
+  const conflicted = { ...(await overviewOf()), open_conflicts: 2 };
+  expect(syncAttention(conflicted)).toEqual([
+    "“iCloud” is not syncing: it needs a new password.",
+    "Sync of “Personal” stopped before deleting 3 events. Nothing is deleted until you decide.",
+    "Sync replaced 2 changes you made in Mosaic. Your versions are kept for you to restore.",
+  ]);
+  expect(
+    syncAttention({
+      ...conflicted,
+      open_conflicts: 1,
+      accounts: conflicted.accounts.map((item) => ({
+        ...item,
+        kind: "google",
+        calendars: item.calendars.map((calendar) => ({
+          ...calendar,
+          needs_confirmation: calendar.needs_confirmation && { ...calendar.needs_confirmation, deletions: 1 },
+        })),
+      })),
+    }),
+  ).toEqual([
+    "“iCloud” is not syncing: it needs you to sign in again.",
+    "Sync of “Personal” stopped before deleting 1 event. Nothing is deleted until you decide.",
+    "Sync replaced 1 change you made in Mosaic. Your versions are kept for you to restore.",
+  ]);
+
+  // A copy of a vault says that one thing, in the core's words, and takes no new events.
+  await hook("vault_copy");
+  const copy = await overviewOf();
+  expect(syncAttention(copy)).toEqual([
+    "This vault is a copy of the one its calendar accounts were connected in (restored from a backup, or duplicated); calendars are not synced here until you choose to sync from this copy.",
+  ]);
+  expect(syncedCalendars(copy).every((item) => !item.writable)).toBe(true);
+});

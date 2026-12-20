@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CalendarOverlayOccurrence,
   EventOccurrence,
@@ -11,6 +11,8 @@ import type {
   PlannerWorkSession,
 } from "../../ipc/types";
 import { api } from "../../ipc/api";
+import { calendarSync, type SyncCalendarView, type SyncEventView, type SyncOverview } from "../../ipc/calendarSync";
+import { useUi } from "../../state/ui";
 import { useSettings } from "../../state/settings";
 import { useVault } from "../../state/vault";
 
@@ -758,4 +760,132 @@ it("disables planning controls when activation reports an unavailable planner", 
   render(<CalendarView />);
   expect(screen.getByText(/Your notes remain available/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /New task|New event|New epic/ })).toBeNull();
+});
+
+describe("calendar accounts in the calendar", () => {
+  const syncedCalendar = (over: Partial<SyncCalendarView> = {}): SyncCalendarView => ({
+    id: "cal-1",
+    account_id: "account-1",
+    name: "Personal",
+    color: null,
+    enabled: true,
+    server_read_only: false,
+    user_read_only: false,
+    missing: false,
+    last_sync_at: "2026-10-28T08:00:00Z",
+    last_error: null,
+    needs_confirmation: null,
+    events: 2,
+    cannot_read_changes: false,
+    ...over,
+  });
+  const overview = (calendars: SyncCalendarView[], over: Partial<SyncOverview> = {}): SyncOverview => ({
+    kinds: [],
+    accounts: [
+      {
+        id: "account-1",
+        kind: "caldav",
+        name: "iCloud",
+        user: "ada@example.com",
+        status: "active",
+        status_detail: null,
+        last_sync_at: null,
+        last_error: null,
+        retry_at: null,
+        running: false,
+        calendars,
+      },
+    ],
+    vault_copy: false,
+    vault_copy_message: "",
+    google_client: { client_id: null, ready: false },
+    open_conflicts: 0,
+    signing_in: false,
+    ...over,
+  });
+  const info = (eventId: string, over: Partial<SyncEventView> = {}): SyncEventView => ({
+    event_id: eventId,
+    calendar_id: "cal-1",
+    account_id: "account-1",
+    state: "synced",
+    read_only: null,
+    read_only_explanation: null,
+    pending: false,
+    create_refused: false,
+    ...over,
+  });
+
+  it("says what waits for the person, and opens Settings at the accounts", async () => {
+    vi.spyOn(calendarSync, "overview").mockResolvedValue(
+      overview(
+        [
+          syncedCalendar({
+            needs_confirmation: { direction: "pull", deletions: 12, total: 14, at: "", titles: [] },
+          }),
+        ],
+        { open_conflicts: 1 },
+      ),
+    );
+    vi.spyOn(calendarSync, "eventInfos").mockResolvedValue([]);
+    const openSettings = vi.fn(),
+      original = useUi.getState().openSettings;
+    onTestFinished(() => useUi.setState({ openSettings: original }));
+    useUi.setState({ openSettings });
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    expect(
+      await screen.findByText(
+        /Sync of “Personal” stopped before deleting 12 events\. Nothing is deleted until you decide\./,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/Sync replaced 1 change you made in Mosaic/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Open Calendar accounts" })[0]);
+    expect(openSettings).toHaveBeenLastCalledWith("accounts");
+    openSettings.mockClear();
+    fireEvent.click(screen.getByText("Calendars"));
+    fireEvent.click(screen.getByRole("button", { name: "Calendar accounts…" }));
+    expect(openSettings).toHaveBeenCalledWith("accounts");
+  });
+
+  it("gives the editor the synced calendars and the event's state, and leaves a read-only event where it is", async () => {
+    vi.spyOn(calendarSync, "overview").mockResolvedValue(
+      overview([syncedCalendar(), syncedCalendar({ id: "cal-2", name: "Holidays", server_read_only: true })]),
+    );
+    const infos = vi.spyOn(calendarSync, "eventInfos").mockResolvedValue([
+      info("series-1", {
+        read_only: "organizer_is_someone_else",
+        read_only_explanation: "someone else organizes it",
+      }),
+      info("series-recurring", { pending: true }),
+    ]);
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(infos).toHaveBeenCalled());
+    const timed = calendarRange.events[0],
+      recurring = calendarRange.events[1];
+
+    act(() => invoke(childProps.week, "onEvent", timed.series_id, timed.occurrence_key));
+    await screen.findByTestId("event-editor");
+    await waitFor(() =>
+      expect(childProps.eventEditor).toMatchObject({
+        calendars: [
+          { id: "cal-1", label: "Personal (iCloud)", writable: true },
+          { id: "cal-2", label: "Holidays (iCloud)", writable: false },
+        ],
+        sync: { event_id: "series-1", read_only: "organizer_is_someone_else" },
+      }),
+    );
+
+    // Dragging or resizing it writes nothing and says why.
+    await act(async () => invoke(childProps.week, "onEventMove", timed, "2026-10-29", 11));
+    expect(await screen.findByText("“Planning” can't be changed here because someone else organizes it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => invoke(childProps.week, "onEventResize", timed, 30));
+    expect(screen.getByText("“Planning” can't be changed here because someone else organizes it.")).toBeTruthy();
+    expect(api.updatePlannerEvent).not.toHaveBeenCalled();
+
+    // An event that syncs and can be changed moves as any other.
+    await act(async () => invoke(childProps.week, "onEventMove", recurring, "2026-10-29", 11));
+    await waitFor(() => expect(api.replacePlannerEventOccurrence).toHaveBeenCalled());
+  });
 });

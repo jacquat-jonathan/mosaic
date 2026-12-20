@@ -6,6 +6,8 @@ import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./plannerEditor.css";
 import { api } from "../../ipc/api";
+import { calendarSync, type SyncEventView } from "../../ipc/calendarSync";
+import type { SyncedCalendarChoice } from "./useCalendarSync";
 import {
   errorMessage,
   isCoreError,
@@ -160,6 +162,8 @@ export function EventEditor({
   initialEnd,
   initialAllDay = false,
   latest,
+  calendars = [],
+  sync = null,
   onClose,
   onDone,
   onDraft,
@@ -173,6 +177,10 @@ export function EventEditor({
   initialAllDay?: boolean;
   /** The series as the calendar has it now, to notice a change made elsewhere. */
   latest?: PlannerEvent | null;
+  /** The synced calendars of the connected calendar accounts; none when no account is connected. */
+  calendars?: SyncedCalendarChoice[];
+  /** What sync knows of this event, when it belongs to a synced calendar. */
+  sync?: SyncEventView | null;
   onClose(): void;
   onDone(): void;
   /** Receives the editor's draft while it is open, and null when it closes. */
@@ -192,7 +200,8 @@ export function EventEditor({
       live.current = false;
     };
   }, []);
-  const scopeName = useId();
+  const scopeName = useId(),
+    calendarHint = useId();
   const [scope, setScope] = useState<Scope>(occurrence?.recurring ? "occurrence" : "series");
   // The entire series starts and ends on its own dates, and keeps its own details, not the occurrence's.
   // "This and following" starts at the occurrence, with the occurrence's details.
@@ -212,6 +221,8 @@ export function EventEditor({
     const from = original,
       to = (next === "series" ? series : occurrence) ?? from;
     setScope(next);
+    // Only a whole event goes into a synced calendar.
+    if (!sync && next !== "series") setCalendar("");
     if (!from || !to || from === to) return;
     const follow = (value: string, was: string, then: string, set: (value: string) => void) => {
       if (value === was) set(then);
@@ -255,6 +266,14 @@ export function EventEditor({
     [conflict, setConflict] = useState(false);
   const isExisting = !!series,
     recurring = !!occurrence?.recurring;
+  // The planner refuses every change to an event that is read-only in Mosaic, so none is offered.
+  const lockedBecause = sync?.read_only ? (sync.read_only_explanation ?? "it is read-only in Mosaic") : null;
+  /** The synced calendar a local event goes to; "" keeps it in Mosaic only. An event that is
+   *  synced is in its own calendar, whenever the editor learns of it. */
+  const [target, setCalendar] = useState(""),
+    calendar = sync ? sync.calendar_id : target;
+  const ownCalendar = sync ? calendars.find((item) => item.id === sync.calendar_id) : undefined,
+    calendarChoices = calendars.filter((item) => item.writable || item.id === sync?.calendar_id);
   const inheritedColor = epics.find((item) => item.id === epic)?.color ?? "#5b8def",
     visibleColor = color || inheritedColor;
   const input = useMemo<CreatePlannerEvent>(
@@ -312,7 +331,8 @@ export function EventEditor({
   const baseline = useRef<string | null>(null);
   if (baseline.current === null) baseline.current = JSON.stringify(input);
   const latestDirty = useRef<() => boolean>(() => false);
-  latestDirty.current = () => live.current && JSON.stringify(input) !== baseline.current;
+  const fieldsDirty = () => JSON.stringify(input) !== baseline.current;
+  latestDirty.current = () => live.current && (fieldsDirty() || (!sync && target !== ""));
   const asking = useRef<Promise<boolean> | null>(null);
   const [draft] = useState<EventDraft>(() => ({
     dirty: () => latestDirty.current(),
@@ -358,23 +378,32 @@ export function EventEditor({
       if (current()) setBusy(false);
     }
   };
+  /** A local event goes into a synced calendar as a whole: the series, never one occurrence. */
+  const moving = !!series && !sync && !!calendar && scope === "series";
   const save = () =>
-    run(() =>
-      !series
-        ? api.createPlannerEvent(input, generation)
-        : recurring && scope === "occurrence"
-          ? api.replacePlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, input, generation)
-          : recurring && scope === "following"
-            ? api.replacePlannerEventOccurrence(
-                series.id,
-                series.revision,
-                occurrence!.occurrence_key,
-                input,
-                generation,
-                "following",
-              )
-            : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation),
-    );
+    run(async () => {
+      if (!series)
+        return calendar
+          ? calendarSync.createEvent(input, calendar, generation)
+          : api.createPlannerEvent(input, generation);
+      if (moving) {
+        if (fieldsDirty())
+          await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation);
+        return calendarSync.moveEvent(series.id, calendar, generation);
+      }
+      return recurring && scope === "occurrence"
+        ? api.replacePlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, input, generation)
+        : recurring && scope === "following"
+          ? api.replacePlannerEventOccurrence(
+              series.id,
+              series.revision,
+              occurrence!.occurrence_key,
+              input,
+              generation,
+              "following",
+            )
+          : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation);
+    });
   const remove = () =>
     series &&
     run(() =>
@@ -432,7 +461,13 @@ export function EventEditor({
         </Notice>
       )}
       {error && !conflict && <Notice tone="error">{error}</Notice>}
-      <fieldset className="planner-editor-fields" disabled={busy} aria-label="Event details">
+      {lockedBecause && <Notice>This event can't be changed here because {lockedBecause}.</Notice>}
+      {sync?.create_refused && (
+        <Notice tone="warning">
+          The calendar account refused this event, so it is in Mosaic only. Changing it sends it again.
+        </Notice>
+      )}
+      <fieldset className="planner-editor-fields" disabled={busy || !!lockedBecause} aria-label="Event details">
         {recurring && (
           <fieldset className="event-scope">
             <legend>Edit</legend>
@@ -578,6 +613,39 @@ export function EventEditor({
             )}
           </>
         )}
+        {(calendarChoices.length > 0 || !!sync) && (
+          <>
+            <label>
+              Calendar
+              <select
+                className="mds-input"
+                value={calendar}
+                disabled={!!sync || (isExisting && scope !== "series")}
+                aria-describedby={calendarHint}
+                onChange={(event) => setCalendar(event.target.value)}
+              >
+                {!sync && <option value="">Mosaic only (not synced)</option>}
+                {sync && !ownCalendar && <option value={sync.calendar_id}>A synced calendar</option>}
+                {calendarChoices.map((item) => (
+                  <option value={item.id} key={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="panel-meta" id={calendarHint}>
+              {sync
+                ? sync.pending && !sync.create_refused
+                  ? "Synced. A change made in Mosaic is waiting to be sent."
+                  : "Synced. An event stays in the calendar it is in."
+                : isExisting && scope !== "series"
+                  ? "Choose “Entire series” to put a repeating event into a synced calendar."
+                  : calendar
+                    ? "Saved here first, then sent to the calendar account at the next sync."
+                    : "Kept in this vault only."}
+            </p>
+          </>
+        )}
         <label>
           Epic
           <select className="mds-input" value={epic} onChange={(event) => setEpic(event.target.value)}>
@@ -634,23 +702,40 @@ export function EventEditor({
             onChange={(event) => setParticipants(event.target.value)}
           />
         </label>
-        {series && <ActivityTimeline designSystem kind="event" id={series.id} revision={series.revision} />}
-      </fieldset>
-      <footer>
-        {series ? (
-          <Button variant="danger" disabled={busy} onClick={() => void remove()}>
-            {recurring && scope === "occurrence"
-              ? "Delete occurrence"
-              : recurring && scope === "following"
-                ? "Delete this and following"
-                : "Archive"}
-          </Button>
-        ) : (
-          <span />
+        {series && !lockedBecause && (
+          <ActivityTimeline designSystem kind="event" id={series.id} revision={series.revision} />
         )}
-        <Button variant="secondary" disabled={busy || !!validation} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save"}
-        </Button>
+      </fieldset>
+      {/* Outside the disabled fields, so the history of a read-only event can still be read. */}
+      {series && lockedBecause && (
+        <ActivityTimeline designSystem kind="event" id={series.id} revision={series.revision} />
+      )}
+      <footer>
+        {lockedBecause ? (
+          <>
+            <span />
+            <Button variant="secondary" onClick={onClose}>
+              Close
+            </Button>
+          </>
+        ) : (
+          <>
+            {series ? (
+              <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+                {recurring && scope === "occurrence"
+                  ? "Delete occurrence"
+                  : recurring && scope === "following"
+                    ? "Delete this and following"
+                    : "Archive"}
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button variant="secondary" disabled={busy || !!validation} onClick={() => void save()}>
+              {busy ? "Saving…" : "Save"}
+            </Button>
+          </>
+        )}
       </footer>
     </DesignSystemScope>
   );

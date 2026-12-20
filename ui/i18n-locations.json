@@ -1,4 +1,5 @@
 {
+"#{tag} · {count} note\u0005#{tag} · {count} notes": [{"file":"src/views/TagRenameDialog.tsx","line":178,"component":"Dialog"}],
 "(Mosaic {version} · {os})": [{"file":"src/views/FeedbackDialog.tsx","line":139,"component":"FeedbackDialog","comment":"Feedback goes to a prefilled GitHub issue that the person reviews and submits in their browser."}],
 "+ New chat": [{"file":"src/views/AreaSidebar.tsx","line":209,"component":"AiSidebar"}],
 "+{count} more\u0005+{count} more": [{"file":"src/views/planner/MonthView.tsx","line":484,"component":"MonthView","comment":"biome-ignore lint/a11y/useFocusableInteractive: a11y baseline"}],
@@ -1464,7 +1465,7 @@
 "New graph (Graphviz)": [{"file":"src/actions.ts","line":291,"component":"NEW_KINDS","comment":"\"New …\" commands for every kind of file Mosaic can create."}],
 "New left bar section name": [{"file":"src/views/RailSettings.tsx","line":245,"component":"RailSettings","comment":"Settings › Workspace › Left bar: organize buttons into custom sections, drag and drop, show/hide."}],
 "New link syntax": [{"file":"src/views/CalendarLinksSettings.tsx","line":20,"component":"VAULT_CHOICES"}],
-"New name": [{"file":"src/views/FileTree.tsx","line":764,"component":"RenameInput"},{"file":"src/views/TagRenameDialog.tsx","line":183,"component":"Dialog"}],
+"New name": [{"file":"src/views/FileTree.tsx","line":764,"component":"RenameInput"},{"file":"src/views/TagRenameDialog.tsx","line":184,"component":"Dialog"}],
 "New note": [{"file":"src/actions.ts","line":286,"component":"NEW_KINDS","comment":"\"New …\" commands for every kind of file Mosaic can create."},{"file":"src/commands.ts","line":216,"component":"buildCommands"},{"file":"src/views/FileTree.tsx","line":116,"component":"FileTreeToolbar"},{"file":"src/views/FileTree.tsx","line":404,"component":"newItems","comment":"\"New note / canvas / … / folder\" inside `dir`."},{"file":"src/views/NewNoteDialog.tsx","line":159,"component":"Dialog"}],
 "New note ({shortcut})": [{"file":"src/views/FileTree.tsx","line":117,"component":"FileTreeToolbar"}],
 "New notes": [{"file":"src/views/VaultFoldersSettings.tsx","line":648,"component":"VaultFolderContents"}],
@@ -3283,7 +3284,7 @@
 "{count} results\u0005{count} results": [{"file":"src/views/TaskQueryView.tsx","line":164,"component":"TaskQueryView"}],
 "{count} results · showing {shown}\u0005{count} results · showing {shown}": [{"file":"src/views/TaskQueryView.tsx","line":161,"component":"TaskQueryView"}],
 "{count} section\u0005{count} sections": [{"file":"src/views/planner/TodoView.tsx","line":626,"component":"counts","comment":"The to-do list: what to do next, in your own order and optional custom sections. Free to-dos sit next to Board tasks; ticking a task's to-do leaves the task as it is on the Board."}],
-"{count} tag\u0005{count} tags": [{"file":"src/state/tagRename.ts","line":61,"component":"tagCount","comment":"What a rename would do, in a sentence or two: rename or merge, how much, and what follows."}],
+"{count} tag\u0005{count} tags": [{"file":"src/state/tagRename.ts","line":61,"component":"tagCount","comment":"What a rename would do, in a sentence or two: rename or merge, how much, and what follows."},{"file":"src/views/TagsPanel.tsx","line":114,"component":"TagsPanel"}],
 "{count} task card\u0005{count} task cards": [{"file":"src/viewers/canvas/useCanvasTasks.tsx","line":68,"component":"useCanvasTasks","comment":"Translator: in “Added {cards} and {arrows} from “{epicTitle}”.”"}],
 "{count} tasks": [{"file":"src/design-system/planning.tsx","line":54,"component":"BoardColumn"},{"file":"src/design-system/planning.tsx","line":157,"component":"EpicHeader"}],
 "{count} tool warning\u0005{count} tool warnings": [{"file":"src/views/RunDetail.tsx","line":200,"component":"RunView"},{"file":"src/views/RunsLedger.tsx","line":40,"component":"rows"}],

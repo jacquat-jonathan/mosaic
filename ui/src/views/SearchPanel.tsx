@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Star } from "lucide-react";
 import { api } from "../ipc/api";
 import { errorMessage, type SearchHit } from "../ipc/types";
@@ -10,6 +10,7 @@ import { Badge, Button, IconButton, Notice, TextField } from "../design-system/c
 import { DesignSystemScope } from "./DesignSystemScope";
 import { jumpToPdfPage } from "../viewers/pdfJump";
 import { ReplacePanel } from "./ReplacePanel";
+import { focusRow, nearEnd, rowFor, rowsOf } from "./longList";
 import "./searchPanel.css";
 
 /** Renders the core's match markers (U+E000 opens, U+E001 closes) as highlighted text; a `**`
@@ -18,6 +19,13 @@ export function Snippet({ text }: { text: string }) {
   const parts = text.split(/[\uE000\uE001]/);
   return <>{parts.map((p, i) => (i % 2 === 1 ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>))}</>;
 }
+
+/** Hits asked for at a time; scrolling near the end of the list, or past its last row, asks for more. */
+const SEARCH_PAGE = 100;
+/** How far the core pages a search (`SEARCH_OFFSET_MAX`): past it, a narrower search is the answer. */
+const SEARCH_CAP = 10_000;
+const RESULT = ".search-result";
+const number = (n: number) => n.toLocaleString("en-US");
 
 export function SearchPanel() {
   const query = useUi((s) => s.searchQuery),
@@ -35,7 +43,23 @@ export function SearchPanel() {
   const [problem, setProblem] = useState<string | null>(null);
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** Whether the last page was full, so there may be more. */
+  const [more, setMore] = useState(false);
+  /** What the finished search found, said once: pages added later don't change it. */
+  const [counted, setCounted] = useState({ hits: 0, more: false });
+  const [paging, setPaging] = useState(false),
+    [pageProblem, setPageProblem] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  /** Bumped by every search and refresh, so a page that comes back for an older one is dropped. */
+  const generation = useRef(0);
+  const pageBusy = useRef(false);
+  const latest = useRef({ query, loaded: 0, more: false });
+  latest.current = { query, loaded: hits.length, more };
+  /** The row to focus once the page asked for by moving past the last row is in. */
+  const pendingFocus = useRef<number | null>(null);
+  /** The focused result's path, so a refresh that drops it can focus its neighbour. */
+  const focused = useRef<string | null>(null);
   const mounted = useRef(true);
   const opening = useRef(false);
   useEffect(() => {
@@ -52,13 +76,21 @@ export function SearchPanel() {
   const shown = useRef<string | null>(null);
   useEffect(() => {
     let live = true;
+    generation.current += 1;
+    pageBusy.current = false;
+    pendingFocus.current = null;
+    setPaging(false);
     const search = JSON.stringify([query, root, attempt, replacing]);
     // Only a new search empties the list; a note saved or changed elsewhere (`revision`) keeps the
     // results, the scroll position and clicks working while they are fetched again.
     const refetch = shown.current === search;
     shown.current = search;
+    // A refresh asks again for every hit on screen, in one request, so the rows and scroll stay.
+    const want = refetch ? Math.min(Math.max(SEARCH_PAGE, latest.current.loaded), SEARCH_CAP) : SEARCH_PAGE;
     if (!refetch) {
       setHits([]);
+      setMore(false);
+      setPageProblem(null);
       setTook(null);
       setProblem(null);
       setActionProblem(null);
@@ -68,9 +100,15 @@ export function SearchPanel() {
     const timer = setTimeout(async () => {
       const start = performance.now();
       try {
-        const result = await api.search(query, 100);
+        const result = await api.search(query, want);
         if (live) {
           setHits((before) => (JSON.stringify(before) === JSON.stringify(result) ? before : result));
+          const full = result.length === want && want < SEARCH_CAP;
+          setMore(full);
+          setCounted((was) =>
+            was.hits === result.length && was.more === full ? was : { hits: result.length, more: full },
+          );
+          setPageProblem(null);
           setTook(performance.now() - start);
           setProblem(null);
         }
@@ -85,6 +123,58 @@ export function SearchPanel() {
       clearTimeout(timer);
     };
   }, [query, root, revision, attempt, replacing]);
+  /** Appends the next page; a page for an older search or refresh is dropped when it arrives. */
+  const loadMore = useCallback(async () => {
+    const { query: asked, loaded, more: left } = latest.current;
+    if (pageBusy.current || !left) return;
+    const mine = generation.current;
+    pageBusy.current = true;
+    setPaging(true);
+    setPageProblem(null);
+    try {
+      const page = await api.search(asked, SEARCH_PAGE, loaded);
+      if (mine !== generation.current) return;
+      // A note changed between pages can move a hit across the page edge: it is listed once.
+      setHits((before) => {
+        const seen = new Set(before.map((hit) => hit.path));
+        return before.concat(page.filter((hit) => !seen.has(hit.path)));
+      });
+      setMore(page.length === SEARCH_PAGE && loaded + page.length < SEARCH_CAP);
+    } catch (cause) {
+      if (mine === generation.current) {
+        pendingFocus.current = null;
+        setPageProblem(errorMessage(cause));
+      }
+    } finally {
+      if (mine === generation.current) {
+        pageBusy.current = false;
+        setPaging(false);
+      }
+    }
+  }, []);
+  /** The hits as last drawn, to find where a focused hit that a refresh dropped was. */
+  const drawn = useRef<SearchHit[]>([]);
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = hits;
+    const want = pendingFocus.current,
+      was = focused.current;
+    const lost = was !== null && (document.activeElement === document.body || !document.activeElement);
+    if (!list.current || (want === null && !lost)) return;
+    const { rows } = rowsOf(list.current, null);
+    if (want !== null && (want < rows.length || !more)) {
+      pendingFocus.current = null;
+      focusRow(rows[Math.min(want, rows.length - 1)], RESULT);
+    } else if (lost && rows.length) {
+      // The focused hit left the list in a refresh: the row now in its place takes focus, not the page.
+      const at = before.findIndex((hit) => hit.path === was);
+      focusRow(rows[Math.min(Math.max(at, 0), rows.length - 1)], RESULT);
+    }
+  }, [hits, more]);
+  const openRef = useRef<(path: string, newTab: boolean, page?: number | null) => Promise<void>>(async () => {});
+  const onOpen = useCallback((path: string, newTab: boolean, page?: number | null) => {
+    void openRef.current(path, newTab, page);
+  }, []);
   /** Opens `path`; a PDF at `page` when the match is on one. */
   const open = async (path: string, newTab: boolean, page?: number | null) => {
     if (opening.current || loading || useVault.getState().vault?.root !== root) return;
@@ -99,6 +189,8 @@ export function SearchPanel() {
       opening.current = false;
     }
   };
+  openRef.current = open;
+  const capped = !more && hits.length >= SEARCH_CAP;
   return (
     <DesignSystemScope className="search-panel" role="group" aria-label="Note search" aria-busy={loading}>
       <div className="search-controls">
@@ -121,6 +213,10 @@ export function SearchPanel() {
               void open(hits[0].path, event.metaKey, hits[0].pdf ? null : hits[0].page);
             }
             if (event.key === "Escape") setQuery("");
+            if (event.key === "ArrowDown" && list.current && hits.length) {
+              event.preventDefault();
+              focusRow(rowsOf(list.current, null).rows[0], RESULT);
+            }
           }}
         />
         {query.trim() && !replacing && <BookmarkSearch key={root} query={query.trim()} root={root} />}
@@ -162,56 +258,133 @@ export function SearchPanel() {
               : loading
                 ? "Searching…"
                 : query.trim() && took !== null
-                  ? `${hits.length} result${hits.length === 1 ? "" : "s"} · ${Math.round(took)} ms`
+                  ? // Said once when a search finishes; later pages don't change it.
+                    `${number(counted.hits)}${counted.more ? "+" : ""} result${counted.hits === 1 && !counted.more ? "" : "s"} · ${Math.round(took)} ms`
                   : query.trim()
                     ? ""
                     : "Search note text, tags, or paths."}
           </p>
-          <div className="search-results" role="list" aria-label="Search results">
+          <div
+            ref={list}
+            className="search-results"
+            role="list"
+            aria-label="Search results"
+            onScroll={(event) => {
+              if (more && !pageProblem && nearEnd(event.currentTarget)) void loadMore();
+            }}
+            onFocus={(event) => {
+              const { at } = rowsOf(event.currentTarget, event.target);
+              focused.current = hits[at]?.path ?? null;
+            }}
+            onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (!(next instanceof Node && event.currentTarget.contains(next)) && event.target.isConnected)
+                focused.current = null;
+            }}
+            onKeyDown={(event) => {
+              const { rows, at } = rowsOf(event.currentTarget, event.target);
+              if (at < 0 || event.metaKey || event.ctrlKey || event.altKey) return;
+              const next = rowFor(event.key, at, rows.length);
+              if (next === null) {
+                // Typing on a result refines the search: the key lands in the field.
+                if (event.key.length === 1 && event.key !== " ") input.current?.focus();
+                return;
+              }
+              event.preventDefault();
+              if (next < 0) input.current?.focus();
+              else if (next < rows.length) focusRow(rows[next], RESULT);
+              else if (more) {
+                pendingFocus.current = next;
+                void loadMore();
+              }
+            }}
+          >
             {!loading && !problem && query.trim() && took !== null && !hits.length && (
               <p className="mds-hint">No notes match this search.</p>
             )}
-            {hits.map((hit) => (
-              <div role="listitem" key={hit.path} className="search-result-item">
-                <Button
-                  className="search-result"
-                  onClick={(event) => void open(hit.path, event.metaKey, hit.pdf ? null : hit.page)}
-                  title={hit.page && !hit.pdf ? `${hit.path}, page ${hit.page}` : hit.path}
-                >
-                  <span className="search-result-title">
-                    {hit.title}
-                    {hit.page && !hit.pdf && (
-                      <>
-                        {" "}
-                        <Badge className="search-result-page">p. {hit.page}</Badge>
-                      </>
-                    )}
-                  </span>
-                  {hit.path.includes("/") && <span className="search-result-path">{hit.path}</span>}
-                  {hit.snippet && (
-                    <span className="search-result-snippet">
-                      <Snippet text={hit.snippet} />
-                    </span>
-                  )}
-                </Button>
-                {hit.pdf && hit.page && (
-                  <Button
-                    variant="secondary"
-                    className="search-result-pdf"
-                    title={`${hit.pdf}, page ${hit.page}`}
-                    onClick={(event) => void open(hit.pdf!, event.metaKey, hit.page)}
-                  >
-                    Open {hit.pdf.split("/").pop()} at p. {hit.page}
-                  </Button>
-                )}
-              </div>
+            {hits.map((hit, index) => (
+              <SearchRow key={hit.path} hit={hit} position={index + 1} size={more ? -1 : hits.length} onOpen={onOpen} />
             ))}
           </div>
+          {hits.length > 0 && (more || pageProblem || hits.length >= SEARCH_PAGE) && (
+            <div className="search-more">
+              {pageProblem ? (
+                <Notice tone="error">
+                  Couldn’t load more results: {pageProblem}
+                  <Button variant="secondary" onClick={() => void loadMore()}>
+                    Try again
+                  </Button>
+                </Notice>
+              ) : more ? (
+                <>
+                  <span className="mds-hint">Showing the first {number(hits.length)} results.</span>
+                  <Button variant="secondary" disabled={paging} onClick={() => void loadMore()}>
+                    {paging ? "Loading more…" : "Show more results"}
+                  </Button>
+                </>
+              ) : (
+                <span className="mds-hint">
+                  {capped
+                    ? `Showing the first ${number(SEARCH_CAP)} results. Narrow the search to see the rest.`
+                    : `All ${number(hits.length)} results shown.`}
+                </span>
+              )}
+            </div>
+          )}
         </>
       )}
     </DesignSystemScope>
   );
 }
+
+/** One hit; `position` of `size` (-1 while more may come) is what a screen reader says. */
+const SearchRow = memo(function SearchRow({
+  hit,
+  position,
+  size,
+  onOpen,
+}: {
+  hit: SearchHit;
+  position: number;
+  size: number;
+  onOpen: (path: string, newTab: boolean, page?: number | null) => void;
+}) {
+  return (
+    <div role="listitem" className="search-result-item" aria-posinset={position} aria-setsize={size}>
+      <Button
+        className="search-result"
+        onClick={(event) => onOpen(hit.path, event.metaKey, hit.pdf ? null : hit.page)}
+        title={hit.page && !hit.pdf ? `${hit.path}, page ${hit.page}` : hit.path}
+      >
+        <span className="search-result-title">
+          {hit.title}
+          {hit.page && !hit.pdf && (
+            <>
+              {" "}
+              <Badge className="search-result-page">p. {hit.page}</Badge>
+            </>
+          )}
+        </span>
+        {hit.path.includes("/") && <span className="search-result-path">{hit.path}</span>}
+        {hit.snippet && (
+          <span className="search-result-snippet">
+            <Snippet text={hit.snippet} />
+          </span>
+        )}
+      </Button>
+      {hit.pdf && hit.page && (
+        <Button
+          variant="secondary"
+          className="search-result-pdf"
+          title={`${hit.pdf}, page ${hit.page}`}
+          onClick={(event) => onOpen(hit.pdf!, event.metaKey, hit.page)}
+        >
+          Open {hit.pdf.split("/").pop()} at p. {hit.page}
+        </Button>
+      )}
+    </div>
+  );
+});
 
 function BookmarkSearch({ query, root }: { query: string; root: string | undefined }) {
   const key = `search:${query}`;

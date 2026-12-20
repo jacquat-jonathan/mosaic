@@ -8520,6 +8520,73 @@
           ]
         }
       ]
+    },
+    {
+      "name": "search pages skip the hits before them, up to 10,000",
+      "files": {
+        "Contract/Paging/A.md": "A kiwi here.\n",
+        "Contract/Paging/B.md": "Another kiwi.\n",
+        "Contract/Paging/C.md": "Kiwi again.\n",
+        "Contract/Paging/D.md": "No fruit.\n"
+      },
+      "steps": [
+        {
+          "cmd": "search",
+          "args": {
+            "query": "kiwi",
+            "limit": 2,
+            "offset": null
+          },
+          "expect": [
+            {
+              "pdf": null
+            },
+            {
+              "pdf": null
+            }
+          ]
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "kiwi",
+            "limit": 2,
+            "offset": 2
+          },
+          "expect": [
+            {
+              "pdf": null
+            }
+          ]
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "kiwi",
+            "limit": 2,
+            "offset": 3
+          },
+          "expect": []
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "kiwi",
+            "limit": 2,
+            "offset": 10000
+          },
+          "expect": []
+        },
+        {
+          "cmd": "search",
+          "args": {
+            "query": "kiwi",
+            "limit": 2,
+            "offset": 10001
+          },
+          "error": "invalid"
+        }
+      ]
     }
   ]
 }

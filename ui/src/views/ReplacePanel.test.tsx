@@ -20,6 +20,13 @@ const find = (value: string) =>
 const replaceWith = (value: string) =>
   fireEvent.change(screen.getByRole("textbox", { name: "Replace with" }), { target: { value } });
 const list = () => screen.getByRole("list", { name: "Replacements" });
+/** Scrolls `box` to its end, as jsdom lays nothing out: 600 px of a list 600 px high. */
+const scrollToEnd = (box: HTMLElement) => {
+  for (const [key, value] of Object.entries({ scrollHeight: 1200, clientHeight: 600 }))
+    Object.defineProperty(box, key, { configurable: true, value });
+  box.scrollTop = 600;
+  fireEvent.scroll(box);
+};
 /** The line that says how much was found (a notice beside it is a status too). */
 const summary = () => document.querySelector(".replace-summary [role=status]")!.textContent;
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
@@ -218,7 +225,7 @@ test("a long search shows how far it is and can be stopped; too many matches are
   fireEvent.click(screen.getByRole("button", { name: "Search again" }));
   await waitFor(() => expect(pages.length).toBe(3));
 
-  // 2 files with 400 changes: the first 300 rows are drawn, the rest on request.
+  // 2 files with 400 changes: the first 300 rows are drawn, the rest as the list is scrolled.
   await act(async () =>
     pages[2](
       page({
@@ -239,7 +246,8 @@ test("a long search shows how far it is and can be stopped; too many matches are
     ),
   ).toBeTruthy();
   expect(within(list()).getAllByRole("listitem").length).toBe(300);
-  fireEvent.click(screen.getByRole("button", { name: "Show more (102 more lines)" }));
+  expect(screen.queryByRole("button", { name: /^Show more/ })).toBeNull();
+  scrollToEnd(list());
   expect(within(list()).getAllByRole("listitem").length).toBe(402);
 
   // A failure that is not about the query can be tried again.
@@ -328,4 +336,64 @@ test("closing the replace part brings the search back; the toggle says whether i
   expect(screen.queryByRole("textbox", { name: "Replace with" })).toBeNull();
   await screen.findByText("No notes match this search.");
   expect(api.search).toHaveBeenCalledWith("old", 100);
+});
+
+test("a long preview draws rows as it is scrolled; boxes keep their state off screen, All acts on every row, and keys move between rows", async () => {
+  // 202 notes and 405 changes: Notes/A.md and B.md, then 200 more with one change each.
+  for (let n = 0; n < 200; n++) await write(`Many/N${String(n).padStart(3, "0")}.md`, "an old thing\n");
+  render(<SearchPanel />);
+  find("old");
+  replaceWith("new");
+  await waitFor(() => expect(summary()).toBe("204 replacements in 202 notes"));
+  const drawn = () => list().children as HTMLCollectionOf<HTMLElement>;
+  expect(drawn().length).toBe(300);
+  // Each row says where it is among all of them, drawn or not.
+  expect([drawn()[0].getAttribute("aria-posinset"), drawn()[0].getAttribute("aria-setsize")]).toEqual(["1", "406"]);
+
+  // Keys move from box to box; past the last drawn row the next rows are drawn and focus goes on.
+  const first = drawn()[0].querySelector("input")!;
+  first.focus();
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(drawn()[1].querySelector("input"));
+  fireEvent.keyDown(document.activeElement!, { key: "End" });
+  expect(document.activeElement).toBe(drawn()[299].querySelector("input"));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  await waitFor(() => expect(document.activeElement).toBe(drawn()[300].querySelector("input")));
+  expect(drawn().length).toBe(406);
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(first);
+
+  // A box's state is the data's, not the row's: a row drawn later shows it, and All acts on every row.
+  const all = screen.getByRole("checkbox", { name: "All" }) as HTMLInputElement;
+  fireEvent.click(all);
+  expect(summary()).toBe("204 replacements in 202 notes · 0 selected");
+  expect([...list().querySelectorAll("input")].every((input) => !(input as HTMLInputElement).checked)).toBe(true);
+  expect(screen.getByRole("button", { name: /^Replace 0 in 0 notes/ })).toHaveProperty("disabled", true);
+  fireEvent.click(all);
+  expect(summary()).toBe("204 replacements in 202 notes");
+  expect(all.checked).toBe(true);
+  const last = drawn()[405].querySelector("input")!;
+  fireEvent.click(last);
+  expect(summary()).toBe("204 replacements in 202 notes · 203 selected");
+  expect(all.indeterminate).toBe(true);
+});
+
+test("an opted-out change keeps its state while it is not drawn, until it is scrolled to", async () => {
+  for (let n = 0; n < 200; n++) await write(`Many/N${String(n).padStart(3, "0")}.md`, "an old thing\n");
+  render(<SearchPanel />);
+  find("old");
+  replaceWith("new");
+  await waitFor(() => expect(summary()).toBe("204 replacements in 202 notes"));
+  // With every box off, one file drawn now is turned back on; the files not drawn yet stay off.
+  fireEvent.click(screen.getByRole("checkbox", { name: "All" }));
+  fireEvent.click(box("Many/N000.md: 1 replacement"));
+  expect(summary()).toBe("204 replacements in 202 notes · 1 selected");
+  expect(list().children.length).toBe(300);
+  expect(screen.queryByRole("checkbox", { name: "Notes/A.md: 3 replacements" })).toBeNull();
+  scrollToEnd(list());
+  expect(list().children.length).toBe(406);
+  expect(box("Notes/A.md: 3 replacements").checked).toBe(false);
+  expect(box("Notes/B.md: 1 replacement").checked).toBe(false);
+  expect(box("Many/N000.md: 1 replacement").checked).toBe(true);
+  expect(screen.getByRole("button", { name: /^Replace 1 in 1 note…/ })).toBeTruthy();
 });

@@ -52,7 +52,7 @@ Links you click open in your browser.
   editor for JSON, YAML, code and text.
 - **Navigation:** a left bar you can reorder and trim, with Files, Find and AI sidebars and Board,
   To-do list, Calendar, Graph view and Notifications buttons; full-text search (`tag:`, `path:`,
-  `"phrases"`) that also finds the text of PDFs and opens them at the matching page, bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
+  `"phrases"`) that also finds the text of PDFs and opens them at the matching page (results load 100 at a time as you scroll, up to 10,000), bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
   views share tabs and split panes; resizable context panels follow the active item.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;

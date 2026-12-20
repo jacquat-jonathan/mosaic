@@ -795,8 +795,12 @@ fn search(
     state: State<AppState>,
     query: String,
     limit: Option<usize>,
+    offset: Option<usize>,
 ) -> CmdResult<Vec<SearchHit>> {
-    state.get()?.search(&query, limit.unwrap_or(50))
+    // A later page skips `offset` hits; past `SEARCH_OFFSET_MAX` the core asks for a narrower search.
+    state
+        .get()?
+        .search_page(&query, offset.unwrap_or(0), limit.unwrap_or(50))
 }
 
 #[tauri::command(async)]

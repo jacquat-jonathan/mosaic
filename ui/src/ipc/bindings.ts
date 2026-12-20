@@ -246,7 +246,7 @@ export const commands = {
 	 *  token that reads only the page's folder and the `resources` it references, served with `csp`.
 	 */
 	htmlPreviewDocument: (html: string, page: string, resources: string[], csp: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, page, resources, csp, generation }),
-	search: (query: string, limit: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit }),
+	search: (query: string, limit: number | null, offset: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit, offset }),
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
 	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),
 	tags: () => __TAURI_INVOKE<TagCount[]>("tags"),

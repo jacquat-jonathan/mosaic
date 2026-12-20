@@ -246,8 +246,9 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
         "link_graph" => json!(ws.links.graph()?),
         "tags" => json!(ws.tags()?),
         "aliases" => json!(ws.aliases()?),
-        "search" => json!(ws.search(
+        "search" => json!(ws.search_page(
             &s("query").unwrap(),
+            a["offset"].as_u64().map_or(0, |n| n as usize),
             a["limit"].as_u64().map_or(50, |n| n as usize)
         )?),
         "render_template" => {

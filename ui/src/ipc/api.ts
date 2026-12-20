@@ -164,7 +164,8 @@ export const api = {
   dragOutAttach: (paths: string[]) => cmd.dragOutAttach(paths),
   dragOutDetach: () => cmd.dragOutDetach(),
   dragOutEnd: () => cmd.dragOutEnd(),
-  search: (query: string, limit = 50) => cmd.search(query, limit),
+  /** `limit` hits after the first `offset` (at most `SEARCH_OFFSET_MAX`), best first. */
+  search: (query: string, limit = 50, offset = 0) => cmd.search(query, limit, offset),
   /** Notes matching a structured query (crates/mosaic-core/src/query.rs). */
   query: (query: string) => cmd.queryNotes(query),
   /** Whether Claude Code is installed (and where). */

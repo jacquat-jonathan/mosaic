@@ -90,3 +90,21 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+/* Long result lists: rows off screen skip layout and painting, as in the file tree (fileTree.css).
+   `auto` keeps each row's height once it has been on screen, so the scroll position holds. */
+.mosaic-ds.search-panel .search-result-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+/* The row clips what it paints, so the focus ring is drawn inside the result. */
+.mosaic-ds.search-panel .search-result:focus-visible {
+  outline-offset: calc(-1 * var(--mds-focus-width));
+}
+.mosaic-ds.search-panel .search-more {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mds-space-3);
+  padding: var(--mds-space-3) var(--mds-space-2) var(--mds-space-4);
+}

@@ -66,6 +66,9 @@
   overflow-wrap: anywhere;
 }
 .mosaic-ds.search-panel .replace-apply {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   flex: none;
   padding: var(--mds-space-3) var(--mds-space-2) var(--mds-space-4);
 }
@@ -78,12 +81,14 @@
   border-top: 1px solid var(--mds-border);
   padding-top: var(--mds-space-3);
 }
-.mosaic-ds.search-panel .replace-results input[type="checkbox"] {
+.mosaic-ds.search-panel .replace-results input[type="checkbox"],
+.mosaic-ds.search-panel .replace-all input {
   flex: none;
   margin: 0;
   accent-color: var(--mds-accent);
 }
-.mosaic-ds.search-panel .replace-results input[type="checkbox"]:focus-visible {
+.mosaic-ds.search-panel .replace-results input[type="checkbox"]:focus-visible,
+.mosaic-ds.search-panel .replace-all input:focus-visible {
   outline: var(--mds-focus-width) solid var(--mds-accent);
   outline-offset: var(--mds-focus-offset);
 }
@@ -161,6 +166,20 @@
 .mosaic-ds.search-panel .replace-match[data-off] ins {
   display: none;
 }
-.mosaic-ds.search-panel .replace-more {
-  margin: var(--mds-space-4) var(--mds-space-2);
+/* The preview lists up to 5,000 changes, drawn as the list is scrolled: rows off screen skip layout and painting,
+   as in the file tree (fileTree.css), and keep their height once they have been on screen. */
+.mosaic-ds.search-panel .replace-file,
+.mosaic-ds.search-panel .replace-match {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+.mosaic-ds.search-panel .replace-file-name:focus-visible {
+  outline-offset: calc(-1 * var(--mds-focus-width));
+}
+.mosaic-ds.search-panel .replace-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  margin-inline-end: var(--mds-space-4);
+  font-size: var(--mds-text-small);
 }

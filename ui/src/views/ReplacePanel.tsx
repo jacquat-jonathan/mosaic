@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CaseSensitive, Regex, WholeWord } from "lucide-react";
 import { errorMessage, isCoreError, type ReplaceFile, type ReplaceMatch } from "../ipc/types";
 import {
@@ -16,6 +16,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { Badge, Button, Dialog, IconButton, Notice, TextField } from "../design-system/components";
+import { focusRow, nearEnd, rowFor, rowsOf } from "./longList";
 import "./replacePanel.css";
 
 /** A row of the preview: a file, or one change in it. The list is flat, one row after another. */
@@ -35,10 +36,95 @@ export function replaceRows(files: ReplaceFile[], off: ReadonlyMap<string, Reado
   return rows;
 }
 
-/** How many rows are drawn at first, and how many more each "Show more" adds. */
+/** Rows drawn at first, and how many more each time the list is scrolled near its end. */
 const ROWS_STEP = 300;
 /** How long typing must pause before the vault is searched. */
 const TYPING_MS = 250;
+
+type RowActions = {
+  toggle: (file: ReplaceFile, indexes: number[], on: boolean) => void;
+  open: (path: string, newTab: boolean) => void;
+};
+
+type RowProps = {
+  row: ReplaceRow;
+  /** Its place among all the rows, drawn or not, for what a screen reader says ("12 of 340"). */
+  position: number;
+  size: number;
+  busy: boolean;
+  actions: { current: RowActions };
+};
+
+/** One row of the preview, drawn again only when what it shows changes. */
+const ReplaceRowView = memo(function ReplaceRowView({ row, position, size, busy, actions }: RowProps) {
+  const place = { "aria-posinset": position, "aria-setsize": size };
+  if (row.kind === "file")
+    return (
+      <div role="listitem" className="replace-file" {...place}>
+        <input
+          type="checkbox"
+          aria-label={`${row.file.path}: ${count(row.file.matches.length, "replacement")}`}
+          checked={row.chosen === row.file.matches.length}
+          ref={(box) => {
+            if (box) box.indeterminate = row.chosen > 0 && row.chosen < row.file.matches.length;
+          }}
+          disabled={busy}
+          onChange={(event) =>
+            actions.current.toggle(
+              row.file,
+              row.file.matches.map((match) => match.index),
+              event.target.checked,
+            )
+          }
+        />
+        <Button
+          className="replace-file-name"
+          title={row.file.path}
+          onClick={(event) => actions.current.open(row.file.path, event.metaKey)}
+        >
+          {row.file.path}
+        </Button>
+        <Badge>
+          {row.chosen < row.file.matches.length ? `${row.chosen} of ` : ""}
+          {row.file.matches.length}
+        </Badge>
+      </div>
+    );
+  return (
+    <label role="listitem" className="replace-match" data-off={!row.chosen || undefined} {...place}>
+      <input
+        type="checkbox"
+        aria-label={
+          row.match.replacement === ""
+            ? `Line ${row.match.line}: remove ${quoted(row.match.matched)}`
+            : `Line ${row.match.line}: ${quoted(row.match.matched)} becomes ${quoted(row.match.replacement)}`
+        }
+        checked={row.chosen}
+        disabled={busy}
+        onChange={(event) => actions.current.toggle(row.file, [row.match.index], event.target.checked)}
+      />
+      <span className="replace-line">{row.match.line}</span>
+      <span className="replace-text">
+        {row.match.before}
+        <del>{oneLine(row.match.matched)}</del>
+        {row.match.replacement !== "" && <ins>{oneLine(row.match.replacement)}</ins>}
+        {row.match.after}
+      </span>
+    </label>
+  );
+}, same);
+
+/** A row is the same when its file, box and place are: `replaceRows` makes new row objects each time. */
+function same(a: RowProps, b: RowProps) {
+  return (
+    a.row.key === b.row.key &&
+    a.row.file === b.row.file &&
+    a.row.chosen === b.row.chosen &&
+    a.position === b.position &&
+    a.size === b.size &&
+    a.busy === b.busy
+  );
+}
 
 const oneLine = (text: string) => text.replace(/\r/g, "").replace(/\n/g, "↵");
 const quoted = (text: string) => `“${oneLine(text)}”`;
@@ -65,6 +151,9 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [rowsShown, setRowsShown] = useState(ROWS_STEP);
+  /** The row to focus once the rows asked for by moving past the last one are drawn. */
+  const pendingFocus = useRef<number | null>(null);
+  const list = useRef<HTMLDivElement>(null);
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState<{ done: number; of: number } | null>(null);
   const busy = applying !== null;
@@ -158,12 +247,21 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
   }, [request, root, revision, attempt, busy]);
 
   const rows = useMemo(() => replaceRows(found?.files ?? [], off), [found, off]);
+  const drawn = Math.min(rowsShown, rows.length);
+  useLayoutEffect(() => {
+    const want = pendingFocus.current;
+    if (want === null || !list.current) return;
+    pendingFocus.current = null;
+    const shown = rowsOf(list.current, null).rows;
+    focusRow(shown[Math.min(want, shown.length - 1)], "input");
+  }, [drawn]);
   const selection = useMemo(() => selectionOf(found?.files ?? [], off), [found, off]);
   const changes = found?.files.reduce((sum, file) => sum + file.matches.length, 0) ?? 0;
   const chosen = selection.reduce((sum, file) => sum + file.matches.length, 0);
   const removing = replace === "";
   const ready = !!found && (found.done || stopped) && !searching && !busy && chosen > 0;
 
+  /** Opt-outs live in `off`, not in the rows, so a row off screen keeps its box's state. */
   const toggle = (file: ReplaceFile, indexes: number[], on: boolean) =>
     setOff((before) => {
       const next = new Map(before);
@@ -176,6 +274,12 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
       else next.delete(file.path);
       return next;
     });
+  const all = (on: boolean) =>
+    setOff(
+      on
+        ? new Map()
+        : new Map((found?.files ?? []).map((file) => [file.path, new Set(file.matches.map((m) => m.index))])),
+    );
   const open = (path: string, newTab: boolean) => {
     if (useVault.getState().vault?.root !== root) return;
     useWorkspace
@@ -185,6 +289,9 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
         if (mounted.current) setProblem(errorMessage(cause));
       });
   };
+  // The rows take these through a ref, so a row that didn't change isn't drawn again.
+  const actions = useRef<RowActions>({ toggle, open });
+  actions.current = { toggle, open };
   const stopSearch = () => {
     if (run.current) run.current.live = false;
     stoppedAt.current = shown.current;
@@ -332,75 +439,53 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
       )}
       {changes > 0 && (
         <div className="replace-apply">
+          <label className="replace-all">
+            <input
+              type="checkbox"
+              checked={chosen === changes}
+              ref={(box) => {
+                if (box) box.indeterminate = chosen > 0 && chosen < changes;
+              }}
+              disabled={busy}
+              onChange={(event) => all(event.target.checked)}
+            />
+            All
+          </label>
           <Button ref={start} variant="primary" disabled={!ready} onClick={() => setConfirming(true)}>
             {removing ? "Remove" : "Replace"} {chosen.toLocaleString("en-US")} in {count(selection.length, "note")}…
           </Button>
         </div>
       )}
-      <div className="search-results replace-results" role="list" aria-label="Replacements">
-        {rows.slice(0, rowsShown).map((row) =>
-          row.kind === "file" ? (
-            <div role="listitem" key={row.key} className="replace-file">
-              <input
-                type="checkbox"
-                aria-label={`${row.file.path}: ${count(row.file.matches.length, "replacement")}`}
-                checked={row.chosen === row.file.matches.length}
-                ref={(box) => {
-                  if (box) box.indeterminate = row.chosen > 0 && row.chosen < row.file.matches.length;
-                }}
-                disabled={busy}
-                onChange={(event) =>
-                  toggle(
-                    row.file,
-                    row.file.matches.map((match) => match.index),
-                    event.target.checked,
-                  )
-                }
-              />
-              <Button
-                className="replace-file-name"
-                title={row.file.path}
-                onClick={(event) => open(row.file.path, event.metaKey)}
-              >
-                {row.file.path}
-              </Button>
-              <Badge>
-                {row.chosen < row.file.matches.length ? `${row.chosen} of ` : ""}
-                {row.file.matches.length}
-              </Badge>
-            </div>
-          ) : (
-            <label role="listitem" key={row.key} className="replace-match" data-off={!row.chosen || undefined}>
-              <input
-                type="checkbox"
-                aria-label={
-                  row.match.replacement === ""
-                    ? `Line ${row.match.line}: remove ${quoted(row.match.matched)}`
-                    : `Line ${row.match.line}: ${quoted(row.match.matched)} becomes ${quoted(row.match.replacement)}`
-                }
-                checked={row.chosen}
-                disabled={busy}
-                onChange={(event) => toggle(row.file, [row.match.index], event.target.checked)}
-              />
-              <span className="replace-line">{row.match.line}</span>
-              <span className="replace-text">
-                {row.match.before}
-                <del>{oneLine(row.match.matched)}</del>
-                {row.match.replacement !== "" && <ins>{oneLine(row.match.replacement)}</ins>}
-                {row.match.after}
-              </span>
-            </label>
-          ),
-        )}
-        {rows.length > rowsShown && (
-          <Button
-            variant="secondary"
-            className="replace-more"
-            onClick={() => setRowsShown((value) => value + ROWS_STEP)}
-          >
-            Show more ({(rows.length - rowsShown).toLocaleString("en-US")} more lines)
-          </Button>
-        )}
+      <div
+        className="search-results replace-results"
+        role="list"
+        aria-label="Replacements"
+        ref={list}
+        onScroll={(event) => {
+          if (drawn < rows.length && nearEnd(event.currentTarget)) setRowsShown(drawn + ROWS_STEP);
+        }}
+        onKeyDown={(event) => {
+          const { rows: shown, at } = rowsOf(event.currentTarget, event.target);
+          const next =
+            at < 0 || event.metaKey || event.ctrlKey || event.altKey ? null : rowFor(event.key, at, shown.length);
+          if (next === null) return;
+          event.preventDefault();
+          if (next >= shown.length && drawn < rows.length) {
+            pendingFocus.current = next;
+            setRowsShown(drawn + ROWS_STEP);
+          } else focusRow(shown[Math.max(0, Math.min(next, shown.length - 1))], "input");
+        }}
+      >
+        {rows.slice(0, drawn).map((row, index) => (
+          <ReplaceRowView
+            key={row.key}
+            row={row}
+            position={index + 1}
+            size={rows.length}
+            busy={busy}
+            actions={actions}
+          />
+        ))}
       </div>
       {confirming && (
         <Dialog

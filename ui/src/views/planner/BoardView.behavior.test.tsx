@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -1618,5 +1618,134 @@ describe("work-in-progress limits on the Board's columns", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByRole("region", { name: "Epic e2: In progress" })).toBeTruthy();
     expect(document.querySelector(".board-column-limit")).toBeNull();
+  });
+});
+
+describe("a Board of thousands of tasks", () => {
+  // Off-screen cards skip layout and painting in CSS (`content-visibility`), but every card stays in the
+  // page: the keyboard, drops, selection and screen readers work from the data, wherever the card is.
+  const statuses = ["new", "blocked", "in-progress", "in-qa", "done"] as const;
+  const sixEpics = Array.from({ length: 6 }, (_, index) => epic(`e${index + 1}`, (index + 1) * 1024));
+  let board: PlannerTask[];
+  let move: MockInstance<typeof api.movePlannerTask>;
+  const cards = () => [...document.querySelectorAll<HTMLElement>("article[data-task-id]")];
+  const column = (name: string) => screen.getByRole("region", { name });
+  const said = () => document.getElementById(PLANNER_ANNOUNCER_ID)?.textContent?.trim() ?? "";
+  const press = (key: string, mods: { altKey?: boolean } = {}) =>
+    fireEvent.keyDown(document.activeElement!, { key, ...mods });
+  const load = (tasks: PlannerTask[]) => {
+    board = tasks;
+    vi.mocked(api.plannerEpics).mockImplementation(async (historical) => (historical ? [] : sixEpics));
+    vi.mocked(api.plannerTasks).mockImplementation(async (historical) => (historical ? [] : board));
+    move = vi.spyOn(api, "movePlannerTask").mockImplementation(async (id, input) => {
+      const rest = board.filter((item) => item.id !== id),
+        before = rest.find((item) => item.id === input.before_id),
+        written: PlannerTask = {
+          ...board.find((item) => item.id === id)!,
+          epic_id: input.epic_id ?? null,
+          status: input.status,
+          position: before ? before.position - 1 : (input.position ?? 0),
+          revision: 2,
+        };
+      board = [...rest, written];
+      return written;
+    });
+  };
+  /** 1,500 tasks in Epic e1's New column, b1 first. */
+  const oneColumn = () =>
+    load(Array.from({ length: 1500 }, (_, index) => task(`b${index + 1}`, "new", { description: "", due_date: null })));
+  afterEach(() => document.getElementById(PLANNER_ANNOUNCER_ID)?.remove());
+
+  it("draws 2,000 tasks over six epics with each card's place in its column and one Tab stop per column", async () => {
+    load(
+      Array.from({ length: 2000 }, (_, index) =>
+        task(`b${index + 1}`, statuses[Math.floor(index / 6) % 5], { epic_id: `e${(index % 6) + 1}`, description: "" }),
+      ),
+    );
+    render(<BoardView />);
+    await screen.findByRole("article", { name: "Task b2000" });
+    expect(cards()).toHaveLength(2000);
+    // Epic e1 holds b1, b7, b13…; its New column every fifth group of six.
+    const first = within(column("Epic e1: New")).getAllByRole("article");
+    expect(first).toHaveLength(67);
+    expect(first.map((card) => card.getAttribute("aria-posinset"))).toEqual(first.map((_, index) => `${index + 1}`));
+    expect(new Set(first.map((card) => card.getAttribute("aria-setsize")))).toEqual(new Set(["67"]));
+    // 6 epics × 5 statuses, every column with cards.
+    expect(cards().filter((card) => card.tabIndex === 0)).toHaveLength(30);
+    // The limit counts come from the data: every New card on the Board.
+    expect(board.filter((item) => item.status === "new")).toHaveLength(402);
+  });
+
+  it("reaches the far end of a long column with End, moves the card there and keeps the focus on it", async () => {
+    oneColumn();
+    render(<BoardView />);
+    await screen.findByRole("article", { name: "Task b1500" });
+    const card = (id: string) => screen.getByRole("article", { name: `Task ${id}` });
+    act(() => card("b1").focus());
+    press("End");
+    expect(document.activeElement).toBe(card("b1500"));
+    expect(card("b1500").getAttribute("aria-posinset")).toBe("1500");
+    expect(card("b1500").getAttribute("aria-setsize")).toBe("1500");
+    // Tab now comes back to the far card, not to the first.
+    expect(card("b1500").tabIndex).toBe(0);
+    expect(card("b1").tabIndex).toBe(-1);
+    press("ArrowUp", { altKey: true });
+    await waitFor(() => expect(move).toHaveBeenCalledOnce());
+    await act(async () => {});
+    expect(move).toHaveBeenLastCalledWith("b1500", expect.objectContaining({ status: "new", before_id: "b1499" }));
+    expect(said()).toBe("Task b1500 moved to position 1499 of 1500 in New.");
+    expect(document.activeElement).toBe(card("b1500"));
+    expect(card("b1500").getAttribute("aria-posinset")).toBe("1499");
+    press("Home");
+    expect(document.activeElement).toBe(card("b1"));
+  });
+
+  it("selects across the whole column, also the cards far off screen", async () => {
+    oneColumn();
+    render(<BoardView />);
+    await screen.findByRole("article", { name: "Task b1500" });
+    fireEvent.click(screen.getByLabelText("Select tasks in Epic e1: New"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(1500);
+    expect(within(dialog).getByRole("checkbox", { name: "Task b1400" })).toBeTruthy();
+  });
+
+  it("drops a far card before another by their data, and scrolls while a card is dragged to the edge", async () => {
+    oneColumn();
+    render(<BoardView />);
+    await screen.findByRole("article", { name: "Task b1500" });
+    const scroller = screen.getByRole("region", { name: "Board lanes" });
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 600 } as DOMRect);
+    // jsdom lays nothing out, so it keeps no scroll position of its own.
+    let scrolled = 0;
+    Object.defineProperty(scroller, "scrollTop", {
+      get: () => scrolled,
+      set: (value: number) => {
+        scrolled = value;
+      },
+    });
+    const data = new Map<string, string>(),
+      dt = {
+        types: ["application/x-mosaic-planner-task"],
+        effectAllowed: "",
+        dropEffect: "",
+        setData: (type: string, value: string) => data.set(type, value),
+        getData: (type: string) => data.get(type) ?? "",
+      };
+    fireEvent.dragStart(screen.getByRole("article", { name: "Task b3" }), { dataTransfer: dt });
+    // Near the bottom edge: the lanes scroll on, frame after frame, until the drag moves away.
+    let frames = 0;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      if (++frames < 4) callback(0);
+      return frames;
+    });
+    const over = createEvent.dragOver(screen.getByRole("article", { name: "Task b2" }), { dataTransfer: dt });
+    // jsdom's drag events take no pointer position.
+    Object.defineProperty(over, "clientY", { value: 595 });
+    fireEvent(screen.getByRole("article", { name: "Task b2" }), over);
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    fireEvent.drop(screen.getByRole("article", { name: "Task b1200" }), { dataTransfer: dt });
+    await waitFor(() => expect(move).toHaveBeenCalledOnce());
+    expect(move).toHaveBeenLastCalledWith("b3", expect.objectContaining({ status: "new", before_id: "b1200" }));
   });
 });

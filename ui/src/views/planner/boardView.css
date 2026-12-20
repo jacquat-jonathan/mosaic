@@ -193,3 +193,11 @@
 .mosaic-ds.board-design .board-toolbar .mds-segmented input {
   min-width: 0;
 }
+/* As in the file tree: on a Board of thousands of tasks, cards off screen skip the layout and painting
+   of what is inside them. Every card stays in the page, so the keyboard, drops, selection and screen
+   readers still reach it. A card keeps the height it last had on screen ("auto"); one never shown yet
+   counts as a card with a title and one line of details until it comes near. */
+.mosaic-ds.board-design .mds-board-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}

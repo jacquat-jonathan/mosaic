@@ -1,5 +1,12 @@
-import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { boardKeyIntent, columnOf, columnTabStop, type BoardIntent, type BoardOrder } from "./boardKeys";
+import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import {
+  boardKeyIntent,
+  columnOf,
+  columnTabStop,
+  type BoardColumnOrder,
+  type BoardIntent,
+  type BoardOrder,
+} from "./boardKeys";
 import { announce } from "./plannerAnnouncer";
 import { useKeptFocus } from "./plannerFocus";
 
@@ -33,6 +40,19 @@ export function useBoardKeyboard<Status extends string>(options: {
   /** The card Tab stops on in each column, by `lane:status`. */
   const [stops, setStops] = useState<Record<string, string>>({});
   const focus = useKeptFocus(options.root, (id) => latest.current.cardElement(id));
+  /** Each card's column, made once per order: every drawn card asks whether it is its column's Tab stop. */
+  const columns = useMemo(() => {
+    const byId = new Map<string, BoardColumnOrder<Status>>();
+    for (const column of options.order.columns) for (const id of column.ids) byId.set(id, column);
+    return byId;
+  }, [options.order]);
+  const tabStops = useMemo(
+    () =>
+      new Set(
+        options.order.columns.map((column) => columnTabStop(column.ids, stops[`${column.lane}:${column.status}`])),
+      ),
+    [options.order, stops],
+  );
 
   const run = async (intent: BoardMove<Status>) => {
     const { order, cardTitle, statusTitle, laneTitle, move } = latest.current,
@@ -63,12 +83,11 @@ export function useBoardKeyboard<Status extends string>(options: {
   return {
     /** Whether Tab stops on this card: one card per column does. */
     isTabStop(id: string): boolean {
-      const column = columnOf(options.order, id);
-      return !column || columnTabStop(column.ids, stops[`${column.lane}:${column.status}`]) === id;
+      return !columns.has(id) || tabStops.has(id);
     },
     /** The card, or something in it, took the focus: Tab comes back to it. */
     onCardFocus(id: string) {
-      const column = columnOf(options.order, id);
+      const column = columns.get(id);
       if (!column) return;
       const key = `${column.lane}:${column.status}`;
       setStops((current) => (current[key] === id ? current : { ...current, [key]: id }));

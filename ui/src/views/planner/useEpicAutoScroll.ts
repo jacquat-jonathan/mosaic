@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { treeAutoScrollStep } from "../treeAutoScroll";
 
 /**
- * Scrolls the Board's lanes while an epic is dragged near their top or bottom edge. The Board calls
+ * Scrolls the Board's lanes while an epic or a card is dragged near their top or bottom edge. The Board calls
  * `updateEpicAutoScroll` as the drag moves and `stopEpicAutoScroll` when it leaves, drops or ends.
  */
 export function useEpicAutoScroll(boardScrollRef: RefObject<HTMLDivElement | null>) {

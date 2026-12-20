@@ -309,7 +309,8 @@ function AvailableBoardView() {
   const selected = tasks.find((task) => task.id === selectedId) ?? null;
   const allLanes = useMemo(() => swimlanes(epics, tasks), [epics, tasks]);
   const hierarchy = useMemo(() => taskChildren(tasks), [tasks]);
-  const lanes = filterLanes(allLanes, hierarchy, filters);
+  const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const lanes = useMemo(() => filterLanes(allLanes, hierarchy, filters), [allLanes, hierarchy, filters]);
   /** Each status's cards on the whole Board, for its limit: every lane, whatever the filters show. */
   const columnCounts = useMemo(() => boardColumnCounts(allLanes), [allLanes]);
   /** The archive and Deleted views have no limits: only the active Board's columns hold work. */
@@ -861,7 +862,11 @@ function AvailableBoardView() {
             aria-label="Board lanes"
             tabIndex={0}
             onDragOverCapture={(event) => {
-              if (draggedEpicId && event.dataTransfer.types.includes(EPIC_DRAG_TYPE))
+              // A card dragged to the edge scrolls too: a long column's far end is reached without dropping first.
+              if (
+                (draggedEpicId && event.dataTransfer.types.includes(EPIC_DRAG_TYPE)) ||
+                (draggedId && event.dataTransfer.types.includes(DRAG_TYPE))
+              )
                 updateEpicAutoScroll(event.clientY);
               else stopEpicAutoScroll();
             }}
@@ -1088,11 +1093,13 @@ function AvailableBoardView() {
                                 if (task) void act(task, lane.id, status.id);
                               }}
                             >
-                              {columnTasks.map((task) => (
+                              {columnTasks.map((task, index) => (
                                 <TaskCard
                                   key={task.id}
                                   task={task}
-                                  allTasks={tasks}
+                                  position={index + 1}
+                                  of={columnTasks.length}
+                                  tasksById={tasksById}
                                   hierarchy={hierarchy}
                                   busy={busy.has(task.id)}
                                   readOnly={lifecycle !== "active"}
@@ -1254,7 +1261,9 @@ function ColumnMenu({ name, onSetLimit }: { name: string; onSetLimit(): void }) 
 
 function TaskCard({
   task,
-  allTasks,
+  position,
+  of,
+  tasksById,
   hierarchy,
   busy,
   readOnly,
@@ -1271,7 +1280,11 @@ function TaskCard({
   onSchedule,
 }: {
   task: PlannerTask;
-  allTasks: PlannerTask[];
+  /** The card's place in its column, from 1, and the column's number of cards: said with the card. */
+  position: number;
+  of: number;
+  /** Every task on the Board, by id: a card's blockers and a dropped card are looked up in it. */
+  tasksById: ReadonlyMap<string, PlannerTask>;
   hierarchy: Map<string, PlannerTask[]>;
   busy: boolean;
   readOnly: boolean;
@@ -1292,7 +1305,7 @@ function TaskCard({
 }) {
   const nested = descendantsFrom(hierarchy, task.id),
     progress = { done: nested.filter((item) => item.status === "done").length, total: nested.length },
-    waiting = task.status === "done" ? [] : openBlockers(task, allTasks);
+    waiting = task.status === "done" ? [] : openBlockers(task, tasksById);
   const historical = readOnly || !!task.archived_at || !!task.trashed_at;
   /** Whether the latest mouse press opened the menu. WebKit goes on to click or drag with Control-click. */
   const menuPress = useRef(false);
@@ -1351,7 +1364,7 @@ function TaskCard({
         if (historical || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
         event.preventDefault();
         event.stopPropagation();
-        const dragged = allTasks.find((item) => item.id === event.dataTransfer.getData(DRAG_TYPE));
+        const dragged = tasksById.get(event.dataTransfer.getData(DRAG_TYPE));
         if (dragged && dragged.id !== task.id) onDropBefore(task, dragged);
       }}
       onClick={(event) => {
@@ -1368,6 +1381,8 @@ function TaskCard({
       }}
       onContextMenu={(event) => onPointerMenu(event, task)}
       data-task-id={task.id}
+      aria-posinset={position}
+      aria-setsize={of}
       ref={card}
       tabIndex={tabStop ? 0 : -1}
       titleTabIndex={-1}

@@ -140,6 +140,21 @@ pause the account while the app works: what was changed meanwhile is sent when y
 events of this vault only (the default), or move them to Mosaic's Trash. Nothing changes in
 the calendars on the server either way.
 
+Removing an account deletes what Mosaic kept for it in your Keychain, and no more than that:
+
+- **CalDAV** (iCloud, Fastmail, Nextcloud): the app password is deleted from the Keychain,
+  but it stays valid at the provider, because Mosaic has no way to revoke it. Revoke it where
+  you made it: for iCloud at [account.apple.com](https://account.apple.com) under **Sign-In
+  and Security › App-Specific Passwords**, for Fastmail under **Privacy & Security**, for
+  Nextcloud under **Personal settings › Security**.
+- **Google**: Mosaic asks Google to end its access and deletes the sign-in from the Keychain.
+  If Mosaic says that Google didn't confirm it, remove Mosaic yourself in your Google
+  account, under **Security**, in the list of third-party apps with access. The sign-in
+  client you made is kept for the next Google account, and its secret stays in your Keychain
+  until you choose **Settings › Calendar accounts › Google sign-in client › Forget this
+  client**, which Mosaic allows once no Google account of the open vault uses it. The client
+  in your Google Cloud project is yours to delete there.
+
 ## A copied or restored vault
 
 A vault that was copied, or restored from a backup, lists the accounts of the original but

@@ -962,6 +962,12 @@ describe("the account list", () => {
     await user.click(within(account("iCloud")).getByRole("button", { name: "More" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove account…" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove iCloud?" });
+    // What removing does not undo: the app password is still valid where it was made.
+    expect(
+      within(dialog).getByText(
+        /deletes its app password from your Keychain\. The app password still works at your provider until you revoke it there/,
+      ),
+    ).toBeTruthy();
     expect((within(dialog).getByRole("radio", { name: /Keep them/ }) as HTMLInputElement).checked).toBe(true);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect((await calendarSync.overview()).accounts).toHaveLength(1);
@@ -982,6 +988,11 @@ describe("the account list", () => {
     await show();
     await user.click(within(account("Google")).getByRole("button", { name: "More" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove account…" }));
+    expect(
+      within(await screen.findByRole("dialog", { name: "Remove Google?" })).getByText(
+        /The Google sign-in client stays, with its secret in your Keychain, until you choose Forget this client/,
+      ),
+    ).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Remove account" }));
     expect(
       await screen.findByText(/You can remove Mosaic's access in your Google account, under Security/),

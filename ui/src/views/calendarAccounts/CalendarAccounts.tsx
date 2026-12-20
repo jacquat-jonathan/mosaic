@@ -568,7 +568,7 @@ export default function CalendarAccounts() {
         <Dialog
           open
           title={`Remove ${asking.account.name}?`}
-          description="Mosaic stops syncing this account and forgets its sign-in. Nothing changes in the calendars on the server."
+          description={REMOVING[asking.account.kind === "google" ? "google" : "password"]}
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}
@@ -655,6 +655,14 @@ export default function CalendarAccounts() {
     </DesignSystemScope>
   );
 }
+
+/** What removing an account does and does not undo outside Mosaic, by how the account signs in. */
+const REMOVING = {
+  password:
+    "Mosaic stops syncing this account and deletes its app password from your Keychain. The app password still works at your provider until you revoke it there, where you made it. Nothing changes in the calendars on the server.",
+  google:
+    "Mosaic stops syncing this account, asks Google to end its access and deletes the sign-in from your Keychain. The Google sign-in client stays, with its secret in your Keychain, until you choose Forget this client. Nothing changes in the calendars on the server.",
+};
 
 const LOG_WORDS: Record<string, string> = {
   push_create: "Added to the account",

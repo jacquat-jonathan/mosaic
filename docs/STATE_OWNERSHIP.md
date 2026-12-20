@@ -81,7 +81,7 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   `report_open_notes`, backups, the settings of the app and of the vault, agent rules, accepting
   or rejecting proposals, undo, vault-wide replace and tag rename, deleting several files,
   starting or stopping chat and workflows, planner backup, import and export files, calendar
-  sources. Quick capture is held to the same rules and shows no note. Every command is in
+  sources, and every command of calendar accounts (two-way sync), its reads included. Quick capture is held to the same rules and shows no note. Every command is in
   exactly one of the three tables (main only, own note, any window), and a test fails for one
   that is in none, so a new command is not reachable from a note window until someone has
   decided that it should be; an unlisted command is refused outside the main window. What a

@@ -1350,7 +1350,10 @@ server and an in-memory Keychain, the UI's tests use the browser mock.
 ### Commands
 
 Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one block of
-`src-tauri/src/lib.rs` and meant for the main window only. Each is a few lines over
+`src-tauri/src/lib.rs` and for the main window only: `src-tauri/src/surface.rs` lists every one
+of them, the reads too, among the main window's commands, so a note window or quick capture is
+refused each of them before it runs (a note window never shows the Calendar or Settings, so none
+of its features needs one). Each is a few lines over
 `service.rs`, which holds the rules and is what the tests call (a command that takes an
 `AppHandle` can't be run on Tauri's test runtime).
 

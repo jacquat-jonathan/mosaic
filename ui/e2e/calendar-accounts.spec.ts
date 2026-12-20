@@ -48,6 +48,14 @@ async function connectedAccount(page: Page) {
   }, PASSWORD);
 }
 
+/** What every field of the page holds now: a typed value is not in the markup `page.content()` returns. */
+const fieldValues = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")]
+      .map((field) => field.value)
+      .join("\n"),
+  );
+
 const trashed = (page: Page) =>
   page.evaluate(async () => {
     const events = await window.__mosaic.mockInvoke<{ title: string; trashed_at: string | null }[]>("planner_events", {
@@ -78,6 +86,23 @@ test("an account is added, previewed, synced, and its events show in the Calenda
   await form.getByLabel("User name", { exact: true }).fill("ada@example.com");
   const password = form.getByLabel("App password", { exact: true });
   await expect(password).toHaveAttribute("type", "password");
+
+  // A password that was typed and left behind is not there on the way back in: by Back, and
+  // by giving the dialog up and opening it again.
+  await password.fill(PASSWORD);
+  expect(await fieldValues(page)).toContain(PASSWORD);
+  await form.getByRole("button", { name: "Back", exact: true }).click();
+  expect(await fieldValues(page)).not.toContain(PASSWORD);
+  await kinds.getByRole("button", { name: /^CalDAV/ }).click();
+  await expect(password).toHaveValue("");
+  await password.fill(PASSWORD);
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await fieldValues(page)).not.toContain(PASSWORD);
+  await section.getByRole("button", { name: "Add account…", exact: true }).click();
+  await kinds.getByRole("button", { name: /^CalDAV/ }).click();
+  await expect(password).toHaveValue("");
+  await form.getByLabel("User name", { exact: true }).fill("ada@example.com");
 
   // A refused password is said in a sentence, and the field is empty again.
   await password.fill("wrong");
@@ -117,6 +142,7 @@ test("an account is added, previewed, synced, and its events show in the Calenda
 
   // The password went to the backend once: it is not in the page or in what the browser stores.
   expect(await page.content()).not.toContain(PASSWORD);
+  expect(await fieldValues(page)).not.toContain(PASSWORD);
   expect(
     await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })),
   ).not.toContain(PASSWORD);

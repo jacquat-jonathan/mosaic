@@ -43,6 +43,15 @@ const show = async () => {
   return view;
 };
 const account = (name: string) => screen.getByRole("article", { name });
+/** What every field holds right now. The markup does not show it: a typed value is not an attribute. */
+const fieldValues = () =>
+  [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].map((field) => field.value);
+/** A secret is in no markup and in no field of the page, whatever is open. */
+const nowhereOnThePage = (secret: string) => {
+  expect(document.body.innerHTML).not.toContain(secret);
+  expect(fieldValues().join("\n")).not.toContain(secret);
+};
+const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement | HTMLTextAreaElement;
 /** jsdom lays nothing out, so the dialog can't see that its buttons are visible: say they are. */
 const laidOut = () => vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
 
@@ -95,7 +104,7 @@ describe("adding an account", () => {
     expect(sent).toHaveBeenCalledTimes(1);
     // The password went out once and is nowhere in the page afterwards.
     expect(sent.mock.calls[0][0].password).toBe(PASSWORD);
-    expect(document.body.innerHTML).not.toContain(PASSWORD);
+    nowhereOnThePage(PASSWORD);
     expect(within(choose).getByText(/Nothing has been imported yet/)).toBeTruthy();
     expect(await events()).toEqual([]);
     const list = within(choose).getByRole("list", { name: "Calendars of the account" });
@@ -132,6 +141,98 @@ describe("adding an account", () => {
     expect((await calendarSync.overview()).accounts).toEqual([]);
   });
 
+  test("no secret field keeps what was typed: after an error, Back, Cancel and opening the form again", async () => {
+    const user = userEvent.setup();
+    await show();
+    const open = async (kind: RegExp) => {
+      await user.click(screen.getByRole("button", { name: "Add account…" }));
+      await user.click(await screen.findByRole("button", { name: kind }));
+    };
+    const cancel = async () => {
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      nowhereOnThePage(PASSWORD);
+      nowhereOnThePage(CLIENT_SECRET);
+    };
+
+    // The app password: typed and given up, typed and refused, typed and left with Back.
+    await open(/CalDAV/);
+    await user.type(field("App password"), PASSWORD);
+    expect(field("App password").value).toBe(PASSWORD);
+    await cancel();
+    await open(/CalDAV/);
+    expect(field("App password").value).toBe("");
+    await user.type(field("User name"), "ada@example.com");
+    const refused = vi.spyOn(calendarSync, "connectCaldav").mockRejectedValueOnce({ code: "invalid", message: "no" });
+    await user.type(field("App password"), PASSWORD);
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await screen.findByRole("alert");
+    expect(refused.mock.calls[0][0].password).toBe(PASSWORD);
+    expect(field("App password").value).toBe("");
+    nowhereOnThePage(PASSWORD);
+    await user.type(field("App password"), PASSWORD);
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    nowhereOnThePage(PASSWORD);
+    await user.click(await screen.findByRole("button", { name: /CalDAV/ }));
+    expect(field("App password").value).toBe("");
+    await cancel();
+
+    // The client file, pasted: given up, refused, left with Back.
+    const pasted = "Or paste the file's contents";
+    await open(/Google/);
+    await user.click(field(pasted));
+    await user.paste(CLIENT_FILE);
+    expect(field(pasted).value).toBe(CLIENT_FILE);
+    await cancel();
+    await open(/Google/);
+    expect(field(pasted).value).toBe("");
+    const save = vi.spyOn(calendarSync, "saveGoogleClient").mockRejectedValue({ code: "invalid", message: "no" });
+    await user.click(field(pasted));
+    await user.paste(CLIENT_FILE);
+    await user.click(screen.getByRole("button", { name: "Save client" }));
+    await screen.findByRole("alert");
+    expect(field(pasted).value).toBe("");
+    nowhereOnThePage(CLIENT_SECRET);
+    await user.click(field(pasted));
+    await user.paste(CLIENT_FILE);
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    nowhereOnThePage(CLIENT_SECRET);
+    await user.click(await screen.findByRole("button", { name: /Google/ }));
+    expect(field(pasted).value).toBe("");
+
+    // The client secret, typed: refused, left with Back, given up.
+    await user.click(screen.getByText("Enter the client id and secret instead"));
+    await user.type(field("Client id"), "typed-client-id");
+    await user.type(field("Client secret"), CLIENT_SECRET);
+    await user.click(screen.getByRole("button", { name: "Save client" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await screen.findByRole("alert");
+    expect(save.mock.calls[1][0]).toEqual({ clientId: "typed-client-id", clientSecret: CLIENT_SECRET });
+    expect(field("Client secret").value).toBe("");
+    nowhereOnThePage(CLIENT_SECRET);
+    await user.type(field("Client secret"), CLIENT_SECRET);
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    nowhereOnThePage(CLIENT_SECRET);
+    await user.click(await screen.findByRole("button", { name: /Google/ }));
+    await user.click(screen.getByText("Enter the client id and secret instead"));
+    expect(field("Client secret").value).toBe("");
+    await user.type(field("Client secret"), CLIENT_SECRET);
+    await cancel();
+    await open(/Google/);
+    expect(field("Client secret").value).toBe("");
+
+    // The chosen file: the picker is empty again whether the file was taken or refused.
+    const picker = field("Choose the downloaded file…") as HTMLInputElement;
+    await user.upload(picker, new File([CLIENT_FILE], "client_secret.json", { type: "application/json" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(3));
+    await screen.findByRole("alert");
+    expect(save.mock.calls[2][0]).toEqual({ file: CLIENT_FILE });
+    expect([picker.value, picker.files?.length ?? 0]).toEqual(["", 0]);
+    nowhereOnThePage(CLIENT_SECRET);
+    await cancel();
+    expect((await calendarSync.overview()).accounts).toEqual([]);
+  });
+
   test("a Google account: client set up once, sign-in that waits and is cancelled, then connected", async () => {
     const user = userEvent.setup();
     await show();
@@ -164,7 +265,7 @@ describe("adding an account", () => {
     await user.click(save);
 
     const signIn = await screen.findByRole("dialog", { name: "Sign in with Google" });
-    expect(document.body.innerHTML).not.toContain(CLIENT_SECRET);
+    nowhereOnThePage(CLIENT_SECRET);
     expect(within(signIn).getByText(/unverified app/)).toBeTruthy();
     await user.type(within(signIn).getByLabelText("Google address"), "ada@example.com");
     await hook("hold_sign_in");
@@ -211,7 +312,7 @@ describe("adding an account", () => {
     await user.type(secret, CLIENT_SECRET);
     await user.click(screen.getByRole("button", { name: "Save client" }));
     const signIn = await screen.findByRole("dialog", { name: "Sign in with Google" });
-    expect(document.body.innerHTML).not.toContain(CLIENT_SECRET);
+    nowhereOnThePage(CLIENT_SECRET);
     await user.type(within(signIn).getByLabelText("Google address"), "ada@example.com");
     await hook("hold_sign_in");
     await user.click(within(signIn).getByRole("button", { name: "Sign in with Google" }));
@@ -232,7 +333,7 @@ describe("adding an account", () => {
     await user.upload(input, file);
     await screen.findByRole("dialog", { name: "Sign in with Google" });
     expect((await calendarSync.overview()).google_client).toEqual({ client_id: "test-client-id", ready: true });
-    expect(document.body.innerHTML).not.toContain(CLIENT_SECRET);
+    nowhereOnThePage(CLIENT_SECRET);
   });
 });
 
@@ -515,8 +616,16 @@ describe("the account list", () => {
     expect(within(card).getByText("The calendar server refused the sign-in.")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "Sync now" })).toBeNull();
     await user.click(within(card).getByRole("button", { name: "Reconnect" }));
+    // Typed and given up: the dialog opens empty the next time.
+    const first = await screen.findByRole("dialog", { name: "Password for iCloud" });
+    await user.type(within(first).getByLabelText("App password"), PASSWORD);
+    await user.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    nowhereOnThePage(PASSWORD);
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Reconnect" }));
     const dialog = await screen.findByRole("dialog", { name: "Password for iCloud" });
     const field = within(dialog).getByLabelText("App password") as HTMLInputElement;
+    expect(field.value).toBe("");
     await user.type(field, "wrong");
     await user.click(within(dialog).getByRole("button", { name: "Save and sync" }));
     expect((await within(dialog).findByRole("alert")).textContent).toBe("The calendar server refused the sign-in.");
@@ -524,7 +633,7 @@ describe("the account list", () => {
     await user.type(field, PASSWORD);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.body.innerHTML).not.toContain(PASSWORD);
+    nowhereOnThePage(PASSWORD);
     expect(within(account("iCloud")).getByText("Up to date")).toBeTruthy();
     expect(within(account("iCloud")).getByRole("button", { name: "Sync now" })).toBeTruthy();
   });
@@ -614,7 +723,7 @@ describe("the account list", () => {
     // Saved: straight on to the sign-in the account was waiting for.
     const waiting = await screen.findByRole("dialog", { name: "Waiting for your browser" });
     expect(reauthorize).toHaveBeenCalledWith(google.id);
-    expect(document.body.innerHTML).not.toContain(CLIENT_SECRET);
+    nowhereOnThePage(CLIENT_SECRET);
     expect(within(waiting).getByRole("status").textContent).toMatch(/calendars and events stay as they are/);
     await hook("finish_sign_in");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

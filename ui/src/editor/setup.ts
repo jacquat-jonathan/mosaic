@@ -39,7 +39,7 @@ import {
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { tags as t } from "@lezer/highlight";
+import { tags } from "@lezer/highlight";
 import { treeDragActive, treeDragData } from "../dragOut";
 import { editorContext, type EditorContext } from "./context";
 import { pendingEditorReports } from "../state/pendingEdits";
@@ -51,22 +51,24 @@ import { blockHandles } from "./blockHandles";
 import { formatKeymap } from "./formatCommands";
 import { lineMarkers } from "./lineMarkers";
 import { selectionFormatting } from "./selectionToolbar";
+import { t } from "../i18n";
+import { editorPhrases } from "./phrases";
 
 const highlight = HighlightStyle.define([
-  { tag: t.keyword, class: "tok-keyword" },
-  { tag: [t.string, t.special(t.string)], class: "tok-string" },
-  { tag: [t.number, t.bool, t.null, t.atom], class: "tok-number" },
-  { tag: t.comment, class: "tok-comment" },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], class: "tok-function" },
-  { tag: [t.typeName, t.className], class: "tok-type" },
-  { tag: [t.propertyName, t.attributeName], class: "tok-property" },
-  { tag: [t.operator, t.punctuation], class: "tok-punct" },
-  { tag: t.tagName, class: "tok-tag" },
-  { tag: t.heading, class: "tok-heading" },
-  { tag: t.monospace, class: "tok-mono" },
-  { tag: t.link, class: "tok-link" },
-  { tag: t.url, class: "tok-url" },
-  { tag: t.processingInstruction, class: "tok-meta" },
+  { tag: tags.keyword, class: "tok-keyword" },
+  { tag: [tags.string, tags.special(tags.string)], class: "tok-string" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], class: "tok-number" },
+  { tag: tags.comment, class: "tok-comment" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], class: "tok-function" },
+  { tag: [tags.typeName, tags.className], class: "tok-type" },
+  { tag: [tags.propertyName, tags.attributeName], class: "tok-property" },
+  { tag: [tags.operator, tags.punctuation], class: "tok-punct" },
+  { tag: tags.tagName, class: "tok-tag" },
+  { tag: tags.heading, class: "tok-heading" },
+  { tag: tags.monospace, class: "tok-mono" },
+  { tag: tags.link, class: "tok-link" },
+  { tag: tags.url, class: "tok-url" },
+  { tag: tags.processingInstruction, class: "tok-meta" },
 ]);
 
 /**
@@ -176,6 +178,7 @@ function base(onChange: (text: string, view: EditorView) => void): Extension {
     closeBrackets(),
     highlightSelectionMatches(),
     search({ top: true }),
+    editorPhrases(),
     tooltips({ position: "absolute" }),
     EditorState.allowMultipleSelections.of(true),
     syntaxHighlighting(highlight),
@@ -297,7 +300,7 @@ export function markdownExtensions(
     editorContext.of(ctx),
     EditorView.lineWrapping,
     // The editable area is a textbox; screen readers need its name.
-    EditorView.contentAttributes.of({ "aria-label": "Note text" }),
+    EditorView.contentAttributes.of({ "aria-label": t("Note text") }),
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     autocompletion({
       override: [wikiCompletion, slashCompletion],

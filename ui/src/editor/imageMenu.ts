@@ -4,6 +4,7 @@ import { errorMessage } from "../ipc/types";
 import { useUi, type MenuItem } from "../state/ui";
 import { useVault } from "../state/vault";
 import type { EditorContext } from "./context";
+import { t } from "../i18n";
 
 export interface ImageSource {
   from: number;
@@ -62,9 +63,9 @@ export function imageMenu(
     const items: MenuItem[] = [];
     if (path) {
       items.push(
-        { label: "Open image", action: open },
+        { label: t("Open image"), action: open },
         {
-          label: "Copy image",
+          label: t("Copy image"),
           disabled: typeof ClipboardItem === "undefined" || !navigator.clipboard?.write,
           action: () => {
             if (!current()) return;
@@ -73,22 +74,24 @@ export function imageMenu(
               const png = imagePng(ctx.fileUrl(path));
               void png.catch(() => {});
               void navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).catch((cause) => {
-                if (current()) useVault.getState().setError(`Couldn't copy image: ${errorMessage(cause)}`);
+                if (current())
+                  useVault.getState().setError(t("Couldn't copy image: {error}", { error: errorMessage(cause) }));
               });
             } catch (cause) {
-              if (current()) useVault.getState().setError(`Couldn't copy image: ${errorMessage(cause)}`);
+              if (current())
+                useVault.getState().setError(t("Couldn't copy image: {error}", { error: errorMessage(cause) }));
             }
           },
         },
-        { label: "Copy image path", action: () => current() && void copyText(path) },
+        { label: t("Copy image path"), action: () => current() && void copyText(path) },
       );
     }
     const source = liveSource?.();
     if (source) {
-      items.push({ label: "Copy image reference", action: () => current() && void copyText(source.text) });
+      items.push({ label: t("Copy image reference"), action: () => current() && void copyText(source.text) });
       if (items.length) items.push({ label: "", separator: true });
       items.push({
-        label: "Edit image source",
+        label: t("Edit image source"),
         disabled: view.state.readOnly,
         action: () => {
           const now = liveSource?.();
@@ -98,14 +101,14 @@ export function imageMenu(
         },
       });
     }
-    if (resetSize) items.push({ label: "Reset image size", action: () => current() && resetSize() });
+    if (resetSize) items.push({ label: t("Reset image size"), action: () => current() && resetSize() });
     if (items.length) useUi.getState().showMenu(x, y, items);
   };
   // Keep the editor's caret out of the source range when clicking a rendered image.
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "group");
-  wrap.setAttribute("aria-label", "Image actions");
-  wrap.title = "Right-click for image actions · Enter to open";
+  wrap.setAttribute("aria-label", t("Image actions"));
+  wrap.title = t("Right-click for image actions · Enter to open");
   wrap.addEventListener("mousedown", (event) => {
     if ((event.target as HTMLElement).closest("button")) return;
     event.preventDefault();

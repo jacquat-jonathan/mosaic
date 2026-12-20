@@ -9,13 +9,14 @@ import { emptyValue, readProps, removeProp, renameProp, setProp, type Prop, type
 import { Badge, Button, IconButton, Notice, Switch } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./propertiesEditor.css";
+import { msg, t, tc, type MessageKey } from "../i18n";
 
-const KINDS: { kind: PropKind; label: string }[] = [
-  { kind: "text", label: "Text" },
-  { kind: "list", label: "List" },
-  { kind: "date", label: "Date" },
-  { kind: "checkbox", label: "Checkbox" },
-  { kind: "number", label: "Number" },
+const KINDS: { kind: PropKind; label: MessageKey }[] = [
+  { kind: "text", label: msg("Text") },
+  { kind: "list", label: msg("List") },
+  { kind: "date", label: msg("Date") },
+  { kind: "checkbox", label: msg("Checkbox") },
+  { kind: "number", label: msg("Number") },
 ];
 
 export function PropertiesEditor({
@@ -47,10 +48,12 @@ export function PropertiesEditor({
     props = readProps(yaml);
   } catch (e) {
     return (
-      <Container className="cm-properties props-form props-invalid" role="group" aria-label="Note properties">
-        <Notice tone="error">The properties aren't valid YAML: {(e as Error).message}</Notice>
+      <Container className="cm-properties props-form props-invalid" role="group" aria-label={t("Note properties")}>
+        <Notice tone="error">
+          {t("The properties aren't valid YAML: {message}", { message: (e as Error).message })}
+        </Notice>
         <Button className="props-link" onClick={onEditSource}>
-          Edit as YAML
+          {t("Edit as YAML")}
         </Button>
       </Container>
     );
@@ -66,7 +69,7 @@ export function PropertiesEditor({
     }
   };
   return (
-    <Container className="cm-properties props-form" role="group" aria-label="Note properties">
+    <Container className="cm-properties props-form" role="group" aria-label={t("Note properties")}>
       {props.map((p) => (
         <div key={p.key} className="cm-prop">
           <KeyField name={p.key} onRename={(to) => apply((y) => renameProp(y, p.key, to))} />
@@ -75,8 +78,8 @@ export function PropertiesEditor({
           </div>
           <IconButton
             className="props-remove"
-            label={`Remove ${p.key}`}
-            title="Remove this property"
+            label={t("Remove {key}", { key: p.key })}
+            title={t("Remove this property")}
             onClick={(event) => {
               const region = focusRegion(event.currentTarget);
               if (apply((y) => removeProp(y, p.key))) focusAfterChange(region, { target: "add-property" });
@@ -107,14 +110,14 @@ export function PropertiesEditor({
         <Button
           ref={addButton}
           className="props-link"
-          aria-label="Add property"
+          aria-label={t("Add property")}
           data-focus-target="add-property"
           onClick={() => setAdding(true)}
         >
-          <Plus aria-hidden="true" /> Add property
+          <Plus aria-hidden="true" /> {t("Add property")}
         </Button>
-        <Button className="props-link" onClick={onEditSource} title="Edit the frontmatter as YAML">
-          <Code size={13} /> Edit as YAML
+        <Button className="props-link" onClick={onEditSource} title={t("Edit the frontmatter as YAML")}>
+          <Code size={13} /> {t("Edit as YAML")}
         </Button>
       </div>
     </Container>
@@ -146,7 +149,7 @@ function KeyField({ name, onRename }: { name: string; onRename(to: string): void
   return (
     <input
       className="mds-input cm-prop-key props-input"
-      aria-label="Property name"
+      aria-label={t("Property name")}
       value={value}
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
@@ -191,7 +194,7 @@ function ValueField({ prop, onSet, onEditSource }: { prop: Prop; onSet(v: unknow
       );
     default:
       return (
-        <Button className="props-link" onClick={onEditSource} title="This value is nested; edit it as YAML">
+        <Button className="props-link" onClick={onEditSource} title={t("This value is nested; edit it as YAML")}>
           {JSON.stringify(prop.value)}
         </Button>
       );
@@ -216,7 +219,7 @@ function TextField({
       className="mds-input props-input"
       aria-label={label}
       value={text}
-      placeholder="Empty"
+      placeholder={t("Empty")}
       onChange={(e) => setText(e.target.value)}
       onBlur={() => text !== value && onCommit(text)}
       onKeyDown={enterBlurs}
@@ -240,7 +243,7 @@ function ListField({ items, label, onSet }: { items: string[]; label: string; on
         <Badge key={`${item}-${i}`} className="cm-prop-pill">
           {item}
           <IconButton
-            label={`Remove ${item} from ${label}`}
+            label={t("Remove {item} from {label}", { item, label })}
             onClick={(event) => {
               const region = focusRegion(event.currentTarget);
               onSet(items.filter((_, j) => j !== i));
@@ -253,10 +256,10 @@ function ListField({ items, label, onSet }: { items: string[]; label: string; on
       ))}
       <input
         className="mds-input props-input props-chip-input"
-        aria-label={`Add to ${label}`}
+        aria-label={t("Add to {label}", { label })}
         data-focus-target={`add-to:${label}`}
         value={draft}
-        placeholder="Add…"
+        placeholder={t("Add…")}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={add}
         onKeyDown={(e) => {
@@ -287,12 +290,12 @@ function AddProperty({
     <div className="cm-prop props-add">
       <input
         className="mds-input cm-prop-key props-input"
-        aria-label="New property name"
+        aria-label={t("New property name")}
         aria-invalid={clash}
         aria-describedby={clash ? errorId : undefined}
         autoFocus
         value={key}
-        placeholder="name"
+        placeholder={tc("property name placeholder", "name")}
         onChange={(e) => setKey(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && key.trim() && !clash) onAdd(key.trim(), kind);
@@ -301,22 +304,22 @@ function AddProperty({
       />
       <select
         className="mds-input"
-        aria-label="Type"
+        aria-label={t("Type")}
         value={kind}
         onChange={(e) => setKind(e.target.value as PropKind)}
       >
         {KINDS.map((k) => (
           <option key={k.kind} value={k.kind}>
-            {k.label}
+            {t(k.label)}
           </option>
         ))}
       </select>
       <Button className="props-link" disabled={!key.trim() || clash} onClick={() => onAdd(key.trim(), kind)}>
-        {clash ? "Name taken" : "Add"}
+        {clash ? t("Name taken") : t("Add")}
       </Button>
       {clash && (
         <span id={errorId} className="mds-field-error props-add-error" role="status">
-          A property with this name already exists.
+          {t("A property with this name already exists.")}
         </span>
       )}
     </div>

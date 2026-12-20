@@ -6,12 +6,21 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { Bot } from "lucide-react";
 import { addWebLink } from "./selectionToolbar";
 import { type ListKind, setBlockType, toggleInline, toggleList, type ToolbarState } from "./formatCommands";
+import { msg, t } from "../i18n";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iP(hone|ad)/.test(navigator.platform);
 const mod = isMac ? "⌘" : "Ctrl+";
 const blockKey = (level: number) => (isMac ? `⌘⌥${level}` : `Ctrl+Shift+${level}`);
 
-const BLOCKS = ["Normal text", "Heading 1", "Heading 2", "Heading 3", "Heading 4", "Heading 5", "Heading 6"];
+const BLOCKS = [
+  msg("Normal text"),
+  msg("Heading 1"),
+  msg("Heading 2"),
+  msg("Heading 3"),
+  msg("Heading 4"),
+  msg("Heading 5"),
+  msg("Heading 6"),
+];
 
 function ToolButton(props: {
   label: string;
@@ -75,11 +84,11 @@ export function NoteToolbar({
   };
   return (
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
-    <div className="note-toolbar" role="toolbar" aria-label="Format text" onKeyDown={onKeyDown}>
+    <div className="note-toolbar" role="toolbar" aria-label={t("Format text")} onKeyDown={onKeyDown}>
       <select
         className="mds-input note-toolbar-block"
-        aria-label="Text style"
-        title={`Text style (${blockKey(0)} … ${blockKey(6)})`}
+        aria-label={t("Text style")}
+        title={t("Text style ({blockKey} … {blockKey2})", { blockKey: blockKey(0), blockKey2: blockKey(6) })}
         value={state.block ?? 0}
         disabled={state.block === null}
         onChange={(event) => {
@@ -88,48 +97,48 @@ export function NoteToolbar({
       >
         {BLOCKS.map((label, level) => (
           <option key={level} value={level} title={blockKey(level)}>
-            {label}
+            {t(label)}
           </option>
         ))}
       </select>
       <span className="note-toolbar-divider" aria-hidden="true" />
-      <ToolButton label="Bold" shortcut={`${mod}B`} onRun={act(toggleInline("**"))} className="strong">
-        B
+      <ToolButton label={t("Bold")} shortcut={`${mod}B`} onRun={act(toggleInline("**"))} className="strong">
+        {t("B")}
       </ToolButton>
-      <ToolButton label="Italic" shortcut={`${mod}I`} onRun={act(toggleInline("*"))} className="emphasis">
-        I
+      <ToolButton label={t("Italic")} shortcut={`${mod}I`} onRun={act(toggleInline("*"))} className="emphasis">
+        {t("I")}
       </ToolButton>
-      <ToolButton label="Strikethrough" shortcut={`${mod}⇧X`} onRun={act(toggleInline("~~"))} className="strike">
-        S
+      <ToolButton label={t("Strikethrough")} shortcut={`${mod}⇧X`} onRun={act(toggleInline("~~"))} className="strike">
+        {t("S")}
       </ToolButton>
-      <ToolButton label="Inline code" shortcut={`${mod}E`} onRun={act(toggleInline("`"))} className="code">
+      <ToolButton label={t("Inline code")} shortcut={`${mod}E`} onRun={act(toggleInline("`"))} className="code">
         {"</>"}
       </ToolButton>
-      <ToolButton label="Link" shortcut={`${mod}K`} onRun={act(addWebLink)}>
+      <ToolButton label={t("Link")} shortcut={`${mod}K`} onRun={act(addWebLink)}>
         ↗
       </ToolButton>
       <span className="note-toolbar-divider" aria-hidden="true" />
-      <ToolButton label="Bullet list" pressed={state.list === "bullet"} onRun={list("bullet")}>
+      <ToolButton label={t("Bullet list")} pressed={state.list === "bullet"} onRun={list("bullet")}>
         •≡
       </ToolButton>
-      <ToolButton label="Numbered list" pressed={state.list === "ordered"} onRun={list("ordered")}>
+      <ToolButton label={t("Numbered list")} pressed={state.list === "ordered"} onRun={list("ordered")}>
         1≡
       </ToolButton>
-      <ToolButton label="Checklist" pressed={state.list === "task"} onRun={list("task")}>
+      <ToolButton label={t("Checklist")} pressed={state.list === "task"} onRun={list("task")}>
         ☑
       </ToolButton>
       {aiNotes > 0 && onAiNotes && (
         <button
           type="button"
           className="mds-button mds-button--quiet note-toolbar-button note-toolbar-ai-notes"
-          aria-label={`Notes for the AI: ${aiNotes}`}
+          aria-label={t("Notes for the AI: {aiNotes}", { aiNotes })}
           aria-haspopup="menu"
-          title="Notes left for the AI in this note: go to one, or ask the AI to apply them"
+          title={t("Notes left for the AI in this note: go to one, or ask the AI to apply them")}
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => onAiNotes(event.currentTarget)}
         >
           <Bot size={14} aria-hidden="true" />
-          AI notes · {aiNotes}
+          {t("AI notes · {aiNotes}", { aiNotes })}
         </button>
       )}
     </div>

@@ -16,12 +16,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { parse } from './i18n-extract.mjs';
+import { DOM_ATTRIBUTES, DOM_TEXT } from './i18n-hardcoded.mjs';
 import { traverse } from '@babel/core';
 
 const SRC = resolve(import.meta.dirname, '../src');
 export const TEXT_PROPS = new Set([
   'label', 'title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'description',
-  'hint', 'alt', 'emptyText', 'confirmLabel', 'heading', 'subtitle', 'caption', 'empty', 'emptyLabel', 'actionLabel', 'cancelLabel',
+  'hint', 'alt', 'emptyText', 'confirmLabel', 'heading', 'subtitle', 'caption', 'empty', 'emptyLabel', 'actionLabel', 'cancelLabel', 'message',
 ]);
 export const TEXT_CALLEES = new Set([
   'setError', 'setStatus', 'announce', 'alert', 'notify', 'notifyNative', 'setNotice', 'setMessage', 'showError', 'toast',
@@ -76,6 +77,8 @@ function nameFor(node) {
     return nameFor(node.callee);
   }
   if (node.type === 'TSNonNullExpression' || node.type === 'TSAsExpression') return nameFor(node.expression);
+  // index + 1, a 1-based position.
+  if (node.type === 'BinaryExpression' && node.operator === '+' && node.right.type === 'NumericLiteral') return 'number';
   return 'value';
 }
 
@@ -174,6 +177,12 @@ function passLiterals(code, file, used) {
       if (e.type === 'StringLiteral' || e.type === 'TemplateLiteral') return;
       if (['ConditionalExpression', 'LogicalExpression'].includes(e.type)) wrapLiterals(code, e, edits, used);
     },
+    AssignmentExpression(path) {
+      // DOM built by hand: el.textContent = "…".
+      const left = path.node.left;
+      if (left.type === 'MemberExpression' && !left.computed && DOM_TEXT.has(left.property.name) && !isInsideI18n(path))
+        wrapLiterals(code, path.node.right, edits, used);
+    },
     ObjectProperty(path) {
       // Inside a function: text properties of menus, pickers and messages (module level is msg(), by hand).
       const key = path.node.computed ? null : (path.node.key.name ?? path.node.key.value);
@@ -185,7 +194,11 @@ function passLiterals(code, file, used) {
       const callee = path.node.callee;
       const name = callee.type === 'Identifier' ? callee.name : callee.type === 'MemberExpression' && !callee.computed ? callee.property.name : null;
       if (!name || isInsideI18n(path)) return;
-      if (TEXT_CALLEES.has(name)) for (const arg of path.node.arguments) wrapLiterals(code, arg, edits, used);
+      // The text is the first argument; later ones are options (a tone such as "error").
+      if (TEXT_CALLEES.has(name)) wrapLiterals(code, path.node.arguments[0], edits, used);
+      if (name === 'setAttribute' && DOM_ATTRIBUTES.has(path.node.arguments[0]?.value)) wrapLiterals(code, path.node.arguments[1], edits, used);
+      if (['createTextNode', 'append', 'prepend', 'replaceChildren'].includes(name))
+        for (const arg of path.node.arguments) wrapLiterals(code, arg, edits, used);
       if (TEXT_OPTION_CALLEES.has(name))
         for (const arg of path.node.arguments)
           if (arg.type === 'ObjectExpression')
@@ -361,7 +374,7 @@ function unshadow(code, file, used, problems) {
     edits.push([b.identifier.start, b.identifier.end, declShorthand ? `${b.identifier.name}: ${name}` : name]);
     for (const ref of [...b.referencePaths, ...b.constantViolations]) {
       // A call of the shadowed name is one this script inserted: it must reach the i18n import.
-      if (ref.parentPath?.isCallExpression() && ref.parent.callee === ref.node) continue;
+      if (ref.parentPath?.isCallExpression() && ref.parent.callee === ref.node && ref.parent.arguments[0]?.type === 'StringLiteral') continue;
       const id = ref.isAssignmentExpression() ? ref.node.left : ref.node;
       if (id.type !== 'Identifier') {
         problems.push(`${file}:${ref.node.loc?.start.line}: rename “${b.identifier.name}” by hand`);

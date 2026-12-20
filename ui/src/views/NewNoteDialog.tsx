@@ -8,6 +8,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { newNotePath, templateRequest } from "../templates";
+import { t } from "../i18n";
 
 export function NewNoteDialog() {
   const spec = useUi((s) => s.newNote);
@@ -147,20 +148,22 @@ function Dialog({
   };
   const templates = list?.templates.filter((t) => t.path.toLowerCase().includes(search.toLowerCase())) ?? [];
   const defaultLabel = list?.default.template
-    ? `${list.default.template} · default from ${list.default.rule_folder || "Vault root"}`
-    : "Blank · folder default";
+    ? list.default.rule_folder
+      ? t("{template} · default from {folder}", { template: list.default.template, folder: list.default.rule_folder })
+      : t("{template} · default from Vault root", { template: list.default.template })
+    : t("Blank · folder default");
   return (
     <DesignSystemScope className="new-note-scope">
       <SharedDialog
         open
-        title="New note"
+        title={t("New note")}
         initialFocusRef={input}
         dismissible={!busy}
         onClose={close}
         actions={
           <>
             <Button disabled={busy} onClick={close}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               variant="secondary"
@@ -168,7 +171,7 @@ function Dialog({
               form={formId}
               disabled={!preview || renderedKey !== previewKey || !!validation || busy}
             >
-              {busy ? "Creating…" : "Create"}
+              {busy ? t("Creating…") : t("Create")}
             </Button>
           </>
         }
@@ -182,7 +185,7 @@ function Dialog({
           }}
         >
           <label className="mds-field">
-            Name
+            {t("Name")}
             <input
               ref={input}
               className="mds-input"
@@ -192,9 +195,9 @@ function Dialog({
             />
           </label>
           <label className="mds-field">
-            Folder
+            {t("Folder")}
             <select className="mds-input" value={folder} disabled={busy} onChange={(e) => setFolder(e.target.value)}>
-              <option value="">Vault root</option>
+              <option value="">{t("Vault root")}</option>
               {entries
                 .filter((e) => e.is_dir)
                 .map((e) => (
@@ -203,25 +206,25 @@ function Dialog({
                   </option>
                 ))}
               {folder && !entries.some((e) => e.is_dir && e.path === folder) && (
-                <option value={folder}>{folder} (new folder)</option>
+                <option value={folder}>{t("{folder} (new folder)", { folder })}</option>
               )}
             </select>
           </label>
           <label className="mds-field">
-            Find templates
+            {t("Find templates")}
             <input
               className="mds-input"
               value={search}
               disabled={busy}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Name or path…"
+              placeholder={t("Name or path…")}
             />
           </label>
           <label className="mds-field">
-            Template
+            {t("Template")}
             <select className="mds-input" value={choice} disabled={busy} onChange={(e) => setChoice(e.target.value)}>
-              <option value="default">Use folder default</option>
-              <option value="blank">Blank</option>
+              <option value="default">{t("Use folder default")}</option>
+              <option value="blank">{t("Blank")}</option>
               {templates.map((t) => (
                 <option key={t.path} value={t.path}>
                   {t.path}
@@ -236,19 +239,19 @@ function Dialog({
             {choice === "default"
               ? defaultLabel
               : choice === "blank"
-                ? "Blank · chosen for this note"
-                : `${choice} · chosen for this note`}
+                ? t("Blank · chosen for this note")
+                : t("{choice} · chosen for this note", { choice })}
           </p>
-          <div className="template-preview" role="group" aria-label="Template preview">
+          <div className="template-preview" role="group" aria-label={t("Template preview")}>
             <pre>
               {preview?.content ||
                 (preview
-                  ? "Empty note"
+                  ? t("Empty note")
                   : validation
-                    ? "Enter a valid, available name to preview."
+                    ? t("Enter a valid, available name to preview.")
                     : error
-                      ? "Choose another template or refresh the preview."
-                      : "Preview loading…")}
+                      ? t("Choose another template or refresh the preview.")
+                      : t("Preview loading…"))}
             </pre>
           </div>
           {(validation || error) && (
@@ -258,7 +261,7 @@ function Dialog({
           )}
           {error && (
             <Button disabled={busy} onClick={() => setReload((n) => n + 1)}>
-              Refresh preview
+              {t("Refresh preview")}
             </Button>
           )}
         </form>

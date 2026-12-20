@@ -11,6 +11,7 @@ import "./pdfViewer.css";
 import { errorMessage } from "../ipc/types";
 import { addHighlight, highlightRanges, highlightsPathFor, markTextLayer, parseHighlights } from "./pdfHighlights";
 import { clearPdfJump, usePdfJumps } from "./pdfJump";
+import { t, tn } from "../i18n";
 
 const NO_QUOTES: string[] = [];
 
@@ -134,7 +135,7 @@ export function PdfViewer({
       await addHighlight(path, pick.page, pick.text);
       document.getSelection()?.removeAllRanges();
     } catch (e) {
-      useVault.getState().setError(`Couldn't save the highlight: ${errorMessage(e)}`);
+      useVault.getState().setError(t("Couldn't save the highlight: {error}", { error: errorMessage(e) }));
     }
   };
 
@@ -160,10 +161,10 @@ export function PdfViewer({
   if (error)
     return (
       <DesignSystemScope className="document-state">
-        <Notice tone="error">Couldn't open this PDF: {error}</Notice>
+        <Notice tone="error">{t("Couldn't open this PDF: {error}", { error })}</Notice>
         <div>
           <Button variant="secondary" onClick={() => setRetry((n) => n + 1)}>
-            Retry PDF
+            {t("Retry PDF")}
           </Button>
         </div>
       </DesignSystemScope>
@@ -171,7 +172,7 @@ export function PdfViewer({
   if (!doc)
     return (
       <DesignSystemScope className="document-state">
-        <Notice>Loading PDF…</Notice>
+        <Notice>{t("Loading PDF…")}</Notice>
       </DesignSystemScope>
     );
   const { first, last } = shownPages(doc.numPages, startPage, maxPages);
@@ -180,18 +181,18 @@ export function PdfViewer({
       ref={viewer}
       className={compact ? "pdf-viewer compact" : "pdf-viewer"}
       role="region"
-      aria-label={`PDF preview: ${path}`}
+      aria-label={t("PDF preview: {path}", { path })}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
       tabIndex={0}
     >
       {!compact && (
-        <DesignSystemScope className="pdf-details" role="group" aria-label="PDF details">
-          {doc.numPages} page{doc.numPages === 1 ? "" : "s"}
+        <DesignSystemScope className="pdf-details" role="group" aria-label={t("PDF details")}>
+          {tn(doc.numPages, "{count} page", "{count} pages")}
         </DesignSystemScope>
       )}
       {full && highlights.length > 0 && (
-        <DesignSystemScope className="pdf-details pdf-highlights-bar" role="group" aria-label="PDF highlights">
-          {highlights.length} highlight{highlights.length === 1 ? "" : "s"} ·
+        <DesignSystemScope className="pdf-details pdf-highlights-bar" role="group" aria-label={t("PDF highlights")}>
+          {tn(highlights.length, "{count} highlight", "{count} highlights")} ·
           <Button
             onClick={() =>
               void useWorkspace
@@ -200,13 +201,13 @@ export function PdfViewer({
                 .catch((e) => useVault.getState().setError(errorMessage(e)))
             }
           >
-            Open note
+            {t("Open note")}
           </Button>
         </DesignSystemScope>
       )}
       {first > 1 && (
         <DesignSystemScope className="pdf-details">
-          From page {first} of {doc.numPages}
+          {t("From page {first} of {numPages}", { first, numPages: doc.numPages })}
         </DesignSystemScope>
       )}
       {Array.from({ length: last - first + 1 }, (_, i) => (
@@ -227,12 +228,14 @@ export function PdfViewer({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void saveHighlight(selected)}
           >
-            Highlight
+            {t("Highlight")}
           </Button>
         </DesignSystemScope>
       )}
       {last < doc.numPages && (
-        <DesignSystemScope className="pdf-details">… {doc.numPages - last} more pages</DesignSystemScope>
+        <DesignSystemScope className="pdf-details">
+          {tn(doc.numPages - last, "… {count} more pages", "… {count} more pages")}
+        </DesignSystemScope>
       )}
     </div>
   );
@@ -395,13 +398,11 @@ function PdfPage({
     >
       {error && (
         <DesignSystemScope className="document-state">
-          <Notice tone="error">
-            Page {number}: {error}
-          </Notice>
-          <Button onClick={() => setRetry((n) => n + 1)}>Retry page {number}</Button>
+          <Notice tone="error">{t("Page {number}: {error}", { number, error })}</Notice>
+          <Button onClick={() => setRetry((n) => n + 1)}>{t("Retry page {number}", { number })}</Button>
         </DesignSystemScope>
       )}
-      <canvas ref={canvas} hidden={!!error} role="img" aria-label={`Page ${number}`} />
+      <canvas ref={canvas} hidden={!!error} role="img" aria-label={t("Page {number}", { number })} />
       {textLayer && <div ref={layer} className="pdf-text-layer" hidden={!rendered || !!error} />}
     </div>
   );

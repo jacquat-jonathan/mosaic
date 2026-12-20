@@ -7,6 +7,7 @@ import { useUi } from "../state/ui";
 import { CodeEditor } from "./CodeEditor";
 import { DocumentToolbar } from "./Toolbar";
 import { Button, SegmentedControl } from "../design-system/components";
+import { t, tc, tn } from "../i18n";
 
 /**
  * How much of a table is drawn at once. Each cell is an editable element with handlers, so a batch
@@ -136,11 +137,11 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
 
   const rowMenu = (x: number, y: number, r: number, c: number) => {
     useUi.getState().showMenu(x, y, [
-      { label: "Insert row above", action: () => addRow(r) },
-      { label: "Insert row below", action: () => addRow(r + 1) },
+      { label: t("Insert row above"), action: () => addRow(r) },
+      { label: t("Insert row below"), action: () => addRow(r + 1) },
       { label: "", separator: true },
-      { label: "Delete row", danger: true, action: () => deleteRow(r) },
-      { label: "Delete column", danger: true, action: () => deleteColumn(c) },
+      { label: t("Delete row"), danger: true, action: () => deleteRow(r) },
+      { label: t("Delete column"), danger: true, action: () => deleteColumn(c) },
     ]);
   };
 
@@ -166,28 +167,31 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
   const shown = doc.rows.slice(0, batch * batches);
   return (
     <div className="viewer">
-      <DocumentToolbar label="Table controls">
+      <DocumentToolbar label={t("Table controls")}>
         <SegmentedControl<"table" | "source">
-          label="Table view"
+          label={t("Table view")}
           value={mode}
           onChange={setMode}
           options={[
-            { value: "table", label: "Table" },
-            { value: "source", label: "Source" },
+            { value: "table", label: t("Table") },
+            { value: "source", label: t("Source") },
           ]}
         />
         <span className="toolbar-meta">
-          {Math.max(0, doc.rows.length - 1)} rows · {width} columns · delimiter “
-          {doc.delimiter === "\t" ? "tab" : doc.delimiter}”
+          {t("{rows} rows · {columns} columns · delimiter “{delimiter}”", {
+            rows: Math.max(0, doc.rows.length - 1),
+            columns: width,
+            delimiter: doc.delimiter === "\t" ? tc("delimiter", "tab") : doc.delimiter,
+          })}
         </span>
         <span className="spacer" />
         {mode === "table" && (
           <>
             <Button onClick={() => addRow(doc.rows.length)}>
-              <Plus size={14} /> Row
+              <Plus size={14} /> {t("Row")}
             </Button>
             <Button onClick={addColumn}>
-              <Plus size={14} /> Column
+              <Plus size={14} /> {t("Column")}
             </Button>
           </>
         )}
@@ -205,14 +209,19 @@ export function CsvEditor({ buffer }: { buffer: Buffer }) {
           </table>
           {width > columns && (
             <p className="panel-meta">
-              Showing the first {columns} of {width} columns. Use Source to see everything.
+              {t("Showing the first {columns} of {width} columns. Use Source to see everything.", { columns, width })}
             </p>
           )}
           {doc.rows.length > shown.length && (
             <p className="panel-meta">
-              Showing the first {shown.length} of {doc.rows.length} rows.{" "}
+              {tn(
+                doc.rows.length,
+                "Showing the first {shown} of {count} rows.",
+                "Showing the first {shown} of {count} rows.",
+                { shown: shown.length },
+              )}{" "}
               <Button variant="secondary" onClick={() => setMore({ path: buffer.path, batches: batches + 1 })}>
-                Show more rows
+                {t("Show more rows")}
               </Button>
             </p>
           )}
@@ -255,7 +264,11 @@ const CsvRow = memo(function CsvRow({
           <div
             className="csv-cell"
             role="textbox"
-            aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
+            aria-label={
+              r === 0
+                ? t("Column {number} header", { number: c + 1 })
+                : t("Row {r}, column {number}", { r, number: c + 1 })
+            }
             aria-multiline="true"
             // Already in the tab order through contentEditable; stated so the textbox role is focusable.
             tabIndex={0}

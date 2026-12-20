@@ -16,6 +16,7 @@ import { blockRenderers, showRenderError as showError } from "./blocks";
 import { errorMessage } from "../ipc/types";
 import { diagramKind } from "../diagrams/mermaidToCanvas";
 import { CHECKBOX_RE } from "../taskMarks";
+import { t } from "../i18n";
 export { splitRow } from "./tableEdit";
 
 /** Moves the cursor to `pos` so the source is revealed for editing. */
@@ -138,8 +139,8 @@ export class RenderedBlockWidget extends WidgetType {
     actions.classList.add("editor-block-actions");
     const open = editorButton(document.createElement("button"));
     open.classList.add("block-action");
-    open.textContent = "Open as diagram";
-    open.title = "Make an editable canvas from this diagram, next to the note";
+    open.textContent = t("Open as diagram");
+    open.title = t("Make an editable canvas from this diagram, next to the note");
     open.addEventListener("click", (e) => {
       e.stopPropagation();
       this.ctx.openAsDiagram!(this.source);
@@ -193,7 +194,7 @@ export class LinkWidget extends WidgetType {
     el.className = this.resolved ? "cm-wikilink" : "cm-wikilink unresolved";
     el.textContent = this.label;
     el.dataset.target = this.target;
-    el.title = this.resolved ? this.target : `${this.target} (not created yet — click to create)`;
+    el.title = this.resolved ? this.target : t("{target} (not created yet — click to create)", { target: this.target });
     return el;
   }
   ignoreEvent() {
@@ -238,11 +239,11 @@ export class ImageWidget extends WidgetType {
     } else if (this.remote) {
       wrap.classList.add("cm-embed-missing");
       const shown = this.remote.length > 80 ? `${this.remote.slice(0, 80)}…` : this.remote;
-      wrap.textContent = `Remote image not loaded (offline mode): ${shown}`;
+      wrap.textContent = t("Remote image not loaded (offline mode): {shown}", { shown });
       wrap.title = this.remote.length > 2000 ? "" : this.remote;
     } else if (!this.path) {
       wrap.classList.add("cm-embed-missing");
-      wrap.textContent = `Missing file: ${this.alt}`;
+      wrap.textContent = t("Missing file: {alt}", { alt: this.alt });
     } else {
       const img = document.createElement("img");
       img.alt = this.alt;
@@ -259,8 +260,8 @@ export class ImageWidget extends WidgetType {
         const handle = document.createElement("button");
         handle.type = "button";
         handle.className = "image-resize";
-        handle.setAttribute("aria-label", `Resize image ${this.alt}`);
-        handle.title = "Drag to resize · Arrow keys adjust · Home or double-click resets size";
+        handle.setAttribute("aria-label", t("Resize image {alt}", { alt: this.alt }));
+        handle.title = t("Drag to resize · Arrow keys adjust · Home or double-click resets size");
         let drag: { x: number; width: number; next: number; scale: number; doc: typeof view.state.doc } | null = null;
         const renderedWidth = () => img.offsetWidth || this.width || img.naturalWidth || 300;
         const clamp = (width: number) => Math.round(Math.max(48, Math.min(width, view.contentDOM.clientWidth || 2000)));
@@ -296,7 +297,7 @@ export class ImageWidget extends WidgetType {
           if (!drag) return;
           drag.next = clamp(drag.width + (event.clientX - drag.x) / drag.scale);
           img.width = drag.next;
-          handle.title = `${drag.next} px`;
+          handle.title = t("{next} px", { next: drag.next });
           view.requestMeasure();
         });
         handle.addEventListener("pointerup", () => {
@@ -388,8 +389,8 @@ export class MediaWidget extends WidgetType {
       el.classList.add("cm-embed-missing");
       const shown = this.remote && this.remote.length > 80 ? `${this.remote.slice(0, 80)}…` : this.remote;
       el.textContent = this.remote
-        ? `Remote ${this.kind} not loaded (offline mode): ${shown}`
-        : `Missing file: ${this.name}`;
+        ? t("Remote {kind} not loaded (offline mode): {shown}", { kind: this.kind, shown })
+        : t("Missing file: {name}", { name: this.name });
       return el;
     }
     el.textContent = this.name;
@@ -460,7 +461,7 @@ export class NoteEmbedWidget extends WidgetType {
         (e) => showError(body, e),
       );
     } else {
-      body.textContent = "This note doesn't exist yet.";
+      body.textContent = t("This note doesn't exist yet.");
     }
     revealOnClick(el, view, () => view.posAtDOM(el));
     return el;
@@ -492,7 +493,7 @@ export class CanvasEmbedWidget extends WidgetType {
   toDOM() {
     const el = document.createElement("div");
     el.className = "cm-embed-canvas";
-    el.title = `Open ${this.target}`;
+    el.title = t("Open {target}", { target: this.target });
     el.dataset.target = this.target;
     void Promise.all([
       this.ctx.readText(this.path),
@@ -575,7 +576,7 @@ export class CheckboxWidget extends WidgetType {
     return o.checked === this.checked && o.text === this.text;
   }
   get label() {
-    return this.text ? `Done: ${this.text}` : "Done";
+    return this.text ? t("Done: {task}", { task: this.text }) : t("Done");
   }
   /** Typing in the task keeps its box and renames it; a box whose state changed is drawn again. */
   updateDOM(dom: HTMLElement) {

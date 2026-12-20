@@ -16,6 +16,7 @@ import { renderBlocksAll } from "../editor/blocks";
 import { useVault } from "../state/vault";
 import { parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
+import { t } from "../i18n";
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -271,7 +272,7 @@ export async function noteToHtml(path: string): Promise<string> {
 
 /** Shows why an export failed instead of letting the menu command fail silently. */
 function reportExportError(what: string, error: unknown): null {
-  useVault.getState().setError(`Couldn't ${what}: ${errorMessage(error)}`);
+  useVault.getState().setError(t("Couldn't {what}: {error}", { what, error: errorMessage(error) }));
   return null;
 }
 

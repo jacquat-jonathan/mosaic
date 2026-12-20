@@ -169,9 +169,13 @@ class MockState {
   syncGoogleClient: string | null = null;
   /** Whether "the Keychain" has that client's secret: the mock keeps no secret, only this. */
   syncGoogleClientSecret = false;
-  /** A Google sign-in that waits for the browser: how to end it. */
+  /** The owner's Microsoft app registration (client id and tenant), which the app keeps for every vault; neither is a secret. */
+  syncMicrosoftClient: { client_id: string; tenant: string } | null = null;
+  /** Test hook: the next Microsoft sign-in is refused because an administrator has to approve the app (`AADSTS65001`). */
+  syncAdminApproval = false;
+  /** A Google or Microsoft sign-in that waits for the browser: how to end it. */
   syncSignIn: { finish(): void; cancel(): void } | null = null;
-  /** Test hook: the next Google sign-in waits (as for a browser) instead of completing at once. */
+  /** Test hook: the next Google or Microsoft sign-in waits (as for a browser) instead of completing at once. */
   syncHoldSignIn = false;
   /** Test hook: a pass that is asked for stays running until `finish_pass`, as a real one takes time. */
   syncHoldPass = false;

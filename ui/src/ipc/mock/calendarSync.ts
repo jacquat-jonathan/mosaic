@@ -33,6 +33,9 @@ export const CLIENT_MISSING =
 /** The host's sentence for a request that would overlap a running pass of the same account (`service::BUSY`). */
 export const BUSY = "this account is syncing right now; try again in a moment";
 export const SIGN_IN_WAITING = "a sign-in is already waiting in the browser; finish it or cancel it first";
+/** The core's notice for a removed Outlook account (`microsoft::REMOVED`). */
+export const MICROSOFT_REMOVED =
+  "Mosaic forgot its sign-in. Microsoft has no way for an app to end its own access; to remove it, use your Microsoft account's privacy page (personal accounts) or My Apps (work or school)";
 export const ACCESS_NOT_CONFIRMED =
   "The account was removed from Mosaic, but Google didn't confirm that Mosaic's access ended. You can remove Mosaic's access in your Google account, under Security, in the list of third-party apps with access.";
 
@@ -112,6 +115,14 @@ export const SYNC_KINDS: SyncAccountKind[] = [
     sign_in: "browser",
     presets: [],
   },
+  {
+    id: "microsoft",
+    name: "Outlook / Microsoft 365",
+    description:
+      "Outlook.com and Microsoft 365 calendars, signed in in your browser with an app registration of your own",
+    sign_in: "browser",
+    presets: [],
+  },
 ];
 
 const newId = (prefix: string) => `${prefix}-${M.sync.nextId++}`;
@@ -157,29 +168,37 @@ function serverCalendar(
 }
 
 /** What the mock's server holds for a new account: nothing of it is in Mosaic until a calendar is on. */
-export function mockSyncConnect(kind: "caldav" | "google", name: string, user: string): MockSyncAccount {
+export function mockSyncConnect(kind: "caldav" | "google" | "microsoft", name: string, user: string): MockSyncAccount {
   const id = newId("sync-account");
   const calendars =
-    kind === "google"
+    kind === "microsoft"
       ? [
-          serverCalendar(id, user, "#4f8fdc", [
+          serverCalendar(id, "Calendar", "#4f8fdc", [
             remote("Dentist", 1, [9, 10]),
-            remote("Dinner with Noor", 3, [18, 20], "has_attendees"),
+            remote("Team sync", 2, [14, 15], "organizer_is_someone_else"),
           ]),
-          serverCalendar(id, "Holidays", "#3f9b6b", [remote("Public holiday", 9, null)], true),
+          serverCalendar(id, "Birthdays", "#3f9b6b", [remote("Sam's birthday", 9, null)], true),
         ]
-      : [
-          serverCalendar(id, "Personal", "#4f8fdc", [
-            remote("Dentist", 1, [9, 10]),
-            remote("Lunch with Sam", 2, [12, 13]),
-            remote("Trip to Lisbon", 5, null),
-          ]),
-          serverCalendar(id, "Work", "#c2763a", [
-            remote("Sprint planning", 1, [14, 15], "organizer_is_someone_else"),
-            remote("Focus block", 3, [8, 10]),
-          ]),
-          serverCalendar(id, "Holidays", "#3f9b6b", [remote("Public holiday", 9, null)], true),
-        ];
+      : kind === "google"
+        ? [
+            serverCalendar(id, user, "#4f8fdc", [
+              remote("Dentist", 1, [9, 10]),
+              remote("Dinner with Noor", 3, [18, 20], "has_attendees"),
+            ]),
+            serverCalendar(id, "Holidays", "#3f9b6b", [remote("Public holiday", 9, null)], true),
+          ]
+        : [
+            serverCalendar(id, "Personal", "#4f8fdc", [
+              remote("Dentist", 1, [9, 10]),
+              remote("Lunch with Sam", 2, [12, 13]),
+              remote("Trip to Lisbon", 5, null),
+            ]),
+            serverCalendar(id, "Work", "#c2763a", [
+              remote("Sprint planning", 1, [14, 15], "organizer_is_someone_else"),
+              remote("Focus block", 3, [8, 10]),
+            ]),
+            serverCalendar(id, "Holidays", "#3f9b6b", [remote("Public holiday", 9, null)], true),
+          ];
   const account: MockSyncAccount = {
     id,
     kind,
@@ -226,6 +245,9 @@ export function calendarView(calendar: MockSyncCalendar): SyncCalendarView {
   });
 }
 
+/** Whether a Microsoft sign-in can start: the app registration's client id and tenant are set. */
+export const microsoftClientReady = () => !!M.syncMicrosoftClient;
+
 /** Whether a Google sign-in can start: the client's id is known and its secret is "in the Keychain". */
 export const googleClientReady = () => !!M.syncGoogleClient && M.syncGoogleClientSecret;
 
@@ -256,7 +278,7 @@ function withoutSecret(account: MockSyncAccount, record: boolean): boolean {
   if (record && (account.status === "active" || account.status === "needs_setup"))
     Object.assign(account, {
       status: "needs_credentials",
-      status_detail: account.kind !== "google" ? PASSWORD_MISSING : clientGone ? CLIENT_MISSING : SIGN_IN_MISSING,
+      status_detail: account.kind === "caldav" ? PASSWORD_MISSING : clientGone ? CLIENT_MISSING : SIGN_IN_MISSING,
     });
   return true;
 }
@@ -681,6 +703,7 @@ export function mockSyncWritable(calendar: MockSyncCalendar) {
  * secret is in the Keychain any more (the vault on another Mac). `hold_pass`: passes that are
  * asked for from now on stay running; `finish_pass`: the running ones end (and one more starts
  * where one was asked for meanwhile). `vault_copy`, `hold_sign_in`, `finish_sign_in`: as named.
+ * `admin_approval`: Microsoft sign-ins are refused, as until an administrator approves the app.
  */
 /** What `server_removes` took from each calendar's server, for `server_puts_back`. Held by the
  *  calendar itself, so a reset mock (whose new calendars may reuse ids) starts with none. */
@@ -772,6 +795,9 @@ export function mockCalendarSync(a: Record<string, unknown>): unknown {
       return null;
     case "hold_sign_in":
       M.syncHoldSignIn = a.value !== false;
+      return null;
+    case "admin_approval":
+      M.syncAdminApproval = a.value !== false;
       return null;
     case "finish_sign_in":
       M.syncSignIn?.finish();

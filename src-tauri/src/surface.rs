@@ -114,6 +114,9 @@ pub(crate) const MAIN_ONLY: &[&str] = &[
     "calendar_sync_save_google_client",
     "calendar_sync_forget_google_client",
     "calendar_sync_sign_in_google",
+    "calendar_sync_save_microsoft_client",
+    "calendar_sync_forget_microsoft_client",
+    "calendar_sync_sign_in_microsoft",
     "calendar_sync_cancel_sign_in",
     "calendar_sync_reauthorize",
     "calendar_sync_preview",
@@ -487,7 +490,7 @@ mod tests {
             .into_iter()
             .filter(|name| name.starts_with("calendar_sync_"))
             .collect();
-        assert_eq!(sync.len(), 23, "{sync:?}");
+        assert_eq!(sync.len(), 26, "{sync:?}");
         for command in &sync {
             assert!(MAIN_ONLY.contains(&command.as_str()), "{command}");
         }
@@ -826,6 +829,15 @@ mod tests {
                 json!({ "accountId": "a", "password": "p", "generation": "1" }),
             ),
             ("calendar_sync_sign_in_google", json!({ "generation": "1" })),
+            (
+                "calendar_sync_save_microsoft_client",
+                json!({ "clientId": "c", "tenant": "common" }),
+            ),
+            ("calendar_sync_forget_microsoft_client", json!({})),
+            (
+                "calendar_sync_sign_in_microsoft",
+                json!({ "name": "n", "timezone": "UTC", "generation": "1" }),
+            ),
             (
                 "calendar_sync_reauthorize",
                 json!({ "accountId": "a", "generation": "1" }),

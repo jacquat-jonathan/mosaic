@@ -78,7 +78,7 @@ describe("adding an account", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a calendar account" });
     // The kinds come from the host: one button each, the first focused.
     const kinds = within(dialog).getByRole("group", { name: "Kind of account" });
-    expect(within(kinds).getAllByRole("button")).toHaveLength(2);
+    expect(within(kinds).getAllByRole("button")).toHaveLength(3);
     await waitFor(() => expect(document.activeElement).toBe(within(kinds).getByRole("button", { name: /CalDAV/ })));
     await user.keyboard("{Enter}");
 

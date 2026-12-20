@@ -22,7 +22,7 @@ use crate::{AppState, CmdResult, VaultSession};
 use mosaic_core::calendar_subscriptions::Keychain;
 use mosaic_core::calendar_sync::net::Network;
 use mosaic_core::calendar_sync::oauth::TokenCache;
-use mosaic_core::calendar_sync::{AskedBy, SyncReport, caldav, google};
+use mosaic_core::calendar_sync::{AskedBy, SyncReport, caldav, google, microsoft};
 use mosaic_core::planner::{CreateEvent, PlannerEvent, SyncLogEntry, UpdateEvent};
 use mosaic_core::settings::Settings;
 use mosaic_core::{Error, Workspace};
@@ -36,11 +36,15 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use views::{
     SyncAccountRemoved, SyncAccountView, SyncCalendarView, SyncConflictView, SyncEventView,
-    SyncGoogleClient, SyncOverview, SyncRequested,
+    SyncGoogleClient, SyncMicrosoftClient, SyncOverview, SyncRequested,
 };
 
 /// The key of the Google OAuth client id in the app's settings file. The id is not a secret.
 const GOOGLE_CLIENT_ID_KEY: &str = "calendar_sync_google_client_id";
+/// The keys of the Microsoft app registration's client id and tenant in the app's settings
+/// file. Neither is a secret.
+const MICROSOFT_CLIENT_ID_KEY: &str = "calendar_sync_microsoft_client_id";
+const MICROSOFT_TENANT_KEY: &str = "calendar_sync_microsoft_tenant";
 
 /// What the app keeps about calendar sync while it runs.
 #[derive(Default)]
@@ -75,14 +79,49 @@ impl ClientIds for SettingsFile {
         })
         .map_err(|error| Error::Invalid(format!("couldn't save the app's settings: {error}")))
     }
+
+    fn microsoft(&self) -> Option<(String, String)> {
+        let settings = Settings::load();
+        let text = |key: &str| {
+            settings
+                .other
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        Some((text(MICROSOFT_CLIENT_ID_KEY)?, text(MICROSOFT_TENANT_KEY)?))
+    }
+
+    fn set_microsoft(&self, client: Option<(&str, &str)>) -> CmdResult<()> {
+        Settings::update(|settings| {
+            match client {
+                Some((id, tenant)) => {
+                    settings
+                        .other
+                        .insert(MICROSOFT_CLIENT_ID_KEY.into(), serde_json::Value::from(id));
+                    settings
+                        .other
+                        .insert(MICROSOFT_TENANT_KEY.into(), serde_json::Value::from(tenant));
+                }
+                None => {
+                    settings.other.remove(MICROSOFT_CLIENT_ID_KEY);
+                    settings.other.remove(MICROSOFT_TENANT_KEY);
+                }
+            }
+            true
+        })
+        .map_err(|error| Error::Invalid(format!("couldn't save the app's settings: {error}")))
+    }
 }
 
-/// The real services: the macOS Keychain, the public network, Google's addresses.
+/// The real services: the macOS Keychain, the public network, Google's and Microsoft's
+/// addresses.
 fn backend() -> CmdResult<Backend<Keychain>> {
     Ok(Backend {
         secrets: Keychain,
         network: Network::public().map_err(|error| Error::Invalid(error.to_string()))?,
         google: google::Service::google(),
+        microsoft: microsoft::Service::microsoft(),
         tokens: TokenCache::shared(),
         client_ids: Box::new(SettingsFile),
     })
@@ -443,13 +482,78 @@ pub(crate) async fn calendar_sync_sign_in_google(
     account
 }
 
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn calendar_sync_save_microsoft_client(
+    app: AppHandle,
+    client_id: String,
+    tenant: String,
+) -> CmdResult<SyncMicrosoftClient> {
+    let client =
+        blocking(move || service::save_microsoft_client(&backend()?, &client_id, &tenant)).await?;
+    if let Ok(workspace) = app.state::<AppState>().get() {
+        announce(&app, &workspace);
+    }
+    Ok(client)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn calendar_sync_forget_microsoft_client(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<SyncMicrosoftClient> {
+    let workspace = state.get().ok();
+    let open = workspace.clone();
+    let client = blocking(move || {
+        service::forget_microsoft_client(open.as_ref().map(|open| &open.planner), &backend()?)
+    })
+    .await?;
+    if let Some(workspace) = workspace {
+        announce(&app, &workspace);
+    }
+    Ok(client)
+}
+
+/// Opens the browser for a Microsoft sign-in and waits for it: up to five minutes, or until
+/// `calendar_sync_cancel_sign_in`.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn calendar_sync_sign_in_microsoft(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    timezone: String,
+    generation: String,
+) -> CmdResult<SyncAccountView> {
+    let workspace = state.get_for(&generation)?;
+    let shared = shared(&app);
+    let (browser, planner) = (SystemBrowser(app.clone()), workspace.clone());
+    let account = blocking(move || {
+        service::sign_in_microsoft(
+            &planner.planner,
+            &backend()?,
+            &shared,
+            &browser,
+            microsoft::ConnectRequest {
+                name,
+                default_timezone: timezone,
+            },
+        )
+    })
+    .await;
+    announce(&app, &workspace);
+    account
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn calendar_sync_cancel_sign_in(app: AppHandle) {
     shared(&app).cancel_sign_in();
 }
 
-/// Signs a Google account in again in the browser, and waits as `calendar_sync_sign_in_google`.
+/// Signs a Google or Outlook account in again in the browser, and waits as
+/// `calendar_sync_sign_in_google`.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn calendar_sync_reauthorize(

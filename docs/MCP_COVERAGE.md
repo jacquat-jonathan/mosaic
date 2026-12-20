@@ -414,6 +414,9 @@ names in Notes are proposals for the slice, not commitments.
 | `calendar_sync_save_google_client` | excluded (calendar accounts are app-only: takes the owner's OAuth client secret) | the secret goes to the Keychain |
 | `calendar_sync_forget_google_client` | excluded (calendar accounts are app-only: removes the owner's OAuth client) |  |
 | `calendar_sync_sign_in_google` | excluded (calendar accounts are app-only: a person signs in in their browser) |  |
+| `calendar_sync_save_microsoft_client` | excluded (calendar accounts are app-only: sets the owner's Microsoft app registration) | client id and tenant, no secret |
+| `calendar_sync_forget_microsoft_client` | excluded (calendar accounts are app-only: removes the owner's Microsoft app registration) |  |
+| `calendar_sync_sign_in_microsoft` | excluded (calendar accounts are app-only: a person signs in in their browser) |  |
 | `calendar_sync_cancel_sign_in` | excluded (calendar accounts are app-only: ends a sign-in the person started) |  |
 | `calendar_sync_reauthorize` | excluded (calendar accounts are app-only: a person signs in in their browser) |  |
 | `calendar_sync_preview` | excluded (calendar accounts are app-only: asks the calendar server what a first sync would bring in) | writes nothing |

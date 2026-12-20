@@ -20,7 +20,7 @@ import { startBookmarkSync, startVaultSync } from "../sync";
 import { FileView } from "../viewers/FileView";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { displayName } from "./FileTree";
-import { HistoryModal } from "./HistoryModal";
+import { HistoryModal } from "./lazyDialogs";
 import { NewNoteDialog } from "./NewNoteDialog";
 import { ConfirmDialog, ContextMenu, ErrorToast, PromptDialog } from "./Overlays";
 import { Picker } from "./Picker";

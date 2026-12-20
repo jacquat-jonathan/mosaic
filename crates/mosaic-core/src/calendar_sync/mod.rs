@@ -18,6 +18,7 @@ pub mod caldav;
 pub mod engine;
 pub mod google;
 pub mod ics;
+pub mod microsoft;
 pub mod model;
 pub mod net;
 pub mod oauth;

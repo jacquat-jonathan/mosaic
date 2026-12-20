@@ -465,6 +465,8 @@ describe("the account list", () => {
     // Enter on the focused default keeps everything.
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Kept: "Review…" is still there, and focus is back on it.
+    expect(document.activeElement).toBe(within(account("iCloud")).getByRole("button", { name: "Review…" }));
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
     expect((await calendarSync.overview()).accounts[0].calendars[0].needs_confirmation).not.toBeNull();
 
@@ -476,6 +478,8 @@ describe("the account list", () => {
       id: calendar.id,
       needs_confirmation: null,
     });
+    // "Review…" went with the deletions: focus is on the account's card, not lost to the page.
+    expect(document.activeElement).toBe(within(account("iCloud")).getByRole("heading", { name: "iCloud" }));
   });
 
   test("a report that changes while its dialog is open shows the new numbers in place, and a late click confirms nothing", async () => {

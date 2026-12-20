@@ -65,7 +65,11 @@ export default function CalendarAccounts() {
     lock = useRef(false),
     signingIn = useRef(false),
     opener = useRef<HTMLElement | null>(null),
-    keep = useRef<HTMLButtonElement>(null);
+    keep = useRef<HTMLButtonElement>(null),
+    // Each account card's heading, by account id: where focus goes when the button that opened a
+    // dialog is gone once it closes.
+    headings = useRef(new Map<string, HTMLHeadingElement>()),
+    focusAfter = useRef<HTMLElement | null>(null);
   const passwordForm = useId();
   const [overview, setOverview] = useState<SyncOverview | null>(null),
     [conflicts, setConflicts] = useState<SyncConflictView[]>([]),
@@ -215,6 +219,14 @@ export default function CalendarAccounts() {
     );
     keep.current?.focus();
   }, [replaced, shown, trip]);
+  // Runs after the closed dialog has given focus back (a child's cleanup comes first), so this
+  // wins over a button that is about to go.
+  useEffect(() => {
+    const target = focusAfter.current;
+    if (asking || !target) return;
+    focusAfter.current = null;
+    if (target.isConnected) target.focus();
+  }, [asking]);
 
   if (!root) return <Notice>Open a vault to connect calendar accounts.</Notice>;
   const copy = overview?.vault_copy ?? false;
@@ -259,7 +271,15 @@ export default function CalendarAccounts() {
             <article key={account.id} className="calendar-account" aria-label={account.name}>
               <header>
                 <div className="calendar-account-title">
-                  <h4>{account.name}</h4>
+                  <h4
+                    tabIndex={-1}
+                    ref={(node) => {
+                      if (node) headings.current.set(account.id, node);
+                      else headings.current.delete(account.id);
+                    }}
+                  >
+                    {account.name}
+                  </h4>
                   <span className="mds-hint">
                     {kindName}
                     {account.user && account.user !== account.name ? ` · ${account.user}` : ""}
@@ -585,7 +605,13 @@ export default function CalendarAccounts() {
                     // The report that is on the screen is named; the host refuses any other, and
                     // the dialog then shows what waits now.
                     const { calendar, at, deletions } = shown;
-                    if (await run(() => calendarSync.confirmDeletions(calendar, at, deletions))) close();
+                    if (!(await run(() => calendarSync.confirmDeletions(calendar, at, deletions)))) return;
+                    // "Review…" goes with the deletions it was for: focus goes to the account's card.
+                    const owner = overview?.accounts.find((account) =>
+                      account.calendars.some((item) => item.id === calendar),
+                    );
+                    focusAfter.current = (owner && headings.current.get(owner.id)) ?? null;
+                    close();
                   }}
                 >
                   {guardAction(trip)}

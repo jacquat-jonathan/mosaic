@@ -22,6 +22,7 @@ use crate::calendar_sync::{
 use crate::planner::{
     EventSyncInfo, PlannerService, SyncAccount, SyncAccountStatus, SyncCalendar, SyncLinkState,
 };
+use crate::planner::{LogEntry, PlannerEvent};
 use chrono::Duration;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1616,6 +1617,210 @@ fn an_event_google_refuses_three_passes_running_is_left_alone_until_it_is_change
     bench.server.clear_before();
     assert_eq!(bench.by_id(&other.id).title, "Theirs");
     assert!(bench.planner.sync_event_info(&other.id).unwrap().is_some());
+}
+
+/// A new event of the `work` calendar that the server is about to refuse, and its sync state
+/// while it waits to be offered again.
+fn refused_event(bench: &Bench, title: &str) -> (PlannerEvent, EventSyncInfo) {
+    let event = bench.create_in(
+        "work",
+        timed(title, "2026-05-04T08:00:00Z", "2026-05-04T09:00:00Z", "UTC"),
+    );
+    let pending = EventSyncInfo {
+        event_id: event.id.clone(),
+        calendar_id: bench.calendar("work").id,
+        account_id: bench.account.id.clone(),
+        state: SyncLinkState::PendingCreate,
+        read_only: None,
+        pending: true,
+    };
+    (event, pending)
+}
+
+/// One pass in which the server refuses the new event and has none like it.
+fn refuse_once(bench: &Bench) {
+    bench
+        .server
+        .fail_next(Some("PUT"), Fault::Status(409, None));
+    bench.sync();
+}
+
+fn refusals(bench: &Bench, event_id: &str) -> u32 {
+    let store = bench.planner.store().unwrap();
+    store.sync_create_refusals(event_id).unwrap()
+}
+
+/// Writes more lines to the sync log than it keeps: every line that was in it is cut.
+fn fill_the_log(bench: &Bench) {
+    let mut store = bench.planner.write_store().unwrap();
+    for _ in 0..=crate::planner::SYNC_LOG_LIMIT {
+        let line = LogEntry {
+            title: "Something else",
+            action: "pull_update",
+            result: "ok",
+            ..LogEntry::default()
+        };
+        store.sync_write_log("2026-03-01T09:00:00Z", &line).unwrap();
+    }
+}
+
+#[test]
+fn the_count_of_refusals_and_the_give_up_hold_when_the_sync_log_is_cut() {
+    let bench = events(2);
+    bench.sync();
+    let (event, pending) = refused_event(&bench, "Refused on a busy account");
+    let info = || bench.planner.sync_event_info(&event.id).unwrap();
+    // Two refusals, and after each the log is filled past what it keeps: no line of the
+    // refusal is left in it.
+    for pass in 1..=2 {
+        refuse_once(&bench);
+        assert_eq!(create_log(&bench, &event.id).len(), 1, "pass {pass}");
+        fill_the_log(&bench);
+        assert!(create_log(&bench, &event.id).is_empty(), "pass {pass}");
+        assert_eq!(refusals(&bench, &event.id), pass);
+        assert_eq!(info(), Some(pending.clone()), "pass {pass}");
+        bench.clock.advance(Duration::minutes(16));
+    }
+    // The third is still the third: the event is given up on.
+    refuse_once(&bench);
+    let given_up = Some(EventSyncInfo {
+        pending: false,
+        ..pending.clone()
+    });
+    assert_eq!(info(), given_up);
+    assert_eq!(
+        create_log(&bench, &event.id),
+        [(
+            "failed".to_string(),
+            crate::planner::CREATE_GIVEN_UP.to_string()
+        )]
+    );
+    // With that line cut as well, it stays given up: nothing is offered again by itself.
+    fill_the_log(&bench);
+    bench.server.take_requests();
+    for _ in 0..3 {
+        bench.clock.advance(Duration::hours(7));
+        bench.sync();
+    }
+    assert!(bench.writes().is_empty());
+    assert_eq!(info(), given_up);
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+
+    // Changing it offers it again, with a count of its own: one refusal is one.
+    bench.retitle(&event.id, "Offered again");
+    assert_eq!(info(), Some(pending.clone()));
+    refuse_once(&bench);
+    assert_eq!(refusals(&bench, &event.id), 1);
+    assert_eq!(info(), Some(pending));
+    fill_the_log(&bench);
+    bench.clock.advance(Duration::minutes(16));
+    bench.sync();
+    assert!(
+        bench
+            .remote_titles("work")
+            .contains(&"Offered again".to_string())
+    );
+    assert_eq!(info().unwrap().state, SyncLinkState::Synced);
+    assert_eq!(refusals(&bench, &event.id), 0);
+}
+
+#[test]
+fn giving_an_event_up_and_saying_so_in_the_log_happen_together_or_not_at_all() {
+    let bench = as_google(Bench::on_disk);
+    bench.sync();
+    let (event, pending) = refused_event(&bench, "Refused while the log can't be written");
+    for _ in 0..2 {
+        refuse_once(&bench);
+        bench.clock.advance(Duration::minutes(16));
+    }
+    // The log refuses the line that says an event was given up on.
+    let database = bench
+        .vault
+        .as_ref()
+        .unwrap()
+        .path()
+        .join(".mosaic/planner.sqlite3");
+    let raw = rusqlite::Connection::open(database).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER test_log_refuses BEFORE INSERT ON sync_log
+         WHEN NEW.detail LIKE '%stays in Mosaic only%'
+         BEGIN SELECT RAISE(ABORT, 'the log is not writable'); END;",
+    )
+    .unwrap();
+    bench
+        .server
+        .fail_next(Some("PUT"), Fault::Status(409, None));
+    assert!(bench.sync_interrupted(usize::MAX).is_err());
+    // Nothing of the give-up was recorded: the event still waits, two refusals counted.
+    assert_eq!(
+        bench.planner.sync_event_info(&event.id).unwrap(),
+        Some(pending.clone())
+    );
+    assert_eq!(refusals(&bench, &event.id), 2);
+    assert_eq!(create_log(&bench, &event.id).len(), 2);
+
+    // Once the log can be written, the next refusal gives the event up, with its line.
+    raw.execute_batch("DROP TRIGGER test_log_refuses").unwrap();
+    bench.clock.advance(Duration::minutes(16));
+    refuse_once(&bench);
+    assert_eq!(
+        bench.planner.sync_event_info(&event.id).unwrap(),
+        Some(EventSyncInfo {
+            pending: false,
+            ..pending
+        })
+    );
+    assert_eq!(
+        create_log(&bench, &event.id).last().unwrap().1,
+        crate::planner::CREATE_GIVEN_UP
+    );
+}
+
+#[test]
+fn refusals_in_one_calendar_are_not_counted_against_the_event_in_another() {
+    let mut bench = events(2);
+    bench.sync();
+    let (event, _) = refused_event(&bench, "Refused there and new here");
+    for _ in 0..2 {
+        refuse_once(&bench);
+        bench.clock.advance(Duration::minutes(16));
+    }
+    assert_eq!(refusals(&bench, &event.id), 2);
+    // The account is removed and its events are kept. The event then goes into a calendar of
+    // an account that is connected afterwards.
+    bench
+        .planner
+        .sync_remove_account(&bench.account.id, false)
+        .unwrap();
+    assert_eq!(bench.planner.sync_event_info(&event.id).unwrap(), None);
+    assert_eq!(refusals(&bench, &event.id), 0);
+    let (account, _) =
+        as_google(|| connect_google(&bench.server, &bench.planner, &bench.secrets, &bench.tokens))
+            .unwrap();
+    bench.account = account;
+    bench.enable("work");
+    bench.sync();
+    let moved = bench
+        .planner
+        .sync_move_event_to_calendar(&event.id, &bench.calendar("work").id, None)
+        .unwrap();
+    assert!(moved.pending);
+    // Its first refusal there is a first refusal: the event waits and is offered again.
+    refuse_once(&bench);
+    assert_eq!(refusals(&bench, &event.id), 1);
+    let info = bench.planner.sync_event_info(&event.id).unwrap().unwrap();
+    assert!(info.pending, "{info:?}");
+    assert_eq!(
+        create_log(&bench, &event.id).last().unwrap().1,
+        crate::planner::CREATE_REFUSED
+    );
+    bench.clock.advance(Duration::minutes(16));
+    bench.sync();
+    assert!(
+        bench
+            .remote_titles("work")
+            .contains(&"Refused there and new here".to_string())
+    );
 }
 
 #[test]

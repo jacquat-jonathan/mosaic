@@ -883,12 +883,25 @@ needs no column.
   - One "refused, and the server has none like it" is not final. The event waits 15 minutes
     and is offered again (log: "the calendar refused this event and has none like it; it will
     be offered again").
-  - After **three** passes that ended this way (`SYNC_CREATE_REFUSED_PASSES`, counted from the
-    sync log since the event was last created or given up on), the event is taken out of the
-    queue (log: "the calendar refuses this event and has none like it; it stays in Mosaic
-    only until it is changed"). It **stays in its calendar in Mosaic** (`EventSyncInfo::state`
-    `pending_create`, `pending` false) and is not on the server.
+  - After **three** passes running that ended this way (`SYNC_CREATE_REFUSED_PASSES`), the
+    event is taken out of the queue (log: "the calendar refuses this event and has none like
+    it; it stays in Mosaic only until it is changed"). It **stays in its calendar in Mosaic**
+    (`EventSyncInfo::state` `pending_create`, `pending` false) and is not on the server.
+  - **The count is kept on the event's queue entry**, not worked out from the sync log, which
+    is cut to its newest lines (`SYNC_LOG_LIMIT`): the entry's `attempts` while its
+    `last_error` is this refusal. Being given up on is the absence of that entry while the
+    event's place in the calendar is still `pending_create`. Neither changes when the log is
+    cut. The count, the give-up and the log line are written in one transaction, so none is
+    recorded without the others. A failure of another kind in between (the network, a 5xx)
+    starts the count again: three refusals running are what gives an event up.
   - **Changing the event offers it again**, with three passes of its own.
+  - **In another synced calendar the event starts again too**: its queue entry goes when it
+    leaves a calendar (its account is removed and its events kept, for example) and it gets a
+    new one where it is put next, so what one calendar refused is not counted against it in
+    another.
+  - If the event later appears on the server by itself with the identity Mosaic gave it (for
+    example the refused request had been carried out after all), the next pass takes the
+    server's event as this one: one event, no second copy, and nothing is sent.
 
 ### Google: what is assumed and not verified
 
@@ -961,7 +974,7 @@ Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
 | `sync_accounts` | Accounts: provider (`caldav`, `google`), name, settings JSON, status (`active`, `needs_credentials`, `needs_setup`, `disabled`), failure count, wait-until, last result. |
 | `sync_calendars` | Calendars: remote id, name, colour, switches, cursor, last result, held-back deletions and their approval. |
 | `sync_links` | One row per remote series: calendar, UID, event id, remote id, version, payload, base, state (`synced`, `pending_create`, `gone`), read-only reason. |
-| `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. |
+| `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. For a new event the server refuses, `attempts` is the count of refusals running (see [Google's calendars](#googles-calendars)). |
 | `sync_conflicts` | Versions that sync replaced. Open ones are kept until restored or dismissed; of the resolved ones the newest 200 (`SYNC_RESOLVED_CONFLICT_LIMIT`). |
 | `sync_log` | The newest 5000 entries (`SYNC_LOG_LIMIT`): every write to the server (`push_create`, `push_update`, `push_delete`, with `ok`, `failed` or `conflict`), every change or deletion pulled into an existing event (`pull_update`, `pull_delete`, `pull_restore`), every `conflict` and `guard` decision, and account and calendar failures, each with event title, event time and result. Events merely added from the server are not logged (a first import would push everything else out). No addresses, no user names, no secrets. |
 

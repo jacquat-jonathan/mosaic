@@ -1327,36 +1327,24 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         // Refused, and the server was asked and has no event with this
                         // identity to read instead. One such answer is not taken as final:
                         // the event waits like any event whose send failed and is offered
-                        // again, and only after several passes ended this way is it left
-                        // out of the queue, until the person changes it.
-                        let earlier = self.planner.store()?.sync_create_refusals(event_id)?;
-                        if earlier + 1 < crate::planner::SYNC_CREATE_REFUSED_PASSES {
-                            self.log_write(
-                                calendar,
-                                event_id,
-                                (title, time),
-                                "push_create",
-                                "failed",
-                                Some(crate::planner::CREATE_REFUSED),
-                            )?;
-                            let retry_at = stamp(self.clock.now() + Duration::minutes(15));
-                            self.planner.write_store()?.sync_push_failed(
-                                event_id,
-                                crate::planner::CREATE_REFUSED,
-                                &retry_at,
-                            )?;
-                            return Ok(false);
-                        }
-                        self.planner
-                            .write_store()?
-                            .sync_create_given_up(link.id, &self.at())?;
-                        self.log_write(
-                            calendar,
-                            event_id,
-                            (title, time),
-                            "push_create",
-                            "failed",
-                            Some(crate::planner::CREATE_GIVEN_UP),
+                        // again, and only after several passes running ended this way is it
+                        // left out of the queue, until the person changes it. The store
+                        // counts, decides and writes the log line in one transaction.
+                        let retry_at = stamp(self.clock.now() + Duration::minutes(15));
+                        self.planner.write_store()?.sync_create_refused_again(
+                            link.id,
+                            &retry_at,
+                            &self.at(),
+                            &LogEntry {
+                                account_id: Some(&calendar.account_id),
+                                calendar_id: Some(&calendar.id),
+                                event_id: Some(event_id),
+                                title,
+                                event_time: Some(time),
+                                action: "push_create",
+                                result: "failed",
+                                detail: None,
+                            },
                         )?;
                         Ok(false)
                     }

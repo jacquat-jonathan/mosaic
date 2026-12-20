@@ -739,6 +739,18 @@ fn queued(conn: &Connection, event_id: &str) -> Result<bool> {
     .map_err(sql_error)
 }
 
+/// See [`PlannerStore::sync_create_refusals`].
+fn create_refusals(conn: &Connection, event_id: &str) -> Result<u32> {
+    conn.query_row(
+        "SELECT attempts FROM sync_outbox WHERE event_id = ?1 AND last_error = ?2",
+        params![event_id, CREATE_REFUSED],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::unwrap_or_default)
+    .map_err(sql_error)
+}
+
 fn unqueue(conn: &Connection, event_id: &str) -> Result<()> {
     conn.execute("DELETE FROM sync_outbox WHERE event_id = ?1", [event_id])
         .map(drop)
@@ -2377,31 +2389,35 @@ impl PlannerStore {
         Ok(true)
     }
 
-    /// How many passes found that the server refuses to take this event and has none with its
-    /// identity, counted from the sync log: since the event was last created on the server or
-    /// last given up on.
+    /// How many passes running found that the server refuses to take this event and has none
+    /// with its identity. The count is kept on the event's queue entry (`attempts`, while its
+    /// `last_error` is [`CREATE_REFUSED`]), so it ends with the entry: when the event is
+    /// created, given up on, or leaves its calendar. It does not come from the sync log, which
+    /// is cut to its newest [`SYNC_LOG_LIMIT`] lines.
+    #[cfg(test)]
     pub(crate) fn sync_create_refusals(&self, event_id: &str) -> Result<u32> {
         if !present(&self.conn)? {
             return Ok(0);
         }
-        self.conn
-            .query_row(
-                "SELECT COUNT(*) FROM sync_log
-                 WHERE event_id = ?1 AND action = 'push_create' AND detail = ?2
-                   AND id > COALESCE((SELECT MAX(id) FROM sync_log
-                     WHERE event_id = ?1 AND action = 'push_create'
-                       AND (result = 'ok' OR detail = ?3)), 0)",
-                params![event_id, CREATE_REFUSED, CREATE_GIVEN_UP],
-                |row| row.get(0),
-            )
-            .map_err(sql_error)
+        create_refusals(&self.conn, event_id)
     }
 
-    /// The server refused to take the event, pass after pass, and has none with its identity:
-    /// it is no longer sent. It stays in its calendar in Mosaic, not on the server (its link
-    /// stays `pending_create`, out of the queue), so that changing it queues it again and the
-    /// next pass tries once more.
-    pub(crate) fn sync_create_given_up(&mut self, link_id: i64, at: &str) -> Result<()> {
+    /// The server refused to take the event at this pass and has none with its identity.
+    /// `false`: it waits until `retry_at` and is offered again. `true`: this was the
+    /// [`SYNC_CREATE_REFUSED_PASSES`]th pass running that ended so, and the event is given up
+    /// on: it is no longer sent. It stays in its calendar in Mosaic, not on the server (its
+    /// link stays `pending_create`, out of the queue), so that changing it queues it again
+    /// with a count of its own.
+    ///
+    /// The count, the give-up and the line for the sync log (`entry`, whose detail is set
+    /// here) are one transaction: none of them is recorded without the others.
+    pub(crate) fn sync_create_refused_again(
+        &mut self,
+        link_id: i64,
+        retry_at: &str,
+        at: &str,
+        entry: &LogEntry<'_>,
+    ) -> Result<bool> {
         let tx = write_transaction(&mut self.conn)?;
         let event_id: Option<String> = tx
             .query_row(
@@ -2412,11 +2428,39 @@ impl PlannerStore {
             .optional()
             .map_err(sql_error)?
             .flatten();
-        if let Some(event_id) = event_id {
+        let Some(event_id) = event_id else {
+            // Not a new event any more: nothing to count, and nothing to give up on.
+            return Ok(false);
+        };
+        let refusals = create_refusals(&tx, &event_id)?.saturating_add(1);
+        let given_up = refusals >= SYNC_CREATE_REFUSED_PASSES;
+        if given_up {
             unqueue(&tx, &event_id)?;
             bump_store_revision(&tx, at)?;
+        } else {
+            queue(&tx, &event_id, at)?;
+            tx.execute(
+                "UPDATE sync_outbox SET attempts = ?2, last_error = ?3, next_attempt_at = ?4
+                 WHERE event_id = ?1",
+                params![event_id, refusals, CREATE_REFUSED, retry_at],
+            )
+            .map_err(sql_error)?;
         }
-        tx.commit().map_err(sql_error)
+        let detail = if given_up {
+            CREATE_GIVEN_UP
+        } else {
+            CREATE_REFUSED
+        };
+        write_log(
+            &tx,
+            at,
+            &LogEntry {
+                detail: Some(detail),
+                ..entry.clone()
+            },
+        )?;
+        tx.commit().map_err(sql_error)?;
+        Ok(given_up)
     }
 
     /// A remote delete succeeded (or the item was already gone).

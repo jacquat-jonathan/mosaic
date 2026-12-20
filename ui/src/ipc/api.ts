@@ -470,6 +470,8 @@ export const api = {
   /** The languages the Mac's spell checker offers (NSSpellChecker identifiers), preferred first. */
   spellcheckLanguages: () => cmd.spellcheckLanguages(),
   setSpellcheckLanguage: (choice: SpellcheckLanguage) => cmd.setSpellcheckLanguage(choice),
+  /** Tells every window that the interface language changed; each saves what it can and reloads. */
+  setInterfaceLanguage: (language: string) => cmd.setInterfaceLanguage(language),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   /** Notes related to `path` (links, co-citation, tags, folder, shared words), best first. */
   similarNotes: (path: string, limit = 10) => cmd.similarNotes(path, limit),

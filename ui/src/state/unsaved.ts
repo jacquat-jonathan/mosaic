@@ -10,13 +10,14 @@ import { useWorkspace } from "./workspace";
 import { FLUSH_MS, unsavedPaths } from "./buffers";
 import { isNoteWindow, useNoteWindows } from "../noteWindow";
 
-/** Quitting the app, switching vaults, or closing a note's own window. */
-export type Leaving = "quit" | "switch" | "window";
+/** Quitting the app, switching vaults, closing a note's own window, or reloading for a new language. */
+export type Leaving = "quit" | "switch" | "window" | "language";
 
-const LEAVING: Record<Leaving, { lost: string; confirm: string }> = {
+const LEAVING: Record<Leaving, { lost: string; confirm: string; keep?: string }> = {
   quit: { lost: "If you quit now,", confirm: "Quit anyway" },
   switch: { lost: "If you switch vaults now,", confirm: "Switch anyway" },
   window: { lost: "If you close this window now,", confirm: "Close anyway" },
+  language: { lost: "If you change the language now,", confirm: "Change anyway", keep: "Keep editing" },
 };
 
 /** Saves what can be saved (waiting at most `FLUSH_MS`), then asks about the rest. False: stay. */
@@ -46,6 +47,7 @@ export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
     } they will be lost.`,
     confirmLabel: LEAVING[leaving].confirm,
     danger: true,
+    ...(LEAVING[leaving].keep && { cancelLabel: LEAVING[leaving].keep, cancelByDefault: true }),
   });
   // Knowingly dropped: not offered back the next time the vault opens.
   if (discard) forgetJournaled(unsaved);

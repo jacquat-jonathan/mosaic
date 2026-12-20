@@ -4,6 +4,8 @@ import { RotateCcw } from "lucide-react";
 import { Button, IconButton, Notice, SettingRow, SettingsGroup } from "../design-system/components";
 import { errorMessage } from "../ipc/types";
 import { useSettings } from "../state/settings";
+import { api } from "../ipc/api";
+import { LANGUAGES, isInterfaceLanguage } from "../i18n/languages";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { loadVaultPreferences, saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
@@ -128,11 +130,60 @@ function StartupNote({ root }: { root: string | null }) {
   );
 }
 
+/** The interface's language. Choosing one stores it, then every window saves what it can and reloads. */
+function LanguagePreference() {
+  const language = useSettings((state) => state.interfaceLanguage);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+  const choose = async (value: string) => {
+    if (!isInterfaceLanguage(value) || value === language) return;
+    setError(null);
+    useSettings.getState().set("interfaceLanguage", value);
+    try {
+      await api.setInterfaceLanguage(value);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  };
+  return (
+    <>
+      <SettingRow
+        label="Language"
+        hint="The language of Mosaic's windows and menus. Open and save panels and other parts drawn by macOS follow macOS. Changing it saves your notes and reloads every window."
+        controlId={id}
+        hintId={`${id}-hint`}
+      >
+        <select
+          id={id}
+          className="mds-input"
+          aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
+          value={language}
+          onChange={(event) => void choose(event.target.value)}
+        >
+          {LANGUAGES.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.name}
+            </option>
+          ))}
+        </select>
+      </SettingRow>
+      {error && (
+        <div id={`${id}-error`}>
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function WorkspaceSettings() {
   const startup = useSettings((state) => state.startup);
   const root = useVault((state) => state.vault?.root ?? null);
   return (
     <DesignSystemScope className="preference-settings" role="group" aria-label="Workspace preferences">
+      <SettingsGroup title="Language" description="App-wide">
+        <LanguagePreference />
+      </SettingsGroup>
       <SettingsGroup title="Startup" description="What Mosaic opens when it starts.">
         <AppPreference
           name="startup"

@@ -9,6 +9,8 @@ export type MosaicHandle = {
   /** The mock backend's command router (ipc/mock.ts `mockInvoke`). Its reply is `unknown` there;
    * a spec names the shape it reads, e.g. `mockInvoke<{ content: string }>("read_file", { path })`. */
   mockInvoke<T = unknown>(command: string, args: object): Promise<T>;
+  /** A file's text in the mock vault now, read without waiting (null when there is none). */
+  mockFileText(path: string): string | null;
   /** The requests this page's window was refused, as `{ command, arguments }`, oldest first. */
   refusedRequests: typeof refusedRequests;
   /** The commands this page's window has asked the mock for, sorted; `forgetRequests` starts over. */

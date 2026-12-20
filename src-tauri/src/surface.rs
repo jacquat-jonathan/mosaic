@@ -77,6 +77,8 @@ pub(crate) const MAIN_ONLY: &[&str] = &[
     "set_template_config",
     "set_capture_shortcut",
     "set_spellcheck_language",
+    // Every window reloads into the new language; only Settings (the main window) changes it.
+    "set_interface_language",
     "install_cli",
     "write_claude_desktop_config",
     "remove_claude_desktop_entry",
@@ -465,6 +467,7 @@ mod tests {
             "set_template_config",
             "set_capture_shortcut",
             "set_spellcheck_language",
+            "set_interface_language",
             "accept_proposal",
             "reject_proposal",
             "undo_operation",

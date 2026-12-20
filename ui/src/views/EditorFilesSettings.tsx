@@ -62,7 +62,7 @@ function SpellcheckLanguagePreference() {
   return (
     <>
       <SettingRow
-        label="Language"
+        label="Spelling language"
         hint="Automatic checks each text in the language macOS detects. Choose one if it guesses wrong."
         controlId={id}
         hintId={`${id}-hint`}

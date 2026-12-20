@@ -546,6 +546,7 @@ names in Notes are proposals for the slice, not commitments.
 | `raise_window` | excluded (window: a note in a window of its own) | |
 | `spellcheck_languages` | excluded (app plumbing: the Mac's spell checker languages, a personal app preference) | |
 | `set_spellcheck_language` | excluded (app plumbing: the Mac's spell checker language, a personal app preference) | |
+| `set_interface_language` | excluded (app plumbing: tells the app's windows to reload into the interface language, a personal app preference) | |
 | `import_file` | `import_file` | raw route in the app |
 | `smoke_context` | excluded (native-smoke test harness) | |
 | `smoke_external` | excluded (native-smoke test harness) | |

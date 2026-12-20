@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import {
   ArrowDown,
   ArrowUp,
@@ -103,7 +104,7 @@ export function RailSettings() {
   };
 
   const renderRow = (id: RailItem, sectionId: string | null) => {
-    const label = RAIL_LABELS[id];
+    const label = t(RAIL_LABELS[id]);
     const Icon = ICONS[id];
     const shown = !layout.hidden.includes(id);
     const movable = isMovable(id);

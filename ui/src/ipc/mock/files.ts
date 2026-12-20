@@ -79,6 +79,10 @@ class PathSet extends Set<string> {
 }
 
 export const files = new PathMap<MockFile>();
+
+/** A file's text as the mock holds it now, read without waiting: browser tests read it while the page
+ *  unloads (a language change reloads the page, and the mock vault with it). */
+export const mockFileText = (path: string): string | null => files.get(norm(path))?.content ?? null;
 export const dirs = new PathSet();
 /** A path in the case the vault stores it, if it exists. */
 export const storedPath = (p: string) => files.storedKey(p) ?? dirs.storedKey(p) ?? p;

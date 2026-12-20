@@ -2,6 +2,8 @@
 // destinations and workspace views) can live in any section and be dragged freely between sections.
 // Settings is always shown; Send feedback stays pinned to the bottom.
 
+import { msg, t, type MessageKey } from "./i18n";
+
 export const SIDEBAR_ITEMS = ["notes", "find", "ai"] as const;
 export const VIEW_ITEMS = ["board", "todo", "calendar", "graph", "notifications"] as const;
 export const MOVABLE_ITEMS = [...SIDEBAR_ITEMS, ...VIEW_ITEMS] as const;
@@ -25,16 +27,17 @@ export interface RailLayout {
   hidden: RailItem[];
 }
 
-export const RAIL_LABELS: Record<RailItem, string> = {
-  notes: "Files",
-  find: "Find",
-  ai: "AI",
-  board: "Board",
-  todo: "To-do list",
-  calendar: "Calendar",
-  graph: "Graph view",
-  notifications: "Notifications",
-  feedback: "Send feedback",
+/** Shown with `t()`. */
+export const RAIL_LABELS: Record<RailItem, MessageKey> = {
+  notes: msg("Files"),
+  find: msg("Find"),
+  ai: msg("AI"),
+  board: msg("Board"),
+  todo: msg("To-do list"),
+  calendar: msg("Calendar"),
+  graph: msg("Graph view"),
+  notifications: msg("Notifications"),
+  feedback: msg("Send feedback"),
 };
 
 export const DEFAULT_RAIL: RailLayout = {
@@ -45,14 +48,18 @@ export const DEFAULT_RAIL: RailLayout = {
   hidden: [],
 };
 
-/** The titles the default sections are stored with. Stored titles are never rewritten. */
-const DEFAULT_SECTION_TITLES: Record<string, string> = { sidebars: "Sidebars", views: "Views" };
+/** The titles the default sections are stored with (English, whatever the interface language), and
+ *  the title each shows. Stored titles are never rewritten. */
+const DEFAULT_SECTION_TITLES: Record<string, [stored: string, shown: MessageKey]> = {
+  sidebars: ["Sidebars", msg("Sidebars")],
+  views: ["Views", msg("Views")],
+};
 
 /** The title a section shows. A default section whose stored title is still its default shows the
- *  default title for the interface; any other title is the person's own and shows as it is. */
+ *  default title in the interface's language; any other title is the person's own and shows as it is. */
 export function sectionTitle(section: RailSection): string {
-  const stored = DEFAULT_SECTION_TITLES[section.id];
-  return stored !== undefined && section.title === stored ? stored : section.title;
+  const [stored, shown] = DEFAULT_SECTION_TITLES[section.id] ?? [];
+  return shown !== undefined && section.title === stored ? t(shown) : section.title;
 }
 
 const ALL: readonly string[] = [...MOVABLE_ITEMS, ...PINNED_ITEMS];

@@ -193,7 +193,7 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   accounts:
     "calendar accounts sync two-way CalDAV iCloud Fastmail Nextcloud Google sign in app password reconnect conflicts deletions read-only",
   workspace:
-    "startup destination restore previous plan today specific note sidebar context panel visibility default width left bar rail icons order reorder hide show buttons customize",
+    "language interface translation startup destination restore previous plan today specific note sidebar context panel visibility default width left bar rail icons order reorder hide show buttons customize",
   shortcuts: "keyboard shortcuts bindings",
   about:
     "version updates automatic check download installation CLI release notes history changelog what's new source feature tour guide onboarding",

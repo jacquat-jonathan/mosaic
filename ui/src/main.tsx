@@ -5,9 +5,11 @@ import { CaptureWindow } from "./views/CaptureWindow";
 import { NoteWindow } from "./views/NoteWindow";
 import { windowKind } from "./noteWindow";
 import { ErrorBoundary } from "./views/ErrorBoundary";
-import { noBackend } from "./ipc/api";
 import { installNavigationGuard } from "./navigationGuard";
 import { markOnce } from "./perfMarks";
+import { useSettings } from "./state/settings";
+import { loadLanguage } from "./i18n/loader";
+import { listenTo, noBackend } from "./ipc/api";
 import "./styles.css";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
@@ -61,13 +63,24 @@ function NoBackend() {
 }
 
 markOnce("mosaic:ui-start");
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
-      {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
-    </ErrorBoundary>
-  </StrictMode>,
-);
+// Every window (main, note, quick capture) starts here, so each shows the stored language from its
+// first render. A language that fails to load leaves the window in English, and says so. (Not a
+// top-level await: that splits the entry into many chunks, about 21 KB more for every launch.)
+void loadLanguage(useSettings.getState().interfaceLanguage).then((language) => {
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
+        {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
+      </ErrorBoundary>
+    </StrictMode>,
+  );
+  const failed = language.failed;
+  if (failed) void import("./i18n/listen").then((m) => m.reportLanguageFailure(failed));
+  if (!noBackend)
+    void listenTo<{ language: string }>("interface-language-changed", ({ language }) =>
+      import("./i18n/listen").then((m) => m.onLanguageChanged(language, isCapture)),
+    );
+});
 
 // Dev-only handle for driving the mock backend from browser automation.
 if (import.meta.env.DEV && !isCapture) {
@@ -81,6 +94,7 @@ if (import.meta.env.DEV && !isCapture) {
     Object.assign(window, {
       __mosaic: {
         mockInvoke: mock.mockInvoke,
+        mockFileText: mock.mockFileText,
         /** What this window asked the mock for and was refused (ipc/mock/surface.ts). */
         refusedRequests: mock.refusedRequests,
         /** The commands this window has asked the mock for, sorted. */

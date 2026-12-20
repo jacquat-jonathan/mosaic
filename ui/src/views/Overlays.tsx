@@ -14,6 +14,7 @@ export function ConfirmDialog() {
   // Close the modal before promise continuations restore their explicit opener (Safari).
   const answer = (value: boolean) => flushSync(() => useUi.getState().answer(value));
   const okRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   if (!c) return null;
   return (
     <DesignSystemScope>
@@ -21,11 +22,13 @@ export function ConfirmDialog() {
         open
         title={c.title}
         description={c.body}
-        initialFocusRef={okRef}
+        initialFocusRef={c.cancelByDefault ? cancelRef : okRef}
         onClose={() => answer(false)}
         actions={
           <>
-            <Button onClick={() => answer(false)}>Cancel</Button>
+            <Button ref={cancelRef} onClick={() => answer(false)}>
+              {c.cancelLabel ?? "Cancel"}
+            </Button>
             <Button ref={okRef} variant={c.danger ? "danger" : "secondary"} onClick={() => answer(true)}>
               {c.confirmLabel}
             </Button>

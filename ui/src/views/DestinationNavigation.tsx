@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useId, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import {
   Bell,
@@ -83,7 +84,7 @@ export function railMenu(rawLayout: RailLayout, id?: RailItem): MenuItem[] {
     action: () => useUi.getState().openSettings("workspace"),
   };
   const hidden = layout.hidden.map((other) => ({
-    label: `Show ${RAIL_LABELS[other]}`,
+    label: t("Show {name}", { name: t(RAIL_LABELS[other]) }),
     action: () => saveRail(setHidden(sanitizeRail(useSettings.getState().rail), other, false)),
   }));
   const currentSection = id ? sectionOf(layout, id) : null;
@@ -104,13 +105,13 @@ export function railMenu(rawLayout: RailLayout, id?: RailItem): MenuItem[] {
                 action: () => saveRail(moveBy(sanitizeRail(useSettings.getState().rail), id, 1)),
               },
               ...otherSections.map((section) => ({
-                label: `Move to ${sectionTitle(section)}`,
+                label: t("Move to {section}", { section: sectionTitle(section) }),
                 action: () => saveRail(moveToSection(sanitizeRail(useSettings.getState().rail), id, section.id)),
               })),
             ]
           : []),
         {
-          label: `Hide ${RAIL_LABELS[id]}`,
+          label: t("Hide {name}", { name: t(RAIL_LABELS[id]) }),
           action: () => saveRail(setHidden(sanitizeRail(useSettings.getState().rail), id, true)),
         },
         { label: "", separator: true },
@@ -212,7 +213,7 @@ export function DestinationNavigation() {
 
   const renderItem = (id: MovableRailItem, sectionStart: boolean): ReactNode => {
     const Icon = ICONS[id];
-    const label = RAIL_LABELS[id];
+    const label = t(RAIL_LABELS[id]);
     if (isSidebarItem(id)) {
       const tabIndexAt = visibleSidebarTabs.indexOf(id);
       return (

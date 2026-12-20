@@ -17,6 +17,7 @@
     "raise_window": "Note-window plumbing in src-tauri (which window shows which file); no core behaviour to compare.",
     "spellcheck_languages": "macOS spell checker (NSSpellChecker) in src-tauri, a personal app preference; no core behaviour to compare.",
     "set_spellcheck_language": "macOS spell checker (NSSpellChecker) in src-tauri, a personal app preference; no core behaviour to compare.",
+    "set_interface_language": "Window plumbing in src-tauri: tells every window to reload into the stored interface language; no core behaviour to compare.",
     "drag_out_attach": "Window, menu, quit and capture-window plumbing in src-tauri; no core behaviour to compare.",
     "drag_out_detach": "Window, menu, quit and capture-window plumbing in src-tauri; no core behaviour to compare.",
     "drag_out_end": "Window, menu, quit and capture-window plumbing in src-tauri; no core behaviour to compare.",

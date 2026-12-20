@@ -12,6 +12,7 @@ mod drag_out;
 mod html_preview;
 mod http;
 mod indexing;
+mod interface_language;
 mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
@@ -1500,6 +1501,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             note_windows::raise_window::<tauri::Wry>,
             spellcheck::spellcheck_languages,
             spellcheck::set_spellcheck_language,
+            interface_language::set_interface_language::<tauri::Wry>,
         ])
         .constant("MENU_COMMANDS", menu::command_ids())
         // Which window may call what (`surface.rs`): the mock backend follows the same tables.

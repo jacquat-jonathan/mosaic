@@ -64,6 +64,10 @@ interface Confirm {
   body: string;
   confirmLabel: string;
   danger?: boolean;
+  /** The label of the button that answers no ("Cancel" when unset). */
+  cancelLabel?: string;
+  /** Focus starts on the no button, so Return keeps what the person has. */
+  cancelByDefault?: boolean;
   resolve(ok: boolean): void;
 }
 

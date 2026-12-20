@@ -13,6 +13,7 @@ import {
 import { applyCustomCss, fitsCustomCssCap } from "../customCss";
 import { inTauri } from "../ipc/api";
 import { DEFAULT_RAIL, sanitizeRail, type RailLayout } from "../rail";
+import { DEFAULT_LANGUAGE, isInterfaceLanguage, type InterfaceLanguage } from "../i18n/languages";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -82,6 +83,8 @@ export interface Prefs {
   rail: RailLayout;
   /** Colours last applied on a canvas, newest first: a preset number ("1"–"6") or a hex colour. */
   recentColors: string[];
+  /** The interface's language (Settings › Workspace). Changing it reloads every window (i18n/apply.ts). */
+  interfaceLanguage: InterfaceLanguage;
 }
 
 /** Same shape as `Keys` in commands.ts (kept here so settings don't import the command registry). */
@@ -134,6 +137,7 @@ export const DEFAULT_PREFS: Prefs = {
   shortcuts: {},
   rail: DEFAULT_RAIL,
   recentColors: [],
+  interfaceLanguage: DEFAULT_LANGUAGE,
 };
 
 /** How many recent canvas colours are kept. */
@@ -211,7 +215,13 @@ export function sanitize(raw: unknown): Prefs {
     recentColors: Array.isArray(r.recentColors)
       ? [...new Set(r.recentColors.filter(isCanvasColor).map((c) => c.toLowerCase()))].slice(0, RECENT_COLORS_MAX)
       : [],
+    interfaceLanguage: pick("interfaceLanguage", isInterfaceLanguage),
   };
+}
+
+/** The stored interface language, read from storage now (another window may have just changed it). */
+export function storedInterfaceLanguage(): InterfaceLanguage {
+  return load().interfaceLanguage;
 }
 
 function load(): Prefs {

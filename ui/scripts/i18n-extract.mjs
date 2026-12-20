@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+// Collects the interface's text: the literal arguments of t, tn, tc, tx, msg and msgc (ui/src/i18n)
+// in every source file, checks each call, and writes
+//   ui/src/i18n/keys.ts        the keys, as types only (nothing reaches the bundle);
+//   ui/i18n-locations.json     every place each key is used, for translators (never shipped).
+// `ui/src/i18n/keys.test.ts` fails when either is out of date.
+//
+// Usage: node ui/scripts/i18n-extract.mjs [--check]   (pnpm --dir ui i18n:extract)
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { parseSync, traverse } from '@babel/core';
+
+export const UI = resolve(import.meta.dirname, '..');
+const SRC = join(UI, 'src');
+export const KEYS_FILE = join(SRC, 'i18n/keys.ts');
+export const LOCATIONS_FILE = join(UI, 'i18n-locations.json');
+const CONTEXT = '\u0004';
+const PLURAL = '\u0005';
+export const FUNCTIONS = ['t', 'tn', 'tc', 'tx', 'msg', 'msgc'];
+
+/** Lower-case keys allowed without a context: units and the like. */
+export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 's', 'x', 'or', 'and', 'vs.']);
+/** Words a key may not end with (a sentence cut in two), except the phrases listed after. */
+const TRAILING = new Set(['in', 'of', 'to', 'the', 'a', 'an', 'for', 'with', 'from', 'at', 'by', 'into', 'onto']);
+export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of']);
+
+/** Source files whose text is interface text: tests, the mock vault, the design-system gallery and the i18n module itself are not. */
+export function sourceFiles(dir = SRC) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...sourceFiles(path));
+    else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) out.push(path);
+  }
+  return out.sort();
+}
+
+export function parse(code, filename) {
+  return parseSync(code, {
+    filename,
+    babelrc: false,
+    configFile: false,
+    sourceType: 'module',
+    parserOpts: { plugins: filename.endsWith('x') ? ['typescript', 'jsx'] : ['typescript'] },
+  });
+}
+
+/** `{name}` placeholders of a text (not `{{…}}`, not quoted braces). */
+export function placeholders(text) {
+  const names = new Set();
+  const clean = text.replace(/'[{}]'/g, '').replace(/\{\{.*?\}\}/g, '');
+  for (const m of clean.matchAll(/\{(\w+)\}/g)) names.add(m[1]);
+  return names;
+}
+
+/** `<name>…</name>` and `<name/>` tags of a text. */
+export function tags(text) {
+  return [...text.matchAll(/<(\w+)\/>|<(\w+)>[^<]*<\/\2>/g)].map((m) => m[1] ?? m[2]);
+}
+
+/** Why a key is a fragment rather than a whole sentence; null when it is fine. */
+export function fragmentProblem(text, hasContext) {
+  if (!text.trim()) return 'is empty';
+  if (/^\s|\s$/.test(text)) return 'starts or ends with a space (a piece of a sentence)';
+  const first = text.replace(/^[^\p{L}{<]+/u, '');
+  if (!hasContext && /^\p{Ll}/u.test(first) && !LOWERCASE_ALLOWED.has(text))
+    return 'starts lower-case without a context (a piece of a sentence? use tc() if it is whole)';
+  const last = text.replace(/[\s.…:!?,;)]+$/u, '').split(/\s+/).at(-1)?.toLowerCase();
+  if (last && TRAILING.has(last) && text.includes(' ') && !TRAILING_ALLOWED.has(text.replace(/[.…:]+$/u, '')))
+    return `ends with “${last}” (a sentence cut in two)`;
+  return null;
+}
+
+const literal = (node) =>
+  node?.type === 'StringLiteral'
+    ? node.value
+    : node?.type === 'TemplateLiteral' && node.expressions.length === 0
+      ? node.quasis[0].value.cooked
+      : null;
+
+/** The literal texts an argument can be: one literal, or the branches of a conditional of literals. */
+function literals(node) {
+  const one = literal(node);
+  if (one !== null) return [one];
+  if (node?.type === 'ConditionalExpression') {
+    const a = literals(node.consequent);
+    const b = literals(node.alternate);
+    return a && b ? [...a, ...b] : null;
+  }
+  return null;
+}
+
+/** The property names of an object literal, or null when they can't all be read (a spread, a computed key). */
+function objectKeys(node) {
+  if (node?.type !== 'ObjectExpression') return null;
+  const keys = [];
+  for (const p of node.properties) {
+    if (p.type === 'SpreadElement' || p.computed) return null;
+    keys.push(p.key.type === 'Identifier' ? p.key.name : String(p.key.value));
+  }
+  return keys;
+}
+
+function enclosing(path) {
+  for (let p = path.parentPath; p; p = p.parentPath) {
+    const n = p.node;
+    if (n.type === 'FunctionDeclaration' && n.id) return n.id.name;
+    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier') return n.id.name;
+    if (n.type === 'ClassMethod' || n.type === 'ObjectMethod') return n.key.name ?? null;
+  }
+  return null;
+}
+
+function nearbyComment(path) {
+  for (let p = path; p; p = p.parentPath) {
+    const comments = p.node.leadingComments;
+    if (comments?.length) return comments.map((c) => c.value.replace(/^\*+|\*+$/g, '').replace(/^\s*\*\s?/gm, '').trim()).join(' ').replace(/\s+/g, ' ').slice(0, 300);
+    if (p.parentPath?.isProgram()) break;
+  }
+  return undefined;
+}
+
+/** Names of the i18n functions a file imports, local name → function. */
+function i18nImports(ast) {
+  const names = new Map();
+  for (const node of ast.program.body) {
+    if (node.type !== 'ImportDeclaration' || !/(^|\/)i18n(\/index)?$/.test(node.source.value)) continue;
+    for (const s of node.specifiers)
+      if (s.type === 'ImportSpecifier' && FUNCTIONS.includes(s.imported.name)) names.set(s.local.name, s.imported.name);
+  }
+  return names;
+}
+
+/**
+ * Reads one file: every key with its places, and every problem (a call the extractor can't read, a
+ * placeholder without its value, a tag without its renderer, a fragment).
+ */
+export function extractFile(code, file) {
+  const ast = parse(code, file);
+  const imported = i18nImports(ast);
+  const found = [];
+  const problems = [];
+  if (!imported.size) return { found, problems };
+  traverse(ast, {
+    CallExpression(path) {
+      const { callee, arguments: args } = path.node;
+      if (callee.type !== 'Identifier' || !imported.has(callee.name) || path.scope.getBinding(callee.name)?.kind !== 'module') return;
+      const fn = imported.get(callee.name);
+      const line = path.node.loc.start.line;
+      const where = `${file}:${line}`;
+      const problem = (why) => {
+        problems.push(`${where}: ${fn}(): ${why}`);
+      };
+      const place = { file, line, component: enclosing(path) ?? undefined, comment: nearbyComment(path) };
+      const withContext = fn === 'tc' || fn === 'msgc';
+      const context = withContext ? literal(args[0]) : null;
+      if (withContext && context === null) return problem('the context must be a string literal');
+      const textArgs = fn === 'tn' ? [args[1], args[2]] : [withContext ? args[1] : args[0]];
+      const valuesArg = fn === 'tn' ? args[3] : fn === 'tx' ? args[2] : withContext ? args[2] : args[1];
+      const texts = textArgs.map(literals);
+      if (texts.some((t) => t === null)) {
+        // A branded MessageKey from msg()/msgc(): extracted where it was written.
+        const arg = textArgs[0];
+        if ((fn === 't' || fn === 'tc') && texts[0] === null && arg && arg.type !== 'TemplateLiteral' && arg.type !== 'StringLiteral') return;
+        return problem('the text must be a string literal (whole sentences, extracted as written)');
+      }
+      for (const text of texts.flat()) {
+        const bad = fragmentProblem(text, withContext);
+        if (bad) problem(`“${text}” ${bad}`);
+        const names = placeholders(text);
+        if (fn === 'tn') names.delete('count');
+        const given = objectKeys(valuesArg);
+        if (names.size && !valuesArg && fn !== 'msg' && fn !== 'msgc') problem(`“${text}” has {${[...names].join('}, {')}} but no values`);
+        if (!names.size && valuesArg && fn !== 'tn') problem(`“${text}” has no placeholder but values were given`);
+        if (given && names.size && fn !== 'tn' && texts.flat().length === 1) {
+          const missing = [...names].filter((n) => !given.includes(n));
+          const extra = given.filter((n) => !names.has(n));
+          if (missing.length || extra.length) problem(`“${text}”: placeholders {${[...names].join(', ')}} but values {${given.join(', ')}}`);
+        }
+        if (fn === 'tx') {
+          const renderers = objectKeys(args[1]);
+          const used = [...new Set(tags(text))].sort();
+          if (renderers && JSON.stringify([...renderers].sort()) !== JSON.stringify(used))
+            problem(`“${text}”: tags <${used.join('>, <')}> but renderers ${renderers.join(', ') || 'none'}`);
+        }
+      }
+      if (fn === 'tn') {
+        const [[one], [other]] = texts;
+        found.push({ key: `${one}${PLURAL}${other}`, plural: { one, other }, place });
+      } else for (const text of texts[0]) found.push({ key: withContext ? `${context}${CONTEXT}${text}` : text, place });
+    },
+  });
+  return { found, problems };
+}
+
+/** Reads every source file: the sorted keys, their places, and the problems. */
+export function extract(files = sourceFiles()) {
+  const keys = new Map();
+  const problems = [];
+  for (const path of files) {
+    const file = relative(UI, path).split('\\').join('/');
+    if (file.startsWith('src/i18n/')) continue;
+    const result = extractFile(readFileSync(path, 'utf8'), file);
+    problems.push(...result.problems);
+    for (const { key, plural, place } of result.found) {
+      const entry = keys.get(key) ?? { plural: plural ?? null, places: [] };
+      entry.places.push(place);
+      keys.set(key, entry);
+    }
+  }
+  return { keys: new Map([...keys].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), problems };
+}
+
+const quote = (s) => JSON.stringify(s).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+export function render(keys) {
+  const text = [...keys].filter(([, v]) => !v.plural).map(([k]) => k);
+  const plural = [...keys].filter(([, v]) => v.plural).map(([k]) => k);
+  const union = (list) => (list.length ? list.map((k) => `\n  | ${quote(k)}`).join('') : ' never');
+  const keysTs = `// Generated by \`pnpm --dir ui i18n:extract\` (ui/scripts/i18n-extract.mjs) from the text passed to
+// t, tc, tx, msg and msgc (TextKey) and tn (PluralKey). Do not edit: run the script.
+// ${keys.size} keys. Types only: nothing here reaches the bundle.
+
+export type TextKey =${union(text)};
+
+export type PluralKey =${union(plural)};
+`;
+  // One key per line, so a change shows as the lines of the keys it touched.
+  const line = ([k, v]) => `${quote(k)}: ${JSON.stringify(v.places.map((p) => Object.fromEntries(Object.entries(p).filter(([, x]) => x !== undefined))))}`;
+  const locationsJson = keys.size ? `{\n${[...keys].map(line).join(',\n')}\n}\n` : '{}\n';
+  return { keysTs, locationsJson };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { keys, problems } = extract();
+  if (problems.length) {
+    console.error(`i18n-extract: ${problems.length} problem(s):\n${problems.join('\n')}`);
+    process.exit(1);
+  }
+  const { keysTs, locationsJson } = render(keys);
+  if (process.argv.includes('--check')) {
+    const stale = [[KEYS_FILE, keysTs], [LOCATIONS_FILE, locationsJson]].filter(([file, text]) => {
+      try {
+        return readFileSync(file, 'utf8') !== text;
+      } catch {
+        return true;
+      }
+    });
+    if (stale.length) {
+      console.error(`i18n-extract: out of date: ${stale.map(([f]) => relative(UI, f)).join(', ')}. Run \`pnpm --dir ui i18n:extract\`.`);
+      process.exit(1);
+    }
+    console.log(`i18n-extract: ${keys.size} keys, up to date.`);
+  } else {
+    writeFileSync(KEYS_FILE, keysTs);
+    writeFileSync(LOCATIONS_FILE, locationsJson);
+    console.log(`i18n-extract: ${keys.size} keys written.`);
+  }
+}

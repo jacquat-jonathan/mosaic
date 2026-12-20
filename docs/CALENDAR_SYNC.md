@@ -1117,7 +1117,7 @@ that exit status, and only it, is read as "not there" (`ITEM_NOT_FOUND_EXIT`). E
 failure (`errSecInteractionNotAllowed` → 36, `errSecUserCanceled` → 128, `errSecAuthFailed` → 51,
 a locked or missing keychain) is a read that failed. **Not verified on a Mac** from where this
 was built (it follows from how `security` reports errors and is what scripts that use it
-check); step 15 of [First run against a real account](#first-run-against-a-real-account)
+check); step 17 of [Calendar accounts, by hand](NATIVE_SMOKE.md#calendar-accounts-by-hand)
 checks it. If it is wrong, a missing entry shows as "the account's sign-in couldn't be read
 from or saved in the Keychain" after every pass instead of **Needs your password**: nothing
 is lost, and Reconnect still works.
@@ -1335,15 +1335,10 @@ connecting a calendar that matters, in Settings › Calendar accounts.
 13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for
     a new one, without losing an edit made meanwhile.
 14. Only then switch on a real calendar, **read-only in Mosaic first** for a few days.
-15. **Keychain** (once, on a Mac): lock the login keychain (Keychain Access › File › Lock
-    Keychain "login") and choose **Sync now**, then **Cancel** at the unlock prompt. The account
-    must show **Last sync failed** with "The account's sign-in couldn't be read from or saved
-    in the Keychain", **not** Needs your password; unlock and Sync now again after a minute:
-    it syncs. Then delete the account's entry (`calsync-<id>` under
-    `com.mosaic.calendar-subscription`) in Keychain Access and Sync now: it must show **Needs
-    your password**. In Terminal, `security find-generic-password -s
-    com.mosaic.calendar-subscription -a nothing-here -w; echo $?` must print 44 (the exit status
-    Mosaic reads as "not there"; see [Secrets](#secrets)).
+15. **The Mac's part** (once, on a Mac): the Keychain, a note window beside the Calendar and
+    quitting during a sync, steps 17 to 19 of
+    [NATIVE_SMOKE.md](NATIVE_SMOKE.md#calendar-accounts-by-hand), with the account connected
+    here.
 
 If anything differs from this list, the sync log (**Recent sync activity** in the settings
 section; `sync_log`) says what was sent. Things that

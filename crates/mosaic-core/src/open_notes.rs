@@ -1,5 +1,5 @@
-//! What the app has open, for agents: which notes are in its tabs and which one is in front
-//! (`get_open_notes`), and a way to show a note to the person (`open_in_app`).
+//! What the app has open, for agents: which notes are in its tabs or in windows of their own, and
+//! which one is in front (`get_open_notes`), and a way to show a note to the person (`open_in_app`).
 //!
 //! The app and the other processes (`mosaic mcp`, the CLI) meet in two files of the vault's state
 //! folder, read and written under its lock like run requests: the app reports its tabs to
@@ -23,12 +23,17 @@ pub const OPEN_REQUEST_TTL_SECS: i64 = 30;
 /// The most tabs a report keeps.
 pub const MAX_REPORTED_TABS: usize = 200;
 
-/// The app's report of its tabs, as stored: every file open in a tab, hidden from agents or not.
+/// The app's report of what it has open, as stored: every file open in a tab or in a window of
+/// its own, hidden from agents or not.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenNotes {
-    /// The file in the tab the person is looking at, when that tab holds a file.
+    /// The file the person is looking at: the one in the window in front, when that window (or
+    /// its front tab) holds a file.
     pub active: Option<String>,
     pub open: Vec<String>,
+    /// The files of `open` that are in a window of their own rather than in a tab.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<String>,
 }
 
 /// A note an agent asked the app to show.
@@ -46,10 +51,23 @@ pub struct OpenNotesView {
     pub app_running: bool,
     pub active: Option<String>,
     pub open: Vec<String>,
+    /// The notes of `open` that are in a window of their own.
+    pub in_own_window: Vec<String>,
 }
 
 /// The app's side: stores which files its tabs hold. Not written when nothing changed.
 pub fn report(state: &VaultState, active: Option<String>, open: Vec<String>) -> Result<()> {
+    report_with_windows(state, active, open, Vec::new())
+}
+
+/// [`report`] for an app that also shows notes in windows of their own: `windows` are the files of
+/// `open` shown that way (a path that isn't in `open` is left out).
+pub fn report_with_windows(
+    state: &VaultState,
+    active: Option<String>,
+    open: Vec<String>,
+    windows: Vec<String>,
+) -> Result<()> {
     let mut kept: Vec<String> = Vec::new();
     for path in open {
         if kept.len() == MAX_REPORTED_TABS {
@@ -59,7 +77,17 @@ pub fn report(state: &VaultState, active: Option<String>, open: Vec<String>) -> 
             kept.push(path);
         }
     }
-    let report = OpenNotes { active, open: kept };
+    let mut own: Vec<String> = Vec::new();
+    for path in windows {
+        if kept.contains(&path) && !own.contains(&path) {
+            own.push(path);
+        }
+    }
+    let report = OpenNotes {
+        active,
+        open: kept,
+        windows: own,
+    };
     if state.open_notes().ok().flatten().as_ref() == Some(&report) {
         return Ok(());
     }
@@ -76,6 +104,7 @@ pub fn open_notes(ws: &Workspace, state: Option<&VaultState>, app_running: bool)
             app_running,
             active: None,
             open: Vec::new(),
+            in_own_window: Vec::new(),
         };
     };
     // A report that can't be read is no report: it is rewritten at the next change of tabs.
@@ -85,6 +114,7 @@ pub fn open_notes(ws: &Workspace, state: Option<&VaultState>, app_running: bool)
         app_running,
         active: report.active.filter(seen),
         open: report.open.into_iter().filter(seen).collect(),
+        in_own_window: report.windows.into_iter().filter(seen).collect(),
     }
 }
 
@@ -194,7 +224,8 @@ mod tests {
             OpenNotesView {
                 app_running: true,
                 active: None,
-                open: vec![]
+                open: vec![],
+                in_own_window: vec![]
             }
         );
         report(
@@ -222,9 +253,11 @@ mod tests {
             .set_open_notes(&OpenNotes {
                 active: Some("../outside.md".into()),
                 open: paths(&["/etc/passwd", ".git/config", "Ideas.md"]),
+                windows: paths(&["/etc/passwd"]),
             })
             .unwrap();
         let view = open_notes(&ws, Some(&state), true);
+        assert!(view.in_own_window.is_empty());
         assert_eq!((view.active, view.open), (None, paths(&["Ideas.md"])));
         // The person's own tools (the app, the command line) see every open note.
         let (_d, vault) = crate::index::tests::fixture();
@@ -237,6 +270,47 @@ mod tests {
     }
 
     #[test]
+    fn notes_in_windows_of_their_own_are_listed_and_marked() {
+        let (_dir, ws, state) = agent();
+        // Two tabs and two note windows; the window in front holds a note hidden from agents.
+        report_with_windows(
+            &state,
+            Some("Private/Diary.md".into()),
+            paths(&["Home.md", "Ideas.md", "Private/Diary.md"]),
+            paths(&["Ideas.md", "Private/Diary.md", "Ideas.md", "Nowhere.md"]),
+        )
+        .unwrap();
+        // Stored: each window once, and only files that are open.
+        assert_eq!(
+            state.open_notes().unwrap().unwrap().windows,
+            paths(&["Ideas.md", "Private/Diary.md"])
+        );
+        let view = open_notes(&ws, Some(&state), true);
+        assert_eq!(view.active, None);
+        assert_eq!(view.open, paths(&["Home.md", "Ideas.md"]));
+        assert_eq!(view.in_own_window, paths(&["Ideas.md"]));
+        assert!(!serde_json::to_string(&view).unwrap().contains("Diary"));
+        // The note window comes to the front: it is the active note.
+        report_with_windows(
+            &state,
+            Some("Ideas.md".into()),
+            paths(&["Home.md", "Ideas.md"]),
+            paths(&["Ideas.md"]),
+        )
+        .unwrap();
+        let view = open_notes(&ws, Some(&state), true);
+        assert_eq!(view.active.as_deref(), Some("Ideas.md"));
+        // A report from before note windows existed reads as one without any.
+        let old: OpenNotes =
+            serde_json::from_str(r#"{"active":"Home.md","open":["Home.md"]}"#).unwrap();
+        assert!(old.windows.is_empty());
+        assert!(
+            !serde_json::to_string(&old).unwrap().contains("windows"),
+            "a report without note windows is stored as before"
+        );
+    }
+
+    #[test]
     fn a_report_left_by_an_app_that_quit_names_nothing() {
         let (dir, ws, state) = agent();
         report(&state, Some("Home.md".into()), paths(&["Home.md"])).unwrap();
@@ -245,7 +319,8 @@ mod tests {
             OpenNotesView {
                 app_running: false,
                 active: None,
-                open: vec![]
+                open: vec![],
+                in_own_window: vec![]
             }
         );
         // A vault that has no state folder yet has no report.

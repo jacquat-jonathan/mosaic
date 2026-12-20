@@ -2,6 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { CaptureWindow } from "./views/CaptureWindow";
+import { NoteWindow } from "./views/NoteWindow";
+import { windowKind } from "./noteWindow";
 import { ErrorBoundary } from "./views/ErrorBoundary";
 import { noBackend } from "./ipc/api";
 import { installNavigationGuard } from "./navigationGuard";
@@ -18,10 +20,13 @@ for (const type of ["dragover", "drop"]) {
 
 installNavigationGuard();
 
-/** The quick capture window (src-tauri/src/capture.rs marks it; `?window=capture` in the browser). */
-const isCapture =
-  !!(window as { __MOSAIC_CAPTURE__?: boolean }).__MOSAIC_CAPTURE__ ||
-  new URLSearchParams(location.search).get("window") === "capture";
+/**
+ * Every window of the app loads this page; the host marks the quick capture window
+ * (src-tauri/src/capture.rs) and a note in a window of its own (src-tauri/src/note_windows.rs).
+ * In the browser, `?window=capture` and `?window=note&path=…` choose.
+ */
+const kind = windowKind();
+const isCapture = kind === "capture";
 
 /** Shown when the window itself fails to render; the stores keep their state, so Try again picks up where it was. */
 function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
@@ -59,7 +64,7 @@ markOnce("mosaic:ui-start");
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
-      {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : <App />}
+      {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
     </ErrorBoundary>
   </StrictMode>,
 );

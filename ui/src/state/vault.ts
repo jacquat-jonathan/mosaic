@@ -9,7 +9,8 @@ import { holdRenameSource, savesSettled } from "./buffers";
 import { loadVaultPreferences, vaultPrefs } from "./vaultPreferences";
 import { prefs } from "./settings";
 import { useUi } from "./ui";
-import { leaveWorkspace } from "./unsaved";
+import { closeNoteWindows, leaveWorkspace } from "./unsaved";
+import { isNoteWindow } from "../noteWindow";
 import { recoverUnsavedEdits } from "./journal";
 import { isHiddenPath } from "../hidden";
 import { joinPath, parentOf, rangeBetween, remapPath, uniquePath } from "../paths";
@@ -317,6 +318,9 @@ export const useVault = create<VaultState>((set, get) => {
     unfinishedRenames: [],
 
     async openVault(path, options) {
+      // Vaults are opened, switched and reconnected in the main window; a note window follows the
+      // activation it was opened in (see noteWindowSession.ts).
+      if (isNoteWindow()) return;
       // Serialize the whole transition, including draft handling and UI restoration. If a
       // later native open fails, the UI must still represent the last successful activation.
       const reconnectFrom = options?.preserveWorkspace ? get().vault : undefined;
@@ -333,6 +337,10 @@ export const useVault = create<VaultState>((set, get) => {
           try {
             if (!preserve) {
               if (!(await leaveWorkspace("switch"))) return;
+              if (!requested()) return;
+              // Notes in windows of their own belong to the vault being left: they save and close
+              // first, and one that can't save keeps the vault open.
+              if (!(await closeNoteWindows())) return;
               if (!requested()) return;
               // Everything is saved (or knowingly discarded): the old tabs go before the host
               // switches, so no autosave can reach the new vault with an old note's path.

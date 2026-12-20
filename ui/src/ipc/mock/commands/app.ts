@@ -4,6 +4,7 @@ import type { commands } from "../../bindings";
 import { M } from "../state";
 import { err, notInMock } from "../files";
 import { updateStatus, fakeUpdate, cancelFakeUpdate } from "../updater";
+import { noteWindowCommands } from "../noteWindows";
 
 const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop_config.json";
 const MOCK_SKILL_DIR = "~/.claude/skills/mosaic";
@@ -21,6 +22,8 @@ export const appCommands = {
   setCaptureShortcut: async () => null,
   showCapture: async () => {},
   hideCapture: async () => {},
+  // A note in a window of its own is a popup of this page (../noteWindows.ts).
+  ...noteWindowCommands,
   // The host sets macOS's spell checker; the mock only refuses what its fixed list doesn't offer.
   spellcheckLanguages: async () => [...MOCK_SPELLCHECK_LANGUAGES],
   setSpellcheckLanguage: async (choice) => {

@@ -10,8 +10,10 @@ import { useVault } from "./state/vault";
 import { parentOf } from "./paths";
 import { useWorkspace } from "./state/workspace";
 import {
+  canOpenInNewWindow,
   createVault,
   deletePath,
+  moveToNewWindow,
   pickFolderAndMove,
   NEW_KINDS,
   newNote,
@@ -35,6 +37,8 @@ import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
 import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 import { requestSimilarNotes } from "./views/SimilarNotes";
+import { isNoteWindow } from "./noteWindow";
+import { forNoteWindow } from "./noteWindowCommands";
 
 /** Turns custom CSS off without deleting it; runs from the menu even on the Welcome screen or under a dialog. */
 export const TURN_OFF_CUSTOM_CSS = "turn-off-custom-css";
@@ -156,9 +160,15 @@ export function zoom(direction: 1 | -1 | 0) {
 
 let registry: Command[] | null = null;
 
-/** Built on first use, so modules that import each other can all load before the list is made. */
+/** Built on first use, so modules that import each other can all load before the list is made. A
+ *  note in a window of its own runs the list as noteWindowCommands.ts places it. */
 export function commands(): Command[] {
-  return (registry ??= buildCommands());
+  return (registry ??= isNoteWindow() ? forNoteWindow(buildCommands()) : buildCommands());
+}
+
+/** Builds the list again on next use (tests that play another kind of window). */
+export function resetCommandsForTests() {
+  registry = null;
 }
 
 const buildCommands = (): Command[] => [
@@ -324,6 +334,13 @@ const buildCommands = (): Command[] => [
     keys: { code: "KeyW", meta: true },
     when: () => !!useWorkspace.getState().activePath(),
     run: () => useWorkspace.getState().closeTab(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
+  },
+  {
+    id: "open-in-new-window",
+    label: "Open current file in a new window",
+    keys: { code: "KeyO", meta: true, shift: true },
+    when: () => canOpenInNewWindow(useWorkspace.getState().activePath()),
+    run: () => void moveToNewWindow(useWorkspace.getState().activePath()!),
   },
   {
     id: "pin-tab",

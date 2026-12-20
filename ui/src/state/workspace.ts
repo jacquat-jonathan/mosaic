@@ -1,6 +1,10 @@
 // Open files: panes (split views) holding tabs, plus one text buffer per open path shared by every tab
 // showing it. Buffers autosave with the hash they were read at, so a file changed on disk is never
 // silently overwritten.
+//
+// A note in a window of its own (../noteWindow.ts) runs this same store in its own page: one pane,
+// one tab, its own buffer, saved in the same way. There, opening anything else is handed to the
+// host, and closing the tab closes the window.
 
 import { create } from "zustand";
 import { mirrorAgentsSoon } from "../sync";
@@ -17,6 +21,7 @@ import { useUi } from "./ui";
 import { HIDDEN_FILES_OFF, isHiddenPath } from "../hidden";
 import { vaultStorageKey } from "./vaultStorage";
 import { isSameOrInside, remapPath } from "../paths";
+import { closeThisWindow, isNoteWindow, useNoteWindows } from "../noteWindow";
 import {
   AUTOSAVE_MS,
   type Buffer,
@@ -246,6 +251,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     async open(path, opts = {}) {
       const current = operation();
+      if (isNoteWindow()) {
+        // A note window shows one file for its whole life: anything else opens in the main window,
+        // or comes to the front in the window it has.
+        const own = get().panes[0]?.tabs[0];
+        if (own !== undefined && own !== path) {
+          await api.showNote(path).catch((e) => {
+            if (current()) useVault.getState().setError(errorMessage(e));
+          });
+          return;
+        }
+      } else if (!isSpecialTab(path) && useNoteWindows.getState().paths.length) {
+        // One window per file: a note that has a window of its own comes to the front there.
+        if (await api.showNote(path).catch(() => false)) return;
+        if (!current()) return;
+      }
       const paneId = opts.pane ?? get().focused;
       const previous = get().panes.find((p) => p.id === paneId)?.active ?? null;
       if (previous !== path && !(await leaveDraft(previous))) return;
@@ -271,6 +291,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     closeTab(paneId, path) {
+      if (isNoteWindow()) {
+        // Its one tab: the window closes instead, saving first (see views/NoteWindow.tsx).
+        closeThisWindow();
+        return;
+      }
       if (hasDraft(path)) {
         void leaveDraft(path).then((ok) => {
           if (ok) get().closeTab(paneId, path);
@@ -337,6 +362,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     split(direction) {
+      if (isNoteWindow()) return;
       const src = get().panes.find((p) => p.id === get().focused);
       const id = newPaneId();
       const tabs = src?.active ? [src.active] : [];
@@ -349,6 +375,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     splitWith(path, from, beside, direction) {
+      if (isNoteWindow()) return;
       const id = newPaneId();
       set((s) => {
         const panes = s.panes.map((p) => {
@@ -600,6 +627,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         for (const t of pane.tabs) {
           if (!under(t)) continue;
           if (get().buffers[t]?.dirty) updateBuffer(t, { deleted: true });
+          // A note window closes with its file; the main window says why.
+          else if (isNoteWindow()) closeThisWindow(true);
           else get().closeTab(pane.id, t);
         }
       }

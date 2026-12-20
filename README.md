@@ -52,6 +52,12 @@ Links you click open in your browser.
   To-do list, Calendar, Graph view and Notifications buttons; full-text search (`tag:`, `path:`,
   `"phrases"`) that also finds the text of PDFs and opens them at the matching page, bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
   views share tabs and split panes; resizable context panels follow the active item.
+- **A note in its own window:** **File › Open in New Window** (⇧⌘O, or right-click a tab or a file)
+  moves a note, or any file Mosaic can show, out of the tabs into a window of its own: put it on
+  another screen or beside another app. The window shows that one file, saves like a tab, and
+  follows the file when it is renamed or moved. Opening the note again brings its window to the
+  front; links and searches you start there open in the main window. ⌘W closes it. Note windows
+  aren't reopened the next time Mosaic starts.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
@@ -248,8 +254,9 @@ The server's tools (a test checks this list against the server):
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
   a date or time), `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
-- The app's window: `get_open_notes` (the notes open in Mosaic's tabs and the one in front, so "this
-  note" means something), `open_in_app` (show a note in a tab).
+- The app's windows: `get_open_notes` (the notes open in Mosaic's tabs and in windows of their own,
+  and the one in front, so "this note" means something), `open_in_app` (show a note in a tab, or
+  bring the window it has to the front).
 - Markdown tasks: `tasks_by_day`, `carry_over`, `set_task` (tick a checkbox), `set_task_workflow`
   (new, blocked, in progress, in QA, done).
 - Planner (revision-safe Board tasks and epics): `get_planner_summary`, `list_planner_activity`
@@ -334,7 +341,7 @@ mosaic calendar                           # this week's events, scheduled work a
 mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an all-day event; `calendar export -o events.ics`
 mosaic index                              # the search index's health; `mosaic index rebuild` starts it over
 mosaic links unfinished                   # moves whose links weren't all rewritten; `mosaic links fix <id>`
-mosaic open                               # the notes open in the app's tabs; `mosaic open Projects/Plan.md` shows one there
+mosaic open                               # the notes open in the app's tabs and windows; `mosaic open Projects/Plan.md` shows one there
 mosaic tools                              # every MCP tool; `mosaic tools set_task` describes one
 mosaic call set_task '{"path":"Inbox.md","line":4,"text":"follow up","done":true}'   # run any tool
 mosaic doctor                             # check versions, the vault, the index and AI connections

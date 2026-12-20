@@ -309,21 +309,30 @@ useSettings.subscribe((s, previous) => {
 });
 
 /**
- * Custom CSS follows changes made in another window (Settings is in the main window; quick capture
- * shares its storage): on the `storage` event, and when a window comes to the front in case the
- * event didn't reach it.
+ * Preferences follow changes made in another window (Settings is in the main window; quick capture
+ * and notes in windows of their own share its storage): on the `storage` event, and when a window
+ * comes to the front in case the event didn't reach it. Storage that can't be read changes nothing.
  */
-export function syncCustomCssFromStorage() {
-  const stored = load();
+export function syncPrefsFromStorage() {
+  let stored: Prefs;
+  try {
+    const saved = localStorage.getItem(KEY);
+    if (saved === null) return;
+    stored = sanitize(JSON.parse(saved));
+  } catch {
+    return;
+  }
   const live = useSettings.getState();
-  if (stored.customCss !== live.customCss || stored.customCssEnabled !== live.customCssEnabled)
-    useSettings.setState({ customCss: stored.customCss, customCssEnabled: stored.customCssEnabled });
+  const changed = Object.entries(stored).filter(
+    ([key, value]) => JSON.stringify(live[key as keyof Prefs]) !== JSON.stringify(value),
+  );
+  if (changed.length) useSettings.setState(Object.fromEntries(changed) as Partial<Prefs>);
 }
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key === KEY || event.key === null) syncCustomCssFromStorage();
+    if (event.key === KEY || event.key === null) syncPrefsFromStorage();
   });
-  window.addEventListener("focus", syncCustomCssFromStorage);
+  window.addEventListener("focus", syncPrefsFromStorage);
 }
 
 // Paired palettes follow macOS without requiring another preference change.

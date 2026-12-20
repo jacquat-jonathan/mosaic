@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+// Moving a note to a window of its own, over the mock vault: what the main window does ("Open in
+// New Window"), what the note window's page does when it starts, reconnects and closes, and the
+// mock's stand-in for the host's list of note windows.
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { canOpenInNewWindow, moveToNewWindow } from "./actions";
+import { api } from "./ipc/api";
+import { mockInvoke, resetMock } from "./ipc/mock";
+import { mockSession } from "./ipc/mock/events";
+import { NOTE_WINDOW_WATCH_MS } from "./ipc/mock/noteWindows";
+import { setWindowCloser, setWindowKindForTests, useNoteWindows } from "./noteWindow";
+import { closeNoteWindow, openNoteWindowSession, rejoinVault } from "./noteWindowSession";
+import { startNoteWindowSync } from "./openNotes";
+import { resetBuffersForTests } from "./state/buffers";
+import { resetLayoutForTests } from "./state/layout";
+import { resetUiForTests, useUi } from "./state/ui";
+import { resetVaultForTests, useVault } from "./state/vault";
+import { useWorkspace } from "./state/workspace";
+
+const ws = () => useWorkspace.getState();
+const create = (path: string, content = `# ${path}`) => mockInvoke("create_file", { path, content, root: null });
+const tabs = () => ws().panes.flatMap((pane) => pane.tabs);
+const onDisk = async (path: string) => (await api.read(path)).content;
+
+/** A browser window as the mock opens one. */
+function popup() {
+  return { closed: false, focus: vi.fn(), close: vi.fn() };
+}
+let popups: ReturnType<typeof popup>[];
+let addresses: string[];
+
+/** Plays the page at `address` (what `?window=note&path=…` gives a note window). */
+function at(address: string) {
+  window.history.replaceState(null, "", address);
+}
+
+beforeEach(async () => {
+  resetMock();
+  resetVaultForTests();
+  resetUiForTests();
+  resetLayoutForTests();
+  resetBuffersForTests();
+  localStorage.clear();
+  at("/");
+  useNoteWindows.setState({ paths: [] });
+  await api.openVault("/mock/vault");
+  useVault.setState({
+    vault: { root: "/mock/vault", name: "vault", session: mockSession() } as never,
+    entries: [],
+    hiddenEntries: [],
+  });
+  useWorkspace.setState({ panes: [{ id: "p", tabs: [], active: null }], focused: "p", buffers: {}, direction: "row" });
+  for (const path of ["Plan.md", "Other.md", "Notes/Deep.md"]) await create(path);
+  await useVault.getState().refresh();
+  popups = [];
+  addresses = [];
+  vi.spyOn(window, "open").mockImplementation((address) => {
+    addresses.push(String(address));
+    popups.push(popup());
+    return popups.at(-1) as unknown as Window;
+  });
+});
+afterEach(() => {
+  setWindowKindForTests("main");
+  setWindowCloser(null);
+  at("/");
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("Open in New Window, in the main window", () => {
+  test("moves the tab: the note is saved, its window opens, its tab closes", async () => {
+    await ws().open("Plan.md");
+    await ws().open("Other.md", { newTab: true });
+    ws().edit("Plan.md", "typed just before");
+    await moveToNewWindow("Plan.md");
+    // Saved first: the new window has its own buffer and reads the file from disk.
+    expect(await onDisk("Plan.md")).toBe("typed just before");
+    expect(addresses).toEqual(["/?window=note&path=Plan.md"]);
+    expect(tabs()).toEqual(["Other.md"]);
+    expect(ws().buffers["Plan.md"]).toBeUndefined();
+    expect(useNoteWindows.getState().paths).toEqual(["Plan.md"]);
+  });
+
+  test("leaves every pane that shows the note", async () => {
+    await ws().open("Plan.md");
+    ws().split("row");
+    expect(ws().panes.map((pane) => pane.tabs)).toEqual([["Plan.md"], ["Plan.md"]]);
+    await moveToNewWindow("Plan.md");
+    expect(tabs()).toEqual([]);
+  });
+
+  test("opens a window for a file that has no tab (from the file tree)", async () => {
+    await moveToNewWindow("Notes/Deep.md");
+    expect(addresses).toEqual(["/?window=note&path=Notes%2FDeep.md"]);
+    expect(useNoteWindows.getState().paths).toEqual(["Notes/Deep.md"]);
+  });
+
+  test("one window per file: asked again, the window it has comes to the front", async () => {
+    await moveToNewWindow("Plan.md");
+    await moveToNewWindow("Plan.md");
+    expect(popups).toHaveLength(1);
+    expect(popups[0].focus).toHaveBeenCalledTimes(1);
+    // Opening the note from the tree, a link or the quick switcher does the same, and opens no tab.
+    await ws().open("Plan.md", { newTab: true });
+    expect(popups[0].focus).toHaveBeenCalledTimes(2);
+    expect(tabs()).toEqual([]);
+    // However the path is spelled, on a vault that ignores case.
+    await ws().open("plan.md", { newTab: true });
+    expect(popups[0].focus).toHaveBeenCalledTimes(3);
+    expect(tabs()).toEqual([]);
+    // Another note still opens in a tab.
+    await ws().open("Other.md", { newTab: true });
+    expect(tabs()).toEqual(["Other.md"]);
+  });
+
+  test("keeps a note that can't be saved in its tab", async () => {
+    await ws().open("Plan.md");
+    ws().edit("Plan.md", "mine");
+    // Changed by another program since it was read: the save conflicts.
+    await mockInvoke("write_file", { path: "Plan.md", content: "theirs", expectedHash: null });
+    await moveToNewWindow("Plan.md");
+    expect(addresses).toEqual([]);
+    expect(tabs()).toEqual(["Plan.md"]);
+    expect(ws().buffers["Plan.md"]).toMatchObject({ content: "mine", dirty: true });
+    expect(ws().buffers["Plan.md"].conflict).not.toBeNull();
+    expect(useUi.getState().message).toMatchObject({
+      tone: "error",
+      text: "“Plan.md” has changes that aren't saved yet, so it stays in its tab.",
+    });
+    expect(await onDisk("Plan.md")).toBe("theirs");
+  });
+
+  test("keeps the tab when the window can't be opened", async () => {
+    await ws().open("Plan.md");
+    vi.mocked(window.open).mockReturnValue(null);
+    await moveToNewWindow("Plan.md");
+    expect(tabs()).toEqual(["Plan.md"]);
+    expect(useVault.getState().error).toBe("The window couldn't be opened: the browser blocked it.");
+    expect(useNoteWindows.getState().paths).toEqual([]);
+  });
+
+  test("offers no window for a view, a hidden file or a file that is gone", async () => {
+    expect(canOpenInNewWindow("Plan.md")).toBe(true);
+    expect(canOpenInNewWindow("mosaic:board")).toBe(false);
+    expect(canOpenInNewWindow(".claude/settings.json")).toBe(false);
+    expect(canOpenInNewWindow(null)).toBe(false);
+    await moveToNewWindow("mosaic:board");
+    await moveToNewWindow("Gone.md");
+    expect(addresses).toEqual([]);
+    expect(useVault.getState().error).toBe("not found: Gone.md");
+  });
+
+  test("forgets a window the person closed, so its note opens in a tab again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const stop = await startNoteWindowSync();
+    await moveToNewWindow("Plan.md");
+    await moveToNewWindow("Other.md");
+    popups[0].closed = true;
+    vi.advanceTimersByTime(NOTE_WINDOW_WATCH_MS);
+    expect(useNoteWindows.getState().paths).toEqual(["Other.md"]);
+    await ws().open("Plan.md", { newTab: true });
+    expect(tabs()).toEqual(["Plan.md"]);
+    stop();
+  });
+
+  test("closes the note windows before another vault opens", async () => {
+    await moveToNewWindow("Plan.md");
+    await moveToNewWindow("Other.md");
+    await useVault.getState().openVault("/mock/other");
+    expect(popups.map((p) => p.close.mock.calls.length)).toEqual([1, 1]);
+    expect(useNoteWindows.getState().paths).toEqual([]);
+    expect(useVault.getState().vault?.root).toBe("/mock/other");
+  });
+
+  test("shows what a note window asks for, and says when one closed with its file", async () => {
+    const stop = await startNoteWindowSync();
+    const send = (name: string, detail: unknown) => window.dispatchEvent(new CustomEvent(`mock-${name}`, { detail }));
+    // A link followed in a note window.
+    send("open-in-main", { session: mockSession(), path: "Other.md" });
+    await vi.waitFor(() => expect(tabs()).toEqual(["Other.md"]));
+    // A view asked for there (the local graph).
+    send("open-in-main", { session: mockSession(), path: "mosaic:graph" });
+    await vi.waitFor(() => expect(tabs()).toEqual(["Other.md", "mosaic:graph"]));
+    // A note made there a moment ago, which the tree doesn't list yet.
+    await create("Made.md");
+    send("open-in-main", { session: mockSession(), path: "Made.md" });
+    await vi.waitFor(() => expect(tabs()).toContain("Made.md"));
+    // Asked for another activation of the vault: ignored.
+    send("open-in-main", { session: { ...mockSession(), generation: "0" }, path: "Plan.md" });
+    send("note-windows-changed", { session: mockSession(), paths: ["Notes/Deep.md"] });
+    expect(useNoteWindows.getState().paths).toEqual(["Notes/Deep.md"]);
+    send("note-window-closed", { session: mockSession(), path: "Notes/Deep.md" });
+    expect(useUi.getState().message).toEqual({
+      tone: "info",
+      text: "“Deep.md” was deleted, so its window closed.",
+    });
+    expect(tabs()).not.toContain("Plan.md");
+    stop();
+  });
+});
+
+describe("the page of a note window", () => {
+  /** The events the page sends the main window, which a page opened alone has not. */
+  let toMain: { name: string; detail: unknown }[];
+  const heard = (event: Event) => toMain.push((event as CustomEvent).detail);
+
+  beforeEach(() => {
+    setWindowKindForTests("note");
+    useVault.setState({ vault: null });
+    at("/?window=note&path=Plan.md");
+    toMain = [];
+    window.addEventListener("mock-to-main", heard);
+  });
+  afterEach(() => window.removeEventListener("mock-to-main", heard));
+
+  test("takes the open vault and shows its file", async () => {
+    expect(await openNoteWindowSession()).toBe("Plan.md");
+    expect(useVault.getState().vault).toMatchObject({ root: "/mock/vault", session: mockSession() });
+    // The tree is listed: links and embeds in the note resolve against it.
+    expect(useVault.getState().entries.map((e) => e.path)).toContain("Other.md");
+    expect(tabs()).toEqual(["Plan.md"]);
+    expect(ws().buffers["Plan.md"]).toMatchObject({ content: "# Plan.md", dirty: false });
+  });
+
+  test("has nothing to show without a file", async () => {
+    at("/?window=note");
+    expect(await openNoteWindowSession()).toBeNull();
+    expect(tabs()).toEqual([]);
+  });
+
+  test("saves with the hash it read, like a tab", async () => {
+    await openNoteWindowSession();
+    const write = vi.spyOn(api, "write");
+    const read = ws().buffers["Plan.md"].baseHash;
+    ws().edit("Plan.md", "typed in the window");
+    await ws().save("Plan.md");
+    expect(write).toHaveBeenCalledWith("Plan.md", "typed in the window", read, mockSession().generation);
+    expect(await onDisk("Plan.md")).toBe("typed in the window");
+  });
+
+  test("asks the main window for whatever else is opened, and for the commands it can't run", async () => {
+    await openNoteWindowSession();
+    await ws().open("Other.md");
+    await api.runInMainWindow("switcher");
+    expect(toMain).toEqual([
+      { name: "open-in-main", detail: { session: mockSession(), path: "Other.md" } },
+      { name: "menu-command", detail: "switcher" },
+    ]);
+    expect(tabs()).toEqual(["Plan.md"]);
+    // Its own file, however it is spelled, is already here.
+    expect(await api.showNote("plan.md")).toBe(false);
+  });
+
+  test("takes the vault's new activation when the main window reconnects it", async () => {
+    await openNoteWindowSession();
+    ws().edit("Plan.md", "typed while the disk was away");
+    const before = mockSession().generation;
+    // The main window opened the vault again: the same folder, a new activation.
+    await api.openVault("/mock/vault");
+    expect(mockSession().generation).not.toBe(before);
+    await rejoinVault();
+    expect(useVault.getState().vault?.session).toEqual(mockSession());
+    // The unsaved change is saved under the new activation, which the old one could not name.
+    expect(await onDisk("Plan.md")).toBe("typed while the disk was away");
+    expect(ws().buffers["Plan.md"].dirty).toBe(false);
+  });
+
+  test("leaves another vault alone: the host closes the window", async () => {
+    await openNoteWindowSession();
+    const vault = useVault.getState().vault;
+    await api.openVault("/mock/other");
+    await rejoinVault();
+    expect(useVault.getState().vault).toBe(vault);
+  });
+
+  test("closes after saving, and tells the main window when its file is gone", async () => {
+    await openNoteWindowSession();
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    ws().edit("Plan.md", "the last words");
+    await closeNoteWindow();
+    expect(await onDisk("Plan.md")).toBe("the last words");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(toMain).toEqual([]);
+    await closeNoteWindow(true);
+    expect(toMain).toEqual([{ name: "note-window-closed", detail: { session: mockSession(), path: "Plan.md" } }]);
+  });
+
+  test("stays open when the person keeps changes that can't be saved", async () => {
+    await openNoteWindowSession();
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    vi.spyOn(api, "raiseWindow").mockResolvedValue(undefined);
+    ws().edit("Plan.md", "mine");
+    await mockInvoke("write_file", { path: "Plan.md", content: "theirs", expectedHash: null });
+    const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(false);
+    await closeNoteWindow();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(await onDisk("Plan.md")).toBe("theirs");
+    expect(ws().buffers["Plan.md"]).toMatchObject({ content: "mine", dirty: true });
+  });
+
+  test("is not a main window: it opens no note window and closes none", async () => {
+    expect(await api.noteWindowPath()).toBe("Plan.md");
+    const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+    await api.raiseWindow();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(await api.closeNoteWindows(true)).toEqual({ open: 0, kept: false });
+  });
+});

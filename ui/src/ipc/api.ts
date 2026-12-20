@@ -435,6 +435,23 @@ export const api = {
   /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
   holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
   finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),
+  /** Opens `path` in a window of its own, or brings the window it has to the front; the files that
+   *  have a window now (src-tauri/src/note_windows.rs). */
+  openNoteWindow: (path: string, generation = sessionGeneration()) => cmd.openNoteWindow(path, generation),
+  /** The file this note window shows; null in any other window. */
+  noteWindowPath: () => cmd.noteWindowPath(),
+  /** Shows `path` where it belongs when that isn't this window: in the window of its own if it has
+   *  one, or, asked by a note window, in the main window. False: this window shows it itself. */
+  showNote: (path: string, generation = sessionGeneration()) => cmd.showNote(path, generation),
+  /** Runs a registry command in the main window and brings it to the front. */
+  runInMainWindow: (command: string) => cmd.runInMainWindow(command),
+  /** Closes this note window, which has saved its note. `deleted`: because its file is gone. */
+  closeNoteWindow: (deleted: boolean) => cmd.closeNoteWindow(deleted),
+  /** Asks every note window to save and close: called with `start`, then again until none is open
+   *  or one is kept. */
+  closeNoteWindows: (start: boolean) => cmd.closeNoteWindows(start),
+  /** Brings this window to the front, for a question the person must see. */
+  raiseWindow: () => cmd.raiseWindow(),
 };
 
 /** Asks the user for a folder with the native dialog (or a prompt-free mock in the browser). */
@@ -604,9 +621,44 @@ async function listenTo<T>(name: string, cb: (payload: T) => void): Promise<() =
   return listen<T>(name, (e) => cb(e.payload));
 }
 
-/** A native menu item was chosen; the payload is the command id (see src-tauri/src/menu.rs). */
-export const onMenuCommand = (cb: (id: string) => void) => listenTo<string>("menu-command", cb);
-/** ⌘Q, or closing the main window: save what can be saved, then answer with `api.finishQuit`. */
-export const onQuitRequested = (cb: () => void) => listenTo<void>("quit-requested", cb);
+/**
+ * Subscribes to the events the host sends to this window (and to those it sends to every window).
+ * `listenTo` hears what is sent to any window, which is wrong for a chosen menu item or a request to
+ * save and close: only the window it was sent to must act on it.
+ */
+async function listenHere<T>(name: string, cb: (payload: T) => void): Promise<() => void> {
+  if (!inTauri) return listenTo(name, cb);
+  const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  return getCurrentWebviewWindow().listen<T>(name, (e) => cb(e.payload));
+}
+
+/** A native menu item was chosen in this window; the payload is the command id (see src-tauri/src/menu.rs). */
+export const onMenuCommand = (cb: (id: string) => void) => listenHere<string>("menu-command", cb);
+/**
+ * This window is asked to save what can be saved, then answer with `api.finishQuit`: "quit" when the
+ * app is quitting (⌘Q, or the main window closing), "window" when only this note window is closing.
+ */
+export const onQuitRequested = (cb: (scope: "quit" | "window") => void) =>
+  listenHere<"quit" | "window" | null>("quit-requested", (scope) => cb(scope === "window" ? "window" : "quit"));
+/** Main window: the files that have a window of their own changed. */
+export const onNoteWindowsChanged = (cb: (paths: string[]) => void) =>
+  listenHere<{ session?: VaultSession; paths: string[] }>("note-windows-changed", (now) => {
+    if (isCurrentSession(now.session)) cb(now.paths);
+  });
+/** Main window: a note window asks it to show a note or a view. */
+export const onOpenInMain = (cb: (path: string) => void) =>
+  listenHere<{ session?: VaultSession; path: string }>("open-in-main", (asked) => {
+    if (isCurrentSession(asked.session)) cb(asked.path);
+  });
+/** Main window: a note window closed because its file was deleted. */
+export const onNoteWindowClosed = (cb: (path: string) => void) =>
+  listenHere<{ session?: VaultSession; path: string }>("note-window-closed", (closed) => {
+    if (isCurrentSession(closed.session)) cb(closed.path);
+  });
+/** Note window: its file was renamed or moved (a file, or a folder above it). */
+export const onNoteWindowMoved = (cb: (from: string, to: string) => void) =>
+  listenHere<[string, string]>("note-window-moved", ([from, to]) => cb(from, to));
+/** Note window: its vault was opened again (reconnected), so it has a new activation. */
+export const onVaultReactivated = (cb: () => void) => listenHere<void>("vault-reactivated", cb);
 export const onUpdateLog = (cb: (line: string) => void) => listenTo<string>("update-log", cb);
 export const onUpdateDone = (cb: (d: UpdateDone) => void) => listenTo<UpdateDone>("update-done", cb);

@@ -1,6 +1,11 @@
 // Unsaved edits are journaled to the app's own storage (never the vault) shortly after each change, so
 // a crash, a force-quit or a shutdown doesn't lose them. An entry goes when its note is saved or its
 // changes are discarded; the next time the vault opens, what is left is offered back.
+//
+// Notes in windows of their own (../noteWindow.ts) keep theirs under a second key, since the main
+// window drops the entries of its journal that none of its own buffers holds. What they leave behind
+// is moved to the main journal when a vault opens (no note window is open then), and offered back
+// with the rest.
 
 import { api } from "../ipc/api";
 import { isCoreError, type FileKind } from "../ipc/types";
@@ -8,6 +13,7 @@ import { useUi } from "./ui";
 import { useVault } from "./vault";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
+import { isNoteWindow } from "../noteWindow";
 
 export interface JournalEntry {
   /** The vault's id, or its folder when it has no id: entries are only offered back in that vault. */
@@ -22,7 +28,10 @@ export interface JournalEntry {
   time: number;
 }
 
-const KEY = "mosaic:unsaved-journal";
+const MAIN_KEY = "mosaic:unsaved-journal";
+/** The journal of the notes in windows of their own. */
+export const NOTE_WINDOWS_KEY = "mosaic:unsaved-journal:windows";
+const journalKey = () => (isNoteWindow() ? NOTE_WINDOWS_KEY : MAIN_KEY);
 /** How long after a change the journal is written. */
 export const JOURNAL_DELAY_MS = 1000;
 /** Larger buffers aren't journaled (local storage is small). */
@@ -32,22 +41,34 @@ export const JOURNAL_MAX_TOTAL = 3_000_000;
 
 const entryKey = (e: Pick<JournalEntry, "vault" | "path">) => `${e.vault}\u0000${e.path}`;
 
-export function readJournal(): Record<string, JournalEntry> {
+/** This window's journal. */
+export function readJournal(key = journalKey()): Record<string, JournalEntry> {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
     return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
   }
 }
 
-function writeJournal(entries: Record<string, JournalEntry>) {
+function writeJournal(entries: Record<string, JournalEntry>, key = journalKey()) {
   try {
-    if (Object.keys(entries).length) localStorage.setItem(KEY, JSON.stringify(entries));
-    else localStorage.removeItem(KEY);
+    if (Object.keys(entries).length) localStorage.setItem(key, JSON.stringify(entries));
+    else localStorage.removeItem(key);
   } catch {
     // Storage full or unavailable: the edits are still in memory and saved as usual.
   }
+}
+
+/** Main window: takes over what note windows left unsaved when the app last closed (the newer entry
+ *  wins when both journals hold a note). */
+function adoptNoteWindowJournal() {
+  const left = readJournal(NOTE_WINDOWS_KEY);
+  if (!Object.keys(left).length) return;
+  const entries = readJournal(MAIN_KEY);
+  for (const [k, e] of Object.entries(left)) if (!entries[k] || entries[k].time < e.time) entries[k] = e;
+  writeJournal(entries, MAIN_KEY);
+  writeJournal({}, NOTE_WINDOWS_KEY);
 }
 
 /** The journal's name for the open vault. */
@@ -61,6 +82,9 @@ function vaultKey(): { vault: string; root: string } | null {
 const offered = new Set<string>();
 /** Entries the person chose to be asked about again next time: kept although no buffer holds them. */
 const deferred = new Set<string>();
+/** Note window: the entries this window wrote. Only those go with its buffer (a rename leaves one
+ *  behind under the old path); the other note windows' entries are theirs. */
+const written = new Set<string>();
 
 /** Writes the open vault's unsaved buffers to the journal now, and drops the entries no longer unsaved. */
 export function journalNow() {
@@ -69,11 +93,10 @@ export function journalNow() {
   const entries = readJournal();
   const { buffers } = useWorkspace.getState();
   const now = Date.now();
-  if (offered.has(at.vault)) {
-    for (const [k, e] of Object.entries(entries)) {
-      const b = buffers[e.path];
-      if (e.vault === at.vault && !deferred.has(k) && !(b?.dirty && !b.readOnly)) delete entries[k];
-    }
+  const mine = isNoteWindow() ? (k: string) => written.has(k) : () => offered.has(at.vault);
+  for (const [k, e] of Object.entries(entries)) {
+    const b = buffers[e.path];
+    if (mine(k) && e.vault === at.vault && !deferred.has(k) && !(b?.dirty && !b.readOnly)) delete entries[k];
   }
   for (const b of Object.values(buffers)) {
     if (!b.dirty || b.readOnly || b.content === null) continue;
@@ -84,6 +107,7 @@ export function journalNow() {
     }
     if (entries[k]?.content === b.content && entries[k].baseHash === b.baseHash) continue;
     entries[k] = { ...at, path: b.path, kind: b.kind, baseHash: b.baseHash, content: b.content, time: now };
+    written.add(k);
   }
   let total = Object.values(entries).reduce((n, e) => n + e.content.length, 0);
   for (const e of Object.values(entries).sort((a, b) => a.time - b.time)) {
@@ -142,8 +166,9 @@ const fileName = (path: string) => path.split("/").pop() ?? path;
  */
 export async function recoverUnsavedEdits() {
   const at = vaultKey();
-  if (!at) return;
+  if (!at || isNoteWindow()) return;
   const current = vaultOperation();
+  adoptNoteWindowJournal();
   const mine = Object.values(readJournal())
     .filter((e) => e.vault === at.vault)
     .sort((a, b) => a.time - b.time);

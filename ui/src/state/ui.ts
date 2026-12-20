@@ -10,6 +10,7 @@ import { isSpecialTab, viewPath } from "../views/specialTabs";
 import { vaultOperation } from "./vaultSession";
 import { errorMessage } from "../ipc/types";
 import { prefs as appPrefs } from "./settings";
+import { isNoteWindow } from "../noteWindow";
 
 export interface MenuItem {
   label: string;
@@ -294,6 +295,8 @@ export const useUi = create<UiState>((set, get) => ({
 
 // Panel sizes and visibility are app preferences (the app's own storage, never the vault).
 useUi.subscribe((s, prev) => {
+  // The sidebars are the main window's: a note in a window of its own has none to remember.
+  if (isNoteWindow()) return;
   if (
     s.destination === prev.destination &&
     s.aiSection === prev.aiSection &&

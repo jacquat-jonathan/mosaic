@@ -1,5 +1,5 @@
-//! The app's side of `mosaic_core::open_notes`: it reports which files its tabs hold, and shows
-//! the notes other processes (an agent over MCP, `mosaic open`) asked it to.
+//! The app's side of `mosaic_core::open_notes`: it reports which files its tabs and note windows
+//! hold, and shows the notes other processes (an agent over MCP, `mosaic open`) asked it to.
 
 use crate::{AppState, CmdResult, VaultSession};
 use mosaic_core::open_notes;
@@ -15,18 +15,20 @@ struct OpenNote {
     path: String,
 }
 
-/// The files open in the window's tabs changed: `active` is the one in front, when that tab
-/// holds a file. Stored for `get_open_notes`.
+/// The files open in the main window's tabs changed: `active` is the one in front, when that tab
+/// holds a file. Stored for `get_open_notes`, together with the notes in windows of their own
+/// (`note_windows.rs`), where the note in a note window in front is the active one.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn report_open_notes(
     state: State<AppState>,
+    windows: State<crate::note_windows::NoteWindows>,
     active: Option<String>,
     open: Vec<String>,
     generation: String,
 ) -> CmdResult<()> {
     let ws = state.get_for(&generation)?;
-    open_notes::report(&VaultState::open(ws.vault.root())?, active, open)
+    crate::note_windows::report_tabs(&windows, &VaultState::open(ws.vault.root())?, active, open)
 }
 
 /// Tells the window to show the notes that were asked for since the last poll. A vault that has
@@ -47,6 +49,10 @@ pub(crate) fn poll(app: &AppHandle, ws: &Arc<mosaic_core::Workspace>) {
         return;
     };
     for path in paths {
+        // A note in a window of its own is shown there: one window per file.
+        if crate::note_windows::show_if_open(app, ws, &path) {
+            continue;
+        }
         let _ = app.emit(
             "open-note",
             OpenNote {

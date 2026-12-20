@@ -6,6 +6,10 @@
 //! changed in Settings › Shortcuts shows, and works, in the menu. The web view sees a key first: a
 //! shortcut the UI handles never reaches the menu, so nothing runs twice.
 //!
+//! The menu bar belongs to the app, not to a window. Each window that holds notes (the main one, and
+//! a note in a window of its own: `note_windows.rs`) says what its commands can do; the menu shows
+//! what the window in front said, and a chosen item runs there.
+//!
 //! Other platforms keep Tauri's default (no menu bar on Windows and Linux); `sync_menu` does nothing
 //! there.
 
@@ -95,6 +99,7 @@ pub(crate) const LAYOUT: &[(&str, &[Entry])] = &[
             // during a click or key press in the page, not from the native menu.
             Command("export-confluence", "Export for Confluence…"),
             Separator,
+            Command("open-in-new-window", "Open in New Window"),
             Command("close-tab", "Close Tab"),
             // Not the native Close Window: that one takes ⌘W, which is Close Tab here.
             App(CLOSE_WINDOW, "Close Window", Some("Cmd+Shift+KeyW")),
@@ -200,11 +205,33 @@ fn action(id: &str) -> Action<'_> {
 
 /// The command that ⌘W runs in the main window.
 const CLOSE_TAB: &str = "close-tab";
+const MAIN: &str = "main";
 
-/// Menu shortcuts are app-wide, but the vault commands act on the main window. While quick capture
-/// is in front they would run there unseen, so they are dropped; closing closes capture instead.
-fn route(action: Action<'_>, capture_in_front: bool) -> Action<'_> {
-    if !capture_in_front {
+/// The window a chosen menu item is meant for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Front {
+    Main,
+    /// Quick capture is the window in front.
+    Capture,
+    /// A note in a window of its own is in front: its label.
+    Note(String),
+}
+
+impl Front {
+    /// The window whose commands the menu runs and shows: a note window in front, else the main one.
+    fn window(&self) -> &str {
+        match self {
+            Front::Note(label) => label,
+            Front::Main | Front::Capture => MAIN,
+        }
+    }
+}
+
+/// Menu shortcuts are app-wide, but the vault commands act on a window that holds notes. While
+/// quick capture is in front they would run there unseen, so they are dropped; closing closes
+/// capture instead. With a note window in front, the commands run there (see [`Front::window`]).
+fn route<'a>(action: Action<'a>, front: &Front) -> Action<'a> {
+    if *front != Front::Capture {
         return action;
     }
     match action {
@@ -216,16 +243,23 @@ fn route(action: Action<'_>, capture_in_front: bool) -> Action<'_> {
 
 /// Runs a chosen menu item (registered on every platform; only macOS has the items).
 pub(crate) fn on_event(app: &AppHandle, id: &str) {
-    let capture_in_front = app
-        .get_webview_window(crate::capture::LABEL)
-        .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
-    match route(action(id), capture_in_front) {
+    let in_front = |label: &str| {
+        app.get_webview_window(label)
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
+    };
+    let front = if in_front(crate::capture::LABEL) {
+        Front::Capture
+    } else {
+        crate::note_windows::in_front(app).map_or(Front::Main, Front::Note)
+    };
+    match route(action(id), &front) {
         Action::RunCommand(command) => {
-            let _ = app.emit_to("main", MENU_COMMAND_EVENT, command);
+            let _ = app.emit_to(front.window(), MENU_COMMAND_EVENT, command);
         }
-        // close(), not destroy(): CloseRequested still saves the window's place.
+        // close(), not destroy(): CloseRequested still saves the window's place (the main
+        // window) and gives a note window its turn to save.
         Action::CloseWindow => {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window(front.window()) {
                 let _ = window.close();
             }
         }
@@ -242,12 +276,53 @@ pub(crate) fn on_event(app: &AppHandle, id: &str) {
     }
 }
 
-/// The command items, by id, so `sync_menu` can change them. Empty off macOS.
 #[derive(Default)]
-pub(crate) struct MenuState(Mutex<HashMap<String, tauri::menu::MenuItem<tauri::Wry>>>);
+pub(crate) struct MenuState {
+    /// The command items, by id, so `sync_menu` can change them. Empty off macOS.
+    items: Mutex<HashMap<String, tauri::menu::MenuItem<tauri::Wry>>>,
+    synced: Mutex<Synced>,
+}
+
+/// What each window last said about the command items, and the window whose word applies: the
+/// one in front.
+#[derive(Default, Debug)]
+pub(crate) struct Synced {
+    /// A note window's label; none: the main window.
+    front: Option<String>,
+    by_window: HashMap<String, Vec<MenuItemSync>>,
+}
+
+impl Synced {
+    fn front(&self) -> &str {
+        self.front.as_deref().unwrap_or(MAIN)
+    }
+
+    /// `window` said `items`: they are returned when that window is the one in front.
+    fn store(&mut self, window: &str, items: Vec<MenuItemSync>) -> Option<Vec<MenuItemSync>> {
+        self.by_window.insert(window.to_owned(), items);
+        (self.front() == window).then(|| self.by_window[window].clone())
+    }
+
+    /// `window` came to the front: what it last said, if it said anything yet.
+    fn focus(&mut self, window: &str) -> Option<Vec<MenuItemSync>> {
+        self.front = (window != MAIN).then(|| window.to_owned());
+        self.by_window.get(window).cloned()
+    }
+
+    /// `window` is gone. If it was in front, the main window's word applies until another window
+    /// comes to the front.
+    fn forget(&mut self, window: &str) -> Option<Vec<MenuItemSync>> {
+        self.by_window.remove(window);
+        if self.front.as_deref() != Some(window) {
+            return None;
+        }
+        self.front = None;
+        self.by_window.get(MAIN).cloned()
+    }
+}
 
 /// What the UI says about one command item.
-#[derive(Debug, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 pub(crate) struct MenuItemSync {
     id: String,
     /// Like "Cmd+Shift+KeyN" (key part is a `KeyboardEvent.code`); none removes the shortcut.
@@ -272,18 +347,58 @@ fn usable_accelerator(accelerator: Option<&str>) -> Option<&str> {
         .then_some(accelerator)
 }
 
-/// Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
-/// can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
-#[tauri::command(async)]
-#[specta::specta]
-pub(crate) fn sync_menu(state: State<'_, MenuState>, items: Vec<MenuItemSync>) {
-    let menu = state.0.lock().expect("menu lock poisoned");
+/// Puts `items` in the menu bar. Ids that aren't menu items are skipped; does nothing where
+/// there's no menu bar.
+fn apply(state: &MenuState, items: Option<Vec<MenuItemSync>>) {
+    let Some(items) = items else {
+        return;
+    };
+    let menu = state.items.lock().expect("menu lock poisoned");
     for sync in items {
         if let Some(item) = menu.get(&sync.id) {
             let _ = item.set_accelerator(usable_accelerator(sync.accelerator.as_deref()));
             let _ = item.set_enabled(sync.enabled);
         }
     }
+}
+
+/// The calling window's command items: their shortcuts (from Settings › Shortcuts) and whether
+/// they can run there. The menu bar shows them while that window is the one in front.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn sync_menu(
+    window: tauri::WebviewWindow,
+    state: State<'_, MenuState>,
+    items: Vec<MenuItemSync>,
+) {
+    let now = state
+        .synced
+        .lock()
+        .expect("menu lock poisoned")
+        .store(window.label(), items);
+    apply(&state, now);
+}
+
+/// `window` (the main window or a note window) came to the front: the menu shows its commands.
+pub(crate) fn window_focused(app: &AppHandle, window: &str) {
+    let state = app.state::<MenuState>();
+    let now = state
+        .synced
+        .lock()
+        .expect("menu lock poisoned")
+        .focus(window);
+    apply(&state, now);
+}
+
+/// A note window is gone: the menu no longer shows its commands.
+pub(crate) fn window_gone(app: &AppHandle, window: &str) {
+    let state = app.state::<MenuState>();
+    let now = state
+        .synced
+        .lock()
+        .expect("menu lock poisoned")
+        .forget(window);
+    apply(&state, now);
 }
 
 /// Builds the menu bar and makes it the app's menu.
@@ -324,7 +439,7 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
         }
     }
     *app.state::<MenuState>()
-        .0
+        .items
         .lock()
         .expect("menu lock poisoned") = commands;
     Ok(())
@@ -428,30 +543,102 @@ mod tests {
     #[test]
     fn shortcuts_pressed_in_quick_capture_never_reach_the_main_window() {
         assert!(command_ids().contains(&CLOSE_TAB));
+        let capture = Front::Capture;
         // ⌘W closes the capture window, not a tab behind it.
-        assert_eq!(route(action(CLOSE_TAB), true), Action::DismissCapture);
-        assert_eq!(route(action(CLOSE_WINDOW), true), Action::DismissCapture);
+        assert_eq!(route(action(CLOSE_TAB), &capture), Action::DismissCapture);
+        assert_eq!(
+            route(action(CLOSE_WINDOW), &capture),
+            Action::DismissCapture
+        );
         // ⌘N, ⌘, and the rest would act on the vault unseen.
         for id in command_ids() {
             if id != CLOSE_TAB {
-                assert_eq!(route(action(id), true), Action::Ignore, "{id}");
+                assert_eq!(route(action(id), &capture), Action::Ignore, "{id}");
             }
         }
-        assert_eq!(route(action(QUIT), true), Action::Quit);
+        assert_eq!(route(action(QUIT), &capture), Action::Quit);
         assert_eq!(
-            route(action(OPEN_GITHUB), true),
+            route(action(OPEN_GITHUB), &capture),
             Action::OpenUrl(GITHUB_URL)
         );
         // With the main window in front nothing changes.
         assert_eq!(
-            route(action("new-note"), false),
+            route(action("new-note"), &Front::Main),
             Action::RunCommand("new-note")
         );
         assert_eq!(
-            route(action(CLOSE_TAB), false),
+            route(action(CLOSE_TAB), &Front::Main),
             Action::RunCommand(CLOSE_TAB)
         );
-        assert_eq!(route(action(CLOSE_WINDOW), false), Action::CloseWindow);
+        assert_eq!(
+            route(action(CLOSE_WINDOW), &Front::Main),
+            Action::CloseWindow
+        );
+    }
+
+    #[test]
+    fn a_chosen_item_runs_in_the_note_window_in_front() {
+        let note = Front::Note("note-3".into());
+        // Every command, ⌘W and Close Window included, goes to the window in front: it decides
+        // what the command means there (ui/src/noteWindowCommands.ts).
+        for id in command_ids() {
+            assert_eq!(route(action(id), &note), Action::RunCommand(id), "{id}");
+        }
+        assert_eq!(route(action(CLOSE_WINDOW), &note), Action::CloseWindow);
+        assert_eq!(route(action(QUIT), &note), Action::Quit);
+        assert_eq!(note.window(), "note-3");
+        assert_eq!(Front::Main.window(), "main");
+        // Quick capture's dropped commands aside, its closing acts on capture, never on main.
+        assert_eq!(Front::Capture.window(), "main");
+    }
+
+    fn item(id: &str, enabled: bool) -> MenuItemSync {
+        MenuItemSync {
+            id: id.into(),
+            accelerator: None,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn the_menu_shows_what_the_window_in_front_said() {
+        let mut synced = Synced::default();
+        let main = vec![item("split-right", true)];
+        let note = vec![item("split-right", false)];
+        // The main window is in front until another window says otherwise.
+        assert_eq!(synced.store("main", main.clone()), Some(main.clone()));
+        // A note window in the background changes nothing in the menu bar.
+        assert_eq!(synced.store("note-1", note.clone()), None);
+        assert_eq!(synced.focus("note-1"), Some(note.clone()));
+        assert_eq!(synced.store("main", main.clone()), None);
+        let later = vec![item("split-right", false), item("save", true)];
+        assert_eq!(synced.store("note-1", later.clone()), Some(later));
+        assert_eq!(synced.focus("main"), Some(main.clone()));
+        // A window that hasn't said anything yet leaves the menu as it is.
+        assert_eq!(synced.focus("note-2"), None);
+        assert_eq!(synced.front(), "note-2");
+    }
+
+    #[test]
+    fn a_closed_note_window_gives_the_menu_back_to_the_main_window() {
+        let mut synced = Synced::default();
+        let main = vec![item("save", true)];
+        synced.store("main", main.clone());
+        synced.store("note-1", vec![item("save", false)]);
+        synced.store("note-2", vec![item("save", false)]);
+        synced.focus("note-1");
+        // A window in the background going changes nothing.
+        assert_eq!(synced.forget("note-2"), None);
+        assert_eq!(synced.front(), "note-1");
+        assert_eq!(synced.forget("note-1"), Some(main));
+        assert_eq!(synced.front(), "main");
+        assert_eq!(synced.focus("note-1"), None, "its word went with it");
+    }
+
+    #[test]
+    fn a_note_can_be_moved_to_its_own_window_from_the_file_menu() {
+        let file = LAYOUT.iter().find(|(t, _)| *t == "File").unwrap().1;
+        assert!(file.contains(&Command("open-in-new-window", "Open in New Window")));
     }
 
     #[test]

@@ -2,7 +2,10 @@
 // is in front (an agent asks with `get_open_notes`), and a note an agent or `mosaic open` asks to see
 // is opened in a tab (`open_in_app`). See crates/mosaic-core/src/open_notes.rs.
 
-import { api, onOpenNote } from "./ipc/api";
+import { api, onNoteWindowClosed, onNoteWindowsChanged, onOpenInMain, onOpenNote } from "./ipc/api";
+import { useNoteWindows } from "./noteWindow";
+import { baseName } from "./paths";
+import { useUi } from "./state/ui";
 import { isHiddenPath } from "./hidden";
 import type { Pane } from "./state/layout";
 import { useVault } from "./state/vault";
@@ -83,4 +86,33 @@ export function startOpenNotesSync(): Promise<() => void> {
     stopVault();
     clearTimeout(timer);
   });
+}
+
+/** Shows what a note window asked the main window for: a note (a link followed there, a note made
+ *  there) or a view (the graph, Settings). */
+async function showAsked(path: string) {
+  if (isSpecialTab(path)) return useWorkspace.getState().open(path, { newTab: true });
+  // Made a moment ago in the note window: the tree may not list it yet.
+  if (!useVault.getState().entries.some((entry) => entry.path === path))
+    await useVault
+      .getState()
+      .refreshPaths([path])
+      .catch(() => {});
+  await showNote(path);
+}
+
+/**
+ * Main window: follows the notes in windows of their own (src-tauri/src/note_windows.rs). It knows
+ * which files they show, so that opening one brings its window to the front; it shows what they ask
+ * it to open; and it says so when one closed because its file was deleted.
+ */
+export async function startNoteWindowSync(): Promise<() => void> {
+  const stops = await Promise.all([
+    onNoteWindowsChanged((paths) => useNoteWindows.setState({ paths })),
+    onOpenInMain((path) => void showAsked(path)),
+    onNoteWindowClosed((path) =>
+      useUi.getState().showMessage({ tone: "info", text: `“${baseName(path)}” was deleted, so its window closed.` }),
+    ),
+  ]);
+  return () => stops.forEach((stop) => stop());
 }

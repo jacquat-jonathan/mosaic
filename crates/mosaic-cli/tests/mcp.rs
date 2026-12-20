@@ -4854,7 +4854,7 @@ fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
     assert!(!err, "{view}");
     assert_eq!(
         view,
-        json!({ "app_running": false, "active": null, "open": [] })
+        json!({ "app_running": false, "active": null, "open": [], "in_own_window": [] })
     );
     let (err, refused) = c.call("open_in_app", json!({ "path": "Home.md" }));
     assert!(err, "{refused}");
@@ -4891,18 +4891,32 @@ fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
     assert!(!err, "{view}");
     assert_eq!(
         view,
-        json!({ "app_running": true, "active": null, "open": ["Home.md", "Projects/Plan.md"] })
+        json!({ "app_running": true, "active": null, "open": ["Home.md", "Projects/Plan.md"], "in_own_window": [] })
     );
     assert!(!view.to_string().contains("Diary"));
-    open_notes::report(
+    // A note in a window of its own, in front; and a hidden one in another window.
+    open_notes::report_with_windows(
         &store,
         Some("Projects/Plan.md".into()),
-        vec!["Projects/Plan.md".into()],
+        vec![
+            "Home.md".into(),
+            "Projects/Plan.md".into(),
+            "Private/Diary.md".into(),
+        ],
+        vec!["Projects/Plan.md".into(), "Private/Diary.md".into()],
     )
     .unwrap();
     heartbeat();
     let (_, view) = c.call("get_open_notes", json!({}));
-    assert_eq!(view["active"], "Projects/Plan.md");
+    assert_eq!(
+        view,
+        json!({
+            "app_running": true,
+            "active": "Projects/Plan.md",
+            "open": ["Home.md", "Projects/Plan.md"],
+            "in_own_window": ["Projects/Plan.md"]
+        })
+    );
 
     // A note the agent may read is queued for the app, which takes it at its next poll.
     heartbeat();

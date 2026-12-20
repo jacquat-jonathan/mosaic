@@ -14,6 +14,7 @@ mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
 mod navigation;
+mod note_windows;
 mod open_notes;
 mod planner;
 mod quit;
@@ -201,6 +202,9 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     let _activation = state.activation.lock().expect("activation lock poisoned");
     let ws = Arc::new(ws);
     let session = state.install(ws.clone());
+    // Note windows of the vault that was open before are gone by now (the main window saved and
+    // closed them first); those of this vault, reconnected, take the new activation.
+    note_windows::vault_activated(&app, &session.root);
     if let Err(e) = Settings::update(|settings| {
         settings.remember_vault(ws.vault.root().to_path_buf());
         true
@@ -254,6 +258,10 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
                 return;
             }
             tessera::vault_changed(&events, &event_ws, &changes.paths);
+            // Moves made by an agent or the CLI: a note in a window of its own follows its file.
+            for (from, to) in &changes.renames {
+                note_windows::moved(&events, from, to);
+            }
             let _ = events.emit(
                 "vault-changed",
                 VaultChanges {
@@ -643,6 +651,7 @@ fn rename_path(
     let ws = state.get_for(&generation)?;
     let renamed = ws.files.rename(&from, &to, true)?;
     tessera::follow_move(&app, &ws, &from, &renamed.path);
+    note_windows::moved(&app, &from, &renamed.path);
     Ok(renamed)
 }
 
@@ -1314,6 +1323,13 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             capture::set_capture_shortcut,
             capture::show_capture,
             capture::hide_capture,
+            note_windows::open_note_window,
+            note_windows::note_window_path,
+            note_windows::show_note,
+            note_windows::run_in_main_window,
+            note_windows::close_note_window,
+            note_windows::close_note_windows,
+            note_windows::raise_window,
             spellcheck::spellcheck_languages,
             spellcheck::set_spellcheck_language,
         ])
@@ -1347,15 +1363,37 @@ pub fn run() {
         .manage(tessera::TesseraState::default())
         .manage(menu::MenuState::default())
         .manage(quit::QuitState::default())
+        .manage(note_windows::NoteWindows::default())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             capture::on_window_event(window, event);
-            // Quitting by closing the main window: its notes are saved (or knowingly discarded) first.
+            let label = window.label();
+            // Quitting by closing the main window: every window's notes are saved (or knowingly
+            // discarded) first.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == "main"
+                && label == "main"
                 && !quit::allow(window.app_handle(), quit::Kind::Close)
             {
                 api.prevent_close();
+            }
+            // A note in a window of its own: closing it saves the note first, and the window
+            // goes when it has answered (`note_windows::finish_close`).
+            if note_windows::is_label(label) || label == "main" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. }
+                        if note_windows::is_label(label) =>
+                    {
+                        api.prevent_close();
+                        note_windows::request_close(window.app_handle(), label);
+                    }
+                    tauri::WindowEvent::Focused(true) => {
+                        note_windows::window_focused(window.app_handle(), label)
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        note_windows::window_destroyed(window.app_handle(), label)
+                    }
+                    _ => {}
+                }
             }
             // Only the main window's place is remembered: written once it settles, and on close.
             if window.label() == "main" {

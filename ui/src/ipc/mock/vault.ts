@@ -4,6 +4,7 @@
 import { M, DEFAULT_ROOT } from "./state";
 import { cancelEcho } from "./events";
 import { files, dirs } from "./files";
+import { resetNoteWindows } from "./noteWindows";
 
 /** Everything one vault owns, like the core keeps per vault: its files, history and proposals,
  *  bookmarks and folder rules, planner database and workflow runs. App-wide state (updates, calendar
@@ -84,6 +85,7 @@ export function switchVault(root: string) {
 
 /** Isolated fixture world: unlike browser startup this contains no sample notes or planner state. */
 export function resetMock() {
+  resetNoteWindows();
   files.clear();
   M.hiddenFiles.clear();
   dirs.clear();

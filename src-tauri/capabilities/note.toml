@@ -1,0 +1,39 @@
+# A note in a window of its own (src/note_windows.rs; its page is ui/src/views/NoteWindow.tsx).
+#
+# A note window reads and saves its one file through Mosaic's own commands, like the main
+# window. From Tauri's plugins it gets only what its page calls, each listed with its reason
+# below, instead of the main window's `core:default`, `dialog:default` and
+# `notification:default`: it opens no file dialog (vaults are opened, and planner exports saved,
+# from the main window), sends no notification (reminders and run results belong to the main
+# window), sends no events to other windows, and never changes the menu, the tray, its title
+# or its size. Files it shows (images, PDFs, HTML previews, embeds) come through the
+# `mosaic-asset` protocol, whose grant belongs to the vault activation, not to a window
+# (docs/ASSET_ACCESS.md): no permission here widens it.
+#
+# src-tauri/tests/capabilities.rs pins this list.
+
+identifier = "note-window"
+description = "A note in a window of its own"
+windows = ["note-*"]
+permissions = [
+  # Hears the host: vault changes (reload, or the Conflict bar), settings changes, the request
+  # to save before closing or quitting, a chosen menu item, its file's move.
+  "core:event:allow-listen",
+  # Stops hearing them (the page's effects unsubscribe).
+  "core:event:allow-unlisten",
+  # The Light, Dark or System choice of Settings › Appearance applies to the native window
+  # frame too (ui/src/state/settings.ts `applyPrefs`).
+  "core:window:allow-set-theme",
+  # The title bar is drawn by the page (overlay style): dragging it moves the window…
+  "core:window:allow-start-dragging",
+  # …and double-clicking it zooms the window, as on any Mac window.
+  "core:window:allow-internal-toggle-maximize",
+  # A web or mail link clicked in the note opens in the browser or mail app, as in the main
+  # window. Nothing else: no file paths, no "reveal in Finder" (Mosaic's own commands do those,
+  # inside the open vault).
+  { identifier = "opener:allow-open-url", allow = [
+    { url = "http://*" },
+    { url = "https://*" },
+    { url = "mailto:*" },
+  ] },
+]

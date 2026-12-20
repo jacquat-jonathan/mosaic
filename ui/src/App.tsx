@@ -24,7 +24,7 @@ import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi } from "./state/ui";
 import { RightPanel } from "./views/RightPanel";
 import { QuickSwitcher } from "./views/QuickSwitcher";
 import { startBookmarkSync, startVaultSync } from "./sync";
-import { startOpenNotesSync } from "./openNotes";
+import { startNoteWindowSync, startOpenNotesSync } from "./openNotes";
 import { startAutomaticUpdates, startUpdateListeners } from "./state/updates";
 import "./state/settings";
 import { Picker } from "./views/Picker";
@@ -104,6 +104,7 @@ export function App() {
     keep(startVaultSync());
     keep(startBookmarkSync());
     keep(startOpenNotesSync());
+    keep(startNoteWindowSync());
     keep(startMenu());
     keep(startQuitGuard());
     keep(Promise.resolve(startUnsavedJournal()));

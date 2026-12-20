@@ -147,8 +147,9 @@ export const commands = {
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
 	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
 	/**
-	 *  The files open in the window's tabs changed: `active` is the one in front, when that tab
-	 *  holds a file. Stored for `get_open_notes`.
+	 *  The files open in the main window's tabs changed: `active` is the one in front, when that tab
+	 *  holds a file. Stored for `get_open_notes`, together with the notes in windows of their own
+	 *  (`note_windows.rs`), where the note in a note window in front is the active one.
 	 */
 	reportOpenNotes: (active: string | null, open: string[], generation: string) => __TAURI_INVOKE<null>("report_open_notes", { active, open, generation }),
 	/**
@@ -285,13 +286,13 @@ export const commands = {
 	/**  Hides the last failed install's message ("Dismiss" in Settings › About). */
 	dismissInstallError: () => __TAURI_INVOKE<null>("dismiss_install_error"),
 	/**
-	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
-	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
+	 *  The calling window's command items: their shortcuts (from Settings › Shortcuts) and whether
+	 *  they can run there. The menu bar shows them while that window is the one in front.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
-	/**  The main window heard a quit or close request and is saving its notes. */
+	/**  The calling window heard a quit or close request and is saving its notes. */
 	holdQuit: () => __TAURI_INVOKE<void>("hold_quit"),
-	/**  The main window's answer to a quit or close request: go ahead, or stay open. */
+	/**  The calling window's answer to a quit or close request: go ahead, or stay open. */
 	finishQuit: (proceed: boolean) => __TAURI_INVOKE<void>("finish_quit", { proceed }),
 	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
 	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
@@ -299,6 +300,43 @@ export const commands = {
 	showCapture: () => __TAURI_INVOKE<void>("show_capture"),
 	/**  Dismisses the quick capture window (Esc, or after saving). */
 	hideCapture: () => __TAURI_INVOKE<void>("hide_capture"),
+	/**
+	 *  Opens `path` in a window of its own, or brings the window it has to the front. Returns the
+	 *  files that have a window now.
+	 */
+	openNoteWindow: (path: string, generation: string) => __TAURI_INVOKE<string[]>("open_note_window", { path, generation }),
+	/**
+	 *  The file the calling note window shows; none when the caller isn't a note window (or its file
+	 *  left the registry while it was loading).
+	 */
+	noteWindowPath: () => __TAURI_INVOKE<string | null>("note_window_path"),
+	/**
+	 *  Shows `path` where it belongs when that isn't the calling window: in the window of its own if
+	 *  it has one, or, asked by a note window, in the main window (a note window shows one file).
+	 *  False: the caller shows it itself.
+	 */
+	showNote: (path: string, generation: string) => __TAURI_INVOKE<boolean>("show_note", { path, generation }),
+	/**
+	 *  Runs a command of the UI's registry in the main window and brings it to the front: what a note
+	 *  window does with the commands that need the whole workspace (`ui/src/noteWindowCommands.ts`).
+	 */
+	runInMainWindow: (command: string) => __TAURI_INVOKE<void>("run_in_main_window", { command }),
+	/**
+	 *  Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
+	 *  main window then says so, since the window that could have is gone).
+	 */
+	closeNoteWindow: (deleted: boolean) => __TAURI_INVOKE<void>("close_note_window", { deleted }),
+	/**
+	 *  Asks every note window to save and close, before the main window switches vaults. Called with
+	 *  `start`, then again without until no window is open or one is kept (see
+	 *  [`Registry::close_all`]).
+	 */
+	closeNoteWindows: (start: boolean) => __TAURI_INVOKE<NoteWindowsClosing>("close_note_windows", { start }),
+	/**
+	 *  Brings the calling window to the front: it has a question about unsaved changes that the
+	 *  person must see before the app quits or the vault changes.
+	 */
+	raiseWindow: () => __TAURI_INVOKE<void>("raise_window"),
 	/**  The languages the spell checker offers, preferred ones first. Empty outside macOS. */
 	spellcheckLanguages: () => __TAURI_INVOKE<string[]>("spellcheck_languages"),
 	/**
@@ -309,7 +347,7 @@ export const commands = {
 };
 
 /* Constants */
-export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */
@@ -904,6 +942,14 @@ export type MoveTask = {
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
+
+/**  How far closing every note window got (`close_note_windows`). */
+export type NoteWindowsClosing = {
+	/**  Note windows still open. */
+	open: number,
+	/**  One of them stays open: the person kept its unsaved changes. */
+	kept: boolean,
+};
 
 export type OutLink = {
 	target: string,

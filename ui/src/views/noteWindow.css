@@ -1,0 +1,40 @@
+/* A note in a window of its own (NoteWindow.tsx): a title bar and the note, nothing else. */
+.mosaic-ds.note-window-chrome {
+  height: var(--titlebar);
+  flex: none;
+  min-width: 0;
+  /* Room for the traffic lights of the overlay title bar, and as much on the other side so the
+     name stays centred. */
+  padding: 0 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mds-surface-subtle);
+  color: var(--mds-text-muted);
+  font-size: var(--mds-text-small);
+}
+.mosaic-ds.note-window-chrome .note-window-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mds-space-2);
+  min-width: 0;
+  max-width: 100%;
+  /* The whole strip drags the window. */
+  pointer-events: none;
+}
+.mosaic-ds.note-window-chrome .note-window-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mosaic-ds.note-window-chrome .note-window-unsaved {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--mds-text-muted);
+}
+.mosaic-ds.note-window-notices {
+  flex: none;
+  padding: var(--mds-space-2) var(--mds-space-3) 0;
+}

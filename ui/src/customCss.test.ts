@@ -9,7 +9,7 @@ import {
   resetCustomCss,
   useCustomCssStatus,
 } from "./customCss";
-import { DEFAULT_PREFS, sanitize, syncCustomCssFromStorage, useSettings } from "./state/settings";
+import { DEFAULT_PREFS, sanitize, syncPrefsFromStorage, useSettings } from "./state/settings";
 
 const sheetOf = (text: string) => {
   const sheet = new CSSStyleSheet();
@@ -209,7 +209,7 @@ describe("custom CSS settings", () => {
     window.dispatchEvent(new Event("focus"));
     expect(useSettings.getState()).toMatchObject({ customCss: "b { color: blue; }", customCssEnabled: true });
     expect(cssOf(ours()!)).toContain("color: blue");
-    syncCustomCssFromStorage(); // nothing changed: no-op
+    syncPrefsFromStorage(); // nothing changed: no-op
     expect(useSettings.getState().customCss).toBe("b { color: blue; }");
   });
 });

@@ -12,7 +12,11 @@ import { displayName } from "./views/FileTree";
 import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
-import { CALENDAR_TAB } from "./views/specialTabs";
+import { CALENDAR_TAB, isSpecialTab } from "./views/specialTabs";
+import { isHiddenPath } from "./hidden";
+import { leaveDraft } from "./state/drafts";
+import { flushPendingEdits } from "./state/pendingEdits";
+import { useNoteWindows } from "./noteWindow";
 import { markdownLinkFor, wikiSafe } from "./links";
 import { isSameOrInside, restBelow, baseName, joinPath, parentOf, topLevel, uniquePath } from "./paths";
 
@@ -421,4 +425,48 @@ export async function importDropped(items: (FileSystemEntry | File)[], dir: stri
 /** Text that embeds (images, PDFs) or links (anything else) each imported file in a note. */
 export function embedsFor(paths: string[], from?: string): string {
   return paths.map((p) => (["image", "pdf"].includes(kindOf(p)) ? "!" : "") + wikilinkFor(p, from)).join("\n");
+}
+
+/** Whether `path` can have a window of its own: a file of the vault, not a view (the Board, the
+ *  graph) and not a hidden file, which is only ever shown read-only in a tab. */
+export const canOpenInNewWindow = (path: string | null | undefined): path is string =>
+  !!path && !isSpecialTab(path) && !isHiddenPath(path);
+
+/**
+ * "Open in New Window": moves `path` out of the tabs into a window of its own
+ * (src-tauri/src/note_windows.rs), or brings the window it already has to the front. The note is
+ * saved first, as when its tab closes, because the new window has its own buffer and reads the
+ * file from disk. A note that can't be saved (a conflict, an error) stays in its tab.
+ */
+export async function moveToNewWindow(path: string) {
+  if (!canOpenInNewWindow(path)) return;
+  const current = vaultOperation();
+  const workspace = useWorkspace.getState;
+  if (!(await leaveDraft(path)) || !current()) return;
+  flushPendingEdits();
+  // Typing during a save leaves the buffer unsaved again: saved once more, a few times at most.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const buffer = workspace().buffers[path];
+    if (!buffer?.dirty || buffer.readOnly || buffer.conflict || buffer.error || buffer.deleted) break;
+    await workspace().save(path);
+    if (!current()) return;
+  }
+  if (workspace().buffers[path]?.dirty) {
+    useUi.getState().showMessage({
+      tone: "error",
+      text: `“${baseName(path)}” has changes that aren't saved yet, so it stays in its tab.`,
+    });
+    return;
+  }
+  try {
+    const paths = await api.openNoteWindow(path);
+    if (!current()) return;
+    useNoteWindows.setState({ paths });
+  } catch (e) {
+    if (current()) useVault.getState().setError(errorMessage(e));
+    return;
+  }
+  // The tab leaves every pane that shows it. Typing that slipped in meanwhile is saved by closing
+  // it, and the new window, whose buffer is clean, reloads.
+  for (const pane of workspace().panes) if (pane.tabs.includes(path)) workspace().closeTab(pane.id, path);
 }

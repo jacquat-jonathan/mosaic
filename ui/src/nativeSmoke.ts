@@ -1,6 +1,9 @@
 // This module is reachable only in an explicit VITE_NATIVE_SMOKE production test build.
 import { invoke } from "@tauri-apps/api/core";
+import { moveToNewWindow } from "./actions";
 import { api, fileUrl, inTauri, onVaultChanged } from "./ipc/api";
+import { useNoteWindows } from "./noteWindow";
+import { closeNoteWindow } from "./noteWindowSession";
 import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import { collectViewerDiagnostics } from "./nativeSmokeDiagnostics";
@@ -20,6 +23,10 @@ interface SmokeContext {
 /** Every generated note carries this tag (scripts/native-smoke/measure.py), so the index's own
  *  count of it says how many of them are indexed. */
 const GENERATED_TAG = "mosaicperf";
+
+/** The note the journey moves to a window of its own, and what that window writes in it. */
+const WINDOW_NOTE = "Own window.md";
+const WINDOW_EDIT = "# Edited in its own window\n";
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -62,6 +69,16 @@ async function measureLaunch(context: SmokeContext, mark: (label: string) => Pro
   await mark("index holds every generated note");
   await sleep(2000);
   return { indexedNotes, entries: useVault.getState().entries.length };
+}
+
+/**
+ * The note window's half of the journey, run by that window once it shows its file: an edit, then
+ * the window's own close, which saves first. The main window's half checks the file.
+ */
+export async function runNoteWindowSmoke(path: string) {
+  if (path !== WINDOW_NOTE) return;
+  useWorkspace.getState().edit(path, WINDOW_EDIT);
+  await closeNoteWindow();
 }
 
 export async function runNativeSmoke() {
@@ -130,6 +147,27 @@ export async function runNativeSmoke() {
       await mark("bundled MCP handshake, watcher, and stale-write conflict");
       await api.createPlannerTask({ title: "Native smoke task", description: "Fixture only", status: "new" });
       await mark("native planner mutation");
+      // The tab moves to a second webview, which edits the note and closes itself
+      // (runNoteWindowSmoke): closing must save the edit, as closing a tab does.
+      await api.create(WINDOW_NOTE, "# Still a tab\n");
+      await useWorkspace.getState().open(WINDOW_NOTE);
+      await moveToNewWindow(WINDOW_NOTE);
+      assert(useNoteWindows.getState().paths.includes(WINDOW_NOTE), "the note did not get a window of its own");
+      assert(
+        useWorkspace.getState().panes.every((pane) => !pane.tabs.includes(WINDOW_NOTE)),
+        "the moved note kept its tab",
+      );
+      await mark("note moved from its tab to a window of its own");
+      const windowDeadline = Date.now() + 30_000;
+      let inWindow = "";
+      while (Date.now() < windowDeadline) {
+        inWindow = (await api.read(WINDOW_NOTE)).content ?? "";
+        if (inWindow === WINDOW_EDIT && !useNoteWindows.getState().paths.length) break;
+        await sleep(100);
+      }
+      assert(inWindow === WINDOW_EDIT, `the note window closed without saving, or never edited: ${inWindow}`);
+      assert(!useNoteWindows.getState().paths.length, "the note window saved its edit but did not close");
+      await mark("note window saved its edit when it closed");
     }
     await mark("opening packaged image viewer");
     await useWorkspace.getState().open("pixel.png");

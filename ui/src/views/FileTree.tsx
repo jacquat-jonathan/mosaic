@@ -34,6 +34,7 @@ import {
   importDropped,
   isFinderDrag,
   moveAllInto,
+  moveToNewWindow,
   NEW_KINDS,
   canvasFromFiles,
   newNote,
@@ -527,6 +528,7 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
       : [
           { label: "Open in new tab", shortcut: "⌥-click", action: () => void ws.open(entry.path, { newTab: true }) },
           { label: "Open to the right", action: () => void openToTheRight(entry.path) },
+          { label: "Open in New Window", action: () => void moveToNewWindow(entry.path) },
           { label: "Open in default app", action: () => void openInDefaultApp(entry.path) },
           { label: "File history…", action: () => useUi.getState().openHistory(entry.path) },
           ...(markdown

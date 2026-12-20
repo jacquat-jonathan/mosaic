@@ -382,7 +382,7 @@ names in Notes are proposals for the slice, not commitments.
 | `get_bookmarks` | `list_bookmarks` | |
 | `set_bookmarks` | `add_bookmark`, `remove_bookmark` | no reorder tool yet |
 | `toggle_bookmarks` | `add_bookmark`, `remove_bookmark` | |
-| `report_open_notes` | `get_open_notes` | the window reports the files in its tabs; an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
+| `report_open_notes` | `get_open_notes` | the main window reports the files in its tabs, and the app adds the notes in windows of their own (`in_own_window`); an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
 | `copy_path` | `copy_file` | |
 | `current_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `last_vault` | excluded (vault scope: the server is bound to one vault) | |
@@ -451,6 +451,13 @@ names in Notes are proposals for the slice, not commitments.
 | `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |
+| `open_note_window` | excluded (window: a note in a window of its own) | |
+| `note_window_path` | excluded (window: a note in a window of its own) | |
+| `show_note` | excluded (window: a note in a window of its own) | |
+| `run_in_main_window` | excluded (window: a note in a window of its own) | |
+| `close_note_window` | excluded (window: a note in a window of its own) | |
+| `close_note_windows` | excluded (window: a note in a window of its own) | |
+| `raise_window` | excluded (window: a note in a window of its own) | |
 | `spellcheck_languages` | excluded (app plumbing: the Mac's spell checker languages, a personal app preference) | |
 | `set_spellcheck_language` | excluded (app plumbing: the Mac's spell checker language, a personal app preference) | |
 | `import_file` | `import_file` | raw route in the app |
@@ -468,8 +475,9 @@ file):
 - `planner_task_history`: one task's activity; the app reads it through `planner_activity`.
 - `withdraw_proposal`: an agent takes back its own proposal.
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.
-- `open_in_app`: asks the running app to show a note in a tab. The app opens its own tabs without a
-  command; it takes these requests in its poll, from a file in the vault's state folder.
+- `open_in_app`: asks the running app to show a note in a tab, or to bring the window the note has
+  to the front. The app opens its own tabs without a command; it takes these requests in its poll,
+  from a file in the vault's state folder.
 <!-- mcp-only:end -->
 
 ## Command line

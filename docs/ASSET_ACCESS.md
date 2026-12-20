@@ -8,6 +8,11 @@ including reopening the same vault, replaces the capability and deletes that
 activation's temporary HTML preview directory. Old URLs then return 403.
 
 Allowed consumers are Markdown/canvas images, image and PDF viewers, and HTML previews.
+The capability belongs to the activation, not to a window: a note in a window of its own
+(`src-tauri/src/note_windows.rs`) asks for its URLs through the same commands and gets the
+same grant as the main window, no wider. Its Tauri capability (`capabilities/note.toml`)
+adds no filesystem or asset permission. When the vault is reconnected, a note window
+builds its viewer again for the new activation, as the main window does.
 URLs retain directory separators so relative resources resolve within the grant.
 The main app and sandboxed previews have separate origins.
 

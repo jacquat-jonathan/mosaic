@@ -10,12 +10,16 @@ import { t, tc } from "../i18n";
 /** When a pending workflow would run on its own. */
 export function approvalTriggers(w: PendingWorkflow): string {
   const parts = [
-    ...(w.schedule ? [tc("workflow trigger", "on a schedule ({schedule})", { schedule: w.schedule })] : []),
-    ...w.on.map((on) => tc("workflow trigger", "when a note is {event}", { event: on.trim() })),
+    ...(w.schedule
+      ? [tc("a workflow trigger, in “Runs {triggers}”", "on a schedule ({schedule})", { schedule: w.schedule })]
+      : []),
+    ...w.on.map((on) => tc("a workflow trigger, in “Runs {triggers}”", "when a note is {event}", { event: on.trim() })),
   ];
   return parts.length
     ? t("Runs {triggers}", {
-        triggers: parts.reduce((first, second) => tc("workflow trigger", "{first} and {second}", { first, second })),
+        triggers: parts.reduce((first, second) =>
+          tc("two workflow triggers joined, in “Runs {triggers}”", "{first} and {second}", { first, second }),
+        ),
       })
     : t("Runs only when you or another AI app starts it");
 }

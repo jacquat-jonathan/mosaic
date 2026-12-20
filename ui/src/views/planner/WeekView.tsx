@@ -61,13 +61,13 @@ import "./calendarKeyboard.css";
 import { type MessageKey, msgc, t, tc } from "../../i18n";
 import { date as formatDate, time as formatTime } from "../../i18n/format";
 
-/** A work session's task status as the week grid writes it, lower case. */
-const SESSION_STATUS: Record<PlannerTaskStatus, MessageKey> = {
-  new: msgc("task status, lower case", "new"),
-  blocked: msgc("task status, lower case", "blocked"),
-  "in-progress": msgc("task status, lower case", "in progress"),
-  "in-qa": msgc("task status, lower case", "in qa"),
-  done: msgc("task status, lower case", "done"),
+/** A work session's line in the week grid, whole for each task status: “25 min · in progress”. */
+const SESSION_LINE: Record<PlannerTaskStatus, MessageKey> = {
+  new: msgc("a work session's length and its task's status", "{count} min · new"),
+  blocked: msgc("a work session's length and its task's status", "{count} min · blocked"),
+  "in-progress": msgc("a work session's length and its task's status", "{count} min · in progress"),
+  "in-qa": msgc("a work session's length and its task's status", "{count} min · in qa"),
+  done: msgc("a work session's length and its task's status", "{count} min · done"),
 };
 
 const MIN_HOUR_HEIGHT = 40;
@@ -1146,12 +1146,7 @@ function TimedItem({
       style={style}
     >
       <strong>◷ {session.task_title}</strong>
-      <span>
-        {t("{count} min · {status}", {
-          count: Math.round((item.end - item.start) * 60),
-          status: t(SESSION_STATUS[session.task_status]),
-        })}
-      </span>
+      <span>{t(SESSION_LINE[session.task_status], { count: Math.round((item.end - item.start) * 60) })}</span>
       {handle}
     </div>
   );

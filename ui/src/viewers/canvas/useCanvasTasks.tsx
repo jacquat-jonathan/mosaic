@@ -64,7 +64,9 @@ export function useCanvasTasks(
         cards || arrows
           ? cards && arrows
             ? t("Added {cards} and {arrows} from “{epicTitle}”.", {
+                // Translator: in “Added {cards} and {arrows} from “{epicTitle}”.”
                 cards: tn(cards, "{count} task card", "{count} task cards"),
+                // Translator: in “Added {cards} and {arrows} from “{epicTitle}”.”
                 arrows: tn(arrows, "{count} arrow", "{count} arrows"),
                 epicTitle: request.epicTitle,
               })

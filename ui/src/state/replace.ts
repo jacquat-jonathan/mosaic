@@ -38,7 +38,10 @@ export const APPLY_BATCH = 25;
 
 /** A count as the replace part writes it: "1,234". */
 export const amount = (n: number) => number(n, undefined, "en-US");
-/** "3 notes", "1 file", "12 replacements": noun phrases for sentences that hold two counts. */
+/**
+ * "3 notes", "1 file", "12 replacements": noun phrases for sentences that hold two counts.
+ * Translator: slotted into the replace messages, such as “Removed {count} in {notes}.”.
+ */
 export const notesCount = (n: number) => tn(n, "{count} note", "{count} notes", { count: amount(n) });
 export const filesCount = (n: number) => tn(n, "{count} file", "{count} files", { count: amount(n) });
 export const replacementsCount = (n: number) =>
@@ -204,12 +207,12 @@ export async function applyReplace(
   }
   if (!current()) return false;
   const stopped = done < files.length && !failure;
-  const values = { number: amount(replacements), notes: notesCount(changed.length) };
+  const values = { count: amount(replacements), notes: notesCount(changed.length) };
   const parts = [
     changed.length
       ? query.replace === ""
-        ? t("Removed {number} in {notes}.", values)
-        : t("Replaced {number} in {notes}.", values)
+        ? tn(replacements, "Removed {count} in {notes}.", "Removed {count} in {notes}.", values)
+        : tn(replacements, "Replaced {count} in {notes}.", "Replaced {count} in {notes}.", values)
       : t("Nothing was replaced."),
   ];
   if (stopped) parts.push(t("Stopped with {notes} to go.", { notes: notesCount(files.length - done) }));

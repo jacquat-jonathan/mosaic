@@ -225,6 +225,10 @@ What these checks do not cover:
   entries above are real problems held at their count, not fixed.
 - Static lint and axe see markup, not behaviour: focus order, focus return and keyboard traps are
   checked only where an E2E spec walks them.
+- A long dialog body (`.mds-dialog-body`) can't be scrolled from the keyboard in Chromium: Tab
+  reaches only the dialog's buttons, and the arrow and page keys don't move the body. The
+  calendar deletion guard's list of held deletions relies on the dialog body to scroll. The proper
+  fix, a focusable, named scroll region on every dialog body, is a design-system follow-up.
 
 ## Integration with other architecture PRs
 

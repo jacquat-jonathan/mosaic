@@ -496,6 +496,138 @@ pub(super) fn this_and_following_becomes_an_update_of_the_series_and_a_new_item(
 }
 
 #[test]
+pub(super) fn this_and_following_takes_the_later_skipped_and_edited_occurrences_to_the_new_item() {
+    let bench = Bench::new();
+    bench.server.put("work", "series.ics", &fixtures::series());
+    bench.sync();
+    // A skipped and an edited occurrence after the cut, both already on the server.
+    let series = bench.event("Standup");
+    let key_06 = bench.occurrence_key(&series.id, "2026-04-06T07:00:00.000Z");
+    let key_13 = bench.occurrence_key(&series.id, "2026-04-13T07:00:00.000Z");
+    let series = bench
+        .planner
+        .cancel_event_occurrence(&series.id, series.revision, &key_06)
+        .unwrap();
+    let mut edited = timed(
+        "Standup with guests",
+        "2026-04-13T10:00:00Z",
+        "2026-04-13T10:30:00Z",
+        "Europe/Zurich",
+    );
+    edited.location = "Room 4".into();
+    let override_event = bench
+        .planner
+        .replace_event_occurrence(&series.id, series.revision, &key_13, edited)
+        .unwrap();
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushUpdate, "Standup".to_string())]
+    );
+    let before = bench.server.get("work", "series.ics").unwrap();
+    assert!(before.contains("RECURRENCE-ID;TZID=Europe/Zurich:20260413T090000\r\n"));
+
+    // "This and following" from 23 March, an hour later.
+    let series = bench.event("Standup");
+    let key_23 = bench.occurrence_key(&series.id, "2026-03-23T08:00:00.000Z");
+    let mut later = timed(
+        "Standup (new time)",
+        "2026-03-23T09:00:00Z",
+        "2026-03-23T09:30:00Z",
+        "Europe/Zurich",
+    );
+    later.recurrence_rule = series.recurrence_rule.clone();
+    let continued = bench
+        .planner
+        .replace_event_following(&series.id, series.revision, &key_23, later)
+        .unwrap();
+    assert_ne!(continued.id, series.id);
+    // The edited occurrence now belongs to the new series...
+    let shown = bench
+        .planner
+        .calendar_range("2026-04-13", "2026-04-13")
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|occurrence| occurrence.event_id == override_event.id)
+        .expect("the edited occurrence is still shown");
+    assert_eq!(shown.series_id, continued.id);
+    // ...and both series wait to be sent: the one that ends and the new one, nothing else.
+    let calendar = bench.calendar("work");
+    let mut queued = bench
+        .planner
+        .store()
+        .unwrap()
+        .sync_queued_events(&calendar.id, "9999-12-31T00:00:00Z")
+        .unwrap();
+    queued.sort();
+    let mut expected = vec![series.id.clone(), continued.id.clone()];
+    expected.sort();
+    assert_eq!(queued, expected);
+
+    bench.server.take_requests();
+    let mut seen = actions(&bench.sync());
+    seen.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        seen,
+        [
+            (SyncAction::PushUpdate, "Standup".to_string()),
+            (SyncAction::PushCreate, "Standup (new time)".to_string()),
+        ]
+    );
+    // One write each: the original updated once, the new series created once.
+    let writes = bench.writes();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert!(writes.iter().all(|write| write.method == "PUT"));
+    assert_writes_conditional(&writes);
+    // Two items on the server, no third one and no orphaned occurrence.
+    let name = format!("mosaic-{}@local.ics", continued.id);
+    let mut items: Vec<String> = bench
+        .server
+        .data(|data| data.events("work"))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    items.sort();
+    let mut expected_items = vec!["series.ics".to_string(), name.clone()];
+    expected_items.sort();
+    assert_eq!(items, expected_items);
+    // The original ends before 23 March and keeps only what is before it: the moved
+    // 9 March and the skipped 16 March, not the occurrences that moved on.
+    let original = bench.server.get("work", "series.ics").unwrap();
+    assert!(values(&original, "RRULE")[0].starts_with("FREQ=WEEKLY;UNTIL=20260316"));
+    assert_eq!(values(&original, "RECURRENCE-ID"), ["20260309T090000"]);
+    assert!(!original.contains("20260406"), "{original}");
+    assert!(!original.contains("Room 4"), "{original}");
+    // The new item has the rest of the series with the skipped and the edited occurrence,
+    // each at its place in the new series (an hour later), the edit with its own times.
+    let new = bench.server.get("work", &name).unwrap();
+    assert_eq!(
+        values(&new, "UID"),
+        vec![format!("mosaic-{}@local", continued.id); 2]
+    );
+    assert_eq!(
+        values(&new, "SUMMARY"),
+        ["Standup (new time)", "Standup with guests"]
+    );
+    assert!(
+        new.contains("EXDATE;TZID=Europe/Zurich:20260406T100000\r\n"),
+        "{new}"
+    );
+    assert!(
+        new.contains("RECURRENCE-ID;TZID=Europe/Zurich:20260413T100000\r\n"),
+        "{new}"
+    );
+    assert!(
+        new.contains("DTSTART;TZID=Europe/Zurich:20260413T120000\r\n"),
+        "{new}"
+    );
+    assert!(new.contains("LOCATION:Room 4\r\n"));
+    // What was sent is what came back.
+    assert!(actions(&bench.sync()).is_empty());
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+}
+
+#[test]
 pub(super) fn all_day_zoned_and_clock_change_events_survive_the_trip_to_another_mosaic() {
     let bench = Bench::new();
     bench.sync();

@@ -1286,11 +1286,13 @@ Things that are known, decided and not done, with the reason.
 None of this has met a real server. Do this once per service (iCloud, Fastmail, ...) before
 connecting a calendar that matters, in Settings › Calendar accounts.
 
-1. **Make a throwaway calendar** on the service ("Mosaic test") and put about fifteen events
-   in it from the service's own app: a plain one, an all-day one, a multi-day one, a weekly
-   series with one occurrence moved and one deleted, an event in another time zone, one with
-   an alarm, one with a place picked from the map, and one with an invited guest (use a second
-   address of your own).
+1. **Make a throwaway calendar** on the service ("Mosaic test") and put fifteen events in it
+   from the service's own app: a plain one, an all-day one, a multi-day one, a weekly series
+   with one occurrence moved and one deleted, an event in another time zone, one with an alarm,
+   one with a place picked from the map, one with an invited guest (use a second address of
+   your own), and seven more plain ones. The counts below take the series as one event; if the
+   service shows its moved occurrence as an event of its own, there is one more everywhere,
+   which changes no expected result.
 2. **Connect with an app-specific password**, never the main one. Check that Mosaic lists the
    calendars with the right names and that shared or subscribed calendars show as read-only.
 3. **Dry run first**: the step after connecting, "Choose calendars to sync", shows it. It
@@ -1312,12 +1314,17 @@ connecting a calendar that matters, in Settings › Calendar accounts.
    calendar's first sync goes out with the second pass, not the first.)
 9. **Conflict**: change the same event's title in both places, sync. The service's title must
    win and Mosaic's must be offered as a conflict to restore.
-10. **Delete** one event on each side, sync, and check Trash in Mosaic for the one deleted on
-    the service.
-11. **Guard**: delete twelve of the test events on the service at once (more than 10, and more
-    than a fifth of the calendar). The pass must stop and ask. Confirm, sync, check they are in
-    Mosaic's Trash. Then move 10 of the test events to Mosaic's Trash: they are deleted on the
-    service at the next sync **without** a question (10 is not more than 10).
+10. **Delete** one event on each side (not the one with the guest: it is read-only in Mosaic),
+    sync, and check Trash in Mosaic for the one deleted on the service. The calendar now has
+    14 events: 15, one created in step 8, two deleted.
+11. **Guard**: first add fifteen plain events named "Guard 1" to "Guard 15" on the service and
+    sync: 29 events. Then delete twelve of the Guard events on the service at once: 12 is more
+    than 10 and more than a fifth of 29, so the pass must stop and ask, deleting nothing.
+    Confirm, sync, check the twelve are in Mosaic's Trash: 17 events are left. Then move 10 of
+    them to Mosaic's Trash (any but the one with the guest): they are deleted on the service at
+    the next sync **without** a question, because 10 is not more than 10 and 10 is not every
+    event of the calendar. That holds only because the calendar keeps more than 10 events:
+    trashing every event of a calendar that has 3 or more always asks first.
 12. **Interrupt**: quit Mosaic (or cut the network) in the middle of a sync, start again, and
     check that nothing is doubled on either side.
 13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for

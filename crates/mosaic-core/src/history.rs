@@ -1249,6 +1249,9 @@ mod tests {
                 )
                 .unwrap()
             });
+            // A binary file moved to the Trash keeps its bytes in the column added after 1.2.0.
+            h.record_deleted_bytes("b.png", b"\x89PNG", &Source::App, None)
+                .unwrap();
             op
         };
         // Mosaic 1.2.0 (the app put back, or an older `mosaic` command) opens the same file. It
@@ -1272,6 +1275,15 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(known, 3, "1.2.0 finds its columns and adds none");
+            // It never names `bytes`: the row it reads back for the trashed image is whole.
+            let (action, size): (String, i64) = old
+                .query_row(
+                    "SELECT id, path, time, source, actor, action, hash, size, from_path, run FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT ?2",
+                    params!["b.png", 1],
+                    |r| Ok((r.get(5)?, r.get(7)?)),
+                )
+                .unwrap();
+            assert_eq!((action.as_str(), size), ("deleted", 4));
             old.execute(
                 "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                     COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
@@ -1290,6 +1302,12 @@ mod tests {
             // It lists an operation's change like any other, and keeps it when it prunes.
             assert_eq!(listed, ["h3", "h2", "h1"]);
             old.execute(
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
+                params!["c.png", 4, "cli", None::<String>, "created", "h4", 9, None::<String>, None::<String>, None::<i64>, None::<i64>],
+            )
+            .unwrap();
+            old.execute(
                 "DELETE FROM versions WHERE time < ?1 AND id NOT IN (SELECT MAX(id) FROM versions GROUP BY path)",
                 [2],
             )
@@ -1304,6 +1322,14 @@ mod tests {
         assert_eq!(members[0].hash, "h2");
         let newest = &h.list("a.md", 1).unwrap()[0];
         assert_eq!((newest.hash.as_str(), &newest.operation), ("h3", &None));
+        // The trashed image's bytes survived 1.2.0, and what 1.2.0 wrote has none.
+        let trashed = &h.list("b.png", 1).unwrap()[0];
+        assert_eq!(
+            h.bytes(trashed.id).unwrap().as_deref(),
+            Some(&b"\x89PNG"[..])
+        );
+        let created = &h.list("c.png", 1).unwrap()[0];
+        assert_eq!(h.bytes(created.id).unwrap(), None);
     }
 
     #[test]

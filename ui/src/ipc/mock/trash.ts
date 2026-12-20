@@ -3,8 +3,9 @@
 // it can be, and its undo brings everything back or, when a name is taken again, nothing.
 
 import type { FailedLink, OperationUndone, Trashed } from "../bindings";
-import { M, type MockOperation } from "./state";
-import { dirs, err, exists, files, norm, storedPath, write } from "./files";
+import { M, type MockOperation, type MockVersion } from "./state";
+import { isTextKind, kindOf } from "../kinds";
+import { dirs, err, exists, files, hash, norm, storedPath, write } from "./files";
 import { beginOperation, track, undoSummary, withinOperation } from "./history";
 
 /** Like `TRASH_UNDO_MAX_FILES`, `TRASH_UNDO_MAX_BYTES` and `history::MAX_BYTES`. */
@@ -61,12 +62,20 @@ export function mockTrash(paths: string[], summary?: string): Trashed {
     M.operations.get(operation)!.trash = { paths: deleted, folders: kept.folders.filter(gone) };
   }
   const record = () => {
-    for (const [path, content] of kept?.files ?? []) if (gone(path)) track(path, "deleted", content);
+    for (const [path, content] of kept?.files ?? [])
+      if (gone(path)) track(path, "deleted", ...binaryAware(path, content, true));
   };
   if (operation === null) record();
   else withinOperation(operation, record);
   if (failure) throw failure;
   return { deleted, proposed: [], operation };
+}
+
+/** What history keeps of a file's content, like core: a note's text, or a binary file's hash and
+ *  size only, with its bytes when it goes to the Trash (`record_deleted_bytes`). */
+function binaryAware(path: string, content: string, keep = false): [string | null, Partial<MockVersion>] {
+  if (isTextKind(kindOf(path))) return [content, {}];
+  return [null, { hash: hash(content), size: content.length, ...(keep ? { bytes: content } : {}) }];
 }
 
 /** Like `FileService::undo_trash`. */
@@ -86,8 +95,9 @@ export function undoTrash(
       dirs.add(folder);
     }
     for (const v of versions) {
-      write(v.path, v.content ?? "");
-      track(v.path, "restored", v.content);
+      const content = v.bytes ?? v.content ?? "";
+      write(v.path, content);
+      track(v.path, "restored", ...binaryAware(v.path, content));
       restored.push(v.path);
     }
   });

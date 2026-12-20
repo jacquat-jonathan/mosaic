@@ -547,6 +547,34 @@ mod tests {
     }
 
     #[test]
+    fn a_binary_files_history_offers_no_restore_and_its_deletion_is_undone_from_the_operation() {
+        let (d, _s, w, _) = vault(&[("logo.png", PNG)], vec![]);
+        let t = w.files.trash(&["logo.png".into()]).unwrap();
+        let deleted = w.files.history("logo.png", 5).unwrap()[0].clone();
+        assert_eq!(deleted.action, "deleted");
+        // History keeps no text of a binary file, kept bytes or not: like a version with no
+        // content, it has nothing to show and nothing "Restore" can write.
+        assert!(matches!(
+            w.files.version_content(deleted.id),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            w.files.restore("logo.png", deleted.id, None),
+            Err(Error::NotFound(_))
+        ));
+        assert!(!d.path().join("logo.png").exists());
+        // The bytes it kept bring it back through the deletion's own undo.
+        w.files.undo_operation(t.operation.unwrap()).unwrap();
+        assert_eq!(disk(&w, "logo.png"), PNG);
+        let restored = w.files.history("logo.png", 5).unwrap()[0].clone();
+        assert_eq!(restored.action, "restored");
+        assert!(matches!(
+            w.files.restore("logo.png", restored.id, None),
+            Err(Error::NotFound(_))
+        ));
+    }
+
+    #[test]
     fn several_items_are_one_deletion_undone_at_once() {
         let (d, _s, w, _) = vault(
             &[("A.md", b"a"), ("B/c.md", b"c"), ("D.pdf", b"%PDF-1.4")],

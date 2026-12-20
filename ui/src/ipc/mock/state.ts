@@ -18,7 +18,9 @@ import type {
 } from "../types";
 import type { commands, DesktopState, SkillStatus, Toolset } from "../bindings";
 
-export type MockVersion = Version & { content: string | null };
+/** `bytes`: like core's `versions.bytes`, a binary file's content kept when it was moved to the
+ *  Trash (history keeps no text of a binary file: its `content` is null). */
+export type MockVersion = Version & { content: string | null; bytes?: string };
 
 /** Changes made together: what they did, the bookmarks they replaced, whether a later batch of a
  *  replace may join them, and for a move to the Trash what it deleted (and its folders) or, for the

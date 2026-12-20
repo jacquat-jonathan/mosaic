@@ -36,7 +36,7 @@ export function keepBefore(path: string) {
 }
 
 /** A version as a command returns it: without its text, and with how many changes its operation made. */
-export function shownVersion({ content: _content, ...version }: MockVersion): Version {
+export function shownVersion({ content: _content, bytes: _bytes, ...version }: MockVersion): Version {
   if (!version.operation) return version;
   const changes = M.versions.filter((v) => v.operation?.id === version.operation?.id).length;
   return { ...version, operation: { ...version.operation, changes } };
@@ -49,7 +49,7 @@ export function undoVersion(id: unknown): string {
   if (!v) throw err("not_found", "change not found");
   const cur = files.get(v.path);
   if (v.action === "created") files.delete(v.path);
-  else if (v.action === "deleted") write(v.path, v.content ?? "");
+  else if (v.action === "deleted") write(v.path, v.bytes ?? v.content ?? "");
   else {
     if (cur && hash(cur.content) !== v.hash)
       throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };

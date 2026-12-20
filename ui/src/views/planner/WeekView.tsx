@@ -599,6 +599,7 @@ export function WeekView({
               <time
                 className="planner-now-label"
                 dateTime={now.toISOString()}
+                role="img"
                 aria-label={`Current time ${currentTime}`}
                 style={{ top: nowTop }}
               >

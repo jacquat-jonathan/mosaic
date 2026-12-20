@@ -219,6 +219,7 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
           </Notice>
         ) : (
           <div className="history-columns">
+            {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a11y permanent: an ARIA listbox of versions; a different element would change the list's styling. */}
             <ul className="history-version-list" role="listbox" aria-label="File versions">
               {versions.map((version) => (
                 <li key={version.id} role="presentation">

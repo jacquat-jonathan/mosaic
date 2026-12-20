@@ -124,6 +124,22 @@ Playwright's `fullyParallel` makes `--shard` split by test rather than by file. 
 of 2 held 151 tests and shard 2 held 91, and shard 1 decided each run's length. Compare
 **CI feedback** durations against runs from before that change, not against the baseline above.
 
+## Accessibility checks
+
+Biome's accessibility rules are named one by one in `ui/biome.json`, never through a preset, so a
+rule a later Biome adds stays off until it is reviewed. Every rule is `error` except two that stay
+off on purpose:
+
+- **useSemanticElements**: its fixes swap correct ARIA roles for `<fieldset>`, `<section>`,
+  `<output>`, `<hr>` or `<table>`, and each swap changes rendering or form semantics.
+- **noAutofocus**: each use focuses the first field of a dialog or editor the person just opened,
+  which is the recommended pattern; the rule's `<dialog>` exception cannot see dialogs built from
+  components.
+
+A violation that is right for the app is suppressed inline with the reason
+`a11y permanent: <why>`; there are four (a sample link in the theme preview, the history listbox,
+and the media viewer's audio and video, which play the person's own files and have no captions).
+
 ## Integration with other architecture PRs
 
 Keep the native-smoke lane from 09, exact toolchain setup from 12, and release preflight from 13

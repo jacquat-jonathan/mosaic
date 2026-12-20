@@ -463,7 +463,7 @@ export function DiffView({
   label?: string;
 }) {
   return (
-    <pre className="mds-diff" aria-label={label}>
+    <pre className="mds-diff" role="group" aria-label={label}>
       <code>
         {lines.map((line, index) => (
           <span className={`mds-diff-line mds-diff-line--${line.type}`} key={index}>

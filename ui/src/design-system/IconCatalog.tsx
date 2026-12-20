@@ -44,7 +44,7 @@ export default function IconCatalog({ onAnnounce }: { onAnnounce(message: string
           />
         </div>
       </div>
-      <div className="ds-icon-selection" aria-label="Selected icon">
+      <div className="ds-icon-selection" role="group" aria-label="Selected icon">
         <SelectedIcon size={28} aria-hidden="true" />
         <div>
           <strong>{selected}</strong>
@@ -69,7 +69,7 @@ export default function IconCatalog({ onAnnounce }: { onAnnounce(message: string
       <div className="ds-icon-results" role="status">
         {filtered.length.toLocaleString()} matching icons · Choose an icon to see its exact name.
       </div>
-      <div className="ds-icon-grid" aria-label="Available Lucide icons">
+      <div className="ds-icon-grid" role="group" aria-label="Available Lucide icons">
         {shown.map(([name, Icon]) => (
           <button
             key={name}

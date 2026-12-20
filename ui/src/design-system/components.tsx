@@ -384,7 +384,6 @@ export function Dialog({
     <dialog
       ref={ref}
       className={`mds-dialog mds-dialog--${size}${nativeModal ? "" : " mds-dialog--fallback"}`}
-      role="dialog"
       aria-modal={open || undefined}
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-description` : undefined}

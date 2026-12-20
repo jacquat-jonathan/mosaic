@@ -165,8 +165,10 @@ function MenuList({
             <button
               key={i}
               type="button"
-              role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-              aria-checked={item.checked}
+              // The role and its state go together, so aria-checked is never set on a plain menuitem.
+              {...(item.checked === undefined
+                ? { role: "menuitem" }
+                : { role: "menuitemcheckbox", "aria-checked": item.checked })}
               aria-haspopup={item.children ? "menu" : undefined}
               aria-expanded={item.children ? sub?.index === i : undefined}
               disabled={item.disabled}

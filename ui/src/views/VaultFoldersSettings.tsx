@@ -97,7 +97,7 @@ function useFolderActions(root: string | null) {
       await saveVaultPreferences(patch);
       if (patch.agents_folder !== undefined && current()) await api.mirrorAgents();
     });
-    if (current() && opener && !opener.closest('[role="dialog"]')) restoreFocus(opener);
+    if (current() && opener && !opener.closest('dialog, [role="dialog"]')) restoreFocus(opener);
   };
   return {
     busy,

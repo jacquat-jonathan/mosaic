@@ -256,6 +256,8 @@ const CsvRow = memo(function CsvRow({
             role="textbox"
             aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
             aria-multiline="true"
+            // Already in the tab order through contentEditable; stated so the textbox role is focusable.
+            tabIndex={0}
             contentEditable
             suppressContentEditableWarning
             spellCheck={false}

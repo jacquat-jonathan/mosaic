@@ -849,7 +849,7 @@ function AgentRules({ root }: { root: string }) {
     });
   };
   return (
-    <section aria-label="Agent folder rules">
+    <section aria-label="Agent folder rules" data-section="agent-folder-rules">
       <p className="mds-hint connection-note">
         <strong>Review changes:</strong> agents' edits, new files and deletions wait for you under AI activity, where
         you see each change and accept or reject it; nothing changes until you do. <strong>Read-only:</strong> agents

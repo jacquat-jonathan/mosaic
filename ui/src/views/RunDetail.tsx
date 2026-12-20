@@ -159,8 +159,8 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                   ["Attempts", String(run.attempts ?? 1)],
                   ...(run.chain_id ? [["Workflow chain", `Depth ${run.chain_depth ?? 0} · ${run.chain_id}`]] : []),
                   ...(warnings ? [["Tool calls", `${warnings} failed ${warnings === 1 ? "call" : "calls"}`]] : []),
-                ].map(([label, value]) => (
-                  <div key={label}>
+                ].map(([label, value], index) => (
+                  <div key={index}>
                     <dt>{label}</dt>
                     <dd>{value}</dd>
                   </div>

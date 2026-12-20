@@ -44,9 +44,9 @@ const BOARD_KEYS = [
   ["⇧F10", "Open the card's menu"],
 ];
 const KEY_TABLES = [
-  { title: "In the file tree", label: "File tree shortcuts", keys: TREE_KEYS },
-  { title: "In the Calendar", label: "Calendar shortcuts", keys: CALENDAR_KEYS },
-  { title: "On the Board", label: "Board shortcuts", keys: BOARD_KEYS },
+  { id: "tree", title: "In the file tree", label: "File tree shortcuts", keys: TREE_KEYS },
+  { id: "calendar", title: "In the Calendar", label: "Calendar shortcuts", keys: CALENDAR_KEYS },
+  { id: "board", title: "On the Board", label: "Board shortcuts", keys: BOARD_KEYS },
 ];
 export function ShortcutsSettings() {
   const custom = useSettings((state) => state.shortcuts);
@@ -174,7 +174,7 @@ export function ShortcutsSettings() {
         </Button>
       )}
       {KEY_TABLES.map((table) => (
-        <Fragment key={table.label}>
+        <Fragment key={table.id}>
           <h3>{table.title}</h3>
           <table className="shortcut-settings-table" aria-label={table.label}>
             <tbody>

@@ -203,7 +203,7 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
         const target = (undoOpener.current as HTMLButtonElement).disabled
           ? (undoOpener.current
               .closest(".mds-change-row")
-              ?.querySelector<HTMLButtonElement>('button[aria-label="File history"]') ??
+              ?.querySelector<HTMLButtonElement>('button[data-focus-target="file-history"]') ??
             undoOpener.current.closest('[role="list"]')?.querySelector<HTMLButtonElement>("button:not(:disabled)"))
           : undoOpener.current;
         target?.focus({ preventScroll: true });
@@ -326,6 +326,7 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
               >
                 <Button
                   aria-label="File history"
+                  data-focus-target="file-history"
                   title="Versions of this file"
                   onClick={(event) => {
                     if (current()) onHistory(version, event.currentTarget);

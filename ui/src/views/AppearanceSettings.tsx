@@ -149,7 +149,13 @@ function ColorThemePicker({ onOpenBuilder }: { onOpenBuilder(): void }) {
       <p className="mds-hint" id={`${id}-hint`}>
         Each palette has light and dark colors. System follows macOS.
       </p>
-      <div className="color-theme-options" role="radiogroup" aria-label="Color theme" aria-describedby={`${id}-hint`}>
+      <div
+        className="color-theme-options"
+        role="radiogroup"
+        aria-label="Color theme"
+        data-focus-target="color-theme"
+        aria-describedby={`${id}-hint`}
+      >
         {COLOR_THEMES.map((palette) => (
           <PaletteOption key={palette.id} palette={palette} name={id} selected={selected === palette.id} />
         ))}
@@ -205,7 +211,7 @@ export function AppearanceSettings() {
               const target =
                 opener && !opener.disabled
                   ? opener
-                  : document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Color theme"] input:checked');
+                  : document.querySelector<HTMLElement>('[data-focus-target="color-theme"] input:checked');
               target?.focus({ preventScroll: false });
             });
           }}

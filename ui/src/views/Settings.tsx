@@ -33,8 +33,9 @@ const CalendarAccounts = lazy(() => import("./calendarAccounts/CalendarAccounts"
 
 type SectionInfo = { id: SettingsSection; label: string; icon: typeof Palette; description: string };
 
-const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
+const SECTION_GROUPS: { id: string; label: string; sections: SectionInfo[] }[] = [
   {
+    id: "personal",
     label: "Personal",
     sections: [
       { id: "appearance", label: "Appearance", icon: Palette, description: "Colors, themes, type and density." },
@@ -42,6 +43,7 @@ const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
     ],
   },
   {
+    id: "vault",
     label: "Vault",
     sections: [
       { id: "vault", label: "Vault folders", icon: FolderOpen, description: "Where daily notes and new files go." },
@@ -61,6 +63,7 @@ const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
     ],
   },
   {
+    id: "app",
     label: "App",
     sections: [
       { id: "workspace", label: "Workspace", icon: PanelsTopLeft, description: "Startup, panels and the left bar." },
@@ -117,7 +120,7 @@ export function Settings() {
             </div>
           )}
           {SECTION_GROUPS.map((group) => (
-            <div key={group.label} className="settings-nav-group">
+            <div key={group.id} className="settings-nav-group">
               <div className="settings-nav-label" aria-hidden="true">
                 {group.label}
               </div>

@@ -32,6 +32,7 @@ import {
   moveRelativeTo,
   moveToSection,
   RAIL_LABELS,
+  sectionTitle,
   sanitizeRail,
   sectionOf,
   setHidden,
@@ -103,7 +104,7 @@ export function railMenu(rawLayout: RailLayout, id?: RailItem): MenuItem[] {
                 action: () => saveRail(moveBy(sanitizeRail(useSettings.getState().rail), id, 1)),
               },
               ...otherSections.map((section) => ({
-                label: `Move to ${section.title}`,
+                label: `Move to ${sectionTitle(section)}`,
                 action: () => saveRail(moveToSection(sanitizeRail(useSettings.getState().rail), id, section.id)),
               })),
             ]
@@ -311,7 +312,7 @@ export function DestinationNavigation() {
             key={section.id}
             // A tab list's name and orientation come with its role, never without it.
             {...(hasTabs
-              ? { role: "tablist", "aria-label": section.title, "aria-orientation": "vertical" as const }
+              ? { role: "tablist", "aria-label": sectionTitle(section), "aria-orientation": "vertical" as const }
               : {})}
             className="destination-group"
             data-rail-section={section.id}

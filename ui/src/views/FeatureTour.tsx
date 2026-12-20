@@ -127,13 +127,13 @@ function TourDialog() {
             <Icon />
           </div>
           <ul>
-            {slide.points.map((point) => (
-              <li key={point}>{point}</li>
+            {slide.points.map((point, index) => (
+              <li key={index}>{point}</li>
             ))}
           </ul>
           <div className="feature-tour-dots" aria-hidden="true">
-            {SLIDES.map((s, index) => (
-              <span key={s.title} data-active={index === step || undefined} />
+            {SLIDES.map((_, index) => (
+              <span key={index} data-active={index === step || undefined} />
             ))}
           </div>
         </div>

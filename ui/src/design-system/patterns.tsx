@@ -131,8 +131,8 @@ export function WorkflowCard({
       <details className="mds-workflow-settings">
         <summary>Workflow settings</summary>
         <dl className="mds-metadata">
-          {metadata.map(({ label, value }) => (
-            <div key={label}>
+          {metadata.map(({ label, value }, index) => (
+            <div key={index}>
               <dt>{label}</dt>
               <dd>{value}</dd>
             </div>

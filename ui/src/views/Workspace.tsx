@@ -214,6 +214,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
         <IconButton
           className="bar-toggle"
           label="More workspace actions"
+          data-focus-target="workspace-actions"
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
@@ -251,6 +252,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
           <IconButton
             className={`bar-toggle workspace-context-toggle ${right ? "active" : ""}`}
             label={right ? "Hide right panel" : "Show right panel"}
+            data-focus-target="right-panel-toggle"
             aria-pressed={right}
             title={`${right ? "Hide" : "Show"} context panel (${shortcutOf("toggle-right")})`}
             onClick={() => useUi.getState().toggleRightPanel()}

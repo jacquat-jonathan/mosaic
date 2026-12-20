@@ -64,8 +64,8 @@ function Context({ id, root }: { id: string; root: string | null }) {
               ["Model", chat.model || "Default"],
               ["Session", chat.session || "Not started"],
               ["Cost", `$${chat.cost.toFixed(2)}`],
-            ].map(([label, value]) => (
-              <div key={label}>
+            ].map(([label, value], index) => (
+              <div key={index}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
               </div>

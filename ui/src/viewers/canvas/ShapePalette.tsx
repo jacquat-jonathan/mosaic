@@ -66,7 +66,7 @@ export function ShapePalette({
   }, [returnFocusRef]);
   const tile = (item: PaletteItem, label: string, picture: React.ReactNode) => (
     <Button
-      key={label}
+      key={JSON.stringify(item)}
       className="palette-tile"
       title={`${label}: click to add, or drag onto the canvas`}
       draggable

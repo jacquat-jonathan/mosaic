@@ -33,6 +33,7 @@ import {
   moveToSection,
   PINNED_ITEMS,
   RAIL_LABELS,
+  sectionTitle,
   renameSection,
   sanitizeRail,
   setHidden,
@@ -96,8 +97,8 @@ export function RailSettings() {
   };
 
   const onRenameSection = async (section: RailSection) => {
-    const title = await useUi.getState().askText({ title: "Rename section", value: section.title });
-    if (!title?.trim() || title.trim() === section.title) return;
+    const title = await useUi.getState().askText({ title: "Rename section", value: sectionTitle(section) });
+    if (!title?.trim() || title.trim() === sectionTitle(section)) return;
     save(renameSection(currentLayout(), section.id, title.trim()));
   };
 
@@ -194,7 +195,7 @@ export function RailSettings() {
           >
             {layout.sections.map((section) => (
               <option key={section.id} value={section.id}>
-                {section.title}
+                {sectionTitle(section)}
               </option>
             ))}
           </select>
@@ -275,7 +276,7 @@ export function RailSettings() {
             <section
               key={section.id}
               className="rail-settings-section"
-              aria-label={section.title}
+              aria-label={sectionTitle(section)}
               data-rail-settings-section={section.id}
               data-drop-target={isDropTarget || undefined}
               data-section-dragging={isDraggingSection || undefined}
@@ -338,7 +339,7 @@ export function RailSettings() {
                     <button
                       type="button"
                       className="rail-settings-section-handle"
-                      aria-label={`Reorder section ${section.title}`}
+                      aria-label={`Reorder section ${sectionTitle(section)}`}
                       title="Drag to reorder section (or press ↑ / ↓)"
                       draggable
                       onKeyDown={(event) => {
@@ -359,16 +360,19 @@ export function RailSettings() {
                       <GripVertical size={14} aria-hidden="true" />
                     </button>
                   )}
-                  <h4>{section.title}</h4>
+                  <h4>{sectionTitle(section)}</h4>
                   <span className="rail-settings-section-count">{section.items.length}</span>
                 </div>
                 <div className="rail-settings-section-actions">
-                  <IconButton label={`Rename section ${section.title}`} onClick={() => void onRenameSection(section)}>
+                  <IconButton
+                    label={`Rename section ${sectionTitle(section)}`}
+                    onClick={() => void onRenameSection(section)}
+                  >
                     <Pencil size={14} aria-hidden="true" />
                   </IconButton>
                   {layout.sections.length > 1 && (
                     <IconButton
-                      label={`Delete section ${section.title}`}
+                      label={`Delete section ${sectionTitle(section)}`}
                       className="rail-settings-delete"
                       title="Delete section (its buttons move to a neighboring section)"
                       onClick={() => save(deleteSection(currentLayout(), section.id))}
@@ -380,12 +384,12 @@ export function RailSettings() {
               </header>
 
               {section.items.length > 0 ? (
-                <ul className="rail-settings-list" aria-label={section.title}>
+                <ul className="rail-settings-list" aria-label={sectionTitle(section)}>
                   {section.items.map((id) => renderRow(id, section.id))}
                 </ul>
               ) : (
                 <p className="rail-settings-empty" data-drop-target={isDropTarget || undefined}>
-                  Drop buttons here to group them in {section.title}.
+                  Drop buttons here to group them in {sectionTitle(section)}.
                 </p>
               )}
             </section>

@@ -79,7 +79,7 @@ export function PropertiesEditor({
             title="Remove this property"
             onClick={(event) => {
               const region = focusRegion(event.currentTarget);
-              if (apply((y) => removeProp(y, p.key))) focusAfterChange(region, "Add property");
+              if (apply((y) => removeProp(y, p.key))) focusAfterChange(region, { target: "add-property" });
             }}
           >
             <X aria-hidden="true" />
@@ -93,7 +93,7 @@ export function PropertiesEditor({
             const region = focusRegion(addButton.current);
             if (apply((y) => setProp(y, key, emptyValue(kind)))) {
               setAdding(false);
-              focusAfterChange(region, key);
+              focusAfterChange(region, { key });
             }
           }}
           onCancel={() => {
@@ -104,7 +104,13 @@ export function PropertiesEditor({
       )}
       {error && <Notice tone="error">{error}</Notice>}
       <div className="props-actions">
-        <Button ref={addButton} className="props-link" aria-label="Add property" onClick={() => setAdding(true)}>
+        <Button
+          ref={addButton}
+          className="props-link"
+          aria-label="Add property"
+          data-focus-target="add-property"
+          onClick={() => setAdding(true)}
+        >
           <Plus aria-hidden="true" /> Add property
         </Button>
         <Button className="props-link" onClick={onEditSource} title="Edit the frontmatter as YAML">
@@ -118,12 +124,18 @@ export function PropertiesEditor({
 function focusRegion(element: HTMLElement | null) {
   return element?.closest(".right-panel, .cm-editor") ?? element?.parentElement;
 }
-function focusAfterChange(region: Element | null | undefined, label: string) {
+/** Focuses the value field labelled with a property's own name (`key`, the person's text), or a
+ *  control marked with `data-focus-target`; failing that, "Add property". */
+function focusAfterChange(region: Element | null | undefined, to: { key: string } | { target: string }) {
   requestAnimationFrame(() => {
-    const fields = [...(region?.querySelectorAll<HTMLElement>("[aria-label]") ?? [])];
+    const marked = [...(region?.querySelectorAll<HTMLElement>("[data-focus-target]") ?? [])];
+    const byTarget = (target: string) => marked.find((field) => field.dataset.focusTarget === target);
     (
-      fields.find((field) => field.getAttribute("aria-label") === label) ??
-      fields.find((field) => field.getAttribute("aria-label") === "Add property")
+      ("key" in to
+        ? [...(region?.querySelectorAll<HTMLElement>("[aria-label]") ?? [])].find(
+            (field) => field.getAttribute("aria-label") === to.key,
+          )
+        : byTarget(to.target)) ?? byTarget("add-property")
     )?.focus();
   });
 }
@@ -232,7 +244,7 @@ function ListField({ items, label, onSet }: { items: string[]; label: string; on
             onClick={(event) => {
               const region = focusRegion(event.currentTarget);
               onSet(items.filter((_, j) => j !== i));
-              focusAfterChange(region, `Add to ${label}`);
+              focusAfterChange(region, { target: `add-to:${label}` });
             }}
           >
             <X aria-hidden="true" />
@@ -242,6 +254,7 @@ function ListField({ items, label, onSet }: { items: string[]; label: string; on
       <input
         className="mds-input props-input props-chip-input"
         aria-label={`Add to ${label}`}
+        data-focus-target={`add-to:${label}`}
         value={draft}
         placeholder="Add…"
         onChange={(e) => setDraft(e.target.value)}

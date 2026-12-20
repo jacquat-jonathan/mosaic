@@ -45,6 +45,16 @@ export const DEFAULT_RAIL: RailLayout = {
   hidden: [],
 };
 
+/** The titles the default sections are stored with. Stored titles are never rewritten. */
+const DEFAULT_SECTION_TITLES: Record<string, string> = { sidebars: "Sidebars", views: "Views" };
+
+/** The title a section shows. A default section whose stored title is still its default shows the
+ *  default title for the interface; any other title is the person's own and shows as it is. */
+export function sectionTitle(section: RailSection): string {
+  const stored = DEFAULT_SECTION_TITLES[section.id];
+  return stored !== undefined && section.title === stored ? stored : section.title;
+}
+
 const ALL: readonly string[] = [...MOVABLE_ITEMS, ...PINNED_ITEMS];
 
 export const isSidebarItem = (id: RailItem): id is SidebarItem => (SIDEBAR_ITEMS as readonly string[]).includes(id);

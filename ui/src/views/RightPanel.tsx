@@ -33,10 +33,10 @@ export function RightPanel() {
             requestAnimationFrame(() => {
               const pane =
                 document.querySelector<HTMLElement>(".pane.focused") ?? document.querySelector<HTMLElement>(".pane");
-              const control = pane?.querySelector<HTMLButtonElement>('[aria-label="Show right panel"]');
+              const control = pane?.querySelector<HTMLButtonElement>('[data-focus-target="right-panel-toggle"]');
               (control?.getClientRects().length
                 ? control
-                : pane?.querySelector<HTMLButtonElement>('[aria-label="More workspace actions"]')
+                : pane?.querySelector<HTMLButtonElement>('[data-focus-target="workspace-actions"]')
               )?.focus();
             });
           }}

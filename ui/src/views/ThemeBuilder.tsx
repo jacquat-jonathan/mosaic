@@ -158,7 +158,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
       </header>
       <ol className="theme-builder-steps" aria-label="Steps">
         {STEPS.map((label, index) => (
-          <li key={label} aria-current={index === step ? "step" : undefined} data-done={index < step || undefined}>
+          <li key={index} aria-current={index === step ? "step" : undefined} data-done={index < step || undefined}>
             <span aria-hidden="true">{index < step ? <Check /> : index + 1}</span>
             {label}
           </li>

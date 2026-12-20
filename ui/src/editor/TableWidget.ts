@@ -940,6 +940,7 @@ export class TableWidget extends WidgetType {
         const button = editorButton(document.createElement("button"));
         button.textContent = text;
         button.setAttribute("aria-label", label);
+        button.dataset.format = command;
         button.title = label;
         button.addEventListener("mousedown", (event) => event.preventDefault());
         button.addEventListener("click", () => formatCells(command));

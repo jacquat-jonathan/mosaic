@@ -87,7 +87,7 @@ export function NoteToolbar({
         }}
       >
         {BLOCKS.map((label, level) => (
-          <option key={label} value={level} title={blockKey(level)}>
+          <option key={level} value={level} title={blockKey(level)}>
             {label}
           </option>
         ))}

@@ -98,8 +98,8 @@ function Context({ name, root }: { name: string; root?: string }) {
               ["Board and calendar", canChangePlanner(agent) ? "Can change" : "Can't change"],
               ["Web", agent.web ? "Can use the web" : "No web access"],
               ["Shell", agent.shell ? "Can run shell commands" : "No shell commands"],
-            ].map(([label, value]) => (
-              <div key={label}>
+            ].map(([label, value], index) => (
+              <div key={index}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
               </div>

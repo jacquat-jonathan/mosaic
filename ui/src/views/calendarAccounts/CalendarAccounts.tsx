@@ -129,6 +129,9 @@ export default function CalendarAccounts() {
     }
     return done;
   };
+  // A dialog gives focus back to the button that opened it. That button is passed in: WebKit on
+  // macOS (the app's WKWebView) doesn't focus a button that is clicked, so the focused element
+  // is not it.
   const ask = (next: Asking, from?: HTMLElement | null) => {
     opener.current = from ?? (document.activeElement as HTMLElement | null);
     setError(null);
@@ -266,7 +269,11 @@ export default function CalendarAccounts() {
               )}
               <div className="calendar-account-actions">
                 {account.status === "needs_credentials" ? (
-                  <Button variant="secondary" disabled={busy || copy} onClick={() => reconnect(account)}>
+                  <Button
+                    variant="secondary"
+                    disabled={busy || copy}
+                    onClick={(event) => reconnect(account, event.currentTarget)}
+                  >
                     Reconnect
                   </Button>
                 ) : (
@@ -343,15 +350,18 @@ export default function CalendarAccounts() {
                         <Button
                           variant="secondary"
                           disabled={busy}
-                          onClick={() => {
+                          onClick={(event) => {
                             const waiting = calendar.needs_confirmation;
                             if (waiting)
-                              ask({
-                                kind: "guard",
-                                calendar: calendar.id,
-                                at: waiting.at,
-                                deletions: waiting.deletions,
-                              });
+                              ask(
+                                {
+                                  kind: "guard",
+                                  calendar: calendar.id,
+                                  at: waiting.at,
+                                  deletions: waiting.deletions,
+                                },
+                                event.currentTarget,
+                              );
                           }}
                         >
                           Review…
@@ -378,7 +388,11 @@ export default function CalendarAccounts() {
           );
         })}
         <div className="calendar-account-actions">
-          <Button variant="secondary" disabled={!overview || busy || copy} onClick={() => ask({ kind: "add" })}>
+          <Button
+            variant="secondary"
+            disabled={!overview || busy || copy}
+            onClick={(event) => ask({ kind: "add" }, event.currentTarget)}
+          >
             Add account…
           </Button>
           {!!overview?.accounts.length && (
@@ -439,7 +453,11 @@ export default function CalendarAccounts() {
               : "Its secret is not in this Mac's Keychain. Google accounts can't sign in until you set the client up again."}
           </p>
           {!overview.google_client.ready && (
-            <Button variant="secondary" disabled={busy} onClick={() => ask({ kind: "client", account: null })}>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={(event) => ask({ kind: "client", account: null }, event.currentTarget)}
+            >
               Set up the client again…
             </Button>
           )}

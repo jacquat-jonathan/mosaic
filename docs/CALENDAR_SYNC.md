@@ -1382,7 +1382,7 @@ before the request is sent. The webview's CSP and capabilities are unchanged.
 Not for agents: there is no MCP tool and no `mosaic` command for calendar accounts, not even
 a read-only status. Connecting, signing in, removing, confirming deletions and listing again
 are a person's decisions, and a status tool alone did not earn its place in the tool list
-(115 tools, 93,820 of 94,200 bytes): its description would not fit without raising the
+(119 tools, 97,773 of 97,970 bytes): its description would not fit without raising the
 budget, to answer a question the person sees in Settings.
 All twenty-three rows in [MCP_COVERAGE.md](MCP_COVERAGE.md) are exclusions.
 

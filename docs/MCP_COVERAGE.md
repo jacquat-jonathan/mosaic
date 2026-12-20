@@ -213,7 +213,7 @@ for an agent must do the same.
   password or a sign-in in the person's browser; removing one, confirming deletions that sync held
   back, listing a calendar again, choosing which calendars sync and which version of an event stays
   are the person's decisions; and an agent must not be able to start a pass. There is no read-only
-  status tool either: the tool list is at 93,820 of its 94,200 bytes, and the state of the
+  status tool either: the tool list is at 97,773 of its 97,970 bytes, and the state of the
   accounts is the person's to see in Settings › Calendar accounts. Agents still read and change
   events with the planner tools: a change to a synced event is sent by the app's next pass, and
   one to an event that is read-only (it has attendees, or someone else organizes it) is refused

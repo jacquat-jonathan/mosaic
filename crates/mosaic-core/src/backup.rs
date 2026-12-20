@@ -17,6 +17,8 @@ use unicode_normalization::UnicodeNormalization;
 
 mod encrypted;
 mod staging;
+#[cfg(test)]
+pub(crate) use encrypted::create_encrypted_quickly;
 pub use encrypted::{
     ENCRYPTED_EXTENSION, MIN_PASSPHRASE_CHARS, Passphrase, create_encrypted, is_encrypted,
     preview_encrypted, restore_encrypted,

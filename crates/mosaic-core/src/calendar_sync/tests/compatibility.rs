@@ -8,7 +8,10 @@
 use super::fixtures::{on_day, values};
 use super::{Bench, actions, connect, timed};
 use crate::calendar_sync::testing::{HOST, MemorySecrets};
-use crate::planner::{PlannerService, SCHEMA_VERSION, SYNC_SCHEMA_VERSION, SyncAction};
+use crate::calendar_sync::{AskedBy, SyncOutcome};
+use crate::planner::{
+    PlannerService, SCHEMA_VERSION, SYNC_SCHEMA_VERSION, SyncAccountStatus, SyncAction,
+};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -448,6 +451,82 @@ fn a_vault_restored_from_a_backup_keeps_its_calendars_but_syncs_only_when_told_t
     // The original is untouched by all this and keeps syncing.
     assert!(bench.planner.sync_in_home_vault().unwrap());
     assert!(actions(&bench.sync()).is_empty());
+}
+
+#[test]
+fn a_vault_restored_from_an_encrypted_backup_on_another_mac_asks_for_the_password_and_imports_nothing_twice()
+ {
+    let (bench, vault, support, alpha) = identified();
+    let out = tempfile::tempdir().unwrap();
+    let out_dir = std::fs::canonicalize(out.path()).unwrap();
+    let (bundle, restored_to) = (
+        out_dir.join("vault.mosaic-backup.age"),
+        out_dir.join("restored"),
+    );
+    let passphrase = || crate::backup::Passphrase::new("correct horse battery staple".into());
+    let manifest = crate::backup::create_encrypted_quickly(
+        &vault,
+        &bundle,
+        support.path(),
+        crate::backup::BackupOptions::default(),
+        &passphrase(),
+    )
+    .unwrap();
+    assert!(manifest.encrypted);
+    crate::backup::restore_encrypted(&bundle, &restored_to, support.path(), false, &passphrase())
+        .unwrap();
+
+    // On this Mac, whose Keychain still has the password, the restored vault is a copy: it has
+    // the account and sends nothing on its own.
+    let here = mosaic_at(&bench, &restored_to);
+    assert_eq!(here.planner.sync_accounts().unwrap().len(), 1);
+    assert_does_not_sync(&here);
+    drop(here);
+
+    // On another Mac: the Keychain is not in the backup.
+    let there = Bench {
+        planner: PlannerService::new(Some(restored_to.clone())),
+        server: bench.server.clone(),
+        secrets: MemorySecrets::default(),
+        account: bench.account.clone(),
+        clock: super::TestClock::new(),
+        vault: None,
+        tokens: crate::calendar_sync::oauth::TokenCache::new(),
+    };
+    there.server.take_requests();
+    let pass = || there.pass_as_the_app(crate::calendar_sync::SyncMode::Apply, AskedBy::Schedule);
+    assert_eq!(pass().outcome, SyncOutcome::VaultCopy);
+    // Chosen to sync from there, it asks for the password (Reconnect) before it asks anything
+    // of the server.
+    there.planner.sync_adopt_vault().unwrap();
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
+    let stored = || there.planner.sync_accounts().unwrap().remove(0);
+    assert_eq!(stored().status, SyncAccountStatus::NeedsCredentials);
+    assert_eq!(
+        stored().status_detail.as_deref(),
+        Some(crate::calendar_sync::caldav::PASSWORD_MISSING)
+    );
+    assert!(there.server.requests().is_empty());
+    assert_eq!(bench.remote_titles("work"), ["Alpha"]);
+
+    // The password entered there: the same account, and nothing comes in twice.
+    super::block_on(crate::calendar_sync::caldav::update_password(
+        &there.planner,
+        &there.secrets,
+        there.server.network(),
+        &there.account.id,
+        super::PASSWORD,
+    ))
+    .unwrap();
+    assert_eq!(stored().status, SyncAccountStatus::Active);
+    assert_eq!(stored().id, bench.account.id);
+    there.sync();
+    assert_eq!(there.events().len(), 1);
+    assert_eq!(there.by_id(&alpha).title, "Alpha (edited before the copy)");
+    assert_eq!(
+        bench.remote_titles("work"),
+        ["Alpha (edited before the copy)"]
+    );
 }
 
 #[test]

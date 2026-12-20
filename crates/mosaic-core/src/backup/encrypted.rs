@@ -516,5 +516,18 @@ pub fn restore_encrypted(
     })
 }
 
+/// [`create_encrypted`] at a low scrypt cost, for tests elsewhere in the crate that need a
+/// sealed bundle quickly. `create_encrypted` itself always uses `WORK_FACTOR`.
+#[cfg(test)]
+pub(crate) fn create_encrypted_quickly(
+    root: &Path,
+    destination: &Path,
+    support: &Path,
+    options: BackupOptions,
+    passphrase: &Passphrase,
+) -> Result<Manifest> {
+    create_sealed(root, destination, support, options, passphrase, 10)
+}
+
 #[cfg(test)]
 mod tests;

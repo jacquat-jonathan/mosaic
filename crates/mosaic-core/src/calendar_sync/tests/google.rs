@@ -87,6 +87,7 @@ again_with_a_google_account!(safety:
     an_event_put_in_the_trash_while_its_change_is_being_sent_stays_there,
     what_is_changed_in_mosaic_while_a_pass_runs_is_sent_by_the_next_and_is_no_conflict,
     a_provider_whose_parts_never_end_is_stopped_and_nothing_is_concluded,
+    a_pass_that_fails_for_a_calendar_leaves_when_it_last_worked_alone,
 );
 
 again_with_a_google_account!(property:

@@ -126,6 +126,13 @@ fn options<'input>() -> roxmltree::ParsingOptions<'input> {
     }
 }
 
+/// An answer's body as XML, read the one way every answer is: no document type (so no
+/// entities of the sender's making, none read from elsewhere), and no more nodes than the
+/// largest answer Mosaic accepts could honestly hold.
+pub(super) fn document(body: &str) -> Result<roxmltree::Document<'_>, roxmltree::Error> {
+    roxmltree::Document::parse_with_options(body, options())
+}
+
 fn is(node: roxmltree::Node<'_, '_>, namespace: &str, name: &str) -> bool {
     node.is_element()
         && node.tag_name().name() == name
@@ -147,8 +154,7 @@ fn status_code(line: &str) -> Option<u16> {
 /// Reads a `DAV:multistatus` document. Anything else, or a document that is cut short, is an
 /// error: an answer that can't be read completely says nothing.
 pub(super) fn multistatus(body: &str) -> Result<MultiStatus, String> {
-    let document = roxmltree::Document::parse_with_options(body, options())
-        .map_err(|_| "the answer is not complete XML".to_string())?;
+    let document = document(body).map_err(|_| "the answer is not complete XML".to_string())?;
     let root = document.root_element();
     if !is(root, DAV, "multistatus") {
         return Err("the answer is not a WebDAV multistatus".into());
@@ -226,7 +232,7 @@ pub(super) fn multistatus(body: &str) -> Result<MultiStatus, String> {
 /// The `DAV:href` inside the precondition `name` of a `DAV:error` body, if the body is one. A
 /// server names the event that is in the way of a new one like this (`no-uid-conflict`).
 pub(super) fn error_href(body: &str, namespace: &str, name: &str) -> Option<String> {
-    let document = roxmltree::Document::parse_with_options(body, options()).ok()?;
+    let document = document(body).ok()?;
     document
         .descendants()
         .find(|node| is(*node, namespace, name))?
@@ -238,7 +244,7 @@ pub(super) fn error_href(body: &str, namespace: &str, name: &str) -> Option<Stri
 
 /// Whether a `DAV:error` body names the precondition `name`.
 pub(super) fn error_names(body: &str, namespace: &str, name: &str) -> bool {
-    roxmltree::Document::parse_with_options(body, options())
+    document(body)
         .is_ok_and(|document| document.descendants().any(|node| is(node, namespace, name)))
 }
 
@@ -289,6 +295,26 @@ END:VCALENDAR]]></CAL:calendar-data></prop><status>HTTP/1.1 200 OK</status></pro
 <!DOCTYPE d [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <d:multistatus xmlns:d="DAV:"><d:response><d:href>&xxe;</d:href></d:response></d:multistatus>"#;
         assert!(multistatus(external).is_err());
+        // The same for every other body that is read as XML: a refusal's precondition, and the
+        // reason a server gives for one.
+        let refusal = r#"<?xml version="1.0"?>
+<!DOCTYPE d [<!ENTITY where "/cal/a.ics">]>
+<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><c:no-uid-conflict><d:href>&where;</d:href></c:no-uid-conflict></d:error>"#;
+        assert_eq!(error_href(refusal, CALDAV, "no-uid-conflict"), None);
+        assert!(!error_names(refusal, CALDAV, "no-uid-conflict"));
+        assert!(document(refusal).is_err());
+        let plain = refusal
+            .replace("&where;", "/cal/a.ics")
+            .replace("<!DOCTYPE d [<!ENTITY where \"/cal/a.ics\">]>\n", "");
+        assert_eq!(
+            error_href(&plain, CALDAV, "no-uid-conflict").as_deref(),
+            Some("/cal/a.ics")
+        );
+        let wide = format!(
+            "<d:multistatus xmlns:d=\"DAV:\">{}</d:multistatus>",
+            "<d:x/>".repeat(MAX_NODES as usize + 1)
+        );
+        assert!(document(&wide).is_err());
         assert!(
             multistatus(r#"<d:multistatus xmlns:d="DAV:"><d:response/></d:multistatus>"#).is_err()
         );

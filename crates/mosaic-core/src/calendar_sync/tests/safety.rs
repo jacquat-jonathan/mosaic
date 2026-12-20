@@ -1445,3 +1445,40 @@ pub(super) fn a_provider_whose_parts_never_end_is_stopped_and_nothing_is_conclud
     bench.sync();
     assert_eq!(bench.events().len(), 5);
 }
+
+#[test]
+pub(super) fn a_pass_that_fails_for_a_calendar_leaves_when_it_last_worked_alone() {
+    let bench = Bench::with(|server| {
+        server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    });
+    bench.sync();
+    let worked = bench.calendar("work").last_sync_at;
+    assert!(worked.is_some());
+    let mine = bench.create_in(
+        "work",
+        timed(
+            "Mine",
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "Europe/Zurich",
+        ),
+    );
+    bench.clock.advance(chrono::Duration::hours(1));
+    bench.server.fail_next(
+        Some("REPORT"),
+        crate::calendar_sync::testing::Fault::Status(500, None),
+    );
+    bench.run(crate::calendar_sync::SyncMode::Apply);
+    assert_eq!(bench.remote_titles("work"), ["Alpha"]);
+    // Neither "never synced" (the next pass would only pull) nor "just synced" (the count of
+    // refused passes behind `cannot_read_changes` starts after it).
+    assert_eq!(bench.calendar("work").last_sync_at, worked);
+    bench.clock.advance(chrono::Duration::hours(7));
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushCreate, "Mine".to_string())]
+    );
+    assert_eq!(bench.remote_titles("work"), ["Alpha", "Mine"]);
+    assert_ne!(bench.calendar("work").last_sync_at, worked);
+    assert_eq!(bench.by_id(&mine.id).title, "Mine");
+}

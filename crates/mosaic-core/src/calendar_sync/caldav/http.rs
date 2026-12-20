@@ -144,7 +144,7 @@ fn reasons(body: &str, fields: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
         walk(&value, fields, 0, &mut found);
-    } else if let Ok(document) = roxmltree::Document::parse(body) {
+    } else if let Ok(document) = super::xml::document(body) {
         found.extend(
             document
                 .descendants()

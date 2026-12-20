@@ -748,8 +748,9 @@ that must be within `origins` and pass the network rules (public addresses only)
 read up to 64 KB and never logged; of an error only the `error` code is looked at:
 `invalid_grant` (the code or refresh token is no good), `invalid_client` and
 `unauthorized_client` (the client id or secret was refused), 429 and 503 (busy, with
-`Retry-After`). A service's numbered code is read from the first number of `error_codes` only;
-the description is never read. Revoking sends the token in the form body, never in the address.
+`Retry-After`). A service's numbered code is read from the first number of `error_codes` only
+(`error_codes` in any other shape is no code, and the `error` is read as usual); the
+description is never read. Revoking sends the token in the form body, never in the address.
 
 **Signing requests** (`OAuthBearer`, an `Authorizer` like `BasicAuth`):
 

@@ -54,8 +54,9 @@ struct Answer {
 struct Failure {
     error: Option<String>,
     /// A service's numbered codes for the error (Microsoft's `AADSTS` numbers); only the
-    /// first is read.
-    error_codes: Option<Vec<u64>>,
+    /// first is read. Kept as any JSON: a shape other than a list of numbers is read as no code,
+    /// so it can't turn a known `error` (Google's `invalid_grant`) into an unreadable answer.
+    error_codes: Option<serde_json::Value>,
 }
 
 /// Sends `form` to `endpoint`. Returns the status and the answer's text.
@@ -138,8 +139,8 @@ fn granted(status: u16, body: &str) -> Result<Granted, TokenError> {
             let number = failure
                 .as_ref()
                 .and_then(|failure| failure.error_codes.as_ref())
-                .and_then(|codes| codes.first())
-                .and_then(|code| u32::try_from(*code).ok());
+                .and_then(|codes| codes.as_array()?.first()?.as_u64())
+                .and_then(|code| u32::try_from(code).ok());
             let code = failure
                 .and_then(|failure| failure.error)
                 .unwrap_or_default();
@@ -305,10 +306,22 @@ mod tests {
                 "{body}"
             );
         }
-        // Codes that aren't numbers make the answer unreadable, as any malformed one.
-        assert_eq!(
-            error(400, r#"{"error":"invalid_grant","error_codes":["65001"]}"#),
-            Some(TokenError::Refused(None))
-        );
+        // Codes in any other shape are no code: the `error` is still read.
+        for body in [
+            r#"{"error":"invalid_grant","error_codes":["65001"]}"#,
+            r#"{"error":"invalid_grant","error_codes":65001}"#,
+            r#"{"error":"invalid_grant","error_codes":null}"#,
+            r#"{"error":"invalid_grant","error_codes":{"first":65001}}"#,
+            r#"{"error":"invalid_grant","error_codes":[-1]}"#,
+            r#"{"error":"invalid_grant","error_codes":[1.5]}"#,
+        ] {
+            assert_eq!(
+                error(400, body),
+                Some(TokenError::InvalidGrant(None)),
+                "{body}"
+            );
+        }
+        // An answer that isn't JSON at all is still unreadable.
+        assert_eq!(error(400, "not json"), Some(TokenError::Refused(None)));
     }
 }

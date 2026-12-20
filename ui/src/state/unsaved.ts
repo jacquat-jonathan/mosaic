@@ -3,13 +3,13 @@
 // window of its own does the same for its one note when the window closes.
 
 import { api, onQuitRequested } from "../ipc/api";
-import { leaveAllDrafts } from "./drafts";
+import { hasDrafts, leaveAllDrafts } from "./drafts";
 import { forgetJournaled, journalNow } from "./journal";
 import { useUi } from "./ui";
 import { useWorkspace } from "./workspace";
 import { FLUSH_MS, unsavedPaths } from "./buffers";
 import { isNoteWindow, useNoteWindows } from "../noteWindow";
-import { msg, t, tn, type MessageKey } from "../i18n";
+import { msg, t, tc, tn, type MessageKey } from "../i18n";
 
 /** Quitting the app, switching vaults, closing a note's own window, or reloading for a new language. */
 export type Leaving = "quit" | "switch" | "window" | "language";
@@ -26,7 +26,10 @@ const LEAVING: Record<Leaving, { lost: MessageKey; confirm: MessageKey; keep?: M
 };
 
 /** Saves what can be saved (waiting at most `FLUSH_MS`), then asks about the rest. False: stay. */
-export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
+export async function leaveWorkspace(leaving: Leaving, mayAsk: () => boolean = () => true): Promise<boolean> {
+  // `mayAsk` is told before any question; false (a language change that gave up waiting) leaves
+  // everything as it is, journal included, and asks nothing.
+  if (hasDrafts() && !mayAsk()) return false;
   if (!(await leaveAllDrafts())) return false;
   const workspace = useWorkspace.getState();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,9 +44,11 @@ export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
   // What saved meanwhile leaves the journal now, before the vault is left.
   journalNow();
   if (!unsaved.length) return true;
+  if (!mayAsk()) return false;
   // The question is in this window: a note window behind the others comes forward with it.
   if (isNoteWindow()) void api.raiseWindow().catch(() => {});
-  const names = unsaved.map((path) => `“${path.split("/").pop()}”`);
+  // Quoted by a phrase of its own, so a translation can use its own quotation marks.
+  const names = unsaved.map((path) => tc("a file name in a list", "“{name}”", { name: path.split("/").pop() }));
   const listed =
     names.length > 3
       ? tn(names.length - 3, "{list} and {count} more", "{list} and {count} more", {

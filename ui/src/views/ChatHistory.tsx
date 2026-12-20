@@ -9,7 +9,7 @@ import { useWorkspace } from "../state/workspace";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { viewPath } from "./specialTabs";
 import "./chatHistory.css";
-import { msg, t, type MessageKey } from "../i18n";
+import { msg, t, type MessageKey, tc } from "../i18n";
 
 export function ChatHistoryPage() {
   const root = useChat((state) => state.root);
@@ -106,9 +106,9 @@ function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null>
             {list.map((chat) => {
               const status =
                 chat.run !== null
-                  ? t("Running")
+                  ? tc("chat status", "Running")
                   : chat.items.at(-1)?.kind === "error"
-                    ? t("Failed")
+                    ? tc("chat status", "Failed")
                     : chat.noMosaic
                       ? t("Tools disconnected")
                       : null;

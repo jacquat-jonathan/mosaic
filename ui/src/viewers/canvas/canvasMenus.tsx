@@ -38,7 +38,7 @@ import {
   type TaskPair,
 } from "./canvasModel";
 import type { CanvasState, EditDoc } from "./canvasState";
-import { t, tn } from "../../i18n";
+import { t, tn, tc } from "../../i18n";
 
 // The card and connection context menus. They build their items from an explicit set of actions
 // (CanvasMenuActions) that CanvasFlow puts together from its own functions and its hooks'.
@@ -517,7 +517,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: t("Start"),
+      label: tc("the start of an arrow", "Start"),
       children: ENDS.map((x) => ({
         label: x.label,
         checked: fromEnd === x.name,
@@ -525,7 +525,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: t("End"),
+      label: tc("the end of an arrow", "End"),
       children: ENDS.map((x) => ({
         label: x.label,
         checked: toEnd === x.name,

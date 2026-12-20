@@ -5,7 +5,9 @@ import type { Locator, Page } from "@playwright/test";
 // t(): `⟦Ŏƥéń ƒőĺđéŕ…·····⟧`. Text that bypasses it stands out as plain English. This walks the main
 // views in Pseudo and fails on any plain English word, except:
 // - what the person wrote: elements marked `data-user-content`, the editor's text, rendered Markdown
-//   and diagrams;
+//   and diagrams, and the tooltip of an element marked `data-user-label` (a tree row's or tab's
+//   path; counted, `USER_LABEL` in ui/src/i18n/hardcoded.test.ts), with its accessible name only
+//   when that is its own `data-user-content` text; its other text and its placeholder are read;
 // - what stays English by decision: elements marked `data-untranslated` (release notes, install
 //   paths), code samples and commands (`code`, `pre`, `kbd`), Excalidraw's own interface;
 // - names, file formats and key names (ALLOWED).
@@ -48,9 +50,22 @@ async function plainEnglish(page: Page): Promise<string[]> {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode())
       if (shown(node.parentElement)) parts.push(node.textContent ?? "");
+    /** The person's own text that an element shows: its `data-user-content` text. */
+    const ownText = (element: Element) =>
+      (element.matches("[data-user-content]") ? [element] : [...element.querySelectorAll("[data-user-content]")])
+        .map((part) => part.textContent ?? "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
     for (const element of document.body.querySelectorAll("[aria-label], [title], [placeholder]")) {
       if (!shown(element)) continue;
-      for (const name of ["aria-label", "title", "placeholder"]) parts.push(`\n${element.getAttribute(name) ?? ""}\n`);
+      const userLabel = element.matches("[data-user-label]");
+      for (const name of ["aria-label", "title", "placeholder"]) {
+        const value = element.getAttribute(name) ?? "";
+        // A path as the tooltip, or an accessible name that only repeats the person's own text.
+        if (userLabel && (name === "title" || (name === "aria-label" && value.trim() === ownText(element)))) continue;
+        parts.push(`\n${value}\n`);
+      }
     }
     return parts.join("");
   }, SKIPPED);

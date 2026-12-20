@@ -32,7 +32,7 @@ import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 import { ReminderPicker } from "./ReminderPicker";
 import { sessionGeneration } from "../../state/vaultSession";
-import { t, tn } from "../../i18n";
+import { t, tn, tc } from "../../i18n";
 
 /** The editor's unsaved edits, while it has some. */
 export interface TaskDraft {
@@ -707,7 +707,7 @@ export function TaskEditor({
               <Button
                 className="task-editor-subtask-title"
                 aria-label={child.title}
-                title={child.status === "done" ? t("Completed") : undefined}
+                title={child.status === "done" ? tc("subtask status", "Completed") : undefined}
                 disabled={disabled || !onSelect}
                 onClick={() => onSelect?.(child.id)}
               >

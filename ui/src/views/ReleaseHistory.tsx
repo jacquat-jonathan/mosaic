@@ -7,7 +7,7 @@ import { useUpdateFlow } from "../state/updates";
 import { ReleaseNotes } from "./AboutSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./releaseHistory.css";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 
 const RELEASES_URL = "https://github.com/jacquat-jonathan/mosaic/releases";
 
@@ -72,7 +72,7 @@ function ReleaseHistoryDialog() {
               {t("Releases on GitHub")}
             </Button>
             <Button variant="primary" onClick={hideReleaseHistory}>
-              {t("Done")}
+              {tc("button that closes the dialog", "Done")}
             </Button>
           </>
         }
@@ -109,9 +109,13 @@ function ReleaseHistoryDialog() {
                   releases={shown}
                   tag={(release) =>
                     release.version === installed ? (
-                      <Badge className="release-installed">{t("Installed")}</Badge>
+                      <Badge className="release-installed">
+                        {tc("badge on the release that is installed", "Installed")}
+                      </Badge>
                     ) : newer.has(release.version) ? (
-                      <Badge className="release-available">{t("Available")}</Badge>
+                      <Badge className="release-available">
+                        {tc("badge on a release that can be installed", "Available")}
+                      </Badge>
                     ) : null
                   }
                 />

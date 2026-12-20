@@ -24,8 +24,8 @@ export function resetTrashUndo() {
   copyMentioned = false;
 }
 
-/** The item's name in quotes, for one path. */
-const quoted = (path: string) => `“${displayName({ name: baseName(path), kind: kindOf(path) })}”`;
+/** The item's name, for one path. The sentence around it puts it in quotes, so a translation can use its own. */
+const nameOf = (path: string) => displayName({ name: baseName(path), kind: kindOf(path) });
 
 /** Whole sentences, joined the way the messages always were. */
 const sentences = (...parts: (string | null)[]) => parts.filter(Boolean).join(" ");
@@ -41,13 +41,13 @@ const leftText = (left: FailedLink[]) =>
   left.length === 0
     ? null
     : left.length === 1
-      ? t("{name} stayed: {error}.", { name: quoted(left[0].path), error: left[0].error })
+      ? t("“{name}” stayed: {error}.", { name: nameOf(left[0].path), error: left[0].error })
       : tn(
           left.length,
-          "{count} item stayed (the first, {name}: {error}).",
-          "{count} items stayed (the first, {name}: {error}).",
+          "{count} item stayed (the first, “{name}”: {error}).",
+          "{count} items stayed (the first, “{name}”: {error}).",
           {
-            name: quoted(left[0].path),
+            name: nameOf(left[0].path),
             error: left[0].error,
           },
         );
@@ -56,8 +56,8 @@ const leftText = (left: FailedLink[]) =>
 const movedText = (paths: string[], again: boolean) =>
   paths.length === 1
     ? again
-      ? t("Moved {name} to the Trash again.", { name: quoted(paths[0]) })
-      : t("Moved {name} to the Trash.", { name: quoted(paths[0]) })
+      ? t("Moved “{name}” to the Trash again.", { name: nameOf(paths[0]) })
+      : t("Moved “{name}” to the Trash.", { name: nameOf(paths[0]) })
     : again
       ? tn(paths.length, "Moved {count} item to the Trash again.", "Moved {count} items to the Trash again.")
       : tn(paths.length, "Moved {count} item to the Trash.", "Moved {count} items to the Trash.");
@@ -118,7 +118,7 @@ export async function undoTrash(operation: number, tabs: string[]) {
     useUi.getState().showMessage({
       text: sentences(
         back.length === 1
-          ? t("Brought back {name}.", { name: quoted(back[0]) })
+          ? t("Brought back “{name}”.", { name: nameOf(back[0]) })
           : tn(back.length, "Brought back {count} item.", "Brought back {count} items."),
         copy,
         skipped,

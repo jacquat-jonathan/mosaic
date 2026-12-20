@@ -230,6 +230,32 @@ What these checks do not cover:
   calendar deletion guard's list of held deletions relies on the dialog body to scroll. The proper
   fix, a focusable, named scroll region on every dialog body, is a design-system follow-up.
 
+## Interface text checks
+
+Every piece of interface text goes through `t`, `tn`, `tc`, `tnc`, `tx`, `msg` or `msgc` (`ui/src/i18n`).
+Three checks hold that in the unit job:
+
+- `ui/src/i18n/keys.test.ts`: `ui/scripts/i18n-extract.mjs` collects every literal passed to those
+  functions into `ui/src/i18n/keys.ts` and `ui/i18n-locations.json`, which must be up to date, and
+  refuses fragments, missing placeholder values and tags without renderers. It also refuses a plural
+  with a `Translator:` note used at more than one place: those places would share one translation,
+  so each needs its own context (`tnc`).
+- tsc: `t`, `tc`, `tn` and `tnc` accept only text that `keys.ts` holds or a `msg` value, so a literal
+  kept in a variable that no call extracts is a type error.
+- `ui/src/i18n/hardcoded.test.ts`: the static gate `ui/scripts/i18n-hardcoded.mjs` refuses interface
+  literals outside those functions (JSX text, text props, messages, label objects, hand-built DOM,
+  quotation marks around a value, a label table of the same file shown without `t`). The test pins
+  the exact number of `i18n-ignore: <reason>` markers, of `data-untranslated` and `data-user-label`
+  elements (which the pseudo-locale E2E skips), the paths it skips (`NOT_INTERFACE`), the i18n files
+  it skips (`I18N_MACHINERY`, shared with the extractor) and the props, callees, object keys and DOM
+  names it reads as text, so none can change unseen.
+
+What these checks do not cover: text a helper returns or throws and a caller shows; literals held in
+arrays, tuples or variables before they reach the screen; a `msg` value rendered or concatenated
+without `t` when its table comes from another file (a `msgc` key would show its context). Those
+are found by review and by the pseudo-locale E2E (`ui/e2e/i18n-pseudo.spec.ts`), which marks
+every translated string and reports visible text without the mark.
+
 ## Integration with other architecture PRs
 
 Keep the native-smoke lane from 09, exact toolchain setup from 12, and release preflight from 13

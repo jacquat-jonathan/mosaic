@@ -700,7 +700,7 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     for (title, entries) in LAYOUT {
         let submenu = match title_id(title) {
             Some(id) => {
-                let submenu = Submenu::new(app, text(id, *title), true)?;
+                let submenu = Submenu::new(app, text(id, title), true)?;
                 labelled.insert(id, TextItem::Menu(submenu.clone()));
                 submenu
             }

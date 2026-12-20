@@ -81,9 +81,10 @@ export function SimilarNotes({ path, root, revision }: { path: string; root: str
       )}
       {open &&
         notes?.map((note) => (
-          <div key={note.path} className="backlink similar-note" data-user-content>
+          <div key={note.path} className="backlink similar-note">
             <Button
               className="detail-link backlink-source"
+              data-user-label
               title={note.path}
               onClick={(event) =>
                 void useWorkspace
@@ -92,7 +93,7 @@ export function SimilarNotes({ path, root, revision }: { path: string; root: str
                   .catch((cause) => current() && setProblem(errorMessage(cause)))
               }
             >
-              {note.title}
+              <span data-user-content>{note.title}</span>
               {note.linked && (
                 <>
                   {" "}

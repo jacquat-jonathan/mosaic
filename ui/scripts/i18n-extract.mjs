@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Collects the interface's text: the literal arguments of t, tn, tc, tx, msg and msgc (ui/src/i18n)
+// Collects the interface's text: the literal arguments of t, tn, tc, tnc, tx, msg and msgc (ui/src/i18n)
 // in every source file, checks each call, and writes
 //   ui/src/i18n/keys.ts        the keys, as types only (nothing reaches the bundle);
 //   ui/i18n-locations.json     every place each key is used, for translators (never shipped).
@@ -16,7 +16,7 @@ export const KEYS_FILE = join(SRC, 'i18n/keys.ts');
 export const LOCATIONS_FILE = join(UI, 'i18n-locations.json');
 const CONTEXT = '\u0004';
 const PLURAL = '\u0005';
-export const FUNCTIONS = ['t', 'tn', 'tc', 'tx', 'msg', 'msgc'];
+export const FUNCTIONS = ['t', 'tn', 'tc', 'tnc', 'tx', 'msg', 'msgc'];
 
 /** Lower-case keys allowed without a context: units and the like. */
 export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 'x', 'or', 'and', 'vs.', 'and {count} more']);
@@ -159,14 +159,18 @@ export function extractFile(code, file) {
         problems.push(`${where}: ${fn}(): ${why}`);
       };
       const place = { file, line, component: enclosing(path) ?? undefined, comment: nearbyComment(path) };
-      const withContext = fn === 'tc' || fn === 'msgc';
+      const withContext = fn === 'tc' || fn === 'msgc' || fn === 'tnc';
+      const isPlural = fn === 'tn' || fn === 'tnc';
       const context = withContext ? literal(args[0]) : null;
       if (withContext && context === null) return problem('the context must be a string literal');
-      const textArgs = fn === 'tn' ? [args[1], args[2]] : [withContext ? args[1] : args[0]];
-      const valuesArg = fn === 'tn' ? args[3] : fn === 'tx' ? args[2] : withContext ? args[2] : args[1];
+      // tn(count, one, other, values), tnc(context, count, one, other, values).
+      const textArgs = fn === 'tn' ? [args[1], args[2]] : fn === 'tnc' ? [args[2], args[3]] : [withContext ? args[1] : args[0]];
+      const valuesArg = fn === 'tn' ? args[3] : fn === 'tnc' ? args[4] : fn === 'tx' ? args[2] : withContext ? args[2] : args[1];
       const texts = textArgs.map(literals);
       if (texts.some((t) => t === null)) {
-        // A branded MessageKey from msg()/msgc(): extracted where it was written.
+        // A branded MessageKey from msg()/msgc(): extracted where it was written. A literal held in a
+        // variable (`const label = "Save"; t(label)`) is not read here; tsc refuses it unless keys.ts
+        // holds it (`Key` in ui/src/i18n/index.ts), so no text reaches the screen unextracted.
         const arg = textArgs[0];
         if ((fn === 't' || fn === 'tc') && texts[0] === null && arg && arg.type !== 'TemplateLiteral' && arg.type !== 'StringLiteral') return;
         return problem('the text must be a string literal (whole sentences, extracted as written)');
@@ -175,11 +179,11 @@ export function extractFile(code, file) {
         const bad = fragmentProblem(text, withContext);
         if (bad) problem(`“${text}” ${bad}`);
         const names = placeholders(text);
-        if (fn === 'tn') names.delete('count');
+        if (isPlural) names.delete('count');
         const given = objectKeys(valuesArg);
         if (names.size && !valuesArg && fn !== 'msg' && fn !== 'msgc') problem(`“${text}” has {${[...names].join('}, {')}} but no values`);
-        if (!names.size && valuesArg && fn !== 'tn') problem(`“${text}” has no placeholder but values were given`);
-        if (given && names.size && fn !== 'tn' && texts.flat().length === 1) {
+        if (!names.size && valuesArg && !isPlural) problem(`“${text}” has no placeholder but values were given`);
+        if (given && names.size && !isPlural && texts.flat().length === 1) {
           const missing = [...names].filter((n) => !given.includes(n));
           const extra = given.filter((n) => !names.has(n));
           if (missing.length || extra.length) problem(`“${text}”: placeholders {${[...names].join(', ')}} but values {${given.join(', ')}}`);
@@ -191,25 +195,41 @@ export function extractFile(code, file) {
             problem(`“${text}”: tags <${used.join('>, <')}> but renderers ${renderers.join(', ') || 'none'}`);
         }
       }
-      if (fn === 'tn') {
+      if (isPlural) {
         const [[one], [other]] = texts;
-        found.push({ key: `${one}${PLURAL}${other}`, plural: { one, other }, place });
+        found.push({ key: `${context === null ? '' : `${context}${CONTEXT}`}${one}${PLURAL}${other}`, plural: { one, other }, place });
       } else for (const text of texts[0]) found.push({ key: withContext ? `${context}${CONTEXT}${text}` : text, place });
     },
   });
   return { found, problems };
 }
 
+/**
+ * The i18n module's machinery, which holds no interface text: neither the extractor nor the gate
+ * (i18n-hardcoded.mjs) reads these. Any other file in src/i18n/ is read like the rest of the app
+ * (apply.ts and listen.ts show the language change's questions and notices); a new file there is
+ * read unless it is added here, and hardcoded.test.ts pins this list.
+ */
+export const I18N_MACHINERY = Object.freeze([
+  'src/i18n/catalogue.ts',
+  'src/i18n/format.ts',
+  'src/i18n/index.ts',
+  'src/i18n/keys.ts',
+  'src/i18n/languages.ts',
+  'src/i18n/loader.ts',
+  'src/i18n/pseudo.ts',
+]);
+/** The path of a source file as the lists above write it: `src/…`, with forward slashes. */
+export const uiPath = (path) => relative(UI, path).split('\\').join('/');
+
 /** Reads every source file: the sorted keys, their places, and the problems. */
-/** The i18n module's own files that show text: the language change's questions and notices. */
-export const I18N_INTERFACE = new Set(['src/i18n/apply.ts', 'src/i18n/listen.ts']);
 
 export function extract(files = sourceFiles()) {
   const keys = new Map();
   const problems = [];
   for (const path of files) {
-    const file = relative(UI, path).split('\\').join('/');
-    if (file.startsWith('src/i18n/') && !I18N_INTERFACE.has(file)) continue;
+    const file = uiPath(path);
+    if (I18N_MACHINERY.includes(file)) continue;
     const result = extractFile(readFileSync(path, 'utf8'), file);
     problems.push(...result.problems);
     for (const { key, plural, place } of result.found) {
@@ -218,7 +238,25 @@ export function extract(files = sourceFiles()) {
       keys.set(key, entry);
     }
   }
+  problems.push(...sharedPlurals(keys));
   return { keys: new Map([...keys].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), problems };
+}
+
+/**
+ * A plural with a `Translator:` note used at more than one place: the places share one translation,
+ * and the note speaks for one of them. A plural slotted into a sentence must agree with it, so
+ * each place needs its own key: tnc() with a context that names the sentence.
+ */
+export function sharedPlurals(keys) {
+  const problems = [];
+  for (const [key, { plural, places }] of keys) {
+    if (!plural || places.length < 2 || !places.some((p) => /\bTranslator:/.test(p.comment ?? ''))) continue;
+    const context = key.includes(CONTEXT) ? ` in “${key.slice(0, key.indexOf(CONTEXT))}”` : '';
+    problems.push(
+      `${places.map((p) => `${p.file}:${p.line}`).join(', ')}: “${plural.one}” / “${plural.other}”${context} has a translator note but is used at ${places.length} places, which share one translation: give each its own context with tnc()`,
+    );
+  }
+  return problems;
 }
 
 const quote = (s) => JSON.stringify(s).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -243,7 +281,7 @@ export function render(keys) {
   const plural = [...keys].filter(([, v]) => v.plural).map(([k]) => k);
   const union = (list) => (list.length ? list.map((k) => `\n  | ${tsQuote(k)}`).join('') : ' never');
   const keysTs = `// Generated by \`pnpm --dir ui i18n:extract\` (ui/scripts/i18n-extract.mjs) from the text passed to
-// t, tc, tx, msg and msgc (TextKey) and tn (PluralKey). Do not edit: run the script.
+// t, tc, tx, msg and msgc (TextKey) and tn and tnc (PluralKey). Do not edit: run the script.
 // ${keys.size} keys. Types only: nothing here reaches the bundle.
 
 export type TextKey =${union(text)};

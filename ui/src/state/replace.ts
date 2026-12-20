@@ -15,7 +15,7 @@ import { useUi } from "./ui";
 import { useVault } from "./vault";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
-import { t, tn } from "../i18n";
+import { t, tn, tnc } from "../i18n";
 import { number } from "../i18n/format";
 
 /** The replace part of the search panel: whether it is open, and what was typed and chosen there. */
@@ -38,11 +38,19 @@ export const APPLY_BATCH = 25;
 
 /** A count as the replace part writes it: "1,234". */
 export const amount = (n: number) => number(n, undefined, "en-US");
-/** "3 notes", "1 file", "12 replacements": noun phrases for sentences that hold two counts. */
-export const notesCount = (n: number) => tn(n, "{count} note", "{count} notes", { count: amount(n) });
-export const filesCount = (n: number) => tn(n, "{count} file", "{count} files", { count: amount(n) });
+/**
+ * "3 notes", "1 file", "12 replacements": noun phrases for sentences that hold two counts, with a
+ * context of their own, so they can agree with the replace messages they are slotted into.
+ * Translator: slotted into the replace messages, such as “Removed {count} in {notes}.”.
+ */
+export const notesCount = (n: number) =>
+  tnc("count in a replace message", n, "{count} note", "{count} notes", { count: amount(n) });
+/** Translator: slotted into the replace messages, such as “{done} of {files}”. */
+export const filesCount = (n: number) =>
+  tnc("count in a replace message", n, "{count} file", "{count} files", { count: amount(n) });
+/** Translator: slotted into the replace messages, such as “{replacements} in {notes}”. */
 export const replacementsCount = (n: number) =>
-  tn(n, "{count} replacement", "{count} replacements", { count: amount(n) });
+  tnc("count in a replace message", n, "{count} replacement", "{count} replacements", { count: amount(n) });
 
 /**
  * The search field's text as a replace: `tag:x` and `path:folder` words narrow it, as in a search,
@@ -204,12 +212,12 @@ export async function applyReplace(
   }
   if (!current()) return false;
   const stopped = done < files.length && !failure;
-  const values = { number: amount(replacements), notes: notesCount(changed.length) };
+  const values = { count: amount(replacements), notes: notesCount(changed.length) };
   const parts = [
     changed.length
       ? query.replace === ""
-        ? t("Removed {number} in {notes}.", values)
-        : t("Replaced {number} in {notes}.", values)
+        ? tn(replacements, "Removed {count} in {notes}.", "Removed {count} in {notes}.", values)
+        : tn(replacements, "Replaced {count} in {notes}.", "Replaced {count} in {notes}.", values)
       : t("Nothing was replaced."),
   ];
   if (stopped) parts.push(t("Stopped with {notes} to go.", { notes: notesCount(files.length - done) }));

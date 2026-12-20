@@ -5,13 +5,19 @@ import { Notice, SettingRow, SettingsGroup, Switch, TextArea } from "../design-s
 import { CUSTOM_CSS_MAX_BYTES, cssBytes, useCustomCssStatus } from "../customCss";
 import { useSettings } from "../state/settings";
 import "./customCssSettings.css";
-import { t, tx } from "../i18n";
+import { t, tn, tx } from "../i18n";
+import { number } from "../i18n/format";
 
 /** How long typing pauses before the stylesheet is saved and applied. */
 export const CUSTOM_CSS_DEBOUNCE_MS = 300;
 
-const kb = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;
-const used = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
+// One decimal, written as the language writes numbers (English as before: no grouping).
+const kilobytes = (bytes: number) =>
+  number(bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }, "en-US");
+// Units are words of the sentence's language (French writes “Ko” and “octets”).
+const kb = (bytes: number) => t("{size} KB", { size: Math.ceil(bytes / 1024) });
+const used = (bytes: number) =>
+  bytes < 1024 ? tn(bytes, "{count} byte", "{count} bytes") : t("{size} KB", { size: kilobytes(bytes) });
 
 /** Saves (and so applies) the stylesheet; text over the cap stays in the editor only. */
 function save(text: string) {

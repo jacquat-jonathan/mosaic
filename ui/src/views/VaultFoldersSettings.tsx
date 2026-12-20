@@ -121,13 +121,19 @@ function useFolderActions(root: string | null) {
 }
 type FolderActions = ReturnType<typeof useFolderActions>;
 
-/** How a folder field is named inside a sentence ("Choose agents folder"): lower-case in English. */
+/**
+ * How a path field is named inside the sentences of its picker and buttons (“Choose {label}”, “Set
+ * {label}”, “Set path for {label}”, “Create {label}”): lower-case in English.
+ */
 const PHRASES: Partial<Record<FolderKey, MessageKey>> = {
-  agents_folder: msgc("in a sentence", "agents folder"),
-  daily_folder: msgc("in a sentence", "daily notes folder"),
-  daily_template: msgc("in a sentence", "daily note template"),
-  new_note_folder: msgc("in a sentence", "new notes folder"),
-  attachment_folder: msgc("in a sentence", "attachments folder"),
+  agents_folder: msgc("a folder setting, in “Choose…”, “Set…”, “Set path for…” and “Create…”", "agents folder"),
+  daily_folder: msgc("a folder setting, in “Choose…”, “Set…”, “Set path for…” and “Create…”", "daily notes folder"),
+  daily_template: msgc("a folder setting, in “Choose…”, “Set…”, “Set path for…” and “Create…”", "daily note template"),
+  new_note_folder: msgc("a folder setting, in “Choose…”, “Set…”, “Set path for…” and “Create…”", "new notes folder"),
+  attachment_folder: msgc(
+    "a folder setting, in “Choose…”, “Set…”, “Set path for…” and “Create…”",
+    "attachments folder",
+  ),
 };
 
 function FolderField({
@@ -148,7 +154,8 @@ function FolderField({
   const path = useVaultPreferences((s) => String(s.value[name]));
   const entries = useVault((s) => s.entries);
   const named = PHRASES[name];
-  const phrase = named ? t(named) : label.toLowerCase();
+  // Every path field has its phrase; a translated label is never lower-cased (German capitalises nouns).
+  const phrase = named ? t(named) : label;
   const id = useId();
   const missing =
     !options && !!path && !entries.some((entry) => entry.path === path && (note ? !entry.is_dir : entry.is_dir));

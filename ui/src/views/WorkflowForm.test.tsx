@@ -339,3 +339,15 @@ test("the dev-server workflow saves shell: on once the person turns it on", asyn
   await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
   expect(vi.mocked(api.create).mock.calls[0][1]).toContain("shell: on");
 });
+
+test("a workflow title with < and markup shows as written, the rest of the sentence still bold and code", async () => {
+  for (const title of ["Inbox <-> Board", "<b>x</b>"]) {
+    const agent = existing({ title });
+    useAttention.setState({ agents: [agent] });
+    writable("---\nname: a\n---\nDo it");
+    render(<WorkflowForm agent={agent} onDone={vi.fn()} />);
+    const strong = await screen.findByText(title, { selector: "strong" });
+    expect(strong.closest("div,p")?.querySelector("code")?.textContent).toBe("Agents/a.md");
+    cleanup();
+  }
+});

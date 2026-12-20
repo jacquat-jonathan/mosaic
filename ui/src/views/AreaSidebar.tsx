@@ -25,7 +25,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import { activeView, describeView, hasFilters, showBoard, useBoardViews, type BoardView } from "../state/boardViews";
 import type { MenuItem } from "../state/ui";
 import "./sidebarNavigation.css";
-import { t, tn } from "../i18n";
+import { t, tn, tc } from "../i18n";
 
 export { ChatList } from "./ChatHistory";
 
@@ -39,7 +39,7 @@ export function AreaSidebar({ destination }: { destination: Destination }) {
         <DesignSystemScope as="nav" className="area-nav find-navigation" aria-label={t("Find views")}>
           {(
             [
-              ["search", t("Search")],
+              ["search", tc("the Search area, as a tab or heading", "Search")],
               ["bookmarks", t("Bookmarks")],
               ["tags", t("Tags")],
             ] as const
@@ -224,7 +224,9 @@ export function AiSidebar() {
                 "runs",
                 [
                   t("All runs"),
+                  // Translator: new workflow runs, after “All runs”; agrees with “runs”.
                   unread ? tn(unread, "{count} new", "{count} new") : null,
+                  // Translator: new failed workflow runs, after “All runs”; agrees with “runs”.
                   failed ? tn(failed, "{count} new failed", "{count} new failed") : null,
                 ]
                   .filter(Boolean)

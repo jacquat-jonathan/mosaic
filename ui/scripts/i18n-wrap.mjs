@@ -152,7 +152,7 @@ function apply(code, edits) {
 }
 
 const isInsideI18n = (path) =>
-  !!path.findParent((p) => p.isCallExpression() && p.node.callee.type === 'Identifier' && ['t', 'tn', 'tc', 'tx', 'msg', 'msgc'].includes(p.node.callee.name));
+  !!path.findParent((p) => p.isCallExpression() && p.node.callee.type === 'Identifier' && ['t', 'tn', 'tc', 'tnc', 'tx', 'msg', 'msgc'].includes(p.node.callee.name));
 
 /** Pass 1: attributes, expression children and call arguments. */
 function passLiterals(code, file, used) {

@@ -184,7 +184,10 @@ export function applyCustomCss(text: string, doc: Document = document): CustomCs
     } catch {
       /* Nothing was adopted. */
     }
-    status = { removed: 0, error: `Custom CSS isn't applied: ${e instanceof Error ? e.message : String(e)}` };
+    status = {
+      removed: 0,
+      error: t("Custom CSS isn't applied: {error}", { error: e instanceof Error ? e.message : String(e) }),
+    };
   }
   useCustomCssStatus.setState(status);
   return status;

@@ -65,20 +65,25 @@ test("a question asked over another answers the first, so nothing waits forever"
 });
 
 test("the shortcut recorder refuses the Mac's own editing and app shortcuts", () => {
-  expect(reservedBy({ code: "KeyV", meta: true })).toBe("Paste");
-  expect(reservedBy({ code: "KeyZ", meta: true, shift: true })).toBe("Redo");
+  const refused = (keys: string, command: string) =>
+    `${keys} is used for “${command}” everywhere on the Mac, so it can't be a shortcut here. Try another.`;
+  expect(reservedBy({ code: "KeyV", meta: true })).toBe(refused("⌘V", "Paste"));
+  expect(reservedBy({ code: "KeyZ", meta: true, shift: true })).toBe(refused("⇧⌘Z", "Redo"));
+  expect(reservedBy({ code: "Backquote", meta: true, key: "`" })).toBe(
+    "⌘` is used for switching windows everywhere on the Mac, so it can't be a shortcut here. Try another.",
+  );
   // By the character typed: on an AZERTY layout ⌘A is the key in the US "Q" position.
-  expect(reservedBy({ code: "KeyQ", meta: true, key: "A" })).toBe("Select All");
+  expect(reservedBy({ code: "KeyQ", meta: true, key: "A" })).toBe(refused("⌘A", "Select All"));
   expect(reservedBy({ code: "KeyQ", meta: true, key: "A", alt: true })).toBeNull();
   expect(reservedBy({ code: "KeyW", meta: true })).toBeNull();
   // A layout typing another script: the key's place decides.
-  expect(reservedBy({ code: "KeyV", meta: true, key: "М" })).toBe("Paste");
+  expect(reservedBy({ code: "KeyV", meta: true, key: "М" })).toBe(refused("⌘М", "Paste"));
 
   render(<ShortcutsSettings />);
   const button = screen.getByRole("button", { name: "Change shortcut for Open command palette" });
   fireEvent.click(button);
   keydown({ code: "KeyV", key: "v", metaKey: true });
-  expect(screen.getByText(/⌘V is used for Paste everywhere on the Mac/)).toBeTruthy();
+  expect(screen.getByText(/⌘V is used for “Paste” everywhere on the Mac/)).toBeTruthy();
   expect(useSettings.getState().shortcuts).toEqual({});
   // Still recording: another key is taken, labelled as the layout types it.
   keydown({ code: "Semicolon", key: "ö", metaKey: true });

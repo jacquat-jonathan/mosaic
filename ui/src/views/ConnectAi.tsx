@@ -260,7 +260,7 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
           <Terminal aria-hidden="true" />
           {info.installed ? (
             <>
-              <Badge>{t("Installed")}</Badge>
+              <Badge>{tc("badge on an AI app connection that is set up", "Installed")}</Badge>
               <span>
                 {tx(
                   "Available as <code>mosaic</code> ({link}).",
@@ -408,7 +408,9 @@ function SkillSetup() {
       </p>
       {status && (
         <div className="connection-cli-status connection-skill-status" role="status">
-          {status.state === "current" && <Badge>{t("Installed")}</Badge>}
+          {status.state === "current" && (
+            <Badge>{tc("badge on an AI app connection that is set up", "Installed")}</Badge>
+          )}
           <span>{skillSummary(status)}</span>
         </div>
       )}

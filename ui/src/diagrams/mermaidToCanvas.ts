@@ -258,6 +258,7 @@ export function parseClassDiagram(src: string): { classes: ClassInfo[]; relation
 
 /** A class box's card text: «stereotypes», the bold name, then attributes and operations (empty compartments left out). */
 export function classText(c: ClassInfo): string {
+  // i18n-ignore: UML stereotype notation written into the card's Markdown, not interface text
   const head = [...c.stereotypes.map((s) => `«${s}»`), `**${c.name.replace(/~([^~]*)~/g, "<$1>")}**`].join("\n");
   const parts = [head];
   if (c.attributes.length) parts.push(c.attributes.join("\n"));

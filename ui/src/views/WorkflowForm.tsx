@@ -25,7 +25,7 @@ import { viewPath } from "./specialTabs";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { templatePermissions, templateSource, type WorkflowTemplate } from "../workflows/gallery";
 import "./workflowEditor.css";
-import { msg, msgc, t, tn, tx } from "../i18n";
+import { msg, msgc, t, tn, tx, tc } from "../i18n";
 
 // Unlike the editor's FRONTMATTER_RE, this also matches fences with nothing between them.
 const AGENT_FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?=\r?\n|$)/;
@@ -492,7 +492,7 @@ export function WorkflowForm({
         )}
         {template?.needsShell && !choice && !shell && (
           <div id={`${id}-needs-shell`}>
-            <Notice tone="warning">{template.needsShell}</Notice>
+            <Notice tone="warning">{t(template.needsShell)}</Notice>
           </div>
         )}
       </header>
@@ -626,7 +626,7 @@ export function WorkflowForm({
             {scheduleEnabled && (
               <>
                 <Select
-                  label={t("Schedule")}
+                  label={tc("when a workflow runs, as a field", "Schedule")}
                   value={scheduleKind}
                   aria-invalid={invalidField === "schedule" || undefined}
                   aria-describedby={invalidField === "schedule" ? `${id}-error` : undefined}
@@ -799,7 +799,7 @@ export function WorkflowForm({
             </SettingRow>
             {shell && (
               <div id={`${id}-shell-warning`}>
-                <Notice tone="warning">{SHELL_WARNING}</Notice>
+                <Notice tone="warning">{t(SHELL_WARNING)}</Notice>
               </div>
             )}
           </section>

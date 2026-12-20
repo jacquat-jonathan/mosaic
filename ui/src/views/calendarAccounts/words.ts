@@ -9,7 +9,7 @@ import type {
   SyncGuardTrip,
   SyncSignIn,
 } from "../../ipc/calendarSync";
-import { msg, t, tn } from "../../i18n";
+import { msg, t, tc, tn } from "../../i18n";
 import { date as formatDate, dateTime } from "../../i18n/format";
 
 /** How an account signs in, from its kind in the host's list: in the browser or with a password.
@@ -96,7 +96,11 @@ export function accountStatus(
   const detail = sentence(account.status_detail ?? "");
   switch (account.status) {
     case "disabled":
-      return { label: t("Paused"), detail: t("Nothing is synced until you resume it."), tone: "neutral" };
+      return {
+        label: tc("calendar account status", "Paused"),
+        detail: t("Nothing is synced until you resume it."),
+        tone: "neutral",
+      };
     case "needs_credentials":
       return {
         label: signIn === "browser" ? t("Needs you to sign in again") : t("Needs your password"),

@@ -39,10 +39,29 @@ const contrastValues = (issue: ContrastIssue) => ({
 });
 
 /** "Light Page", "Dark Accent": a colour field's name. */
-export const colorFieldLabel = (mode: "light" | "dark", key: keyof ThemeColors) =>
-  mode === "light"
-    ? t("Light {color}", { color: t(COLOR_LABELS[key].label) })
-    : t("Dark {color}", { color: t(COLOR_LABELS[key].label) });
+/** Each colour field's label, whole per mode, so a translation can order and agree the words. */
+const FIELD_LABELS: Record<"light" | "dark", Record<keyof ThemeColors, MessageKey>> = {
+  light: {
+    bg: msg("Light Page"),
+    side: msg("Light Sidebar"),
+    text: msg("Light Text"),
+    muted: msg("Light Secondary text"),
+    faint: msg("Light Faint text"),
+    border: msg("Light Borders"),
+    accent: msg("Light Accent"),
+  },
+  dark: {
+    bg: msg("Dark Page"),
+    side: msg("Dark Sidebar"),
+    text: msg("Dark Text"),
+    muted: msg("Dark Secondary text"),
+    faint: msg("Dark Faint text"),
+    border: msg("Dark Borders"),
+    accent: msg("Dark Accent"),
+  },
+};
+
+export const colorFieldLabel = (mode: "light" | "dark", key: keyof ThemeColors) => t(FIELD_LABELS[mode][key]);
 
 /** One colour: a native picker plus a hex field that accepts #abc and #aabbcc. */
 export function ColorField({

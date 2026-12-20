@@ -6,20 +6,43 @@
 //   t("Couldn't copy {name}", { name })              values: interpolated only when given
 //   tn(count, "{count} note", "{count} notes")       plurals, by Intl.PluralRules
 //   tc("menu", "New Note")                           the same English in another context
+//   tnc("count in a replace message", n, "{count} note", "{count} notes")   a plural in a context
 //   tx("Press <key/> to <b>search</b>", { key: () => <kbd/>, b: (text) => <b>{text}</b> })
 //   msg("New note") / msgc("menu", "New Note")       module-level labels, shown later with t()
 //
-// `ui/scripts/i18n-extract.mjs` collects the literal arguments of these six functions into
+// `ui/scripts/i18n-extract.mjs` collects the literal arguments of these seven functions into
 // `keys.ts` (types only) and `ui/i18n-locations.json`; `hardcoded.test.ts` keeps text out of the
 // interface that bypasses them. Whole sentences only: never join translated pieces.
 
 import { createElement, Fragment, type ReactNode } from "react";
+import type { PluralKey, TextKey } from "./keys";
 
 /** A label defined at module level with `msg`/`msgc`: extracted where it was written, shown with `t`. */
 export type MessageKey = string & { readonly __msg: true };
 
-/** A literal, or a branded `MessageKey`. A plain `string` is a type error: it could not be extracted. */
-export type Key<K extends string> = string extends K ? MessageKey : K;
+/**
+ * A branded `MessageKey`, or a literal that `keys.ts` holds. Anything else is a type error: a plain
+ * `string`, and a literal the extractor did not collect (`const label = "Save"; t(label)` when no
+ * call writes "Save" itself), which no catalogue could translate. Run `pnpm --dir ui i18n:extract`
+ * after adding text.
+ */
+export type Key<K extends string> = K extends MessageKey ? K : K extends TextKey ? K : NotExtracted<K>;
+/** In context: `context\u0004text` must be a key. */
+export type ContextKey<C extends string, K extends string> = `${C}${typeof CONTEXT}${K}` extends TextKey
+  ? K
+  : NotExtracted<K>;
+/** A plural: `one\u0005other` must be a key. */
+export type PluralOther<O extends string, P extends string> = `${O}${typeof PLURAL}${P}` extends PluralKey
+  ? P
+  : NotExtracted<P>;
+/** A plural in context: `context\u0004one\u0005other` must be a key. */
+export type ContextPluralOther<
+  C extends string,
+  O extends string,
+  P extends string,
+> = `${C}${typeof CONTEXT}${O}${typeof PLURAL}${P}` extends PluralKey ? P : NotExtracted<P>;
+/** What tsc names for text that keys.ts lacks. */
+type NotExtracted<K extends string> = { readonly "not in keys.ts: run i18n:extract": K };
 
 /** Placeholder values; each is written as a template literal would write it (`String(value)`). */
 export type Values = Readonly<Record<string, string | number | null | undefined>>;
@@ -70,8 +93,18 @@ export const activeMark = () => active.mark;
 /** A key's English text, without its context: what a search also matches besides the translation. */
 export const englishOf = (key: string) => key.slice(key.indexOf(CONTEXT) + 1);
 
-function lookup(key: string, english: Entry): Entry {
-  return active.translate?.(key, english) ?? english;
+/** A key's entry in the active language, or English when the language lacks it or left it empty. */
+function lookup(key: string, english: Entry): { entry: Entry; fromEnglish: boolean } {
+  const found = active.translate?.(key, english);
+  if (found === undefined || found === "" || (typeof found === "object" && !found.other))
+    return { entry: english, fromEnglish: true };
+  return { entry: found, fromEnglish: false };
+}
+
+/** The template of a plain or context key, its placeholders and tags not yet filled. */
+function template(key: string): string {
+  const { entry } = lookup(key, englishOf(key));
+  return typeof entry === "string" ? entry : entry.other;
 }
 
 /**
@@ -95,7 +128,10 @@ export function interpolate(text: string, values: Values): string {
       const end = text.indexOf("}", i + 1);
       const name = end < 0 ? "" : text.slice(i + 1, end);
       if (/^\w+$/.test(name) && Object.hasOwn(values, name)) {
-        out += String(values[name]);
+        const value = values[name];
+        // A missing value writes "undefined" or "null" into the sentence; English keeps doing so.
+        if (import.meta.env.DEV && value == null) console.warn(`i18n: {${name}} is ${value} in “${text}”`);
+        out += String(value);
         i = end;
       } else out += c;
     } else out += c;
@@ -107,21 +143,16 @@ const finish = (text: string, values?: Values) => (values ? interpolate(text, va
 
 /** The text of a key, in the interface's language. */
 export function t<K extends string>(key: Key<K>, values?: Values): string {
-  const english = englishOf(key);
-  const entry = lookup(key, english);
-  return finish(typeof entry === "string" ? entry : entry.other, values);
+  return finish(template(key as string), values);
 }
 
 /** The text of `text` in `context` (a menu, a verb against a noun): `tc("menu", "New Note")`. */
-export function tc<C extends string, K extends string>(context: C, text: Key<K>, values?: Values): string {
-  const key = `${context}${CONTEXT}${text}`;
-  const entry = lookup(key, englishOf(text));
-  return finish(typeof entry === "string" ? entry : entry.other, values);
+export function tc<C extends string, K extends string>(context: C, text: ContextKey<C, K>, values?: Values): string {
+  return finish(template(`${context}${CONTEXT}${text as string}`), values);
 }
 
 const rules = new Map<string, Intl.PluralRules>();
-function category(count: number): Intl.LDMLPluralRule {
-  const language = active.language === "pseudo" ? "en" : active.language;
+function category(count: number, language: string): Intl.LDMLPluralRule {
   let rule = rules.get(language);
   if (!rule) rules.set(language, (rule = new Intl.PluralRules(language)));
   return rule.select(count);
@@ -130,24 +161,45 @@ function category(count: number): Intl.LDMLPluralRule {
 /** A count's text: `tn(n, "{count} note", "{count} notes")`. `{count}` is the number as given. */
 export function tn<O extends string, P extends string>(
   count: number,
-  one: Key<O>,
-  other: Key<P>,
+  one: O,
+  other: PluralOther<O, P>,
   values?: Values,
 ): string {
-  const entry = lookup(`${one}${PLURAL}${other}`, { one, other });
+  return plural(`${one}${PLURAL}${other as string}`, count, one, other as string, values);
+}
+
+/**
+ * A count's text in a context, for the same English used in another sentence or next to another
+ * noun: `tnc("count in a replace message", n, "{count} note", "{count} notes")`. Without one, every place
+ * that uses the same plural shares one translation, and a translator note can describe only one.
+ */
+export function tnc<C extends string, O extends string, P extends string>(
+  context: C,
+  count: number,
+  one: O,
+  other: ContextPluralOther<C, O, P>,
+  values?: Values,
+): string {
+  return plural(`${context}${CONTEXT}${one}${PLURAL}${other as string}`, count, one, other as string, values);
+}
+
+function plural(key: string, count: number, one: string, other: string, values?: Values): string {
+  const { entry, fromEnglish } = lookup(key, { one, other });
   const forms: PluralEntry = typeof entry === "string" ? { other: entry } : entry;
-  const text = forms[category(count)] ?? forms.other;
+  // English text follows English plural rules, whatever the language (French would make "0 note").
+  const language = fromEnglish || active.language === "pseudo" ? "en" : active.language;
+  const text = forms[category(count, language)] || forms.other;
   return interpolate(text, { count, ...values });
 }
 
 /** A module-level label, extracted here and shown later with `t(label)`. */
 export function msg<K extends string>(text: Key<K>): MessageKey {
-  return text as string as MessageKey;
+  return text as unknown as MessageKey;
 }
 
 /** A module-level label in a context, shown later with `t(label)`. */
-export function msgc<C extends string, K extends string>(context: C, text: Key<K>): MessageKey {
-  return `${context}${CONTEXT}${text}` as MessageKey;
+export function msgc<C extends string, K extends string>(context: C, text: ContextKey<C, K>): MessageKey {
+  return `${context}${CONTEXT}${text as string}` as MessageKey;
 }
 
 /** Renders a tag: `<name>text</name>` gets its text, `<name/>` gets an empty string. */
@@ -166,24 +218,28 @@ export function tagsOf(text: string): string[] {
  * tag): a mismatch throws in development and in tests.
  */
 export function tx<K extends string>(key: Key<K>, renderers: Renderers, values?: Values): ReactNode {
-  const text = t(key, values);
+  const source = template(key as string);
   if (import.meta.env.DEV) {
-    const used = new Set(tagsOf(englishOf(key)).map((name) => name.replace(/\/$/, "")));
+    const used = new Set(tagsOf(englishOf(key as string)).map((name) => name.replace(/\/$/, "")));
     const given = Object.keys(renderers);
     if (given.length !== used.size || given.some((name) => !used.has(name)))
       throw new Error(
-        `tx("${key}"): tags ${[...used].join(", ") || "none"} but renderers ${given.join(", ") || "none"}`,
+        `tx("${key as string}"): tags ${[...used].join(", ") || "none"} but renderers ${given.join(", ") || "none"}`,
       );
   }
+  // The tags are read from the template before any value is filled in: a value is never markup, so
+  // "Inbox <-> Board" or "<b>x</b>" in a title shows as written.
   const out: ReactNode[] = [];
   let at = 0;
-  for (const m of text.matchAll(TAG)) {
-    if (m.index > at) out.push(text.slice(at, m.index));
+  for (const m of source.matchAll(TAG)) {
+    if (m.index > at) out.push(finish(source.slice(at, m.index), values));
     const name = (m[1] ?? m[2]) as string;
     const render = renderers[name];
-    out.push(createElement(Fragment, { key: out.length }, render ? render(m[3] ?? "") : m[0]));
+    out.push(
+      createElement(Fragment, { key: out.length }, render ? render(finish(m[3] ?? "", values)) : finish(m[0], values)),
+    );
     at = m.index + m[0].length;
   }
-  if (at < text.length) out.push(text.slice(at));
+  if (at < source.length) out.push(finish(source.slice(at), values));
   return out.length === 1 && typeof out[0] === "string" ? out[0] : out;
 }

@@ -61,3 +61,22 @@ test("Board task picks the task placeholder and adds a task", async () => {
   });
   await screen.findByText("Added “Call Sam” to the Board.");
 });
+
+test("text not captured yet survives the reload a language change makes, and goes once captured", async () => {
+  sessionStorage.clear();
+  vi.spyOn(api, "hideCapture").mockResolvedValue(undefined);
+  render(<CaptureWindow />);
+  fireEvent.change(box(), { target: { value: "half a thought" } });
+  fireEvent.keyDown(box(), { key: "Escape" });
+  // The reload: the page and its state are gone, sessionStorage stays.
+  cleanup();
+  render(<CaptureWindow />);
+  expect(box().value).toBe("half a thought");
+  fireEvent.keyDown(box(), { key: "2", code: "Digit2", metaKey: true });
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await screen.findByText("Added to Inbox.md.");
+  await waitFor(() => expect(box().value).toBe(""));
+  cleanup();
+  render(<CaptureWindow />);
+  expect(box().value).toBe("");
+});

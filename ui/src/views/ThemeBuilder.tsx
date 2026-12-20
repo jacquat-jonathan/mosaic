@@ -19,13 +19,18 @@ import { addCustomTheme } from "../state/customThemes";
 import { useSettings } from "../state/settings";
 import { COLOR_LABELS, ColorField, colorFieldLabel, ContrastWarnings, MODE_LABELS } from "./CustomThemeEditor";
 import "./themeBuilder.css";
-import { msg, t, tx } from "../i18n";
+import { t, tx, msgc, tc } from "../i18n";
 
 type Draft = Pick<CustomTheme, "name" | "light" | "dark">;
 type Start = "color" | "palette" | "import";
 type Mode = "light" | "dark";
 
-const STEPS = [msg("Start"), msg("Light mode"), msg("Dark mode"), msg("Review")] as const;
+const STEPS = [
+  msgc("theme builder step", "Start"),
+  msgc("theme builder step", "Light mode"),
+  msgc("theme builder step", "Dark mode"),
+  msgc("theme builder step", "Review"),
+] as const;
 
 /** A small mock of the app drawn with a draft's colours, so a scheme can be judged before saving. */
 export function ThemePreview({ colors, mode }: { colors: ThemeColors; mode: Mode }) {
@@ -50,7 +55,7 @@ export function ThemePreview({ colors, mode }: { colors: ThemeColors; mode: Mode
           {t("Welcome")}
         </span>
         <span className="theme-preview-item">{t("Projects")}</span>
-        <span className="theme-preview-item">{t("Daily")}</span>
+        <span className="theme-preview-item">{tc("daily notes, as a sidebar item", "Daily")}</span>
         <span className="theme-preview-faint">{t("3 more…")}</span>
       </div>
       <div className="theme-preview-page" aria-hidden="true">

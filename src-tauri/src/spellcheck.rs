@@ -28,6 +28,46 @@ fn ordered(available: Vec<String>, preferred: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The two things Mosaic asks of the spell checker. `NSSpellChecker` on macOS; a stand-in in the
+/// tests, so that what happens to a refused language is checked on every platform.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+trait Checker {
+    /// Whether the spell checker picks the language from the text (`automaticallyIdentifiesLanguages`).
+    fn detect(&self, on: bool);
+    /// Checks in `code` from now on (`setLanguage:`); `false` when the spell checker doesn't offer it.
+    fn set_language(&self, code: &str) -> bool;
+}
+
+/// A language the spell checker refused.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+struct Refused(String);
+
+impl From<Refused> for Error {
+    fn from(Refused(code): Refused) -> Self {
+        Error::Invalid(format!(
+            "This Mac's spell checker doesn't offer “{code}”, so spelling is checked in the \
+             language it detects."
+        ))
+    }
+}
+
+/// Makes `checker` use `choice`. A refused language leaves it detecting the language again, never
+/// checking in whichever language was set before with detection off.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn choose(checker: &impl Checker, choice: &SpellcheckLanguage) -> Result<(), Refused> {
+    let SpellcheckLanguage::Language { code } = choice else {
+        checker.detect(true);
+        return Ok(());
+    };
+    checker.detect(false);
+    if checker.set_language(code) {
+        return Ok(());
+    }
+    checker.detect(true);
+    Err(Refused(code.clone()))
+}
+
 /// Runs `f` on the main thread (AppKit's spell checker belongs to it) and waits for its answer.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn on_main_thread<R: Runtime, T: Send + 'static>(
@@ -64,7 +104,7 @@ pub(crate) fn set_spellcheck_language(
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{SpellcheckLanguage, on_main_thread};
+    use super::{Checker, SpellcheckLanguage, choose, on_main_thread};
     use mosaic_core::Error;
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSArray, NSString};
@@ -87,35 +127,25 @@ mod platform {
         })
     }
 
+    impl Checker for NSSpellChecker {
+        fn detect(&self, on: bool) {
+            self.setAutomaticallyIdentifiesLanguages(on);
+        }
+
+        fn set_language(&self, code: &str) -> bool {
+            self.setLanguage(&NSString::from_str(code))
+        }
+    }
+
     pub(super) fn apply<R: Runtime>(
         app: &AppHandle<R>,
         choice: SpellcheckLanguage,
     ) -> Result<(), Error> {
-        let code = match choice {
-            SpellcheckLanguage::Automatic => None,
-            SpellcheckLanguage::Language { code } => Some(code),
-        };
-        let wanted = code.clone();
-        let accepted = on_main_thread(app, move || {
+        let done = on_main_thread(app, move || {
             let checker = NSSpellChecker::sharedSpellChecker();
-            let Some(code) = wanted else {
-                checker.setAutomaticallyIdentifiesLanguages(true);
-                return true;
-            };
-            checker.setAutomaticallyIdentifiesLanguages(false);
-            let accepted = checker.setLanguage(&NSString::from_str(&code));
-            if !accepted {
-                checker.setAutomaticallyIdentifiesLanguages(true);
-            }
-            accepted
+            choose(&*checker, &choice)
         })?;
-        match code {
-            Some(code) if !accepted => Err(Error::Invalid(format!(
-                "This Mac's spell checker doesn't offer “{code}”, so spelling is checked in the \
-                 language it detects."
-            ))),
-            _ => Ok(()),
-        }
+        Ok(done?)
     }
 }
 
@@ -181,6 +211,69 @@ mod tests {
             strings(&["fr", "en_GB", "de", "en", "pt_BR"])
         );
         assert!(ordered(Vec::new(), strings(&["en"])).is_empty());
+    }
+
+    /// A spell checker that offers some languages and records what it was told.
+    struct Fake {
+        offers: &'static [&'static str],
+        detecting: std::cell::Cell<bool>,
+        language: std::cell::RefCell<String>,
+    }
+
+    impl Fake {
+        /// Checking in German, with detection off: what a person who chose German left behind.
+        fn in_german(offers: &'static [&'static str]) -> Self {
+            Fake {
+                offers,
+                detecting: std::cell::Cell::new(false),
+                language: std::cell::RefCell::new("de".into()),
+            }
+        }
+    }
+
+    impl Checker for Fake {
+        fn detect(&self, on: bool) {
+            self.detecting.set(on);
+        }
+
+        fn set_language(&self, code: &str) -> bool {
+            let offered = self.offers.contains(&code);
+            if offered {
+                *self.language.borrow_mut() = code.to_string();
+            }
+            offered
+        }
+    }
+
+    #[test]
+    fn a_refused_language_falls_back_to_automatic_and_says_so() {
+        let checker = Fake::in_german(&["de", "en", "fr"]);
+        let refused = choose(
+            &checker,
+            &SpellcheckLanguage::Language { code: "tlh".into() },
+        )
+        .unwrap_err();
+        assert_eq!(refused, Refused("tlh".into()));
+        // Not left checking in German with detection off, which is what the setting would hide.
+        assert!(checker.detecting.get());
+        let message = Error::from(refused).to_string();
+        assert!(message.contains("“tlh”"), "{message}");
+        assert!(message.contains("the language it detects"), "{message}");
+    }
+
+    #[test]
+    fn an_offered_language_is_checked_alone_and_automatic_detects_again() {
+        let checker = Fake::in_german(&["de", "en", "fr"]);
+        choose(
+            &checker,
+            &SpellcheckLanguage::Language { code: "fr".into() },
+        )
+        .unwrap();
+        assert!(!checker.detecting.get());
+        assert_eq!(*checker.language.borrow(), "fr");
+
+        choose(&checker, &SpellcheckLanguage::Automatic).unwrap();
+        assert!(checker.detecting.get());
     }
 
     #[cfg(not(target_os = "macos"))]

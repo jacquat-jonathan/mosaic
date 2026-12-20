@@ -29,7 +29,7 @@ test("templates get the date, weekday and time", () => {
 test("a daily note template that isn't there is reported, quoted, and the note starts empty", async () => {
   const warn = vi.fn();
   const path = await ensureDailyNote(new Date(2031, 0, 15, 12), {
-    prefs: { daily_folder: "Daily", daily_template: "Templates/Gone", daily_format: "" },
+    prefs: { daily_folder: "Daily", daily_template: "Templates/Gone", daily_format: "YYYY-MM-DD" },
     entries: [],
     warn,
   });

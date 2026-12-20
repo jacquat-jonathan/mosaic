@@ -41,7 +41,7 @@ import { requestTagRename } from "./state/tagRename";
 import { showReplace } from "./state/replace";
 import { isNoteWindow } from "./noteWindow";
 import { forNoteWindow } from "./noteWindowCommands";
-import { msg, msgc, t, tc, type MessageKey } from "./i18n";
+import { msg, t, tc, type MessageKey } from "./i18n";
 
 /** Turns custom CSS off without deleting it; runs from the menu even on the Welcome screen or under a dialog. */
 export const TURN_OFF_CUSTOM_CSS = "turn-off-custom-css";
@@ -95,24 +95,33 @@ export function formatKeys(k: Keys): string {
   return `${k.alt ? "⌥" : ""}${k.shift ? "⇧" : ""}${k.meta ? "⌘" : ""}${key}`;
 }
 
-/** Shortcuts macOS and every text field rely on: taking one would break copy, paste or quitting. */
-const RESERVED: { key: string; shift?: boolean; alt?: boolean; what: MessageKey }[] = [
-  { key: "C", what: msg("Copy") },
-  { key: "V", what: msg("Paste") },
-  { key: "V", shift: true, what: msg("Paste and Match Style") },
-  { key: "V", shift: true, alt: true, what: msg("Paste and Match Style") },
-  { key: "X", what: msg("Cut") },
-  { key: "A", what: msg("Select All") },
-  { key: "Z", what: msg("Undo") },
-  { key: "Z", shift: true, what: msg("Redo") },
-  { key: "Q", what: msg("Quit") },
-  { key: "H", what: msg("Hide Mosaic") },
-  { key: "H", alt: true, what: msg("Hide Others") },
-  { key: "M", what: msg("Minimize") },
-  { key: "`", what: msgc("used for", "switching windows") },
+/**
+ * Shortcuts macOS and every text field rely on: taking one would break copy, paste or quitting. Each
+ * names the Mac's menu command, which the sentence quotes, or says what the shortcut does.
+ */
+const RESERVED: ({ key: string; shift?: boolean; alt?: boolean } & (
+  | { command: MessageKey }
+  | { does: "switch windows" }
+))[] = [
+  { key: "C", command: msg("Copy") },
+  { key: "V", command: msg("Paste") },
+  { key: "V", shift: true, command: msg("Paste and Match Style") },
+  { key: "V", shift: true, alt: true, command: msg("Paste and Match Style") },
+  { key: "X", command: msg("Cut") },
+  { key: "A", command: msg("Select All") },
+  { key: "Z", command: msg("Undo") },
+  { key: "Z", shift: true, command: msg("Redo") },
+  { key: "Q", command: msg("Quit") },
+  { key: "H", command: msg("Hide Mosaic") },
+  { key: "H", alt: true, command: msg("Hide Others") },
+  { key: "M", command: msg("Minimize") },
+  { key: "`", does: "switch windows" },
 ];
 
-/** What macOS uses `keys` for (as shown), when it is one of the shortcuts a command must not take. */
+/**
+ * Why `keys` can't be a shortcut, as the sentence Settings shows, when macOS uses it for something
+ * every app relies on; otherwise null.
+ */
 export function reservedBy(keys: Keys): string | null {
   if (!keys.meta) return null;
   // By the character typed, and by the key's place: macOS still pastes with ⌘ and the V key on a
@@ -123,7 +132,16 @@ export function reservedBy(keys: Keys): string | null {
   const hit = RESERVED.find(
     (r) => (r.key === typed || (!latin && r.key === placed)) && !!r.shift === !!keys.shift && !!r.alt === !!keys.alt,
   );
-  return hit ? t(hit.what) : null;
+  if (!hit) return null;
+  const shown = formatKeys(keys);
+  return "command" in hit
+    ? t("{keys} is used for “{command}” everywhere on the Mac, so it can't be a shortcut here. Try another.", {
+        keys: shown,
+        command: t(hit.command),
+      })
+    : t("{keys} is used for switching windows everywhere on the Mac, so it can't be a shortcut here. Try another.", {
+        keys: shown,
+      });
 }
 
 export function matches(

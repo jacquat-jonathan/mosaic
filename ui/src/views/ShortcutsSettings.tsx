@@ -103,13 +103,7 @@ export function ShortcutsSettings() {
         ...(typed && typed !== formatKeys({ code: event.code }) ? { key: typed } : {}),
       };
       const reserved = reservedBy(keys);
-      if (reserved)
-        return setNote(
-          t("{keys} is used for {reserved} everywhere on the Mac, so it can't be a shortcut here. Try another.", {
-            keys: formatKeys(keys),
-            reserved,
-          }),
-        );
+      if (reserved) return setNote(reserved);
       const { shortcuts, tookFrom } = rebind(recording, keys);
       set("shortcuts", shortcuts);
       setNote(

@@ -1431,7 +1431,14 @@ export type ReadOnlyReason =
  *  The server refused a change although the event hadn't changed there: it doesn't accept
  *  changes that are conditional on the event's version, and Mosaic sends no others.
  */
-"conditional_writes_refused";
+"conditional_writes_refused" |
+/**
+ *  A series with changed or skipped occurrences whose times and repetition the service
+ *  can't change without dropping them. Everything else of it can be changed: the one reason
+ *  that is a partial lock ([`ReadOnlyReason::blocks_everything`]). No shipped provider
+ *  reports it yet.
+ */
+"series_times_fixed";
 
 export type RecentVault = {
 	root: string,
@@ -1911,6 +1918,12 @@ export type SyncEventView = {
 	read_only: ReadOnlyReason | null,
 	/**  The core's words for `read_only`, to finish "This event can't be changed here because …". */
 	read_only_explanation: string | null,
+	/**
+	 *  `read_only` locks only the times and the repetition of the series (start, end, all-day,
+	 *  zone, repeat rule, "this and following"); the rest of it can be changed. False when
+	 *  `read_only` is none.
+	 */
+	times_only: boolean,
 	/**  A change made in Mosaic is waiting to be sent. */
 	pending: boolean,
 	/**

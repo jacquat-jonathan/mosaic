@@ -642,6 +642,28 @@ struct CalendarContext {
     read_only: Option<ReadOnlyReason>,
 }
 
+/// Whether a change made in Mosaic to the event of `link` may stand and be sent: nothing makes
+/// all of it read-only. A series whose times are fixed ([`ReadOnlyReason::SeriesTimesFixed`])
+/// counts as writable here; only the change to its times is undone, when the push is planned.
+fn writable(link: &Link, calendar: &CalendarContext) -> bool {
+    !link
+        .read_only
+        .is_some_and(ReadOnlyReason::blocks_everything)
+        && calendar.read_only.is_none()
+}
+
+/// `local` with the start, end, all-day flag, zone and repeat rule of the series as `base` has
+/// them: what may be sent of a change to a series whose times are fixed.
+fn with_times_of(local: &SeriesState, base: &SeriesState) -> SeriesState {
+    let mut merged = local.clone();
+    merged.master.start.clone_from(&base.master.start);
+    merged.master.end.clone_from(&base.master.end);
+    merged.master.all_day = base.master.all_day;
+    merged.master.timezone.clone_from(&base.master.timezone);
+    merged.master.rule.clone_from(&base.master.rule);
+    merged
+}
+
 fn calendar_context(conn: &Connection, calendar_id: &str) -> Result<CalendarContext> {
     conn.query_row(
         "SELECT id, account_id, name, server_read_only, user_read_only FROM sync_calendars
@@ -1286,7 +1308,7 @@ fn reconcile_series(
     // replaces something the person typed, so it is kept like any other local change.
     let local_changed =
         mode.after_push || (queued(tx, event_id)? && link.base.as_ref() != Some(&local));
-    let writable = link.read_only.is_none() && calendar.read_only.is_none();
+    let writable = writable(link, calendar);
     let mut read_only = series.read_only;
     if let Some(reason @ (ReadOnlyReason::Unreadable | ReadOnlyReason::ConditionalWritesRefused)) =
         link.read_only
@@ -1468,7 +1490,7 @@ fn reconcile_gone(
         ));
     }
     let local_changed = queued(tx, event_id)? && link.base.as_ref() != Some(&local);
-    let writable = link.read_only.is_none() && calendar.read_only.is_none();
+    let writable = writable(link, calendar);
     let log = |action: &'static str, result: &'static str, detail: Option<&'static str>| LogEntry {
         account_id: Some(&calendar.account_id),
         calendar_id: Some(&calendar.id),
@@ -2219,7 +2241,7 @@ impl PlannerStore {
                 continue;
             }
             let changed = queued(&self.conn, event_id)? && link.base.as_ref() != Some(&local);
-            let writable = link.read_only.is_none() && calendar.read_only.is_none();
+            let writable = writable(&link, &calendar);
             if !(changed && writable) {
                 titles.push((event_id.to_string(), local.master.title));
             }
@@ -2399,14 +2421,23 @@ impl PlannerStore {
     }
 
     /// Decides what to send for a queued event. An entry with nothing to send is removed.
-    pub(crate) fn sync_plan_push(&mut self, event_id: &str, dry_run: bool) -> Result<PushPlan> {
+    ///
+    /// A change to the times of a series whose times are fixed is undone here, in the same
+    /// transaction that read it (so an edit made meanwhile can't be overwritten), and kept as a
+    /// `read_only_local_change` conflict; the rest of the change is sent.
+    pub(crate) fn sync_plan_push(
+        &mut self,
+        event_id: &str,
+        dry_run: bool,
+        at: &str,
+    ) -> Result<PushPlan> {
         let tx = write_transaction(&mut self.conn)?;
         let plan = (|| {
             let Some(link) = link_of_event(&tx, event_id)? else {
                 unqueue(&tx, event_id)?;
                 return Ok(PushPlan::Nothing);
             };
-            let local = match (sync_apply::snapshot(&tx, event_id)?, &link.base) {
+            let mut local = match (sync_apply::snapshot(&tx, event_id)?, &link.base) {
                 (Some(local), _) => local,
                 // The event's row is gone for good (deleted outright instead of moved to
                 // Trash): that is a deletion of the event both sides had.
@@ -2429,7 +2460,44 @@ impl PlannerStore {
                 return Ok(PushPlan::Nothing);
             }
             let calendar = calendar_context(&tx, &link.calendar_id)?;
-            if let Some(reason) = link.read_only.or(calendar.read_only) {
+            if link.read_only == Some(ReadOnlyReason::SeriesTimesFixed)
+                && calendar.read_only.is_none()
+                && link.state == SyncLinkState::Synced
+                && !local.deleted
+                && let Some(base) = &link.base
+            {
+                let merged = with_times_of(&local, base);
+                if merged != local {
+                    sync_apply::apply(
+                        &tx,
+                        Some(event_id),
+                        Target::State(&merged),
+                        at,
+                        "Undid a change to the times of a series whose times can't change",
+                        None,
+                    )?;
+                    record_conflict(
+                        &tx,
+                        &calendar,
+                        event_id,
+                        &local.master.title,
+                        SyncConflictKind::ReadOnlyLocalChange,
+                        &local,
+                        at,
+                    )?;
+                    bump_store_revision(&tx, at)?;
+                    local = sync_apply::snapshot(&tx, event_id)?.unwrap_or(merged);
+                }
+                if link.base.as_ref() == Some(&local) {
+                    unqueue(&tx, event_id)?;
+                    return Ok(PushPlan::Nothing);
+                }
+            }
+            if let Some(reason) = link
+                .read_only
+                .filter(|reason| reason.blocks_everything())
+                .or(calendar.read_only)
+            {
                 return Ok(match link.state {
                     SyncLinkState::Synced if link.payload.is_some() => {
                         PushPlan::Revert(Box::new(link))
@@ -3093,6 +3161,11 @@ impl PlannerStore {
         }
         let tx = write_transaction(&mut self.conn)?;
         ensure_writable(&tx, &conflict.event_id)?;
+        if let Some(current) = sync_apply::snapshot(&tx, &conflict.event_id)?
+            && with_times_of(&conflict.local, &current) != conflict.local
+        {
+            ensure_times_writable(&tx, &conflict.event_id)?;
+        }
         sync_apply::apply(
             &tx,
             Some(&conflict.event_id),
@@ -3189,11 +3262,11 @@ fn link_new_event(
     wake_unsendable(tx, "event_id = ?2", &event.id).map(drop)
 }
 
-/// Refuses a change to an event that is read-only in Mosaic, saying why. `event_id` may be an
-/// edited occurrence; its series decides.
-pub(super) fn ensure_writable(conn: &Connection, event_id: &str) -> Result<()> {
+/// Why the event is read-only in Mosaic, if it is. `event_id` may be an edited occurrence; its
+/// series decides.
+fn read_only_reason(conn: &Connection, event_id: &str) -> Result<Option<ReadOnlyReason>> {
     if !understood(conn)? {
-        return Ok(());
+        return Ok(None);
     }
     let found: Option<(Option<String>, bool, bool)> = conn
         .query_row(
@@ -3205,20 +3278,63 @@ pub(super) fn ensure_writable(conn: &Connection, event_id: &str) -> Result<()> {
         )
         .optional()
         .map_err(sql_error)?;
-    let reason = match found {
+    Ok(match found {
         None => None,
         Some((_, true, _)) => Some(ReadOnlyReason::CalendarReadOnlyOnServer),
         Some((_, _, true)) => Some(ReadOnlyReason::CalendarReadOnlyInMosaic),
         Some((reason, _, _)) => {
             reason.map(|value| ReadOnlyReason::parse(&value).unwrap_or(ReadOnlyReason::Unreadable))
         }
-    };
-    match reason {
-        None => Ok(()),
-        Some(reason) => Err(Error::Invalid(format!(
+    })
+}
+
+/// Refuses a change to an event that is read-only in Mosaic, saying why. `event_id` may be an
+/// edited occurrence; its series decides. A series whose times are fixed passes: a change to
+/// its times is refused by [`ensure_writable_change`] and [`ensure_times_writable`].
+pub(super) fn ensure_writable(conn: &Connection, event_id: &str) -> Result<()> {
+    match read_only_reason(conn, event_id)? {
+        Some(reason) if reason.blocks_everything() => Err(Error::Invalid(format!(
             "this event is read-only in Mosaic: {}",
             reason.explanation()
         ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses anything that changes the times or the repeat rule of the series, also "this and
+/// following": what [`ensure_writable`] refuses, and a series whose times are fixed.
+pub(super) fn ensure_times_writable(conn: &Connection, event_id: &str) -> Result<()> {
+    match read_only_reason(conn, event_id)? {
+        Some(reason @ ReadOnlyReason::SeriesTimesFixed) => Err(Error::Invalid(format!(
+            "the times and repetition of this series can't be changed in Mosaic: {}",
+            reason.explanation()
+        ))),
+        _ => ensure_writable(conn, event_id),
+    }
+}
+
+/// Refuses a change from `before` to `after` (the event as stored before and after it) that
+/// Mosaic may not make: anything to a read-only event, and a change to the start, end, all-day
+/// flag, zone or repeat rule of a series whose times are fixed. Called after the write, inside
+/// its transaction, so the stored forms are compared.
+pub(super) fn ensure_writable_change(
+    conn: &Connection,
+    before: &PlannerEvent,
+    after: &PlannerEvent,
+) -> Result<()> {
+    let times = |event: &PlannerEvent| {
+        (
+            event.all_day,
+            event.start_value.clone(),
+            event.end_value.clone(),
+            event.timezone.clone(),
+            event.recurrence_rule.clone(),
+        )
+    };
+    if times(before) != times(after) {
+        ensure_times_writable(conn, &before.id)
+    } else {
+        ensure_writable(conn, &before.id)
     }
 }
 

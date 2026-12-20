@@ -1,12 +1,14 @@
 //! The engine's and the store's seams that no shipped provider reaches: a change a service can
-//! never take (`ProviderError::Unsendable`). A stub provider sends through the bench's own
-//! CalDAV provider and refuses what a test marks.
+//! never take (`ProviderError::Unsendable`) and a series whose times are fixed
+//! (`ReadOnlyReason::SeriesTimesFixed`). A stub provider sends through the bench's own CalDAV
+//! provider, refuses what a test marks, and can read a series with skipped or edited
+//! occurrences as one whose times are fixed, as a service that would drop them does.
 
 use super::{Bench, TestProvider, block_on, timed};
 use crate::calendar_sync::engine::SyncReport;
 use crate::calendar_sync::{
-    AskedBy, ChangeSet, DecodeContext, EncodeRequest, ProviderError, RemoteCalendar, RemoteItem,
-    RemoteSeries, SyncEngine, SyncMode, SyncProvider,
+    AskedBy, ChangeSet, DecodeContext, EncodeRequest, ProviderError, ReadOnlyReason,
+    RemoteCalendar, RemoteItem, RemoteSeries, SyncEngine, SyncMode, SyncProvider,
 };
 use crate::planner::{EventSyncInfo, SyncLinkState, SyncLogEntry, UNSENDABLE_SENTINEL};
 use chrono::Duration;
@@ -21,6 +23,8 @@ const SENTENCE: &str = "this calendar does not repeat events this way";
 struct Refusing<'a> {
     inner: TestProvider<'a>,
     refused: &'a AtomicUsize,
+    /// A series with skipped or edited occurrences reads as one whose times are fixed.
+    fix_times: bool,
 }
 
 impl SyncProvider for Refusing<'_> {
@@ -54,7 +58,18 @@ impl SyncProvider for Refusing<'_> {
         self.inner.delete(calendar, id, version).await
     }
     fn decode(&self, payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
-        self.inner.decode(payload, context)
+        let mut series = self.inner.decode(payload, context);
+        if self.fix_times {
+            for one in &mut series {
+                let exceptions = one.content.as_ref().is_some_and(|content| {
+                    !content.excluded.is_empty() || !content.overrides.is_empty()
+                });
+                if exceptions && one.read_only.is_none() {
+                    one.read_only = Some(ReadOnlyReason::SeriesTimesFixed);
+                }
+            }
+        }
+        series
     }
     fn encode(&self, request: &EncodeRequest<'_>) -> Result<String, ProviderError> {
         if request.current.master.title.contains(MARK) {
@@ -77,6 +92,7 @@ fn pass_as(bench: &Bench, asked: AskedBy, refused: &AtomicUsize) -> crate::Resul
     let provider = Refusing {
         inner: bench.provider(),
         refused,
+        fix_times: false,
     };
     let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
     block_on(engine.sync_account_for(&bench.account.id, SyncMode::Apply, asked))
@@ -421,4 +437,252 @@ fn a_queue_entry_left_marked_for_a_local_event_does_not_stop_its_move_into_a_cal
     assert_eq!((moved.pending, moved.unsendable), (true, None));
     pass(&bench, &refused);
     assert_eq!(bench.remote_titles("work"), ["Local"]);
+}
+
+/// One pass with the stub reading series with skipped or edited occurrences as fixed in time.
+fn pass_fixing(bench: &Bench) -> SyncReport {
+    let refused = AtomicUsize::new(0);
+    let provider = Refusing {
+        inner: bench.provider(),
+        refused: &refused,
+        fix_times: true,
+    };
+    let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap()
+}
+
+/// The weekly series of the fixtures (one skipped, one moved occurrence) in `work`, read as one
+/// whose times are fixed, with its calendar past its first pass. Returns its event id.
+fn fixed_series(bench: &Bench) -> String {
+    bench
+        .server
+        .put("work", "series.ics", &super::fixtures::series());
+    pass_fixing(bench);
+    pass_fixing(bench);
+    let id = bench.event("Standup").id;
+    assert_eq!(
+        info(bench, &id).read_only,
+        Some(ReadOnlyReason::SeriesTimesFixed)
+    );
+    id
+}
+
+fn refused(result: crate::Result<crate::planner::PlannerEvent>) -> String {
+    match result {
+        Err(error) => error.to_string(),
+        Ok(event) => panic!("allowed: {}", event.title),
+    }
+}
+
+#[test]
+fn a_series_whose_times_are_fixed_takes_every_change_but_one_to_its_times() {
+    let bench = Bench::on_disk();
+    let id = fixed_series(&bench);
+    let times = "the times and repetition of this series can't be changed in Mosaic";
+    // Its title, notes and place can change.
+    bench.edit(&id, |update| {
+        update.title = "Standup renamed".into();
+        update.description = "Notes".into();
+        update.location = "Room 2".into();
+    });
+    // Its start, end, all-day flag, zone and rule can't, by any edit that changes them.
+    let planner = &bench.planner;
+    for change in [
+        (|update: &mut crate::planner::UpdateEvent| {
+            update.start_value = "2026-03-02T10:00:00.000Z".into();
+            update.end_value = "2026-03-02T10:30:00.000Z".into();
+        }) as fn(&mut crate::planner::UpdateEvent),
+        |update| update.end_value = "2026-03-02T09:45:00.000Z".into(),
+        |update| update.timezone = "America/New_York".into(),
+        |update| update.recurrence_rule = Some("FREQ=DAILY;COUNT=3".into()),
+        |update| update.recurrence_rule = None,
+    ] {
+        let mut update = super::update_of(&bench.by_id(&id));
+        change(&mut update);
+        assert!(refused(planner.update_event(&id, update)).contains(times));
+    }
+    // Single occurrences can be skipped and edited.
+    let event = bench.by_id(&id);
+    let key = bench.occurrence_key(&id, "2026-03-23T08:00:00.000Z");
+    let event = planner
+        .cancel_event_occurrence(&id, event.revision, &key)
+        .unwrap();
+    let key = bench.occurrence_key(&id, "2026-03-30T07:00:00.000Z");
+    planner
+        .replace_event_occurrence(
+            &id,
+            event.revision,
+            &key,
+            timed(
+                "Standup late",
+                "2026-03-30T09:00:00Z",
+                "2026-03-30T09:30:00Z",
+                "Europe/Zurich",
+            ),
+        )
+        .unwrap();
+    let event = bench.by_id(&id);
+    // "This and following" changes the rule: refused, also for a skip.
+    let key = bench.occurrence_key(&id, "2026-04-06T07:00:00.000Z");
+    assert!(refused(planner.cancel_event_following(&id, event.revision, &key)).contains(times));
+    let later = timed(
+        "Standup later",
+        "2026-04-06T10:00:00Z",
+        "2026-04-06T10:30:00Z",
+        "Europe/Zurich",
+    );
+    assert!(
+        refused(planner.replace_event_following(&id, event.revision, &key, later)).contains(times)
+    );
+    // It can't be moved into a calendar again (no synced event can).
+    let work = bench.calendar("work");
+    assert!(
+        planner
+            .sync_move_event_to_calendar(&id, &work.id, None)
+            .is_err()
+    );
+    // What was allowed is sent, and the series' times on the server are as they were.
+    bench.server.take_requests();
+    pass_fixing(&bench);
+    let stored = bench.server.get("work", "series.ics").unwrap();
+    assert_eq!(
+        super::fixtures::values(&stored, "SUMMARY")[0],
+        "Standup renamed"
+    );
+    assert!(stored.contains("LOCATION:Room 2\r\n"));
+    assert!(stored.contains("DTSTART;TZID=Europe/Zurich:20260302T090000\r\n"));
+    assert!(stored.contains("RRULE:FREQ=WEEKLY;COUNT=8\r\n"));
+    assert!(stored.contains("EXDATE;TZID=Europe/Zurich:20260323T090000\r\n"));
+    assert!(stored.contains("SUMMARY:Standup late\r\n"));
+    assert!(!info(&bench, &id).pending);
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+    // Archiving and Trash are allowed, and Trash deletes it on the server.
+    bench.trash(&id);
+    pass_fixing(&bench);
+    assert_eq!(bench.server.get("work", "series.ics"), None);
+}
+
+#[test]
+fn a_change_to_the_times_written_around_the_planner_is_undone_and_the_rest_sent() {
+    let bench = Bench::on_disk();
+    let id = fixed_series(&bench);
+    let before = bench.by_id(&id);
+    // An older Mosaic, or another program, changes the title and the start at once.
+    let start = before.start_value.replace("08:00", "10:00");
+    let end = before.end_value.replace("08:30", "10:30");
+    assert_ne!(start, before.start_value);
+    database(&bench)
+        .execute(
+            "UPDATE events SET title = 'Standup moved by hand', start_value = ?2, end_value = ?3
+             WHERE id = ?1",
+            rusqlite::params![id, start, end],
+        )
+        .unwrap();
+    bench.server.take_requests();
+    pass_fixing(&bench);
+    // The title went out; the times did not, and are back in Mosaic.
+    let stored = bench.server.get("work", "series.ics").unwrap();
+    assert_eq!(
+        super::fixtures::values(&stored, "SUMMARY")[0],
+        "Standup moved by hand"
+    );
+    assert!(stored.contains("DTSTART;TZID=Europe/Zurich:20260302T090000\r\n"));
+    let after = bench.by_id(&id);
+    assert_eq!(after.title, "Standup moved by hand");
+    assert_eq!(
+        (&after.start_value, &after.end_value),
+        (&before.start_value, &before.end_value)
+    );
+    assert!(!info(&bench, &id).pending);
+    // The person's whole version is kept, with the start they gave it.
+    let conflicts = bench.planner.sync_conflicts(false).unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(
+        conflicts[0].kind,
+        crate::planner::SyncConflictKind::ReadOnlyLocalChange
+    );
+    assert_eq!(conflicts[0].local.master.title, "Standup moved by hand");
+    assert!(conflicts[0].local.master.start.contains("T10:00"));
+    // Restoring it would change the times: refused.
+    assert!(
+        refused(bench.planner.sync_restore_conflict(conflicts[0].id))
+            .contains("the times and repetition of this series")
+    );
+    // Nothing further to send.
+    bench.server.take_requests();
+    pass_fixing(&bench);
+    assert!(bench.writes().is_empty());
+}
+
+#[test]
+fn a_title_edit_of_a_series_whose_times_are_fixed_counts_as_a_change_for_pull_and_deletion() {
+    let bench = Bench::on_disk();
+    let id = fixed_series(&bench);
+    // The server's item gets a new version with the same content: the edit stands and is sent.
+    bench.retitle(&id, "Standup (Mosaic)");
+    let body = bench.server.get("work", "series.ics").unwrap();
+    bench.server.put(
+        "work",
+        "series.ics",
+        &body.replace("DTSTAMP:20260101T080000Z", "DTSTAMP:20260102T080000Z"),
+    );
+    pass_fixing(&bench);
+    let stored = bench.server.get("work", "series.ics").unwrap();
+    assert_eq!(
+        super::fixtures::values(&stored, "SUMMARY")[0],
+        "Standup (Mosaic)"
+    );
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+    // Changed on both sides: the server's version is shown, Mosaic's kept, and restoring that
+    // one is allowed, since its times are the series' times.
+    bench.retitle(&id, "Standup (again)");
+    let stored = bench.server.get("work", "series.ics").unwrap();
+    bench.server.put(
+        "work",
+        "series.ics",
+        &stored.replacen("SUMMARY:Standup (Mosaic)", "SUMMARY:Standup (server)", 1),
+    );
+    pass_fixing(&bench);
+    assert_eq!(bench.by_id(&id).title, "Standup (server)");
+    let conflict = bench.planner.sync_conflicts(false).unwrap().remove(0);
+    assert_eq!(conflict.local.master.title, "Standup (again)");
+    bench.planner.sync_restore_conflict(conflict.id).unwrap();
+    assert_eq!(bench.by_id(&id).title, "Standup (again)");
+    // Edited here and removed on the server: kept, and created there again.
+    bench.server.remove("work", "series.ics");
+    pass_fixing(&bench);
+    assert_eq!(bench.by_id(&id).trashed_at, None);
+    pass_fixing(&bench);
+    assert!(
+        bench
+            .remote_titles("work")
+            .contains(&"Standup (again)".to_string())
+    );
+}
+
+#[test]
+fn a_read_only_reason_this_mosaic_does_not_know_blocks_every_change() {
+    // What an older Mosaic does with `series_times_fixed`, shown with a reason unknown here.
+    let bench = Bench::on_disk();
+    let id = fixed_series(&bench);
+    database(&bench)
+        .execute(
+            "UPDATE sync_links SET read_only = 'a_reason_from_a_later_mosaic' WHERE event_id = ?1",
+            [&id],
+        )
+        .unwrap();
+    assert_eq!(
+        info(&bench, &id).read_only,
+        Some(ReadOnlyReason::Unreadable)
+    );
+    let update = super::update_of(&bench.by_id(&id));
+    let mut renamed = update.clone();
+    renamed.title = "Renamed".into();
+    assert!(refused(bench.planner.update_event(&id, renamed)).contains("read-only in Mosaic"));
+    assert!(ReadOnlyReason::Unreadable.blocks_everything());
+    assert!(!ReadOnlyReason::SeriesTimesFixed.blocks_everything());
+    assert_eq!(
+        ReadOnlyReason::parse("series_times_fixed"),
+        Some(ReadOnlyReason::SeriesTimesFixed)
+    );
 }

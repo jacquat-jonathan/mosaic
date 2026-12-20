@@ -304,6 +304,10 @@ pub(crate) struct SyncEventView {
     pub read_only: Option<ReadOnlyReason>,
     /// The core's words for `read_only`, to finish "This event can't be changed here because …".
     pub read_only_explanation: Option<String>,
+    /// `read_only` locks only the times and the repetition of the series (start, end, all-day,
+    /// zone, repeat rule, "this and following"); the rest of it can be changed. False when
+    /// `read_only` is none.
+    pub times_only: bool,
     /// A change made in Mosaic is waiting to be sent.
     pub pending: bool,
     /// The calendar refused this new event and has none like it: it is in Mosaic only until it
@@ -320,6 +324,9 @@ impl From<EventSyncInfo> for SyncEventView {
             read_only_explanation: info
                 .read_only
                 .map(|reason| reason.explanation().to_string()),
+            times_only: info
+                .read_only
+                .is_some_and(|reason| !reason.blocks_everything()),
             create_refused: info.state == SyncLinkState::PendingCreate
                 && !info.pending
                 && info.unsendable.is_none(),

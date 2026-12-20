@@ -718,6 +718,52 @@ test("a change the service can't take waits, is counted on its account, and an e
   expect(await sent()).toBe(true);
 });
 
+test("a series whose times are fixed takes every change but one to its times", async () => {
+  await connect();
+  await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+  await calendarSync.now();
+  const dentist = await titled("Dentist");
+  await refuses(hook("times_fixed", { event_id: "nothing" }), "not_found");
+  await hook("times_fixed", { event_id: dentist.id });
+  const info = async () => (await calendarSync.eventInfos()).find((candidate) => candidate.event_id === dentist.id);
+  expect(await info()).toMatchObject({ read_only: "series_times_fixed", times_only: true, pending: false });
+  const keep = {
+    title: dentist.title,
+    description: dentist.description,
+    location: dentist.location,
+    meeting_url: dentist.meeting_url,
+    participants: dentist.participants,
+    epic_id: dentist.epic_id,
+    color: dentist.color,
+    all_day: dentist.all_day,
+    start_value: dentist.start_value,
+    end_value: dentist.end_value,
+    timezone: dentist.timezone,
+    recurrence_rule: dentist.recurrence_rule,
+  };
+  // Its times can't change; nothing waits to be sent after the refusal.
+  await refuses(
+    api.updatePlannerEvent(dentist.id, {
+      ...keep,
+      end_value: new Date(Date.parse(dentist.end_value) + 3_600_000).toISOString(),
+      expected_revision: dentist.revision,
+    }),
+    "invalid",
+    /times and repetition of this series/,
+  );
+  expect(await info()).toMatchObject({ pending: false });
+  // Its title can, and it waits to be sent.
+  const renamed = await api.updatePlannerEvent(dentist.id, {
+    ...keep,
+    title: "Dentist, renamed",
+    expected_revision: dentist.revision,
+  });
+  expect(await info()).toMatchObject({ pending: true });
+  // Archiving and Trash are allowed.
+  const archived = await api.archivePlannerEvent(dentist.id, renamed.revision);
+  await api.trashPlannerEvent(dentist.id, archived.revision);
+});
+
 describe("Google accounts", () => {
   const client = JSON.stringify({ installed: { client_id: "test-client-id", client_secret: CLIENT_SECRET } });
   const signIn = (address = "ada@example.com") => calendarSync.signInGoogle({ name: "Ada", address, timezone: "UTC" });

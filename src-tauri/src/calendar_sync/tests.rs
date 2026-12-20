@@ -2279,3 +2279,28 @@ fn a_change_the_service_cant_take_is_counted_on_its_account_and_starts_no_pass()
     );
     assert_eq!(bench.account(&account.id).unsendable, 1);
 }
+
+#[test]
+fn an_event_whose_series_times_are_fixed_is_shown_as_locked_in_its_times_only() {
+    use mosaic_core::calendar_sync::ReadOnlyReason;
+    use mosaic_core::planner::{EventSyncInfo, SyncLinkState};
+    let info = |read_only| EventSyncInfo {
+        event_id: "event".into(),
+        calendar_id: "calendar".into(),
+        account_id: "account".into(),
+        state: SyncLinkState::Synced,
+        read_only,
+        pending: false,
+        unsendable: None,
+    };
+    let view = super::views::SyncEventView::from(info(Some(ReadOnlyReason::SeriesTimesFixed)));
+    assert!(view.times_only);
+    assert!(
+        view.read_only_explanation
+            .unwrap()
+            .contains("changed or skipped occurrences")
+    );
+    for reason in [None, Some(ReadOnlyReason::OrganizerIsSomeoneElse)] {
+        assert!(!super::views::SyncEventView::from(info(reason)).times_only);
+    }
+}

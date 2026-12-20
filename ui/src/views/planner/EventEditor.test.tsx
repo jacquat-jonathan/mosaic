@@ -559,6 +559,7 @@ describe("synced calendars", () => {
     state: "synced",
     read_only: null,
     read_only_explanation: null,
+    times_only: false,
     pending: false,
     create_refused: false,
     unsendable: null,

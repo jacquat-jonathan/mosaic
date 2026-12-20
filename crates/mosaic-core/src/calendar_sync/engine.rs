@@ -1213,7 +1213,9 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         let mut events = Vec::new();
         for event_id in &queued {
             if let PushPlan::Delete(_, local) =
-                self.planner.write_store()?.sync_plan_push(event_id, true)?
+                self.planner
+                    .write_store()?
+                    .sync_plan_push(event_id, true, &self.at())?
             {
                 titles.push(local.master.title);
                 events.push(event_id.clone());
@@ -1249,10 +1251,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         }
         for event_id in &queued {
             for _ in 0..PUSH_ROUNDS {
-                let plan = self
-                    .planner
-                    .write_store()?
-                    .sync_plan_push(event_id, dry_run)?;
+                let plan =
+                    self.planner
+                        .write_store()?
+                        .sync_plan_push(event_id, dry_run, &self.at())?;
                 let again = self
                     .push_one(
                         calendar,

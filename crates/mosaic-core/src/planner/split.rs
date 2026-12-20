@@ -97,7 +97,8 @@ impl Cut {
     ) -> Result<Self> {
         expect_revision(tx, "events", series_id, expected_revision)?;
         let series = event_in(tx, series_id)?;
-        super::sync_store::ensure_writable(tx, series_id)?;
+        // "This and following" changes the rule: refused also where only the times are fixed.
+        super::sync_store::ensure_times_writable(tx, series_id)?;
         let found = if series.recurrence_rule.is_some() {
             find_occurrence(&series, occurrence_key)?
         } else {

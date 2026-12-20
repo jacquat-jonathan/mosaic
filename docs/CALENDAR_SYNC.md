@@ -303,6 +303,7 @@ An event Mosaic can't safely write is read-only: the planner refuses to change i
 | `detached_occurrence` | An edited occurrence whose series is not in the calendar (an invitation to one meeting of a series). |
 | `cancelled`, `malformed`, `unreadable` | Not shown, or shown as far as it could be read. |
 | `conditional_writes_refused` | The server refused a conditional write of this event although it had not changed there (see [Conflicts](#conflicts)). Until the event has another version on the server. |
+| `series_times_fixed` | **A partial lock.** A series with skipped or edited occurrences on a service that would drop them if the series' times changed. Only its start, end, all-day flag, zone and repeat rule are locked (also "this and following", which changes the rule); title, notes, place, meeting link, single occurrences, archiving and Trash stay free. No shipped provider reports it yet; see below. |
 
 So an event is writable when it has no attendees and either no organizer or the account itself
 as organizer, repeats in a way Mosaic models, and is in a writable calendar.
@@ -310,6 +311,25 @@ as organizer, repeats in a way Mosaic models, and is in a writable calendar.
 The account's own addresses come from the server (`calendar-user-address-set`) plus the user
 name when it is an e-mail address. A reason this Mosaic doesn't know (written by a newer one)
 still means read-only.
+
+**The partial lock.** `ReadOnlyReason::blocks_everything()` is false for `series_times_fixed`
+only, and every place that asks "read-only?" asks it:
+
+| Where | What it does with `series_times_fixed` |
+| --- | --- |
+| The planner's update (`ensure_writable_change`, after the write, comparing the stored forms) | Refuses a change to the start, end, all-day flag, zone or rule with "the times and repetition of this series can't be changed in Mosaic: …"; anything else goes through. |
+| Archive, Trash, restoring from the archive or Trash | Allowed. |
+| Skipping, editing or restoring one occurrence | Allowed. |
+| "This and following" (`Cut::at`, `ensure_times_writable`) | Refused: it changes the rule. |
+| Restoring a conflict record (`sync_restore_conflict`) | Refused when the kept version's times differ from the series' now; allowed otherwise. |
+| Moving into a calendar (`sync_move_event_to_calendar`) | Refused, as for every synced event. |
+| CLI and MCP planner tools | Through the planner: the same refusal, no tool changed. |
+| Pull (`reconcile_series`, `reconcile_gone`) and the deletion guard's list | Count the event as writable: a pending title edit survives a new version, an edited event removed on the server is created again. |
+| Planning a push (`sync_plan_push`) | A change to the times that got past the planner (an older Mosaic, a direct database write) is undone in the same transaction that read it, the person's whole version is kept as a `read_only_local_change` conflict record, and the rest is sent. |
+| The app (`SyncEventView.times_only`) | Says the lock covers the times only; the editor and the grid lock those fields. |
+
+An older Mosaic reads `series_times_fixed` as a reason it doesn't know, which is read-only
+altogether: the safe side.
 
 ### Pull-only by default
 

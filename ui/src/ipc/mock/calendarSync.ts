@@ -55,7 +55,14 @@ const EXPLANATIONS: Record<ReadOnlyReason, string> = {
   malformed: "Mosaic couldn't read it completely",
   unreadable: "Mosaic couldn't read it completely",
   conditional_writes_refused: "its calendar server doesn't accept the safe kind of change Mosaic makes",
+  series_times_fixed:
+    "it has changed or skipped occurrences, and its calendar service would drop them if its times changed",
 };
+
+/** `ReadOnlyReason::blocks_everything` in the core: false for the one partial lock. */
+function blocksEverything(reason: ReadOnlyReason) {
+  return reason !== "series_times_fixed";
+}
 
 /** The kinds of account, as `views::kinds` in the host lists them. */
 export const SYNC_KINDS: SyncAccountKind[] = [
@@ -283,6 +290,7 @@ export function eventView(link: MockSyncLink): SyncEventView {
     state: link.state,
     read_only: reason,
     read_only_explanation: reason ? EXPLANATIONS[reason] : null,
+    times_only: reason !== null && !blocksEverything(reason),
     pending: link.pending && link.unsendable === null,
     create_refused: link.create_refused && link.unsendable === null,
     unsendable: link.unsendable,
@@ -598,12 +606,17 @@ export function mockSyncFree(account: MockSyncAccount) {
 /**
  * Refuses a change to a read-only synced event with the core's sentence, as the planner's
  * `ensure_writable` does. It changes nothing: the planner asks it after its own checks (the
- * input, the revision, "this is one occurrence of a series") and before it writes.
+ * input, the revision, "this is one occurrence of a series") and before it writes. `times`: the
+ * change moves the series' start, end, all-day flag, zone or repeat rule, or is "this and
+ * following" (`ensure_times_writable`), which a series whose times are fixed refuses too.
  */
-export function mockSyncEditable(eventId: string) {
+export function mockSyncEditable(eventId: string, times = false) {
   const link = M.sync.links.find((candidate) => candidate.event_id === eventId),
     reason = link && readOnly(link);
-  if (reason) throw err("invalid", `this event is read-only in Mosaic: ${EXPLANATIONS[reason]}`);
+  if (!reason) return;
+  if (blocksEverything(reason)) throw err("invalid", `this event is read-only in Mosaic: ${EXPLANATIONS[reason]}`);
+  if (times)
+    throw err("invalid", `the times and repetition of this series can't be changed in Mosaic: ${EXPLANATIONS[reason]}`);
 }
 
 /**
@@ -612,7 +625,8 @@ export function mockSyncEditable(eventId: string) {
  */
 export function mockSyncEdited(eventId: string) {
   const link = M.sync.links.find((candidate) => candidate.event_id === eventId);
-  if (!link || readOnly(link)) return;
+  const reason = link && readOnly(link);
+  if (!link || (reason && blocksEverything(reason))) return;
   // Deleted on both sides and brought back: it is created on the server again.
   if (link.state === "gone") link.state = "pending_create";
   link.pending = true;
@@ -660,6 +674,9 @@ export function mockSyncWritable(calendar: MockSyncCalendar) {
  * `server_removes`: the server loses `count` events of a calendar (`server_puts_back`: those it
  * lost come back). `server_edits`: the server's
  * copy of an event gets another title. `refuse_create`: the server refused a new event for good.
+ * `unsendable`: the service can't take the event's queued change (`sentence` says why).
+ * `times_fixed`: the server reads the event as a series whose times can't change
+ * (`series_times_fixed`).
  * `account` / `calendar`: sets fields of one (a status, a retry time, a flag). `keychain_lost`: no
  * secret is in the Keychain any more (the vault on another Mac). `hold_pass`: passes that are
  * asked for from now on stay running; `finish_pass`: the running ones end (and one more starts
@@ -716,6 +733,15 @@ export function mockCalendarSync(a: Record<string, unknown>): unknown {
       if (!link) throw err("not_found", "mock: that event is not in a synced calendar");
       link.pending = true;
       link.unsendable = String(a.sentence);
+      syncChanged();
+      return null;
+    }
+    case "times_fixed": {
+      const link = M.sync.links.find((candidate) => candidate.event_id === a.event_id);
+      const item = link && syncCalendar(link.calendar_id).remote.find((candidate) => candidate.uid === link.uid);
+      if (!link || !item) throw err("not_found", "mock: that event is not on the server");
+      link.read_only = "series_times_fixed";
+      item.read_only = "series_times_fixed";
       syncChanged();
       return null;
     }

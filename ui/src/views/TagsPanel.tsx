@@ -9,6 +9,7 @@ import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { requestTagRename, useTagRename } from "../state/tagRename";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./tagsPanel.css";
+import { t, tn } from "../i18n";
 
 export function TagsPanel() {
   const root = useVault((s) => s.vault?.root);
@@ -83,11 +84,11 @@ export function TagsPanel() {
   }, [root, revision, attempt]);
   const shown = tags ?? [];
   return (
-    <DesignSystemScope className="tags-panel" role="group" aria-label="Tags" aria-busy={loading}>
+    <DesignSystemScope className="tags-panel" role="group" aria-label={t("Tags")} aria-busy={loading}>
       {/* A refetch keeps the list that is there: only the first load has nothing to show. */}
       {loading && !tags ? (
         <p className="mds-hint" role="status">
-          Loading tags…
+          {t("Loading tags…")}
         </p>
       ) : problem ? (
         <Notice tone="error">
@@ -103,7 +104,7 @@ export function TagsPanel() {
               setAttempt((value) => value + 1);
             }}
           >
-            Retry tags
+            {t("Retry tags")}
           </Button>
         </Notice>
       ) : (
@@ -111,16 +112,18 @@ export function TagsPanel() {
           <p ref={summary} tabIndex={-1} className="mds-hint" role="status">
             {shown.length
               ? `${shown.length} ${shown.length === 1 ? "tag" : "tags"}`
-              : "No tags yet. Add #tags to your notes."}
+              : t("No tags yet. Add #tags to your notes.")}
           </p>
-          <div ref={list} className="tags-list" role="list" aria-label="Note tags">
+          <div ref={list} className="tags-list" role="list" aria-label={t("Note tags")}>
             {shown.map((tag, index) => (
               <div key={tag.tag} role="listitem" className="tag-item">
                 <Button
                   ref={index === 0 ? first : undefined}
                   className="tag-row"
                   data-tag={tag.tag}
-                  aria-label={`Search #${tag.tag} · ${tag.count} ${tag.count === 1 ? "note" : "notes"}`}
+                  aria-label={tn(tag.count, "Search #{tag} · {count} note", "Search #{tag} · {count} notes", {
+                    tag: tag.tag,
+                  })}
                   aria-keyshortcuts="F2"
                   onClick={() => useUi.getState().showSearch(`tag:${tag.tag}`)}
                   onKeyDown={(event) => {
@@ -136,8 +139,11 @@ export function TagsPanel() {
                     const [x, y] =
                       event.clientX || event.clientY ? [event.clientX, event.clientY] : [bounds.left, bounds.bottom];
                     useUi.getState().showMenu(x, y, [
-                      { label: `Search #${tag.tag}`, action: () => useUi.getState().showSearch(`tag:${tag.tag}`) },
-                      { label: "Rename…", shortcut: "F2", action: () => requestTagRename(tag.tag, row) },
+                      {
+                        label: t("Search #{tag}", { tag: tag.tag }),
+                        action: () => useUi.getState().showSearch(`tag:${tag.tag}`),
+                      },
+                      { label: t("Rename…"), shortcut: "F2", action: () => requestTagRename(tag.tag, row) },
                     ]);
                   }}
                 >
@@ -146,7 +152,7 @@ export function TagsPanel() {
                 </Button>
                 <IconButton
                   className="tag-rename"
-                  label={`Rename tag ${tag.tag}…`}
+                  label={t("Rename tag {tag}…", { tag: tag.tag })}
                   onClick={(event) => requestTagRename(tag.tag, event.currentTarget)}
                 >
                   <Pencil aria-hidden="true" />

@@ -11,6 +11,8 @@ import { vaultStorageKey } from "../state/vaultStorage";
 import { Badge, Button, IconButton, Notice, SegmentedControl, Switch } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./graphView.css";
+import { t, tn } from "../i18n";
+import { number } from "../i18n/format";
 
 type Scope = "local" | "vault";
 interface View {
@@ -25,7 +27,7 @@ const DEPTHS = [
   { value: "3", label: "3" },
 ] as const;
 
-const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const notesCount = (n: number) => tn(n, "{count} note", "{count} notes", { count: number(n) });
 
 /** The folder and tag the graph was last narrowed to in this vault ("" for all). */
 interface Narrowing {
@@ -260,7 +262,7 @@ export function GraphView({ note }: { note: string | null }) {
           transform={`translate(${p.x} ${p.y})`}
           role={n.path ? "button" : "img"}
           tabIndex={n.path ? 0 : -1}
-          aria-label={`${label}, ${degree(n.id)} linked notes`}
+          aria-label={tn(degree(n.id), "{label}, {count} linked notes", "{label}, {count} linked notes", { label })}
           onPointerEnter={() => setHover(n.id)}
           onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
           onFocus={() => setHover(n.id)}
@@ -290,23 +292,23 @@ export function GraphView({ note }: { note: string | null }) {
   return (
     <DesignSystemScope className="graph-view">
       <div className="graph-toolbar">
-        <div className="graph-options" role="group" aria-label="Graph options">
+        <div className="graph-options" role="group" aria-label={t("Graph options")}>
           {note && (
             <SegmentedControl<Scope>
-              label="Graph scope"
+              label={t("Graph scope")}
               value={scope}
               options={[
-                { value: "local", label: `Around ${noteName}` },
-                { value: "vault", label: "Whole vault" },
+                { value: "local", label: t("Around {noteName}", { noteName }) },
+                { value: "vault", label: t("Whole vault") },
               ]}
               onChange={setScope}
             />
           )}
           {local && (
             <span className="graph-option">
-              Depth
+              {t("Depth")}
               <SegmentedControl<"1" | "2" | "3">
-                label="Links away from the note"
+                label={t("Links away from the note")}
                 value={depth}
                 options={DEPTHS}
                 onChange={setDepth}
@@ -315,23 +317,23 @@ export function GraphView({ note }: { note: string | null }) {
           )}
           {!local && (
             <span className="graph-option">
-              <Switch label="Show notes without links" checked={orphans} onCheckedChange={setOrphans} />
-              Unlinked notes
+              <Switch label={t("Show notes without links")} checked={orphans} onCheckedChange={setOrphans} />
+              {t("Unlinked notes")}
             </span>
           )}
           <span className="graph-option">
-            <Switch label="Show notes that don't exist yet" checked={missing} onCheckedChange={setMissing} />
-            Missing notes
+            <Switch label={t("Show notes that don't exist yet")} checked={missing} onCheckedChange={setMissing} />
+            {t("Missing notes")}
           </span>
           <span className="graph-option">
-            Folder
+            {t("Folder")}
             <select
               className="mds-input graph-select"
-              aria-label="Show notes in folder"
+              aria-label={t("Show notes in folder")}
               value={folder}
               onChange={(event) => narrow({ folder: event.target.value })}
             >
-              <option value="">All folders</option>
+              <option value="">{t("All folders")}</option>
               {folders.map((f) => (
                 <option key={f} value={f}>
                   {f}
@@ -340,14 +342,14 @@ export function GraphView({ note }: { note: string | null }) {
             </select>
           </span>
           <span className="graph-option">
-            Tag
+            {t("Tag")}
             <select
               className="mds-input graph-select"
-              aria-label="Show notes with tag"
+              aria-label={t("Show notes with tag")}
               value={tag}
               onChange={(event) => narrow({ tag: event.target.value })}
             >
-              <option value="">All tags</option>
+              <option value="">{t("All tags")}</option>
               {tags.map((t) => (
                 <option key={t.tag} value={t.tag}>
                   #{t.tag} ({t.count})
@@ -358,25 +360,26 @@ export function GraphView({ note }: { note: string | null }) {
           <input
             className="mds-input graph-filter"
             type="search"
-            placeholder="Highlight notes…"
-            aria-label="Highlight notes by name"
+            placeholder={t("Highlight notes…")}
+            aria-label={t("Highlight notes by name")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           {shown && (
-            <Badge title="Notes and links shown">
-              {plural(shown.nodes.length, "note")} · {plural(shown.edges.length, "link")}
+            <Badge title={t("Notes and links shown")}>
+              {notesCount(shown.nodes.length)} ·{" "}
+              {tn(shown.edges.length, "{count} link", "{count} links", { count: number(shown.edges.length) })}
             </Badge>
           )}
         </div>
         <div className="graph-zoom">
-          <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
+          <IconButton label={t("Zoom in")} onClick={() => zoomBy(1.25)}>
             <Plus size={14} />
           </IconButton>
-          <IconButton label="Zoom out" onClick={() => zoomBy(0.8)}>
+          <IconButton label={t("Zoom out")} onClick={() => zoomBy(0.8)}>
             <Minus size={14} />
           </IconButton>
-          <IconButton label="Fit graph" onClick={fitGraph}>
+          <IconButton label={t("Fit graph")} onClick={fitGraph}>
             <Maximize size={14} />
           </IconButton>
         </div>
@@ -385,40 +388,42 @@ export function GraphView({ note }: { note: string | null }) {
         <Notice tone="error">
           {problem}
           <Button variant="secondary" onClick={() => setTick((t) => t + 1)}>
-            Retry
+            {t("Retry")}
           </Button>
         </Notice>
       )}
       {!graph && !problem && (
         <p className="mds-hint graph-status" role="status">
-          Loading graph…
+          {t("Loading graph…")}
         </p>
       )}
       {layingOut && (
         <p className="mds-hint graph-status" role="status">
-          Laying out {plural(shown?.nodes.length ?? 0, "note")}…
+          {tn(shown?.nodes.length ?? 0, "Laying out {count} note…", "Laying out {count} notes…", {
+            count: number(shown?.nodes.length ?? 0),
+          })}
         </p>
       )}
       {graph && local && !centerKnown && (
         <Notice>
-          {note} is no longer in the vault.
+          {t("{note} is no longer in the vault.", { note })}
           <Button variant="secondary" onClick={() => setScope("vault")}>
-            Show whole vault
+            {t("Show whole vault")}
           </Button>
         </Notice>
       )}
       {shown && !shown.nodes.length && !(local && !centerKnown) && (
         <p className="mds-hint graph-status">
           {folder || tag
-            ? "No notes match this folder and tag."
-            : "No notes to show. Link notes with [[double brackets]] to see them here."}
+            ? t("No notes match this folder and tag.")
+            : t("No notes to show. Link notes with [[double brackets]] to see them here.")}
         </p>
       )}
       <svg
         ref={svg}
         className="graph-canvas"
         role="group"
-        aria-label={local ? `Notes linked to ${noteName}` : "Link graph of the vault"}
+        aria-label={local ? t("Notes linked to {noteName}", { noteName }) : t("Link graph of the vault")}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

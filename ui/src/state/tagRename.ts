@@ -8,6 +8,7 @@ import { useUi } from "./ui";
 import { useVault } from "./vault";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
+import { t, tn } from "../i18n";
 
 interface TagRenameRequest {
   root: string;
@@ -29,36 +30,66 @@ export function requestTagRename(tag: string | null = null, opener: HTMLElement 
   if (root) useTagRename.setState({ request: { root, tag, opener } });
 }
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "3 notes", as a noun phrase for a sentence with a second count in it. */
+const notes = (n: number) => tn(n, "{count} note", "{count} notes");
 
-/** "2 notes were left as they are: A.md (it changed since the preview), B.md (…)", or "". */
-export function skippedText(skipped: { path: string; error: string }[], verb = "were"): string {
+/** "2 notes were left as they are: A.md (it changed since the preview), B.md (…)", or "".
+ *  `tense` "present" says "are" (a preview); "past" says "were" (what a step did). */
+export function skippedText(skipped: { path: string; error: string }[], tense: "past" | "present" = "past"): string {
   if (!skipped.length) return "";
-  const shown = skipped.slice(0, 3).map((s) => `${s.path} (${s.error})`);
-  const more = skipped.length > shown.length ? `, and ${skipped.length - shown.length} more` : "";
-  const subject = skipped.length === 1 ? `1 note ${verb === "were" ? "was" : "is"}` : `${skipped.length} notes ${verb}`;
-  return `${subject} left as ${skipped.length === 1 ? "it is" : "they are"}: ${shown.join(", ")}${more}.`;
+  const shown = skipped
+    .slice(0, 3)
+    .map((s) => `${s.path} (${s.error})`)
+    .join(", ");
+  const extra = skipped.length - 3;
+  const names = extra > 0 ? tn(extra, "{shown}, and {count} more", "{shown}, and {count} more", { shown }) : shown;
+  return tense === "past"
+    ? tn(skipped.length, "1 note was left as it is: {names}.", "{count} notes were left as they are: {names}.", {
+        names,
+      })
+    : tn(skipped.length, "1 note is left as it is: {names}.", "{count} notes are left as they are: {names}.", {
+        names,
+      });
 }
 
 /** What a rename would do, in a sentence or two: rename or merge, how much, and what follows. */
 export function previewText(preview: TagRenamePreview): string {
-  if (preview.unchanged) return `Every note already spells it #${preview.to}. Nothing to rename.`;
-  const notes = preview.files.length;
+  if (preview.unchanged) return t("Every note already spells it #{to}. Nothing to rename.", { to: preview.to });
+  const count = preview.files.length;
   const tags = preview.files.reduce((sum, file) => sum + (file.occurrences ?? 0), 0);
   const respell = preview.from.toLowerCase() === preview.to.toLowerCase();
+  const tagCount = tn(tags, "{count} tag", "{count} tags");
   const parts = [
     respell
-      ? `Spells it #${preview.to} in ${count(notes, "note")} (${count(tags, "tag")}).`
+      ? t("Spells it #{to} in {notes} ({tags}).", { to: preview.to, notes: notes(count), tags: tagCount })
       : preview.merge
-        ? `Merges #${preview.from} into #${preview.to}: ${count(notes, "note has", "notes have")} #${preview.from}; ${preview.notes_with_target} already ${preview.notes_with_target === 1 ? "has" : "have"} #${preview.to}.`
-        : `Renames #${preview.from} to #${preview.to} in ${count(notes, "note")} (${count(tags, "tag")}).`,
+        ? tn(
+            count,
+            "Merges #{from} into #{to}: 1 note has #{from}; {already}.",
+            "Merges #{from} into #{to}: {count} notes have #{from}; {already}.",
+            {
+              from: preview.from,
+              to: preview.to,
+              already: tn(preview.notes_with_target, "{count} already has #{to}", "{count} already have #{to}", {
+                to: preview.to,
+              }),
+            },
+          )
+        : t("Renames #{from} to #{to} in {notes} ({tags}).", {
+            from: preview.from,
+            to: preview.to,
+            notes: notes(count),
+            tags: tagCount,
+          }),
   ];
   if (preview.nested.length)
     parts.push(
-      `${count(preview.nested.length, "nested tag follows", "nested tags follow")}: ${preview.nested.map((tag) => `#${tag}`).join(", ")}.`,
+      tn(preview.nested.length, "1 nested tag follows: {tags}.", "{count} nested tags follow: {tags}.", {
+        tags: preview.nested.map((tag) => `#${tag}`).join(", "),
+      }),
     );
-  if (preview.bookmarks) parts.push(`${count(preview.bookmarks, "saved search follows", "saved searches follow")}.`);
-  const skipped = skippedText(preview.skipped, "are");
+  if (preview.bookmarks) parts.push(tn(preview.bookmarks, "1 saved search follows.", "{count} saved searches follow."));
+  const skipped = skippedText(preview.skipped, "present");
   if (skipped) parts.push(skipped);
   return parts.join(" ");
 }
@@ -93,14 +124,24 @@ export async function applyTagRename(from: string, to: string, preview: TagRenam
   if (!current()) return false;
   const operation = done.operation;
   const what = done.unchanged
-    ? `Every note already spells it #${done.to}.`
-    : `${done.merge ? `Merged #${done.from} into #${done.to}` : `Renamed #${done.from} to #${done.to}`} in ${count(done.changed.length, "note")}.`;
-  const also = done.bookmarks ? ` ${count(done.bookmarks, "saved search")} updated.` : "";
+    ? t("Every note already spells it #{to}.", { to: done.to })
+    : done.merge
+      ? tn(done.changed.length, "Merged #{from} into #{to} in 1 note.", "Merged #{from} into #{to} in {count} notes.", {
+          from: done.from,
+          to: done.to,
+        })
+      : tn(done.changed.length, "Renamed #{from} to #{to} in 1 note.", "Renamed #{from} to #{to} in {count} notes.", {
+          from: done.from,
+          to: done.to,
+        });
+  const also = done.bookmarks
+    ? ` ${tn(done.bookmarks, "1 saved search updated.", "{count} saved searches updated.")}`
+    : "";
   const skipped = skippedText(done.skipped);
   useUi.getState().showMessage({
     text: `${what}${also}${skipped ? ` ${skipped}` : ""}`,
     tone: skipped && !done.changed.length ? "error" : "info",
-    action: operation === null ? undefined : { label: "Undo", run: () => void undoTagOperation(operation) },
+    action: operation === null ? undefined : { label: t("Undo"), run: () => void undoTagOperation(operation) },
   });
   return true;
 }
@@ -125,16 +166,20 @@ export async function undoTagOperation(
     const redo = undone.operation;
     const skipped = skippedText(undone.skipped);
     const original = summary ?? undone.summary;
-    const what = direction === "undo" ? `Undid: ${original}` : `Redid: ${original}`;
+    const restored = undone.restored.length;
+    const what =
+      direction === "undo"
+        ? tn(restored, "Undid: {summary} (1 note).", "Undid: {summary} ({count} notes).", { summary: original })
+        : tn(restored, "Redid: {summary} (1 note).", "Redid: {summary} ({count} notes).", { summary: original });
     const next = direction === "undo" ? "redo" : "undo";
     useUi.getState().showMessage({
-      text: `${what} (${count(undone.restored.length, "note")}).${skipped ? ` ${skipped}` : ""}`,
+      text: `${what}${skipped ? ` ${skipped}` : ""}`,
       tone: skipped && !undone.restored.length ? "error" : "info",
       action:
         redo === null
           ? undefined
           : {
-              label: next === "redo" ? "Redo" : "Undo",
+              label: next === "redo" ? t("Redo") : t("Undo"),
               run: () => void undoTagOperation(redo, next, original),
             },
     });

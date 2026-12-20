@@ -12,6 +12,8 @@ import { jumpToPdfPage } from "../viewers/pdfJump";
 import { ReplacePanel } from "./ReplacePanel";
 import { focusRow, nearEnd, rowFor, rowsOf } from "./longList";
 import "./searchPanel.css";
+import { t, tc, tn } from "../i18n";
+import { number as formatNumber } from "../i18n/format";
 
 /** Renders the core's match markers (U+E000 opens, U+E001 closes) as highlighted text; a `**`
  * written in the note stays plain text. */
@@ -25,7 +27,7 @@ const SEARCH_PAGE = 100;
 /** How far the core pages a search (`SEARCH_OFFSET_MAX`): past it, a narrower search is the answer. */
 const SEARCH_CAP = 10_000;
 const RESULT = ".search-result";
-const number = (n: number) => n.toLocaleString("en-US");
+const number = (n: number) => formatNumber(n, undefined, "en-US");
 
 export function SearchPanel() {
   const query = useUi((s) => s.searchQuery),
@@ -192,18 +194,18 @@ export function SearchPanel() {
   openRef.current = open;
   const capped = !more && hits.length >= SEARCH_CAP;
   return (
-    <DesignSystemScope className="search-panel" role="group" aria-label="Note search" aria-busy={loading}>
+    <DesignSystemScope className="search-panel" role="group" aria-label={t("Note search")} aria-busy={loading}>
       <div className="search-controls">
         <TextField
-          label="Search notes"
+          label={t("Search notes")}
           ref={input}
-          placeholder="Search notes…"
+          placeholder={t("Search notes…")}
           hint={
             !replacing
-              ? "Use tag:x, path:folder, or an “exact phrase”."
+              ? t("Use tag:x, path:folder, or an “exact phrase”.")
               : pattern
-                ? "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it."
-                : "Finds this exact text, in any case. tag:x and path:folder narrow it."
+                ? t("A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it.")
+                : t("Finds this exact text, in any case. tag:x and path:folder narrow it.")
           }
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -227,7 +229,7 @@ export function SearchPanel() {
         onClick={() => useReplace.setState({ open: !replacing })}
       >
         <ChevronRight aria-hidden="true" />
-        Replace
+        {t("Replace")}
       </Button>
       {replacing && <ReplacePanel key={root} query={query} root={root} />}
       {problem && (
@@ -240,36 +242,44 @@ export function SearchPanel() {
               setAttempt((value) => value + 1);
             }}
           >
-            Retry search
+            {t("Retry search")}
           </Button>
         </Notice>
       )}
       {actionProblem && (
         <Notice tone="error">
           {actionProblem}
-          <Button onClick={() => setActionProblem(null)}>Dismiss</Button>
+          <Button onClick={() => setActionProblem(null)}>{t("Dismiss")}</Button>
         </Notice>
       )}
       {!replacing && (
         <>
           <p className="search-summary mds-hint" role="status">
             {indexing
-              ? `Indexing ${indexing.done} / ${indexing.total}…`
+              ? t("Indexing {done} / {total}…", { done: indexing.done, total: indexing.total })
               : loading
-                ? "Searching…"
+                ? t("Searching…")
                 : query.trim() && took !== null
                   ? // Said once when a search finishes; later pages don't change it.
-                    `${number(counted.hits)}${counted.more ? "+" : ""} result${counted.hits === 1 && !counted.more ? "" : "s"} · ${Math.round(took)} ms`
+                    counted.more
+                    ? tn(counted.hits, "{number}+ results · {ms} ms", "{number}+ results · {ms} ms", {
+                        number: number(counted.hits),
+                        ms: Math.round(took),
+                      })
+                    : tn(counted.hits, "{number} result · {ms} ms", "{number} results · {ms} ms", {
+                        number: number(counted.hits),
+                        ms: Math.round(took),
+                      })
                   : query.trim()
                     ? ""
-                    : "Search note text, tags, or paths."}
+                    : t("Search note text, tags, or paths.")}
           </p>
           {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
           <div
             ref={list}
             className="search-results"
             role="list"
-            aria-label="Search results"
+            aria-label={t("Search results")}
             onScroll={(event) => {
               if (more && !pageProblem && nearEnd(event.currentTarget)) void loadMore();
             }}
@@ -301,7 +311,7 @@ export function SearchPanel() {
             }}
           >
             {!loading && !problem && query.trim() && took !== null && !hits.length && (
-              <p className="mds-hint">No notes match this search.</p>
+              <p className="mds-hint">{t("No notes match this search.")}</p>
             )}
             {hits.map((hit, index) => (
               <SearchRow key={hit.path} hit={hit} position={index + 1} size={more ? -1 : hits.length} onOpen={onOpen} />
@@ -311,23 +321,27 @@ export function SearchPanel() {
             <div className="search-more">
               {pageProblem ? (
                 <Notice tone="error">
-                  Couldn’t load more results: {pageProblem}
+                  {t("Couldn’t load more results: {pageProblem}", { pageProblem })}
                   <Button variant="secondary" onClick={() => void loadMore()}>
-                    Try again
+                    {t("Try again")}
                   </Button>
                 </Notice>
               ) : more ? (
                 <>
-                  <span className="mds-hint">Showing the first {number(hits.length)} results.</span>
+                  <span className="mds-hint">
+                    {t("Showing the first {number} results.", { number: number(hits.length) })}
+                  </span>
                   <Button variant="secondary" disabled={paging} onClick={() => void loadMore()}>
-                    {paging ? "Loading more…" : "Show more results"}
+                    {paging ? t("Loading more…") : t("Show more results")}
                   </Button>
                 </>
               ) : (
                 <span className="mds-hint">
                   {capped
-                    ? `Showing the first ${number(SEARCH_CAP)} results. Narrow the search to see the rest.`
-                    : `All ${number(hits.length)} results shown.`}
+                    ? t("Showing the first {number} results. Narrow the search to see the rest.", {
+                        number: number(SEARCH_CAP),
+                      })
+                    : t("All {number} results shown.", { number: number(hits.length) })}
                 </span>
               )}
             </div>
@@ -355,14 +369,14 @@ const SearchRow = memo(function SearchRow({
       <Button
         className="search-result"
         onClick={(event) => onOpen(hit.path, event.metaKey, hit.pdf ? null : hit.page)}
-        title={hit.page && !hit.pdf ? `${hit.path}, page ${hit.page}` : hit.path}
+        title={hit.page && !hit.pdf ? t("{path}, page {page}", { path: hit.path, page: hit.page }) : hit.path}
       >
         <span className="search-result-title">
           {hit.title}
           {hit.page && !hit.pdf && (
             <>
               {" "}
-              <Badge className="search-result-page">p. {hit.page}</Badge>
+              <Badge className="search-result-page">{tc("page number", "p. {page}", { page: hit.page })}</Badge>
             </>
           )}
         </span>
@@ -377,10 +391,10 @@ const SearchRow = memo(function SearchRow({
         <Button
           variant="secondary"
           className="search-result-pdf"
-          title={`${hit.pdf}, page ${hit.page}`}
+          title={t("{pdf}, page {page}", { pdf: hit.pdf, page: hit.page })}
           onClick={(event) => onOpen(hit.pdf!, event.metaKey, hit.page)}
         >
-          Open {hit.pdf.split("/").pop()} at p. {hit.page}
+          {t("Open {pop} at p. {page}", { pop: hit.pdf.split("/").pop(), page: hit.page })}
         </Button>
       )}
     </div>
@@ -411,7 +425,7 @@ function BookmarkSearch({ query, root }: { query: string; root: string | undefin
       if (useVault.getState().vault?.root === root) useVault.setState({ bookmarks: next });
     } catch (cause) {
       if (mounted.current && useVault.getState().vault?.root === root)
-        setProblem(`Could not save search “${query}”: ${errorMessage(cause)}`);
+        setProblem(t("Could not save search “{query}”: {error}", { query, error: errorMessage(cause) }));
     } finally {
       lock.current = false;
       if (mounted.current && useVault.getState().vault?.root === root) {
@@ -427,7 +441,7 @@ function BookmarkSearch({ query, root }: { query: string; root: string | undefin
     <div className="search-save">
       <IconButton
         ref={button}
-        label={saved ? "Remove this search from Bookmarks" : "Bookmark this search"}
+        label={saved ? t("Remove this search from Bookmarks") : t("Bookmark this search")}
         aria-pressed={saved}
         disabled={busy}
         onClick={() => void toggle()}

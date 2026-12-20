@@ -24,7 +24,7 @@ export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 'x', 'or
 const LOWERCASE_NAMES = /^(macOS|iCloud|iOS|iPadOS|iPhone|iPad|npm|npx|pnpm)\b/u;
 /** Words a key may not end with (a sentence cut in two), except the phrases listed after. */
 const TRAILING = new Set(['in', 'of', 'to', 'the', 'a', 'an', 'for', 'with', 'from', 'at', 'by', 'into', 'onto']);
-export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to']);
+export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to', 'Replace with']);
 
 /** Source files whose text is interface text: tests, the mock vault, the design-system gallery and the i18n module itself are not. */
 export function sourceFiles(dir = SRC) {
@@ -65,7 +65,8 @@ export function fragmentProblem(text, hasContext) {
   if (!text.trim()) return 'is empty';
   if (/^\s|\s$/.test(text)) return 'starts or ends with a space (a piece of a sentence)';
   const first = text.replace(/^[^\p{L}{<]+/u, '');
-  if (!hasContext && /^\p{Ll}/u.test(first) && !LOWERCASE_ALLOWED.has(text) && !LOWERCASE_NAMES.test(first))
+  // A sentence may start with a number ("1 note was…").
+  if (!hasContext && !/^\d/.test(text) && /^\p{Ll}/u.test(first) && !LOWERCASE_ALLOWED.has(text) && !LOWERCASE_NAMES.test(first))
     return 'starts lower-case without a context (a piece of a sentence? use tc() if it is whole)';
   const last = text.replace(/[\s.…:!?,;)]+$/u, '').split(/\s+/).at(-1)?.toLowerCase();
   // "Move {name} to…" asks for the rest in the control that follows: whole, as a menu item or a title.

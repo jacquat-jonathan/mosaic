@@ -78,6 +78,9 @@ export function BackupDialog({
   const [shown, setShown] = useState(false);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
+  // What is happening while the dialog can't be used, said in a live region: the button's own
+  // label changing is not announced.
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const privateId = useId();
   const encryptId = useId();
@@ -101,6 +104,7 @@ export function BackupDialog({
       return;
     }
     setBusy(true);
+    setProgress("Choose where to save the backup.");
     try {
       // The host shows the save dialog and keeps the answer: this page gets a token for it, good for
       // one backup. Cancelling the dialog keeps what was typed.
@@ -108,11 +112,17 @@ export function BackupDialog({
       if (!destination) return;
       const secret = encrypt ? passphrase : null;
       forget();
+      setProgress(
+        secret === null
+          ? "Backing up… Keep this window open until it is done."
+          : "Encrypting and backing up… Keep this window open until it is done.",
+      );
       onMade(await api.createBackup(destination.token, includePrivate, secret));
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
       setBusy(false);
+      setProgress("");
     }
   };
   const close = () => {
@@ -121,7 +131,8 @@ export function BackupDialog({
   };
   const fieldProps = {
     type: shown ? "text" : "password",
-    autoComplete: "off",
+    // A new secret: the browser offers no saved password for it and doesn't remember what is typed.
+    autoComplete: "new-password",
     autoCapitalize: "off",
     autoCorrect: "off",
     spellCheck: false,
@@ -223,6 +234,10 @@ export function BackupDialog({
             </Button>
           </div>
         )}
+        {/* Always there, so that what appears in it is announced. */}
+        <p className="backup-progress" role="status">
+          {progress}
+        </p>
         {error && <Notice tone="error">{error}</Notice>}
       </form>
     </Dialog>

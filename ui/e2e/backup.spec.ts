@@ -27,6 +27,11 @@ test("an encrypted backup is made from the keyboard, and the passphrase leaves t
   const passphrase = dialog.getByLabel("Passphrase", { exact: true });
   const repeat = dialog.getByLabel("Repeat passphrase", { exact: true });
   await expect(passphrase).toHaveAttribute("type", "password");
+  // New secrets: no saved password is offered for either field.
+  await expect(passphrase).toHaveAttribute("autocomplete", "new-password");
+  await expect(repeat).toHaveAttribute("autocomplete", "new-password");
+  // The region that says what the dialog is waiting for is there, silent, before anything starts.
+  await expect(dialog.locator('p[role="status"]')).toHaveText("");
   await passphrase.fill("too short");
   await passphrase.press("Enter");
   await expect(dialog.getByText("Use at least 12 characters for the passphrase.")).toBeVisible();

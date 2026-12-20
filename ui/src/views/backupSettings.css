@@ -11,6 +11,14 @@
 .mosaic-ds .backup-form .backup-show {
   align-self: flex-start;
 }
+.mosaic-ds .backup-form .backup-progress {
+  margin: 0;
+  color: var(--mds-text-muted);
+  font-size: var(--mds-text-small);
+}
+.mosaic-ds .backup-form .backup-progress:not(:empty) {
+  margin-top: var(--mds-space-6);
+}
 .mosaic-ds .backup-form > .mds-notice {
   margin-top: var(--mds-space-6);
 }

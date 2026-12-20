@@ -48,6 +48,13 @@ async function openDialog() {
 const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const save = () => screen.getByRole("button", { name: "Choose where to save…" });
 
+/** The dialog's own live region. Its notices are status regions too, so it is told apart by what it is. */
+function progress(): HTMLElement {
+  const regions = screen.getAllByRole("status").filter((region) => region.classList.contains("backup-progress"));
+  expect(regions).toHaveLength(1);
+  return regions[0];
+}
+
 test("a plain backup asks for no passphrase and sends none", async () => {
   const create = vi.spyOn(api, "createBackup").mockImplementation(async (path) => made(path, false));
   const { user } = await openDialog();
@@ -72,7 +79,8 @@ test("encrypting warns that a lost passphrase can't be recovered, and hides what
   expect(screen.getByText(new RegExp(`At least ${MIN_PASSPHRASE_CHARS} characters`))).toBeTruthy();
   for (const name of ["Passphrase", "Repeat passphrase"]) {
     expect(field(name).type).toBe("password");
-    expect(field(name).autocomplete).toBe("off");
+    // A new secret: no saved password is offered for it, and what is typed isn't remembered.
+    expect(field(name).autocomplete).toBe("new-password");
     expect(field(name).getAttribute("spellcheck")).toBe("false");
   }
   const toggle = screen.getByRole("button", { name: "Show passphrase" });
@@ -137,6 +145,8 @@ test("the passphrase is handed over once and is gone from the page before the ba
   expect(document.body.innerHTML).not.toContain(PASSPHRASE);
   expect((screen.getByRole("button", { name: "Backing up…" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+  // Said where a screen reader hears it, not only on the button.
+  expect(progress().textContent).toBe("Encrypting and backing up… Keep this window open until it is done.");
 
   finish(made(destination, true));
   expect(await screen.findByText("Encrypted backup saved.")).toBeTruthy();
@@ -185,6 +195,44 @@ test("the place comes from the host's save dialog: the page sends a name and pas
   expect(create.mock.calls[0].slice(0, 3)).toEqual(["token-1", false, PASSPHRASE]);
   expect(JSON.stringify(choose.mock.calls)).not.toContain(PASSPHRASE);
   expect(await screen.findByText("/Volumes/Safe/Elsewhere.mosaic-backup.age")).toBeTruthy();
+});
+
+test("what the dialog is waiting for is announced, from one live region that is there throughout", async () => {
+  let answer!: (chosen: { token: string; path: string } | null) => void;
+  vi.spyOn(api, "chooseBackupDestination").mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  let finish!: () => void;
+  vi.spyOn(api, "createBackup").mockImplementation(
+    () => new Promise<BackupCreated>((resolve) => (finish = () => resolve(made("/Backups/Plain", false)))),
+  );
+  const { user, dialog } = await openDialog();
+  const status = progress;
+  // Present and silent before anything happens: a region that appears with its text is not
+  // reliably announced.
+  const region = status();
+  expect(region.textContent).toBe("");
+  expect(dialog.contains(region)).toBe(true);
+  await user.click(save());
+  await waitFor(() => expect(status().textContent).toBe("Choose where to save the backup."));
+  expect(status()).toBe(region);
+  answer({ token: "t", path: "/Backups/Plain" });
+  await waitFor(() => expect(status().textContent).toBe("Backing up… Keep this window open until it is done."));
+  expect(status()).toBe(region);
+  finish();
+  expect(await screen.findByText("Backup saved.")).toBeTruthy();
+});
+
+test("the live region falls silent when the save dialog is cancelled or the backup fails", async () => {
+  const choose = vi.spyOn(api, "chooseBackupDestination").mockResolvedValueOnce(null);
+  vi.spyOn(api, "createBackup").mockRejectedValue({ code: "invalid", message: "backup destination already exists" });
+  const { user } = await openDialog();
+  const status = progress;
+  await user.click(save());
+  await waitFor(() => expect(choose).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect((save() as HTMLButtonElement).disabled).toBe(false));
+  expect(status().textContent).toBe("");
+  await user.click(save());
+  expect((await screen.findByRole("alert")).textContent).toMatch(/already exists/);
+  expect(status().textContent).toBe("");
 });
 
 test("cancelling the save dialog makes no backup and keeps what was typed", async () => {

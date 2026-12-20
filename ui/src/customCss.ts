@@ -7,6 +7,7 @@
 // NOT be widened for this feature (customCss.test.ts fails if they are).
 
 import { create } from "zustand";
+import { t } from "./i18n";
 
 /** Largest stylesheet kept, in UTF-8 bytes (200 KB). Longer text is refused, never cut. */
 export const CUSTOM_CSS_MAX_BYTES = 200 * 1024;
@@ -162,7 +163,7 @@ export function applyCustomCss(text: string, doc: Document = document): CustomCs
       adopt(doc, null);
       status = {
         removed: 0,
-        error: `Custom CSS is longer than ${CUSTOM_CSS_MAX_BYTES / 1024} KB, so it isn't applied.`,
+        error: t("Custom CSS is longer than {value} KB, so it isn't applied.", { value: CUSTOM_CSS_MAX_BYTES / 1024 }),
       };
     } else {
       const View = doc.defaultView;

@@ -8,15 +8,17 @@ import {
   findPalette,
   MAX_CUSTOM_THEMES,
   newCustomThemeId,
+  paletteName,
   type ThemeColors,
 } from "../colorThemes";
 import { DEFAULT_PREFS, useSettings } from "./settings";
+import { t } from "../i18n";
 
 const copyColors = (colors: ThemeColors): ThemeColors => ({ ...colors });
 
 /** A name not yet used by another custom theme: "Ocean copy", "Ocean copy 2"… */
 export function uniqueThemeName(base: string, themes: readonly CustomTheme[]): string {
-  const trimmed = base.trim().slice(0, CUSTOM_THEME_NAME_MAX - 3) || "My theme";
+  const trimmed = base.trim().slice(0, CUSTOM_THEME_NAME_MAX - 3) || t("My theme");
   const taken = new Set(themes.map((theme) => theme.name.toLowerCase()));
   if (!taken.has(trimmed.toLowerCase())) return trimmed;
   for (let n = 2; ; n++) {
@@ -46,7 +48,11 @@ export function addCustomTheme(theme: Omit<CustomTheme, "id">): CustomTheme | nu
 export function duplicateTheme(sourceId: string, name?: string): CustomTheme | null {
   const { customThemes } = useSettings.getState();
   const source = findPalette(sourceId, customThemes);
-  return addCustomTheme({ name: name ?? `${source.name} copy`, light: source.light, dark: source.dark });
+  return addCustomTheme({
+    name: name ?? t("{name} copy", { name: paletteName(source) }),
+    light: source.light,
+    dark: source.dark,
+  });
 }
 
 export function updateCustomTheme(id: CustomThemeId, patch: Partial<Omit<CustomTheme, "id">>) {

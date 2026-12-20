@@ -24,7 +24,7 @@ export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 'x', 'or
 const LOWERCASE_NAMES = /^(macOS|iCloud|iOS|iPadOS|iPhone|iPad|npm|npx|pnpm)\b/u;
 /** Words a key may not end with (a sentence cut in two), except the phrases listed after. */
 const TRAILING = new Set(['in', 'of', 'to', 'the', 'a', 'an', 'for', 'with', 'from', 'at', 'by', 'into', 'onto']);
-export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to', 'Replace with']);
+export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to', 'Replace with', 'New notes go in', 'New attachments go in']);
 
 /** Source files whose text is interface text: tests, the mock vault, the design-system gallery and the i18n module itself are not. */
 export function sourceFiles(dir = SRC) {

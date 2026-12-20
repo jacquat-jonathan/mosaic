@@ -8,28 +8,35 @@ import { errorMessage } from "../ipc/types";
 import { spellcheckLanguageName, useSpellcheckLanguages } from "../spellcheckLanguage";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./editorFilesSettings.css";
+import { msg, t } from "../i18n";
 
 const EDITOR_PREFERENCES = [
-  { name: "spellcheck", label: "Spellcheck", hint: "Underline misspelled words in notes." },
+  { name: "spellcheck", label: msg("Spellcheck"), hint: msg("Underline misspelled words in notes.") },
   {
     name: "sourceLineNumbers",
-    label: "Source line numbers",
-    hint: "Applies to source/code editors, not Markdown live preview.",
+    label: msg("Source line numbers"),
+    hint: msg("Applies to source/code editors, not Markdown live preview."),
   },
   {
     name: "confirmTrash",
-    label: "Ask before moving to the Trash",
-    hint: "Files always go to the macOS Trash, so they can be restored either way.",
+    label: msg("Ask before moving to the Trash"),
+    hint: msg("Files always go to the macOS Trash, so they can be restored either way."),
   },
-  { name: "canvasMinimap", label: "Canvas minimap", hint: "Show a small map of the whole canvas in its corner." },
+  {
+    name: "canvasMinimap",
+    label: msg("Canvas minimap"),
+    hint: msg("Show a small map of the whole canvas in its corner."),
+  },
   {
     name: "canvasSnapToGrid",
-    label: "Snap canvas cards to the grid",
-    hint: "Cards line up on the canvas dots when you move or resize them.",
+    label: msg("Snap canvas cards to the grid"),
+    hint: msg("Cards line up on the canvas dots when you move or resize them."),
   },
 ] as const;
 
-function EditorPreference({ name, label, hint }: (typeof EDITOR_PREFERENCES)[number]) {
+function EditorPreference({ name, ...words }: (typeof EDITOR_PREFERENCES)[number]) {
+  const label = t(words.label),
+    hint = t(words.hint);
   const checked = useSettings((s) => s[name]);
   const id = useId();
   return (
@@ -41,7 +48,10 @@ function EditorPreference({ name, label, hint }: (typeof EDITOR_PREFERENCES)[num
         checked={checked}
         onCheckedChange={(value) => useSettings.getState().set(name, value)}
       />
-      <IconButton label={`Reset ${label}`} onClick={() => useSettings.getState().set(name, DEFAULT_PREFS[name])}>
+      <IconButton
+        label={t("Reset {label}", { label })}
+        onClick={() => useSettings.getState().set(name, DEFAULT_PREFS[name])}
+      >
         <RotateCcw aria-hidden="true" />
       </IconButton>
     </SettingRow>
@@ -62,8 +72,8 @@ function SpellcheckLanguagePreference() {
   return (
     <>
       <SettingRow
-        label="Spelling language"
-        hint="Automatic checks each text in the language macOS detects. Choose one if it guesses wrong."
+        label={t("Spelling language")}
+        hint={t("Automatic checks each text in the language macOS detects. Choose one if it guesses wrong.")}
         controlId={id}
         hintId={`${id}-hint`}
       >
@@ -75,14 +85,14 @@ function SpellcheckLanguagePreference() {
           disabled={!spellcheck}
           onChange={(event) => choose(event.target.value)}
         >
-          <option value="">Automatic</option>
+          <option value="">{t("Automatic")}</option>
           {listed.map((language) => (
             <option key={language} value={language}>
               {spellcheckLanguageName(language)}
             </option>
           ))}
         </select>
-        <IconButton label="Reset spellcheck language" disabled={!spellcheck} onClick={() => choose("")}>
+        <IconButton label={t("Reset spellcheck language")} disabled={!spellcheck} onClick={() => choose("")}>
           <RotateCcw aria-hidden="true" />
         </IconButton>
       </SettingRow>
@@ -123,13 +133,17 @@ function HtmlPreviewPreference() {
         [
           {
             name: "allow_html_scripts",
-            label: "Allow scripts in HTML previews",
-            hint: "Run scripts by default for HTML files in this vault. Internet access has its own setting below. Each preview can override scripts for the current session.",
+            label: t("Allow scripts in HTML previews"),
+            hint: t(
+              "Run scripts by default for HTML files in this vault. Internet access has its own setting below. Each preview can override scripts for the current session.",
+            ),
           },
           {
             name: "allow_html_internet",
-            label: "Allow internet in HTML previews",
-            hint: "Load each HTML page’s listed external sites without asking. Each preview can block internet access for the current session. Scripts have their own setting above.",
+            label: t("Allow internet in HTML previews"),
+            hint: t(
+              "Load each HTML page’s listed external sites without asking. Each preview can block internet access for the current session. Scripts have their own setting above.",
+            ),
           },
         ] as const
       ).map(({ name, label, hint }) => (
@@ -143,7 +157,7 @@ function HtmlPreviewPreference() {
             onCheckedChange={(checked) => void update(name, checked)}
           />
           <IconButton
-            label={`Reset ${label}`}
+            label={t("Reset {label}", { label })}
             disabled={disabled}
             onClick={() => void update(name, DEFAULT_VAULT_PREFS[name])}
           >
@@ -153,7 +167,7 @@ function HtmlPreviewPreference() {
       ))}
       {busy && (
         <p className="mds-hint editor-settings-note" role="status">
-          Saving HTML preview policy…
+          {t("Saving HTML preview policy…")}
         </p>
       )}
       {problem && (
@@ -168,8 +182,8 @@ function HtmlPreviewPreference() {
 export function EditorFilesSettings() {
   const root = useVaultPreferences((s) => s.root);
   return (
-    <DesignSystemScope className="editor-files-settings" role="group" aria-label="Editor & files preferences">
-      <SettingsGroup title="Editing & files" description="App-wide · Writing aids and file safety">
+    <DesignSystemScope className="editor-files-settings" role="group" aria-label={t("Editor & files preferences")}>
+      <SettingsGroup title={t("Editing & files")} description={t("App-wide · Writing aids and file safety")}>
         {EDITOR_PREFERENCES.map((preference) => (
           <Fragment key={preference.name}>
             <EditorPreference {...preference} />
@@ -178,14 +192,15 @@ export function EditorFilesSettings() {
         ))}
       </SettingsGroup>
       <SettingsGroup
-        title="HTML previews"
-        description="These defaults belong to the open vault. Both are off by default."
+        title={t("HTML previews")}
+        description={t("These defaults belong to the open vault. Both are off by default.")}
       >
         <HtmlPreviewPreference key={root} />
       </SettingsGroup>
       <p className="mds-hint editor-settings-note">
-        Daily notes, new note destinations and attachments are configured per vault in Vault folders. Connections and
-        agent safety are in the AI workspace.
+        {t(
+          "Daily notes, new note destinations and attachments are configured per vault in Vault folders. Connections and agent safety are in the AI workspace.",
+        )}
       </p>
       <Button
         variant="secondary"
@@ -195,9 +210,11 @@ export function EditorFilesSettings() {
           void useUi
             .getState()
             .ask({
-              title: "Reset Editor?",
-              body: "Only this app-wide section returns to its defaults. Vault files, templates, permissions and history are unchanged.",
-              confirmLabel: "Reset section",
+              title: t("Reset Editor?"),
+              body: t(
+                "Only this app-wide section returns to its defaults. Vault files, templates, permissions and history are unchanged.",
+              ),
+              confirmLabel: t("Reset section"),
             })
             .then((accepted) => {
               if (accepted) {
@@ -208,7 +225,7 @@ export function EditorFilesSettings() {
             });
         }}
       >
-        Reset Editor…
+        {t("Reset Editor…")}
       </Button>
     </DesignSystemScope>
   );

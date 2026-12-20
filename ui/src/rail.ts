@@ -42,8 +42,8 @@ export const RAIL_LABELS: Record<RailItem, MessageKey> = {
 
 export const DEFAULT_RAIL: RailLayout = {
   sections: [
-    { id: "sidebars", title: "Sidebars", items: [...SIDEBAR_ITEMS] },
-    { id: "views", title: "Views", items: [...VIEW_ITEMS] },
+    { id: "sidebars", title: msg("Sidebars"), items: [...SIDEBAR_ITEMS] },
+    { id: "views", title: msg("Views"), items: [...VIEW_ITEMS] },
   ],
   hidden: [],
 };
@@ -156,8 +156,8 @@ export function sanitizeRail(raw: unknown): RailLayout {
   if (Array.isArray(r.sidebar) || Array.isArray(r.views)) {
     return {
       sections: [
-        { id: "sidebars", title: "Sidebars", items: orderGroup(r.sidebar, SIDEBAR_ITEMS) },
-        { id: "views", title: "Views", items: orderGroup(r.views, VIEW_ITEMS) },
+        { id: "sidebars", title: msg("Sidebars"), items: orderGroup(r.sidebar, SIDEBAR_ITEMS) },
+        { id: "views", title: msg("Views"), items: orderGroup(r.views, VIEW_ITEMS) },
       ],
       hidden,
     };

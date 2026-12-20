@@ -4,12 +4,21 @@ import { Button, IconButton, SegmentedControl, SettingRow, SettingsGroup } from 
 import { DEFAULT_PREFS, NOTE_SIZE_MAX, NOTE_SIZE_MIN, useSettings } from "../state/settings";
 import { useUi } from "../state/ui";
 import { DesignSystemScope } from "./DesignSystemScope";
-import { COLOR_THEMES, type ColorTheme, findPalette, MAX_CUSTOM_THEMES, type PaletteDefinition } from "../colorThemes";
+import {
+  COLOR_THEMES,
+  type ColorTheme,
+  findPalette,
+  MAX_CUSTOM_THEMES,
+  type PaletteDefinition,
+  paletteDescription,
+  paletteName,
+} from "../colorThemes";
 import { duplicateTheme } from "../state/customThemes";
 import { CustomCssSettings } from "./CustomCssSettings";
 import { CustomThemeEditor } from "./CustomThemeEditor";
 import { ThemeBuilder } from "./ThemeBuilder";
 import "./appearanceSettings.css";
+import { t, tx } from "../i18n";
 
 const APPEARANCE_KEYS = [
   "theme",
@@ -45,7 +54,10 @@ function AppearanceRow({
   return (
     <SettingRow label={label} hint={hint} controlId={grouped ? undefined : id} hintId={hintId}>
       {children({ id, "aria-describedby": hintId })}
-      <IconButton label={`Reset ${label}`} onClick={() => useSettings.getState().set(name, DEFAULT_PREFS[name])}>
+      <IconButton
+        label={t("Reset {label}", { label })}
+        onClick={() => useSettings.getState().set(name, DEFAULT_PREFS[name])}
+      >
         <RotateCcw aria-hidden="true" />
       </IconButton>
     </SettingRow>
@@ -99,7 +111,7 @@ function PaletteOption({ palette, name, selected }: { palette: PaletteDefinition
         type="radio"
         name={name}
         value={palette.id}
-        aria-label={palette.name}
+        aria-label={paletteName(palette)}
         checked={selected}
         onChange={() => useSettings.getState().set("colorTheme", palette.id as ColorTheme)}
       />
@@ -124,8 +136,8 @@ function PaletteOption({ palette, name, selected }: { palette: PaletteDefinition
           </span>
         ))}
       </span>
-      <strong>{palette.name}</strong>
-      <small>{palette.description}</small>
+      <strong>{paletteName(palette)}</strong>
+      <small>{paletteDescription(palette)}</small>
     </label>
   );
 }
@@ -138,21 +150,21 @@ function ColorThemePicker({ onOpenBuilder }: { onOpenBuilder(): void }) {
   return (
     <section className="color-theme-setting" aria-labelledby={`${id}-label`}>
       <div className="color-theme-heading">
-        <h3 id={`${id}-label`}>Color theme</h3>
+        <h3 id={`${id}-label`}>{t("Color theme")}</h3>
         <IconButton
-          label="Reset Color theme"
+          label={t("Reset Color theme")}
           onClick={() => useSettings.getState().set("colorTheme", DEFAULT_PREFS.colorTheme)}
         >
           <RotateCcw aria-hidden="true" />
         </IconButton>
       </div>
       <p className="mds-hint" id={`${id}-hint`}>
-        Each palette has light and dark colors. System follows macOS.
+        {t("Each palette has light and dark colors. System follows macOS.")}
       </p>
       <div
         className="color-theme-options"
         role="radiogroup"
-        aria-label="Color theme"
+        aria-label={t("Color theme")}
         data-focus-target="color-theme"
         aria-describedby={`${id}-hint`}
       >
@@ -162,7 +174,7 @@ function ColorThemePicker({ onOpenBuilder }: { onOpenBuilder(): void }) {
         {customThemes.map((theme) => (
           <PaletteOption
             key={theme.id}
-            palette={{ ...theme, description: "Custom theme" }}
+            palette={{ ...theme, description: t("Custom theme") }}
             name={id}
             selected={selected === theme.id}
           />
@@ -175,19 +187,21 @@ function ColorThemePicker({ onOpenBuilder }: { onOpenBuilder(): void }) {
           disabled={customThemes.length >= MAX_CUSTOM_THEMES}
           onClick={onOpenBuilder}
         >
-          <Wand2 aria-hidden="true" /> Open theme builder
+          <Wand2 aria-hidden="true" /> {t("Open theme builder")}
         </Button>
         <Button
           variant="secondary"
           disabled={customThemes.length >= MAX_CUSTOM_THEMES}
-          onClick={() => duplicateTheme(selected, editing ? undefined : `My ${findPalette(selected).name}`)}
+          onClick={() =>
+            duplicateTheme(selected, editing ? undefined : t("My {name}", { name: paletteName(findPalette(selected)) }))
+          }
         >
-          <Plus aria-hidden="true" /> New custom theme
+          <Plus aria-hidden="true" /> {t("New custom theme")}
         </Button>
         <span className="mds-hint">
           {customThemes.length >= MAX_CUSTOM_THEMES
-            ? `You can keep up to ${MAX_CUSTOM_THEMES} custom themes.`
-            : "The builder guides you step by step. New custom theme copies the selected palette to edit here."}
+            ? t("You can keep up to {MAX_CUSTOM_THEMES} custom themes.", { MAX_CUSTOM_THEMES })
+            : t("The builder guides you step by step. New custom theme copies the selected palette to edit here.")}
         </span>
       </div>
       {editing && <CustomThemeEditor key={editing.id} theme={editing} />}
@@ -219,24 +233,24 @@ export function AppearanceSettings() {
       </DesignSystemScope>
     );
   return (
-    <DesignSystemScope className="appearance-settings" role="group" aria-label="Appearance preferences">
-      <SettingsGroup title="Theme" description="App-wide · Color mode, palette and accent">
+    <DesignSystemScope className="appearance-settings" role="group" aria-label={t("Appearance preferences")}>
+      <SettingsGroup title={t("Theme")} description={t("App-wide · Color mode, palette and accent")}>
         <AppearanceRow
           name="theme"
-          label="Theme"
-          hint="System follows macOS. Open diagrams, canvases and drawings switch colours right away."
+          label={t("Theme")}
+          hint={t("System follows macOS. Open diagrams, canvases and drawings switch colours right away.")}
           grouped
         >
           {(control) => (
             <SegmentedControl
               {...control}
-              label="Theme"
+              label={t("Theme")}
               value={s.theme}
               onChange={(value) => s.set("theme", value)}
               options={[
-                { value: "system", label: "System" },
-                { value: "light", label: "Light" },
-                { value: "dark", label: "Dark" },
+                { value: "system", label: t("System") },
+                { value: "light", label: t("Light") },
+                { value: "dark", label: t("Dark") },
               ]}
             />
           )}
@@ -244,8 +258,10 @@ export function AppearanceSettings() {
         <ColorThemePicker onOpenBuilder={() => setBuilder(true)} />
         <AppearanceRow
           name="accent"
-          label="Accent color"
-          hint="Theme default uses the palette's own accent. Blue, Green, Violet and Amber replace it in every palette; High contrast uses stronger shades of them."
+          label={t("Accent color")}
+          hint={t(
+            "Theme default uses the palette's own accent. Blue, Green, Violet and Amber replace it in every palette; High contrast uses stronger shades of them.",
+          )}
         >
           {(control) => (
             <select
@@ -254,54 +270,56 @@ export function AppearanceSettings() {
               value={s.accent}
               onChange={(event) => s.set("accent", event.target.value as typeof s.accent)}
             >
-              <option value="theme">Theme default</option>
-              <option value="blue">Blue</option>
-              <option value="green">Green</option>
-              <option value="violet">Violet</option>
-              <option value="amber">Amber</option>
+              <option value="theme">{t("Theme default")}</option>
+              <option value="blue">{t("Blue")}</option>
+              <option value="green">{t("Green")}</option>
+              <option value="violet">{t("Violet")}</option>
+              <option value="amber">{t("Amber")}</option>
             </select>
           )}
         </AppearanceRow>
       </SettingsGroup>
-      <SettingsGroup title="Reading" description="App-wide · Note typography and width">
+      <SettingsGroup title={t("Reading")} description={t("App-wide · Note typography and width")}>
         <RangePreference
           name="noteSize"
-          label="Note text size"
-          hint="Text size in Markdown notes."
+          label={t("Note text size")}
+          hint={t("Text size in Markdown notes.")}
           min={NOTE_SIZE_MIN}
           max={NOTE_SIZE_MAX}
         />
         <AppearanceRow
           name="noteWidth"
-          label="Note width"
-          hint="How wide the text of a note gets. Full uses the whole pane; the others keep lines comfortable to read."
+          label={t("Note width")}
+          hint={t(
+            "How wide the text of a note gets. Full uses the whole pane; the others keep lines comfortable to read.",
+          )}
           grouped
         >
           {(control) => (
             <SegmentedControl
               {...control}
-              label="Note width"
+              label={t("Note width")}
               value={s.noteWidth}
               onChange={(value) => s.set("noteWidth", value)}
               options={[
-                { value: "narrow", label: "Narrow" },
-                { value: "medium", label: "Medium" },
-                { value: "wide", label: "Wide" },
-                { value: "full", label: "Full" },
+                { value: "narrow", label: t("Narrow") },
+                { value: "medium", label: t("Medium") },
+                { value: "wide", label: t("Wide") },
+                { value: "full", label: t("Full") },
               ]}
             />
           )}
         </AppearanceRow>
         <p className="mds-hint appearance-note">
-          App-wide · Fonts stay local. If a font is not installed, Mosaic uses the system fallback.
+          {t("App-wide · Fonts stay local. If a font is not installed, Mosaic uses the system fallback.")}
         </p>
         {(
           [
-            ["noteFont", "Note font", "Use system or the name of a locally installed font, such as Georgia."],
+            ["noteFont", t("Note font"), t("Use system or the name of a locally installed font, such as Georgia.")],
             [
               "codeFont",
-              "Code font",
-              "Separate font for source and code blocks. Use system for the default monospace font.",
+              t("Code font"),
+              t("Separate font for source and code blocks. Use system for the default monospace font."),
             ],
           ] as const
         ).map(([name, label, hint]) => (
@@ -316,12 +334,12 @@ export function AppearanceSettings() {
             )}
           </AppearanceRow>
         ))}
-        <RangePreference name="lineSpacing" label="Line spacing" min={1.3} max={2.2} step={0.1} />
-        <RangePreference name="headingScale" label="Heading scale" min={0.85} max={1.3} step={0.05} />
+        <RangePreference name="lineSpacing" label={t("Line spacing")} min={1.3} max={2.2} step={0.1} />
+        <RangePreference name="headingScale" label={t("Heading scale")} min={0.85} max={1.3} step={0.05} />
       </SettingsGroup>
-      <SettingsGroup title="Interface" description="App-wide · Control size and spacing">
-        <RangePreference name="uiScale" label="Interface scale" min={0.85} max={1.3} step={0.05} />
-        <AppearanceRow name="density" label="Interface density">
+      <SettingsGroup title={t("Interface")} description={t("App-wide · Control size and spacing")}>
+        <RangePreference name="uiScale" label={t("Interface scale")} min={0.85} max={1.3} step={0.05} />
+        <AppearanceRow name="density" label={t("Interface density")}>
           {(control) => (
             <select
               {...control}
@@ -329,28 +347,31 @@ export function AppearanceSettings() {
               value={s.density}
               onChange={(event) => s.set("density", event.target.value as typeof s.density)}
             >
-              <option value="comfortable">Comfortable</option>
-              <option value="compact">Compact</option>
+              <option value="comfortable">{t("Comfortable")}</option>
+              <option value="compact">{t("Compact")}</option>
             </select>
           )}
         </AppearanceRow>
       </SettingsGroup>
       <CustomCssSettings />
-      <div className="appearance-preview" role="group" aria-label="Appearance preview">
-        <h1>A clearer workspace</h1>
-        <h2>Meeting notes</h2>
+      <div className="appearance-preview" role="group" aria-label={t("Appearance preview")}>
+        <h1>{t("A clearer workspace")}</h1>
+        <h2>{t("Meeting notes")}</h2>
         <p>
-          Capture ideas, connect your{" "}
-          {/* biome-ignore lint/a11y/useValidAnchor: a11y permanent: the theme preview's sample of how a link looks, not a link. */}
-          <a href="#" onClick={(event) => event.preventDefault()}>
-            project notes
-          </a>
-          , and decide what comes next.
+          {tx("Capture ideas, connect your <link>project notes</link>, and decide what comes next.", {
+            link: (text) => (
+              // biome-ignore lint/a11y/useValidAnchor: a11y permanent: the theme preview's sample of how a link looks, not a link.
+              <a href="#" onClick={(event) => event.preventDefault()}>
+                {text}
+              </a>
+            ),
+          })}
         </p>
         <label>
-          <input type="checkbox" defaultChecked /> Share the next steps
+          <input type="checkbox" defaultChecked /> {t("Share the next steps")}
         </label>
         <pre>
+          {/* i18n-ignore: a sample of code in the theme preview */}
           <code>const next = "Make it useful";</code>
         </pre>
       </div>
@@ -361,9 +382,11 @@ export function AppearanceSettings() {
           void useUi
             .getState()
             .ask({
-              title: "Reset Appearance?",
-              body: "Only this app-wide section returns to its defaults. Vault files, templates, permissions and history are unchanged.",
-              confirmLabel: "Reset section",
+              title: t("Reset Appearance?"),
+              body: t(
+                "Only this app-wide section returns to its defaults. Vault files, templates, permissions and history are unchanged.",
+              ),
+              confirmLabel: t("Reset section"),
             })
             .then((ok) => {
               if (ok) for (const key of APPEARANCE_KEYS) useSettings.getState().set(key, DEFAULT_PREFS[key]);
@@ -371,7 +394,7 @@ export function AppearanceSettings() {
             });
         }}
       >
-        Reset Appearance…
+        {t("Reset Appearance…")}
       </Button>
     </DesignSystemScope>
   );

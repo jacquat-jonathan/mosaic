@@ -1,5 +1,6 @@
 /** App-owned palettes, with paired schemes so System mode can follow macOS. */
 import { contrast, ensureContrast, hexToHsl, hslToHex, isHexColor } from "./colorMath";
+import { msg, t, type MessageKey } from "./i18n";
 
 export interface ThemeColors {
   bg: string;
@@ -42,8 +43,8 @@ export interface PaletteDefinition {
 export const COLOR_THEMES = [
   {
     id: "classic",
-    name: "Classic",
-    description: "Clean neutrals and blue",
+    name: msg("Classic"),
+    description: msg("Clean neutrals and blue"),
     light: {
       bg: "#ffffff",
       side: "#f6f6f8",
@@ -65,8 +66,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "paper",
-    name: "Paper",
-    description: "Warm ivory and ochre",
+    name: msg("Paper"),
+    description: msg("Warm ivory and ochre"),
     light: {
       bg: "#fffaf0",
       side: "#f3ebdc",
@@ -88,8 +89,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "forest",
-    name: "Forest",
-    description: "Soft sage and evergreen",
+    name: msg("Forest"),
+    description: msg("Soft sage and evergreen"),
     light: {
       bg: "#f5faf5",
       side: "#e8f1e8",
@@ -111,8 +112,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "ocean",
-    name: "Ocean",
-    description: "Cool mist and deep teal",
+    name: msg("Ocean"),
+    description: msg("Cool mist and deep teal"),
     light: {
       bg: "#f4f9fc",
       side: "#e6eff6",
@@ -134,8 +135,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "dusk",
-    name: "Dusk",
-    description: "Pale lavender and plum",
+    name: msg("Dusk"),
+    description: msg("Pale lavender and plum"),
     light: {
       bg: "#faf6fc",
       side: "#f0e9f5",
@@ -157,8 +158,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "sepia",
-    name: "Sepia",
-    description: "Aged paper and espresso",
+    name: msg("Sepia"),
+    description: msg("Aged paper and espresso"),
     light: {
       bg: "#f8f1e3",
       side: "#efe4cf",
@@ -180,8 +181,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "rose",
-    name: "Rosé",
-    description: "Blush pink and raspberry",
+    name: msg("Rosé"),
+    description: msg("Blush pink and raspberry"),
     light: {
       bg: "#fff7f8",
       side: "#fbeaee",
@@ -203,8 +204,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "glacier",
-    name: "Glacier",
-    description: "Frosted blue and ice grey",
+    name: msg("Glacier"),
+    description: msg("Frosted blue and ice grey"),
     light: {
       bg: "#f7fafc",
       side: "#eaf0f5",
@@ -226,8 +227,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "midnight",
-    name: "Midnight",
-    description: "Indigo, with true black in dark mode",
+    name: msg("Midnight"),
+    description: msg("Indigo, with true black in dark mode"),
     light: {
       bg: "#f7f7fb",
       side: "#ececf4",
@@ -249,8 +250,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "sunset",
-    name: "Sunset",
-    description: "Peach glow and coral",
+    name: msg("Sunset"),
+    description: msg("Peach glow and coral"),
     light: {
       bg: "#fff8f2",
       side: "#fdeadb",
@@ -272,8 +273,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "mint",
-    name: "Mint",
-    description: "Fresh mint and jade",
+    name: msg("Mint"),
+    description: msg("Fresh mint and jade"),
     light: {
       bg: "#f4fbf8",
       side: "#e3f4ec",
@@ -295,8 +296,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "sand",
-    name: "Sand",
-    description: "Desert sand and terracotta",
+    name: msg("Sand"),
+    description: msg("Desert sand and terracotta"),
     light: {
       bg: "#fbf6ee",
       side: "#f2e8d8",
@@ -318,8 +319,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "slate",
-    name: "Slate",
-    description: "Cool graphite and cyan",
+    name: msg("Slate"),
+    description: msg("Cool graphite and cyan"),
     light: {
       bg: "#f8f9fa",
       side: "#eceff2",
@@ -341,8 +342,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "ember",
-    name: "Ember",
-    description: "Charcoal and glowing orange",
+    name: msg("Ember"),
+    description: msg("Charcoal and glowing orange"),
     light: {
       bg: "#fcfaf8",
       side: "#f3eeea",
@@ -364,8 +365,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "meadow",
-    name: "Meadow",
-    description: "Spring green and olive",
+    name: msg("Meadow"),
+    description: msg("Spring green and olive"),
     light: {
       bg: "#f9fbf2",
       side: "#eef3e0",
@@ -387,8 +388,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "aurora",
-    name: "Aurora",
-    description: "Northern teal and violet",
+    name: msg("Aurora"),
+    description: msg("Northern teal and violet"),
     light: {
       bg: "#f6f8fb",
       side: "#e9eef6",
@@ -410,8 +411,8 @@ export const COLOR_THEMES = [
   },
   {
     id: "mono",
-    name: "Mono",
-    description: "Pure greys, no tint",
+    name: msg("Mono"),
+    description: msg("Pure greys, no tint"),
     light: {
       bg: "#fafafa",
       side: "#efefef",
@@ -434,8 +435,8 @@ export const COLOR_THEMES = [
   {
     // Body text reaches WCAG AAA (7:1) on every surface; ui/src/colorThemes.test.ts checks each pair.
     id: "high-contrast",
-    name: "High contrast",
-    description: "Black and white, strong outlines",
+    name: msg("High contrast"),
+    description: msg("Black and white, strong outlines"),
     light: {
       bg: "#ffffff",
       side: "#f0f0f0",
@@ -563,12 +564,19 @@ export function newCustomThemeId(): CustomThemeId {
   return `custom-${random.toLowerCase()}`;
 }
 
+/** A palette's name as the interface shows it: a preset's is translated, a custom theme's is its own. */
+export const paletteName = (palette: Pick<PaletteDefinition, "id" | "name">) =>
+  isPresetColorTheme(palette.id) ? t(palette.name as MessageKey) : palette.name;
+/** A palette's one line as the interface shows it (a custom theme's is already "Custom theme"). */
+export const paletteDescription = (palette: Pick<PaletteDefinition, "id" | "description">) =>
+  isPresetColorTheme(palette.id) ? t(palette.description as MessageKey) : palette.description;
+
 /** The palette for an id: a preset, one of `customs`, or Classic when neither matches. */
 export function findPalette(name: string, customs: readonly CustomTheme[] = []): PaletteDefinition {
   const preset: PaletteDefinition | undefined = COLOR_THEMES.find((theme) => theme.id === name);
   if (preset) return preset;
   const custom = customs.find((theme) => theme.id === name);
-  return custom ? { ...custom, description: "Custom theme" } : COLOR_THEMES[0];
+  return custom ? { ...custom, description: t("Custom theme") } : COLOR_THEMES[0];
 }
 
 /** The lightness each colour takes in the opposite scheme; hue and most of the saturation carry over. */

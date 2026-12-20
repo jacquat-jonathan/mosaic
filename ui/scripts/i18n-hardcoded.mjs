@@ -44,7 +44,8 @@ export const DOM_TEXT = new Set(['textContent', 'innerText', 'title', 'placehold
 export const DOM_ATTRIBUTES = new Set(['aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'title', 'placeholder', 'alt', 'data-tooltip']);
 
 const MARKER = /i18n-ignore:\s*\S/;
-const hasLetter = (s) => /\p{L}/u.test(s);
+// A colour ("#18394e") is not text, though it holds letters.
+const hasLetter = (s) => /\p{L}/u.test(s) && !/^#[0-9a-f]{3,8}$/i.test(s.trim());
 const isI18nCall = (node) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && FUNCTIONS.includes(node.callee.name);
 
 /** Findings and markers of one file's code. */

@@ -8,12 +8,13 @@ import { useWorkspace } from "../state/workspace";
 import { defaultTemplateConfig } from "../templates";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./templatesSettings.css";
+import { t, tc } from "../i18n";
 
 export function TemplatesSettings() {
   const root = useVault((s) => s.vault?.root);
   return (
-    <DesignSystemScope className="template-settings" role="group" aria-label="Template preferences">
-      {root ? <Editor key={root} root={root} /> : <Notice>Open a vault to configure templates.</Notice>}
+    <DesignSystemScope className="template-settings" role="group" aria-label={t("Template preferences")}>
+      {root ? <Editor key={root} root={root} /> : <Notice>{t("Open a vault to configure templates.")}</Notice>}
     </DesignSystemScope>
   );
 }
@@ -110,7 +111,7 @@ function Editor({ root }: { root: string }) {
       if (latest.current === draft) {
         dirty.current = false;
         setChanged(false);
-        setMessage("Template settings saved for this vault.");
+        setMessage(t("Template settings saved for this vault."));
       }
       await useVault.getState().refresh();
     } catch (cause) {
@@ -209,7 +210,7 @@ function Editor({ root }: { root: string }) {
               setReload((value) => value + 1);
             }}
           >
-            Retry loading template settings
+            {t("Retry loading template settings")}
           </Button>
           <Button
             onClick={() => {
@@ -218,25 +219,25 @@ function Editor({ root }: { root: string }) {
               change(defaultTemplateConfig(), null);
             }}
           >
-            Repair template settings
+            {t("Repair template settings")}
           </Button>
         </div>
       </>
     ) : (
-      <Notice>Loading template settings…</Notice>
+      <Notice>{t("Loading template settings…")}</Notice>
     );
   const paths = list?.templates.map((template) => template.path) ?? [];
   return (
     <>
       <p className="mds-hint template-settings-note">
-        Templates are ordinary Markdown notes. These settings apply to this vault and are shared with AI agents.
+        {t("Templates are ordinary Markdown notes. These settings apply to this vault and are shared with AI agents.")}
       </p>
       <TextField
         ref={folderRef}
         id={`${id}-folder`}
-        label="Templates folder"
+        label={t("Templates folder")}
         list={`${id}-folders`}
-        hint="A folder in this vault. Changes save automatically; choosing a folder doesn't create it."
+        hint={t("A folder in this vault. Changes save automatically; choosing a folder doesn't create it.")}
         aria-describedby={
           [error && `${id}-error`, !folderExists && `${id}-missing`].filter(Boolean).join(" ") || undefined
         }
@@ -268,24 +269,24 @@ function Editor({ root }: { root: string }) {
       {!folderExists && (
         <div id={`${id}-missing`}>
           <Notice tone="warning">
-            The folder is missing. Selecting a location does not create it.{" "}
+            {t("The folder is missing. Selecting a location does not create it.")}{" "}
             <Button variant="secondary" disabled={busy || !config.folder} onClick={() => void createFolder()}>
-              Create templates folder
+              {t("Create templates folder")}
             </Button>
           </Notice>
         </div>
       )}
-      <section aria-label="Folder defaults">
-        <h3>Folder defaults</h3>
+      <section aria-label={t("Folder defaults")}>
+        <h3>{t("Folder defaults")}</h3>
         <p className="mds-hint template-settings-note">
-          Subfolders inherit the nearest default. Blank stops inheritance. Removing a rule restores inheritance.
+          {t("Subfolders inherit the nearest default. Blank stops inheritance. Removing a rule restores inheritance.")}
         </p>
-        {config.rules.length === 0 && <p className="mds-hint template-empty">No folder defaults yet.</p>}
+        {config.rules.length === 0 && <p className="mds-hint template-empty">{t("No folder defaults yet.")}</p>}
         {config.rules.map((rule, index) => (
           <fieldset className="template-default-rule" key={index} disabled={busy}>
-            <legend>Default {index + 1}</legend>
+            <legend>{t("Default {number}", { number: index + 1 })}</legend>
             <Select
-              label="Destination folder"
+              label={t("Destination folder")}
               value={rule.folder}
               aria-describedby={error ? `${id}-error` : undefined}
               onChange={(event) =>
@@ -297,7 +298,7 @@ function Editor({ root }: { root: string }) {
                 })
               }
             >
-              <option value="">Vault root</option>
+              <option value="">{t("Vault root")}</option>
               {entries
                 .filter((entry) => entry.is_dir)
                 .map((entry) => (
@@ -306,11 +307,11 @@ function Editor({ root }: { root: string }) {
                   </option>
                 ))}
               {rule.folder && !entries.some((entry) => entry.is_dir && entry.path === rule.folder) && (
-                <option value={rule.folder}>{rule.folder} (missing)</option>
+                <option value={rule.folder}>{t("{folder} (missing)", { folder: rule.folder })}</option>
               )}
             </Select>
             <Select
-              label="Default template"
+              label={t("Default template")}
               value={rule.template ?? ""}
               aria-describedby={error ? `${id}-error` : undefined}
               onChange={(event) =>
@@ -322,21 +323,27 @@ function Editor({ root }: { root: string }) {
                 })
               }
             >
-              <option value="">Blank</option>
+              <option value="">{t("Blank")}</option>
               {paths.map((path) => (
                 <option key={path} value={path}>
                   {path}
                 </option>
               ))}
               {rule.template && !paths.includes(rule.template) && (
-                <option value={rule.template}>{rule.template} (missing or outside Templates folder)</option>
+                <option value={rule.template}>
+                  {t("{template} (missing or outside Templates folder)", { template: rule.template })}
+                </option>
               )}
             </Select>
             <Button
-              aria-label={`Remove default for ${rule.folder || "Vault root"}`}
+              aria-label={
+                rule.folder
+                  ? t("Remove default for {folder}", { folder: rule.folder })
+                  : t("Remove default for Vault root")
+              }
               onClick={() => change({ ...config, rules: config.rules.filter((_, position) => position !== index) })}
             >
-              Remove
+              {t("Remove")}
             </Button>
           </fieldset>
         ))}
@@ -345,29 +352,29 @@ function Editor({ root }: { root: string }) {
             disabled={busy}
             onClick={() => change({ ...config, rules: [...config.rules, { folder: "", template: null }] })}
           >
-            Add folder default
+            {t("Add folder default")}
           </Button>
         </div>
       </section>
       <div className="template-save-state" aria-live="polite">
         {autosaving ? (
           <span className="mds-hint" role="status">
-            Saving…
+            {t("Saving…")}
           </span>
         ) : problem ? (
-          <span className="mds-hint">Not saved yet: {problem}</span>
+          <span className="mds-hint">{t("Not saved yet: {problem}", { problem })}</span>
         ) : changed && !timer.current ? (
           <>
-            <Badge>Unsaved changes</Badge>
+            <Badge>{t("Unsaved changes")}</Badge>
             <Button variant="secondary" disabled={busy} onClick={() => void persist()}>
-              Save template settings
+              {t("Save template settings")}
             </Button>
           </>
         ) : null}
       </div>
       {busy && (
         <p className="mds-hint template-settings-note" role="status">
-          Updating template settings…
+          {t("Updating template settings…")}
         </p>
       )}
       {error && (
@@ -380,18 +387,18 @@ function Editor({ root }: { root: string }) {
           {message}
         </p>
       )}
-      <section aria-label="Available templates">
-        <h3>Available templates</h3>
+      <section aria-label={t("Available templates")}>
+        <h3>{t("Available templates")}</h3>
         {listError ? (
           <Notice tone="error">
             {listError}{" "}
             <Button variant="secondary" disabled={busy} onClick={() => setReload((value) => value + 1)}>
-              Refresh templates
+              {t("Refresh templates")}
             </Button>
           </Notice>
         ) : !list ? (
           <p className="mds-hint template-empty" role="status">
-            Loading available templates…
+            {t("Loading available templates…")}
           </p>
         ) : paths.length ? (
           paths.map((path) => (
@@ -410,20 +417,20 @@ function Editor({ root }: { root: string }) {
             </Button>
           ))
         ) : (
-          <p className="mds-hint template-empty">No saved Markdown templates in this folder yet.</p>
+          <p className="mds-hint template-empty">{t("No saved Markdown templates in this folder yet.")}</p>
         )}
         <Button ref={previewRef} variant="secondary" disabled={busy || changed} onClick={() => void preview()}>
-          Preview starter templates
+          {t("Preview starter templates")}
         </Button>
         {changed && (
-          <p className="mds-hint template-settings-note">Save your settings before adding starter templates.</p>
+          <p className="mds-hint template-settings-note">{t("Save your settings before adding starter templates.")}</p>
         )}
       </section>
       {starters && (
-        <section className="template-starter-section" aria-label="Starter template previews">
-          <h3>Starter templates</h3>
+        <section className="template-starter-section" aria-label={t("Starter template previews")}>
+          <h3>{t("Starter templates")}</h3>
           <p className="mds-hint template-settings-note">
-            These become editable notes. Existing filenames will be kept.
+            {t("These become editable notes. Existing filenames will be kept.")}
           </p>
           {starters.map(([name, content]) => (
             <details key={name}>
@@ -439,10 +446,10 @@ function Editor({ root }: { root: string }) {
                 setStarters(null);
               }}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="secondary" disabled={busy || changed} onClick={() => void install()}>
-              Add starter templates
+              {t("Add starter templates")}
             </Button>
           </div>
         </section>
@@ -455,9 +462,11 @@ function Editor({ root }: { root: string }) {
 const trimFolder = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, "");
 
 export function draftProblem(config: TemplateConfig): string | null {
-  if (!trimFolder(config.folder)) return "choose a Templates folder.";
-  if (config.folder.split("/").includes("..")) return "the Templates folder must be inside the vault.";
+  if (!trimFolder(config.folder)) return tc("templates problem", "choose a Templates folder.");
+  if (config.folder.split("/").includes(".."))
+    return tc("templates problem", "the Templates folder must be inside the vault.");
   const folders = config.rules.map((rule) => rule.folder.toLowerCase());
-  if (new Set(folders).size !== folders.length) return "choose a different destination folder for each default.";
+  if (new Set(folders).size !== folders.length)
+    return tc("templates problem", "choose a different destination folder for each default.");
   return null;
 }

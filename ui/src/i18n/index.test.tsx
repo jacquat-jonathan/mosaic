@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { install, interpolate, msg, msgc, t, tagsOf, tc, tn, tx, type MessageKey } from "./index";
+import { englishOf, install, interpolate, msg, msgc, t, tagsOf, tc, tn, tx, type MessageKey } from "./index";
 import { mark, pseudoText, translate as pseudo } from "./pseudo";
 
 afterEach(() => install({ language: "en" }));
@@ -14,6 +14,8 @@ test("English is the key: plain text, context and module-level labels come back 
   expect(t(label)).toBe("New note");
   expect(t(menu)).toBe("New Note");
   expect(menu).toBe("menu\u0004New Note");
+  expect(englishOf(menu)).toBe("New Note");
+  expect(englishOf(label)).toBe("New note");
 });
 
 test("placeholders are filled only when values are given; {{…}} and quoted braces are left alone", () => {

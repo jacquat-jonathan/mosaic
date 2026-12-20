@@ -209,6 +209,9 @@ function passLiterals(code, file, used) {
   return apply(code, edits);
 }
 
+/** Object keys whose values are ids, never text. */
+const ID_KEYS = new Set(['id', 'name', 'key', 'value', 'kind', 'type', 'icon', 'view', 'href', 'tone', 'variant', 'mode', 'section', 'command', 'shortcut']);
+
 /** Pass for `--lines`: every string or template literal with a letter on the lines named (chosen by
  *  hand from a review of what the passes above leave), as t() in a function and msg() at module level. */
 function passForced(code, file, used, lines) {
@@ -220,8 +223,11 @@ function passForced(code, file, used, lines) {
     path.parentPath.isImportDeclaration() ||
     path.parentPath.isExportDeclaration() ||
     (path.parentPath.isObjectProperty() && path.parent.key === path.node) ||
+    (path.parentPath.isObjectProperty() && ID_KEYS.has(path.parent.key.name ?? path.parent.key.value)) ||
     path.parentPath.isSwitchCase() ||
     path.parentPath.isTSLiteralType() ||
+    // ["today", "Plan Today"]: the id that leads an option tuple.
+    (path.parentPath.isArrayExpression() && path.parent.elements[0] === path.node && /^[a-z][\w-]*$/.test(path.node.value ?? '')) ||
     (path.parentPath.isBinaryExpression() && ['===', '!==', '==', '!=', 'in'].includes(path.parent.operator)) ||
     path.findParent((p) => p.isTemplateLiteral() && p.node !== path.node);
   traverse(ast, {

@@ -67,7 +67,8 @@ export const activeLanguage = () => active.language;
 export const activeLocale = () => active.locale;
 export const activeMark = () => active.mark;
 
-const englishOf = (key: string) => key.slice(key.indexOf(CONTEXT) + 1);
+/** A key's English text, without its context: what a search also matches besides the translation. */
+export const englishOf = (key: string) => key.slice(key.indexOf(CONTEXT) + 1);
 
 function lookup(key: string, english: Entry): Entry {
   return active.translate?.(key, english) ?? english;

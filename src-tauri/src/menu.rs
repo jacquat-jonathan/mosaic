@@ -17,7 +17,7 @@ use serde::Deserialize;
 use specta::Type;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 /// The event a chosen command item sends to the window; the payload is the command id.
@@ -276,11 +276,93 @@ pub(crate) fn on_event(app: &AppHandle, id: &str) {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct MenuState {
+/// A command item of the menu bar, as far as [`sync_menu`] changes it.
+pub(crate) trait CommandItem: Clone {
+    /// Shows `accelerator` beside the item and dims it unless `enabled`.
+    fn show(&self, accelerator: Option<&str>, enabled: bool);
+}
+
+impl CommandItem for tauri::menu::MenuItem<tauri::Wry> {
+    fn show(&self, accelerator: Option<&str>, enabled: bool) {
+        let _ = self.set_accelerator(accelerator);
+        let _ = self.set_enabled(enabled);
+    }
+}
+
+/// The menu bar's command items and what each window said about them.
+///
+/// THE RULE: no item is changed ([`CommandItem::show`]) while `items` or `synced` is locked.
+/// Tauri's `MenuItem` setters run on the main thread and, called from any other thread, block
+/// until it has run them (`run_on_main_thread_blocking`). The main thread takes these locks
+/// itself, in window events ([`window_focused`], [`window_gone`]): a worker that held one while
+/// it waited for the main thread, and a main thread that waited for that lock, would stop the
+/// app for good, with every unsaved note in it. So [`Menus::plan`] decides under the locks what
+/// to change and returns it as data, and [`carry_out`] changes the items once the locks are
+/// released (`the_menu_is_changed_with_no_lock_held` and
+/// `a_window_coming_to_the_front_never_waits_for_a_menu_sync` hold this). [`refresh`]
+/// additionally does both on the main thread, so that changes reach the menu bar in the order
+/// they were decided.
+pub(crate) struct Menus<I> {
     /// The command items, by id, so `sync_menu` can change them. Empty off macOS.
-    items: Mutex<HashMap<String, tauri::menu::MenuItem<tauri::Wry>>>,
+    items: Mutex<HashMap<String, I>>,
     synced: Mutex<Synced>,
+}
+
+pub(crate) type MenuState = Menus<tauri::menu::MenuItem<tauri::Wry>>;
+
+impl<I> Default for Menus<I> {
+    fn default() -> Self {
+        Self {
+            items: Mutex::default(),
+            synced: Mutex::default(),
+        }
+    }
+}
+
+/// One item to change: decided by [`Menus::plan`], done by [`carry_out`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Change<I> {
+    item: I,
+    accelerator: Option<String>,
+    enabled: bool,
+}
+
+impl<I: Clone> Menus<I> {
+    /// Records what happened (`change`: a window said something, came to the front or went)
+    /// and returns what the menu bar must show for it. Both locks are released before this
+    /// returns, one after the other: the result is data, to hand to [`carry_out`].
+    fn plan(
+        &self,
+        change: impl FnOnce(&mut Synced) -> Option<Vec<MenuItemSync>>,
+    ) -> Vec<Change<I>> {
+        let now = {
+            let mut synced = self.synced.lock().expect("menu lock poisoned");
+            change(&mut synced)
+        };
+        let Some(now) = now else {
+            return Vec::new();
+        };
+        let items = self.items.lock().expect("menu lock poisoned");
+        // Ids that aren't menu items are skipped; off macOS there are none.
+        now.into_iter()
+            .filter_map(|sync| {
+                Some(Change {
+                    item: items.get(&sync.id)?.clone(),
+                    accelerator: usable_accelerator(sync.accelerator.as_deref()).map(str::to_owned),
+                    enabled: sync.enabled,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Puts planned changes in the menu bar. Never called with a lock of [`Menus`] held (THE RULE).
+fn carry_out<I: CommandItem>(changes: Vec<Change<I>>) {
+    for change in changes {
+        change
+            .item
+            .show(change.accelerator.as_deref(), change.enabled);
+    }
 }
 
 /// What each window last said about the command items, and the window whose word applies: the
@@ -347,58 +429,42 @@ fn usable_accelerator(accelerator: Option<&str>) -> Option<&str> {
         .then_some(accelerator)
 }
 
-/// Puts `items` in the menu bar. Ids that aren't menu items are skipped; does nothing where
-/// there's no menu bar.
-fn apply(state: &MenuState, items: Option<Vec<MenuItemSync>>) {
-    let Some(items) = items else {
-        return;
-    };
-    let menu = state.items.lock().expect("menu lock poisoned");
-    for sync in items {
-        if let Some(item) = menu.get(&sync.id) {
-            let _ = item.set_accelerator(usable_accelerator(sync.accelerator.as_deref()));
-            let _ = item.set_enabled(sync.enabled);
-        }
-    }
+/// Records `change` and shows its result in the menu bar, on the main thread: at once when
+/// called there (a window event), queued when called from a command's thread, which doesn't
+/// wait. Every change is thus decided and shown in one step, in order, and no thread ever waits
+/// for the main thread with a menu lock in hand (THE RULE on [`Menus`]).
+fn refresh(
+    app: &AppHandle,
+    change: impl FnOnce(&mut Synced) -> Option<Vec<MenuItemSync>> + Send + 'static,
+) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let changes = handle.state::<MenuState>().plan(change);
+        carry_out(changes);
+    });
 }
 
 /// The calling window's command items: their shortcuts (from Settings › Shortcuts) and whether
 /// they can run there. The menu bar shows them while that window is the one in front.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn sync_menu(
-    window: tauri::WebviewWindow,
-    state: State<'_, MenuState>,
-    items: Vec<MenuItemSync>,
-) {
-    let now = state
-        .synced
-        .lock()
-        .expect("menu lock poisoned")
-        .store(window.label(), items);
-    apply(&state, now);
+pub(crate) fn sync_menu(window: tauri::WebviewWindow, items: Vec<MenuItemSync>) {
+    let label = window.label().to_owned();
+    refresh(window.app_handle(), move |synced| {
+        synced.store(&label, items)
+    });
 }
 
 /// `window` (the main window or a note window) came to the front: the menu shows its commands.
 pub(crate) fn window_focused(app: &AppHandle, window: &str) {
-    let state = app.state::<MenuState>();
-    let now = state
-        .synced
-        .lock()
-        .expect("menu lock poisoned")
-        .focus(window);
-    apply(&state, now);
+    let window = window.to_owned();
+    refresh(app, move |synced| synced.focus(&window));
 }
 
 /// A note window is gone: the menu no longer shows its commands.
 pub(crate) fn window_gone(app: &AppHandle, window: &str) {
-    let state = app.state::<MenuState>();
-    let now = state
-        .synced
-        .lock()
-        .expect("menu lock poisoned")
-        .forget(window);
-    apply(&state, now);
+    let window = window.to_owned();
+    refresh(app, move |synced| synced.forget(&window));
 }
 
 /// Builds the menu bar and makes it the app's menu.
@@ -633,6 +699,189 @@ mod tests {
         assert_eq!(synced.forget("note-1"), Some(main));
         assert_eq!(synced.front(), "main");
         assert_eq!(synced.focus("note-1"), None, "its word went with it");
+    }
+
+    /// What was put in the menu bar: (item, shortcut, enabled), in order.
+    type Shown = std::sync::Arc<Mutex<Vec<(&'static str, Option<String>, bool)>>>;
+
+    /// A menu item as the tests see it. `show` checks THE RULE itself: both locks of its
+    /// [`Menus`] are free whenever an item is changed.
+    #[derive(Clone)]
+    struct FakeItem {
+        id: &'static str,
+        menus: std::sync::Weak<Menus<FakeItem>>,
+        shown: Shown,
+        /// How a setter reaches the menu bar: Tauri's run on the main thread and block the
+        /// caller until they have (`run_on_main_thread_blocking`).
+        dispatch: Option<Dispatch>,
+    }
+
+    type Task = Box<dyn FnOnce() + Send>;
+    #[derive(Clone)]
+    struct Dispatch {
+        main: std::thread::ThreadId,
+        to_main: std::sync::mpsc::Sender<Task>,
+    }
+
+    impl CommandItem for FakeItem {
+        fn show(&self, accelerator: Option<&str>, enabled: bool) {
+            let menus = self.menus.upgrade().unwrap();
+            assert!(
+                menus.items.try_lock().is_ok() && menus.synced.try_lock().is_ok(),
+                "{} is changed while a menu lock is held",
+                self.id
+            );
+            let (shown, id) = (self.shown.clone(), self.id);
+            let accelerator = accelerator.map(str::to_owned);
+            let set = move || shown.lock().unwrap().push((id, accelerator, enabled));
+            match &self.dispatch {
+                Some(dispatch) if std::thread::current().id() != dispatch.main => {
+                    let (done, wait) = std::sync::mpsc::sync_channel(1);
+                    dispatch
+                        .to_main
+                        .send(Box::new(move || {
+                            set();
+                            let _ = done.send(());
+                        }))
+                        .unwrap();
+                    wait.recv().unwrap();
+                }
+                _ => set(),
+            }
+        }
+    }
+
+    fn fake_menus(
+        ids: &[&'static str],
+        dispatch: Option<Dispatch>,
+    ) -> (std::sync::Arc<Menus<FakeItem>>, Shown) {
+        let shown = Shown::default();
+        let menus = std::sync::Arc::new_cyclic(|menus| {
+            let state = Menus::<FakeItem>::default();
+            *state.items.lock().unwrap() = ids
+                .iter()
+                .map(|id| {
+                    let item = FakeItem {
+                        id,
+                        menus: menus.clone(),
+                        shown: shown.clone(),
+                        dispatch: dispatch.clone(),
+                    };
+                    ((*id).to_owned(), item)
+                })
+                .collect();
+            state
+        });
+        (menus, shown)
+    }
+
+    fn keyed(id: &str, accelerator: &str, enabled: bool) -> MenuItemSync {
+        MenuItemSync {
+            id: id.into(),
+            accelerator: Some(accelerator.into()),
+            enabled,
+        }
+    }
+
+    #[test]
+    fn the_menu_is_changed_with_no_lock_held() {
+        let (menus, shown) = fake_menus(&["save", "split-right"], None);
+        // What the plan holds is data: the items to change, with the shortcut the menu may show.
+        let said = vec![
+            keyed("save", "Cmd+KeyS", true),
+            keyed("split-right", "KeyL", false),
+            keyed("not-a-menu-item", "Cmd+KeyX", true),
+        ];
+        let plan = menus.plan(|synced| synced.store("main", said));
+        let planned: Vec<_> = plan
+            .iter()
+            .map(|c| (c.item.id, c.accelerator.as_deref(), c.enabled))
+            .collect();
+        assert_eq!(
+            planned,
+            [
+                ("save", Some("Cmd+KeyS"), true),
+                ("split-right", None, false)
+            ]
+        );
+        // Planning changed nothing and left both locks free; `FakeItem::show` checks that they
+        // still are when each item is changed.
+        assert!(shown.lock().unwrap().is_empty());
+        assert!(menus.items.try_lock().is_ok() && menus.synced.try_lock().is_ok());
+        carry_out(plan);
+        assert_eq!(
+            *shown.lock().unwrap(),
+            [
+                ("save", Some("Cmd+KeyS".to_owned()), true),
+                ("split-right", None, false)
+            ]
+        );
+        // A window in the background, and a window that said nothing yet, change no item.
+        assert!(
+            menus
+                .plan(|synced| synced.store("note-1", vec![item("save", false)]))
+                .is_empty()
+        );
+        assert!(menus.plan(|synced| synced.focus("note-2")).is_empty());
+        for change in [
+            |synced: &mut Synced| synced.focus("note-1"),
+            |synced: &mut Synced| synced.forget("note-1"),
+        ] {
+            carry_out(menus.plan(change));
+        }
+        // The note window's one item, then the main window's two again.
+        assert_eq!(shown.lock().unwrap().len(), 5);
+    }
+
+    /// The freeze this guards against: a command's thread changes the menu, which waits for the
+    /// main thread, while the main thread handles a window coming to the front, which takes the
+    /// menu's locks. Played here with real threads and setters that behave like Tauri's: had the
+    /// worker kept a lock while it waited, the "main thread" below would never get past its own
+    /// `plan`, and the worker never past its setter.
+    #[test]
+    fn a_window_coming_to_the_front_never_waits_for_a_menu_sync() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (finished, outcome) = mpsc::channel();
+        // The "main thread": it runs what is sent to it, as the event loop does.
+        std::thread::spawn(move || {
+            let (to_main, tasks) = mpsc::channel::<Task>();
+            let dispatch = Dispatch {
+                main: std::thread::current().id(),
+                to_main,
+            };
+            let (menus, shown) = fake_menus(&["save", "split-right"], Some(dispatch));
+            carry_out(menus.plan(|synced| synced.store("note-1", vec![item("save", false)])));
+            // The worst a command's thread could do: change the items itself, each change
+            // waiting for the main thread.
+            let worker = {
+                let menus = menus.clone();
+                std::thread::spawn(move || {
+                    let said = vec![item("save", true), item("split-right", true)];
+                    carry_out(menus.plan(|synced| synced.store("main", said)));
+                })
+            };
+            // The first setter has arrived: the worker is waiting for this thread. Before it is
+            // answered, a note window comes to the front.
+            let first = tasks.recv().unwrap();
+            carry_out(menus.plan(|synced| synced.focus("note-1")));
+            first();
+            while !worker.is_finished() {
+                if let Ok(task) = tasks.recv_timeout(Duration::from_millis(10)) {
+                    task();
+                }
+            }
+            worker.join().unwrap();
+            let shown = shown.lock().unwrap().clone();
+            let _ = finished.send(shown);
+        });
+        let shown = outcome
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the menu sync and the window event wait for each other");
+        // The note window's word, then the main window's two items.
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        assert_eq!(shown[0], ("save", None, false));
     }
 
     #[test]

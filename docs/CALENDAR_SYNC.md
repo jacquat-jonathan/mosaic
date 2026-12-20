@@ -1335,8 +1335,8 @@ connecting a calendar that matters, in Settings › Calendar accounts.
 13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for
     a new one, without losing an edit made meanwhile.
 14. Only then switch on a real calendar, **read-only in Mosaic first** for a few days.
-15. **The Mac's part** (once, on a Mac): the Keychain, a note window beside the Calendar and
-    quitting during a sync, steps 17 to 19 of
+15. **The Mac's part** (once, on a Mac): the Keychain, a note window beside the Calendar,
+    quitting during a sync and a locked Keychain left alone, steps 17 to 20 of
     [NATIVE_SMOKE.md](NATIVE_SMOKE.md#calendar-accounts-by-hand), with the account connected
     here.
 

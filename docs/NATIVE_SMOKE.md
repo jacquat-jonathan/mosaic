@@ -138,6 +138,13 @@ also the extra steps there).
 19. **Quitting during a sync**: choose Sync now on an account with many events and quit with ⌘Q
     at once, with a note window open that has unsaved text. The note is saved, the app quits
     without waiting for the sync, and at the next launch nothing is doubled on either side.
+20. **A missing entry and a locked Keychain, left alone**: with the account showing **Needs
+    your password** (its entry deleted, as in step 17), lock the login keychain and leave Mosaic
+    open for 35 minutes. Such an account stays on the timer, so Mosaic runs `security` for it
+    every 15 minutes. Note whether macOS asks to unlock the keychain each time (an unlock prompt
+    every 15 minutes would need a change: it is not known whether a read of a missing entry in a
+    locked keychain asks). Either way, **Recent sync activity** must show no new line for those
+    passes and the account's text must not change.
 
 ## Local reference validation
 

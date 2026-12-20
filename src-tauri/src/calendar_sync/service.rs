@@ -35,11 +35,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The sentence for a request that would overlap a running pass of the same account.
 pub(crate) const BUSY: &str = "this account is syncing right now; try again in a moment";
 /// The sentence for a second sign-in while one waits for the browser.
-/// Said when an account that signs in with a password, or of a kind this Mosaic doesn't know,
-/// is to be signed in again in the browser.
-pub(crate) const NOT_IN_THE_BROWSER: &str = "this account doesn't sign in in the browser";
 pub(crate) const SIGN_IN_WAITING: &str =
     "a sign-in is already waiting in the browser; finish it or cancel it first";
+/// The sentence for signing in again, in the browser, an account that signs in with a password
+/// or is of a kind this Mosaic doesn't know.
+pub(crate) const NOT_IN_THE_BROWSER: &str = "this account doesn't sign in in the browser";
 pub(crate) const BROWSER_FAILED: &str = "Mosaic couldn't open your browser for the sign-in";
 /// Shown after removing a Google account when Google didn't confirm that the sign-in ended.
 pub(crate) const ACCESS_NOT_CONFIRMED: &str = "The account was removed from Mosaic, but Google didn't confirm that Mosaic's access ended. You can remove Mosaic's access in your Google account, under Security, in the list of third-party apps with access.";

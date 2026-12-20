@@ -55,6 +55,12 @@ test("the gate finds each kind of text the plan names", () => {
   expect(whats(`function f(n) { return t("{count} {things}", { count: n, things: "notes" }); }`)).toHaveLength(1);
   // 7. DOM built by hand.
   expect(whats(`function f(el) { el.textContent = "Done"; el.setAttribute("aria-label", "Close"); }`)).toHaveLength(2);
+  expect(
+    whats(
+      `function f(el, ctx) { el.ariaValueText = "Half"; el.setAttribute("aria-placeholder", "Type here"); ctx.fillText("Today", 0, 0); }`,
+    ),
+  ).toHaveLength(3);
+  expect(whats(`const A = () => <div role="textbox" aria-placeholder="Type here" />;`)).toHaveLength(1);
   // 8. Quotation marks put around a value, outside the sentence.
   expect(whats(`const names = paths.map((p) => \`“\${p}”\`); const s = \`«\${n}»\`;`)).toEqual([
     "quoted value",

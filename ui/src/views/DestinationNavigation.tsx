@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 import { useEffect, useId, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import {
   Bell,
@@ -135,8 +135,8 @@ export function DestinationNavigation() {
     (state) => state.all.filter((n) => !state.dismissed.has(n.id) && !state.read.has(n.id)).length,
   );
   const attentionDescription = [
-    pending ? `${pending} pending ${pending === 1 ? "review" : "reviews"}` : "",
-    failed ? `${failed} new failed ${failed === 1 ? "run" : "runs"}` : "",
+    pending ? tn(pending, "{count} pending review", "{count} pending reviews") : "",
+    failed ? tn(failed, "{count} new failed run", "{count} new failed runs") : "",
   ]
     .filter(Boolean)
     .join(" · ");

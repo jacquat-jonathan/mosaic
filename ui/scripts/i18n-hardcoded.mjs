@@ -13,7 +13,8 @@
 //   5. literals held by text properties of objects (label:, title:, description:, hint:…), anywhere;
 //   6. literals passed as placeholder values of t, tc, tn and tx (a sentence put together from pieces);
 //   7. DOM built by hand: literals assigned to textContent, title, placeholder…, set as aria-label,
-//      title… attributes, or passed to createTextNode, append, prepend or replaceChildren;
+//      title… attributes, or passed to createTextNode, append, prepend, replaceChildren, or drawn
+//      with a canvas's fillText or strokeText;
 //   8. a value put in typographic quotation marks by a template (`“${name}”`), anywhere: the
 //      marks belong in the sentence ("Moved “{name}” to the Trash."), so a translation can use its own.
 // A finding is allowed when the line before it, or its own line, carries `i18n-ignore: <reason>`.
@@ -27,7 +28,7 @@ export const NOT_INTERFACE =
   /(^|\/)src\/(ipc\/mock(\.ts|\/)|ipc\/bindings\.ts$|i18n\/(?!(apply|listen)\.ts$)|design-system\/(gallery|IconCatalog|PlanningExamples|ProductExamples)\.tsx$|nativeSmoke(Diagnostics)?\.ts$)/;
 
 export const TEXT_PROPS = new Set([
-  'label', 'title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext',
+  'label', 'title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'aria-placeholder',
   'description', 'hint', 'alt', 'emptyText', 'confirmLabel', 'cancelLabel', 'heading', 'subtitle', 'caption',
   'empty', 'emptyLabel', 'actionLabel', 'message', 'ariaLabel', 'ariaDescription',
 ]);
@@ -42,8 +43,12 @@ export const TEXT_KEYS = new Set([
 ]);
 
 /** DOM properties and attributes that show text. */
-export const DOM_TEXT = new Set(['textContent', 'innerText', 'title', 'placeholder', 'ariaLabel', 'ariaDescription', 'alt', 'label']);
-export const DOM_ATTRIBUTES = new Set(['aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'title', 'placeholder', 'alt', 'data-tooltip']);
+export const DOM_TEXT = new Set([
+  'textContent', 'innerText', 'title', 'placeholder', 'ariaLabel', 'ariaDescription', 'ariaRoleDescription', 'ariaValueText', 'ariaPlaceholder', 'alt', 'label',
+]);
+export const DOM_ATTRIBUTES = new Set([
+  'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'aria-placeholder', 'title', 'placeholder', 'alt', 'data-tooltip',
+]);
 
 const MARKER = /i18n-ignore:\s*\S/;
 const QUOTES = /[“”‘’«»„‚]/;
@@ -134,7 +139,7 @@ export function scan(code, file) {
       const callee = path.node.callee;
       const name = callee.type === 'Identifier' ? callee.name : callee.type === 'MemberExpression' && !callee.computed ? callee.property.name : null;
       if (name === 'setAttribute' && DOM_ATTRIBUTES.has(path.node.arguments[0]?.value)) leaves(path.node.arguments[1], `${path.node.arguments[0].value}=`);
-      if (name === 'createTextNode' || name === 'append' || name === 'prepend' || name === 'replaceChildren')
+      if (name === 'createTextNode' || name === 'append' || name === 'prepend' || name === 'replaceChildren' || name === 'fillText' || name === 'strokeText')
         for (const arg of path.node.arguments) leaves(arg, `${name}()`);
       if (!TEXT_CALLEES.has(name)) return;
       // The text is the first argument, or a text option of an options object; later arguments are options (a tone such as "error").

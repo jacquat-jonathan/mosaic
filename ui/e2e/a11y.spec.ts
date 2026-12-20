@@ -255,19 +255,24 @@ test("settings", async ({ page }, info) => {
   // Nine sections, each scanned twice for layout (light and dark).
   test.setTimeout(120_000);
   await start(page);
-  for (const section of [
-    "appearance",
-    "editor",
-    "vault",
-    "templates",
-    "calendar",
-    "workspace",
-    "ai",
-    "shortcuts",
-    "about",
+  const nav = page.getByRole("navigation", { name: "Settings sections", exact: true });
+  for (const [section, label] of [
+    ["appearance", "Appearance"],
+    ["editor", "Editor & files"],
+    ["vault", "Vault folders"],
+    ["templates", "Templates"],
+    ["calendar", "Calendar & note links"],
+    ["workspace", "Workspace"],
+    ["ai", "Connections & safety"],
+    ["shortcuts", "Shortcuts"],
+    ["about", "About & updates"],
   ]) {
     await ui(page, "settings", section);
-    await expect(page.getByRole("navigation", { name: "Settings sections", exact: true })).toBeVisible();
+    // The section itself is open, not only the Settings page: its name is current and its heading shows.
+    await expect(nav.locator('[aria-current="page"]')).toHaveText(label);
+    await expect(
+      page.locator(".settings-body").getByRole("heading", { level: 2, name: label, exact: true }),
+    ).toBeVisible();
     await checkA11y(page, info, `settings-${section}`);
   }
 });
@@ -311,7 +316,9 @@ test("other views", async ({ page }, info) => {
   await start(page);
   await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("mosaic:graph", { newTab: true }));
   await expect(page.locator(".view-loading")).toHaveCount(0);
-  await expect(page.locator(".graph-view, .react-flow, canvas").first()).toBeVisible();
+  // The graph is drawn, not only its view: the vault's graph holds its notes.
+  const graph = page.getByRole("group", { name: "Link graph of the vault", exact: true });
+  await expect(graph.getByRole("button", { name: /, \d+ linked notes$/ }).first()).toBeVisible();
   await checkA11y(page, info, "graph");
   await page.getByRole("tab", { name: "AI", exact: true }).click();
   await page.getByRole("radio", { name: "Automations", exact: true }).click();
@@ -319,7 +326,8 @@ test("other views", async ({ page }, info) => {
   await expect(page.getByRole("region", { name: "Applied changes", exact: true })).toBeVisible();
   await checkA11y(page, info, "activity");
   await ui(page, "chat");
-  await expect(page.getByRole("textbox").last()).toBeVisible();
+  const chat = page.getByRole("group", { name: "Chat", exact: true });
+  await expect(chat.getByRole("textbox", { name: "Message to Claude", exact: true })).toBeVisible();
   await checkA11y(page, info, "chat");
   await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("Diagram.canvas", { newTab: true }));
   const controls = page.getByRole("group", { name: "Canvas controls", exact: true });

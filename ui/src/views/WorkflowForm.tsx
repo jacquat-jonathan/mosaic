@@ -492,7 +492,7 @@ export function WorkflowForm({
         )}
         {template?.needsShell && !choice && !shell && (
           <div id={`${id}-needs-shell`}>
-            <Notice tone="warning">{template.needsShell}</Notice>
+            <Notice tone="warning">{t(template.needsShell)}</Notice>
           </div>
         )}
       </header>
@@ -799,7 +799,7 @@ export function WorkflowForm({
             </SettingRow>
             {shell && (
               <div id={`${id}-shell-warning`}>
-                <Notice tone="warning">{SHELL_WARNING}</Notice>
+                <Notice tone="warning">{t(SHELL_WARNING)}</Notice>
               </div>
             )}
           </section>

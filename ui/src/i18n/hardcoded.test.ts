@@ -16,10 +16,18 @@ import { FUNCTIONS, I18N_MACHINERY } from "../../scripts/i18n-extract.mjs";
 import * as i18n from "./index";
 
 type Finding = { file: string; line: number; what: string; text: string };
-const { scan, scanAll, NOT_INTERFACE } = gate as {
-  scan: (code: string, file: string) => { findings: Finding[]; markers: number; unusedMarkers: number[] };
-  scanAll: () => { findings: Finding[]; markers: number; untranslated: number; unused: string[] };
+const { scan, scanAll, NOT_INTERFACE, TEXT_PROPS, TEXT_CALLEES, TEXT_KEYS, DOM_TEXT, DOM_ATTRIBUTES } = gate as {
+  scan: (
+    code: string,
+    file: string,
+  ) => { findings: Finding[]; markers: number; untranslated: number; userLabel: number; unusedMarkers: number[] };
+  scanAll: () => { findings: Finding[]; markers: number; untranslated: number; userLabel: number; unused: string[] };
   NOT_INTERFACE: RegExp;
+  TEXT_PROPS: Set<string>;
+  TEXT_CALLEES: Set<string>;
+  TEXT_KEYS: Set<string>;
+  DOM_TEXT: Set<string>;
+  DOM_ATTRIBUTES: Set<string>;
 };
 
 /**
@@ -34,6 +42,15 @@ const MARKERS = 18;
  * the install path, the release notes). Change it in the same diff as one added or removed.
  */
 const UNTRANSLATED = 6;
+
+/**
+ * Every `data-user-label` element in ui/src: its tooltip is the person's (a path), so the
+ * pseudo-locale run skips its `title`, and its `aria-label` when that repeats the element's own
+ * `data-user-content` text. The four: a file tree row (FileTree's TreeRow), a file's or chat's tab
+ * (Workspace's Tab), a search result's button (SearchPanel), a similar note's button (SimilarNotes).
+ * Change it in the same diff as one added or removed.
+ */
+const USER_LABEL = 4;
 
 test("what the gate skips by path is exactly the listed files", () => {
   // Change these in the same diff as the lists in the scripts, so a reviewer sees each exclusion.
@@ -54,6 +71,97 @@ test("what the gate skips by path is exactly the listed files", () => {
   expect(I18N_MACHINERY).not.toContain("src/i18n/apply.ts");
 });
 
+test("what the gate reads as text is exactly the listed props, callees, keys and DOM names", () => {
+  // Change these in the same diff as the sets in the script: dropping one silences a whole kind of text.
+  expect([...TEXT_PROPS]).toEqual([
+    "label",
+    "title",
+    "placeholder",
+    "aria-label",
+    "aria-description",
+    "aria-roledescription",
+    "aria-valuetext",
+    "aria-placeholder",
+    "description",
+    "hint",
+    "alt",
+    "emptyText",
+    "confirmLabel",
+    "cancelLabel",
+    "heading",
+    "subtitle",
+    "caption",
+    "empty",
+    "emptyLabel",
+    "actionLabel",
+    "message",
+    "ariaLabel",
+    "ariaDescription",
+  ]);
+  expect([...TEXT_CALLEES]).toEqual([
+    "setError",
+    "setStatus",
+    "announce",
+    "alert",
+    "notify",
+    "notifyNative",
+    "setNotice",
+    "setMessage",
+    "showError",
+    "toast",
+    "setActionError",
+    "setProblem",
+    "say",
+    "announcePlanner",
+    "showMessage",
+    "confirm",
+    "ask",
+    "askText",
+  ]);
+  expect([...TEXT_KEYS]).toEqual([
+    "label",
+    "title",
+    "description",
+    "hint",
+    "confirmLabel",
+    "cancelLabel",
+    "placeholder",
+    "text",
+    "message",
+    "body",
+    "heading",
+    "detail",
+    "empty",
+    "emptyText",
+    "actionLabel",
+    "tooltip",
+  ]);
+  expect([...DOM_TEXT]).toEqual([
+    "textContent",
+    "innerText",
+    "title",
+    "placeholder",
+    "ariaLabel",
+    "ariaDescription",
+    "ariaRoleDescription",
+    "ariaValueText",
+    "ariaPlaceholder",
+    "alt",
+    "label",
+  ]);
+  expect([...DOM_ATTRIBUTES]).toEqual([
+    "aria-label",
+    "aria-description",
+    "aria-roledescription",
+    "aria-valuetext",
+    "aria-placeholder",
+    "title",
+    "placeholder",
+    "alt",
+    "data-tooltip",
+  ]);
+});
+
 test("the gate knows exactly the functions that mark interface text", () => {
   for (const name of FUNCTIONS as string[])
     expect(typeof (i18n as Record<string, unknown>)[name], name).toBe("function");
@@ -61,7 +169,7 @@ test("the gate knows exactly the functions that mark interface text", () => {
 });
 
 test("the gate finds no interface literal outside t, tn, tc, tx, msg and msgc, and every marker allows something", () => {
-  const { findings, markers, untranslated, unused } = scanAll();
+  const { findings, markers, untranslated, userLabel, unused } = scanAll();
   const hint = "wrap it in t()/msg() (src/i18n), or mark it `// i18n-ignore: <reason>` and update MARKERS";
   expect(
     findings.map((f) => `${f.file}:${f.line}: ${f.what} ${f.text}`),
@@ -70,6 +178,15 @@ test("the gate finds no interface literal outside t, tn, tc, tx, msg and msgc, a
   expect(unused, "a marker with nothing to allow").toEqual([]);
   expect(markers, "the number of i18n-ignore markers changed: update MARKERS in the same diff").toBe(MARKERS);
   expect(untranslated, "the number of data-untranslated elements changed: update UNTRANSLATED").toBe(UNTRANSLATED);
+  expect(userLabel, "the number of data-user-label elements changed: update USER_LABEL").toBe(USER_LABEL);
+});
+
+test("the gate counts the elements the pseudo-locale run skips, whatever their value", () => {
+  const counted = found(
+    `const A = ({ p }) => <><p data-untranslated>x</p><div data-user-label title={p} /><b data-user-label={!p || undefined} /></>;`,
+  );
+  expect(counted.untranslated).toBe(1);
+  expect(counted.userLabel).toBe(2);
 });
 
 const found = (code: string) => scan(`import { t, msg } from "./i18n";\n${code}`, "src/sample.tsx");
@@ -106,6 +223,29 @@ test("the gate finds each kind of text the plan names", () => {
     "label from LABELS without t() (JSX child)",
     "label from LABELS without t() (template)",
   ]);
+  // A plain msg() const counts as a table of one.
+  expect(whats(`const WARNING = msg("Careful"); const A = () => <p>{WARNING} {t(WARNING)}</p>;`)).toEqual([
+    "label from WARNING without t() (JSX child)",
+  ]);
+  // Only what reads a label: another field of the table, or an array's length, is not one.
+  expect(
+    whats(`
+      const STEPS = [{ label: msg("First"), icon: First, id: "first" }];
+      const LABELS = { a: { label: msg("First"), icon: First } };
+      const A = ({ k, i }) => (
+        <p title={STEPS[i].id}>
+          {\`\${STEPS.length}\`} {STEPS.length} {LABELS[k].icon} {STEPS[0].icon} {LABELS[k]?.icon}
+          {STEPS[i].label} {LABELS.a.label}
+        </p>
+      );
+    `),
+  ).toEqual(["label from STEPS without t() (JSX child)", "label from LABELS without t() (JSX child)"]);
+  // A table whose shape can't be followed counts whatever is read from it, except its length.
+  expect(
+    whats(
+      `const BUILT = Object.fromEntries(KINDS.map((k) => [k, msg("First")])); const A = ({ k }) => <p>{BUILT[k].x} {BUILT.length}</p>;`,
+    ),
+  ).toEqual(["label from BUILT without t() (JSX child)"]);
   // 8. Quotation marks put around a value, outside the sentence.
   expect(whats(`const names = paths.map((p) => \`“\${p}”\`); const s = \`«\${n}»\`;`)).toEqual([
     "quoted value",

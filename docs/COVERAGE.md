@@ -243,8 +243,10 @@ Three checks hold that in the unit job:
 - `ui/src/i18n/hardcoded.test.ts`: the static gate `ui/scripts/i18n-hardcoded.mjs` refuses interface
   literals outside those functions (JSX text, text props, messages, label objects, hand-built DOM,
   quotation marks around a value, a label table of the same file shown without `t`). The test pins
-  the exact number of `i18n-ignore: <reason>` markers, the paths it skips (`NOT_INTERFACE`) and the
-  i18n files it skips (`I18N_MACHINERY`, shared with the extractor), so none can change unseen.
+  the exact number of `i18n-ignore: <reason>` markers, of `data-untranslated` and `data-user-label`
+  elements (which the pseudo-locale E2E skips), the paths it skips (`NOT_INTERFACE`), the i18n files
+  it skips (`I18N_MACHINERY`, shared with the extractor) and the props, callees, object keys and DOM
+  names it reads as text, so none can change unseen.
 
 What these checks do not cover: text a helper returns or throws and a caller shows; literals held in
 arrays, tuples or variables before they reach the screen; a `msg` value rendered or concatenated

@@ -66,6 +66,61 @@ const QUOTES = /[“”‘’«»„‚]/;
 const hasLetter = (s) => /\p{L}/u.test(s) && !/^#[0-9a-f]{3,8}$/i.test(s.trim());
 const isI18nCall = (node) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && FUNCTIONS.includes(node.callee.name);
 
+const isMsgCall = (node) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && (node.callee.name === 'msg' || node.callee.name === 'msgc');
+/** Whether an expression holds a msg()/msgc() call, itself included. */
+function holdsMsg(node) {
+  if (isMsgCall(node)) return true;
+  let holds = false;
+  traverse(node, { noScope: true, CallExpression(p) { if (isMsgCall(p.node)) holds = true; } });
+  return holds;
+}
+const unwrap = (node) => {
+  let n = node;
+  while (n?.type === 'TSAsExpression' || n?.type === 'TSSatisfiesExpression' || n?.type === 'ParenthesizedExpression' || n?.type === 'TSNonNullExpression') n = n.expression;
+  // Object.freeze({…}) keeps the shape of its argument.
+  if (n?.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.name === 'Object' && n.callee.property.name === 'freeze') return unwrap(n.arguments[0]);
+  return n;
+};
+/** A member access as a step: its property name, a literal index as a string, or null for any. */
+const stepOf = (member) => {
+  if (!member.computed) return member.property.name;
+  const p = member.property;
+  return p.type === 'StringLiteral' || p.type === 'NumericLiteral' ? String(p.value) : null;
+};
+/** The values a chain of steps reads from a table's value, or null where its shape can't be followed. */
+function reach(value, steps) {
+  let nodes = [value];
+  for (const step of steps) {
+    const next = [];
+    for (const raw of nodes) {
+      const n = unwrap(raw);
+      if (n?.type === 'ObjectExpression') {
+        for (const p of n.properties) {
+          if (p.type === 'SpreadElement') return null;
+          if (p.type !== 'ObjectProperty') continue;
+          const key = p.computed ? null : (p.key.name ?? String(p.key.value));
+          if (step === null || key === null || key === step) next.push(p.value);
+        }
+      } else if (n?.type === 'ArrayExpression') {
+        if (step === 'length') continue;
+        if (step !== null && !/^\d+$/.test(step)) return null;
+        for (const e of n.elements) {
+          if (e?.type === 'SpreadElement') return null;
+          if (e) next.push(e);
+        }
+      } else return null;
+    }
+    nodes = next;
+  }
+  return nodes;
+}
+/** Whether a value a table holds is a label: a msg()/msgc() call, or a value other than an object or array that holds one. */
+function isLabel(node) {
+  const n = unwrap(node);
+  if (n?.type === 'ObjectExpression' || n?.type === 'ArrayExpression') return false;
+  return holdsMsg(n);
+}
+
 /** Findings and markers of one file's code. */
 export function scan(code, file) {
   const lines = code.split('\n');
@@ -76,6 +131,9 @@ export function scan(code, file) {
   const findings = [];
   // Elements the pseudo-locale run skips as English by decision (release notes, paths, samples).
   let untranslated = 0;
+  // Elements whose tooltip (and an accessible name that repeats their own text) is the person's:
+  // the pseudo-locale run skips those, so they are counted too.
+  let userLabel = 0;
   const usedMarkers = new Set();
   const seen = new Set();
   const report = (node, what) => {
@@ -123,22 +181,30 @@ export function scan(code, file) {
   };
   const ast = parse(code, file);
   // 9. Module-level consts whose value holds a msg()/msgc() call: label tables, shown with t().
-  const labelTables = new Set();
+  const labelTables = new Map();
   for (const statement of ast.program.body) {
     const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
     if (declaration?.type !== 'VariableDeclaration') continue;
-    for (const d of declaration.declarations) {
-      if (d.id.type !== 'Identifier' || !d.init) continue;
-      let holds = false;
-      traverse(d.init, { noScope: true, CallExpression(p) { if (p.node.callee.type === 'Identifier' && (p.node.callee.name === 'msg' || p.node.callee.name === 'msgc')) holds = true; } });
-      if (holds) labelTables.add(d.id.name);
-    }
+    for (const d of declaration.declarations)
+      if (d.id.type === 'Identifier' && d.init && holdsMsg(d.init)) labelTables.set(d.id.name, d.init);
   }
-  /** The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, if it is one. */
+  /**
+   * The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, when what it
+   * reads is a label: a chain that ends on another field of the table (`LABELS[k].icon`) or on an
+   * array's `.length` is not one. Where the table's shape can't be followed, any chain but `.length`
+   * counts.
+   */
   const tableOf = (node) => {
+    const steps = [];
     let n = node;
-    while (n?.type === 'MemberExpression' || n?.type === 'OptionalMemberExpression' || n?.type === 'TSNonNullExpression') n = n.object ?? n.expression;
-    return n?.type === 'Identifier' && labelTables.has(n.name) ? n.name : null;
+    while (n?.type === 'MemberExpression' || n?.type === 'OptionalMemberExpression' || n?.type === 'TSNonNullExpression') {
+      if (n.type !== 'TSNonNullExpression') steps.unshift(stepOf(n));
+      n = n.object ?? n.expression;
+    }
+    if (n?.type !== 'Identifier' || !labelTables.has(n.name)) return null;
+    const reached = reach(labelTables.get(n.name), steps);
+    if (reached === null) return steps.at(-1) === 'length' ? null : n.name;
+    return reached.some(isLabel) ? n.name : null;
   };
   const rawLabel = (node, where) => {
     if (!node || isI18nCall(node)) return;
@@ -161,6 +227,7 @@ export function scan(code, file) {
     JSXAttribute(path) {
       const name = path.node.name.type === 'JSXIdentifier' ? path.node.name.name : null;
       if (name === 'data-untranslated') untranslated += 1;
+      if (name === 'data-user-label') userLabel += 1;
       const value = path.node.value;
       if (!TEXT_PROPS.has(name) || !value) return;
       if (value.type === 'StringLiteral') leaves(value, `${name}=`);
@@ -201,7 +268,7 @@ export function scan(code, file) {
       if (TEXT_KEYS.has(key)) leaves(path.node.value, `${key}:`);
     },
   });
-  return { findings, markers: markerLines.size, untranslated, unusedMarkers: [...markerLines].filter((l) => !usedMarkers.has(l)) };
+  return { findings, markers: markerLines.size, untranslated, userLabel, unusedMarkers: [...markerLines].filter((l) => !usedMarkers.has(l)) };
 }
 
 /** Every finding and marker under ui/src (or in the given files). */
@@ -210,21 +277,23 @@ export function scanAll(files = sourceFiles().filter(isInterface)) {
   const unused = [];
   let markers = 0;
   let untranslated = 0;
+  let userLabel = 0;
   for (const file of files) {
     const rel = relative(UI, file);
     const out = scan(readFileSync(file, 'utf8'), rel);
     findings.push(...out.findings);
     markers += out.markers;
     untranslated += out.untranslated;
+    userLabel += out.userLabel;
     unused.push(...out.unusedMarkers.map((line) => `${rel}:${line}`));
   }
-  return { findings, markers, untranslated, unused };
+  return { findings, markers, untranslated, userLabel, unused };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const files = process.argv.slice(2);
-  const { findings, markers, untranslated, unused } = scanAll(files.length ? files.map((f) => (f.startsWith('/') ? f : `${process.cwd()}/${f}`)) : undefined);
+  const { findings, markers, untranslated, userLabel, unused } = scanAll(files.length ? files.map((f) => (f.startsWith('/') ? f : `${process.cwd()}/${f}`)) : undefined);
   for (const f of findings) console.log(`${f.file}:${f.line}: ${f.what} ${f.text}`);
   for (const u of unused) console.log(`${u}: marker with nothing to allow`);
-  console.log(`${findings.length} finding(s), ${markers} marker(s), ${untranslated} data-untranslated`);
+  console.log(`${findings.length} finding(s), ${markers} marker(s), ${untranslated} data-untranslated, ${userLabel} data-user-label`);
 }

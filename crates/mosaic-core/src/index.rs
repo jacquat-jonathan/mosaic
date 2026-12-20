@@ -1698,6 +1698,52 @@ impl Index {
         Ok(out)
     }
 
+    /// The files of the given kinds (as `files.kind` names them) after `after` in path order,
+    /// with their sizes, handed to `each` until it says stop: one pass for what a find and
+    /// replace looks at. With `tag`, only files carrying it or a tag nested under it.
+    pub fn files_of_kinds(
+        &self,
+        kinds: &[&str],
+        tag: Option<&str>,
+        after: &str,
+        mut each: impl FnMut(String, u64) -> bool,
+    ) -> Result<()> {
+        // The kinds are the caller's constants, never typed text.
+        let kinds = kinds
+            .iter()
+            .map(|k| format!("'{k}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let tagged = if tag.is_some() {
+            " AND path IN (SELECT path FROM tags WHERE key = ?2 OR (key > ?3 AND key < ?4))"
+        } else {
+            " AND ?2 IS NULL AND ?3 IS NULL AND ?4 IS NULL"
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT path, size FROM files WHERE path > ?1 AND kind IN ({kinds}){tagged} ORDER BY path"
+            ))
+            .map_err(sql_err)?;
+        // Case folded in Rust, and nested tags by range, as `paths_with_tag`.
+        let key = tag.map(|t| t.trim_start_matches('#').to_lowercase());
+        let mut rows = stmt
+            .query(params![
+                after,
+                key,
+                key.as_ref().map(|k| format!("{k}/")),
+                key.as_ref().map(|k| format!("{k}0")),
+            ])
+            .map_err(sql_err)?;
+        while let Some(row) = rows.next().map_err(sql_err)? {
+            let size: i64 = row.get(1).map_err(sql_err)?;
+            if !each(row.get(0).map_err(sql_err)?, size.max(0) as u64) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Notes that link to (or embed) `path`.
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         let files = self.file_set()?;

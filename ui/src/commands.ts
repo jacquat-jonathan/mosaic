@@ -36,6 +36,7 @@ import { showTour } from "./state/tour";
 import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 import { requestSimilarNotes } from "./views/SimilarNotes";
 import { requestTagRename } from "./state/tagRename";
+import { showReplace } from "./state/replace";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -172,6 +173,12 @@ const buildCommands = (): Command[] => [
     label: "Search in all files",
     keys: { code: "KeyF", meta: true, shift: true },
     run: () => useUi.getState().showSearch(),
+  },
+  {
+    id: "replace-in-vault",
+    label: "Replace in vault…",
+    keys: { code: "KeyH", meta: true, shift: true },
+    run: () => showReplace(),
   },
   { id: "new-note", label: "New note", keys: { code: "KeyN", meta: true }, run: () => void newNote(newNoteDir()) },
   ...NEW_KINDS.filter((k) => k.ext !== "md").map<Command>((k) => ({

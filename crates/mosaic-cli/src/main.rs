@@ -86,6 +86,34 @@ enum Cmd {
         #[arg(long, default_value_t = 0)]
         offset: usize,
     },
+    /// Find and replace text in every Markdown and plain-text file of the vault (not canvases,
+    /// drawings or binary files). Frontmatter, code and links are text and change too. Run it
+    /// with --dry-run first. One run makes at most 5000 replacements; run it again for more.
+    /// Put `--` before a text that starts with a dash.
+    Replace {
+        /// The text to find, in any case (a pattern with --regex).
+        find: String,
+        /// What each match becomes; '' deletes it. With --regex: $1, ${name}, \n, \t.
+        replace: String,
+        /// `find` is a regular expression (Rust regex syntax; ^ and $ are the ends of a line).
+        #[arg(long)]
+        regex: bool,
+        /// Upper and lower case must match as typed.
+        #[arg(long)]
+        case: bool,
+        /// Whole words only: a match touching a letter, digit or underscore is left.
+        #[arg(long)]
+        word: bool,
+        /// Only files in this folder (or this file).
+        #[arg(long)]
+        path: Option<String>,
+        /// Only notes with this tag (or a tag nested under it).
+        #[arg(long)]
+        tag: Option<String>,
+        /// List every change, change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Notes matching a structured query, e.g. `tag:project status=active due<today+7 sort:due`.
     /// Filters: tag:, folder:, kind:, links-to:, linked-from:, has: (prefix - to negate); field=value,
     /// != > >= < <= ~ (contains) on frontmatter fields, title, name, folder, tags, modified; a|b for
@@ -212,8 +240,13 @@ enum Cmd {
         #[arg(short, long, default_value_t = 30)]
         limit: usize,
     },
-    /// Undo one change from `activity` (refused if the file changed again since).
-    Undo { id: i64 },
+    /// Undo one change from `activity` (refused if the file changed again since). With
+    /// --operation, the id is an operation's (a replace, a tag rename): all its changes go back.
+    Undo {
+        id: i64,
+        #[arg(long)]
+        operation: bool,
+    },
     /// The vault's agents (files in `Agents/`). With --sync, also mirror them into the vault's
     /// `.claude/skills/` so Claude Code started in the vault knows them as skills.
     Agents {
@@ -542,6 +575,88 @@ fn tag_renamed_text(r: &mosaic_core::api::TagRenamed) -> String {
     lines.extend(left_alone(&r.skipped, r.proposed.len(), r.bookmarks));
     if let Some(id) = r.operation {
         lines.push(format!("Undo it with `mosaic tags undo {id}`."));
+    }
+    lines.join("\n")
+}
+
+/// "1 file", "3 files".
+fn files(n: usize) -> String {
+    format!("{n} file{}", if n == 1 { "" } else { "s" })
+}
+
+/// "1 replacement", "3 replacements".
+fn replacements(n: usize) -> String {
+    format!("{n} replacement{}", if n == 1 { "" } else { "s" })
+}
+
+/// The lines of a replace's result about what it didn't look into or didn't reach.
+fn replace_limits(unsearched: usize, capped: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if unsearched > 0 {
+        lines.push(format!(
+            "not searched: {} over 2 MB or not readable as text",
+            files(unsearched)
+        ));
+    }
+    if capped {
+        lines.push(format!(
+            "more matches remain: one run stops at {} replacements; run it again for the next ones",
+            mosaic_core::replace::MATCH_CAP
+        ));
+    }
+    lines
+}
+
+/// A dry run: each file with its changes, one a line, then the totals.
+fn replace_preview_text(p: &mosaic_core::api::ReplacePreview) -> String {
+    let mut lines = Vec::new();
+    for file in &p.files {
+        lines.push(file.path.clone());
+        lines.extend(file.matches.iter().map(|m| format!("  {}", m.diff_line())));
+    }
+    let count: usize = p.files.iter().map(|f| f.matches.len()).sum();
+    lines.push(if count == 0 {
+        "nothing to replace".to_string()
+    } else {
+        format!(
+            "would make {} in {} (nothing was changed)",
+            replacements(count),
+            files(p.files.len())
+        )
+    });
+    lines.extend(left_alone(&p.skipped, 0, 0));
+    lines.extend(replace_limits(p.unsearched, p.capped));
+    lines.join("\n")
+}
+
+fn replaced_text(r: &mosaic_core::api::Replaced) -> String {
+    let mut lines = vec![if r.changed.is_empty() && r.proposed.is_empty() {
+        "nothing replaced".to_string()
+    } else {
+        format!(
+            "replaced: {} in {}",
+            replacements(r.replacements),
+            files(r.changed.len())
+        )
+    }];
+    lines.extend(left_alone(&r.skipped, r.proposed.len(), 0));
+    lines.extend(replace_limits(r.unsearched, r.capped));
+    if let Some(id) = r.operation {
+        lines.push(format!("Undo it with `mosaic undo --operation {id}`."));
+    }
+    lines.join("\n")
+}
+
+/// What undoing an operation did; `again` is the command that redoes it.
+fn operation_undone_text(u: &mosaic_core::api::OperationUndone, again: &str) -> String {
+    let mut lines = vec![format!(
+        "undone: {} ({})",
+        u.summary,
+        notes(u.restored.len())
+    )];
+    lines.extend(left_alone(&u.skipped, u.proposed.len(), u.bookmarks));
+    if let Some(id) = u.operation {
+        lines.push(format!("Do it again with `mosaic {again} {id}`."));
     }
     lines.join("\n")
 }
@@ -891,6 +1006,7 @@ fn run(cli: Cli) -> Result<()> {
     let needs_index = matches!(
         cli.cmd,
         Cmd::Search { .. }
+            | Cmd::Replace { .. }
             | Cmd::Query { .. }
             | Cmd::Days { .. }
             | Cmd::CarryOver { .. }
@@ -976,6 +1092,33 @@ fn run(cli: Cli) -> Result<()> {
                     .collect::<Vec<_>>()
                     .join("\n")
             })
+        }
+        Cmd::Replace {
+            find,
+            replace,
+            regex,
+            case,
+            word,
+            path,
+            tag,
+            dry_run,
+        } => {
+            let query = mosaic_core::replace::ReplaceQuery {
+                find,
+                replace,
+                match_case: case,
+                whole_word: word,
+                regex,
+                path,
+                tag,
+            };
+            if dry_run {
+                let preview = ws.files.preview_replace_everywhere(&query)?;
+                print(json, &preview, replace_preview_text)
+            } else {
+                let replaced = ws.files.replace_everywhere(&query)?;
+                print(json, &replaced, replaced_text)
+            }
         }
         Cmd::Query { query } => print(json, &ws.query(&query.join(" "))?, |r| {
             let mut lines: Vec<String> = r
@@ -1242,16 +1385,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Tags {
             cmd: Some(TagsCmd::Undo { operation }),
         } => print(json, &ws.files.undo_operation(operation)?, |u| {
-            let mut lines = vec![format!(
-                "undone: {} ({})",
-                u.summary,
-                notes(u.restored.len())
-            )];
-            lines.extend(left_alone(&u.skipped, u.proposed.len(), u.bookmarks));
-            if let Some(id) = u.operation {
-                lines.push(format!("Do it again with `mosaic tags undo {id}`."));
-            }
-            lines.join("\n")
+            operation_undone_text(u, "tags undo")
         }),
         Cmd::Outline { path } => print(json, &ws.links.outline(&path)?, |o| {
             serde_json::to_string_pretty(o).unwrap_or_default()
@@ -1335,7 +1469,13 @@ fn run(cli: Cli) -> Result<()> {
                 format!("withdrew proposal {id}")
             })
         }
-        Cmd::Undo { id } => {
+        Cmd::Undo {
+            id,
+            operation: true,
+        } => print(json, &ws.files.undo_operation(id)?, |u| {
+            operation_undone_text(u, "undo --operation")
+        }),
+        Cmd::Undo { id, .. } => {
             // Under review (or `--may-change`) the undo is only proposed: say so.
             let undone = ws.files.undo_detailed(id)?;
             print(json, &undone, |u| match u.review {

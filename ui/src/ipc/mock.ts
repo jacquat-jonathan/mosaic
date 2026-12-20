@@ -15,6 +15,7 @@ import {
   filesCommands,
   appCommands,
   tagsCommands,
+  replaceCommands,
 } from "./mock/commands/all";
 export { bindingCall, mockCommandTable } from "./mock/registry";
 export { mockExternalDirectory, mockHiddenFile } from "./mock/files";
@@ -37,5 +38,6 @@ export const mockCommands: typeof commands = {
   ...filesCommands,
   ...appCommands,
   ...tagsCommands,
+  ...replaceCommands,
 };
 setCommands(mockCommands);

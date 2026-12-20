@@ -208,7 +208,7 @@ export const commands = {
 	restoreVersion: (path: string, id: number, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("restore_version", { path, id, expectedHash, generation }),
 	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version_Serialize[]>("ai_activity", { limit }),
 	undoChange: (id: number, generation: string) => __TAURI_INVOKE<string>("undo_change", { id, generation }),
-	/**  Undoes every change of one operation (a tag rename) together. */
+	/**  Undoes every change of one operation (a tag rename, a replace) together. */
 	undoOperation: (id: number, generation: string) => __TAURI_INVOKE<OperationUndone>("undo_operation", { id, generation }),
 	absolutePath: (path: string) => __TAURI_INVOKE<string>("absolute_path", { path }),
 	assetPath: (path: string, generation: string) => __TAURI_INVOKE<string>("asset_path", { path, generation }),
@@ -251,6 +251,16 @@ export const commands = {
 	previewTagRename: (from: string, to: string) => __TAURI_INVOKE<TagRenamePreview>("preview_tag_rename", { from, to }),
 	/**  Renames a tag in every note. `files` are the preview's: a note that changed since is skipped. */
 	renameTag: (from: string, to: string, files: TagFile[], generation: string) => __TAURI_INVOKE<TagRenamed>("rename_tag", { from, to, files, generation }),
+	/**
+	 *  What a find and replace would change in the next batch of files after `after` (see
+	 *  `FileService::preview_replace`). `found` is how many changes earlier batches listed.
+	 */
+	previewReplace: (query: ReplaceQuery, after: string | null, found: number) => __TAURI_INVOKE<ReplacePreview>("preview_replace", { query, after, found }),
+	/**
+	 *  Makes the chosen changes of a preview in a batch of files. A file that changed since the
+	 *  preview is skipped. `operation` is what an earlier batch of the same replace returned.
+	 */
+	replaceInFiles: (query: ReplaceQuery, files: ReplaceSelection[], operation: number | null, generation: string) => __TAURI_INVOKE<Replaced>("replace_in_files", { query, files, operation, generation }),
 	aliases: () => __TAURI_INVOKE<([string, string])[]>("aliases"),
 	outline: (path: string) => __TAURI_INVOKE<Outline>("outline", { path }),
 	cliInfo: () => __TAURI_INVOKE<CliInfo>("cli_info"),
@@ -1252,6 +1262,103 @@ export type Renamed_Serialize = {
 	proposed_links_in?: ProposedLink[],
 	/**  Set when the rename is waiting for review rather than applied. */
 	review?: number | null,
+};
+
+/**  A file a replace changes: its hash when the preview read it, and the changes in it. */
+export type ReplaceFile = {
+	path: string,
+	hash: string,
+	matches: ReplaceMatch[],
+};
+
+/**  One replacement, as a preview shows it: the line it is on and what changes there. */
+export type ReplaceMatch = {
+	/**  Which of the file's replacements this is, from 0: what `ReplaceSelection::matches` names. */
+	index: number,
+	/**  The line the match starts on, from 1. */
+	line: number,
+	/**  The line's text before the match (cut with `…` when long). */
+	before: string,
+	/**  The text that goes. */
+	matched: string,
+	/**  The text that comes in its place. */
+	replacement: string,
+	/**  The line's text after the match. */
+	after: string,
+};
+
+/**  What a replace would do in a batch of files, before anything is written. */
+export type ReplacePreview = {
+	/**  The files it changes, by path, each with its changes. */
+	files: ReplaceFile[],
+	/**
+	 *  Files with matches that would be left as they are, and why (read-only for the agent, or
+	 *  the result wouldn't be a valid file).
+	 */
+	skipped: FailedLink[],
+	/**  How many files this batch looked at. */
+	searched: number,
+	/**  How many files the whole search covers. Only on the first batch. */
+	total: number | null,
+	/**
+	 *  Files not looked into: over 2 MB (too large to keep a version of, so a change couldn't be
+	 *  undone) or not readable as text.
+	 */
+	unsearched: number,
+	/**  More files remain: ask again with this as `after`. */
+	next: string | null,
+	/**
+	 *  The run's limit (`replace::MATCH_CAP` changes) is reached and there are more. Only what
+	 *  was previewed can be replaced; running it again takes the next ones.
+	 */
+	capped: boolean,
+};
+
+/**  What to find, what to put in its place, and where. */
+export type ReplaceQuery = {
+	/**  The text to find, or the pattern when `regex` is on. */
+	find: string,
+	/**  What each match becomes. Empty: matches are deleted. */
+	replace: string,
+	/**  Upper and lower case must match as typed. */
+	match_case?: boolean,
+	/**  A match must not touch a letter, digit or underscore on either side. */
+	whole_word?: boolean,
+	/**  `find` is a regular expression, and `replace` may name its groups. */
+	regex?: boolean,
+	/**  Only files in this folder (or this one file), as `path:` in a search. */
+	path?: string | null,
+	/**  Only notes carrying this tag or one nested under it, as `tag:` in a search. */
+	tag?: string | null,
+};
+
+/**  The changes of a preview to make in one file: `matches` are their indexes. */
+export type ReplaceSelection = {
+	path: string,
+	/**  The file's hash in the preview: changed since, it is skipped. */
+	hash: string,
+	matches: number[],
+};
+
+/**  What a replace did. */
+export type Replaced = {
+	/**  The files that were changed. */
+	changed: string[],
+	/**  How many replacements were made in them. */
+	replacements: number,
+	/**
+	 *  Files left as they were, and why: changed since the preview, read-only for the agent, or
+	 *  the result wouldn't be a valid file.
+	 */
+	skipped: FailedLink[],
+	/**  Files whose change waits for the person's review (an agent's, in a folder under review). */
+	proposed: ProposedLink[],
+	/**  The id that undoes all of it (`FileService::undo_operation`), when it changed anything. */
+	operation: number | null,
+	/**  Files not looked into (see `ReplacePreview::unsearched`). Set by a whole run. */
+	unsearched: number,
+	/**  The run stopped at its limit and there are more matches. Set by a whole run. */
+	capped: boolean,
 };
 
 export type RunOnStarted = {

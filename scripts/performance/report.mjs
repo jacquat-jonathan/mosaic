@@ -35,6 +35,8 @@ export const largeMetrics = [
   "query",
   "tag_rename_preview",
   "tag_rename",
+  "replace_preview",
+  "replace",
 ];
 export function validateCoreSamples(samples, repetitions) {
   if (!Number.isInteger(repetitions) || repetitions < 5 || repetitions > 30)

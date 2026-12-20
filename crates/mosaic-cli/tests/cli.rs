@@ -428,6 +428,107 @@ fn a_tag_is_renamed_from_the_terminal_and_the_rename_undone() {
 }
 
 #[test]
+fn text_is_replaced_from_the_terminal_and_the_replace_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let a = "---\ntitle: old plan\n---\n# Old\n\n[[old note]], due 2026-12-20.\n";
+    std::fs::write(v.join("A.md"), a).unwrap();
+    std::fs::create_dir(v.join("Sub")).unwrap();
+    std::fs::write(v.join("Sub/B.txt"), "plain old text\r\nolder\r\n").unwrap();
+
+    // --dry-run prints each change on its line and changes nothing.
+    let out = mosaic(v, &["replace", "old", "new", "--dry-run"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "A.md\n  2: title: [-old-]{+new+} plan\n  4: # [-Old-]{+new+}\n  \
+         6: [[[-old-]{+new+} note]], due 2026-12-20.\nSub/B.txt\n  1: plain [-old-]{+new+} text\n  \
+         2: [-old-]{+new+}er\nwould make 5 replacements in 2 files (nothing was changed)\n"
+    );
+    assert_eq!(std::fs::read_to_string(v.join("A.md")).unwrap(), a);
+
+    // Whole words in one folder; the file keeps its Windows line endings.
+    let replaced = json(v, &["replace", "old", "new", "--word", "--path", "Sub"]);
+    assert_eq!(replaced["changed"], serde_json::json!(["Sub/B.txt"]));
+    assert_eq!(replaced["replacements"], 1);
+    assert_eq!(
+        std::fs::read_to_string(v.join("Sub/B.txt")).unwrap(),
+        "plain new text\r\nolder\r\n"
+    );
+    let operation = replaced["operation"].as_i64().unwrap().to_string();
+    let activity = mosaic(v, &["activity"], None).stdout;
+    assert!(
+        activity.contains(&format!(
+            "[operation {operation}: Replaced “old” with “new”, 1 note]"
+        )),
+        "{activity}"
+    );
+
+    // A pattern with groups, matching case; the answer says how to take it back.
+    let out = mosaic(
+        v,
+        &[
+            "replace",
+            r"(\d{4})-(\d{2})-(\d{2})",
+            "$3.$2.$1",
+            "--regex",
+            "--case",
+        ],
+        None,
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("replaced: 1 replacement in 1 file\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("Undo it with `mosaic undo --operation "),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        std::fs::read_to_string(v.join("A.md"))
+            .unwrap()
+            .contains("due 20.12.2026.")
+    );
+
+    let out = mosaic(v, &["undo", "--operation", &operation], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("undone: Replaced “old” with “new” (1 note)"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(v.join("Sub/B.txt")).unwrap(),
+        "plain old text\r\nolder\r\n"
+    );
+
+    // An empty replacement deletes; nothing found says so; a bad pattern is refused with why.
+    let out = mosaic(v, &["replace", "plain ", "", "--dry-run"], None);
+    assert!(
+        out.stdout.contains("1: [-plain -]old text"),
+        "{}",
+        out.stdout
+    );
+    let out = mosaic(v, &["replace", "nowhere", "x"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.starts_with("nothing replaced"), "{}", out.stdout);
+    let out = mosaic(v, &["replace", "(", "x", "--regex"], None);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("Not a regular expression Mosaic can run"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
 fn a_stale_hash_is_a_conflict_with_exit_code_3() {
     let dir = fixture();
     let v = dir.path();

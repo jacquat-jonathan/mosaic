@@ -60,3 +60,20 @@ export function undoVersion(id: unknown): string {
   }
   return v.path;
 }
+
+/** Starts an operation: `replace` marks one that later batches of the same replace may join. */
+export function beginOperation(summary: string, bookmarks: [string, string][] = [], replace = false): number {
+  const id = M.nextOperation++;
+  M.operations.set(id, { summary, bookmarks, ...(replace ? { replace } : {}) });
+  return id;
+}
+
+/** Runs `work`; the versions it tracks belong to operation `id` (like the core's `within_operation`). */
+export function withinOperation<T>(id: number, work: () => T): T {
+  M.operation = { id, summary: M.operations.get(id)?.summary ?? "" };
+  try {
+    return work();
+  } finally {
+    M.operation = null;
+  }
+}

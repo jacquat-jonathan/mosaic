@@ -37,6 +37,29 @@ pub(super) struct SearchArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ReplaceArgs {
+    /// Text to find (any case unless match_case). With regex: a Rust regex; ^ and $ are line ends.
+    find: String,
+    /// What each match becomes; empty deletes it. With regex: $1, ${name}, \n, \t.
+    replace: String,
+    regex: Option<bool>,
+    match_case: Option<bool>,
+    /// Matches must not touch a letter, digit or underscore.
+    whole_word: Option<bool>,
+    /// Only files in this folder (or this file).
+    path: Option<String>,
+    /// Only notes with this tag.
+    tag: Option<String>,
+    /// List the changes, change nothing.
+    dry_run: Option<bool>,
+}
+
+/// The most files a replace's dry run lists, and the most changes it shows in each.
+const REPLACE_FILES_LISTED: usize = 50;
+const REPLACE_LINES_LISTED: usize = 5;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct QueryArgs {
     /// The query, e.g. `tag:project status=active due<today+7 sort:due limit:20`. See the tool description.
     query: String,
@@ -439,6 +462,73 @@ impl MosaicMcp {
             h.snippet = h.snippet_marked("**", "**");
         }
         ok(hits)
+    }
+
+    #[tool(
+        description = "Find and replace text in every Markdown and plain-text file (not canvases, drawings or binary files), or only under path or with tag. Frontmatter, code and links are text and change too. Call it with dry_run first: it lists each change as `line: before[-old-]{+new+}after` and writes nothing. At most 5000 replacements a call (capped: call again). Folder permissions and review apply per file: skipped lists files left alone and why, proposed those waiting for review. Returns operation, the id undo_operation takes.",
+        annotations(
+            title = "Replace in files",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn replace_in_files(&self, Parameters(a): Parameters<ReplaceArgs>) -> ToolResult {
+        self.fresh();
+        let ws = self.ws();
+        let query = mosaic_core::replace::ReplaceQuery {
+            find: a.find,
+            replace: a.replace,
+            match_case: a.match_case.unwrap_or(false),
+            whole_word: a.whole_word.unwrap_or(false),
+            regex: a.regex.unwrap_or(false),
+            path: a.path,
+            tag: a.tag,
+        };
+        let mut v = if a.dry_run.unwrap_or(false) {
+            let preview = ws.files.preview_replace_everywhere(&query).map_err(err)?;
+            // Counts for everything, lines for the first files: a vault-wide preview is long.
+            let changes: Vec<_> = preview
+                .files
+                .iter()
+                .take(REPLACE_FILES_LISTED)
+                .map(|f| {
+                    serde_json::json!({
+                        "path": f.path,
+                        "count": f.matches.len(),
+                        "lines": f
+                            .matches
+                            .iter()
+                            .take(REPLACE_LINES_LISTED)
+                            .map(|m| m.diff_line())
+                            .collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "dry_run": true,
+                "replacements": preview.files.iter().map(|f| f.matches.len()).sum::<usize>(),
+                "files": preview.files.len(),
+                "changes": changes,
+                "changes_more": preview.files.len().saturating_sub(REPLACE_FILES_LISTED),
+                "skipped": preview.skipped,
+                "unsearched": preview.unsearched,
+                "capped": preview.capped,
+            })
+        } else {
+            let replaced = ws.files.replace_everywhere(&query).map_err(err)?;
+            let mut v = serde_json::to_value(&replaced).map_err(|e| e.to_string())?;
+            v["files"] = replaced.changed.len().into();
+            links::cut_list(&mut v, "changed");
+            links::cut_list(&mut v, "proposed");
+            if !replaced.proposed.is_empty() {
+                v["note"] = REVIEW_NOTE.into();
+            }
+            v
+        };
+        links::cut_list(&mut v, "skipped");
+        ok(v)
     }
 
     #[tool(

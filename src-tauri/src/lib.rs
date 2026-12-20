@@ -22,10 +22,12 @@ mod update;
 mod window_state;
 
 use mosaic_core::api::{
-    Mention, OperationUndone, Outline, Renamed, TagFile, TagRenamePreview, TagRenamed,
+    Mention, OperationUndone, Outline, Renamed, ReplacePreview, ReplaceSelection, Replaced,
+    TagFile, TagRenamePreview, TagRenamed,
 };
 use mosaic_core::history::{UnfinishedRename, Version};
 use mosaic_core::index::{Backlink, LinkGraph, SearchHit, TagCount};
+use mosaic_core::replace::ReplaceQuery;
 use mosaic_core::settings::{AgentRule, Settings};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Entry, Error, FileContent, Workspace, Written};
@@ -972,7 +974,40 @@ fn rename_tag(
         .rename_tag(&from, &to, Some(&files))
 }
 
-/// Undoes every change of one operation (a tag rename) together.
+/// What a find and replace would change in the next batch of files after `after` (see
+/// `FileService::preview_replace`). `found` is how many changes earlier batches listed.
+#[tauri::command(async)]
+#[specta::specta]
+fn preview_replace(
+    state: State<AppState>,
+    query: ReplaceQuery,
+    after: Option<String>,
+    found: usize,
+) -> CmdResult<ReplacePreview> {
+    state
+        .get()?
+        .files
+        .preview_replace(&query, after.as_deref(), found)
+}
+
+/// Makes the chosen changes of a preview in a batch of files. A file that changed since the
+/// preview is skipped. `operation` is what an earlier batch of the same replace returned.
+#[tauri::command(async)]
+#[specta::specta]
+fn replace_in_files(
+    state: State<AppState>,
+    query: ReplaceQuery,
+    files: Vec<ReplaceSelection>,
+    operation: Option<i64>,
+    generation: String,
+) -> CmdResult<Replaced> {
+    state
+        .get_for(&generation)?
+        .files
+        .replace_in_files(&query, &files, operation)
+}
+
+/// Undoes every change of one operation (a tag rename, a replace) together.
 #[tauri::command(async)]
 #[specta::specta]
 fn undo_operation(
@@ -1333,6 +1368,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tags,
             preview_tag_rename,
             rename_tag,
+            preview_replace,
+            replace_in_files,
             aliases,
             outline,
             cli_info,

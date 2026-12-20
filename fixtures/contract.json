@@ -7192,6 +7192,1014 @@
           }
         }
       ]
+    },
+    {
+      "name": "a replace finds the text as typed in every text file, lists each change on its line, and one undo puts all of it back",
+      "files": {
+        "Contract/Replace/A.md": "---\ntitle: old plan\n---\n# Old\n\n`old` code and [[old note]].\n",
+        "Contract/Replace/B.txt": "plain old text\n",
+        "Contract/Replace/Board.canvas": "{\"nodes\":[{\"id\":\"1\",\"type\":\"text\",\"text\":\"old card\",\"x\":0,\"y\":0,\"width\":200,\"height\":80}],\"edges\":[]}",
+        "Contract/Replace/None.md": "nothing\n"
+      },
+      "steps": [
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "preview",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/Replace/A.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 2,
+                    "before": "title: ",
+                    "matched": "old",
+                    "replacement": "new",
+                    "after": " plan"
+                  },
+                  {
+                    "index": 1,
+                    "line": 4,
+                    "before": "# ",
+                    "matched": "Old",
+                    "replacement": "new",
+                    "after": ""
+                  },
+                  {
+                    "index": 2,
+                    "line": 6,
+                    "before": "`",
+                    "matched": "old",
+                    "replacement": "new",
+                    "after": "` code and [[old note]]."
+                  },
+                  {
+                    "index": 3,
+                    "line": 6,
+                    "before": "`old` code and [[",
+                    "matched": "old",
+                    "replacement": "new",
+                    "after": " note]]."
+                  }
+                ]
+              },
+              {
+                "path": "Contract/Replace/B.txt",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 1,
+                    "before": "plain ",
+                    "matched": "old",
+                    "replacement": "new",
+                    "after": " text"
+                  }
+                ]
+              }
+            ],
+            "skipped": [],
+            "searched": 3,
+            "total": 3,
+            "unsearched": 0,
+            "next": null,
+            "capped": false
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/A.md"
+          },
+          "expect": {
+            "content": "---\ntitle: old plan\n---\n# Old\n\n`old` code and [[old note]].\n"
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "files": [
+              {
+                "path": "$saved.preview.files.0.path",
+                "hash": "$saved.preview.files.0.hash",
+                "matches": [
+                  0,
+                  1,
+                  2,
+                  3
+                ]
+              },
+              {
+                "path": "$saved.preview.files.1.path",
+                "hash": "$saved.preview.files.1.hash",
+                "matches": [
+                  0
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "save": "done",
+          "expect": {
+            "changed": [
+              "Contract/Replace/A.md",
+              "Contract/Replace/B.txt"
+            ],
+            "replacements": 5,
+            "skipped": [],
+            "proposed": [],
+            "unsearched": 0,
+            "capped": false
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/A.md"
+          },
+          "expect": {
+            "content": "---\ntitle: new plan\n---\n# new\n\n`new` code and [[new note]].\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/B.txt"
+          },
+          "expect": {
+            "content": "plain new text\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/Board.canvas"
+          },
+          "expect": {
+            "content": "{\"nodes\":[{\"id\":\"1\",\"type\":\"text\",\"text\":\"old card\",\"x\":0,\"y\":0,\"width\":200,\"height\":80}],\"edges\":[]}"
+          }
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "after": null,
+            "found": 0
+          },
+          "expect": {
+            "files": [],
+            "searched": 3,
+            "total": 3
+          }
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.done.operation"
+          },
+          "save": "undone",
+          "expect": {
+            "summary": "Replaced “old” with “new”",
+            "restored": [
+              "Contract/Replace/A.md",
+              "Contract/Replace/B.txt"
+            ],
+            "skipped": [],
+            "proposed": [],
+            "bookmarks": 0
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/A.md"
+          },
+          "expect": {
+            "content": "---\ntitle: old plan\n---\n# Old\n\n`old` code and [[old note]].\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/B.txt"
+          },
+          "expect": {
+            "content": "plain old text\n"
+          }
+        },
+        {
+          "cmd": "undo_operation",
+          "args": {
+            "id": "$saved.undone.operation"
+          },
+          "expect": {
+            "summary": "Undid: Replaced “old” with “new”",
+            "restored": [
+              "Contract/Replace/A.md",
+              "Contract/Replace/B.txt"
+            ]
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/Replace/B.txt"
+          },
+          "expect": {
+            "content": "plain new text\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a replace with a pattern puts what its groups matched in the replacement",
+      "files": {
+        "Contract/ReplacePattern/Dates.md": "Due 2026-12-20, then 2027-01-05.\n- one\ntext - two\n* three\n",
+        "Contract/ReplacePattern/Plain.md": "no dates\n"
+      },
+      "steps": [
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "(\\d{4})-(\\d{2})-(\\d{2})",
+              "replace": "$3.$2.$1",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "preview",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplacePattern/Dates.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 1,
+                    "before": "Due ",
+                    "matched": "2026-12-20",
+                    "replacement": "20.12.2026",
+                    "after": ", then 2027-01-05."
+                  },
+                  {
+                    "index": 1,
+                    "line": 1,
+                    "before": "Due 2026-12-20, then ",
+                    "matched": "2027-01-05",
+                    "replacement": "05.01.2027",
+                    "after": "."
+                  }
+                ]
+              }
+            ],
+            "skipped": [],
+            "searched": 2,
+            "capped": false
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "(\\d{4})-(\\d{2})-(\\d{2})",
+              "replace": "$3.$2.$1",
+              "regex": true
+            },
+            "files": [
+              {
+                "path": "$saved.preview.files.0.path",
+                "hash": "$saved.preview.files.0.hash",
+                "matches": [
+                  0,
+                  1
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "expect": {
+            "changed": [
+              "Contract/ReplacePattern/Dates.md"
+            ],
+            "replacements": 2,
+            "skipped": []
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplacePattern/Dates.md"
+          },
+          "expect": {
+            "content": "Due 20.12.2026, then 05.01.2027.\n- one\ntext - two\n* three\n"
+          }
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "^(?<mark>[-*]) (?P<text>.+)$",
+              "replace": "${mark} [ ] $text\\n  ${1}x $$",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "lines",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplacePattern/Dates.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 2,
+                    "before": "",
+                    "matched": "- one",
+                    "replacement": "- [ ] one\n  -x $",
+                    "after": ""
+                  },
+                  {
+                    "index": 1,
+                    "line": 4,
+                    "before": "",
+                    "matched": "* three",
+                    "replacement": "* [ ] three\n  *x $",
+                    "after": ""
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "^(?<mark>[-*]) (?P<text>.+)$",
+              "replace": "${mark} [ ] $text\\n  ${1}x $$",
+              "regex": true
+            },
+            "files": [
+              {
+                "path": "$saved.lines.files.0.path",
+                "hash": "$saved.lines.files.0.hash",
+                "matches": [
+                  0,
+                  1
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "expect": {
+            "changed": [
+              "Contract/ReplacePattern/Dates.md"
+            ],
+            "replacements": 2
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplacePattern/Dates.md"
+          },
+          "expect": {
+            "content": "Due 20.12.2026, then 05.01.2027.\n- [ ] one\n  -x $\ntext - two\n* [ ] three\n  *x $\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a match or a file left out of a replace stays as it is, and options, a folder and a tag narrow what it finds",
+      "files": {
+        "Contract/ReplaceChosen/A.md": "a1 a2 a3\n",
+        "Contract/ReplaceChosen/B.md": "a4\n",
+        "Contract/ReplaceChosen/Sub/C.md": "Cat cat concat #pets\n",
+        "Contract/ReplaceChosen/Sub/D.md": "cat #pets/small\n",
+        "Contract/ReplaceChosen/Sub/E.md": "cat, no tag\n"
+      },
+      "steps": [
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "a",
+              "replace": "b",
+              "path": "Contract/ReplaceChosen/A.md"
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "one",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplaceChosen/A.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 1,
+                    "before": "",
+                    "matched": "a",
+                    "replacement": "b",
+                    "after": "1 a2 a3"
+                  },
+                  {
+                    "index": 1,
+                    "line": 1,
+                    "before": "a1 ",
+                    "matched": "a",
+                    "replacement": "b",
+                    "after": "2 a3"
+                  },
+                  {
+                    "index": 2,
+                    "line": 1,
+                    "before": "a1 a2 ",
+                    "matched": "a",
+                    "replacement": "b",
+                    "after": "3"
+                  }
+                ]
+              }
+            ],
+            "searched": 1,
+            "total": 1
+          }
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "a",
+              "replace": "b",
+              "match_case": true,
+              "path": "contract/replacechosen/b.md"
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "two",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplaceChosen/B.md"
+              }
+            ],
+            "searched": 1,
+            "total": 1
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "a",
+              "replace": "b"
+            },
+            "files": [
+              {
+                "path": "$saved.one.files.0.path",
+                "hash": "$saved.one.files.0.hash",
+                "matches": [
+                  0,
+                  2
+                ]
+              },
+              {
+                "path": "Contract/ReplaceChosen/B.md",
+                "hash": "$saved.two.files.0.hash",
+                "matches": []
+              }
+            ],
+            "operation": null
+          },
+          "save": "done",
+          "expect": {
+            "changed": [
+              "Contract/ReplaceChosen/A.md"
+            ],
+            "replacements": 2,
+            "skipped": []
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceChosen/A.md"
+          },
+          "expect": {
+            "content": "b1 a2 b3\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceChosen/B.md"
+          },
+          "expect": {
+            "content": "a4\n"
+          }
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "cat",
+              "replace": "dog",
+              "match_case": true,
+              "whole_word": true,
+              "path": "/Contract/ReplaceChosen/Sub/",
+              "tag": "#pets"
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "pets",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplaceChosen/Sub/C.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 1,
+                    "before": "Cat ",
+                    "matched": "cat",
+                    "replacement": "dog",
+                    "after": " concat #pets"
+                  }
+                ]
+              },
+              {
+                "path": "Contract/ReplaceChosen/Sub/D.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 1,
+                    "before": "",
+                    "matched": "cat",
+                    "replacement": "dog",
+                    "after": " #pets/small"
+                  }
+                ]
+              }
+            ],
+            "searched": 2,
+            "total": 2
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "cat",
+              "replace": "dog",
+              "match_case": true,
+              "whole_word": true,
+              "path": "Contract/ReplaceChosen/Sub",
+              "tag": "pets/small"
+            },
+            "files": [
+              {
+                "path": "$saved.pets.files.0.path",
+                "hash": "$saved.pets.files.0.hash",
+                "matches": [
+                  0
+                ]
+              },
+              {
+                "path": "$saved.pets.files.1.path",
+                "hash": "$saved.pets.files.1.hash",
+                "matches": [
+                  0
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "expect": {
+            "changed": [
+              "Contract/ReplaceChosen/Sub/D.md"
+            ],
+            "replacements": 1,
+            "skipped": [
+              {
+                "path": "Contract/ReplaceChosen/Sub/C.md",
+                "error": "it is not part of this search"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceChosen/Sub/C.md"
+          },
+          "expect": {
+            "content": "Cat cat concat #pets\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceChosen/Sub/D.md"
+          },
+          "expect": {
+            "content": "dog #pets/small\n"
+          }
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": " no tag",
+              "replace": "",
+              "path": "Contract/ReplaceChosen/Sub"
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "gone",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplaceChosen/Sub/E.md",
+                "matches": [
+                  {
+                    "index": 0,
+                    "line": 1,
+                    "before": "cat,",
+                    "matched": " no tag",
+                    "replacement": "",
+                    "after": ""
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": " no tag",
+              "replace": "",
+              "path": "Contract/ReplaceChosen/Sub"
+            },
+            "files": [
+              {
+                "path": "$saved.gone.files.0.path",
+                "hash": "$saved.gone.files.0.hash",
+                "matches": [
+                  0
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "expect": {
+            "changed": [
+              "Contract/ReplaceChosen/Sub/E.md"
+            ],
+            "replacements": 1
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceChosen/Sub/E.md"
+          },
+          "expect": {
+            "content": "cat,\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a replace skips a file that changed since its preview, and one whose result would not be valid JSON",
+      "files": {
+        "Contract/ReplaceSkip/A.md": "old a\n",
+        "Contract/ReplaceSkip/B.md": "old b\n",
+        "Contract/ReplaceSkip/set.json": "{\"old\": 1}\n"
+      },
+      "steps": [
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "after": null,
+            "found": 0
+          },
+          "save": "preview",
+          "expect": {
+            "files": [
+              {
+                "path": "Contract/ReplaceSkip/A.md"
+              },
+              {
+                "path": "Contract/ReplaceSkip/B.md"
+              },
+              {
+                "path": "Contract/ReplaceSkip/set.json"
+              }
+            ],
+            "skipped": []
+          }
+        },
+        {
+          "cmd": "write_file",
+          "args": {
+            "path": "Contract/ReplaceSkip/B.md",
+            "content": "old b, edited\n",
+            "expectedHash": null,
+            "root": null
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "files": [
+              {
+                "path": "$saved.preview.files.0.path",
+                "hash": "$saved.preview.files.0.hash",
+                "matches": [
+                  0
+                ]
+              },
+              {
+                "path": "$saved.preview.files.1.path",
+                "hash": "$saved.preview.files.1.hash",
+                "matches": [
+                  0
+                ]
+              },
+              {
+                "path": "$saved.preview.files.2.path",
+                "hash": "$saved.preview.files.2.hash",
+                "matches": [
+                  0
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "save": "done",
+          "expect": {
+            "changed": [
+              "Contract/ReplaceSkip/A.md",
+              "Contract/ReplaceSkip/set.json"
+            ],
+            "replacements": 2,
+            "skipped": [
+              {
+                "path": "Contract/ReplaceSkip/B.md",
+                "error": "it changed since the preview"
+              }
+            ],
+            "proposed": []
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceSkip/A.md"
+          },
+          "expect": {
+            "content": "new a\n"
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceSkip/B.md"
+          },
+          "expect": {
+            "content": "old b, edited\n"
+          }
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "\"new\"",
+              "replace": "new"
+            },
+            "after": null,
+            "found": 0
+          },
+          "expect": {
+            "files": [],
+            "skipped": [
+              {
+                "path": "Contract/ReplaceSkip/set.json",
+                "error": "the result would not be valid JSON"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "files": [
+              {
+                "path": "Contract/ReplaceSkip/Missing.md",
+                "hash": "x",
+                "matches": [
+                  0
+                ]
+              },
+              {
+                "path": "Contract/ReplaceSkip/A.md",
+                "hash": "stale",
+                "matches": [
+                  0
+                ]
+              }
+            ],
+            "operation": null
+          },
+          "expect": {
+            "changed": [],
+            "skipped": [
+              {
+                "path": "Contract/ReplaceSkip/Missing.md",
+                "error": "it is gone"
+              },
+              {
+                "path": "Contract/ReplaceSkip/A.md",
+                "error": "it changed since the preview"
+              }
+            ],
+            "operation": null
+          }
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "old",
+              "replace": "new"
+            },
+            "files": [],
+            "operation": 987654
+          },
+          "error": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "a replace with nothing to find, a pattern that isn't one or one that matches nothing is refused and changes nothing",
+      "files": {
+        "Contract/ReplaceInvalid/A.md": "a word\n"
+      },
+      "steps": [
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "",
+              "replace": "x"
+            },
+            "after": null,
+            "found": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "(unclosed",
+              "replace": "x",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "a*",
+              "replace": "x",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "\\b",
+              "replace": "x",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "(a)",
+              "replace": "$2",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "(a)",
+              "replace": "$1x",
+              "regex": true
+            },
+            "after": null,
+            "found": 0
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "replace_in_files",
+          "args": {
+            "query": {
+              "find": "(unclosed",
+              "replace": "x",
+              "regex": true
+            },
+            "files": [],
+            "operation": null
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "preview_replace",
+          "args": {
+            "query": {
+              "find": "(unclosed",
+              "replace": "x"
+            },
+            "after": null,
+            "found": 0
+          },
+          "expect": {
+            "files": [],
+            "searched": 1,
+            "total": 1,
+            "capped": false
+          }
+        },
+        {
+          "cmd": "read_file",
+          "args": {
+            "path": "Contract/ReplaceInvalid/A.md"
+          },
+          "expect": {
+            "content": "a word\n"
+          }
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,466 @@
+{
+  "about": "Find and replace in one file's text, for crates/mosaic-core/src/replace.rs and the browser mock (ui/src/ipc/mock/replaceText.ts). `result` is the text afterwards with every change made except those whose index is in `skip`; `matches`, when given, is what a preview lists for the text; `refused` queries can't run (on that text, when one is given). Patterns keep to what Rust's regex crate and JavaScript's RegExp read the same way.",
+  "texts": [
+    {
+      "why": "text is found whatever its case, unless case must match",
+      "query": {
+        "find": "mosaic",
+        "replace": "Tessera"
+      },
+      "text": "Mosaic, mosaic and MOSAIC.\n",
+      "result": "Tessera, Tessera and Tessera.\n"
+    },
+    {
+      "why": "with match case, only the text as typed",
+      "query": {
+        "find": "mosaic",
+        "replace": "Tessera",
+        "match_case": true
+      },
+      "text": "Mosaic, mosaic and MOSAIC.\n",
+      "result": "Mosaic, Tessera and MOSAIC.\n"
+    },
+    {
+      "why": "case is folded outside ASCII too",
+      "query": {
+        "find": "été",
+        "replace": "hiver"
+      },
+      "text": "Été, ÉTÉ, ete\n",
+      "result": "hiver, hiver, ete\n"
+    },
+    {
+      "why": "a whole word touches no letter, digit or underscore",
+      "query": {
+        "find": "cat",
+        "replace": "dog",
+        "whole_word": true
+      },
+      "text": "cat concat cats cat_1 2cat (cat) cat.\n",
+      "result": "dog concat cats cat_1 2cat (dog) dog.\n"
+    },
+    {
+      "why": "a whole word ends where an accented letter follows",
+      "query": {
+        "find": "caf",
+        "replace": "bar",
+        "whole_word": true
+      },
+      "text": "caf café caf\n",
+      "result": "bar café bar\n"
+    },
+    {
+      "why": "a whole word may begin and end with punctuation",
+      "query": {
+        "find": "#old",
+        "replace": "#new",
+        "whole_word": true
+      },
+      "text": "#old a#old #older (#old)\n",
+      "result": "#new a#old #older (#new)\n"
+    },
+    {
+      "why": "text to find is not a pattern",
+      "query": {
+        "find": "a.c (x|y)* [z] $1 ^",
+        "replace": "!"
+      },
+      "text": "abc a.c (x|y)* [z] $1 ^\n",
+      "result": "abc !\n"
+    },
+    {
+      "why": "a replacement is written as typed",
+      "query": {
+        "find": "old",
+        "replace": "$1 ${a} $$ $& \\n \\t & \\\\"
+      },
+      "text": "an old thing\n",
+      "result": "an $1 ${a} $$ $& \\n \\t & \\\\ thing\n"
+    },
+    {
+      "why": "an empty replacement deletes",
+      "query": {
+        "find": " old",
+        "replace": ""
+      },
+      "text": "an old thing, old or  old\n",
+      "result": "an thing, or \n"
+    },
+    {
+      "why": "matches do not overlap: the next one starts after the last",
+      "query": {
+        "find": "aa",
+        "replace": "b"
+      },
+      "text": "aaaaa\n",
+      "result": "bba\n"
+    },
+    {
+      "why": "frontmatter, code and links are text",
+      "query": {
+        "find": "old",
+        "replace": "new"
+      },
+      "text": "---\ntitle: old\n---\n`old` and [[old|label]]\n\n```\nold\n```\n",
+      "result": "---\ntitle: new\n---\n`new` and [[new|label]]\n\n```\nnew\n```\n"
+    },
+    {
+      "why": "the changes left out stay",
+      "query": {
+        "find": "a",
+        "replace": "b"
+      },
+      "text": "a1 a2 a3 a4\n",
+      "result": "b1 a2 b3 a4\n",
+      "skip": [
+        1,
+        3
+      ]
+    },
+    {
+      "why": "a match already spelled like its replacement is not a change",
+      "query": {
+        "find": "mosaic",
+        "replace": "Mosaic"
+      },
+      "text": "mosaic Mosaic MOSAIC\n",
+      "result": "Mosaic Mosaic Mosaic\n",
+      "matches": [
+        {
+          "index": 0,
+          "line": 1,
+          "before": "",
+          "matched": "mosaic",
+          "replacement": "Mosaic",
+          "after": " Mosaic MOSAIC"
+        },
+        {
+          "index": 1,
+          "line": 1,
+          "before": "mosaic Mosaic ",
+          "matched": "MOSAIC",
+          "replacement": "Mosaic",
+          "after": ""
+        }
+      ]
+    },
+    {
+      "why": "nothing changes when the replacement is the text found",
+      "query": {
+        "find": "same",
+        "replace": "same",
+        "match_case": true
+      },
+      "text": "same same\n",
+      "result": "same same\n",
+      "matches": []
+    },
+    {
+      "why": "a pattern with groups, by number",
+      "query": {
+        "find": "(\\d{4})-(\\d{2})-(\\d{2})",
+        "replace": "$3.$2.$1",
+        "regex": true
+      },
+      "text": "From 2026-12-20 to 2027-01-05.\n",
+      "result": "From 20.12.2026 to 05.01.2027.\n"
+    },
+    {
+      "why": "groups by name, and braces before text",
+      "query": {
+        "find": "(?<first>[a-z]+) (?P<second>[a-z]+)",
+        "replace": "${second}_$first ${1}x",
+        "regex": true,
+        "match_case": true
+      },
+      "text": "hello world\n",
+      "result": "world_hello hellox\n"
+    },
+    {
+      "why": "the whole match, a dollar sign and a lone dollar",
+      "query": {
+        "find": "b+",
+        "replace": "[$0] $$1 $ $",
+        "regex": true
+      },
+      "text": "abbc\n",
+      "result": "a[bb] $1 $ $c\n"
+    },
+    {
+      "why": "a group that took no part is empty",
+      "query": {
+        "find": "(a)|(b)",
+        "replace": "<$1|$2>",
+        "regex": true
+      },
+      "text": "ab\n",
+      "result": "<a|><|b>\n"
+    },
+    {
+      "why": "line break, tab and backslash escapes in a pattern's replacement only",
+      "query": {
+        "find": "x",
+        "replace": "\\n\\t\\\\ \\d \\",
+        "regex": true
+      },
+      "text": "axb\n",
+      "result": "a\n\t\\ \\d \\b\n"
+    },
+    {
+      "why": "^ and $ are the start and end of each line",
+      "query": {
+        "find": "^- (.+)$",
+        "replace": "* $1",
+        "regex": true
+      },
+      "text": "- one\ntext - two\n- three\n",
+      "result": "* one\ntext - two\n* three\n"
+    },
+    {
+      "why": "a pattern keeps to a line unless it names the line break",
+      "query": {
+        "find": "a.*b",
+        "replace": "X",
+        "regex": true
+      },
+      "text": "a1\nb a2b\n",
+      "result": "a1\nb X\n"
+    },
+    {
+      "why": "a pattern is matched whatever its case, unless case must match",
+      "query": {
+        "find": "[a-c]+x",
+        "replace": "_",
+        "regex": true
+      },
+      "text": "ABx abx\n",
+      "result": "_ _\n"
+    },
+    {
+      "why": "a whole-word pattern",
+      "query": {
+        "find": "t\\w+|x",
+        "replace": "_",
+        "regex": true,
+        "whole_word": true,
+        "match_case": true
+      },
+      "text": "two at three x ax\n",
+      "result": "_ at _ _ ax\n"
+    },
+    {
+      "why": "Windows line endings stay, and $ is the end of a line there too",
+      "query": {
+        "find": "o$",
+        "replace": "0",
+        "regex": true
+      },
+      "text": "one\r\ntwo\r\nthree\r\n",
+      "result": "one\r\ntw0\r\nthree\r\n"
+    },
+    {
+      "why": "a line break in the replacement is written the file's way",
+      "query": {
+        "find": "two",
+        "replace": "2\\n2b",
+        "regex": true
+      },
+      "text": "one\r\ntwo\r\n",
+      "result": "one\r\n2\r\n2b\r\n"
+    },
+    {
+      "why": "a line break to find matches either line ending",
+      "query": {
+        "find": "one\ntwo",
+        "replace": "1\n2"
+      },
+      "text": "one\r\ntwo\r\none\r\n",
+      "result": "1\r\n2\r\none\r\n"
+    },
+    {
+      "why": "a file that ended with a line break still ends with one",
+      "query": {
+        "find": "b\\n",
+        "replace": "c",
+        "regex": true
+      },
+      "text": "a\nb\n",
+      "result": "a\nc\n"
+    },
+    {
+      "why": "no line break is added to a file without one",
+      "query": {
+        "find": "b",
+        "replace": "c"
+      },
+      "text": "a\nb",
+      "result": "a\nc"
+    },
+    {
+      "why": "a byte-order mark is kept and is not the start of the text",
+      "query": {
+        "find": "^title",
+        "replace": "Title",
+        "regex": true
+      },
+      "text": "﻿title\ntitle\n",
+      "result": "﻿Title\nTitle\n"
+    },
+    {
+      "why": "each change is shown on its line, long lines cut on whole characters",
+      "query": {
+        "find": "old",
+        "replace": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      },
+      "text": "# Title\n\n  - éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé old üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü  \nlast 🙂 old\n",
+      "result": "# Title\n\n  - éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü  \nlast 🙂 nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n",
+      "matches": [
+        {
+          "index": 0,
+          "line": 3,
+          "before": "…ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé ",
+          "matched": "old",
+          "replacement": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…",
+          "after": " üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü…"
+        },
+        {
+          "index": 1,
+          "line": 4,
+          "before": "last 🙂 ",
+          "matched": "old",
+          "replacement": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…",
+          "after": ""
+        }
+      ]
+    },
+    {
+      "why": "a change over several lines starts on its first",
+      "query": {
+        "find": "b\\r?\\nc",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "a\r\nab\r\ncd\r\n",
+      "result": "a\r\naxd\r\n",
+      "matches": [
+        {
+          "index": 0,
+          "line": 2,
+          "before": "a",
+          "matched": "b\r\nc",
+          "replacement": "x",
+          "after": "d"
+        }
+      ]
+    },
+    {
+      "why": "nothing to find",
+      "query": {
+        "find": "",
+        "replace": "x"
+      },
+      "text": "",
+      "refused": true
+    },
+    {
+      "why": "an empty pattern",
+      "query": {
+        "find": "",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "",
+      "refused": true
+    },
+    {
+      "why": "a pattern that can match nothing",
+      "query": {
+        "find": "a*",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "aaa",
+      "refused": true
+    },
+    {
+      "why": "the start of a line is not text to replace",
+      "query": {
+        "find": "^",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "a",
+      "refused": true
+    },
+    {
+      "why": "a pattern that matches nothing only between words",
+      "query": {
+        "find": "\\b",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "two words",
+      "refused": true
+    },
+    {
+      "why": "a pattern that isn't one",
+      "query": {
+        "find": "(unclosed",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "",
+      "refused": true
+    },
+    {
+      "why": "a group the pattern doesn't have",
+      "query": {
+        "find": "(a)",
+        "replace": "$2",
+        "regex": true
+      },
+      "text": "a",
+      "refused": true
+    },
+    {
+      "why": "text right after a group number names another group",
+      "query": {
+        "find": "(a)",
+        "replace": "$1x",
+        "regex": true
+      },
+      "text": "a",
+      "refused": true
+    },
+    {
+      "why": "a name the pattern doesn't have",
+      "query": {
+        "find": "(?<n>a)",
+        "replace": "$m",
+        "regex": true
+      },
+      "text": "a",
+      "refused": true
+    },
+    {
+      "why": "a pattern has no look-ahead",
+      "query": {
+        "find": "a(?=b)",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "ab",
+      "refused": true
+    },
+    {
+      "why": "nor back-references",
+      "query": {
+        "find": "(a)\\1",
+        "replace": "x",
+        "regex": true
+      },
+      "text": "aa",
+      "refused": true
+    }
+  ]
+}

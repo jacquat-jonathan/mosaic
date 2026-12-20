@@ -844,10 +844,12 @@ impl<W: std::ops::Deref<Target = Workspace>> Drop for RulesFrozen<W> {
 mod context;
 mod files;
 mod links;
+mod replace;
 mod tags;
 mod vault_settings;
 
 pub use links::{Mention, find_mentions};
+pub use replace::{ReplaceFile, ReplacePreview, ReplaceSelection, Replaced};
 pub use tags::{OperationUndone, TagFile, TagRenamePreview, TagRenamed};
 
 #[cfg(test)]

@@ -27,8 +27,9 @@ struct RenameTagArgs {
 /// The most notes a tag rename lists by name; the rest are counted (`…_more`).
 const TAG_NOTES_LISTED: usize = 100;
 
-/// Cuts the list `key` of a tag rename's result to its first notes, and says how many more.
-fn cut_list(v: &mut serde_json::Value, key: &str) {
+/// Cuts the list `key` of a tag rename's (or a replace's) result to its first notes, and says
+/// how many more.
+pub(super) fn cut_list(v: &mut serde_json::Value, key: &str) {
     let Some(items) = v[key].as_array_mut() else {
         return;
     };

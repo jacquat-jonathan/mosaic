@@ -299,6 +299,21 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
                 )
             )?
         ),
+        "preview_replace" => json!(ws.files.preview_replace(
+            &serde_json::from_value(a["query"].clone()).unwrap(),
+            a["after"].as_str(),
+            a["found"].as_u64().unwrap_or(0) as usize,
+        )?),
+        "replace_in_files" => json!(
+            ws.files.replace_in_files(
+                &serde_json::from_value(a["query"].clone()).unwrap(),
+                &serde_json::from_value::<Vec<mosaic_core::api::ReplaceSelection>>(
+                    a["files"].clone()
+                )
+                .unwrap(),
+                a["operation"].as_i64(),
+            )?
+        ),
         "query_notes" => json!(ws.query(&s("query").unwrap())?),
         "import_file" => json!(
             ws.files.import(

@@ -74,6 +74,36 @@ Links you click open in your browser.
   text, nested tags included), or merge it into another by giving it that tag's name. A preview says
   what will change first, notes that changed meanwhile are skipped and named, and one Undo puts
   everything back.
+- **Find and replace across the vault:** **Replace** under the search field (⌘⇧H, or **Replace in
+  vault…** in the ⌘P command palette) replaces text in every note at once. It lists each change
+  first, on its line, with what goes struck out and what comes in its place, and a checkbox for each
+  change and each file; nothing is written until you press **Replace … in … notes…** and confirm.
+  - *What it searches:* Markdown notes and the other plain-text files Mosaic edits (`.txt`, `.log`,
+    CSV/TSV, JSON and the charts stored as JSON, YAML, HTML, Graphviz and code files). Never
+    canvases, drawings, PDFs, images or other binary files, never Mosaic's own data, and never
+    hidden files or folders. Files over 2 MB are left out and counted. `tag:x` and `path:folder` in the search field narrow it, as
+    they do a search.
+  - *What it matches:* the exact text of the search field, in any case; **Match case** and **Whole
+    word** narrow it. Frontmatter, code blocks and links are text like the rest and are replaced
+    too, which is why every change is shown: clear the box of one you want to keep. Replacing text
+    inside a `[[link]]` changes that link like any other text; links are not otherwise rewritten
+    (renaming the note is what makes links follow), and backlinks and search catch up as after any
+    edit.
+  - *Regular expressions:* with **Regular expression** on, the search field is a pattern in the
+    [Rust `regex` syntax](https://docs.rs/regex/latest/regex/#syntax), which always runs in time
+    proportional to the text, so no pattern can hang Mosaic; in exchange it has no look-around and
+    no back-references. `^` and `$` are the ends of a line. In the replacement, `$1` or `${1}` is
+    what the first group matched, `${name}` a named group (`(?P<name>…)`), `\n` a new line, `\t` a
+    tab and `$$` a dollar sign. Without the option the replacement is taken as typed: `$1`, `\n` and
+    `&` mean nothing special. A pattern that can't run, or that could match nothing at all (`a*`),
+    says so under the fields.
+  - *Safety:* a note that changed after the list was made is skipped and named, never overwritten.
+    Line endings, a final newline and a byte-order mark stay as they were; a JSON file the replace
+    would break is skipped. An empty replacement removes each match, and the confirmation says so.
+    One replace makes at most 5,000 changes: with more, the first 5,000 are listed, and the rest
+    after you replace those or narrow the search. A long search or replace shows how far it is and
+    can be stopped; what was already replaced then stays, as one step. **Undo** in the message that
+    follows puts every note back at once.
 - **Note templates:** Settings › Templates manages a per-vault Templates folder and inherited folder
   defaults. Every New note action offers Name, Folder and Template with a preview; choose a different
   template or Blank for that note. Markdown starters for meetings, retros, projects, analysis and
@@ -243,7 +273,9 @@ The server's tools (a test checks this list against the server):
   what it drew).
 - Write: `create_file`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`,
   `copy_file`, `delete_file`, `create_folder`, `import_file`, `rename_tag` (a tag renamed in every
-  note, or merged into another; a dry run first says what would change).
+  note, or merged into another; a dry run first says what would change), `replace_in_files` (find
+  and replace across the vault's text files, as plain text or a pattern; a dry run first lists
+  every change).
 - Templates: `list_templates`, `render_template`, `create_note`, `get_template_config`,
   `set_template_config`, `list_template_starters`.
 - Links: `list_aliases`, `list_unlinked_mentions`, `link_mention`, `list_unfinished_renames`,
@@ -251,7 +283,7 @@ The server's tools (a test checks this list against the server):
   links, tags, folder and shared words).
 - Search index: `get_index_health`, `rebuild_index`.
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
-  a date or time), `undo_change` (reviewed like any change), `undo_operation` (a whole tag rename at once),
+  a date or time), `undo_change` (reviewed like any change), `undo_operation` (a whole tag rename or replace at once),
   `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
 - The app's window: `get_open_notes` (the notes open in Mosaic's tabs and the one in front, so "this
@@ -299,9 +331,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 55 tools, about 37 KB of descriptions), `planner` (Board and to-dos: 34 tools,
+  links, history: 56 tools, about 38 KB of descriptions), `planner` (Board and to-dos: 34 tools,
   31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
-  against 117 tools and 94 KB for everything. The switches under **AI › Connections** add the flag
+  against 118 tools and 96 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -327,6 +359,8 @@ mosaic render Architecture.canvas -o map.png   # a canvas as a picture (or .svg)
 mosaic history Projects/Plan.md           # versions Mosaic kept; `mosaic restore <path> <id>` puts one back
 mosaic activity                           # what agents changed; `mosaic undo <id>` reverts one
 mosaic tags rename draft idea --dry-run   # what renaming #draft would change; without --dry-run it does (a merge if #idea exists)
+mosaic replace "Q3" "Q4" --path Projects --dry-run   # each change, line by line; without --dry-run it replaces (also --regex, --case, --word, --tag)
+mosaic undo --operation 12                # take a whole replace or tag rename back
 mosaic guide                              # conventions for AI agents (docs/AGENTS.md); `mosaic guide canvas` for one topic
 mosaic read Projects/Plan.md --heading Risks   # one section; or --lines 40-80
 mosaic search "release plan" --offset 20  # the next page of results

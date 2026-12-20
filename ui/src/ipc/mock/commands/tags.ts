@@ -6,7 +6,7 @@ import type { commands, FailedLink, TagFile, TagRenamePreview } from "../../bind
 import { kindOf } from "../../kinds";
 import { M } from "../state";
 import { files, err, hash, write, checkGeneration } from "../files";
-import { keepBefore, track, undoVersion } from "../history";
+import { beginOperation, keepBefore, track, undoVersion, withinOperation } from "../history";
 import { mockPropsAndTags } from "../query";
 import { isUnderTag, isValidTag, normalizeTag, renameTagIn, tagRename, type TagRename, UNSAFE } from "../tagRename";
 
@@ -110,16 +110,10 @@ function undoSummary(summary: string): string {
   return `Undid: ${summary.startsWith("Redid: ") ? summary.slice(7) : summary}`;
 }
 
-/** Runs `work` as operation `id`: the versions it tracks belong to it. Dropped if it changed nothing. */
+/** Runs `work` as a new operation: the versions it tracks belong to it. Dropped if it changed nothing. */
 function asOperation<T>(summary: string, bookmarks: [string, string][], work: () => T): { id: number; out: T } {
-  const id = M.nextOperation++;
-  M.operations.set(id, { summary, bookmarks });
-  M.operation = { id, summary };
-  try {
-    return { id, out: work() };
-  } finally {
-    M.operation = null;
-  }
+  const id = beginOperation(summary, bookmarks);
+  return { id, out: withinOperation(id, work) };
 }
 
 export const tagsCommands = {

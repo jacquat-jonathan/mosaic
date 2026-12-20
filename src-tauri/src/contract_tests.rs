@@ -45,6 +45,7 @@ impl Host {
                 undo_change,
                 undo_operation,
                 rename_tag,
+                replace_in_files,
                 render_template,
                 create_note,
                 query_notes,
@@ -152,6 +153,10 @@ fn requests_made_for_another_activation_change_nothing() {
     stale(
         "rename_tag",
         json!({"from":"a", "to":"b", "files":[], "generation":"0"}),
+    );
+    stale(
+        "replace_in_files",
+        json!({"query":{"find":"a", "replace":"b"}, "files":[], "operation":null, "generation":"0"}),
     );
     let mut headers = tauri::http::HeaderMap::new();
     headers.insert("x-path", "Imported.png".parse().unwrap());

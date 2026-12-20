@@ -79,8 +79,9 @@ class MockState {
   readonly plannerActivities: PlannerActivityEntry[] = [];
   readonly versions: MockVersion[] = [];
   nextVersion = 1;
-  /** Changes made together (a tag rename, its undo), by id: what they did and the bookmarks they replaced. */
-  readonly operations = new Map<number, { summary: string; bookmarks: [string, string][] }>();
+  /** Changes made together (a tag rename, a replace, an undo of either), by id: what they did, the
+   *  bookmarks they replaced, and whether a later batch of a replace may join them. */
+  readonly operations = new Map<number, { summary: string; bookmarks: [string, string][]; replace?: boolean }>();
   nextOperation = 1;
   /** The operation being made: the versions tracked meanwhile belong to it (like the core's `within_operation`). */
   operation: { id: number; summary: string } | null = null;

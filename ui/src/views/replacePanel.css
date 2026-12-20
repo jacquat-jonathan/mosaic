@@ -1,0 +1,166 @@
+.mosaic-ds.search-panel .search-replace-toggle {
+  flex: none;
+  align-self: flex-start;
+  gap: var(--mds-space-2);
+  margin-top: var(--mds-space-3);
+  font-size: var(--mds-text-small);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.search-panel .search-replace-toggle svg {
+  transition: transform var(--mds-duration);
+}
+.mosaic-ds.search-panel .search-replace-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mosaic-ds.search-panel .search-replace-toggle svg {
+    transition: none;
+  }
+}
+.mosaic-ds.search-panel .replace-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-3);
+  flex: none;
+  min-width: 0;
+  margin-top: var(--mds-space-4);
+}
+.mosaic-ds.search-panel .replace-controls .mds-field {
+  flex: none;
+}
+.mosaic-ds.search-panel .replace-options {
+  display: flex;
+  flex: none;
+  gap: var(--mds-space-2);
+}
+.mosaic-ds.search-panel .replace-options [aria-pressed="true"] {
+  color: var(--mds-text);
+  background: var(--mds-surface-selected);
+}
+.mosaic-ds.search-panel .replace-invalid {
+  flex: none;
+  margin: var(--mds-space-3) 0 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.search-panel .replace-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  flex: none;
+  min-height: 34px;
+  padding: var(--mds-space-3) var(--mds-space-2) 0;
+}
+.mosaic-ds.search-panel .replace-summary p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.search-panel .replace-summary .mds-button {
+  flex: none;
+}
+.mosaic-ds.search-panel .replace-left {
+  flex: none;
+  margin: 0;
+  padding: var(--mds-space-2) var(--mds-space-2) 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.search-panel .replace-apply {
+  flex: none;
+  padding: var(--mds-space-3) var(--mds-space-2) var(--mds-space-4);
+}
+.mosaic-ds.search-panel .replace-apply .mds-button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.mosaic-ds.search-panel .replace-results {
+  border-top: 1px solid var(--mds-border);
+  padding-top: var(--mds-space-3);
+}
+.mosaic-ds.search-panel .replace-results input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  accent-color: var(--mds-accent);
+}
+.mosaic-ds.search-panel .replace-results input[type="checkbox"]:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds.search-panel .replace-file {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-3);
+  min-width: 0;
+  padding: var(--mds-space-3) var(--mds-space-2) var(--mds-space-1);
+}
+.mosaic-ds.search-panel .replace-file-name {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: var(--mds-space-1) var(--mds-space-2);
+  font-weight: var(--mds-weight-strong);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.search-panel .replace-file .mds-badge {
+  flex: none;
+}
+.mosaic-ds.search-panel .replace-match {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mds-space-3);
+  min-width: 0;
+  padding: var(--mds-space-1) var(--mds-space-2) var(--mds-space-1) var(--mds-space-9);
+  border-radius: var(--mds-radius-item);
+  font-size: var(--mds-text-hint);
+  line-height: var(--mds-leading);
+  cursor: pointer;
+}
+.mosaic-ds.search-panel .replace-match:hover {
+  background: var(--mds-surface-hover);
+}
+.mosaic-ds.search-panel .replace-match input[type="checkbox"] {
+  /* On the first line of a change that wraps. */
+  margin-top: 0.3em;
+}
+.mosaic-ds.search-panel .replace-line {
+  flex: none;
+  min-width: 2ch;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--mds-text-faint);
+}
+.mosaic-ds.search-panel .replace-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--mds-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.search-panel .replace-text del {
+  border-radius: 2px;
+  color: var(--mds-text);
+  background: var(--mds-diff-remove);
+}
+.mosaic-ds.search-panel .replace-text ins {
+  border-radius: 2px;
+  color: var(--mds-text);
+  background: var(--mds-diff-add);
+  text-decoration: none;
+}
+.mosaic-ds.search-panel .replace-match[data-off] .replace-text {
+  color: var(--mds-text-faint);
+}
+.mosaic-ds.search-panel .replace-match[data-off] del {
+  background: none;
+  color: inherit;
+  text-decoration: none;
+}
+.mosaic-ds.search-panel .replace-match[data-off] ins {
+  display: none;
+}
+.mosaic-ds.search-panel .replace-more {
+  margin: var(--mds-space-4) var(--mds-space-2);
+}

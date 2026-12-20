@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Star } from "lucide-react";
+import { ChevronRight, Star } from "lucide-react";
 import { api } from "../ipc/api";
 import { errorMessage, type SearchHit } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { useUi } from "../state/ui";
+import { useReplace } from "../state/replace";
 import { Badge, Button, IconButton, Notice, TextField } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { jumpToPdfPage } from "../viewers/pdfJump";
+import { ReplacePanel } from "./ReplacePanel";
 import "./searchPanel.css";
 
 /** Renders the core's match markers (U+E000 opens, U+E001 closes) as highlighted text; a `**`
@@ -24,6 +26,9 @@ export function SearchPanel() {
   const root = useVault((s) => s.vault?.root);
   const revision = useVault((s) => s.revision),
     indexing = useVault((s) => s.indexing);
+  /** With the replace part open, the list is what a replace would change, not the search's hits. */
+  const replacing = useReplace((s) => s.open),
+    pattern = useReplace((s) => s.regex);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [took, setTook] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -47,7 +52,7 @@ export function SearchPanel() {
   const shown = useRef<string | null>(null);
   useEffect(() => {
     let live = true;
-    const search = JSON.stringify([query, root, attempt]);
+    const search = JSON.stringify([query, root, attempt, replacing]);
     // Only a new search empties the list; a note saved or changed elsewhere (`revision`) keeps the
     // results, the scroll position and clicks working while they are fetched again.
     const refetch = shown.current === search;
@@ -57,9 +62,9 @@ export function SearchPanel() {
       setTook(null);
       setProblem(null);
       setActionProblem(null);
-      setLoading(!!query.trim());
+      setLoading(!!query.trim() && !replacing);
     }
-    if (!query.trim()) return;
+    if (!query.trim() || replacing) return;
     const timer = setTimeout(async () => {
       const start = performance.now();
       try {
@@ -79,7 +84,7 @@ export function SearchPanel() {
       live = false;
       clearTimeout(timer);
     };
-  }, [query, root, revision, attempt]);
+  }, [query, root, revision, attempt, replacing]);
   /** Opens `path`; a PDF at `page` when the match is on one. */
   const open = async (path: string, newTab: boolean, page?: number | null) => {
     if (opening.current || loading || useVault.getState().vault?.root !== root) return;
@@ -101,7 +106,13 @@ export function SearchPanel() {
           label="Search notes"
           ref={input}
           placeholder="Search notes…"
-          hint="Use tag:x, path:folder, or an “exact phrase”."
+          hint={
+            !replacing
+              ? "Use tag:x, path:folder, or an “exact phrase”."
+              : pattern
+                ? "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it."
+                : "Finds this exact text, in any case. tag:x and path:folder narrow it."
+          }
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -112,8 +123,17 @@ export function SearchPanel() {
             if (event.key === "Escape") setQuery("");
           }}
         />
-        {query.trim() && <BookmarkSearch key={root} query={query.trim()} root={root} />}
+        {query.trim() && !replacing && <BookmarkSearch key={root} query={query.trim()} root={root} />}
       </div>
+      <Button
+        className="search-replace-toggle"
+        aria-expanded={replacing}
+        onClick={() => useReplace.setState({ open: !replacing })}
+      >
+        <ChevronRight aria-hidden="true" />
+        Replace
+      </Button>
+      {replacing && <ReplacePanel key={root} query={query} root={root} />}
       {problem && (
         <Notice tone="error">
           {problem}
@@ -134,57 +154,61 @@ export function SearchPanel() {
           <Button onClick={() => setActionProblem(null)}>Dismiss</Button>
         </Notice>
       )}
-      <p className="search-summary mds-hint" role="status">
-        {indexing
-          ? `Indexing ${indexing.done} / ${indexing.total}…`
-          : loading
-            ? "Searching…"
-            : query.trim() && took !== null
-              ? `${hits.length} result${hits.length === 1 ? "" : "s"} · ${Math.round(took)} ms`
-              : query.trim()
-                ? ""
-                : "Search note text, tags, or paths."}
-      </p>
-      <div className="search-results" role="list" aria-label="Search results">
-        {!loading && !problem && query.trim() && took !== null && !hits.length && (
-          <p className="mds-hint">No notes match this search.</p>
-        )}
-        {hits.map((hit) => (
-          <div role="listitem" key={hit.path} className="search-result-item">
-            <Button
-              className="search-result"
-              onClick={(event) => void open(hit.path, event.metaKey, hit.pdf ? null : hit.page)}
-              title={hit.page && !hit.pdf ? `${hit.path}, page ${hit.page}` : hit.path}
-            >
-              <span className="search-result-title">
-                {hit.title}
-                {hit.page && !hit.pdf && (
-                  <>
-                    {" "}
-                    <Badge className="search-result-page">p. {hit.page}</Badge>
-                  </>
-                )}
-              </span>
-              {hit.path.includes("/") && <span className="search-result-path">{hit.path}</span>}
-              {hit.snippet && (
-                <span className="search-result-snippet">
-                  <Snippet text={hit.snippet} />
-                </span>
-              )}
-            </Button>
-            {hit.pdf && hit.page && (
-              <Button
-                variant="secondary"
-                className="search-result-pdf"
-                title={`${hit.pdf}, page ${hit.page}`}
-                onClick={(event) => void open(hit.pdf!, event.metaKey, hit.page)}
-              >
-                Open {hit.pdf.split("/").pop()} at p. {hit.page}
-              </Button>
+      {!replacing && (
+        <>
+          <p className="search-summary mds-hint" role="status">
+            {indexing
+              ? `Indexing ${indexing.done} / ${indexing.total}…`
+              : loading
+                ? "Searching…"
+                : query.trim() && took !== null
+                  ? `${hits.length} result${hits.length === 1 ? "" : "s"} · ${Math.round(took)} ms`
+                  : query.trim()
+                    ? ""
+                    : "Search note text, tags, or paths."}
+          </p>
+          <div className="search-results" role="list" aria-label="Search results">
+            {!loading && !problem && query.trim() && took !== null && !hits.length && (
+              <p className="mds-hint">No notes match this search.</p>
             )}
+            {hits.map((hit) => (
+              <div role="listitem" key={hit.path} className="search-result-item">
+                <Button
+                  className="search-result"
+                  onClick={(event) => void open(hit.path, event.metaKey, hit.pdf ? null : hit.page)}
+                  title={hit.page && !hit.pdf ? `${hit.path}, page ${hit.page}` : hit.path}
+                >
+                  <span className="search-result-title">
+                    {hit.title}
+                    {hit.page && !hit.pdf && (
+                      <>
+                        {" "}
+                        <Badge className="search-result-page">p. {hit.page}</Badge>
+                      </>
+                    )}
+                  </span>
+                  {hit.path.includes("/") && <span className="search-result-path">{hit.path}</span>}
+                  {hit.snippet && (
+                    <span className="search-result-snippet">
+                      <Snippet text={hit.snippet} />
+                    </span>
+                  )}
+                </Button>
+                {hit.pdf && hit.page && (
+                  <Button
+                    variant="secondary"
+                    className="search-result-pdf"
+                    title={`${hit.pdf}, page ${hit.page}`}
+                    onClick={(event) => void open(hit.pdf!, event.metaKey, hit.page)}
+                  >
+                    Open {hit.pdf.split("/").pop()} at p. {hit.page}
+                  </Button>
+                )}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </>
+      )}
     </DesignSystemScope>
   );
 }

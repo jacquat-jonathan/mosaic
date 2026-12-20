@@ -58,11 +58,12 @@ formatting matters and avoid comparing nondeterministic IDs/times across impleme
 | Days | `carry_over` moves open tasks with their nesting and marks them `[>]`; `days` finds the notes | Not dispatched through Tauri | — |
 | Undo | `undo_change` restores the text kept before the first edit; a second undo conflicts | Generated handler dispatch | — |
 | Tag rename | Frontmatter and inline tags with nested tags, a merge keeping the vault's spelling and one tag per note, a nested tag alone, onto a parent or descendant, a note changed since the preview skipped, unsafe YAML reported, invalid and unused names, the same name a no-op; one `undo_operation` restores every note and saved search, and redoes | Generated handler dispatch; `rename_tag` and `undo_operation` refuse a stale generation | Agents' folder rules and review are core and MCP tests |
+| Replace | Plain text in any case, in frontmatter, code and links; a pattern with numbered and named groups, `\n` and `$$`; whole words, match case, a folder and a tag as scope; a match opted out; an empty replacement; canvases and oversized files left out; a file changed since the preview, a gone file and a JSON file left invalid skipped; an unknown operation; invalid patterns and limits; one `undo_operation` restores every file, and redoes | Generated handler dispatch; `replace_in_files` refuses a stale generation | Agents' folder rules and review are core and MCP tests; the matching rules are `fixtures/replace.json`, run by core and the mock |
 | Query | Nested tags, negation, AND filtering, zero limit, empty result | `query_notes` registered in test dispatcher | Broader query parser properties remain core tests |
 | Import | Binary/null text content, collision suffix, invalid traversal | Raw bytes, percent-encoded Unicode header, malformed/missing headers, JSON-body rejection, exact stored bytes | Finder drag/drop remains native/manual |
 | Events | Shared `fixtures/events.json` verifies actual mock history/vault/planner emissions | Actual progress/changes/planner structs serialized through Tauri emitter | Transport ordering/lifecycle and WKWebView belong to native smoke/session regressions |
 
-The corpus currently has 56 scenarios. It is risk-focused, not a claim of complete command coverage.
+The corpus currently has 61 scenarios. It is risk-focused, not a claim of complete command coverage.
 Index progress is not simulated by the in-memory mock; its fixture also typechecks against the UI
 consumer. Session/health envelope changes must update `events.json` and both sides' assertions.
 

@@ -26,6 +26,7 @@ pub mod planner;
 pub mod preferences;
 pub mod query;
 pub mod render;
+pub mod replace;
 pub mod review;
 pub mod route;
 pub mod schedule;

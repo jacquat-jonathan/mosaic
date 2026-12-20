@@ -2,13 +2,13 @@
 
 import { isTextKind, kindOf, mediaType } from "../kinds";
 import { cmds, mockCommandTable } from "./registry";
-import { refusal } from "./surface";
+import { refuse } from "./surface";
 import { files, err, norm, exists, write, checkGeneration } from "./files";
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */
 export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   // As any request of the page: checked against the window it comes from.
-  const refused = refusal(cmd, a);
+  const refused = refuse(cmd, a);
   if (refused) throw refused;
   const typed = mockCommandTable().get(cmd);
   if (typed) {

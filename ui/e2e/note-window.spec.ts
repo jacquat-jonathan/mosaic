@@ -72,6 +72,206 @@ test("the note window's page shows one file, saves it, and sends everything else
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+// The host refuses a note window the main window's commands, and any change to a file other than
+// its note (src-tauri/src/surface.rs; the mock follows the same tables and keeps what it refused).
+// Nothing the window offers may need one of those: every test here ends with none refused.
+const refused = (page: Page) => page.evaluate(() => window.__mosaic.refusedRequests().map((r) => r.command));
+const requested = (page: Page) => page.evaluate(() => window.__mosaic.requestedCommands());
+test.afterEach(async ({ context }) => {
+  for (const page of context.pages()) {
+    if (page.isClosed() || !page.url().includes("window=note")) continue;
+    // The handle is installed a moment after the page's first render.
+    await page.waitForFunction(() => "__mosaic" in window);
+    expect(await refused(page), page.url()).toEqual([]);
+    await expect(page.getByText(/not allowed:/)).toHaveCount(0);
+  }
+});
+
+/** A 1×1 PNG. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+test("what a note window offers is never refused: paste, drop, embeds, tasks, new notes, history", async ({ page }) => {
+  await page.goto("/?window=note&path=Welcome.md");
+  await page.waitForFunction(() => "__mosaic" in window);
+  const editor = page.locator(".cm-content");
+  await expect(editor).toContainText("Welcome to Mosaic");
+  const toMain = await recordToMain(page);
+  // Its own note, written as another program would: a task, a link to a note that isn't there, an
+  // embedded note, a query that lists another note's tasks, a note for the AI.
+  await page.evaluate(async () => {
+    const m = window.__mosaic;
+    await m.mockInvoke("write_file", {
+      path: "Welcome.md",
+      content:
+        "# Welcome\n\nFirst paragraph.\n\n- [ ] a task of this note\n\n[[A note to come]]\n\n![[Ideas]]\n\n" +
+        "```query\ntask:open\n```\n\n<!-- ai: make this shorter -->\nLast paragraph.\n",
+      expectedHash: null,
+    });
+    m.external(["Welcome.md"]);
+  });
+  await expect(editor).toContainText("First paragraph.");
+  const unsaved = page.getByRole("img", { name: "Unsaved changes" });
+  // An edit reaches the store, and then the file, a moment after it is made: each step waits for
+  // what it must have saved, then for nothing to be left unsaved and nothing to have been refused.
+  const settled = async () => {
+    await expect(unsaved).toHaveCount(0);
+    expect(await refused(page)).toEqual([]);
+    await expect(page.getByText(/not allowed:/)).toHaveCount(0);
+  };
+
+  // What the note draws from other files has arrived: the embedded note's text, the query's rows.
+  const embed = editor.locator(".cm-embed-note");
+  await expect(embed.locator(".cm-embed-note-body")).toContainText("Ideas");
+  const listed = editor.getByRole("checkbox", { name: "Not done: Ship the calendar", exact: false });
+  await expect(listed).toBeVisible();
+
+  // A task of the note itself is an edit of the note.
+  await editor.locator("input.cm-task").click();
+  await expect.poll(() => saved(page, "Welcome.md")).toContain("- [x] a task of this note");
+  await settled();
+
+  // A task listed by a query is ticked where it is listed: in another note, through the one
+  // command that ticks a task (never a write of that note's file).
+  await listed.click();
+  // Done, so the query for open tasks lists it no more.
+  await expect(listed).toHaveCount(0);
+  await expect.poll(() => saved(page, "Projects/Mosaic/Tasks.md")).toContain("- [x] Ship the calendar");
+  await settled();
+
+  // An embedded note is shown, not edited in place: its text is the other note's, read; a click
+  // on its name opens that note in the main window.
+  await expect(embed.locator("[contenteditable=true], input, textarea")).toHaveCount(0);
+  await embed.locator(".cm-embed-note-title").click({ modifiers: ["ControlOrMeta"] });
+  await expect
+    .poll(toMain)
+    .toContainEqual({ name: "open-in-main", detail: expect.objectContaining({ path: "Ideas.md" }) });
+  await settled();
+
+  // An image pasted into the note is saved beside it and embedded.
+  await editor.locator(".cm-line", { hasText: "Last paragraph." }).click();
+  await page.keyboard.press("End");
+  await editor.evaluate((el, png) => {
+    const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, PNG);
+  await expect(editor.locator("img[alt^='Pasted image']")).toBeVisible();
+  await expect.poll(() => saved(page, "Welcome.md")).toMatch(/!\[\[Pasted image [^\]]+\.png\]\]/);
+  await settled();
+
+  // A file dropped from Finder is copied into the vault and embedded. No test can drag from
+  // Finder, and a `DataTransfer` made by a script gives its file, in WebKit, a file-system entry
+  // with no file behind it: the drop carries a plain object that holds the file, as Finder's would.
+  await editor.evaluate((el, png) => {
+    const file = new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], "dropped.png", { type: "image/png" });
+    const transfer = {
+      types: ["Files"],
+      files: [file],
+      items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+    };
+    const at = [...el.querySelectorAll(".cm-line")].pop()!.getBoundingClientRect();
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      const event = new DragEvent(type, { bubbles: true, cancelable: true, clientX: at.left + 4, clientY: at.top + 4 });
+      Object.defineProperty(event, "dataTransfer", { value: transfer });
+      el.dispatchEvent(event);
+    }
+  }, PNG);
+  await expect(editor.locator("img[alt='dropped.png'], img[alt='dropped']")).toBeVisible();
+  await expect.poll(() => saved(page, "Welcome.md")).toContain("![[dropped.png]]");
+  await settled();
+
+  // A link to a note that doesn't exist yet asks for its name here; the new note is made, and
+  // opens in the main window.
+  await editor.locator(".cm-wikilink", { hasText: "A note to come" }).click({ modifiers: ["ControlOrMeta"] });
+  const naming = page.getByRole("dialog", { name: "New note" });
+  await expect(naming.getByRole("textbox", { name: "Name" })).toHaveValue("A note to come");
+  await naming.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(naming).toHaveCount(0);
+  await expect.poll(toMain).toContainEqual({
+    name: "open-in-main",
+    detail: expect.objectContaining({ path: "A note to come.md" }),
+  });
+  await expect(title(page)).toHaveText("Welcome");
+  await settled();
+
+  // The notes for the AI are listed and removed here; asking the AI is the main window's, with its chats.
+  await page.getByRole("button", { name: "Notes for the AI: 1" }).click();
+  await expect(page.getByRole("menuitem", { name: "Remove all notes for AI" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Ask AI/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // The selection's tools: a new note from the selection is made beside this one.
+  await editor.locator(".cm-line", { hasText: "First paragraph." }).click({ clickCount: 3 });
+  const tools = page.getByRole("toolbar", { name: "Format selected text" });
+  await expect(tools.getByRole("button", { name: /Run workflow/ })).toHaveCount(0);
+  await tools.getByRole("button", { name: "Move to new note" }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill("Moved out");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Moved to" })).toHaveText("Moved to “Moved out”");
+  await expect.poll(() => saved(page, "Moved out.md")).toContain("First paragraph.");
+  await expect.poll(() => saved(page, "Welcome.md")).toContain("[[Moved out]]");
+  await settled();
+
+  // Its history: an earlier version is restored over the note.
+  const palette = async (command: string) => {
+    await editor.click();
+    await page.keyboard.press("Meta+p");
+    await page.getByRole("combobox", { name: "Type a command…" }).fill(command);
+    // The command itself, not whichever the list ranks first while it is still filtering.
+    await page.getByRole("listbox").getByRole("option", { name: command, exact: true }).click();
+  };
+  await palette("Show file history");
+  const history = page.getByRole("dialog", { name: /^History of Welcome/ });
+  const versions = history.getByRole("listbox", { name: "File versions" }).getByRole("option");
+  await expect(versions.nth(1)).toBeVisible();
+  await versions.last().click();
+  await history.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await expect(history.getByRole("status").filter({ hasText: "restored" })).toHaveText(
+    "Version restored. The previous file remains available in history.",
+  );
+  await history.getByRole("button", { name: "Close", exact: true }).click();
+  await settled();
+
+  // Bookmarked, exported, moved: the window follows its file and saves it where it went.
+  await palette("Bookmark current file / remove bookmark");
+  await palette("Export current note as HTML");
+  await expect.poll(toMain).toContainEqual({
+    name: "open-in-main",
+    detail: expect.objectContaining({ path: "Welcome.html" }),
+  });
+  await palette("Move current file…");
+  await page.getByRole("combobox", { name: /^Move/ }).fill("Projects");
+  await page
+    .getByRole("option", { name: /^Projects/ })
+    .first()
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => window.__mosaic.useWorkspace.getState().panes[0].tabs))
+    .toEqual(["Projects/Welcome.md"]);
+  await editor.locator(".cm-line").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" moved");
+  await expect.poll(() => saved(page, "Projects/Welcome.md")).toContain(" moved");
+  await settled();
+
+  // All of it went through commands a note window may call; these are the ones that change something.
+  expect(await requested(page)).toEqual(
+    expect.arrayContaining([
+      "write_file",
+      "set_task",
+      "import_file",
+      "create_note",
+      "create_file",
+      "restore_version",
+      "toggle_bookmarks",
+      "rename_path",
+      "show_note",
+    ]),
+  );
+  expect(await refused(page)).toEqual([]);
+});
+
 test("a note window gets the Conflict bar instead of overwriting a change made elsewhere", async ({ page }) => {
   await page.goto("/?window=note&path=Ideas.md");
   const editor = page.locator(".cm-content");
@@ -130,7 +330,10 @@ test("Open in New Window moves a tab to its own window, and one window per file"
   expect(page.context().pages()).toHaveLength(2);
 
   // A command that needs the workspace, chosen in the note window, runs in the main window.
-  await note.locator(".cm-content").click();
+  // The caret goes to the note's first line: a click in the middle of the editor lands wherever
+  // the note's embeds have pushed the text by then, and on the line of a link it shows the
+  // link's source instead of the link that is followed below.
+  await note.locator(".cm-content .cm-line").first().click();
   await note.keyboard.press("Meta+o");
   await expect(page.getByPlaceholder(/Find or create/)).toBeVisible();
   await page.keyboard.press("Escape");

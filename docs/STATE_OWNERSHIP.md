@@ -85,7 +85,16 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   note window hands to the main window (`run_in_main_window`) is limited to the commands
   `ui/src/noteWindowCommands.ts` places there; a test holds the host's list and the UI's to
   each other. The mock backend reads the same tables from the bindings and refuses the same
-  calls, so a page that makes one fails in the UI's tests. This is a second line behind the
+  calls, so a page that makes one fails in the UI's tests. So that no feature of a note window
+  needs a command it is refused, `ui/src/noteWindowSurface.test.ts` reads the code a note
+  window runs and lists every command it calls, with what for: a call nobody listed, a listed
+  one the tables refuse, or a main-window command in a module the note window shares without
+  the guard that keeps it out of reach, fails that test; `ui/e2e/note-window.spec.ts` walks the
+  features in a browser and fails on anything the mock refused. What needs the main window is
+  handed to it or left out of a note window: workflows are not offered there (the selection's
+  Run, the palette's Run workflow), nor is "Ask AI to apply them…" for the notes left for the
+  AI (chats are the main window's); a link to a note that doesn't exist yet asks for its name
+  in the note window, and the new note opens in the main window. This is a second line behind the
   Content Security Policy and the capabilities (`src-tauri/capabilities/note.toml`), not a
   sandbox between notes: a note window can still read the vault.
 - **Backups.** The only automatic copy is the planner backup taken before a schema migration. A

@@ -21,6 +21,7 @@ import { FileView } from "../viewers/FileView";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { displayName } from "./FileTree";
 import { HistoryModal } from "./HistoryModal";
+import { NewNoteDialog } from "./NewNoteDialog";
 import { ConfirmDialog, ContextMenu, ErrorToast, PromptDialog } from "./Overlays";
 import { Picker } from "./Picker";
 import { StatusMessage } from "./StatusMessage";
@@ -144,6 +145,9 @@ export function NoteWindow() {
       <PromptDialog />
       <Picker />
       <HistoryModal />
+      {/* A link to a note that doesn't exist yet asks for its name here; the new note opens in the
+          main window, like every other file. */}
+      <NewNoteDialog />
       <div className="toast-stack">
         <StatusMessage />
         <ErrorToast />

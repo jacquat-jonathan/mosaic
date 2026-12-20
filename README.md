@@ -58,8 +58,9 @@ Links you click open in your browser.
   moves a note, or any file Mosaic can show, out of the tabs into a window of its own: put it on
   another screen or beside another app. The window shows that one file, saves like a tab, and
   follows the file when it is renamed or moved. Opening the note again brings its window to the
-  front; links and searches you start there open in the main window. ⌘W closes it. Note windows
-  aren't reopened the next time Mosaic starts.
+  front; links and searches you start there open in the main window, and chats and workflows are
+  started from the main window. ⌘W closes it. Note windows aren't reopened the next time Mosaic
+  starts.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local

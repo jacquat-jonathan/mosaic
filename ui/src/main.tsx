@@ -81,6 +81,11 @@ if (import.meta.env.DEV && !isCapture) {
     Object.assign(window, {
       __mosaic: {
         mockInvoke: mock.mockInvoke,
+        /** What this window asked the mock for and was refused (ipc/mock/surface.ts). */
+        refusedRequests: mock.refusedRequests,
+        /** The commands this window has asked the mock for, sorted. */
+        requestedCommands: () => [...mock.requestedCommands()].sort(),
+        forgetRequests: mock.forgetRequests,
         /** Ends a run started with "Run on this", which otherwise stays running. */
         finishMockRun: mock.finishMockRun,
         useWorkspace: ws.useWorkspace,

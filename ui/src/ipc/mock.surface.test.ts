@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./api";
 import { MAIN_WINDOW_COMMANDS, OWN_NOTE_COMMANDS } from "./bindings";
-import { mockInvoke, resetMock } from "./mock";
+import { forgetRequests, mockInvoke, refusedRequests, requestedCommands, resetMock } from "./mock";
 import { setWindowKindForTests, type WindowKind } from "../noteWindow";
 
 /** Plays the page at `address`, as the window of that kind. */
@@ -109,6 +109,26 @@ describe("a note window", () => {
       { name: "menu-command", detail: "search" },
       { name: "menu-command", detail: "open-board" },
     ]);
+  });
+
+  test("keeps what it was refused, and which commands it asked for, for the tests of its features", async () => {
+    forgetRequests();
+    await api.read("Other.md");
+    const read = await api.read("Notes/Plan.md");
+    await api.write("Notes/Plan.md", "mine", read.hash);
+    expect(refusedRequests()).toEqual([]);
+    expect([...requestedCommands()].sort()).toEqual(["read_file", "write_file"]);
+    // Refused through the UI's wrappers and by name alike, each kept with what it asked.
+    await expect(api.write("Other.md", "not mine", null)).rejects.toMatchObject({ code: "denied" });
+    await expect(mockInvoke("undo_operation", { id: 7 })).rejects.toMatchObject({ code: "denied" });
+    expect(refusedRequests()).toEqual([
+      { command: "write_file", arguments: expect.objectContaining({ path: "Other.md" }) },
+      { command: "undo_operation", arguments: { id: 7 } },
+    ]);
+    expect(requestedCommands().has("undo_operation")).toBe(true);
+    forgetRequests();
+    expect(refusedRequests()).toEqual([]);
+    expect(requestedCommands().size).toBe(0);
   });
 
   test("a note window that shows no note changes none", async () => {

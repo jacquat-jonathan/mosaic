@@ -23,6 +23,7 @@ export { mockExternalDelete, mockExternalDirectory, mockHiddenFile } from "./moc
 export { mockInvoke } from "./mock/invoke";
 export { mockPropose, finishMockRun, mockAgentInvoke } from "./mock/workflows";
 export { resetMock } from "./mock/vault";
+export { forgetRequests, refusedRequests, requestedCommands } from "./mock/surface";
 
 M.echoing = false;
 seed();

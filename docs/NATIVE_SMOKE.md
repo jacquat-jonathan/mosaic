@@ -65,9 +65,15 @@ Note windows:
    window closes and the main
    window offers **Undo**; Undo brings the note back in a tab.
 7. Use a note window for a minute: type, follow a wiki link (it opens in the main window),
-   toggle a task, insert an image, search from the palette. Nothing fails with a message that starts
-   "not allowed:". Such a message in ordinary use is a command missing from a note window's
-   list in `src-tauri/src/surface.rs`.
+   toggle a task, tick a task listed by a ```` ```query ```` block, paste a screenshot, drag an
+   image in from Finder, click a link to a note that doesn't exist yet (the New note dialog
+   opens in the note window; the note it makes opens in the main window), restore an older
+   version from Show file history, move the file with Move current file…, search from the
+   palette. Nothing fails with a message that starts "not allowed:". Such a message in ordinary
+   use is a command missing from a note window's list in `src-tauri/src/surface.rs`
+   (`ui/src/noteWindowSurface.test.ts` and `ui/e2e/note-window.spec.ts` check the same against
+   the mock, which cannot show what only the app's own windows do: the Finder drag, the pasted
+   screenshot's bytes, the two windows sharing one folder).
 8. Quit with ⌘Q while a note window has unsaved text: it is saved, and the app quits. Quit
    again with a conflict showing in a window: the app waits for the answer and stays open on
    Cancel.

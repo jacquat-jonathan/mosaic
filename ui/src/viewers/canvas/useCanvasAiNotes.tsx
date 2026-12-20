@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Bot } from "lucide-react";
 import { useUi, type MenuItem } from "../../state/ui";
+import { isNoteWindow } from "../../noteWindow";
 import { useChat } from "../../state/chat";
 import { aiNoteOf, type CanvasDoc, type CanvasNode } from "./jsonCanvas";
 import { readingOrder } from "./cardTasks";
@@ -66,7 +67,11 @@ export function useCanvasAiNotes(
     return [
       ...cards.map((n) => ({ label: name(n), detail: aiNoteOf(n), action: () => showCard(n.id) })),
       { label: "", separator: true },
-      { label: "Ask AI to apply them…", icon: <Bot size={14} />, action: askAiToApplyNotes },
+      // Chats are the main window's: a canvas in a window of its own doesn't start one (see
+      // editor/aiNotes.ts).
+      ...(isNoteWindow()
+        ? []
+        : [{ label: "Ask AI to apply them…", icon: <Bot size={14} />, action: askAiToApplyNotes }]),
       {
         label: "Remove all notes for AI",
         danger: true,

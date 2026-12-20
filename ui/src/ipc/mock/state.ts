@@ -49,7 +49,11 @@ export type MockSyncCalendar = SyncCalendarView & {
   /** How many held-back deletions the person confirmed for the next pass. */
   confirmed: number;
 };
-export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running"> & { calendars: MockSyncCalendar[] };
+export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "needs_client"> & {
+  calendars: MockSyncCalendar[];
+  /** Whether "the Keychain" has the account's password or sign-in. The mock keeps no secret, only this. */
+  secret: boolean;
+};
 /** Where an event is synced, and what the server had when it was last looked at. */
 export type MockSyncLink = {
   event_id: string;
@@ -138,6 +142,8 @@ class MockState {
   sync: MockSync = newMockSync();
   /** The id of the owner's Google OAuth client, which the app keeps for every vault; never its secret. */
   syncGoogleClient: string | null = null;
+  /** Whether "the Keychain" has that client's secret: the mock keeps no secret, only this. */
+  syncGoogleClientSecret = false;
   /** A Google sign-in that waits for the browser: how to end it. */
   syncSignIn: { finish(): void; cancel(): void } | null = null;
   /** Test hook: the next Google sign-in waits (as for a browser) instead of completing at once. */

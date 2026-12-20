@@ -408,7 +408,7 @@ describe("the account list", () => {
     expect(within(dialog).getByText("and 22 more")).toBeTruthy();
   });
 
-  test("an account that needs a new password is reconnected, and the field never keeps one", async () => {
+  test("an account whose password was refused is reconnected, and the field never keeps one", async () => {
     const user = userEvent.setup();
     await connectAndSync();
     await hook("account", {
@@ -416,11 +416,11 @@ describe("the account list", () => {
     });
     await show();
     const card = account("iCloud");
-    expect(within(card).getByText("Needs a new password")).toBeTruthy();
+    expect(within(card).getByText("Needs your password")).toBeTruthy();
     expect(within(card).getByText("The calendar server refused the sign-in.")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "Sync now" })).toBeNull();
     await user.click(within(card).getByRole("button", { name: "Reconnect" }));
-    const dialog = await screen.findByRole("dialog", { name: "New password for iCloud" });
+    const dialog = await screen.findByRole("dialog", { name: "Password for iCloud" });
     const field = within(dialog).getByLabelText("App password") as HTMLInputElement;
     await user.type(field, "wrong");
     await user.click(within(dialog).getByRole("button", { name: "Save and sync" }));
@@ -454,6 +454,100 @@ describe("the account list", () => {
     await user.click(within(account("Google")).getByRole("button", { name: "Reconnect" }));
     await waitFor(() => expect(within(account("Google")).queryByRole("button", { name: "Reconnect" })).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("on a Mac whose Keychain has no password, Reconnect asks for it and nothing is imported twice", async () => {
+    const user = userEvent.setup();
+    await connectAndSync();
+    const before = (await events()).map((event) => event.id);
+    expect(before).toHaveLength(3);
+    // The vault was opened on another Mac: the next pass finds no password to send.
+    await hook("keychain_lost");
+    await calendarSync.now();
+    await show();
+    const card = account("iCloud");
+    expect(within(card).getByText("Needs your password")).toBeTruthy();
+    expect(
+      within(card).getByText("This calendar account's password is not in this Mac's Keychain; enter it again."),
+    ).toBeTruthy();
+    // No wait and no failure: nothing was asked of the server.
+    expect(within(card).queryByText(/tries again/)).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Sync now" })).toBeNull();
+    await user.click(within(card).getByRole("button", { name: "Reconnect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Password for iCloud" });
+    expect(dialog.textContent).toContain("is not in this Mac's Keychain");
+    expect(dialog.textContent).toContain("calendars and events stay as they are");
+    const field = within(dialog).getByLabelText("App password") as HTMLInputElement;
+    await user.type(field, PASSWORD);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(account("iCloud")).getByText("Up to date")).toBeTruthy();
+    expect((await events()).map((event) => event.id)).toEqual(before);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+  });
+
+  test("a Google account whose client is not in the Keychain is led to the client, then to the sign-in", async () => {
+    const user = userEvent.setup();
+    laidOut();
+    const google = await connectGoogle();
+    await calendarSync.setCalendar(google.calendars[0].id, { enabled: true });
+    const before = (await events()).map((event) => event.id);
+    await hook("keychain_lost");
+    await calendarSync.now();
+    await show();
+    const card = account("Google");
+    expect(within(card).getByText("Needs you to sign in again")).toBeTruthy();
+    expect(
+      within(card).getByText(/^The Google sign-in client this account signed in with is not in this Mac's Keychain/),
+    ).toBeTruthy();
+    // The client's own group says the same, and offers the same way in.
+    expect(screen.getByText(/Its secret is not in this Mac's Keychain\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Set up the client again…" })).toBeTruthy();
+    const reauthorize = vi.spyOn(calendarSync, "reauthorize");
+    await hook("hold_sign_in");
+    await user.click(within(card).getByRole("button", { name: "Reconnect" }));
+    // Not the browser yet: the client first, without the steps of a first setup.
+    const client = await screen.findByRole("dialog", { name: "Set up the Google sign-in client again" });
+    expect(reauthorize).not.toHaveBeenCalled();
+    expect(client.textContent).toContain("which Google needs to sign in again");
+    expect(within(client).queryByText(/make a project/)).toBeNull();
+    expect(within(client).queryByRole("button", { name: "Back" })).toBeNull();
+    const pasted = within(client).getByLabelText("Or paste the file's contents") as HTMLTextAreaElement;
+    await user.click(pasted);
+    await user.paste(CLIENT_FILE);
+    await user.click(within(client).getByRole("button", { name: "Save client" }));
+    // Saved: straight on to the sign-in the account was waiting for.
+    const waiting = await screen.findByRole("dialog", { name: "Waiting for your browser" });
+    expect(reauthorize).toHaveBeenCalledWith(google.id);
+    expect(document.body.innerHTML).not.toContain(CLIENT_SECRET);
+    expect(within(waiting).getByRole("status").textContent).toMatch(/calendars and events stay as they are/);
+    await hook("finish_sign_in");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(within(account("Google")).queryByRole("button", { name: "Reconnect" })).toBeNull());
+    expect((await events()).map((event) => event.id)).toEqual(before);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText(/Its secret is in your Keychain\./)).toBeTruthy();
+  });
+
+  test("the client can be set up again from its own group, and cancelling changes nothing", async () => {
+    const user = userEvent.setup();
+    laidOut();
+    await connectGoogle();
+    await hook("keychain_lost");
+    await show();
+    await user.click(screen.getByRole("button", { name: "Set up the client again…" }));
+    const client = await screen.findByRole("dialog", { name: "Set up the Google sign-in client again" });
+    await user.click(within(client).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Set up the client again…" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Set up the client again…" }));
+    const again = await screen.findByRole("dialog", { name: "Set up the Google sign-in client again" });
+    await user.click(within(again).getByLabelText("Or paste the file's contents"));
+    await user.paste(CLIENT_FILE);
+    await user.click(within(again).getByRole("button", { name: "Save client" }));
+    // No account was waiting: the dialog closes, and no sign-in starts by itself.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Set up the client again…" })).toBeNull();
   });
 
   test("an account waiting for setup says what is missing and that it retries by itself", async () => {

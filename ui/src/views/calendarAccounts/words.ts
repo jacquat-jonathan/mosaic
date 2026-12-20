@@ -39,7 +39,7 @@ export function accountStatus(account: SyncAccountView): { label: string; detail
       return { label: "Paused", detail: "Nothing is synced until you resume it.", tone: "neutral" };
     case "needs_credentials":
       return {
-        label: account.kind === "google" ? "Needs you to sign in again" : "Needs a new password",
+        label: account.kind === "google" ? "Needs you to sign in again" : "Needs your password",
         detail: detail || "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
         tone: "warning",
       };

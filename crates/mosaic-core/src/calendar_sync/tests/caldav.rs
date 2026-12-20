@@ -3,12 +3,13 @@
 
 use super::fixtures::{on_day, values};
 use super::{Bench, PASSWORD, USER, actions, assert_writes_conditional, block_on, connect, timed};
+use crate::calendar_subscriptions::SecretStore;
 use crate::calendar_sync::caldav::{self as dav, CalDavConfig, candidates};
 use crate::calendar_sync::engine::SyncEngine;
 use crate::calendar_sync::testing::{
     FakeCalDav, Fault, HOST, MemorySecrets, OTHER_SITE_HOST, PARTITION_HOST, PutEtag, Recorded,
 };
-use crate::calendar_sync::{SyncMode, SyncOutcome};
+use crate::calendar_sync::{SyncMode, SyncOutcome, secret_id};
 use crate::planner::{PlannerService, SyncAccountStatus, SyncAction};
 use chrono::Duration;
 
@@ -880,6 +881,75 @@ fn a_refused_password_pauses_the_account_and_keeps_what_was_waiting_to_be_sent()
     bench.sync();
     assert_eq!(bench.remote_titles("work"), ["Alpha (mine)", "New here"]);
     assert!(!bench.planner.sync_has_outbound_work().unwrap());
+}
+
+#[test]
+fn a_password_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and_no_wait() {
+    let bench = Bench::new();
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let stored = || bench.planner.sync_accounts().unwrap().remove(0);
+    let open = || {
+        dav::open(
+            &bench.planner,
+            &stored(),
+            &bench.secrets,
+            bench.server.network(),
+        )
+        .unwrap()
+    };
+    assert!(open().is_some());
+
+    // The vault was opened on another Mac, or the Keychain entry was removed.
+    bench.secrets.delete(&secret_id(&bench.account.id));
+    bench.server.take_requests();
+    assert!(open().is_none());
+    let account = stored();
+    assert_eq!(account.status, SyncAccountStatus::NeedsCredentials);
+    assert_eq!(
+        account.status_detail.as_deref(),
+        Some(dav::PASSWORD_MISSING)
+    );
+    // Nothing was sent, so nothing failed: no failure is counted and no wait is set.
+    assert!(bench.server.requests().is_empty());
+    assert_eq!((account.failures, account.backoff_until), (0, None));
+    let lines = || {
+        bench
+            .planner
+            .sync_log(None, 50)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.detail.as_deref() == Some(dav::PASSWORD_MISSING))
+            .count()
+    };
+    assert_eq!(lines(), 1);
+    // Later passes say the same once more to nobody: the account already waits.
+    assert!(open().is_none());
+    assert_eq!(lines(), 1);
+    assert!(bench.server.requests().is_empty());
+
+    // The password entered again: the account is the same one, and nothing is imported twice.
+    block_on(dav::update_password(
+        &bench.planner,
+        &bench.secrets,
+        bench.server.network(),
+        &bench.account.id,
+        PASSWORD,
+    ))
+    .unwrap();
+    assert_eq!(stored().status, SyncAccountStatus::Active);
+    bench.sync();
+    assert_eq!(bench.titles(), ["Alpha"]);
+    assert_eq!(bench.remote_titles("work"), ["Alpha"]);
+
+    // An account that is switched off stays switched off, whatever the Keychain holds.
+    bench
+        .planner
+        .sync_set_account_status(&bench.account.id, SyncAccountStatus::Disabled, None)
+        .unwrap();
+    bench.secrets.delete(&secret_id(&bench.account.id));
+    assert!(open().is_none());
+    assert_eq!(stored().status, SyncAccountStatus::Disabled);
 }
 
 #[test]

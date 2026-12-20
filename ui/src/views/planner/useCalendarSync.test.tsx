@@ -130,7 +130,7 @@ test("what needs the person is said above the calendar, one sentence each", asyn
   await hook("account", { set: { status: "needs_credentials" } });
   const conflicted = { ...(await overviewOf()), open_conflicts: 2 };
   expect(syncAttention(conflicted)).toEqual([
-    "“iCloud” is not syncing: it needs a new password.",
+    "“iCloud” is not syncing: it needs your password.",
     "Sync of “Personal” stopped before deleting 3 events. Nothing is deleted until you decide.",
     "Sync replaced 2 changes you made in Mosaic. Your versions are kept for you to restore.",
   ]);

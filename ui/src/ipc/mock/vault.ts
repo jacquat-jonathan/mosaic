@@ -112,6 +112,7 @@ export function resetMock() {
   M.mockCalendarSubscriptions.length = 0;
   M.sync = newMockSync();
   M.syncGoogleClient = null;
+  M.syncGoogleClientSecret = false;
   M.syncSignIn?.cancel();
   M.syncSignIn = null;
   M.syncHoldSignIn = false;

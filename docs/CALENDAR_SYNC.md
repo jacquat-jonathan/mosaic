@@ -87,7 +87,7 @@ failed. `outcome` is one of:
 | --- | --- |
 | `completed` | The pass ran. Individual calendars or events may still have failed; see the report. |
 | `disabled` | The account is switched off. |
-| `needs_credentials` | The server refused the sign-in. Nothing is sent until `update_password` (CalDAV) succeeds. The queue is kept. |
+| `needs_credentials` | The server refused the sign-in, or the account's secret is not in the Keychain (see [Secrets](#secrets)). Nothing is sent until `update_password` (CalDAV) or `reauthorize` (Google) succeeds. The queue is kept. |
 | `vault_copy` | This vault is a copy of the one the account was connected in. See [Copies of a vault](#copies-of-a-vault). |
 | `waiting` | An earlier pass failed or the server asked to wait. Nothing is sent before `until`. |
 | `failed` | The pass stopped early (server busy or unreachable). Everything queued is still queued; `retry_at` says when the next pass will run. |
@@ -1007,6 +1007,18 @@ A Google account has no password. Its refresh token is under the same name
 `calsync-oauth-google-<hash of the client id>`; access tokens are in memory only. See
 [Signing in with OAuth](#signing-in-with-oauth) for what is kept out of where, and its test.
 
+**A secret that is not in the Keychain** (the vault was opened on another Mac, or the entry was
+removed) is not a failed pass. `caldav::open` and `Google::open` are what a pass starts with:
+they return `None` when the password, the refresh token or the client's secret can't be read,
+after `engine::credentials_missing` has put an `active` or `needs_setup` account into
+`needs_credentials` with a sentence as its `status_detail` (`caldav::PASSWORD_MISSING`,
+`google::SIGN_IN_MISSING`, `google::CLIENT_MISSING`; the client comes first, since signing in
+again needs it). No request is made, no failure is counted, no wait is set, and one line goes
+to the sync log. `update_password` and `reauthorize` bring the account back as it is: same
+id, calendars, links and cursors, so nothing is imported twice. `SecretStore::get` can't tell
+"missing" from "macOS refused the read", so both end here; entering the secret again is the
+way back in either case.
+
 The Keychain is written by `/usr/bin/security -i` with the command, and with it the secret, on
 the tool's standard input. A secret is never a command-line argument, which other programs on
 the computer could read from the process list. (Checked for this step; it was already so.)
@@ -1066,7 +1078,7 @@ What the Tauri commands take from the core (`src-tauri/src/calendar_sync/service
 | Start a sign-in | `Google::begin_sign_in(client_id)` → `PendingSignIn` | Open `url()` in the system browser (the one new capability the host needs). Never log or store the address. Keep `canceller()` for a Cancel button. |
 | Connect | `Google::connect(planner, sign_in, ConnectRequest { name, address, default_timezone })` → account and calendars | Waits up to five minutes for the browser. Calendars come switched off; show `SyncEngine::preview` before switching one on, as for CalDAV. |
 | Sign in again | `Google::reauthorize(planner, sign_in, account_id)` | For `needs_credentials`, or after the client was replaced. |
-| Sync | `Google::provider(&account)`, then `SyncEngine::new(planner, &provider)` | One `Google` per process shares the access tokens (`Google::new` uses the process-wide cache). `provider` fails with a sentence when the Keychain lacks the client secret or the sign-in. |
+| Sync | `Google::open(planner, &account)`, then `SyncEngine::new(planner, &provider)` | One `Google` per process shares the access tokens (`Google::new` uses the process-wide cache). `open` returns `None` when the Keychain lacks the client secret or the sign-in: the account is then `needs_credentials` and the pass ends as that, with nothing sent. `Google::missing(&account)` says which of the two it is. |
 | Remove | `Google::remove_account(planner, account_id, trash_events)` → `bool` | `false`: say that Google didn't confirm and that access can be removed in the Google account. |
 | List again | `PlannerService::sync_relist_calendar(calendar_id)` | Offer when `SyncCalendar::cannot_read_changes`. |
 
@@ -1089,8 +1101,11 @@ Sentences the core produces, to show as they are:
   sign-in to return to"; "the sign-in settings are invalid".
 - From `connect` and `reauthorize`: "enter the account's Google address"; "That is a different
   Google account"; and any sentence a pass can end with.
-- From `provider`: "this account's OAuth client secret is not in the Keychain; enter it in
-  Settings"; "this calendar account's sign-in is not in the Keychain; sign in again".
+- As an account's `status_detail` when its secret is not in the Keychain: "the Google sign-in
+  client this account signed in with is not in this Mac's Keychain; set the client up again,
+  then sign in again"; "this calendar account's sign-in is not in this Mac's Keychain; sign in
+  again"; and for a password account "this calendar account's password is not in this Mac's
+  Keychain; enter it again".
 - From a pass: "Enable the CalDAV API in your Google Cloud project"; "Calendar access was not
   granted"; "the OAuth client id or secret was refused; check them in Settings"; "the calendar
   server refused the request"; "the calendar server is busy"; "the calendar server refused to
@@ -1231,9 +1246,9 @@ Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one bloc
 
 | Command | Does |
 | --- | --- |
-| `calendar_sync_overview` | The account kinds and presets, the vault's accounts with their calendars, state, last pass, next retry and whether a pass runs; the copy-of-a-vault flag with the core's sentence; the OAuth client's id; open conflicts; whether a sign-in waits. |
+| `calendar_sync_overview` | The account kinds and presets, the vault's accounts with their calendars, state, last pass, next retry, whether a pass runs and, for a Google account that waits to be signed in again, whether the client has to be set up first (`needs_client`); the copy-of-a-vault flag with the core's sentence; the OAuth client's id; open conflicts; whether a sign-in waits. |
 | `calendar_sync_connect_caldav` | `caldav::connect`. The password comes in once and goes to the Keychain. Calendars come switched off. |
-| `calendar_sync_update_password` | `caldav::update_password` for an account that needs one, then a pass. |
+| `calendar_sync_update_password` | `caldav::update_password` for an account that needs one (refused by the server, or not in this Mac's Keychain), then a pass. |
 | `calendar_sync_save_google_client`, `calendar_sync_forget_google_client` | The owner's OAuth client: `OAuthClient::from_file` or id and secret → `Google::save_client`; the id is kept in the app's settings (`calendar_sync_google_client_id`). Forgetting is refused while a Google account of the open vault uses it. |
 | `calendar_sync_sign_in_google`, `calendar_sync_cancel_sign_in`, `calendar_sync_reauthorize` | `begin_sign_in` → the host opens the address with the opener plugin's Rust API → `connect` or `reauthorize`. One sign-in at a time. |
 | `calendar_sync_preview` | `SyncEngine::preview` for named calendars: what a first pass would bring in. Writes nothing. |

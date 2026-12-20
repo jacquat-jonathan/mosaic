@@ -158,6 +158,9 @@ pub(crate) struct SyncAccountView {
     pub retry_at: Option<String>,
     /// A pass of this account is running now.
     pub running: bool,
+    /// The account waits to be signed in again, and the Google sign-in client that needs is
+    /// not in the Keychain: the client is set up first.
+    pub needs_client: bool,
     pub calendars: Vec<SyncCalendarView>,
 }
 
@@ -200,6 +203,7 @@ impl SyncAccountView {
             last_error: account.last_error,
             retry_at,
             running,
+            needs_client: false,
         }
     }
 }

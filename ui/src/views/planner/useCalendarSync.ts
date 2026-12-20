@@ -32,7 +32,7 @@ export function syncAttention(overview: SyncOverview | null): string[] {
   for (const account of overview.accounts) {
     if (account.status === "needs_credentials")
       out.push(
-        `“${account.name}” is not syncing: ${account.kind === "google" ? "it needs you to sign in again" : "it needs a new password"}.`,
+        `“${account.name}” is not syncing: ${account.kind === "google" ? "it needs you to sign in again" : "it needs your password"}.`,
       );
     for (const calendar of account.calendars)
       if (calendar.needs_confirmation)

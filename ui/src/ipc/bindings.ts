@@ -1508,6 +1508,11 @@ export type SyncAccountView = {
 	retry_at: string | null,
 	/**  A pass of this account is running now. */
 	running: boolean,
+	/**
+	 *  The account waits to be signed in again, and the Google sign-in client that needs is
+	 *  not in the Keychain: the client is set up first.
+	 */
+	needs_client: boolean,
 	calendars: SyncCalendarView[],
 };
 

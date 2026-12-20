@@ -6,8 +6,10 @@
 
 use super::fixtures::on_day;
 use super::{Bench, USER, as_google, block_on, connect_google, google_of, test_client, timed};
+use crate::calendar_subscriptions::SecretStore;
 use crate::calendar_sync::google::{
-    ConnectRequest, DIFFERENT_ACCOUNT, GoogleConfig, PrincipalSource, client_secret_id,
+    CLIENT_MISSING, ConnectRequest, DIFFERENT_ACCOUNT, GoogleConfig, PrincipalSource,
+    SIGN_IN_MISSING, client_secret_id,
 };
 use crate::calendar_sync::oauth::{PendingSignIn, TokenCache};
 use crate::calendar_sync::testing::{
@@ -1173,6 +1175,73 @@ fn connecting_an_account_a_second_time_that_fails_does_not_end_the_first_ones_si
     assert!(oauth.live_refresh_tokens().contains(&stored));
     oauth.expire_access_tokens();
     bench.sync();
+}
+
+#[test]
+fn a_sign_in_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and_no_wait() {
+    let bench = as_google(Bench::new);
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let oauth = bench.server.google();
+    let open = || {
+        bench
+            .google()
+            .open(&bench.planner, &account(&bench))
+            .unwrap()
+    };
+    assert!(open().is_some());
+    assert_eq!(bench.google().missing(&account(&bench)).unwrap(), None);
+
+    // The vault was opened on another Mac: neither the sign-in nor the client is in its Keychain.
+    bench.secrets.delete(&secret_id(&bench.account.id));
+    bench.secrets.delete(&client_secret_id(CLIENT_ID));
+    bench.server.take_requests();
+    let asked = oauth.requests().len();
+    assert!(open().is_none());
+    let waiting = account(&bench);
+    assert_eq!(waiting.status, SyncAccountStatus::NeedsCredentials);
+    // The client comes first: signing in again needs it.
+    assert_eq!(waiting.status_detail.as_deref(), Some(CLIENT_MISSING));
+    assert_eq!((waiting.failures, waiting.backoff_until), (0, None));
+    assert!(bench.server.requests().is_empty());
+    assert_eq!(oauth.requests().len(), asked);
+    // A sign-in can't start without the client, and says so.
+    assert_eq!(
+        bench
+            .google()
+            .begin_sign_in(CLIENT_ID)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string(),
+        crate::calendar_sync::oauth::SignInError::MissingClient.to_string()
+    );
+
+    // The client set up again: now it is the sign-in that is missing.
+    bench.google().save_client(&test_client()).unwrap();
+    assert_eq!(
+        bench.google().missing(&account(&bench)).unwrap(),
+        Some(SIGN_IN_MISSING)
+    );
+    // Signed in again: the same account with the same events, none of them twice.
+    block_on(
+        bench
+            .google()
+            .reauthorize(&bench.planner, agreed(&bench), &bench.account.id),
+    )
+    .unwrap();
+    assert_eq!(account(&bench).status, SyncAccountStatus::Active);
+    assert!(open().is_some());
+    bench.sync();
+    assert_eq!(bench.titles(), ["Alpha"]);
+    assert_eq!(bench.remote_titles("work"), ["Alpha"]);
+
+    // Only the sign-in gone, on an account that was syncing: it says which.
+    bench.secrets.delete(&secret_id(&bench.account.id));
+    assert!(open().is_none());
+    assert_eq!(
+        account(&bench).status_detail.as_deref(),
+        Some(SIGN_IN_MISSING)
+    );
 }
 
 #[test]

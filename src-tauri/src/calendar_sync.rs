@@ -541,8 +541,13 @@ pub(crate) fn calendar_sync_set_account_enabled(
     generation: String,
 ) -> CmdResult<SyncAccountView> {
     let workspace = state.get_for(&generation)?;
-    let account =
-        service::set_account_enabled(&workspace.planner, &shared(&app), &account_id, enabled)?;
+    let account = service::set_account_enabled(
+        &workspace.planner,
+        &backend()?,
+        &shared(&app),
+        &account_id,
+        enabled,
+    )?;
     if enabled {
         start(&app, &workspace, vec![account_id]);
     }

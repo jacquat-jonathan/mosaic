@@ -67,7 +67,9 @@ Links you click open in your browser.
   **Settings › Calendar accounts**. You see what a first sync would bring in before anything is
   imported, and choose which calendars sync. Changes go both ways; events with guests or organized
   by someone else stay read-only, and a sync that would delete a large part of a calendar stops and
-  asks first. Not yet tried against a real account: see [Connect a calendar](docs/CONNECT_A_CALENDAR.md).
+  asks first. Passwords and sign-ins stay in this Mac's Keychain, so a vault opened on another Mac
+  asks you to reconnect each account once (its calendars and events are kept, nothing is imported
+  twice). Not yet tried against a real account: see [Connect a calendar](docs/CONNECT_A_CALENDAR.md).
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
   folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text

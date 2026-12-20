@@ -16,6 +16,7 @@ import {
   accountView,
   calendarView,
   eventView,
+  googleClientReady,
   mockSyncConnect,
   mockSyncEdited,
   mockSyncLink,
@@ -31,7 +32,7 @@ const MISSING_CLIENT = "enter the OAuth client id and secret in Settings first";
 /** The one password the mock's servers refuse. */
 const WRONG_PASSWORD = "wrong";
 
-const googleClient = (): SyncGoogleClient => ({ client_id: M.syncGoogleClient, ready: !!M.syncGoogleClient });
+const googleClient = (): SyncGoogleClient => ({ client_id: M.syncGoogleClient, ready: googleClientReady() });
 
 /** Waits for the "browser" when the test hook holds sign-ins; else the person agreed at once. */
 function browser(): Promise<void> {
@@ -80,7 +81,7 @@ export const calendarSyncCommands = {
     if (account.kind !== "caldav") throw err("invalid", "this account doesn't sign in with a password");
     if (!password) throw err("invalid", "enter the new password");
     if (password === WRONG_PASSWORD) throw err("invalid", "the calendar server refused the sign-in");
-    Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null });
+    Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null, secret: true });
     mockSyncPass(account);
     syncChanged();
     return accountView(account);
@@ -98,6 +99,7 @@ export const calendarSyncCommands = {
     else throw err("invalid", MISSING_CLIENT);
     // Only the id is kept, as in the app's settings; the secret is looked at and dropped.
     M.syncGoogleClient = id;
+    M.syncGoogleClientSecret = true;
     syncChanged();
     return googleClient();
   },
@@ -108,6 +110,7 @@ export const calendarSyncCommands = {
         "a Google account in this vault signs in with this OAuth client; remove that account first, or replace the client instead",
       );
     M.syncGoogleClient = null;
+    M.syncGoogleClientSecret = false;
     syncChanged();
     return googleClient();
   },
@@ -116,7 +119,7 @@ export const calendarSyncCommands = {
     const user = address.trim();
     if (!user.includes("@") || /\s/.test(user)) throw err("invalid", "enter the account's Google address");
     if (M.sync.vaultCopy) throw err("invalid", VAULT_COPY);
-    if (!M.syncGoogleClient) throw err("invalid", MISSING_CLIENT);
+    if (!googleClientReady()) throw err("invalid", MISSING_CLIENT);
     await browser();
     const account = mockSyncConnect("google", name, user);
     syncChanged();
@@ -130,8 +133,10 @@ export const calendarSyncCommands = {
     const account = syncAccount(accountId);
     if (account.kind !== "google") throw err("invalid", "this is not a Google account");
     if (M.sync.vaultCopy) throw err("invalid", VAULT_COPY);
+    // A sign-in can't start without the client's secret: the browser is not opened.
+    if (!googleClientReady()) throw err("invalid", MISSING_CLIENT);
     await browser();
-    Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null });
+    Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null, secret: true });
     mockSyncPass(account);
     syncChanged();
     return accountView(account);

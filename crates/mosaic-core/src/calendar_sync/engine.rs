@@ -154,6 +154,44 @@ pub fn remove_account(
     Ok(())
 }
 
+/// Records that an account's secret is not in the Keychain: the account waits for credentials
+/// with `detail` as its sentence, as after a refused sign-in, so the person is led to enter them
+/// again. Nothing was asked of the server, so no failure is counted and no wait is set. An
+/// account that is switched off or waits for credentials already stays as it is.
+pub fn credentials_missing(
+    planner: &PlannerService,
+    account_id: &str,
+    detail: &str,
+) -> Result<SyncAccount> {
+    let at = stamp(Utc::now());
+    let mut store = planner.write_store()?;
+    let account = store.sync_account(account_id)?;
+    if !matches!(
+        account.status,
+        SyncAccountStatus::Active | SyncAccountStatus::NeedsSetup
+    ) {
+        return Ok(account);
+    }
+    let account = store.sync_set_account_status(
+        account_id,
+        SyncAccountStatus::NeedsCredentials,
+        Some(detail),
+        &at,
+    )?;
+    store.sync_write_log(
+        &at,
+        &LogEntry {
+            account_id: Some(account_id),
+            title: &account.name,
+            action: "account",
+            result: "failed",
+            detail: Some(detail),
+            ..LogEntry::default()
+        },
+    )?;
+    Ok(account)
+}
+
 /// What reading an account's items needs: the keys `default_timezone` and `own_addresses` of its
 /// settings, which every provider's connect step fills in.
 pub fn decode_context(account: &SyncAccount) -> DecodeContext {

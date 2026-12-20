@@ -30,7 +30,8 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
   after you change a synced event. **Sync now** asks at once, unless the server asked Mosaic
   to wait.
 - Passwords and sign-ins are stored in your macOS Keychain and nowhere else. They are not in
-  the vault, so another Mac needs to be connected again.
+  the vault, so a vault opened on another Mac has its accounts but not their passwords: see
+  [On another Mac](#on-another-mac-or-when-the-keychain-entry-is-gone).
 - AI apps connected to Mosaic can't connect, remove or sync accounts, and can't confirm
   deletions.
 
@@ -46,7 +47,7 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
    choose **Sync**.
 
 If Apple later revokes the app-specific password (it does when you change your Apple Account
-password), the account shows **Needs a new password**: make a new one and choose
+password), the account shows **Needs your password**: make a new one and choose
 **Reconnect**.
 
 ## Fastmail, Nextcloud and other CalDAV servers
@@ -113,6 +114,34 @@ A vault that was copied, or restored from a backup, lists the accounts of the or
 syncs nothing, so that two copies can't both send their changes. Choose **Sync from this
 copy** in Settings › Calendar accounts when this copy is the one to keep in step, and enter
 the password or sign in again if this Mac doesn't have it.
+
+## On another Mac, or when the Keychain entry is gone
+
+The vault holds the accounts, their calendars and which events belong to them. It does not
+hold a password, a Google sign-in or the secret of your Google sign-in client: those are in
+the Keychain of the Mac where you entered them. When Mosaic finds none for an account (the
+vault was opened on another Mac, the Mac was set up again, or the entry was deleted in
+Keychain Access), it asks nothing of the calendar server and shows the account as waiting for
+you. Nothing is retried, counted as a failure or deleted meanwhile; changes you make in Mosaic
+wait.
+
+- A **CalDAV** account (iCloud, Fastmail, Nextcloud) shows **Needs your password** with "This
+  calendar account's password is not in this Mac's Keychain; enter it again." Choose
+  **Reconnect** and enter an app password: the one you used, or a new one made as above.
+- A **Google** account shows **Needs you to sign in again**. If the secret of your sign-in
+  client is missing too, **Reconnect** first asks for the client's file again (the JSON file
+  you downloaded; if you no longer have it, make a new **Desktop app** client in the same
+  Google Cloud project), then opens the browser to sign in. **Settings › Calendar accounts ›
+  Google sign-in client › Set up the client again…** does the first half on its own.
+
+Reconnecting keeps the account as it is: the same calendars are switched on, the events that
+were synced stay the same events, and nothing is imported a second time. A vault that was
+copied rather than moved also has to be chosen first: see
+[A copied or restored vault](#a-copied-or-restored-vault).
+
+Mosaic can't tell an entry that is missing from one macOS refused to let it read (when you
+answered **Deny** to the Keychain's question, say): both show as above, and entering the
+password or signing in again is the way back in either case.
 
 ## When something looks wrong
 

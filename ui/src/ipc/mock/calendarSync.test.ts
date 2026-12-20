@@ -5,7 +5,15 @@ import { api } from "../api";
 import { calendarSync, onCalendarSyncChanged } from "../calendarSync";
 import { mockCommands, mockInvoke, resetMock } from "../mock";
 import type { CreatePlannerEvent, PlannerEvent } from "../types";
-import { ACCESS_NOT_CONFIRMED, GUARD_CHANGED, SIGN_IN_WAITING, VAULT_COPY } from "./calendarSync";
+import {
+  ACCESS_NOT_CONFIRMED,
+  CLIENT_MISSING,
+  GUARD_CHANGED,
+  PASSWORD_MISSING,
+  SIGN_IN_MISSING,
+  SIGN_IN_WAITING,
+  VAULT_COPY,
+} from "./calendarSync";
 import { M } from "./state";
 import { useVault } from "../../state/vault";
 
@@ -99,6 +107,51 @@ describe("accounts", () => {
     );
     await refuses(mockCommands.calendarSyncOverview("999"), "stale_session");
     expect((await calendarSync.overview()).accounts).toEqual([]);
+  });
+
+  test("a secret that is not in the Keychain asks for it again, with no wait and nothing imported twice", async () => {
+    const account = await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    const before = (await events()).map((item) => item.id);
+    await hook("keychain_lost");
+    expect(await calendarSync.now(account.id)).toEqual({ started: [account.id], queued: [] });
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({
+      status: "needs_credentials",
+      status_detail: PASSWORD_MISSING,
+      retry_at: null,
+      last_error: null,
+      needs_client: false,
+    });
+    expect(await calendarSync.preview(account.id, [])).toMatchObject({
+      dry_run: true,
+      outcome: { kind: "needs_credentials" },
+      calendars: [],
+    });
+    expect(await calendarSync.updatePassword(account.id, PASSWORD)).toMatchObject({ status: "active" });
+    expect((await events()).map((item) => item.id)).toEqual(before);
+    expect(JSON.stringify(M.sync)).not.toContain(PASSWORD);
+
+    // A Google account: the client first, then the sign-in.
+    await calendarSync.saveGoogleClient({ clientId: "test-client-id", clientSecret: CLIENT_SECRET });
+    const google = await calendarSync.signInGoogle({ name: "Google", address: "ada@example.com", timezone: "UTC" });
+    await hook("keychain_lost");
+    await calendarSync.now(google.id);
+    const waiting = () => calendarSync.overview().then((overview) => overview.accounts[1]);
+    expect(await waiting()).toMatchObject({
+      status: "needs_credentials",
+      status_detail: CLIENT_MISSING,
+      needs_client: true,
+    });
+    expect((await calendarSync.overview()).google_client).toEqual({ client_id: "test-client-id", ready: false });
+    await refuses(calendarSync.reauthorize(google.id), "invalid", /^enter the OAuth client id and secret/);
+    await calendarSync.saveGoogleClient({ clientId: "test-client-id", clientSecret: CLIENT_SECRET });
+    expect(await waiting()).toMatchObject({ status: "needs_credentials", needs_client: false });
+    expect(await calendarSync.reauthorize(google.id)).toMatchObject({ status: "active", needs_client: false });
+    // Only the sign-in gone: the account says which.
+    M.sync.accounts[1].secret = false;
+    await calendarSync.now(google.id);
+    expect(await waiting()).toMatchObject({ status_detail: SIGN_IN_MISSING, needs_client: false });
+    expect(JSON.stringify(M.sync) + JSON.stringify(await calendarSync.overview())).not.toContain(CLIENT_SECRET);
   });
 
   test("a new password is checked, and resumes an account that needed one", async () => {

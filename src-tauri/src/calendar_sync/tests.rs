@@ -601,7 +601,9 @@ fn a_change_made_in_mosaic_names_its_account_for_a_pass() {
 
     // A paused account is not asked, whatever waits.
     service::create_event(planner, new_event("Later"), &calendar.id).unwrap();
-    let paused = service::set_account_enabled(planner, &bench.shared, &account.id, false).unwrap();
+    let paused =
+        service::set_account_enabled(planner, &bench.backend, &bench.shared, &account.id, false)
+            .unwrap();
     assert_eq!(paused.status, SyncAccountStatus::Disabled);
     assert!(service::outbound_accounts(planner, &bench.shared).is_empty());
     assert!(service::due_accounts(planner, &bench.shared).is_empty());
@@ -609,10 +611,14 @@ fn a_change_made_in_mosaic_names_its_account_for_a_pass() {
     bench.server.take_requests();
     assert_eq!(*outcome(&bench.sync(&account.id)[0]), SyncOutcome::Disabled);
     assert!(bench.server.take_requests().is_empty());
-    let resumed = service::set_account_enabled(planner, &bench.shared, &account.id, true).unwrap();
+    let resumed =
+        service::set_account_enabled(planner, &bench.backend, &bench.shared, &account.id, true)
+            .unwrap();
     assert_eq!(resumed.status, SyncAccountStatus::Active);
     // Resuming one that is not paused changes nothing.
-    let same = service::set_account_enabled(planner, &bench.shared, &account.id, true).unwrap();
+    let same =
+        service::set_account_enabled(planner, &bench.backend, &bench.shared, &account.id, true)
+            .unwrap();
     assert_eq!(same.status, SyncAccountStatus::Active);
     bench.sync(&account.id);
     assert_eq!(bench.server.names("work").len(), 4);
@@ -764,6 +770,69 @@ fn a_refused_password_pauses_the_account_until_a_new_one_is_saved() {
         SyncOutcome::Completed
     );
     assert!(!bench.sent_to_the_webview().contains(new_password));
+}
+
+#[test]
+fn a_vault_whose_keychain_is_empty_asks_for_the_password_again_and_imports_nothing_twice() {
+    let (bench, account) = Bench::synced(3);
+    let titles = bench.titles();
+    assert_eq!(titles.len(), 3);
+    // The vault on another Mac, or the Keychain entry removed: no secret at all.
+    bench.backend.secrets.0.lock().unwrap().clear();
+    bench.server.take_requests();
+    let ends = bench.sync(&account.id);
+    assert_eq!(ends.len(), 1);
+    assert_eq!(*outcome(&ends[0]), SyncOutcome::NeedsCredentials);
+    // Nothing was asked of the server, and nothing waits or counts as a failure.
+    assert!(bench.server.take_requests().is_empty());
+    let shown = bench.account(&account.id);
+    assert_eq!(shown.status, SyncAccountStatus::NeedsCredentials);
+    assert_eq!(
+        shown.status_detail.as_deref(),
+        Some(caldav::PASSWORD_MISSING)
+    );
+    assert_eq!(
+        (shown.retry_at, shown.last_error, shown.needs_client),
+        (None, None, false)
+    );
+    let stored = bench.planner().sync_accounts().unwrap().remove(0);
+    assert_eq!((stored.failures, stored.backoff_until), (0, None));
+    assert!(service::due_accounts(bench.planner(), &bench.shared).is_empty());
+    // Looking at what a pass would do asks nothing either.
+    let (dry, _) = service::preview(
+        bench.planner(),
+        &bench.backend,
+        &bench.shared,
+        &account.id,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        (dry.dry_run, dry.outcome),
+        (true, SyncOutcome::NeedsCredentials)
+    );
+    assert!(bench.server.take_requests().is_empty());
+
+    // Reconnect: the password entered again. The same account, calendars and events.
+    let again = service::update_password(
+        bench.planner(),
+        &bench.backend,
+        &bench.shared,
+        &account.id,
+        PASSWORD,
+    )
+    .unwrap();
+    assert_eq!(
+        (again.id.as_str(), again.status, again.status_detail),
+        (account.id.as_str(), SyncAccountStatus::Active, None)
+    );
+    assert_eq!(
+        *outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Completed
+    );
+    assert_eq!(bench.titles(), titles);
+    assert_eq!(bench.overview().accounts.len(), 1);
+    assert_eq!(bench.account(&account.id).calendars[0].events, 3);
 }
 
 #[test]
@@ -932,6 +1001,7 @@ fn calendars_conflicts_and_events_that_are_not_there_are_refused() {
         )),
         message(service::set_account_enabled(
             planner,
+            &bench.backend,
             &bench.shared,
             "nobody",
             true,
@@ -1386,6 +1456,104 @@ fn signing_a_google_account_in_again_keeps_it_and_is_refused_for_other_accounts(
         SyncOutcome::Completed
     );
     assert_eq!(bench.titles(), ["Event 00", "Event 01"]);
+}
+
+#[test]
+fn a_google_account_whose_keychain_is_empty_is_led_to_the_client_and_then_to_the_sign_in() {
+    let bench = Bench::google(2);
+    let account = bench.sign_in();
+    let work = account
+        .calendars
+        .iter()
+        .find(|calendar| calendar.name == "Work")
+        .unwrap();
+    service::set_calendar(bench.planner(), &work.id, Some(true), None).unwrap();
+    bench.sync(&account.id);
+    let titles = bench.titles();
+    assert_eq!(titles, ["Event 00", "Event 01"]);
+    assert!(!bench.account(&account.id).needs_client);
+    let again = |person: Person| {
+        service::reauthorize(
+            bench.planner(),
+            &bench.backend,
+            &bench.shared,
+            &bench.browser(person),
+            &account.id,
+        )
+    };
+
+    // The vault on another Mac: neither the sign-in nor the client's secret is in its Keychain.
+    bench.backend.secrets.0.lock().unwrap().clear();
+    let oauth = bench.server.google();
+    bench.server.take_requests();
+    let asked = oauth.requests().len();
+    assert_eq!(
+        *outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::NeedsCredentials
+    );
+    assert!(bench.server.take_requests().is_empty());
+    assert_eq!(oauth.requests().len(), asked);
+    let shown = bench.account(&account.id);
+    assert_eq!(shown.status, SyncAccountStatus::NeedsCredentials);
+    assert_eq!(shown.status_detail.as_deref(), Some(google::CLIENT_MISSING));
+    assert_eq!((shown.retry_at, shown.needs_client), (None, true));
+    assert!(!bench.overview().google_client.ready);
+    // Signing in again can't start yet, and says what is needed; the browser is not opened.
+    let browser = bench.browser(Person::Agrees);
+    assert_eq!(
+        message(service::reauthorize(
+            bench.planner(),
+            &bench.backend,
+            &bench.shared,
+            &browser,
+            &account.id,
+        )),
+        "enter the OAuth client id and secret in Settings first"
+    );
+    assert!(browser.opened.lock().unwrap().is_empty());
+    assert!(!bench.shared.running(&account.id));
+
+    // The client set up again, then the sign-in: the same account with the same events.
+    service::save_google_client(&bench.backend, Some(&client_file()), None, None).unwrap();
+    assert!(!bench.account(&account.id).needs_client);
+    let signed = again(Person::Agrees).unwrap();
+    assert_eq!(
+        (signed.id.as_str(), signed.status, signed.needs_client),
+        (account.id.as_str(), SyncAccountStatus::Active, false)
+    );
+    assert_eq!(
+        *outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Completed
+    );
+    assert_eq!(bench.titles(), titles);
+    assert_eq!(bench.overview().accounts.len(), 1);
+
+    // Only the sign-in gone: the client is there, so Reconnect goes straight to the browser.
+    bench
+        .backend
+        .secrets
+        .0
+        .lock()
+        .unwrap()
+        .remove(&mosaic_core::calendar_sync::secret_id(&account.id));
+    bench
+        .backend
+        .tokens
+        .forget(&mosaic_core::calendar_sync::secret_id(&account.id));
+    assert_eq!(
+        *outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::NeedsCredentials
+    );
+    let shown = bench.account(&account.id);
+    assert_eq!(
+        (shown.status_detail.as_deref(), shown.needs_client),
+        (Some(google::SIGN_IN_MISSING), false)
+    );
+    assert_eq!(
+        again(Person::Agrees).unwrap().status,
+        SyncAccountStatus::Active
+    );
+    assert_eq!(bench.titles(), titles);
 }
 
 #[test]

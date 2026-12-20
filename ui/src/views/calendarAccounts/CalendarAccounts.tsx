@@ -41,6 +41,8 @@ type Asking =
   | { kind: "remove"; account: SyncAccountView }
   | { kind: "password"; account: SyncAccountView }
   | { kind: "reauthorize"; account: SyncAccountView }
+  // The Google sign-in client is entered again: for an account that waits for it, or on its own.
+  | { kind: "client"; account: SyncAccountView | null }
   // The report the person is looking at: its calendar, and the time and count that name it.
   | { kind: "guard"; calendar: string; at: string; deletions: number }
   | { kind: "enable"; calendar: SyncCalendarView; report: SyncReport | null };
@@ -137,9 +139,11 @@ export default function CalendarAccounts() {
       }
     });
   };
-  const reconnect = (account: SyncAccountView) => {
-    if (account.kind !== "google") return ask({ kind: "password", account });
-    ask({ kind: "reauthorize", account });
+  const reconnect = (account: SyncAccountView, from?: HTMLElement | null) => {
+    if (account.kind !== "google") return ask({ kind: "password", account }, from);
+    // Signing in again needs the client: when this Mac's Keychain doesn't have it, it comes first.
+    if (account.needs_client) return ask({ kind: "client", account }, from);
+    ask({ kind: "reauthorize", account }, from);
     void run(() => calendarSync.reauthorize(account.id)).then(() => {
       if (current()) setAsking((open) => (open?.kind === "reauthorize" ? null : open));
     });
@@ -406,8 +410,13 @@ export default function CalendarAccounts() {
             Client id <code>{overview.google_client.client_id}</code>.{" "}
             {overview.google_client.ready
               ? "Its secret is in your Keychain."
-              : "Its secret is not in your Keychain: add a Google account to enter the client again."}
+              : "Its secret is not in this Mac's Keychain. Google accounts can't sign in until you set the client up again."}
           </p>
+          {!overview.google_client.ready && (
+            <Button variant="secondary" disabled={busy} onClick={() => ask({ kind: "client", account: null })}>
+              Set up the client again…
+            </Button>
+          )}
           <Button disabled={busy} onClick={() => void run(() => calendarSync.forgetGoogleClient())}>
             Forget this client
           </Button>
@@ -447,6 +456,23 @@ export default function CalendarAccounts() {
 
       {asking?.kind === "add" && overview && (
         <AddAccountDialog overview={overview} onClose={close} onChanged={load} returnFocusRef={opener} />
+      )}
+      {asking?.kind === "client" && overview && (
+        <AddAccountDialog
+          overview={overview}
+          clientOnly={{
+            account: asking.account?.name ?? null,
+            onReady: () => {
+              const { account } = asking;
+              close();
+              // The client is there now: on to the sign-in the account was waiting for.
+              if (account) reconnect({ ...account, needs_client: false }, opener.current);
+            },
+          }}
+          onClose={close}
+          onChanged={load}
+          returnFocusRef={opener}
+        />
       )}
       {asking?.kind === "enable" && (
         <Dialog
@@ -558,8 +584,8 @@ export default function CalendarAccounts() {
       {asking?.kind === "password" && (
         <Dialog
           open
-          title={`New password for ${asking.account.name}`}
-          description="The calendar server refused the stored password. Enter a new app password; it goes to your Keychain."
+          title={`Password for ${asking.account.name}`}
+          description={`${sentence(asking.account.status_detail ?? "the calendar server refused the sign-in")} The app password you enter goes to your macOS Keychain; the account's calendars and events stay as they are.`}
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}

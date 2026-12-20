@@ -32,6 +32,11 @@ pub const PROVIDER: &str = "google";
 
 /// What the account says after signing in with another Google account than its own.
 pub const DIFFERENT_ACCOUNT: &str = "That is a different Google account";
+/// The sentence of an account whose refresh token is not in the Keychain.
+pub const SIGN_IN_MISSING: &str =
+    "this calendar account's sign-in is not in this Mac's Keychain; sign in again";
+/// The sentence of an account whose OAuth client's secret is not in the Keychain.
+pub const CLIENT_MISSING: &str = "the Google sign-in client this account signed in with is not in this Mac's Keychain; set the client up again, then sign in again";
 
 /// How Google words its refusals, as far as its documentation of other APIs suggests. A reason
 /// that is not in these lists falls to the careful default: the pass stops and waits.
@@ -547,20 +552,46 @@ impl<'a, S: SecretStore> Google<'a, S> {
         planner.sync_set_account_status(account_id, SyncAccountStatus::Active, None)
     }
 
+    /// What of an account's sign-in is not in the Keychain, as the sentence to show: the secret
+    /// of the client it signed in with ([`CLIENT_MISSING`]) before its own sign-in
+    /// ([`SIGN_IN_MISSING`]), since signing in again needs the client first.
+    pub fn missing(&self, account: &SyncAccount) -> Result<Option<&'static str>> {
+        let config = GoogleConfig::of(account)?;
+        Ok(if !self.has_client(&config.client_id) {
+            Some(CLIENT_MISSING)
+        } else if self.secrets.get(&secret_id(&account.id)).is_err() {
+            Some(SIGN_IN_MISSING)
+        } else {
+            None
+        })
+    }
+
+    /// [`Google::provider`] for a pass. `None`: the account's sign-in or its client's secret is
+    /// not in the Keychain (the vault came to another Mac, or the entry was removed), so no
+    /// token can be asked for. The account then waits for credentials with the sentence of
+    /// [`Google::missing`], and [`Google::reauthorize`] brings it back with its calendars and
+    /// events as they are.
+    pub fn open(
+        &self,
+        planner: &PlannerService,
+        account: &SyncAccount,
+    ) -> Result<Option<CalDavProvider<OAuthBearer<'a, S>>>> {
+        if let Some(detail) = self.missing(account)? {
+            engine::credentials_missing(planner, &account.id, detail)?;
+            return Ok(None);
+        }
+        self.provider(account).map(Some)
+    }
+
     /// The provider for a stored Google account. Its refresh token and its client's secret are
     /// read from the Keychain when a token is needed, never from the planner.
     pub fn provider(&self, account: &SyncAccount) -> Result<CalDavProvider<OAuthBearer<'a, S>>> {
         let config = GoogleConfig::of(account)?;
-        let client = self.client(&config.client_id).map_err(|_| {
-            Error::Invalid(
-                "this account's OAuth client secret is not in the Keychain; enter it in Settings"
-                    .into(),
-            )
-        })?;
+        let client = self
+            .client(&config.client_id)
+            .map_err(|_| Error::Invalid(CLIENT_MISSING.into()))?;
         if self.secrets.get(&secret_id(&account.id)).is_err() {
-            return Err(Error::Invalid(
-                "this calendar account's sign-in is not in the Keychain; sign in again".into(),
-            ));
+            return Err(Error::Invalid(SIGN_IN_MISSING.into()));
         }
         CalDavProvider::exact(
             self.network.clone(),

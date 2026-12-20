@@ -25,6 +25,11 @@ export const VAULT_COPY =
 /** The core's answer to a confirmation of deletions that are no longer the ones waiting (`planner::GUARD_CHANGED`). */
 export const GUARD_CHANGED =
   "the deletions waiting for this calendar changed since they were shown; nothing was deleted, look at them again";
+/** The core's sentences for an account whose secret is not in the Keychain (`caldav::PASSWORD_MISSING`, `google::SIGN_IN_MISSING`, `google::CLIENT_MISSING`). */
+export const PASSWORD_MISSING = "this calendar account's password is not in this Mac's Keychain; enter it again";
+export const SIGN_IN_MISSING = "this calendar account's sign-in is not in this Mac's Keychain; sign in again";
+export const CLIENT_MISSING =
+  "the Google sign-in client this account signed in with is not in this Mac's Keychain; set the client up again, then sign in again";
 export const SIGN_IN_WAITING = "a sign-in is already waiting in the browser; finish it or cancel it first";
 export const ACCESS_NOT_CONFIRMED =
   "The account was removed from Mosaic, but Google didn't confirm that Mosaic's access ended. You can remove Mosaic's access in your Google account, under Security, in the list of third-party apps with access.";
@@ -176,6 +181,7 @@ export function mockSyncConnect(kind: "caldav" | "google", name: string, user: s
     last_error: null,
     retry_at: null,
     calendars,
+    secret: true,
   };
   M.sync.accounts.push(account);
   return account;
@@ -205,9 +211,34 @@ export function calendarView(calendar: MockSyncCalendar): SyncCalendarView {
   });
 }
 
+/** Whether a Google sign-in can start: the client's id is known and its secret is "in the Keychain". */
+export const googleClientReady = () => !!M.syncGoogleClient && M.syncGoogleClientSecret;
+
 export function accountView(account: MockSyncAccount): SyncAccountView {
-  const { calendars, ...rest } = account;
-  return { ...structuredClone(rest), running: false, calendars: calendars.map(calendarView) };
+  const { calendars, secret: _secret, ...rest } = account;
+  return {
+    ...structuredClone(rest),
+    running: false,
+    // Asked only of an account that waits to be signed in again, as in the host.
+    needs_client: account.kind === "google" && account.status === "needs_credentials" && !googleClientReady(),
+    calendars: calendars.map(calendarView),
+  };
+}
+
+/**
+ * What the host does before a pass when the account's secret is not in the Keychain: the account
+ * waits for credentials with the core's sentence, nothing is asked of the server, and no failure
+ * or wait is recorded. `true`: the pass does not run.
+ */
+function withoutSecret(account: MockSyncAccount): boolean {
+  const clientGone = account.kind === "google" && !googleClientReady();
+  if (account.secret && !clientGone) return false;
+  if (account.status === "active" || account.status === "needs_setup")
+    Object.assign(account, {
+      status: "needs_credentials",
+      status_detail: account.kind !== "google" ? PASSWORD_MISSING : clientGone ? CLIENT_MISSING : SIGN_IN_MISSING,
+    });
+  return true;
 }
 
 function readOnly(link: MockSyncLink): ReadOnlyReason | null {
@@ -333,6 +364,13 @@ function additions(calendar: MockSyncCalendar): SyncChange[] {
 export function mockSyncPreview(account: MockSyncAccount, calendarIds: string[]): SyncReport {
   for (const id of calendarIds)
     if (!account.calendars.some((calendar) => calendar.id === id)) throw err("not_found", `not found: calendar ${id}`);
+  if (withoutSecret(account))
+    return {
+      account_id: account.id,
+      dry_run: true,
+      outcome: { kind: account.status === "disabled" ? "disabled" : "needs_credentials" },
+      calendars: [],
+    };
   return {
     account_id: account.id,
     dry_run: true,
@@ -351,6 +389,7 @@ export function mockSyncPreview(account: MockSyncAccount, calendarIds: string[])
 
 /** One pass of an account, and the one more the app runs right after a calendar's first. */
 export function mockSyncPass(account: MockSyncAccount) {
+  if (withoutSecret(account)) return;
   if (M.sync.vaultCopy || account.status === "disabled" || account.status === "needs_credentials") return;
   if (account.retry_at && Date.parse(account.retry_at) > Date.now()) return;
   const at = plannerNow();
@@ -515,8 +554,9 @@ export function mockSyncWritable(calendar: MockSyncCalendar) {
  * Test and demo hook (`mockInvoke("mock_calendar_sync", …)`): plays what happens outside Mosaic.
  * `server_removes`: the server loses `count` events of a calendar. `server_edits`: the server's
  * copy of an event gets another title. `refuse_create`: the server refused a new event for good.
- * `account` / `calendar`: sets fields of one (a status, a retry time, a flag). `vault_copy`,
- * `hold_sign_in`, `finish_sign_in`: as named.
+ * `account` / `calendar`: sets fields of one (a status, a retry time, a flag). `keychain_lost`: no
+ * secret is in the Keychain any more (the vault on another Mac). `vault_copy`, `hold_sign_in`,
+ * `finish_sign_in`: as named.
  */
 export function mockCalendarSync(a: Record<string, unknown>): unknown {
   const calendarNamed = (name: unknown) => {
@@ -563,6 +603,12 @@ export function mockCalendarSync(a: Record<string, unknown>): unknown {
       return null;
     case "vault_copy":
       M.sync.vaultCopy = a.value !== false;
+      syncChanged();
+      return null;
+    case "keychain_lost":
+      // The vault on another Mac: no account's secret and no client's secret is there.
+      for (const account of M.sync.accounts) account.secret = false;
+      M.syncGoogleClientSecret = false;
       syncChanged();
       return null;
     case "hold_sign_in":

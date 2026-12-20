@@ -114,8 +114,9 @@ pub(crate) struct SyncShared {
     scheduler: Mutex<Scheduler>,
     /// The sign-in that waits for the browser, to cancel it.
     sign_in: Mutex<Option<Cancel>>,
-    /// Why the last pass of an account could not even start (its secret is not in the
-    /// Keychain, say). The engine records every other failure with the account itself.
+    /// Why the last pass of an account could not even start (its stored settings can't be
+    /// read, say). The engine records every other failure with the account itself, and the
+    /// core a secret that is not in the Keychain.
     errors: Mutex<HashMap<String, String>>,
 }
 
@@ -167,15 +168,23 @@ fn account(planner: &PlannerService, id: &str) -> CmdResult<SyncAccount> {
         .ok_or_else(|| Error::NotFound(format!("calendar account {id}")))
 }
 
-fn view(
+fn view<S: SecretStore>(
     planner: &PlannerService,
+    backend: &Backend<S>,
     shared: &SyncShared,
     account: SyncAccount,
 ) -> CmdResult<SyncAccountView> {
     let calendars = planner.sync_calendars(Some(&account.id))?;
     let running = shared.running(&account.id);
     let error = lock(&shared.errors).get(&account.id).cloned();
+    // Asked of the Keychain only for an account that waits to be signed in again.
+    let needs_client = account.status == SyncAccountStatus::NeedsCredentials
+        && google::GoogleConfig::of(&account).is_ok_and(|config| {
+            let client = backend.google_client_id().unwrap_or(config.client_id);
+            !backend.google().has_client(&client)
+        });
     let mut view = SyncAccountView::new(account, calendars, running, Utc::now());
+    view.needs_client = needs_client;
     if let Some(error) = error {
         view.last_error = Some(error);
     }
@@ -191,7 +200,7 @@ pub(crate) fn overview<S: SecretStore>(
     let accounts = planner
         .sync_accounts()?
         .into_iter()
-        .map(|account| view(planner, shared, account))
+        .map(|account| view(planner, backend, shared, account))
         .collect::<CmdResult<Vec<_>>>()?;
     Ok(SyncOverview {
         kinds: kinds(),
@@ -231,16 +240,40 @@ fn run<S: SecretStore>(
 ) -> CmdResult<SyncReport> {
     match account.provider.as_str() {
         caldav::PROVIDER => {
-            let provider = caldav::provider(account, &backend.secrets, backend.network.clone())?;
-            wait(run_with(planner, &provider, &account.id, run))
+            match caldav::open(planner, account, &backend.secrets, backend.network.clone())? {
+                Some(provider) => wait(run_with(planner, &provider, &account.id, run)),
+                None => without_secret(planner, &account.id, run),
+            }
         }
         google::PROVIDER => {
             let google = backend.google();
-            let provider = google.provider(account)?;
-            wait(run_with(planner, &provider, &account.id, run))
+            match google.open(planner, account)? {
+                Some(provider) => wait(run_with(planner, &provider, &account.id, run)),
+                None => without_secret(planner, &account.id, run),
+            }
         }
         _ => Err(invalid(UNKNOWN_KIND)),
     }
+}
+
+/// How a pass ends for an account whose secret is not in the Keychain: as the engine ends it
+/// for an account that waits for credentials (the core has just made it one) or is switched
+/// off. Nothing was asked of the server.
+fn without_secret(
+    planner: &PlannerService,
+    account_id: &str,
+    run: &Run<'_>,
+) -> CmdResult<SyncReport> {
+    let outcome = match account(planner, account_id)?.status {
+        SyncAccountStatus::Disabled => SyncOutcome::Disabled,
+        _ => SyncOutcome::NeedsCredentials,
+    };
+    Ok(SyncReport {
+        account_id: account_id.to_string(),
+        dry_run: matches!(run, Run::Preview(_)),
+        outcome,
+        calendars: Vec::new(),
+    })
 }
 
 /// How one pass of an account ended, for whoever shows it.
@@ -445,7 +478,7 @@ pub(crate) fn connect_caldav<S: SecretStore>(
         backend.network.clone(),
         request,
     ))?;
-    view(planner, shared, account)
+    view(planner, backend, shared, account)
 }
 
 /// Saves a new password for a CalDAV account the server refused, and lets it sync again.
@@ -476,7 +509,7 @@ pub(crate) fn update_password<S: SecretStore>(
     // A pass asked for meanwhile is not owed: the caller starts one for the new password.
     shared.release(account_id);
     lock(&shared.errors).remove(account_id);
-    view(planner, shared, updated?)
+    view(planner, backend, shared, updated?)
 }
 
 /// Keeps the owner's Google OAuth client: from the file Google lets them download, or from the
@@ -588,7 +621,7 @@ pub(crate) fn sign_in_google<S: SecretStore>(
     let (account, _) = signed_in(backend, shared, browser, &client_id, |google, sign_in| {
         wait(google.connect(planner, sign_in, request))
     })?;
-    view(planner, shared, account)
+    view(planner, backend, shared, account)
 }
 
 /// Signs a Google account in again, keeping its calendars and events. Another Google account
@@ -616,7 +649,7 @@ pub(crate) fn reauthorize<S: SecretStore>(
     shared.release(account_id);
     let account = done?;
     lock(&shared.errors).remove(account_id);
-    view(planner, shared, account)
+    view(planner, backend, shared, account)
 }
 
 /// Switches a calendar on or off, or read-only in Mosaic.
@@ -654,8 +687,9 @@ pub(crate) fn relist_calendar(
 }
 
 /// Pauses an account, or lets a paused one sync again.
-pub(crate) fn set_account_enabled(
+pub(crate) fn set_account_enabled<S: SecretStore>(
     planner: &PlannerService,
+    backend: &Backend<S>,
     shared: &SyncShared,
     account_id: &str,
     enabled: bool,
@@ -665,10 +699,10 @@ pub(crate) fn set_account_enabled(
         (false, _) => SyncAccountStatus::Disabled,
         (true, SyncAccountStatus::Disabled) => SyncAccountStatus::Active,
         // Not paused: there is nothing to resume, and a refused sign-in stays refused.
-        (true, _) => return view(planner, shared, account),
+        (true, _) => return view(planner, backend, shared, account),
     };
     let account = planner.sync_set_account_status(account_id, status, None)?;
-    view(planner, shared, account)
+    view(planner, backend, shared, account)
 }
 
 /// Removes an account from Mosaic: its events stay as local events, or go to Mosaic's Trash.

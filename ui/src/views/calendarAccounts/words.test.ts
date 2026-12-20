@@ -23,6 +23,7 @@ const account = (over: Partial<SyncAccountView> = {}): SyncAccountView => ({
   last_error: null,
   retry_at: null,
   running: false,
+  needs_client: false,
   calendars: [],
   ...over,
 });
@@ -64,7 +65,7 @@ test("an account's state is said in a few words with what to expect", () => {
   expect(accountStatus(account({ running: true }))).toEqual({ label: "Syncing…", detail: "", tone: "neutral" });
   expect(accountStatus(account({ status: "disabled" })).label).toBe("Paused");
   expect(accountStatus(account({ status: "needs_credentials" }))).toMatchObject({
-    label: "Needs a new password",
+    label: "Needs your password",
     detail: "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
     tone: "warning",
   });
@@ -115,7 +116,7 @@ test("an account whose calendar waits for a decision is not called up to date", 
   // What stops the whole account is said first.
   expect(
     accountStatus(account({ status: "needs_credentials", calendars: [calendar({ needs_confirmation: trip })] })).label,
-  ).toBe("Needs a new password");
+  ).toBe("Needs your password");
 });
 
 test("a calendar's state is one sentence, the most pressing first", () => {

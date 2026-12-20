@@ -37,11 +37,17 @@ const GOOGLE_STEPS = [
  */
 export function AddAccountDialog({
   overview,
+  clientOnly,
   onClose,
   onChanged,
   returnFocusRef,
 }: {
   overview: SyncOverview;
+  /**
+   * Only the Google sign-in client is entered (again): this Mac's Keychain doesn't have it.
+   * `account` names the account that waits for it; `onReady` is called once it is saved.
+   */
+  clientOnly?: { account: string | null; onReady(): void };
   onClose(): void;
   onChanged(): Promise<void>;
   returnFocusRef?: RefObject<HTMLElement | null>;
@@ -50,7 +56,7 @@ export function AddAccountDialog({
   const live = useRef(true),
     first = useRef<HTMLButtonElement>(null),
     waiting = useRef(false);
-  const [step, setStep] = useState<Step>({ at: "kind" }),
+  const [step, setStep] = useState<Step>(clientOnly ? { at: "client" } : { at: "kind" }),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null),
     [clientReady, setClientReady] = useState(overview.google_client.ready);
@@ -124,7 +130,11 @@ export function AddAccountDialog({
       if (!live.current) return;
       setClientId("");
       setClientReady(saved.ready);
-      if (saved.ready) setStep({ at: "google" });
+      if (!saved.ready) return;
+      if (clientOnly) {
+        await onChanged();
+        if (live.current) clientOnly.onReady();
+      } else setStep({ at: "google" });
     });
   };
   const signIn = () =>
@@ -260,19 +270,29 @@ export function AddAccountDialog({
       </>
     );
   } else if (step.at === "client") {
-    title = "Set up Google sign-in";
-    description =
-      "Mosaic has no Google client of its own. You make one, once, in your own Google Cloud project, and give Mosaic its file.";
+    title = clientOnly ? "Set up the Google sign-in client again" : "Set up Google sign-in";
+    description = clientOnly
+      ? `This Mac's Keychain doesn't have the secret of your Google sign-in client${clientOnly.account ? `, which ${clientOnly.account} needs to sign in again` : ""}. Give Mosaic the client's file again: the one you downloaded when you made the client, or a new one from the same Google Cloud project.`
+      : "Mosaic has no Google client of its own. You make one, once, in your own Google Cloud project, and give Mosaic its file.";
     body = (
       <>
-        <ol className="calendar-account-steps">
-          {GOOGLE_STEPS.map((text) => (
-            <li key={text}>{text}</li>
-          ))}
-        </ol>
-        <p className="mds-hint">
-          These steps were written without access to Google's console and may not match it word for word.
-        </p>
+        {clientOnly ? (
+          <p className="mds-hint">
+            If you no longer have the file, make a new “Desktop app” client in the same Google Cloud project (under
+            “Clients”) and download its file. Accounts, calendars and events in Mosaic stay as they are.
+          </p>
+        ) : (
+          <>
+            <ol className="calendar-account-steps">
+              {GOOGLE_STEPS.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ol>
+            <p className="mds-hint">
+              These steps were written without access to Google's console and may not match it word for word.
+            </p>
+          </>
+        )}
         <div className="calendar-account-file">
           <label className="mds-button mds-button--secondary">
             Choose the downloaded file…
@@ -320,7 +340,7 @@ export function AddAccountDialog({
     actions = (
       <>
         {cancel}
-        {back}
+        {!clientOnly && back}
         <Button
           variant="primary"
           type="submit"

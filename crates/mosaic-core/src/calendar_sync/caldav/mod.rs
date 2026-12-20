@@ -14,7 +14,7 @@ pub use super::net::Network;
 pub use super::oauth::Authorizer;
 pub use http::{BasicAuth, CalendarAddress, Dialect, GENERIC, SetupRule};
 
-use super::engine::{SyncEngine, secret_id};
+use super::engine::{self, SyncEngine, secret_id};
 use super::ics;
 use super::model::{DecodeContext, RemoteCalendar, RemoteItem, RemoteSeries};
 use super::net::Origin;
@@ -33,6 +33,9 @@ use xml::{APPLE_ICAL, CALDAV, CALENDAR_SERVER, DAV};
 
 /// The provider name accounts of this kind are stored with.
 pub const PROVIDER: &str = "caldav";
+/// The sentence of an account whose password is not in the Keychain.
+pub const PASSWORD_MISSING: &str =
+    "this calendar account's password is not in this Mac's Keychain; enter it again";
 /// How many items one `calendar-multiget` asks for.
 const MULTIGET_BATCH: usize = 50;
 /// The most items one calendar may list; more is refused rather than half-synced.
@@ -1195,9 +1198,9 @@ pub fn provider(
     network: Network,
 ) -> Result<CalDavProvider<BasicAuth>> {
     let config = CalDavConfig::of(account)?;
-    let password = secrets.get(&secret_id(&account.id)).map_err(|_| {
-        Error::Invalid("this calendar account's password is not in the Keychain".into())
-    })?;
+    let password = secrets
+        .get(&secret_id(&account.id))
+        .map_err(|_| Error::Invalid(PASSWORD_MISSING.into()))?;
     CalDavProvider::new(
         network,
         BasicAuth::new(config.username, password),
@@ -1205,6 +1208,23 @@ pub fn provider(
         &config.default_timezone,
     )
     .map_err(refused)
+}
+
+/// [`provider`] for a pass. `None`: the account's password is not in the Keychain (the vault
+/// came to another Mac, or the entry was removed), so nothing can be asked of the server. The
+/// account then waits for credentials with [`PASSWORD_MISSING`], and [`update_password`] brings
+/// it back with its calendars and events as they are.
+pub fn open(
+    planner: &PlannerService,
+    account: &SyncAccount,
+    secrets: &impl SecretStore,
+    network: Network,
+) -> Result<Option<CalDavProvider<BasicAuth>>> {
+    if secrets.get(&secret_id(&account.id)).is_err() {
+        engine::credentials_missing(planner, &account.id, PASSWORD_MISSING)?;
+        return Ok(None);
+    }
+    provider(account, secrets, network).map(Some)
 }
 
 /// Saves a new password for an account after checking that the server accepts it, and lets the

@@ -1450,7 +1450,8 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
 
     /// A send that was to carry the rest of an event (its base was what an earlier send left)
     /// left the server where it was: the event is marked as one the service can't take, instead
-    /// of being sent again at every pass.
+    /// of being sent again at every pass. Asked only when the read-back of this send kept the
+    /// rest queued (`read_back` says so), never for an event that stays queued for another reason.
     fn sent_nothing_more(
         &self,
         calendar: &SyncCalendar,
@@ -1597,19 +1598,28 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                             None,
                         )?;
                         self.checkpoint(SyncStep::WriteRecorded)?;
-                        self.read_back(
-                            calendar,
-                            context,
-                            &remote_id,
-                            &payload,
-                            (&link.uid, &local),
-                            entry,
-                        )
-                        .await?;
+                        let sent_part = self
+                            .read_back(
+                                calendar,
+                                context,
+                                &remote_id,
+                                &payload,
+                                (&link.uid, &local),
+                                entry,
+                            )
+                            .await?;
                         entry
                             .changes
                             .push(planned(SyncAction::PushCreate, &link, time, title));
-                        self.sent_nothing_more(calendar, event_id, &link, &local, "push_create")?;
+                        if sent_part {
+                            self.sent_nothing_more(
+                                calendar,
+                                event_id,
+                                &link,
+                                &local,
+                                "push_create",
+                            )?;
+                        }
                         Ok(false)
                     }
                     Err(ProviderError::Conflict {
@@ -1754,19 +1764,28 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                             None,
                         )?;
                         self.checkpoint(SyncStep::WriteRecorded)?;
-                        self.read_back(
-                            calendar,
-                            context,
-                            remote_id,
-                            &payload,
-                            (&link.uid, &local),
-                            entry,
-                        )
-                        .await?;
+                        let sent_part = self
+                            .read_back(
+                                calendar,
+                                context,
+                                remote_id,
+                                &payload,
+                                (&link.uid, &local),
+                                entry,
+                            )
+                            .await?;
                         entry
                             .changes
                             .push(planned(SyncAction::PushUpdate, &link, time, title));
-                        self.sent_nothing_more(calendar, event_id, &link, &local, "push_update")?;
+                        if sent_part {
+                            self.sent_nothing_more(
+                                calendar,
+                                event_id,
+                                &link,
+                                &local,
+                                "push_update",
+                            )?;
+                        }
                         Ok(false)
                     }
                     Err(ProviderError::Conflict { .. } | ProviderError::NotFound) => {
@@ -1906,13 +1925,15 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         sent: &str,
         intended: (&str, &SeriesState),
         entry: &mut CalendarSyncReport,
-    ) -> std::result::Result<(), Stop> {
+    ) -> std::result::Result<bool, Stop> {
         let item = self
             .provider
             .fetch(&calendar.remote_id, remote_id)
             .await
             .map_err(Stop::Provider)?;
         let at = self.at();
+        // Whether the read-back kept the rest of the event queued (`ReconcileMode::more_to_send`).
+        let sent_part = std::cell::Cell::new(false);
         let changes = match item {
             Some(item) => {
                 let series = self.provider.decode(&item.payload, context);
@@ -1920,17 +1941,22 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 // an all-day date doesn't carry): only the server's doing counts as its change.
                 let as_sent = series == self.provider.decode(sent, context);
                 let (uid, state) = intended;
-                let more = |server: &SeriesState| match self.provider.encode(&EncodeRequest {
-                    uid,
-                    base_payload: Some(&item.payload),
-                    base: Some(server),
-                    current: state,
-                    now: self.clock.now(),
-                }) {
-                    Ok(payload) => self.provider.decode(&payload, context) != series,
-                    // The rest can't be sent as it is: the next pass says so for the event.
-                    Err(ProviderError::Unsendable(_)) => true,
-                    Err(_) => false,
+                let more = |server: &SeriesState| {
+                    let more = match self.provider.encode(&EncodeRequest {
+                        uid,
+                        base_payload: Some(&item.payload),
+                        base: Some(server),
+                        current: state,
+                        now: self.clock.now(),
+                    }) {
+                        Ok(payload) => self.provider.decode(&payload, context) != series,
+                        // The rest can't be sent as it is: the next pass says so for the event.
+                        Err(ProviderError::Unsendable(_)) => true,
+                        Err(_) => false,
+                    };
+                    // Asked last, so `true` is the read-back keeping the rest queued.
+                    sent_part.set(sent_part.get() || more);
+                    more
                 };
                 self.planner.write_store()?.sync_reconcile_item(
                     &calendar.id,
@@ -1960,6 +1986,6 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 .filter(|change| change.action != SyncAction::Unchanged),
         );
         self.checkpoint(SyncStep::ReadBack)?;
-        Ok(())
+        Ok(sent_part.get())
     }
 }

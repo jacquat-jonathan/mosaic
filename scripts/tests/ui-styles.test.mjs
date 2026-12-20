@@ -149,7 +149,8 @@ test('every stylesheet under ui/src is imported by something', () => {
 });
 
 // Colours belong in tokens: `styles/theme.css` (and its dark blocks), the high-contrast block and the
-// design system's own tokens. Elsewhere a colour literal is allowed only as listed here, by file and
+// design system's own tokens. In those files only the token definitions (`--name: value`) may hold a
+// colour; their other declarations are scanned like any file. Elsewhere a colour literal is allowed only as listed here, by file and
 // value with an exact count, so the list can only shrink. These are single-use values (shadows, print
 // colours, pdf.js's text-layer colours) and an SVG data URI a var() can't reach into.
 const TOKEN_FILES = ['src/styles/theme.css', 'src/styles/highContrast.css', 'src/design-system/tokens.css'];
@@ -166,14 +167,17 @@ const ALLOWED_COLOURS = {
 };
 // CSS named colours, except the keywords that are not literal colours (transparent, currentColor).
 const NAMED = 'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen';
-const COLOUR = new RegExp(`#[0-9a-fA-F]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\([^)]*\\)|(?<![-\\w])(?:${NAMED.split(' ').join('|')})(?![-\\w])`, 'gi');
+const COLOUR = new RegExp(`#[0-9a-fA-F]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^)]*\\)|(?<![-\\w])(?:${NAMED.split(' ').join('|')})(?![-\\w])`, 'gi');
 
-/** Colour literals in the declaration values of a stylesheet, as `{ value: count }`. */
-export function colourLiterals(css) {
+/**
+ * Colour literals in the declaration values of a stylesheet, as `{ value: count }`. With `tokens`,
+ * custom-property definitions are skipped: they are where a token file keeps its colours.
+ */
+export function colourLiterals(css, { tokens = false } = {}) {
   const found = {};
   for (const rule of parseRules(css))
     for (const [property, value] of declarations(rule.body)) {
-      if (!value) continue;
+      if (!value || (tokens && property.startsWith('--'))) continue;
       for (const m of value.matchAll(COLOUR)) found[m[0]] = (found[m[0]] ?? 0) + 1;
     }
   return found;
@@ -183,8 +187,7 @@ test('colour literals outside the token files are only the listed ones', () => {
   const actual = {};
   for (const file of files(src, (n) => n.endsWith('.css'))) {
     const key = rel(file);
-    if (TOKEN_FILES.includes(key)) continue;
-    const found = colourLiterals(readFileSync(file, 'utf8'));
+    const found = colourLiterals(readFileSync(file, 'utf8'), { tokens: TOKEN_FILES.includes(key) });
     if (Object.keys(found).length) actual[key] = found;
   }
   for (const [file, values] of Object.entries(actual))
@@ -201,4 +204,9 @@ test('the colour scan sees literals in values, not in names or selectors', () =>
     'rgb(0 0 0 / 0.1)': 1,
     red: 1,
   });
+  assert.deepEqual(colourLiterals('.a { color: color(display-p3 1 0 0); background: color-mix(in srgb, var(--a) 50%, var(--b)) }'), {
+    'color(display-p3 1 0 0)': 1,
+  });
+  const tokenFile = ':root { --paper: #fff; --x: rgb(0 0 0) } :root[data-theme="dark"] .a { color: #000; --y: red }';
+  assert.deepEqual(colourLiterals(tokenFile, { tokens: true }), { '#000': 1 });
 });

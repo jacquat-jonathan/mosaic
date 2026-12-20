@@ -152,6 +152,16 @@ impl World {
                     update.end_value = format!("2026-04-{day:02}T11:00:00Z");
                 });
                 Self::replace(&mut self.local_edits, &uid);
+                // An earlier edit of theirs that the event still showed is written over by
+                // its author too, whatever passes ran in between (it can have sat in the
+                // Trash through them, with nothing to send).
+                for edit in self
+                    .local_edits
+                    .iter_mut()
+                    .filter(|edit| edit.uid == uid && edit.title == local.title)
+                {
+                    edit.replaced = true;
+                }
                 self.local_edits.push(Edit::new(uid, title));
             }
             Op::LocalTrash(event) => {
@@ -411,6 +421,16 @@ fn the_interleavings_that_matter_most_converge() {
             Sync,
         ],
         vec![RemoteDelete(2), Sync, LocalRestore(2), LocalEdit(2, 9)],
+        // An edit that went to the Trash with its event, on both sides, and that its author
+        // wrote over after taking the event out again.
+        vec![
+            LocalEdit(0, 5),
+            LocalTrash(0),
+            RemoteDelete(0),
+            Sync,
+            LocalRestore(0),
+            LocalEdit(0, 6),
+        ],
     ] {
         check(&ops).unwrap_or_else(|error| panic!("{ops:?}: {error}"));
     }

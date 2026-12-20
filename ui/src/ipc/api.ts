@@ -487,8 +487,8 @@ export const api = {
   finishUpdate: () => cmd.finishUpdate(),
   dismissInstallError: () => cmd.dismissInstallError(),
   /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
-  holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
-  finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),
+  holdQuit: () => cmd.holdQuit(),
+  finishQuit: (proceed: boolean) => cmd.finishQuit(proceed),
   /** Opens `path` in a window of its own, or brings the window it has to the front; the files that
    *  have a window now (src-tauri/src/note_windows.rs). */
   openNoteWindow: (path: string, generation = sessionGeneration()) => cmd.openNoteWindow(path, generation),

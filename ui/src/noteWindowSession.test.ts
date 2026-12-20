@@ -8,11 +8,12 @@ import { api } from "./ipc/api";
 import type { Trashed } from "./ipc/types";
 import { mockInvoke, resetMock } from "./ipc/mock";
 import { mockSession } from "./ipc/mock/events";
-import { NOTE_WINDOW_WATCH_MS } from "./ipc/mock/noteWindows";
+import { NOTE_WINDOW_CLOSE_MS, NOTE_WINDOW_WATCH_MS } from "./ipc/mock/noteWindows";
 import { setWindowCloser, setWindowKindForTests, useNoteWindows } from "./noteWindow";
 import { closeNoteWindow, openNoteWindowSession, rejoinVault } from "./noteWindowSession";
 import { startNoteWindowSync } from "./openNotes";
 import { resetBuffersForTests } from "./state/buffers";
+import { startQuitGuard } from "./state/unsaved";
 import { resetLayoutForTests } from "./state/layout";
 import { resetUiForTests, useUi } from "./state/ui";
 import { resetVaultForTests, useVault } from "./state/vault";
@@ -173,6 +174,90 @@ describe("Open in New Window, in the main window", () => {
     await ws().open("Plan.md", { newTab: true });
     expect(tabs()).toEqual(["Plan.md"]);
     stop();
+  });
+
+  describe("with note windows that answer, as a real popup's page does", () => {
+    /** A popup whose page hears what it is sent; a test plays that page's answers. */
+    function page() {
+      const heard: [string, unknown][] = [];
+      const popup = {
+        closed: false,
+        focus: vi.fn(),
+        close: vi.fn(() => {
+          popup.closed = true;
+        }),
+        dispatchEvent: (event: Event) => heard.push([event.type, (event as CustomEvent).detail]) > 0,
+        heard,
+      };
+      return popup;
+    }
+    const answer = (name: string, path: string) =>
+      window.dispatchEvent(new CustomEvent(`mock-host-note-window-${name}`, { detail: path }));
+    let pages: ReturnType<typeof page>[];
+
+    beforeEach(async () => {
+      pages = [];
+      vi.mocked(window.open).mockImplementation(() => {
+        pages.push(page());
+        return pages.at(-1) as unknown as Window;
+      });
+      await moveToNewWindow("Plan.md");
+      await moveToNewWindow("Other.md");
+    });
+
+    test("asks each to save and close, and waits for them", async () => {
+      expect(await api.closeNoteWindows(true)).toEqual({ open: 2, kept: false });
+      expect(pages.map((p) => p.heard)).toEqual([
+        [["mock-quit-requested", "window"]],
+        [["mock-quit-requested", "window"]],
+      ]);
+      expect(pages.map((p) => p.close.mock.calls.length)).toEqual([0, 0]);
+      // Asking how far it got asks nobody again.
+      expect(await api.closeNoteWindows(false)).toEqual({ open: 2, kept: false });
+      expect(pages[0].heard).toHaveLength(1);
+      // Each page saves and closes itself (the host's `finish_quit`).
+      pages[0].closed = true;
+      expect(await api.closeNoteWindows(false)).toEqual({ open: 1, kept: false });
+      pages[1].closed = true;
+      expect(await api.closeNoteWindows(false)).toEqual({ open: 0, kept: false });
+    });
+
+    test("keeps the vault when one keeps its unsaved changes, and says so", async () => {
+      const stop = await startNoteWindowSync();
+      const switching = useVault.getState().openVault("/mock/other");
+      await vi.waitFor(() => expect(pages[1].heard).toHaveLength(1));
+      // The first saved and closed; the second asked its person, who kept the changes.
+      pages[0].closed = true;
+      answer("holding", "Other.md");
+      answer("kept", "Other.md");
+      await switching;
+      expect(useVault.getState().vault?.root).toBe("/mock/vault");
+      expect(await api.closeNoteWindows(false)).toEqual({ open: 1, kept: true });
+      expect(pages[1].close).not.toHaveBeenCalled();
+      // Its note still has its window: the main window opens no second copy of it.
+      expect(useNoteWindows.getState().paths).toEqual(["Other.md"]);
+      // Asked again later, it has saved: the vault can be left.
+      const again = useVault.getState().openVault("/mock/other");
+      await vi.waitFor(() => expect(pages[1].heard).toHaveLength(2));
+      pages[1].closed = true;
+      await again;
+      expect(useVault.getState().vault?.root).toBe("/mock/other");
+      stop();
+    });
+
+    test("closes a window that never answers at the deadline, but not one that is saving", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      expect(await api.closeNoteWindows(true)).toEqual({ open: 2, kept: false });
+      // The second says it is saving (and may be showing its person a question).
+      answer("holding", "Other.md");
+      vi.advanceTimersByTime(NOTE_WINDOW_CLOSE_MS);
+      expect(pages.map((p) => p.close.mock.calls.length)).toEqual([1, 0]);
+      expect(await api.closeNoteWindows(false)).toEqual({ open: 1, kept: false });
+      // An answer from a window nobody asked changes nothing.
+      answer("kept", "Plan.md");
+      answer("kept", "Nowhere.md");
+      expect(await api.closeNoteWindows(false)).toEqual({ open: 1, kept: false });
+    });
   });
 
   test("closes the note windows before another vault opens", async () => {
@@ -343,7 +428,7 @@ describe("the page of a note window", () => {
     expect(useVault.getState().vault).toBe(vault);
   });
 
-  test("closes after saving, and tells the main window when its file is gone", async () => {
+  test("closes after saving, with nothing to tell the main window", async () => {
     await openNoteWindowSession();
     const close = vi.spyOn(window, "close").mockImplementation(() => {});
     ws().edit("Plan.md", "the last words");
@@ -351,10 +436,20 @@ describe("the page of a note window", () => {
     expect(await onDisk("Plan.md")).toBe("the last words");
     expect(close).toHaveBeenCalledTimes(1);
     expect(toMain).toEqual([]);
+  });
+
+  test("tells the main window once that it closed with its file, though the page stays on screen", async () => {
+    await openNoteWindowSession();
+    // A page opened by its address is one the browser won't close: it stays, and goes on finding
+    // its file missing (the watcher's echo, a save that fails).
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
     await closeNoteWindow(true);
+    await closeNoteWindow(true);
+    await closeNoteWindow();
     expect(toMain).toEqual([
       { name: "note-window-closed", detail: { session: mockSession(), path: "Plan.md", trashed: null } },
     ]);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   test("deleting its note offers no Undo here: the window closes, and the main window gets the deletion", async () => {
@@ -392,6 +487,66 @@ describe("the page of a note window", () => {
     expect(close).not.toHaveBeenCalled();
     expect(await onDisk("Plan.md")).toBe("theirs");
     expect(ws().buffers["Plan.md"]).toMatchObject({ content: "mine", dirty: true });
+  });
+
+  describe("asked by the main window to save and close before the vault is left", () => {
+    /** The page that opened this one: what it is sent, as the mock's host. */
+    let main: { closed: boolean; focus(): void; dispatchEvent: ReturnType<typeof vi.fn> };
+    const told = () =>
+      main.dispatchEvent.mock.calls.map(([event]) => [(event as CustomEvent).type, (event as CustomEvent).detail]);
+    const ask = () => window.dispatchEvent(new CustomEvent("mock-quit-requested", { detail: "window" }));
+    let stop: () => void;
+
+    beforeEach(async () => {
+      main = { closed: false, focus: vi.fn(), dispatchEvent: vi.fn(() => true) };
+      Object.defineProperty(window, "opener", { value: main, configurable: true });
+      await openNoteWindowSession();
+      stop = await startQuitGuard();
+    });
+    afterEach(() => {
+      stop();
+      Object.defineProperty(window, "opener", { value: null, configurable: true });
+    });
+
+    test("saves its note, says it is saving, and closes", async () => {
+      const close = vi.spyOn(window, "close").mockImplementation(() => {});
+      ws().edit("Plan.md", "saved on the way out");
+      ask();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+      expect(await onDisk("Plan.md")).toBe("saved on the way out");
+      // No deadline closes it while it saves; nothing says it stayed.
+      expect(told()).toEqual([["mock-host-note-window-holding", "Plan.md"]]);
+    });
+
+    test("stays open, and says so, when the person keeps changes that can't be saved", async () => {
+      const close = vi.spyOn(window, "close").mockImplementation(() => {});
+      vi.spyOn(window, "focus").mockImplementation(() => {});
+      ws().edit("Plan.md", "mine");
+      await mockInvoke("write_file", { path: "Plan.md", content: "theirs", expectedHash: null });
+      const question = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(false);
+      ask();
+      await vi.waitFor(() =>
+        expect(told()).toEqual([
+          ["mock-host-note-window-holding", "Plan.md"],
+          ["mock-host-note-window-kept", "Plan.md"],
+        ]),
+      );
+      expect(question).toHaveBeenCalledTimes(1);
+      expect(close).not.toHaveBeenCalled();
+      expect(ws().buffers["Plan.md"]).toMatchObject({ content: "mine", dirty: true });
+    });
+
+    test("closes when the person gives those changes up", async () => {
+      const close = vi.spyOn(window, "close").mockImplementation(() => {});
+      vi.spyOn(window, "focus").mockImplementation(() => {});
+      ws().edit("Plan.md", "mine");
+      await mockInvoke("write_file", { path: "Plan.md", content: "theirs", expectedHash: null });
+      vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
+      ask();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+      expect(told()).toEqual([["mock-host-note-window-holding", "Plan.md"]]);
+      expect(await onDisk("Plan.md")).toBe("theirs");
+    });
   });
 
   test("is not a main window: it opens no note window and closes none", async () => {

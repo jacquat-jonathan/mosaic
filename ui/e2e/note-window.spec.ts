@@ -211,3 +211,58 @@ test("a note deleted from its own window can be brought back from the main windo
   await expect(tab(page, "Ideas")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("status").filter({ hasText: "Brought back" })).toHaveText(/^Brought back “Ideas”\./);
 });
+
+test("a note window that keeps unsaved changes keeps the vault from being left", async ({ vault: page }) => {
+  await page.getByRole("treeitem", { name: /^Ideas/ }).click({ button: "right" });
+  const opening = page.waitForEvent("popup");
+  await page.getByRole("menuitem", { name: "Open in New Window" }).click();
+  const note = await opening;
+  await expect(title(note)).toHaveText("Ideas");
+  const editor = note.locator(".cm-content");
+  await expect(editor).toContainText("Ideas");
+  await note.waitForFunction(() => "__mosaic" in window);
+
+  // Unsaved words that can't be saved: the file changed elsewhere while they were typed.
+  await editor.locator(".cm-line").last().click();
+  await note.keyboard.press("End");
+  await note.clock.install();
+  await note.clock.pauseAt((await note.evaluate(() => Date.now())) + 100);
+  await note.keyboard.type(" words only this window has");
+  await note.clock.runFor(50);
+  await note.evaluate(async () => {
+    const m = window.__mosaic;
+    await m.mockInvoke("write_file", {
+      path: "Ideas.md",
+      content: "# Ideas\n\nChanged elsewhere.\n",
+      expectedHash: null,
+    });
+    m.external(["Ideas.md"]);
+  });
+  await expect(note.getByText("This file changed on disk while you were editing it.", { exact: true })).toBeVisible();
+  await note.clock.resume();
+
+  // Switching vaults in the main window asks the note window, which asks its person.
+  const header = page.getByRole("group", { name: "Vault navigation", exact: true });
+  const switchVaults = async () => {
+    await header.getByRole("button", { name: "Mock vault", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: /^Work notes/ }).click();
+  };
+  await switchVaults();
+  const question = note.getByRole("alertdialog").or(note.getByRole("dialog"));
+  await expect(question).toContainText("couldn't be saved");
+  await expect(question).toContainText("If you close this window now, they will be lost.");
+  // Kept: the window stays with its words, and the main window stays in the vault.
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "Mock vault", exact: true })).toBeVisible();
+  await expect(page.getByRole("treeitem", { name: /^Welcome/ })).toBeVisible();
+  await expect(editor).toContainText("words only this window has");
+  expect(note.isClosed()).toBe(false);
+
+  // Asked again and given up: the window closes and the vault is left.
+  const closed = note.waitForEvent("close");
+  await switchVaults();
+  await question.getByRole("button", { name: "Close anyway", exact: true }).click();
+  await closed;
+  await expect(header.getByRole("button", { name: "Work notes", exact: true })).toBeVisible();
+});

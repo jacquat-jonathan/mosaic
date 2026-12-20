@@ -4,7 +4,7 @@ import type { commands } from "../../bindings";
 import { M } from "../state";
 import { err, notInMock } from "../files";
 import { updateStatus, fakeUpdate, cancelFakeUpdate } from "../updater";
-import { noteWindowCommands } from "../noteWindows";
+import { noteWindowCommands, noteWindowQuitCommands } from "../noteWindows";
 
 const MOCK_DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop_config.json";
 const MOCK_SKILL_DIR = "~/.claude/skills/mosaic";
@@ -15,9 +15,9 @@ export const appCommands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
-  // The browser has no app to quit (api.ts answers quit requests only inside Tauri).
-  holdQuit: async () => {},
-  finishQuit: async () => {},
+  // The browser has no app to quit. The one request a page answers is a note window's, asked to
+  // save and close before the main page switches vaults (../noteWindows.ts).
+  ...noteWindowQuitCommands,
   // No global shortcuts or second window in the browser: `?window=capture` shows the form instead.
   setCaptureShortcut: async () => null,
   showCapture: async () => {},

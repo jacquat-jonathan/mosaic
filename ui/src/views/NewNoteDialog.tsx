@@ -76,7 +76,7 @@ function Dialog({
     validation = errorMessage(e);
   }
   if (path && entries.some((e) => e.path.toLowerCase() === path.toLowerCase()))
-    validation = `“${path}” already exists. Choose another name.`;
+    validation = t("“{path}” already exists. Choose another name.", { path });
   const request = templateRequest(path, choice, timestamp);
   const previewKey = JSON.stringify([path, choice, timestamp, revision, reload]);
   const [renderedKey, setRenderedKey] = useState("");

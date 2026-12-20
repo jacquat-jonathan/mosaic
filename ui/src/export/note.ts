@@ -308,7 +308,7 @@ export async function printNote(path: string): Promise<void> {
   document.querySelector(".print-root")?.remove();
   const root = document.createElement("div");
   root.className = "print-root";
-  root.innerHTML = `<div class="print-toolbar"><span>${escapeHtml(titleOf(path))}</span><span class="spacer"></span><button class="secondary" data-act="close">Close</button><button class="primary" data-act="print">Print / Save as PDF</button></div><div class="print-page"><style>${exportCss(".print-page")}</style>${body}</div>`;
+  root.innerHTML = `<div class="print-toolbar"><span>${escapeHtml(titleOf(path))}</span><span class="spacer"></span><button class="secondary" data-act="close">${escapeHtml(t("Close"))}</button><button class="primary" data-act="print">${escapeHtml(t("Print / Save as PDF"))}</button></div><div class="print-page"><style>${exportCss(".print-page")}</style>${body}</div>`;
   const close = () => {
     removeLayer();
     root.remove();

@@ -1280,7 +1280,7 @@ function ColumnMenu({ name, onSetLimit }: { name: string; onSetLimit(): void }) 
     <span className="board-column-menu">
       <MenuButton
         label={t("More")}
-        ariaLabel={`More for ${name}`}
+        ariaLabel={t("More for {name}", { name })}
         items={[{ id: "limit", label: t("Set limit…"), onSelect: onSetLimit }]}
       />
     </span>

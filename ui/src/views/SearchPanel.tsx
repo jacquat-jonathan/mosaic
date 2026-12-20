@@ -365,7 +365,7 @@ const SearchRow = memo(function SearchRow({
   onOpen: (path: string, newTab: boolean, page?: number | null) => void;
 }) {
   return (
-    <div role="listitem" className="search-result-item" aria-posinset={position} aria-setsize={size}>
+    <div role="listitem" className="search-result-item" data-user-content aria-posinset={position} aria-setsize={size}>
       <Button
         className="search-result"
         onClick={(event) => onOpen(hit.path, event.metaKey, hit.pdf ? null : hit.page)}

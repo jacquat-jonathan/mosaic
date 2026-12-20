@@ -25,7 +25,7 @@ import { viewPath } from "./specialTabs";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { templatePermissions, templateSource, type WorkflowTemplate } from "../workflows/gallery";
 import "./workflowEditor.css";
-import { msg, t, tx } from "../i18n";
+import { msg, t, tn, tx } from "../i18n";
 
 // Unlike the editor's FRONTMATTER_RE, this also matches fences with nothing between them.
 const AGENT_FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?=\r?\n|$)/;
@@ -472,9 +472,7 @@ export function WorkflowForm({
   return (
     <DesignSystemScope className="workspace-page workflow-editor" role="group" aria-label={t("Workflow editor")}>
       <header>
-        <p className="mds-hint">
-          {t("WORKFLOW ·")} {agent ? t("EDIT") : t("NEW")}
-        </p>
+        <p className="mds-hint">{agent ? t("WORKFLOW · EDIT") : t("WORKFLOW · NEW")}</p>
         <h1>{agent ? t("Edit workflow") : t("Create workflow")}</h1>
         <p>{t("Describe the work, choose when it runs, and keep control of every change.")}</p>
         {template && !choice && (
@@ -543,8 +541,11 @@ export function WorkflowForm({
               />
             ) : (
               <Notice>
-                {t("Editing")} <strong>{chosen?.title}</strong> · <code>{chosen?.path}</code>
-                {t(". Saving updates this agent source.")}
+                {tx(
+                  "Editing <strong>{title}</strong> · <code>{path}</code>. Saving updates this agent source.",
+                  { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
+                  { title: chosen?.title ?? "", path: chosen?.path ?? "" },
+                )}
               </Notice>
             )}
             <TextArea
@@ -851,8 +852,13 @@ export function WorkflowForm({
                 : t("Manual only")}
             </strong>
             <p className="mds-hint">
-              {review ? t("Review every change") : t("{count} allowed folders", { count: allowed.length })}{" "}
-              {t("· Saving does not run or unpause this workflow.")}
+              {review
+                ? t("Review every change · Saving does not run or unpause this workflow.")
+                : tn(
+                    allowed.length,
+                    "{count} allowed folders · Saving does not run or unpause this workflow.",
+                    "{count} allowed folders · Saving does not run or unpause this workflow.",
+                  )}
             </p>
           </div>
           <Button disabled={saving} onClick={(event) => void cancel(event.currentTarget)}>

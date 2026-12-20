@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
+  type AriaLabelConfig,
   ReactFlow,
   ReactFlowProvider,
   Background,
@@ -162,6 +163,30 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
   );
 }
 
+/** React Flow's own words (its controls, and what it tells a screen reader), in the interface language. */
+function flowAriaLabels(): Partial<AriaLabelConfig> {
+  return {
+    "node.a11yDescription.default": t(
+      "Press enter or space to select a node. You can then use the arrow keys to move the node around. Press delete to remove it and escape to cancel.",
+    ),
+    "node.a11yDescription.keyboardDisabled": t(
+      "Press enter or space to select a node. Press delete to remove it and escape to cancel.",
+    ),
+    "node.a11yDescription.ariaLiveMessage": ({ direction, x, y }) =>
+      t("Moved selected node {direction}. New position, x: {x}, y: {y}", { direction, x, y }),
+    "edge.a11yDescription.default": t(
+      "Press enter or space to select an edge. You can then press delete to remove it or escape to cancel.",
+    ),
+    "controls.ariaLabel": t("Control Panel"),
+    "controls.zoomIn.ariaLabel": t("Zoom In"),
+    "controls.zoomOut.ariaLabel": t("Zoom Out"),
+    "controls.fitView.ariaLabel": t("Fit View"),
+    "controls.interactive.ariaLabel": t("Toggle Interactivity"),
+    "minimap.ariaLabel": t("Mini Map"),
+    "handle.ariaLabel": t("Handle"),
+  };
+}
+
 function CanvasFlow({
   path,
   doc: initial,
@@ -228,6 +253,8 @@ function CanvasFlow({
     }));
   };
   const { aiNoteCount, editAiNote, aiNotesMenu } = useCanvasAiNotes(s, path, { showDoc, showHit, setCardsField });
+  // The language is fixed for the page's life (a change reloads it).
+  const ariaLabelConfig = useMemo(flowAriaLabels, []);
   const markers = useMemo(() => {
     const seen = new Map<string, { end: EndName; color: string }>();
     for (const e of edges) {
@@ -930,6 +957,7 @@ function CanvasFlow({
       )}
       <CardActions.Provider value={cardActions}>
         <ReactFlow<FlowNode, Edge>
+          ariaLabelConfig={ariaLabelConfig}
           className={shownBase.dimming ? "canvas-dimming" : undefined}
           nodes={shown.nodes}
           edges={shown.edges}

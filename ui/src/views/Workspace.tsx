@@ -331,6 +331,7 @@ function Tab({
   return (
     <div
       className={`tab ${active ? "active" : ""} ${pinned ? "pinned" : ""}`}
+      data-user-content
       data-pinned={pinned || undefined}
       role="tab"
       aria-selected={active}

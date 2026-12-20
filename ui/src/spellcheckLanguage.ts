@@ -7,6 +7,7 @@ import { api } from "./ipc/api";
 import type { SpellcheckLanguage } from "./ipc/bindings";
 import { errorMessage } from "./ipc/types";
 import { useSettings } from "./state/settings";
+import { t } from "./i18n";
 
 interface SpellcheckLanguages {
   /** What the Mac's spell checker offers, preferred first; null until it has answered. */
@@ -55,7 +56,10 @@ export function startSpellcheckLanguage(host: Host = DEFAULT_HOST): () => void {
     if (code === sent) return;
     if (code && listed && !languages.includes(code)) {
       fallBack(
-        `This Mac's spell checker no longer offers ${spellcheckLanguageName(code)}, so spelling is checked in the language it detects.`,
+        t(
+          "This Mac's spell checker no longer offers {spellcheckLanguageName}, so spelling is checked in the language it detects.",
+          { spellcheckLanguageName: spellcheckLanguageName(code) },
+        ),
       );
       return;
     }

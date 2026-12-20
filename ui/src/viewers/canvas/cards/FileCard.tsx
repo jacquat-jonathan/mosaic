@@ -61,6 +61,7 @@ export function FileCard({
       <button
         type="button"
         className="canvas-file-title nodrag"
+        data-user-content
         onClick={(e) => void useWorkspace.getState().open(file, { newTab: e.metaKey })}
         title={file}
       >
@@ -270,7 +271,7 @@ function PdfCardPage({
 
 export function LinkCard({ url }: { url: string }) {
   return (
-    <div className="canvas-link">
+    <div className="canvas-link" data-user-content>
       <ExternalLink size={16} />
       <button type="button" className="nodrag" onClick={() => void openExternal(url)} title={t("Open in browser")}>
         {url}

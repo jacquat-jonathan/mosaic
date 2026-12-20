@@ -85,7 +85,7 @@ export function WorkflowCard({
 }) {
   const TriggerIcon = trigger.kind === "schedule" ? CalendarClock : trigger.kind === "event" ? Zap : Circle;
   return (
-    <article className="mds-workflow-card" aria-label={title}>
+    <article className="mds-workflow-card" aria-label={title} data-user-content>
       <header>
         <h3>
           {onOpen ? (

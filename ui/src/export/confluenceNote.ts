@@ -98,7 +98,7 @@ export async function writeRichClipboard(content: Promise<{ html: string; text: 
   }
   const { html, text } = await content;
   if (copyWithEvent(html, text)) return "rich";
-  if (!clipboard?.writeText) throw new Error("The clipboard isn't available here.");
+  if (!clipboard?.writeText) throw new Error(t("The clipboard isn't available here."));
   await clipboard.writeText(text);
   return "plain";
 }

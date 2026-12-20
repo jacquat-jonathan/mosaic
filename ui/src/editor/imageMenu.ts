@@ -15,7 +15,7 @@ export interface ImageSource {
 /** Decode local bytes through a blob URL so drawing an asset-origin image never taints the canvas. */
 async function imagePng(url: Promise<string>): Promise<Blob> {
   const response = await fetch(await url);
-  if (!response.ok) throw new Error(`Image could not be read (${response.status})`);
+  if (!response.ok) throw new Error(t("Image could not be read ({status})", { status: response.status }));
   const blob = await response.blob();
   if (blob.type === "image/png") return blob;
   const objectUrl = URL.createObjectURL(blob);
@@ -27,11 +27,11 @@ async function imagePng(url: Promise<string>): Promise<Blob> {
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
     const context = canvas.getContext("2d");
-    if (!context || !canvas.width || !canvas.height) throw new Error("Image could not be decoded");
+    if (!context || !canvas.width || !canvas.height) throw new Error(t("Image could not be decoded"));
     context.drawImage(image, 0, 0);
     return await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
-        (png) => (png ? resolve(png) : reject(new Error("Image could not be converted to PNG"))),
+        (png) => (png ? resolve(png) : reject(new Error(t("Image could not be converted to PNG")))),
         "image/png",
       ),
     );

@@ -220,7 +220,7 @@ export const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<F
       {isLocked(n) && <LockBadge />}
       <AiNoteBadge node={n} />
       {n.label && (
-        <div className="canvas-group-label" style={color ? { color } : undefined}>
+        <div className="canvas-group-label" data-user-content style={color ? { color } : undefined}>
           {n.label}
         </div>
       )}

@@ -243,9 +243,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
       <header className="chat-panel-heading">
         <div>
           <h1>{chat.title}</h1>
-          <p className="mds-hint">
-            {t("Claude Code ·")} {model || t("Default model")}
-          </p>
+          <p className="mds-hint">{t("Claude Code · {model}", { model: model || t("Default model") })}</p>
         </div>
         <Button ref={renameButton} disabled={renaming || saving} onClick={() => void rename()}>
           {t("Rename")}

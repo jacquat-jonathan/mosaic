@@ -42,6 +42,7 @@ import type {
   UpdatePlannerTask,
   UpdatePlannerWorkSession,
 } from "./types";
+import { t } from "../i18n";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -514,7 +515,7 @@ export const api = {
 };
 
 /** Asks the user for a folder with the native dialog (or a prompt-free mock in the browser). */
-export async function pickFolder(title = "Open a folder as a vault"): Promise<string | null> {
+export async function pickFolder(title = t("Open a folder as a vault")): Promise<string | null> {
   if (!inTauri) return import.meta.env.DEV ? "/mock/vault" : null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ directory: true, multiple: false, title });

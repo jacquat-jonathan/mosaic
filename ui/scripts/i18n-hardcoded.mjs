@@ -27,7 +27,7 @@ export const NOT_INTERFACE =
 export const TEXT_PROPS = new Set([
   'label', 'title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext',
   'description', 'hint', 'alt', 'emptyText', 'confirmLabel', 'cancelLabel', 'heading', 'subtitle', 'caption',
-  'empty', 'emptyLabel', 'actionLabel', 'message',
+  'empty', 'emptyLabel', 'actionLabel', 'message', 'ariaLabel', 'ariaDescription',
 ]);
 export const TEXT_CALLEES = new Set([
   'setError', 'setStatus', 'announce', 'alert', 'notify', 'notifyNative', 'setNotice', 'setMessage', 'showError',

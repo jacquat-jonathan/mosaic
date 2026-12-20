@@ -251,7 +251,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             dirty: false,
             conflict: null,
             deleted: isCoreError(e) && e.code === "not_found",
-            error: isHiddenPath(path) && isCoreError(e) && e.code === "denied" ? HIDDEN_FILES_OFF : errorMessage(e),
+            error: isHiddenPath(path) && isCoreError(e) && e.code === "denied" ? t(HIDDEN_FILES_OFF) : errorMessage(e),
             version: 1,
             ...(isHiddenPath(path) ? { readOnly: true } : {}),
           },

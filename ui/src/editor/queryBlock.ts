@@ -122,9 +122,15 @@ export function queryTable(
         : `<tr><td>${noteLink(row)}</td>${cols}</tr>`;
     })
     .join("");
+  // The query syntax to type, the same in every language.
+  const limit = `<code>limit:${Math.min(r.total, 1000)}</code>`;
   const more =
     r.total > r.rows.length
-      ? `<div class="query-more">${r.rows.length} of ${r.total} shown — add <code>limit:${Math.min(r.total, 1000)}</code> for all</div>`
+      ? `<div class="query-more">${t("{shown} of {total} shown — add {limit} for all", {
+          shown: r.rows.length,
+          total: r.total,
+          limit,
+        })}</div>`
       : "";
   return `<table class="query-table"><thead>${head}</thead><tbody>${body}</tbody></table>${more}`;
 }

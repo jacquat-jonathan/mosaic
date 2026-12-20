@@ -215,7 +215,7 @@ export function AiSidebar() {
           <>
             {item("workflows", t("Workflows"), Workflow)}
             {!!agents.length && (
-              <div className="ai-workflow-list" role="group" aria-label={t("Workflows")}>
+              <div className="ai-workflow-list" role="group" aria-label={t("Workflows")} data-user-content>
                 {agents.map((a) => item("workflow", a.title, CalendarClock, a.name))}
               </div>
             )}

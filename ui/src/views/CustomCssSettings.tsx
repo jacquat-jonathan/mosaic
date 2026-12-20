@@ -80,6 +80,7 @@ export function CustomCssSettings() {
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
+          data-untranslated
           // i18n-ignore: a sample of CSS, not words
           placeholder={":root {\n  --note-size: 17px !important;\n}"}
           value={draft}

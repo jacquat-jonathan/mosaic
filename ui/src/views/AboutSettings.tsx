@@ -187,7 +187,7 @@ function Updates() {
         }
         hint={status.commit ? undefined : t("Build commit unknown")}
       >
-        <Badge>{dev ? t("Development build") : status.app_path}</Badge>
+        <Badge data-untranslated={!dev || undefined}>{dev ? t("Development build") : status.app_path}</Badge>
         {hasNews && <Badge className="about-update-badge">{t("Update available")}</Badge>}
       </SettingRow>
       {status.last_install_error && (
@@ -326,7 +326,8 @@ export function ReleaseNotes({ releases, tag }: { releases: Release[]; tag?: (re
   return (
     <>
       {releases.map((release) => (
-        <div key={release.version} className="about-release">
+        // Release notes stay in English, as written in the changelog.
+        <div key={release.version} className="about-release" data-untranslated>
           <h3>
             {release.version} {release.date && <span className="mds-hint">{release.date}</span>}
             {tag?.(release)}

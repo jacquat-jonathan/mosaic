@@ -120,7 +120,7 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
           disabled={busy}
           onClick={(event) => void showMenu(event.currentTarget)}
         >
-          <span>{vault.name}</span>
+          <span data-user-content>{vault.name}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </Button>
         <IconButton

@@ -688,6 +688,7 @@ function TreeRow({
     // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
     // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
     <div
+      data-user-content
       className={`tree-row ${active ? "active" : ""} ${selected ? "selected" : ""} ${dropping ? "drop" : ""} ${hidden ? "hidden-entry" : ""}`}
       role="treeitem"
       aria-selected={selected}

@@ -253,7 +253,7 @@ export function GraphView({ note }: { note: string | null }) {
       ]
         .filter(Boolean)
         .join(" ");
-      const label = n.missing ? `${n.title} (not created yet)` : n.title;
+      const label = n.missing ? t("{title} (not created yet)", { title: n.title }) : n.title;
       return (
         // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
         <g

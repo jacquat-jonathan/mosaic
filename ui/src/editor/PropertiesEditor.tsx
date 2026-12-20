@@ -73,7 +73,7 @@ export function PropertiesEditor({
       {props.map((p) => (
         <div key={p.key} className="cm-prop">
           <KeyField name={p.key} onRename={(to) => apply((y) => renameProp(y, p.key, to))} />
-          <div className="cm-prop-value">
+          <div className="cm-prop-value" data-user-content>
             <ValueField prop={p} onSet={(v) => apply((y) => setProp(y, p.key, v))} onEditSource={onEditSource} />
           </div>
           <IconButton
@@ -240,7 +240,7 @@ function ListField({ items, label, onSet }: { items: string[]; label: string; on
   return (
     <div className="props-chips">
       {items.map((item, i) => (
-        <Badge key={`${item}-${i}`} className="cm-prop-pill">
+        <Badge key={`${item}-${i}`} className="cm-prop-pill" data-user-content>
           {item}
           <IconButton
             label={t("Remove {item} from {label}", { item, label })}

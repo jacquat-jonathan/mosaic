@@ -52,7 +52,7 @@ export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "vid
     const type = mediaType(path);
     // A type WebKit says outright it can't play isn't fetched at all.
     if (type && document.createElement(kind).canPlayType(type) === "") {
-      setFailure("macOS can't play this format.");
+      setFailure(t("macOS can't play this format."));
       return;
     }
     void fileUrl(path).then(

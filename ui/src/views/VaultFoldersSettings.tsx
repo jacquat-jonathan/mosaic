@@ -178,6 +178,8 @@ function FolderField({
             <Button
               id={id}
               variant="secondary"
+              // The folder's path is the vault's own.
+              data-user-content={path ? true : undefined}
               aria-label={label}
               aria-describedby={describedBy}
               disabled={actions.disabled}
@@ -403,7 +405,11 @@ function FolderColors({ actions }: { actions: FolderActions }) {
         return (
           <li key={path}>
             <div className="vault-color-row">
-              <div className="vault-color-name" style={{ paddingInlineStart: Math.min(depth, 5) * 16 }}>
+              <div
+                className="vault-color-name"
+                data-user-content
+                style={{ paddingInlineStart: Math.min(depth, 5) * 16 }}
+              >
                 {hasChildren ? (
                   <Button
                     className="vault-color-toggle"
@@ -470,7 +476,7 @@ function VaultFolderContents({ root }: { root: string | null }) {
   return (
     <>
       {vault && (
-        <div className="vault-settings-identity">
+        <div className="vault-settings-identity" data-user-content>
           <SettingRow label={vault.name} hint={vault.root}>
             <Button
               variant="secondary"
@@ -503,8 +509,10 @@ function VaultFolderContents({ root }: { root: string | null }) {
         {t("Mosaic keeps its search index and bookmarks outside the vault.")}
       </p>
       <p className="mds-hint vault-settings-note">
-        {t("Vault-specific ·")} {vault?.name ?? t("Open a vault first")}
-        {t(". Changing defaults never moves, deletes, or rewrites existing files. Folder creation is always explicit.")}
+        {t(
+          "Vault-specific · {vault}. Changing defaults never moves, deletes, or rewrites existing files. Folder creation is always explicit.",
+          { vault: vault?.name ?? t("Open a vault first") },
+        )}
       </p>
       {actions.error && (
         <div id={actions.errorId} className="vault-setting-notice">

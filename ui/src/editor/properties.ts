@@ -4,6 +4,7 @@
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { dayStamp } from "../daily";
 import { FRONTMATTER_RE } from "./livePreview";
+import { t } from "../i18n";
 
 export type PropKind = "list" | "checkbox" | "date" | "number" | "text" | "other";
 
@@ -31,7 +32,7 @@ export function readProps(yaml: string): Prop[] {
   if (doc.errors.length) throw new Error(doc.errors[0].message);
   const map = doc.contents;
   if (!map) return [];
-  if (!isMap(map)) throw new Error("The frontmatter isn't a list of properties.");
+  if (!isMap(map)) throw new Error(t("The frontmatter isn't a list of properties."));
   // The default (core) schema keeps dates as strings, as written.
   const data = (doc.toJS() ?? {}) as Record<string, unknown>;
   return map.items.map((pair) => {
@@ -74,7 +75,7 @@ export function renameProp(yaml: string, from: string, to: string): string {
   return edit(yaml, (doc) => {
     const map = doc.contents;
     if (!isMap(map)) return;
-    if (map.has(to)) throw new Error(`There's already a property called “${to}”.`);
+    if (map.has(to)) throw new Error(t("There's already a property called “{to}”.", { to }));
     const pair = map.items.find((p) => (isScalar(p.key) ? p.key.value : p.key) === from);
     if (pair) pair.key = doc.createNode(to.trim()) as never;
   });

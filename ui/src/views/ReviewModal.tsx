@@ -358,8 +358,10 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
           <Notice>{t("Binary files do not have a text diff.")}</Notice>
         ) : proposal.action === "renamed" ? (
           <p>
-            <code>{proposal.path}</code> → <code>{proposal.to_path}</code>
-            {proposal.update_links ? tc("rename proposal", "; links will follow.") : "."}
+            {tx(proposal.update_links ? "<from/> → <to/>; links will follow." : "<from/> → <to/>.", {
+              from: () => <code>{proposal.path}</code>,
+              to: () => <code>{proposal.to_path}</code>,
+            })}
           </p>
         ) : shown && rows ? (
           // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline

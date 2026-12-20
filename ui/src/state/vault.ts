@@ -15,6 +15,7 @@ import { recoverUnsavedEdits } from "./journal";
 import { isHiddenPath } from "../hidden";
 import { joinPath, parentOf, rangeBetween, remapPath, uniquePath } from "../paths";
 import { MAX_PATCH_LISTINGS, foldersToWalk, patchTree, planTreePatch } from "./treePatch";
+import { t } from "../i18n";
 
 const showHidden = () => !!vaultPrefs().show_hidden_files;
 
@@ -371,7 +372,7 @@ export const useVault = create<VaultState>((set, get) => {
             if (!requested()) return;
             if (preserve) {
               if (!requested() || get().vault !== previous) return;
-              if (vault.root !== path) throw new Error("The vault root changed while reconnecting.");
+              if (vault.root !== path) throw new Error(t("The vault root changed while reconnecting."));
               set({ vault, error: null, offline: false });
               await loadVaultPreferences(vault.root);
               if (!requested() || get().vault !== vault) return;

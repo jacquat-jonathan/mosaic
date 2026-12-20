@@ -162,6 +162,7 @@ export function NoteDetails({ path }: { path: string }) {
             attachments.map((target) => (
               <Button
                 className="detail-link"
+                data-user-content
                 key={target}
                 title={target}
                 disabled={busy}
@@ -220,7 +221,7 @@ export function NoteDetails({ path }: { path: string }) {
           <p className="mds-hint">{t("No other notes link here yet.")}</p>
         ) : (
           grouped.map(([source, links]) => (
-            <div className="backlink" key={source}>
+            <div className="backlink" key={source} data-user-content>
               <Button
                 className="detail-link backlink-source"
                 disabled={busy}
@@ -255,6 +256,7 @@ export function NoteDetails({ path }: { path: string }) {
               // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
               <div
                 key={`${heading.line}:${heading.text}`}
+                data-user-content
                 className={`outline-row${dragLine === heading.line ? " dragging" : ""}${dropLine === heading.line ? " drop" : ""}`}
                 style={{ paddingLeft: (heading.level - 1) * 12 }}
                 onDragOver={(event) => {
@@ -413,7 +415,7 @@ function UnlinkedMentions({ path, root, revision }: { path: string; root: string
       {open &&
         !loading &&
         mentions?.map((mention) => (
-          <div key={`${mention.source}:${mention.line}`} className="backlink mention">
+          <div key={`${mention.source}:${mention.line}`} className="backlink mention" data-user-content>
             <Button
               className="detail-link backlink-source"
               disabled={busy}

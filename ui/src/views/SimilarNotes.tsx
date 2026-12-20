@@ -81,7 +81,7 @@ export function SimilarNotes({ path, root, revision }: { path: string; root: str
       )}
       {open &&
         notes?.map((note) => (
-          <div key={note.path} className="backlink similar-note">
+          <div key={note.path} className="backlink similar-note" data-user-content>
             <Button
               className="detail-link backlink-source"
               title={note.path}

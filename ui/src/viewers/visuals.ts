@@ -9,6 +9,7 @@ import { isDark, isHighContrast } from "../theme";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { decodeLinkUrl } from "../markdownSource";
 import { cacheGet, cacheSet } from "../renderCache";
+import { t } from "../i18n";
 
 function resolveRelative(fromFile: string, rel: string): string {
   const parts = parentOf(fromFile).split("/").filter(Boolean);
@@ -155,7 +156,7 @@ export async function renderGraphviz(source: string, el: HTMLElement): Promise<v
     edgeAttributes: { color: fg, fontcolor: fg, fontname: "Helvetica" },
   });
   if (result.status !== "success") {
-    throw new Error(result.errors.map((e) => e.message).join("\n") || "Graphviz couldn't render this graph.");
+    throw new Error(result.errors.map((e) => e.message).join("\n") || t("Graphviz couldn't render this graph."));
   }
   // DOT `URL`/`href` attributes are copied into the SVG as links.
   const svg = sanitizeSvg(result.output);

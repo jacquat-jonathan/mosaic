@@ -809,8 +809,7 @@ export function TaskEditor({
       ) : (
         readOnly && (
           <Notice>
-            {task.trashed_at ? t("Deleted task") : t("Archived task")}
-            {t(". Restore it to edit.")}
+            {task.trashed_at ? t("Deleted task. Restore it to edit.") : t("Archived task. Restore it to edit.")}
           </Notice>
         )
       )}

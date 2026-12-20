@@ -5,15 +5,8 @@ import { commands, rebind, zoom } from "./commands";
 import { useFeedback } from "./feedback/store";
 import { MENU_COMMANDS, MENU_TEXTS, type MenuItemSync } from "./ipc/bindings";
 import { englishOf } from "./i18n";
-import {
-  MENU_TEXT_KEYS,
-  menuAccelerator,
-  menuItems,
-  menuTexts,
-  runMenuCommand,
-  sendMenuTexts,
-  startMenu,
-} from "./menu";
+import { menuAccelerator, menuItems, runMenuCommand, startMenu } from "./menu";
+import { MENU_TEXT_KEYS, menuTexts, sendMenuTexts } from "./menuTexts";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useVault } from "./state/vault";
 

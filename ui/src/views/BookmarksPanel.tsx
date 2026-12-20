@@ -148,7 +148,7 @@ export function BookmarksPanel() {
             : query
               ? `Query: ${label}`
               : missing
-                ? `${path} (missing: moved outside Mosaic or deleted)`
+                ? t("{path} (missing: moved outside Mosaic or deleted)", { path })
                 : path;
           const open = (newTab = false) => {
             if (missing) return;

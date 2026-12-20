@@ -594,6 +594,9 @@ export function SettingsGroup({
   );
 }
 
+// The same colours as `--folder-*` in styles/theme.css, written out because the design-system gallery
+// (design-system.html) draws this picker without the app's theme.css, where var(--folder-red) would be
+// unset. scripts/tests/ui-styles.test.mjs checks that the two lists stay equal.
 export const FOLDER_COLOR_OPTIONS = [
   { value: "", label: "Default", color: "transparent" },
   { value: "red", label: "Red", color: "#d65a5a" },

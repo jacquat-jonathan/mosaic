@@ -210,3 +210,17 @@ test('the colour scan sees literals in values, not in names or selectors', () =>
   const tokenFile = ':root { --paper: #fff; --x: rgb(0 0 0) } :root[data-theme="dark"] .a { color: #000; --y: red }';
   assert.deepEqual(colourLiterals(tokenFile, { tokens: true }), { '#000': 1 });
 });
+
+test('the folder colour swatches match the --folder-* tokens', () => {
+  const tokens = Object.fromEntries(
+    [...readFileSync(join(src, 'styles/theme.css'), 'utf8').matchAll(/--folder-(\w+):\s*(#[0-9a-f]+);/gi)].map((m) => [m[1], m[2].toLowerCase()]),
+  );
+  const swatches = Object.fromEntries(
+    [...readFileSync(join(src, 'design-system/components.tsx'), 'utf8').matchAll(/\{ value: "(\w+)", label: "\w+", color: "(#[0-9a-f]+)" \}/gi)].map((m) => [
+      m[1],
+      m[2].toLowerCase(),
+    ]),
+  );
+  assert.equal(Object.keys(tokens).length, 5);
+  assert.deepEqual(swatches, tokens, 'FOLDER_COLOR_OPTIONS in design-system/components.tsx must use the --folder-* values of styles/theme.css');
+});

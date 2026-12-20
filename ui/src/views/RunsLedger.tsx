@@ -1,7 +1,7 @@
 import { RunsTable, type RunSummary } from "../design-system/patterns";
 import type { AgentRun, Proposal } from "../ipc/types";
 import { useUi } from "../state/ui";
-import { dayLabel } from "../time";
+import { dayAndTime } from "../time";
 import { CancelRun } from "./CancelRun";
 import { StopRun } from "./StopRun";
 import { pendingForRun, workflowRunState, runDuration } from "./workflowPresentation";
@@ -24,11 +24,6 @@ export function RunsLedger({
       // Counted by the backend: the status carries no transcripts.
       const warnings = run.warnings ?? 0;
       const started = new Date(run.started * 1000);
-      const day = dayLabel(started.getTime());
-      const date =
-        day === "Today" || day === "Yesterday"
-          ? day
-          : started.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
       return {
         id: String(run.id),
         title: run.title,
@@ -36,7 +31,7 @@ export function RunsLedger({
         state: workflowRunState(run, reviews > 0),
         trigger: run.trigger || "Manual",
         model: run.model || "Default model",
-        started: `${date}, ${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        started: dayAndTime(started.getTime()),
         dateTime: started.toISOString(),
         duration: runDuration(run),
         note: [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, dayLabel } from "./time";
+import { ago, dayAndTime, dayKind } from "./time";
 
 const now = new Date(2026, 9, 28, 18, 0).getTime();
 
@@ -19,10 +19,13 @@ describe("relative time labels", () => {
     expect(ago(today, now)).toBe(`today ${time(today)}`);
     expect(ago(yesterday, now)).toBe(`yesterday ${time(yesterday)}`);
     expect(ago(older, now)).toBe(`${new Date(older).toLocaleDateString()} ${time(older)}`);
-    expect(dayLabel(today, now)).toBe("Today");
-    expect(dayLabel(yesterday, now)).toBe("Yesterday");
-    expect(dayLabel(older, now)).toBe(
-      new Date(older).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }),
+    expect(dayKind(today, now).kind).toBe("today");
+    expect(dayKind(yesterday, now).kind).toBe("yesterday");
+    expect(dayKind(older, now)).toEqual({ kind: "date", date: new Date(older) });
+    expect(dayAndTime(today, now)).toBe(`Today, ${time(today)}`);
+    expect(dayAndTime(yesterday, now)).toBe(`Yesterday, ${time(yesterday)}`);
+    expect(dayAndTime(older, now)).toBe(
+      `${new Date(older).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${time(older)}`,
     );
   });
 });

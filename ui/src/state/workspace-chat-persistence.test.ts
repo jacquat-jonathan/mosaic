@@ -121,7 +121,7 @@ test("concurrent answers route to their original chats and interrupted chats can
 });
 test("chat groups use local calendar days", () => {
   const now = new Date(2026, 9, 7, 14);
-  expect(chatGroup(+new Date(2026, 9, 7, 1), now)).toBe("Today");
-  expect(chatGroup(+new Date(2026, 8, 30, 1), now)).toBe("Previous 7 days");
-  expect(chatGroup(+new Date(2026, 8, 29, 23), now)).toBe("Older");
+  expect(chatGroup(+new Date(2026, 9, 7, 1), now)).toBe("today");
+  expect(chatGroup(+new Date(2026, 8, 30, 1), now)).toBe("week");
+  expect(chatGroup(+new Date(2026, 8, 29, 23), now)).toBe("older");
 });

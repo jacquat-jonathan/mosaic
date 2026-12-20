@@ -45,11 +45,14 @@ interface ChatState {
   apply(run: number, e: ChatEvent): void;
 }
 export const chatTitle = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 72) || "New chat";
-export function chatGroup(updated: number, now = new Date()): string {
+/** The history list's groups, newest first: an id each, never the label shown. */
+export const CHAT_GROUPS = ["today", "week", "older"] as const;
+export type ChatGroup = (typeof CHAT_GROUPS)[number];
+export function chatGroup(updated: number, now = new Date()): ChatGroup {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const week = new Date(start);
   week.setDate(week.getDate() - 7);
-  return updated >= +start ? "Today" : updated >= +week ? "Previous 7 days" : "Older";
+  return updated >= +start ? "today" : updated >= +week ? "week" : "older";
 }
 const early = new Map<number, ChatEvent[]>();
 const pending = new Set<string>();

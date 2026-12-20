@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Ellipsis } from "lucide-react";
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { errorMessage } from "../ipc/types";
-import { useChat, chatGroup } from "../state/chat";
+import { useChat, chatGroup, CHAT_GROUPS, type ChatGroup } from "../state/chat";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
@@ -48,6 +48,8 @@ export function ChatList({
     </DesignSystemScope>
   );
 }
+const GROUP_LABELS: Record<ChatGroup, string> = { today: "Today", week: "Previous 7 days", older: "Older" };
+
 function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null> }) {
   const root = useChat((state) => state.root);
   const chats = useChat((state) => state.chats);
@@ -89,13 +91,13 @@ function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null>
     <div className="chat-history-rows" ref={scope}>
       {(storageError || error) && <Notice tone="error">{error || storageError}</Notice>}
       {!Object.keys(chats).length && <Notice>Your saved conversations appear here.</Notice>}
-      {["Today", "Previous 7 days", "Older"].map((group) => {
+      {CHAT_GROUPS.map((group) => {
         const list = Object.values(chats)
           .filter((chat) => chatGroup(chat.updated) === group)
           .sort((a, b) => b.updated - a.updated);
         return list.length ? (
-          <details key={group} open={group !== "Older"}>
-            <summary>{group}</summary>
+          <details key={group} open={group !== "older"}>
+            <summary>{GROUP_LABELS[group]}</summary>
             {list.map((chat) => {
               const status =
                 chat.run !== null

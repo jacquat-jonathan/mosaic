@@ -105,8 +105,16 @@ export async function applyTagRename(from: string, to: string, preview: TagRenam
   return true;
 }
 
-/** Undoes a tag rename (or redoes one, given the undo's own operation) as one step, and says so. */
-export async function undoTagOperation(operation: number, again = "Redo"): Promise<void> {
+/**
+ * Undoes a tag rename (or redoes one, given the undo's own operation) as one step, and says so.
+ * `direction` is what this step does, and `summary` is the core's summary of the original operation,
+ * kept from the first undo: core text is shown as it is, never parsed for the direction.
+ */
+export async function undoTagOperation(
+  operation: number,
+  direction: "undo" | "redo" = "undo",
+  summary?: string,
+): Promise<void> {
   const current = vaultOperation();
   try {
     const undone = await api.undoOperation(operation);
@@ -116,15 +124,19 @@ export async function undoTagOperation(operation: number, again = "Redo"): Promi
     if (!current()) return;
     const redo = undone.operation;
     const skipped = skippedText(undone.skipped);
-    const undid = undone.summary.startsWith("Undid: ");
-    const what = undid ? `Redid: ${undone.summary.slice(7)}` : `Undid: ${undone.summary.replace(/^Redid: /, "")}`;
+    const original = summary ?? undone.summary;
+    const what = direction === "undo" ? `Undid: ${original}` : `Redid: ${original}`;
+    const next = direction === "undo" ? "redo" : "undo";
     useUi.getState().showMessage({
       text: `${what} (${count(undone.restored.length, "note")}).${skipped ? ` ${skipped}` : ""}`,
       tone: skipped && !undone.restored.length ? "error" : "info",
       action:
         redo === null
           ? undefined
-          : { label: again, run: () => void undoTagOperation(redo, again === "Redo" ? "Undo" : "Redo") },
+          : {
+              label: next === "redo" ? "Redo" : "Undo",
+              run: () => void undoTagOperation(redo, next, original),
+            },
     });
   } catch (cause) {
     if (current()) useUi.getState().showMessage({ text: errorMessage(cause), tone: "error" });

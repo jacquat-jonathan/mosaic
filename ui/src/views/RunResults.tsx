@@ -4,7 +4,7 @@ import type { AgentRun, Proposal } from "../ipc/types";
 import { isRunResult, useAttention } from "../state/attention";
 import { useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
-import { dayLabel } from "../time";
+import { dayAndTime } from "../time";
 import { pendingForRun, runResult, workflowRunState } from "./workflowPresentation";
 import "./runResults.css";
 
@@ -13,13 +13,8 @@ export const RESULTS_SHOWN = 30;
 
 function when(run: AgentRun) {
   const at = new Date((run.finished ?? run.started) * 1000);
-  const day = dayLabel(at.getTime());
-  const date =
-    day === "Today" || day === "Yesterday"
-      ? day
-      : at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   return {
-    label: `${date}, ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+    label: dayAndTime(at.getTime()),
     iso: at.toISOString(),
   };
 }

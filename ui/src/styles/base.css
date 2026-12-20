@@ -1,6 +1,11 @@
 * {
   box-sizing: border-box;
 }
+/* The hidden attribute always hides: any display rule (such as button's below) would otherwise win over
+   the browser's own [hidden] rule. hidden="until-found" keeps its own behaviour. */
+[hidden]:where(:not([hidden="until-found"])) {
+  display: none !important;
+}
 html,
 body,
 #root {

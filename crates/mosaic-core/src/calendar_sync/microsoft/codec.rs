@@ -549,7 +549,9 @@ pub fn model_of_payload(payload: &Payload, context: &DecodeContext) -> Model {
     let master = &payload.master;
     let title = text(master, "subject").unwrap_or_default().to_string();
     let uid = extended(master, UID_PROPERTY)
-        .filter(|uid| uid.starts_with("mosaic-") && uid.ends_with("@local"))
+        // Mosaic's own property set: whatever identity Mosaic wrote there, it gave the event
+        // (an event created again keeps the identity it had, which may be Outlook's).
+        .filter(|uid| !uid.trim().is_empty())
         .or_else(|| text(master, "iCalUId").map(str::to_string))
         .or_else(|| text(master, "id").map(str::to_string))
         .unwrap_or_default();
@@ -1175,19 +1177,7 @@ pub fn encode(
         })
         .transpose()?;
     let Some(stored) = stored else {
-        let mut body = body_of(None, &master, false);
-        let mut properties = vec![
-            property(UID_PROPERTY, request.uid),
-            property(ZONE_PROPERTY, &master.timezone),
-        ];
-        if let Some(url) = &master.meeting_url {
-            properties.push(property(MEETING_PROPERTY, url));
-        }
-        body.insert(
-            "singleValueExtendedProperties".into(),
-            Value::Array(properties),
-        );
-        body.insert("transactionId".into(), json!(transaction_id(request.uid)));
+        let body = create_body(request.uid, &master);
         // The series goes alone; its skipped and edited occurrences follow with the next pass.
         let intended = Model {
             uid: request.uid.to_string(),
@@ -1198,7 +1188,7 @@ pub fn encode(
         return envelope(Envelope {
             v: 1,
             intended,
-            create: Some(Value::Object(body)),
+            create: Some(body),
             etag: None,
             master_patch: None,
             occurrences: Vec::new(),
@@ -1296,15 +1286,45 @@ pub fn encode(
         online_meeting: server.online_meeting,
         problem: None,
     };
+    // Sent as a new event only when the server lost the old one (the engine creates it again
+    // from what it last read): the series alone, which is all `intended` holds then.
+    let create = (intended.cancelled.is_empty()
+        && intended.overrides.is_empty()
+        && intended.scheduling.is_none()
+        && !intended.online_meeting)
+        .then(|| {
+            create_body(
+                request.uid,
+                intended.master.as_ref().unwrap_or(&current.master),
+            )
+        });
     envelope(Envelope {
         v: 1,
         intended,
-        create: None,
+        create,
         etag: text(&stored.master, "@odata.etag").map(str::to_string),
         master_patch: (!patch.is_empty()).then_some(Value::Object(patch)),
         occurrences,
         horizon: Some(stored.horizon.clone()),
     })
+}
+
+/// The body of a new event: every field, Mosaic's properties and a stable `transactionId`.
+fn create_body(uid: &str, master: &EventState) -> Value {
+    let mut body = body_of(None, master, false);
+    let mut properties = vec![
+        property(UID_PROPERTY, uid),
+        property(ZONE_PROPERTY, &master.timezone),
+    ];
+    if let Some(url) = &master.meeting_url {
+        properties.push(property(MEETING_PROPERTY, url));
+    }
+    body.insert(
+        "singleValueExtendedProperties".into(),
+        Value::Array(properties),
+    );
+    body.insert("transactionId".into(), json!(transaction_id(uid)));
+    Value::Object(body)
 }
 
 fn envelope(envelope: Envelope) -> Result<String, ProviderError> {

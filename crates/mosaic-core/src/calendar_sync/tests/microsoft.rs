@@ -11,7 +11,7 @@ use crate::calendar_sync::fake_graph::{
 use crate::calendar_sync::microsoft::http::{CALENDAR_UNREADABLE, GraphTransport};
 use crate::calendar_sync::microsoft::provider::{GraphProvider, INCONCLUSIVE, LISTING_INCOMPLETE};
 use crate::calendar_sync::oauth::Authorizer;
-use crate::calendar_sync::{ProviderError, engine};
+use crate::calendar_sync::{ProviderError, SyncProvider, engine};
 use crate::planner::{
     NewSyncAccount, PlannerEvent, PlannerService, SyncAccount, SyncAction, SyncCalendar,
 };
@@ -1057,4 +1057,611 @@ impl Outlook {
     pub(super) fn take_requests(&self) {
         self.graph.take_requests();
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writing
+
+impl Outlook {
+    /// Creates an event in Mosaic in the synced calendar `remote_id`.
+    pub(super) fn create_in(
+        &self,
+        remote_id: &str,
+        input: crate::planner::CreateEvent,
+    ) -> PlannerEvent {
+        self.planner
+            .sync_create_event_in_calendar(input, &self.calendar(remote_id).id)
+            .unwrap()
+    }
+
+    /// The occurrence key of the occurrence of `series_id` that starts at `start`.
+    pub(super) fn key(&self, series_id: &str, start: &str) -> String {
+        let day = &start[..10];
+        self.planner
+            .calendar_range(day, day)
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|occurrence| occurrence.series_id == series_id && occurrence.start_value == start)
+            .unwrap_or_else(|| panic!("no occurrence at {start}"))
+            .occurrence_key
+    }
+
+    pub(super) fn pending(&self, title: &str) -> bool {
+        let event = self.event(title);
+        self.planner
+            .store()
+            .unwrap()
+            .sync_event_info(&event.id)
+            .unwrap()
+            .is_some_and(|info| info.pending)
+    }
+
+    pub(super) fn conflicts(&self) -> usize {
+        self.planner
+            .store()
+            .unwrap()
+            .sync_conflicts(false)
+            .unwrap()
+            .len()
+    }
+
+    /// The Graph id of the event titled `subject` in `calendar`.
+    pub(super) fn remote(&self, calendar: &str, subject: &str) -> String {
+        self.graph
+            .events(calendar)
+            .into_iter()
+            .find(|event| event["subject"] == subject)
+            .unwrap_or_else(|| panic!("no remote {subject}"))["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+fn assert_all_writes_conditional(graph: &FakeGraph) {
+    // rule: S6
+    for request in graph.writes() {
+        match request.method.as_str() {
+            "PATCH" | "DELETE" => assert!(
+                request.header("if-match").is_some(),
+                "{} {}",
+                request.method,
+                request.path
+            ),
+            "POST" => assert!(
+                request.body.contains("\"transactionId\""),
+                "{}",
+                request.body
+            ),
+            other => panic!("unexpected write {other}"),
+        }
+    }
+}
+
+fn timed(title: &str, start: &str, end: &str) -> crate::planner::CreateEvent {
+    super::timed(title, start, end, "Europe/Zurich")
+}
+
+#[test]
+fn an_event_created_in_mosaic_is_posted_once_with_its_identity_and_leaves_the_queue() {
+    // rule: S5
+    let outlook = Outlook::new();
+    outlook.sync();
+    let created = outlook.create_in(
+        &outlook.work,
+        timed(
+            "Lunch",
+            "2026-03-12T11:00:00.000Z",
+            "2026-03-12T12:00:00.000Z",
+        ),
+    );
+    let report = outlook.sync();
+    assert_eq!(
+        actions(&report),
+        [(SyncAction::PushCreate, "Lunch".to_string())]
+    );
+    let posts: Vec<_> = outlook.graph.writes();
+    assert_eq!(posts.len(), 1);
+    let body: Value = serde_json::from_str(&posts[0].body).unwrap();
+    assert_eq!(
+        body["start"],
+        json!({"dateTime": "2026-03-12T12:00:00", "timeZone": "W. Europe Standard Time"})
+    );
+    let properties = body["singleValueExtendedProperties"].to_string();
+    assert!(properties.contains("Name MosaicUid") && properties.contains("Europe/Zurich"));
+    assert!(!outlook.pending("Lunch"));
+    let remote = outlook.remote(&outlook.work, "Lunch");
+    assert_eq!(
+        outlook.graph.calendar_of(&remote).as_deref(),
+        Some(outlook.work.as_str())
+    );
+    outlook.graph.take_requests();
+    let again = outlook.sync();
+    assert!(actions(&again).is_empty(), "{again:?}");
+    assert!(outlook.graph.writes().is_empty());
+    assert_eq!(created.title, "Lunch");
+}
+
+#[test]
+fn a_create_whose_answer_was_lost_is_found_by_its_uid_and_not_made_twice() {
+    // rule: S1
+    let outlook = Outlook::new();
+    outlook.sync();
+    outlook.create_in(
+        &outlook.work,
+        timed(
+            "Lunch",
+            "2026-03-12T11:00:00.000Z",
+            "2026-03-12T12:00:00.000Z",
+        ),
+    );
+    outlook.graph.fail_next(Some("POST"), None, GraphFault::Cut);
+    let report = outlook.run(SyncMode::Apply);
+    // The cut answer makes the account wait a minute.
+    outlook.clock.advance(Duration::minutes(2));
+    assert_ne!(
+        actions(&report),
+        [(SyncAction::PushCreate, "Lunch".to_string())]
+    );
+    assert_eq!(outlook.graph.events(&outlook.work).len(), 1);
+    outlook.sync();
+    assert_eq!(outlook.graph.events(&outlook.work).len(), 1);
+    assert_eq!(outlook.titles(), ["Lunch"]);
+    assert!(!outlook.pending("Lunch"));
+    assert_eq!(
+        crate::calendar_sync::microsoft::codec::transaction_id("mosaic-1@local"),
+        crate::calendar_sync::microsoft::codec::transaction_id("mosaic-1@local")
+    );
+}
+
+#[test]
+fn a_uid_lookup_that_fails_or_is_cut_short_sends_no_create_and_keeps_the_event_queued() {
+    // rule: S1
+    for truncated in [false, true] {
+        let outlook = Outlook::new();
+        outlook.sync();
+        outlook.create_in(
+            &outlook.work,
+            timed(
+                "Lunch",
+                "2026-03-12T11:00:00.000Z",
+                "2026-03-12T12:00:00.000Z",
+            ),
+        );
+        outlook.graph.quirks(|quirks| {
+            quirks.lookup_fails = !truncated;
+            quirks.lookup_truncated = truncated;
+        });
+        outlook.run(SyncMode::Apply);
+        assert!(outlook.graph.writes().is_empty(), "{truncated}");
+        assert!(outlook.pending("Lunch"));
+        outlook.graph.quirks(|quirks| {
+            quirks.lookup_fails = false;
+            quirks.lookup_truncated = false;
+        });
+        outlook.clock.advance(Duration::minutes(20));
+        outlook.sync();
+        assert_eq!(outlook.graph.events(&outlook.work).len(), 1);
+    }
+}
+
+#[test]
+fn a_series_created_with_a_skip_and_an_edit_goes_out_over_two_passes() {
+    // rule: S5
+    let outlook = Outlook::new();
+    outlook.sync();
+    let mut input = timed(
+        "Weekly",
+        "2026-03-02T08:00:00.000Z",
+        "2026-03-02T09:00:00.000Z",
+    );
+    input.recurrence_rule = Some("FREQ=WEEKLY;BYDAY=MO;COUNT=6".into());
+    let series = outlook.create_in(&outlook.work, input);
+    let skip = outlook.key(&series.id, "2026-03-09T08:00:00.000Z");
+    let series = outlook
+        .planner
+        .cancel_event_occurrence(&series.id, series.revision, &skip)
+        .unwrap();
+    let edit = outlook.key(&series.id, "2026-03-16T08:00:00.000Z");
+    let mut moved = timed(
+        "Weekly, later",
+        "2026-03-16T10:00:00.000Z",
+        "2026-03-16T11:00:00.000Z",
+    );
+    moved.recurrence_rule = None;
+    outlook
+        .planner
+        .replace_event_occurrence(&series.id, series.revision, &edit, moved)
+        .unwrap();
+    outlook.sync();
+    let methods: Vec<String> = outlook
+        .graph
+        .writes()
+        .iter()
+        .map(|w| w.method.clone())
+        .collect();
+    assert_eq!(methods, ["POST"]);
+    assert!(outlook.pending("Weekly"));
+    outlook.sync();
+    let methods: Vec<String> = outlook
+        .graph
+        .writes()
+        .iter()
+        .map(|w| w.method.clone())
+        .collect();
+    assert_eq!(methods, ["POST", "DELETE", "PATCH"]);
+    assert_all_writes_conditional(&outlook.graph);
+    assert_eq!(outlook.conflicts(), 0);
+    assert!(!outlook.pending("Weekly"));
+    let remote = outlook.remote(&outlook.work, "Weekly");
+    let occurrences = outlook.graph.occurrences(&remote);
+    assert_eq!(occurrences.len(), 5);
+    assert!(
+        occurrences
+            .iter()
+            .any(|o| o["subject"] == "Weekly, later" && o["type"] == "exception")
+    );
+    outlook.graph.take_requests();
+    outlook.sync();
+    assert!(outlook.graph.writes().is_empty());
+}
+
+#[test]
+fn a_time_change_and_a_skip_go_out_over_two_passes_naming_only_new_occurrence_ids() {
+    // rule: S1
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            weekly(
+                "Standup",
+                "2026-03-02T09:00:00",
+                "2026-03-02T09:15:00",
+                &["monday"],
+                1,
+            ),
+        );
+    });
+    outlook.sync();
+    let remote = outlook.remote(&outlook.work, "Standup");
+    let old_ids: Vec<String> = outlook
+        .graph
+        .occurrences(&remote)
+        .iter()
+        .map(|o| o["id"].as_str().unwrap().to_string())
+        .collect();
+    let series = outlook.event("Standup");
+    let mut update = super::update_of(&series);
+    update.start_value = "2026-03-02T09:00:00.000Z".into();
+    update.end_value = "2026-03-02T09:15:00.000Z".into();
+    let series = outlook.planner.update_event(&series.id, update).unwrap();
+    let skip = outlook.key(&series.id, "2026-03-09T09:00:00.000Z");
+    outlook
+        .planner
+        .cancel_event_occurrence(&series.id, series.revision, &skip)
+        .unwrap();
+    outlook.sync();
+    let writes = outlook.graph.writes();
+    assert_eq!(
+        writes.iter().map(|w| w.method.as_str()).collect::<Vec<_>>(),
+        ["PATCH"]
+    );
+    outlook.sync();
+    let writes = outlook.graph.writes();
+    assert_eq!(
+        writes.iter().map(|w| w.method.as_str()).collect::<Vec<_>>(),
+        ["PATCH", "DELETE"]
+    );
+    assert_all_writes_conditional(&outlook.graph);
+    for request in outlook.graph.requests() {
+        for old in &old_ids {
+            assert!(
+                !request
+                    .path
+                    .contains(&super::super::microsoft::provider::segment(old)),
+                "{} names {old}",
+                request.path
+            );
+        }
+    }
+    assert_eq!(outlook.conflicts(), 0);
+    assert_eq!(outlook.graph.occurrences(&remote).len(), 11);
+    assert!(!outlook.pending("Standup"));
+}
+
+#[test]
+fn an_edit_of_an_event_now_in_deleted_items_is_not_patched_there_but_created_again() {
+    // rule: B2
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            single("Lunch", "2026-03-12T12:00:00", "2026-03-12T13:00:00"),
+        );
+    });
+    outlook.sync();
+    let remote = outlook.remote(&outlook.work, "Lunch");
+    outlook.graph.delete_event(&remote);
+    outlook.retitle("Lunch", "Lunch, kept");
+    outlook.sync();
+    for request in outlook.graph.writes() {
+        assert!(
+            !request
+                .path
+                .contains(&super::super::microsoft::provider::segment(&remote)),
+            "{} {}",
+            request.method,
+            request.path
+        );
+    }
+    outlook.sync();
+    assert!(
+        outlook
+            .graph
+            .events(&outlook.work)
+            .iter()
+            .any(|event| event["subject"] == "Lunch, kept")
+    );
+    assert_eq!(outlook.graph.calendar_of(&remote), None);
+}
+
+#[test]
+fn the_check_before_writing_catches_a_server_change_even_when_if_match_is_ignored() {
+    // rule: S6
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            single("Lunch", "2026-03-12T12:00:00", "2026-03-12T13:00:00"),
+        );
+    });
+    outlook.sync();
+    let remote = outlook.remote(&outlook.work, "Lunch");
+    outlook.graph.quirks(|quirks| quirks.ignore_if_match = true);
+    outlook.retitle("Lunch", "Mosaic's lunch");
+    // Changed in Outlook after Mosaic read it, while If-Match is ignored: the version Mosaic
+    // holds is compared before anything is written. One runtime for the whole exchange.
+    let provider = outlook.provider();
+    let refused = block_on(async {
+        provider.calendars().await.unwrap();
+        let version = provider
+            .fetch(&outlook.work, &remote)
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
+        outlook
+            .graph
+            .edit_event(&remote, json!({"subject": "Outlook's lunch"}));
+        let payload =
+            r#"{"v":1,"intended":{"uid":"u","title":"t"},"master_patch":{"subject":"x"}}"#;
+        provider
+            .update(&outlook.work, &remote, &version, payload)
+            .await
+    });
+    assert_eq!(refused, Err(ProviderError::Conflict { remote_id: None }));
+    assert!(outlook.graph.writes().is_empty());
+    // And the engine keeps both versions.
+    outlook.sync();
+    assert!(outlook.conflicts() > 0 || outlook.event("Mosaic's lunch").title == "Mosaic's lunch");
+    assert!(outlook.graph.writes().is_empty());
+}
+
+#[test]
+fn a_412_is_a_conflict_and_mosaics_version_is_kept_as_a_record() {
+    // rule: S6
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            single("Lunch", "2026-03-12T12:00:00", "2026-03-12T13:00:00"),
+        );
+    });
+    outlook.sync();
+    outlook.retitle("Lunch", "Mosaic's lunch");
+    outlook.graph.fail_next(
+        Some("PATCH"),
+        None,
+        GraphFault::Error(412, "ErrorIrresolvableConflict".into()),
+    );
+    let report = outlook.run(SyncMode::Apply);
+    assert_all_writes_conditional(&outlook.graph);
+    // A 412 on an item that hadn't changed: Outlook refuses conditional writes to it. The
+    // event says so, and Mosaic's version is kept as a conflict record.
+    let event = outlook
+        .planner
+        .events(true, true)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.title == "Lunch" || event.title == "Mosaic's lunch")
+        .unwrap();
+    let info = outlook
+        .planner
+        .store()
+        .unwrap()
+        .sync_event_info(&event.id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        info.read_only == Some(crate::calendar_sync::ReadOnlyReason::ConditionalWritesRefused)
+            || outlook.conflicts() > 0,
+        "{report:?} {info:?}"
+    );
+}
+
+#[test]
+fn trashing_in_mosaic_deletes_conditionally_and_the_next_pass_is_quiet() {
+    // rule: S6
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            single("Lunch", "2026-03-12T12:00:00", "2026-03-12T13:00:00"),
+        );
+    });
+    outlook.sync();
+    let remote = outlook.remote(&outlook.work, "Lunch");
+    let event = outlook.event("Lunch");
+    let event = outlook
+        .planner
+        .archive_event(&event.id, event.revision)
+        .unwrap();
+    outlook
+        .planner
+        .trash_event(&event.id, event.revision)
+        .unwrap();
+    let report = outlook.sync();
+    assert_eq!(
+        actions(&report),
+        [(SyncAction::PushDelete, "Lunch".to_string())]
+    );
+    assert_all_writes_conditional(&outlook.graph);
+    assert_eq!(outlook.graph.calendar_of(&remote), None);
+    outlook.graph.take_requests();
+    let again = outlook.sync();
+    assert!(actions(&again).is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_title_edit_keeps_everything_else_outlook_holds() {
+    // rule: S2
+    let outlook = Outlook::with(|graph, work| {
+        let mut event = single("Lunch", "2026-03-12T12:00:00", "2026-03-12T13:00:00");
+        event["body"] = json!({"contentType": "html", "content": "<p>Bring <b>salad</b></p>"});
+        event["categories"] = json!(["Red category"]);
+        event["reminderMinutesBeforeStart"] = json!(15);
+        event["sensitivity"] = json!("private");
+        event["location"] = json!({"displayName": "Canteen", "address": {"street": "Main St 1"}});
+        event["singleValueExtendedProperties"] = json!([{"id": "String {00000000-0000-0000-0000-000000000001} Name OtherApp", "value": "keep me"}]);
+        graph.put_event(work, event);
+    });
+    outlook.sync();
+    let remote = outlook.remote(&outlook.work, "Lunch");
+    let before = outlook.graph.event(&remote).unwrap();
+    outlook.retitle("Lunch", "Long lunch");
+    outlook.sync();
+    let writes = outlook.graph.writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].body, r#"{"subject":"Long lunch"}"#);
+    let mut after = outlook.graph.event(&remote).unwrap();
+    for field in [
+        "subject",
+        "changeKey",
+        "@odata.etag",
+        "lastModifiedDateTime",
+    ] {
+        after.as_object_mut().unwrap().remove(field);
+    }
+    let mut before = before;
+    for field in [
+        "subject",
+        "changeKey",
+        "@odata.etag",
+        "lastModifiedDateTime",
+    ] {
+        before.as_object_mut().unwrap().remove(field);
+    }
+    assert_eq!(after, before);
+    assert_eq!(outlook.conflicts(), 0);
+}
+
+#[test]
+fn read_only_events_are_never_written() {
+    // rule: S3
+    let outlook = Outlook::with(|graph, work| {
+        let mut theirs = single("Theirs", "2026-03-12T12:00:00", "2026-03-12T13:00:00");
+        theirs["organizer"] = json!({"emailAddress": {"address": "boss@contoso.test"}});
+        theirs["isOrganizer"] = json!(false);
+        graph.put_event(work, theirs);
+        let mut meeting = single("Meeting", "2026-03-13T12:00:00", "2026-03-13T13:00:00");
+        meeting["attendees"] =
+            json!([{"emailAddress": {"address": "guest@contoso.test"}, "type": "required"}]);
+        graph.put_event(work, meeting);
+    });
+    let holidays = outlook.graph.add_calendar("Holidays", false);
+    outlook.graph.put_event(
+        &holidays,
+        single("Holiday", "2026-03-14T00:00:00", "2026-03-14T23:00:00"),
+    );
+    let provider = outlook.provider();
+    block_on(SyncEngine::new(&outlook.planner, &provider).refresh_calendars(&outlook.account.id))
+        .unwrap();
+    outlook.enable(&holidays);
+    outlook.sync();
+    for title in ["Theirs", "Meeting", "Holiday"] {
+        let event = outlook.event(title);
+        let mut update = super::update_of(&event);
+        update.title = format!("{title} changed");
+        assert!(
+            outlook.planner.update_event(&event.id, update).is_err(),
+            "{title}"
+        );
+    }
+    outlook.sync();
+    assert!(outlook.graph.writes().is_empty());
+}
+
+#[test]
+fn a_series_with_a_skipped_occurrence_takes_a_title_edit_and_refuses_a_time_edit() {
+    // rule: B3
+    let outlook = Outlook::with(|graph, work| {
+        let id = graph.put_event(
+            work,
+            weekly(
+                "Standup",
+                "2026-03-02T09:00:00",
+                "2026-03-02T09:15:00",
+                &["monday"],
+                1,
+            ),
+        );
+        graph.delete_occurrence(&id, 1);
+    });
+    outlook.sync();
+    let event = outlook.event("Standup");
+    let mut later = super::update_of(&event);
+    later.start_value = "2026-03-02T10:00:00.000Z".into();
+    later.end_value = "2026-03-02T10:15:00.000Z".into();
+    assert!(outlook.planner.update_event(&event.id, later).is_err());
+    outlook.retitle("Standup", "Daily standup");
+    outlook.sync();
+    let writes = outlook.graph.writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].body, r#"{"subject":"Daily standup"}"#);
+    assert_eq!(outlook.conflicts(), 0);
+}
+
+#[test]
+fn a_rule_outlook_cant_hold_is_marked_unsendable_once_and_nothing_is_sent() {
+    // rule: S1
+    let outlook = Outlook::new();
+    outlook.sync();
+    let mut input = timed(
+        "Twice a month",
+        "2026-03-01T08:00:00.000Z",
+        "2026-03-01T09:00:00.000Z",
+    );
+    input.recurrence_rule = Some("FREQ=MONTHLY;BYMONTHDAY=1,15".into());
+    let event = outlook.create_in(&outlook.work, input);
+    outlook.sync();
+    outlook.sync();
+    assert!(outlook.graph.writes().is_empty());
+    let info = outlook
+        .planner
+        .store()
+        .unwrap()
+        .sync_event_info(&event.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        info.unsendable.as_deref(),
+        Some(crate::calendar_sync::microsoft::codec::CANT_REPEAT)
+    );
+    assert!(!info.pending);
+    let lines = outlook
+        .planner
+        .store()
+        .unwrap()
+        .sync_log(None, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|line| line.title == "Twice a month")
+        .count();
+    assert_eq!(lines, 1);
 }

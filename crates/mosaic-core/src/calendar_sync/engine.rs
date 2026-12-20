@@ -596,7 +596,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         // it. A wait the server asked for is kept whoever asks, and a server that said it is
         // busy is not asked again by a person within a minute of saying so.
         let waits_until = match asked_by {
-            AskedBy::Person => person_may_pass_at(&account).map(|until| stamp(until)),
+            AskedBy::Person => person_may_pass_at(&account).map(stamp),
             AskedBy::Schedule => account.backoff_until.clone(),
         };
         if let Some(until) = waits_until

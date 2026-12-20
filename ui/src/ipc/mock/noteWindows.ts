@@ -52,11 +52,17 @@ function popupOf(path: string): NoteWindow | undefined {
   return opened.get(files.storedKey(path) ?? path);
 }
 
+/** The page this mock runs in, to listen to what its popups and tests send. None in Node, and none
+ *  under a test's stand-in for `window` that takes no listeners (board.test.ts installs one before
+ *  the mock has loaded): nothing can send these events there. Every web view takes listeners, so
+ *  this changes nothing in a browser. */
+const page = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null;
+
 // What a popup's page tells the host when it is asked to save and close (`hold_quit`,
 // `finish_quit`): here it tells the page that opened it, which plays the host.
-if (typeof window !== "undefined") {
+if (page) {
   // It is saving: no deadline closes it under the question it may be showing.
-  window.addEventListener("mock-host-note-window-holding", (event) => {
+  page.addEventListener("mock-host-note-window-holding", (event) => {
     const popup = popupOf((event as CustomEvent<string>).detail);
     const deadline = popup && asked.get(popup);
     if (popup && deadline) {
@@ -65,7 +71,7 @@ if (typeof window !== "undefined") {
     }
   });
   // The person kept its unsaved changes: it stays open, and so does the vault.
-  window.addEventListener("mock-host-note-window-kept", (event) => {
+  page.addEventListener("mock-host-note-window-kept", (event) => {
     const popup = popupOf((event as CustomEvent<string>).detail);
     if (!popup || !asked.has(popup)) return;
     kept = true;
@@ -110,8 +116,8 @@ export function noteWindowTrashed(trashed: Trashed) {
 // In the app the host's registry has followed a move before it tells the window
 // (`note-window-moved`). Here whoever plays the host sends that event to the page (a test, or
 // this mock): the mock's idea of the window's note follows it.
-if (typeof window !== "undefined")
-  window.addEventListener("mock-note-window-moved", (event) => {
+if (page)
+  page.addEventListener("mock-note-window-moved", (event) => {
     const [from, to] = (event as CustomEvent<[string, string]>).detail;
     noteWindowMoved(from, to);
   });
@@ -126,8 +132,8 @@ function mainWindow(): Window | null {
 // the page that plays the main window deletes the note in its copy too when the popup says it
 // closed for that, and hands its interface what its own deletion did: the Undo offered there
 // then has something to bring back.
-if (typeof window !== "undefined")
-  window.addEventListener("mock-host-note-window-closed", (event) => {
+if (page)
+  page.addEventListener("mock-host-note-window-closed", (event) => {
     const { path, trashed } = (event as CustomEvent<{ path: string; trashed: Trashed | null }>).detail;
     let here: Trashed | null = null;
     if (trashed && M.opened && files.storedKey(path) !== undefined) {

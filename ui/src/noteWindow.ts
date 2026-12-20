@@ -14,8 +14,12 @@ export type WindowKind = "main" | "capture" | "note";
 function detect(): WindowKind {
   if (typeof window === "undefined") return "main";
   const marks = window as { __MOSAIC_CAPTURE__?: boolean; __MOSAIC_NOTE__?: boolean };
-  // The host marks its windows; in a browser (the mock), `?window=` chooses.
-  const asked = new URLSearchParams(window.location.search).get("window");
+  // The host marks its windows; in a browser (the mock), `?window=` chooses. A `window` without a
+  // location is no browser page either (a test's stand-in for `window`, under which the mock can
+  // load): like no `window` at all, it is the main window. Every web view has a location, so this
+  // changes nothing in the app.
+  const location = (window as { location?: Location }).location;
+  const asked = new URLSearchParams(location?.search ?? "").get("window");
   if (marks.__MOSAIC_CAPTURE__ || asked === "capture") return "capture";
   if (marks.__MOSAIC_NOTE__ || asked === "note") return "note";
   return "main";

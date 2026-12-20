@@ -21,7 +21,7 @@ pub use encrypted::{
     ENCRYPTED_EXTENSION, MIN_PASSPHRASE_CHARS, Passphrase, create_encrypted, is_encrypted,
     preview_encrypted, restore_encrypted,
 };
-pub use staging::{Stopped, remove_staging};
+pub use staging::{Stopped, remove_staging, stop_requested};
 
 const FORMAT: u32 = 1;
 /// Modification times of the content files (ms since the epoch, by bundle path). A sidecar outside

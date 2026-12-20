@@ -131,6 +131,16 @@ impl Live {
         }
     }
 
+    /// What [`Live::remove_all`] found, once it has been called: see [`stop_requested`].
+    fn stop_requested(&self) -> Option<Stopped> {
+        let state = self.state();
+        state.stopping.then_some(if state.finished {
+            Stopped::Finished
+        } else {
+            Stopped::Unfinished
+        })
+    }
+
     /// Runs `publish`, which gives the staged `paths` their final names, unless the process is
     /// stopping. Under the lock: a stop that arrives meanwhile waits and then finds them
     /// published (they are no longer staging, and stay), and one that came first has removed
@@ -297,6 +307,14 @@ pub(super) fn create_dirs(root: &Path, dir: &Path) -> io::Result<()> {
 /// already complete under its final name and is left alone.
 pub fn remove_staging() -> Stopped {
     LIVE.remove_all()
+}
+
+/// Whether this process was told to stop ([`remove_staging`]) and what that found, or `None`
+/// before. Waits for a removal in progress to end. An operation that fails once the answer is
+/// [`Stopped::Unfinished`] may have failed only because its staging was removed: the process is
+/// ending for the stop, and the error is not the news.
+pub fn stop_requested() -> Option<Stopped> {
+    LIVE.stop_requested()
 }
 
 /// Removes the staging folders earlier backups left in the temporary folder (a crash, a power
@@ -542,6 +560,7 @@ mod tests {
     fn only_the_step_that_completes_an_operation_makes_a_stop_find_it_finished() {
         let live = Live::default();
         let temp = tempfile::tempdir().unwrap();
+        assert_eq!(live.stop_requested(), None, "nobody asked yet");
         // The bundle inside an encrypted backup's staging gets its name, but the backup isn't made.
         let inner = Staging::new_in(&live, BACKUP_PREFIX, Some(temp.path()), false).unwrap();
         live.publish(&[inner.path()], false, || Ok(())).unwrap();
@@ -559,8 +578,16 @@ mod tests {
         });
         assert!(failed.is_err());
         assert_eq!(live.paths(), [next.path().to_owned()]);
+        assert_eq!(live.stop_requested(), None);
         assert_eq!(live.remove_all(), Stopped::Unfinished);
         assert!(!next.path().exists());
+        // Asked afterwards (by a command whose operation then failed), it says the same.
+        assert_eq!(live.stop_requested(), Some(Stopped::Unfinished));
+
+        let finished = Live::default();
+        finished.publish(&[], true, || Ok(())).unwrap();
+        assert_eq!(finished.remove_all(), Stopped::Finished);
+        assert_eq!(finished.stop_requested(), Some(Stopped::Finished));
     }
 
     /// Makes `path` look last changed `age` ago.

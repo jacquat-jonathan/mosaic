@@ -8,8 +8,28 @@ use anyhow::{Context, Result, bail};
 use mosaic_core::backup::{self, BackupOptions, MIN_PASSPHRASE_CHARS, Passphrase};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a command whose operation failed after a stop waits for the stop to end the process.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) fn run(
+    action: &BackupCmd,
+    vault: Option<PathBuf>,
+    support: &Path,
+    json: bool,
+) -> Result<()> {
+    let result = run_action(action, vault, support, json);
+    if result.is_err() && backup::stop_requested() == Some(backup::Stopped::Unfinished) {
+        // The stop removed the staging, so the operation failed, and the watcher is reporting
+        // the stop and ending the process with the signal's status: that is what the caller
+        // must see, not this error and status 1. Never longer than this, should it not.
+        std::thread::sleep(STOP_WAIT);
+    }
+    result
+}
+
+fn run_action(
     action: &BackupCmd,
     vault: Option<PathBuf>,
     support: &Path,

@@ -1329,9 +1329,12 @@ years ahead"), or new times for a series whose times are fixed.
   an inconclusive answer fails the calendar's queued writes for the pass.
 - **Create** first looks for an event with the same `MosaicUid` in the calendar (A8); one found
   is a `Conflict` naming it. Otherwise it POSTs the whole event with Mosaic's properties and a
-  `transactionId` derived from the UID (A7). A series with skipped or edited occurrences is then
-  read back with its instances, and each occurrence is deleted or patched, conditionally. If
-  that stops half way, the next pass finds the series by its UID and sends the rest.
+  `transactionId` derived from the UID (A7). A **new** series is posted without its skipped and
+  edited occurrences; the engine's read-back sees that there is more to send, and the next pass
+  sends them as an update. A series **created again** (removed in Outlook while Mosaic had a
+  change of it) is read back with its instances right after the POST, and each skipped or
+  edited occurrence is deleted or patched, conditionally; if that stops half way, the next pass
+  finds the series by its UID and sends the rest.
 - **Update** sends a PATCH of the changed fields of the master, then the operations on single
   occurrences (delete a skipped one, patch an edited one), each located by a fresh listing.
 - **Delete** of a series or single event: `DELETE` with `If-Match`, then the located check (A15).
@@ -1716,8 +1719,8 @@ Things that are known, decided and not done, with the reason.
   times and repetition in Mosaic: change them in Outlook. Its title, notes, place, link, single
   occurrences and Trash can be changed.
 - **Outlook: a skipped occurrence can't be brought back** (A25).
-- **Outlook: the occurrences of a new series** (skipped or edited ones) go out right after the
-  series is created; if that stops half way, the next pass sends the rest.
+- **Outlook: the occurrences of a new series** (skipped or edited ones) go out with the second
+  pass, not the first.
 - **Outlook: five years ahead.** A series' occurrences are read up to five years ahead, and a
   change of an occurrence beyond that is refused ("Outlook events can be changed in Mosaic up to
   five years ahead").

@@ -528,6 +528,39 @@ describe("the account list", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  test("deletions held again after the dialog said none wait come into it, and a late click confirms nothing", async () => {
+    const user = userEvent.setup();
+    const { calendar } = await connectAndSync();
+    await hook("server_removes", { calendar: "Personal", count: 3 });
+    await calendarSync.now();
+    await show();
+    const sent = vi.spyOn(calendarSync, "confirmDeletions");
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
+    const dialog = await screen.findByRole("dialog", { name: "3 events would be deleted" });
+    await hook("calendar", { calendar: "Personal", set: { needs_confirmation: null } });
+    await within(dialog).findByText("The deletions you were looking at are no longer waiting. Nothing was deleted.");
+
+    // The next pass holds them back again: the same dialog shows them, with focus on keeping.
+    await calendarSync.now();
+    await within(dialog).findByText(
+      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now.",
+    );
+    expect(screen.getByRole("dialog", { name: "3 events would be deleted" })).toBe(dialog);
+    const keep = within(dialog).getByRole("button", { name: "Keep the events" });
+    await waitFor(() => expect(document.activeElement).toBe(keep));
+    await user.click(within(dialog).getByRole("button", { name: "Move 3 events to Trash" }));
+    expect(sent).not.toHaveBeenCalled();
+
+    // Once the person had a moment to read them, Delete answers the report on the screen.
+    const held = (await calendarSync.overview()).accounts[0].calendars[0].needs_confirmation!;
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 2000);
+    await user.click(within(dialog).getByRole("button", { name: "Move 3 events to Trash" }));
+    await waitFor(async () => expect((await events()).filter((item) => item.trashed_at)).toHaveLength(3));
+    expect(sent.mock.calls.at(-1)!.slice(0, 3)).toEqual([calendar.id, held.at, 3]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   test("a held deletion of Mosaic's Trash says the other direction, and how many more", async () => {
     const user = userEvent.setup();
     await connectAndSync();

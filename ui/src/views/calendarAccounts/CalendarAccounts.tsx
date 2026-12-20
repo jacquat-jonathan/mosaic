@@ -197,13 +197,17 @@ export default function CalendarAccounts() {
       : null;
   const trip = guarded?.needs_confirmation ?? null;
   const shown = asking?.kind === "guard" ? asking : null;
+  // Also after "no longer waiting": a pass that holds deletions again brings them into the
+  // dialog, under the same rules.
   const replaced =
-    !!shown && !!overview && !shown.gone && (trip?.at !== shown.at || trip?.deletions !== shown.deletions);
+    !!shown &&
+    !!overview &&
+    (shown.gone ? !!trip : trip?.at !== shown.at || trip?.deletions !== shown.deletions);
   useEffect(() => {
     if (!replaced || !shown) return;
     setAsking(
       trip
-        ? { ...shown, at: trip.at, deletions: trip.deletions, changed: Date.now() }
+        ? { ...shown, at: trip.at, deletions: trip.deletions, gone: false, changed: Date.now() }
         : { ...shown, gone: true, changed: Date.now() },
     );
     keep.current?.focus();

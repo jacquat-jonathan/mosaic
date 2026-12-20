@@ -1002,10 +1002,15 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 }
             }
         }
-        let (total, mut titles) = self
+        // The events this round would move to the Trash: their ids where known, and titles.
+        let (total, gone) = self
             .planner
             .store()?
             .sync_pull_deletions(&calendar.id, &removed)?;
+        let mut titles: Vec<(Option<String>, String)> = gone
+            .into_iter()
+            .map(|(event_id, title)| (Some(event_id), title))
+            .collect();
         // A changed item can take events away too (cancelled, or no longer in the item): those
         // count like the ones whose items are gone. Only items Mosaic already holds can.
         // A dry run moved nothing: there a moved item is compared with the event at its old place.
@@ -1037,19 +1042,32 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 preview
                     .into_iter()
                     .filter(|change| change.action == SyncAction::PullDelete)
-                    .map(|change| change.title),
+                    .map(|change| (change.event_id, change.title)),
             );
         }
         let deletions = u32::try_from(titles.len())
             .unwrap_or(u32::MAX)
             .saturating_add(taken);
         let total = total.saturating_add(taken);
+        // Which events: those of this round and those earlier rounds of the pass moved already.
+        let events: Vec<String> = titles
+            .iter()
+            .filter_map(|(event_id, _)| event_id.clone())
+            .chain(
+                entry
+                    .changes
+                    .iter()
+                    .filter(|change| change.action == SyncAction::PullDelete)
+                    .filter_map(|change| change.event_id.clone()),
+            )
+            .collect();
         let tripped = deletion_guard_trips(deletions, total);
         if tripped
             && !self.planner.store()?.sync_deletions_approved(
                 &calendar.id,
                 SyncDirection::Pull,
                 deletions,
+                &events,
             )?
         {
             let trip = SyncGuardTrip {
@@ -1057,12 +1075,16 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 deletions,
                 total,
                 at: self.at(),
-                titles: titles.into_iter().take(GUARD_TITLES).collect(),
+                titles: titles
+                    .into_iter()
+                    .map(|(_, title)| title)
+                    .take(GUARD_TITLES)
+                    .collect(),
             };
             if !dry_run {
                 self.planner.write_store()?.sync_set_guard(
                     &calendar.id,
-                    Some(&trip),
+                    Some((&trip, &events)),
                     None,
                     &trip.at,
                 )?;
@@ -1145,11 +1167,13 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         }
         // Count the deletions before sending anything, so too many of them stop before the first.
         let mut titles = Vec::new();
+        let mut events = Vec::new();
         for event_id in &queued {
             if let PushPlan::Delete(_, local) =
                 self.planner.write_store()?.sync_plan_push(event_id, true)?
             {
                 titles.push(local.master.title);
+                events.push(event_id.clone());
             }
         }
         let deletions = u32::try_from(titles.len()).unwrap_or(u32::MAX);
@@ -1160,6 +1184,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 &calendar.id,
                 SyncDirection::Push,
                 deletions,
+                &events,
             )?;
         if hold_deletes {
             let trip = SyncGuardTrip {
@@ -1172,7 +1197,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             if !dry_run {
                 self.planner.write_store()?.sync_set_guard(
                     &calendar.id,
-                    Some(&trip),
+                    Some((&trip, &events)),
                     None,
                     &trip.at,
                 )?;

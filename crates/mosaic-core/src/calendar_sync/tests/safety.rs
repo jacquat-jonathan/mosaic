@@ -699,6 +699,91 @@ pub(super) fn a_confirmation_does_not_cover_more_deletions_than_were_shown() {
 }
 
 #[test]
+pub(super) fn a_confirmation_covers_the_deletions_that_were_shown_and_no_others() {
+    let bench = with_events(30);
+    bench.server.data(|data| {
+        for index in 0..12 {
+            data.remove("work", &format!("e{index:02}.ics"));
+        }
+    });
+    assert!(bench.sync().calendars[0].needs_confirmation.is_some());
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
+        .unwrap();
+    // Before the next pass the twelve come back and twelve others vanish: same count, same
+    // direction, but not the events the person agreed to lose.
+    bench.server.data(|data| {
+        for index in 0..12 {
+            data.put(
+                "work",
+                &format!("e{index:02}.ics"),
+                &on_day(
+                    &format!("e{index:02}"),
+                    &format!("Event {index:02}"),
+                    1 + index % 28,
+                ),
+            );
+        }
+        for index in 12..24 {
+            data.remove("work", &format!("e{index:02}.ics"));
+        }
+    });
+    let report = bench.sync();
+    let trip = report.calendars[0]
+        .needs_confirmation
+        .clone()
+        .expect("held again");
+    assert_eq!((trip.direction, trip.deletions), (SyncDirection::Pull, 12));
+    assert!(trip.titles.iter().any(|title| title == "Event 12"));
+    assert_eq!(bench.events().len(), 30);
+    assert!(bench.event("Event 12").trashed_at.is_none());
+}
+
+#[test]
+pub(super) fn a_confirmation_to_send_deletions_covers_the_events_that_were_shown_and_no_others() {
+    let bench = with_events(30);
+    let shown: Vec<_> = bench
+        .events()
+        .iter()
+        .take(12)
+        .map(|event| event.id.clone())
+        .collect();
+    for id in &shown {
+        bench.trash(id);
+    }
+    assert!(bench.sync().calendars[0].needs_confirmation.is_some());
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
+        .unwrap();
+    for id in &shown {
+        let event = bench.by_id(id);
+        bench.planner.restore_event(id, event.revision).unwrap();
+    }
+    let others: Vec<_> = bench
+        .events()
+        .iter()
+        .filter(|event| event.trashed_at.is_none() && !shown.contains(&event.id))
+        .take(12)
+        .map(|event| event.id.clone())
+        .collect();
+    for id in &others {
+        bench.trash(id);
+    }
+    bench.server.take_requests();
+    let report = bench.sync();
+    let trip = report.calendars[0]
+        .needs_confirmation
+        .clone()
+        .expect("held again");
+    assert_eq!((trip.direction, trip.deletions), (SyncDirection::Push, 12));
+    assert!(
+        bench
+            .writes()
+            .iter()
+            .all(|request| request.method != "DELETE")
+    );
+    assert_eq!(bench.server.names("work").len(), 30);
+}
+
+#[test]
 pub(super) fn a_confirmation_is_for_the_report_the_person_saw_and_no_later_one() {
     let bench = with_events(30);
     let work = bench.calendar("work").id;

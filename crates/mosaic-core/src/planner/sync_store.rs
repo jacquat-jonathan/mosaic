@@ -348,10 +348,27 @@ pub enum SyncDirection {
     Push,
 }
 
+/// What the person allowed for a calendar's next pass. `events` names the deletions that were
+/// shown (Mosaic's event ids): the next pass may make those and no others. It is absent in an
+/// approval an older Mosaic wrote, which then allows any deletions up to the count, as that
+/// Mosaic did; an older Mosaic reading a newer approval ignores the names the same way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Approval {
     direction: SyncDirection,
     deletions: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    events: Option<Vec<String>>,
+}
+
+/// A held-back report as stored in `guard_json`: the report the person sees, and which events
+/// it would delete. The names are an extra field, so a Mosaic that doesn't know it reads the
+/// report as before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredTrip {
+    #[serde(flatten)]
+    trip: SyncGuardTrip,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    events: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1845,7 +1862,8 @@ impl PlannerStore {
             .optional()
             .map_err(sql_error)?
             .ok_or_else(|| Error::NotFound(format!("synced calendar/{calendar_id}")))?;
-        let Some(trip) = held.and_then(|value| serde_json::from_str::<SyncGuardTrip>(&value).ok())
+        let Some(StoredTrip { trip, events }) =
+            held.and_then(|value| serde_json::from_str::<StoredTrip>(&value).ok())
         else {
             return Err(Error::Invalid(
                 "this calendar has no deletions waiting for confirmation".into(),
@@ -1860,6 +1878,7 @@ impl PlannerStore {
         let approval = Approval {
             direction: trip.direction,
             deletions: trip.deletions,
+            events,
         };
         tx.execute(
             "UPDATE sync_calendars SET guard_json = NULL, approval_json = ?2 WHERE id = ?1",
@@ -1870,12 +1889,15 @@ impl PlannerStore {
         self.sync_calendar(calendar_id)
     }
 
-    /// Whether the person allowed `deletions` in `direction` for this pass.
+    /// Whether the person allowed `deletions` in `direction` for this pass: no more than they
+    /// were shown, and, where the approval names them, none but those (`events`, the ids of
+    /// the events this pass would delete; a deletion this pass can't name counts only).
     pub(crate) fn sync_deletions_approved(
         &self,
         calendar_id: &str,
         direction: SyncDirection,
         deletions: u32,
+        events: &[String],
     ) -> Result<bool> {
         let approval: Option<String> = self
             .conn
@@ -1890,7 +1912,12 @@ impl PlannerStore {
         Ok(approval
             .and_then(|value| serde_json::from_str::<Approval>(&value).ok())
             .is_some_and(|approval| {
-                approval.direction == direction && deletions <= approval.deletions
+                approval.direction == direction
+                    && deletions <= approval.deletions
+                    && approval
+                        .events
+                        .as_ref()
+                        .is_none_or(|allowed| events.iter().all(|event| allowed.contains(event)))
             }))
     }
 
@@ -1899,16 +1926,20 @@ impl PlannerStore {
     pub(crate) fn sync_set_guard(
         &mut self,
         calendar_id: &str,
-        trip: Option<&SyncGuardTrip>,
+        trip: Option<(&SyncGuardTrip, &[String])>,
         used: Option<SyncDirection>,
         at: &str,
     ) -> Result<()> {
         let tx = write_transaction(&mut self.conn)?;
         let calendar = calendar_context(&tx, calendar_id)?;
-        if let Some(trip) = trip {
+        if let Some((trip, events)) = trip {
+            let stored = StoredTrip {
+                trip: trip.clone(),
+                events: Some(events.to_vec()),
+            };
             tx.execute(
                 "UPDATE sync_calendars SET guard_json = ?2, approval_json = NULL WHERE id = ?1",
-                params![calendar_id, json(trip)?],
+                params![calendar_id, json(&stored)?],
             )
             .map_err(sql_error)?;
             let detail = format!(
@@ -2021,12 +2052,12 @@ impl PlannerStore {
     }
 
     /// For the deletion guard: how many events of the calendar are shown in Mosaic, and which of
-    /// `removed` would go to Trash (their titles) because nothing changed them here.
+    /// `removed` would go to Trash (their event ids and titles) because nothing changed them here.
     pub(crate) fn sync_pull_deletions(
         &self,
         calendar_id: &str,
         removed: &[String],
-    ) -> Result<(u32, Vec<String>)> {
+    ) -> Result<(u32, Vec<(String, String)>)> {
         let calendar = calendar_context(&self.conn, calendar_id)?;
         let all = links(
             &self.conn,
@@ -2057,7 +2088,7 @@ impl PlannerStore {
             let changed = queued(&self.conn, event_id)? && link.base.as_ref() != Some(&local);
             let writable = link.read_only.is_none() && calendar.read_only.is_none();
             if !(changed && writable) {
-                titles.push(local.master.title);
+                titles.push((event_id.to_string(), local.master.title));
             }
         }
         Ok((total, titles))
@@ -3175,6 +3206,42 @@ mod tests {
                 SyncAccountStatus::Disabled
             );
         }
+    }
+
+    #[test]
+    fn a_held_report_and_an_approval_stay_readable_by_an_older_and_a_newer_mosaic() {
+        let trip = SyncGuardTrip {
+            direction: SyncDirection::Pull,
+            deletions: 12,
+            total: 30,
+            at: "2026-12-20T10:00:00Z".into(),
+            titles: vec!["Standup".into()],
+        };
+        let stored = StoredTrip {
+            trip: trip.clone(),
+            events: Some(vec!["event-1".into()]),
+        };
+        // An older Mosaic reads the report it knows and ignores the names.
+        let written = serde_json::to_string(&stored).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SyncGuardTrip>(&written).unwrap(),
+            trip
+        );
+        // A report an older Mosaic wrote names no events.
+        let old = serde_json::to_string(&trip).unwrap();
+        let read = serde_json::from_str::<StoredTrip>(&old).unwrap();
+        assert_eq!((read.trip, read.events), (trip, None));
+        // An older approval allows by count only; a newer one names what it allows.
+        let old: Approval = serde_json::from_str(r#"{"direction":"pull","deletions":12}"#).unwrap();
+        assert_eq!(old.events, None);
+        let new = Approval {
+            direction: SyncDirection::Push,
+            deletions: 2,
+            events: Some(vec!["a".into(), "b".into()]),
+        };
+        let written = serde_json::to_string(&new).unwrap();
+        assert_eq!(serde_json::from_str::<Approval>(&written).unwrap(), new);
+        assert!(written.contains(r#""deletions":2"#));
     }
 
     #[test]

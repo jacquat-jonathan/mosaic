@@ -236,7 +236,15 @@ its own, so deletions spread over several passes are never added up.
   (`SyncGuardTrip`: direction, how many of how many, up to 20 titles).
 - Push: the deletions stay queued; creates and updates still go out.
 - `sync_confirm_deletions(calendar_id, seen_at, seen_deletions)` approves what was shown, for
-  the next pass only and for at most the number shown. More deletions than that ask again.
+  the next pass only, for at most the number shown and only for the events shown: the held
+  report stores the Mosaic ids of the events it would delete (`StoredTrip::events` in
+  `guard_json`, all of them, not only the 20 titles), the approval copies them, and the next
+  pass makes its deletions only if every event it would delete is one of them. More deletions,
+  or other events (twelve come back and twelve others vanish before the pass), ask again. A
+  deletion the pass can't name by an event id counts against the number only. The ids are an
+  extra JSON field, so an older Mosaic opening the vault reads the report as before and treats
+  the approval as it did, by count and direction; an approval an older Mosaic wrote has no ids
+  and is honoured the same way, by count and direction only.
   The confirmation names the report it answers by its time (`SyncGuardTrip::at`) and its
   count. Every pass that holds deletions back writes a new report, with a new time, also when
   the numbers are the same; a confirmation of an earlier report is refused with `conflict`

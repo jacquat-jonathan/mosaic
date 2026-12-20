@@ -1,12 +1,12 @@
-// The static gate (plan 6, §5): interface text written as a literal outside t, tn, tc, tx, msg and
-// msgc is refused, except where an `i18n-ignore: <reason>` marker says why. The scan is
+// The static gate (plan 6, §5): interface text written as a literal outside t, tn, tc, tnc, tx, msg
+// and msgc is refused, except where an `i18n-ignore: <reason>` marker says why. The scan is
 // ui/scripts/i18n-hardcoded.mjs; run it by hand to list what it finds:
 // `node ui/scripts/i18n-hardcoded.mjs [file …]`.
 //
 // What it cannot see: text a helper returns or throws and a caller shows; literals held in arrays,
 // tuples or variables before they reach the screen; a msg()/msgc() value rendered without t() when
 // its table is imported from another file (a table declared in the same file is checked, rule 9).
-// tsc closes part of that gap: t(), tc() and tn() accept only extracted text (keys.ts) or a msg
+// tsc closes part of that gap: t(), tc(), tn() and tnc() accept only extracted text (keys.ts) or a msg
 // value, so a literal held in a variable that no call extracts is a type error.
 import { expect, test } from "vitest";
 // @ts-expect-error: a plain JavaScript module of the dev scripts, without types.
@@ -165,10 +165,10 @@ test("what the gate reads as text is exactly the listed props, callees, keys and
 test("the gate knows exactly the functions that mark interface text", () => {
   for (const name of FUNCTIONS as string[])
     expect(typeof (i18n as Record<string, unknown>)[name], name).toBe("function");
-  expect([...(FUNCTIONS as string[])].sort()).toEqual(["msg", "msgc", "t", "tc", "tn", "tx"]);
+  expect([...(FUNCTIONS as string[])].sort()).toEqual(["msg", "msgc", "t", "tc", "tn", "tnc", "tx"]);
 });
 
-test("the gate finds no interface literal outside t, tn, tc, tx, msg and msgc, and every marker allows something", () => {
+test("the gate finds no interface literal outside t, tn, tc, tnc, tx, msg and msgc, and every marker allows something", () => {
   const { findings, markers, untranslated, userLabel, unused } = scanAll();
   const hint = "wrap it in t()/msg() (src/i18n), or mark it `// i18n-ignore: <reason>` and update MARKERS";
   expect(

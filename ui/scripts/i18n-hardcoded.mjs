@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Finds interface text that isn't wrapped in t, tn, tc, tx, msg or msgc (ui/src/i18n). Used by
+// Finds interface text that isn't wrapped in t, tn, tc, tnc, tx, msg or msgc (ui/src/i18n). Used by
 // `ui/src/i18n/hardcoded.test.ts`, which allows no finding and holds the exact number of
 // `i18n-ignore: <reason>` markers; run it by hand to list what it finds:
 //

@@ -6,10 +6,11 @@
 //   t("Couldn't copy {name}", { name })              values: interpolated only when given
 //   tn(count, "{count} note", "{count} notes")       plurals, by Intl.PluralRules
 //   tc("menu", "New Note")                           the same English in another context
+//   tnc("count in a replace message", n, "{count} note", "{count} notes")   a plural in a context
 //   tx("Press <key/> to <b>search</b>", { key: () => <kbd/>, b: (text) => <b>{text}</b> })
 //   msg("New note") / msgc("menu", "New Note")       module-level labels, shown later with t()
 //
-// `ui/scripts/i18n-extract.mjs` collects the literal arguments of these six functions into
+// `ui/scripts/i18n-extract.mjs` collects the literal arguments of these seven functions into
 // `keys.ts` (types only) and `ui/i18n-locations.json`; `hardcoded.test.ts` keeps text out of the
 // interface that bypasses them. Whole sentences only: never join translated pieces.
 
@@ -34,6 +35,12 @@ export type ContextKey<C extends string, K extends string> = `${C}${typeof CONTE
 export type PluralOther<O extends string, P extends string> = `${O}${typeof PLURAL}${P}` extends PluralKey
   ? P
   : NotExtracted<P>;
+/** A plural in context: `context\u0004one\u0005other` must be a key. */
+export type ContextPluralOther<
+  C extends string,
+  O extends string,
+  P extends string,
+> = `${C}${typeof CONTEXT}${O}${typeof PLURAL}${P}` extends PluralKey ? P : NotExtracted<P>;
 /** What tsc names for text that keys.ts lacks. */
 type NotExtracted<K extends string> = { readonly "not in keys.ts: run i18n:extract": K };
 
@@ -158,8 +165,26 @@ export function tn<O extends string, P extends string>(
   other: PluralOther<O, P>,
   values?: Values,
 ): string {
-  const english = { one, other: other as string };
-  const { entry, fromEnglish } = lookup(`${one}${PLURAL}${other as string}`, english);
+  return plural(`${one}${PLURAL}${other as string}`, count, one, other as string, values);
+}
+
+/**
+ * A count's text in a context, for the same English used in another sentence or next to another
+ * noun: `tnc("count in a replace message", n, "{count} note", "{count} notes")`. Without one, every place
+ * that uses the same plural shares one translation, and a translator note can describe only one.
+ */
+export function tnc<C extends string, O extends string, P extends string>(
+  context: C,
+  count: number,
+  one: O,
+  other: ContextPluralOther<C, O, P>,
+  values?: Values,
+): string {
+  return plural(`${context}${CONTEXT}${one}${PLURAL}${other as string}`, count, one, other as string, values);
+}
+
+function plural(key: string, count: number, one: string, other: string, values?: Values): string {
+  const { entry, fromEnglish } = lookup(key, { one, other });
   const forms: PluralEntry = typeof entry === "string" ? { other: entry } : entry;
   // English text follows English plural rules, whatever the language (French would make "0 note").
   const language = fromEnglish || active.language === "pseudo" ? "en" : active.language;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { englishOf, install, interpolate, msg, msgc, t, tagsOf, tc, tn, tx, type MessageKey } from "./index";
+import { englishOf, install, interpolate, msg, msgc, t, tagsOf, tc, tn, tnc, tx, type MessageKey } from "./index";
 import { mark, pseudoText, translate as pseudo } from "./pseudo";
 
 afterEach(() => install({ language: "en" }));
@@ -44,6 +44,34 @@ test("plurals follow Intl.PluralRules and fall back to other", () => {
   });
   expect(tn(1, "{count} note", "{count} notes")).toBe("1 n.");
   expect(tn(1_000_000, "{count} note", "{count} notes")).toBe("1000000 notes (many)");
+});
+
+test("a plural in context is keyed by its context, so it is translated apart from the same English", () => {
+  const replace = "count in a replace message";
+  expect(tnc(replace, 1, "{count} note", "{count} notes")).toBe("1 note");
+  expect(tnc(replace, 3, "{count} note", "{count} notes", { count: "3,000" })).toBe("3,000 notes");
+  const keys: string[] = [];
+  install({
+    language: "fr",
+    translate: (key) => {
+      keys.push(key);
+      return key.startsWith(`${replace}\u0004`)
+        ? { one: "{count} note (remplacement)", other: "{count} notes (r.)" }
+        : undefined;
+    },
+  });
+  expect(tnc(replace, 1, "{count} note", "{count} notes")).toBe("1 note (remplacement)");
+  expect(tnc(replace, 2, "{count} note", "{count} notes")).toBe("2 notes (r.)");
+  expect(tn(2, "{count} note", "{count} notes")).toBe("2 notes");
+  expect(keys).toEqual([
+    `${replace}\u0004{count} note\u0005{count} notes`,
+    `${replace}\u0004{count} note\u0005{count} notes`,
+    "{count} note\u0005{count} notes",
+  ]);
+  install({ language: "pseudo", locale: "en-US", translate: pseudo, mark });
+  expect(tnc(replace, 2, "{count} note", "{count} notes")).toMatch(/^⟦2 ńőţéš·+⟧$/);
+  // @ts-expect-error: this plural is not extracted in that context, so no catalogue could translate it.
+  expect(tnc("menu", 2, "{count} note", "{count} notes")).toMatch(/^⟦2 ńőţéš·+⟧$/);
 });
 
 test("an installed language translates by key, context included, and English fills what it lacks", () => {
@@ -93,6 +121,15 @@ test("a value is never markup: tags come from the template, then values fill tex
     const { container } = render(<p>{tx(made("Editing <strong>{title}</strong> now"), strong, { title })}</p>);
     expect(container.querySelector("strong")?.textContent).toBe(title);
     expect(container.textContent).toBe(`Editing ${title} now`);
+    cleanup();
+  }
+  // A value that holds braces is written as it is: its braces are never placeholders or quotes.
+  for (const title of ["{title}", "{where}", "a}b{c", "{{x}}", "'{'", "{"]) {
+    const { container } = render(
+      <p>{tx(made("Editing <strong>{title}</strong> in {where}"), strong, { title, where: "{title}" })}</p>,
+    );
+    expect(container.querySelector("strong")?.textContent).toBe(title);
+    expect(container.textContent).toBe(`Editing ${title} in {title}`);
     cleanup();
   }
   // A value that looks like a tag gets no renderer, even one the call has.

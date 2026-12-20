@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import * as extractor from "../../scripts/i18n-extract.mjs";
 import { CONTEXT, PLURAL } from "./index";
 
-const { extract, extractFile, render, KEYS_FILE, LOCATIONS_FILE, fragmentProblem } = extractor;
+const { extract, extractFile, render, sharedPlurals, KEYS_FILE, LOCATIONS_FILE, fragmentProblem } = extractor;
 
 test("keys.ts and i18n-locations.json are up to date, and every call is a whole, checkable sentence", () => {
   const { keys, problems } = extract();
@@ -16,7 +16,7 @@ test("keys.ts and i18n-locations.json are up to date, and every call is a whole,
 });
 
 const read = (code: string) =>
-  extractFile(`import { t, tn, tc, tx, msg, msgc } from "./i18n";\n${code}`, "src/sample.tsx") as {
+  extractFile(`import { t, tn, tc, tnc, tx, msg, msgc } from "./i18n";\n${code}`, "src/sample.tsx") as {
     found: { key: string; plural?: unknown; place: { line: number; component?: string; comment?: string } }[];
     problems: string[];
   };
@@ -31,6 +31,7 @@ test("the extractor reads literals, contexts, plurals and conditionals, with whe
     const d = t(busy ? "Saving…" : "Saved");
     const e = t(label);
     const f = msg(\`Plain template\`);
+    const g = tnc("in a replace message", n, "{count} note", "{count} notes", { count: amount(n) });
   `);
   expect(problems).toEqual([]);
   expect(found.map((f) => f.key)).toEqual([
@@ -41,7 +42,9 @@ test("the extractor reads literals, contexts, plurals and conditionals, with whe
     "Saving…",
     "Saved",
     "Plain template",
+    `in a replace message${CONTEXT}{count} note${PLURAL}{count} notes`,
   ]);
+  expect(found.at(-1)?.plural).toEqual({ one: "{count} note", other: "{count} notes" });
   expect(found[0].place).toMatchObject({ line: 4, component: "Tab", comment: "The tab's close button." });
 });
 
@@ -55,6 +58,8 @@ test("the extractor refuses what can't be translated whole", () => {
     t(\`Hello \${name}\`);
     msg(label);
     tc(ctx, "Open");
+    tnc(ctx, n, "{count} note", "{count} notes");
+    tnc("in a list", n, "{count} note in {folder}", "{count} notes in {folder}");
     t(" leading space");
     t("lower case start");
     t("Moved to");
@@ -69,6 +74,9 @@ test("the extractor refuses what can't be translated whole", () => {
     "t(): the text must be a string literal (whole sentences, extracted as written)",
     "msg(): the text must be a string literal (whole sentences, extracted as written)",
     "tc(): the context must be a string literal",
+    "tnc(): the context must be a string literal",
+    "tnc(): “{count} note in {folder}” has {folder} but no values",
+    "tnc(): “{count} notes in {folder}” has {folder} but no values",
     "t(): “ leading space” starts or ends with a space (a piece of a sentence)",
     "t(): “lower case start” starts lower-case without a context (a piece of a sentence? use tc() if it is whole)",
     "t(): “Moved to” ends with “to” (a sentence cut in two)",
@@ -85,4 +93,45 @@ test("the extractor refuses what can't be translated whole", () => {
 test("a file that doesn't import the i18n functions, or shadows them, contributes nothing", () => {
   expect(extractFile(`const t = (s) => s; t("x");`, "src/other.ts").found).toEqual([]);
   expect(read(`function f(t) { return t("not a key"); }`).found).toEqual([]);
+});
+
+test("a plural with a translator note must be used at one place only", () => {
+  /** The keys of these calls, as extract() gathers them from every file. */
+  const keysOf = (code: string) => {
+    const keys = new Map<string, { plural: unknown; places: unknown[] }>();
+    for (const { key, plural, place } of read(code).found) {
+      const entry = keys.get(key) ?? { plural: plural ?? null, places: [] };
+      entry.places.push(place);
+      keys.set(key, entry);
+    }
+    return keys;
+  };
+  const shared = sharedPlurals(
+    keysOf(`
+      // Translator: after “All runs”; agrees with “runs”.
+      const a = tn(n, "{count} new", "{count} new");
+      const b = tn(n, "{count} new", "{count} new");
+      // Translator: in “Removed {count} in {notes}.”
+      const c = tnc("in a replace message", n, "{count} note", "{count} notes");
+      const d = tnc("in a replace message", n, "{count} note", "{count} notes");
+    `),
+  ) as string[];
+  expect(shared).toEqual([
+    "src/sample.tsx:4, src/sample.tsx:5: “{count} new” / “{count} new” has a translator note but is used at 2 places, which share one translation: give each its own context with tnc()",
+    "src/sample.tsx:7, src/sample.tsx:8: “{count} note” / “{count} notes” in “in a replace message” has a translator note but is used at 2 places, which share one translation: give each its own context with tnc()",
+  ]);
+  // Each place with its own key, or a shared key with no note, is fine.
+  expect(
+    sharedPlurals(
+      keysOf(`
+        // Translator: in “Removed {count} in {notes}.”
+        const c = tnc("in a replace message", n, "{count} note", "{count} notes");
+        const d = tn(n, "{count} note", "{count} notes");
+        const e = tn(n, "{count} note", "{count} notes");
+        // Translator: a note for a plain text.
+        const f = t("Close tab");
+        const g = t("Close tab");
+      `),
+    ),
+  ).toEqual([]);
 });

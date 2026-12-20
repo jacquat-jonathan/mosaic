@@ -59,9 +59,13 @@ export const NOTE_WINDOWS_POLL_MS = 100;
  * Main window, before it switches vaults: every note window saves its note and closes, so none
  * outlives the vault it belongs to. False: one stays open, because the person kept its unsaved
  * changes, and so does the vault.
+ *
+ * The host is asked even when this window's list shows no note window: the list follows the host's
+ * events and can be a moment behind, and a window nobody asked would keep the host from switching
+ * (it never closes one that wasn't asked to save).
  */
 export async function closeNoteWindows(): Promise<boolean> {
-  if (isNoteWindow() || !useNoteWindows.getState().paths.length) return true;
+  if (isNoteWindow()) return true;
   for (let start = true; ; start = false) {
     const { open, kept } = await api.closeNoteWindows(start);
     if (kept) return false;

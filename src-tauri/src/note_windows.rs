@@ -6,10 +6,13 @@
 //! between windows and nothing is held here. What is kept here is the [`Registry`]: which file
 //! each window shows. One window per file: asked for again, the window comes to the front. A
 //! window follows its file when it is renamed or moved, never outlives the vault activation it
-//! was opened in, and is asked to save before it closes (see `quit.rs`).
+//! was opened in, and is asked to save before it closes (see `quit.rs`). No window is ever
+//! closed for a vault switch without having been asked: another vault is not activated while
+//! one is open ([`leave_for`]).
 //!
-//! The registry is plain data, tested below. The functions that touch windows are thin, because
-//! only a packaged app on a Mac can run them (docs/NATIVE_SMOKE.md).
+//! The registry is plain data, tested below. The functions that touch windows are generic over
+//! Tauri's runtime, so the tests run them on its test runtime with real (mock) windows; what a
+//! window then does on screen only a packaged app on a Mac shows (docs/NATIVE_SMOKE.md).
 
 use crate::quit::{self, Decision, Gate, Kind};
 use crate::{AppState, CmdResult, VaultSession};
@@ -18,7 +21,9 @@ use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Error, Workspace};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 /// Every note window's label starts with this (`capabilities/note.toml` grants by it).
 pub(crate) const LABEL_PREFIX: &str = "note-";
@@ -62,15 +67,8 @@ pub(crate) enum Opened {
     Existing(String),
     /// A window to make, under this label.
     New(String),
-}
-
-/// What became of the note windows when a vault was activated.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Activated {
-    /// Windows of the vault that was open before: they go.
-    pub(crate) stale: Vec<String>,
-    /// Windows of this vault, opened again (a reconnect): they stay and take the new activation.
-    pub(crate) kept: Vec<String>,
+    /// The vault the file was asked for in is not the open one any more: no window.
+    OtherVault,
 }
 
 /// Where closing every note window stands (see [`Registry::close_all`]).
@@ -113,8 +111,13 @@ impl Registry {
         self.windows.iter_mut().find(|w| w.label == label)
     }
 
-    /// The window for `path`: the one it has, or a new label for the caller to build.
-    pub(crate) fn open(&mut self, path: &str) -> Opened {
+    /// The window for `path` in the vault at `root`: the one it has, or a new label for the
+    /// caller to build. None while another vault is open or being opened: a path means nothing
+    /// outside its vault.
+    pub(crate) fn open(&mut self, root: &str, path: &str) -> Opened {
+        if self.root.as_deref() != Some(root) {
+            return Opened::OtherVault;
+        }
         if let Some(label) = self.label_of(path) {
             return Opened::Existing(label.to_owned());
         }
@@ -221,28 +224,33 @@ impl Registry {
         Some(self.windows.remove(at).path)
     }
 
-    /// The vault at `root` was activated. Windows of another vault are stale: their paths mean
-    /// nothing in this one. Windows of the same vault (it was reconnected) stay.
-    pub(crate) fn activated(&mut self, root: &str) -> Activated {
+    /// The vault at `root` is about to be activated. Refused, with how many, while note windows
+    /// of another vault are open: they hold notes of the vault being left, perhaps unsaved, and
+    /// only the windows themselves can save them ([`Registry::close_all`] asks each). Allowed,
+    /// the registry belongs to no vault until [`Registry::activated`], so no window can be
+    /// opened for the old vault in between.
+    pub(crate) fn leave_for(&mut self, root: &str) -> Result<(), usize> {
+        if self.root.as_deref() == Some(root) {
+            return Ok(());
+        }
+        if !self.windows.is_empty() {
+            return Err(self.windows.len());
+        }
+        self.root = None;
+        self.front = None;
+        self.moving.clear();
+        Ok(())
+    }
+
+    /// The vault at `root` was activated, after [`Registry::leave_for`] allowed it. Returns the
+    /// windows that stay and take the new activation: those of the same vault, opened again (a
+    /// reconnect). There are none after a switch.
+    pub(crate) fn activated(&mut self, root: &str) -> Vec<String> {
         self.tabs = OpenNotes::default();
         self.closing_all = false;
         self.kept = false;
-        if self.root.as_deref() == Some(root) {
-            return Activated {
-                stale: Vec::new(),
-                kept: self.labels(),
-            };
-        }
         self.root = Some(root.to_owned());
-        self.front = None;
-        self.moving.clear();
-        Activated {
-            stale: std::mem::take(&mut self.windows)
-                .into_iter()
-                .map(|w| w.label)
-                .collect(),
-            kept: Vec::new(),
-        }
+        self.labels()
     }
 
     /// `label` (the main window or a note window) came to the front. Whether that changed which
@@ -392,7 +400,7 @@ impl NoteWindows {
     }
 }
 
-fn registry(app: &AppHandle) -> MutexGuard<'_, Registry> {
+fn registry<R: Runtime>(app: &AppHandle<R>) -> MutexGuard<'_, Registry> {
     app.state::<NoteWindows>().inner().registry()
 }
 
@@ -419,14 +427,14 @@ pub(crate) struct NoteWindowsClosing {
     kept: bool,
 }
 
-fn session(app: &AppHandle) -> Option<VaultSession> {
+fn session<R: Runtime>(app: &AppHandle<R>) -> Option<VaultSession> {
     let state = app.state::<AppState>();
     let ws = state.get().ok()?;
     state.session_for(&ws)
 }
 
 /// Brings a window to the front.
-fn show(app: &AppHandle, label: &str) {
+fn show<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -434,7 +442,12 @@ fn show(app: &AppHandle, label: &str) {
     }
 }
 
-fn build(app: &AppHandle, label: &str, path: &str, index: u64) -> tauri::Result<WebviewWindow> {
+fn build<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    path: &str,
+    index: u64,
+) -> tauri::Result<WebviewWindow<R>> {
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         // The UI renders one note instead of the app when it sees this.
         .initialization_script("window.__MOSAIC_NOTE__ = true;")
@@ -463,7 +476,7 @@ fn build(app: &AppHandle, label: &str, path: &str, index: u64) -> tauri::Result<
 }
 
 /// The registry changed: the main window learns which files have a window, and so do agents.
-fn changed(app: &AppHandle) {
+fn changed<R: Runtime>(app: &AppHandle<R>) {
     if let Some(session) = session(app) {
         let paths = registry(app).paths();
         let _ = app.emit_to(MAIN, WINDOWS_CHANGED_EVENT, OpenWindows { session, paths });
@@ -472,12 +485,20 @@ fn changed(app: &AppHandle) {
 }
 
 /// Stores what the app has open for `get_open_notes` (`mosaic_core::open_notes`).
-fn write_report(app: &AppHandle) {
+fn write_report<R: Runtime>(app: &AppHandle<R>) {
     let Ok(ws) = app.state::<AppState>().get() else {
         return;
     };
     let report = registry(app).report();
-    if let Ok(state) = VaultState::open(ws.vault.root()) {
+    // A test's app keeps the report in a folder of its own, not in Application Support.
+    #[cfg(test)]
+    let state = match app.try_state::<tests::Support>() {
+        Some(support) => VaultState::open_in(ws.vault.root(), &support.0),
+        None => VaultState::open(ws.vault.root()),
+    };
+    #[cfg(not(test))]
+    let state = VaultState::open(ws.vault.root());
+    if let Ok(state) = state {
         let _ = open_notes::report_with_windows(&state, report.active, report.open, report.windows);
     }
 }
@@ -499,7 +520,7 @@ pub(crate) fn report_tabs(
 }
 
 /// The note window in front, if one is.
-pub(crate) fn in_front(app: &AppHandle) -> Option<String> {
+pub(crate) fn in_front<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     // The lock is released before any window is asked: a window call can wait for the main
     // thread, which may be waiting for the registry.
     let labels = registry(app).labels();
@@ -511,7 +532,7 @@ pub(crate) fn in_front(app: &AppHandle) -> Option<String> {
 
 /// The main window or a note window came to the front: the menu bar shows its commands, and its
 /// note is the one in front for agents.
-pub(crate) fn window_focused(app: &AppHandle, label: &str) {
+pub(crate) fn window_focused<R: Runtime>(app: &AppHandle<R>, label: &str) {
     crate::menu::window_focused(app, label);
     let changed = registry(app).focused(label);
     if changed {
@@ -519,16 +540,25 @@ pub(crate) fn window_focused(app: &AppHandle, label: &str) {
     }
 }
 
-/// A vault was activated: note windows of the vault that was open before go (the main window
-/// saved and closed them before it switched; this is the net under that), and those of the same
-/// vault, reconnected, take the new activation.
-pub(crate) fn vault_activated(app: &AppHandle, root: &str) {
-    let Activated { stale, kept } = registry(app).activated(root);
-    for label in &stale {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.destroy();
-        }
-    }
+/// Another vault may be activated only when no note window of the open one is left. The main
+/// window has every note window save and close before it switches (`close_note_windows`); this
+/// is the net under that. A window that is still open here was never asked (the main window's
+/// list of them was behind, or something else asked for the switch), so the switch is refused
+/// and the window keeps its note: destroying it would drop edits nobody was asked about.
+pub(crate) fn leave_for<R: Runtime>(app: &AppHandle<R>, root: &str) -> CmdResult<()> {
+    registry(app).leave_for(root).map_err(|open| {
+        Error::Invalid(if open == 1 {
+            "A note is still open in a window of its own. Close it, then switch vaults.".into()
+        } else {
+            format!("{open} notes are still open in windows of their own. Close them, then switch vaults.")
+        })
+    })
+}
+
+/// A vault was activated: note windows of the same vault, reconnected, take the new activation.
+/// After a switch there are none ([`leave_for`]).
+pub(crate) fn vault_activated<R: Runtime>(app: &AppHandle<R>, root: &str) {
+    let kept = registry(app).activated(root);
     for label in &kept {
         let _ = app.emit_to(label.as_str(), VAULT_REACTIVATED_EVENT, ());
     }
@@ -538,13 +568,13 @@ pub(crate) fn vault_activated(app: &AppHandle, root: &str) {
 /// were told (or it failed). While it lasts, a note window that finds its file missing learns
 /// from `note_window_path` that it is moving, whichever of the watcher's event and the move's
 /// own reaches it first.
-pub(crate) struct Moving<'a> {
-    app: &'a AppHandle,
+pub(crate) struct Moving<'a, R: Runtime> {
+    app: &'a AppHandle<R>,
     from: String,
 }
 
 /// The app is about to rename or move `from`, spelled as the vault lists it.
-pub(crate) fn moving<'a>(app: &'a AppHandle, from: &str) -> Moving<'a> {
+pub(crate) fn moving<'a, R: Runtime>(app: &'a AppHandle<R>, from: &str) -> Moving<'a, R> {
     registry(app).begin_move(from);
     Moving {
         app,
@@ -552,21 +582,21 @@ pub(crate) fn moving<'a>(app: &'a AppHandle, from: &str) -> Moving<'a> {
     }
 }
 
-impl Moving<'_> {
+impl<R: Runtime> Moving<'_, R> {
     /// The file is at `to` now: its windows follow, then stop waiting.
     pub(crate) fn done(self, to: &str) {
         moved(self.app, &self.from, to);
     }
 }
 
-impl Drop for Moving<'_> {
+impl<R: Runtime> Drop for Moving<'_, R> {
     fn drop(&mut self) {
         registry(self.app).end_move(&self.from);
     }
 }
 
 /// A file or folder was renamed or moved through Mosaic: note windows follow their files.
-pub(crate) fn moved(app: &AppHandle, from: &str, to: &str) {
+pub(crate) fn moved<R: Runtime>(app: &AppHandle<R>, from: &str, to: &str) {
     let moved = registry(app).renamed(from, to);
     if moved.is_empty() {
         return;
@@ -581,7 +611,7 @@ pub(crate) fn moved(app: &AppHandle, from: &str, to: &str) {
 }
 
 /// Shows `path` in its own window if it has one (an agent's `open_in_app`, `mosaic open`).
-pub(crate) fn show_if_open(app: &AppHandle, ws: &Workspace, path: &str) -> bool {
+pub(crate) fn show_if_open<R: Runtime>(app: &AppHandle<R>, ws: &Workspace, path: &str) -> bool {
     let Ok(spelled) = ws.vault.spelled(path) else {
         return false;
     };
@@ -596,7 +626,12 @@ pub(crate) fn show_if_open(app: &AppHandle, ws: &Workspace, path: &str) -> bool 
 }
 
 /// A note window was asked to close (its red button, File › Close Window): it saves first.
-pub(crate) fn request_close(app: &AppHandle, label: &str) {
+pub(crate) fn request_close<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    request_close_within(app, label, quit::ANSWER_WITHIN);
+}
+
+/// [`request_close`], with how long a window that says nothing is waited for.
+fn request_close_within<R: Runtime>(app: &AppHandle<R>, label: &str, within: std::time::Duration) {
     let decision = registry(app).request_close(label);
     match decision {
         Decision::Wait => {}
@@ -612,7 +647,7 @@ pub(crate) fn request_close(app: &AppHandle, label: &str) {
             // A window that doesn't answer (still loading, or hung) closes all the same.
             let (app, label) = (app.clone(), label.to_owned());
             std::thread::spawn(move || {
-                std::thread::sleep(quit::ANSWER_WITHIN);
+                std::thread::sleep(within);
                 let expired = registry(&app).expire_close(&label, ticket);
                 if expired {
                     destroy(&app, &label);
@@ -622,14 +657,19 @@ pub(crate) fn request_close(app: &AppHandle, label: &str) {
     }
 }
 
-fn destroy(app: &AppHandle, label: &str) {
+fn destroy<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    // Tauri's test runtime has no window to take away, so a test's app keeps the list.
+    #[cfg(test)]
+    if let Some(destroyed) = app.try_state::<tests::Destroyed>() {
+        destroyed.0.lock().unwrap().push(label.to_owned());
+    }
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.destroy();
     }
 }
 
 /// The window `label` heard a close or quit request and is saving (`hold_quit`).
-pub(crate) fn hold_close(app: &AppHandle, label: &str) {
+pub(crate) fn hold_close<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if is_label(label) {
         registry(app).hold_close(label);
     }
@@ -637,7 +677,7 @@ pub(crate) fn hold_close(app: &AppHandle, label: &str) {
 
 /// The window `label` answered a close or quit request (`finish_quit`): if its own close was
 /// being answered, it closes now, or stays.
-pub(crate) fn finish_close(app: &AppHandle, label: &str, proceed: bool) {
+pub(crate) fn finish_close<R: Runtime>(app: &AppHandle<R>, label: &str, proceed: bool) {
     if !is_label(label) {
         return;
     }
@@ -649,7 +689,7 @@ pub(crate) fn finish_close(app: &AppHandle, label: &str, proceed: bool) {
 
 /// A window was destroyed. A note window leaves the registry; the main window takes the note
 /// windows with it, as it takes quick capture (closing it ends the app).
-pub(crate) fn window_destroyed(app: &AppHandle, label: &str) {
+pub(crate) fn window_destroyed<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if label == MAIN {
         let labels = registry(app).labels();
         for label in labels {
@@ -672,20 +712,23 @@ pub(crate) fn window_destroyed(app: &AppHandle, label: &str) {
 /// files that have a window now.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn open_note_window(
-    app: AppHandle,
+pub(crate) fn open_note_window<R: Runtime>(
+    app: AppHandle<R>,
     state: State<AppState>,
     path: String,
     generation: String,
 ) -> CmdResult<Vec<String>> {
     let ws = state.get_for(&generation)?;
     let path = file_in(&ws, &path)?;
+    let root = ws.vault.root().display().to_string();
     let (opened, index) = {
         let mut registry = registry(&app);
         let index = registry.made();
-        (registry.open(&path), index)
+        (registry.open(&root, &path), index)
     };
     match opened {
+        // Another vault was activated since the request was checked.
+        Opened::OtherVault => return Err(Error::StaleSession),
         Opened::Existing(label) => show(&app, &label),
         Opened::New(label) => {
             if let Err(e) = build(&app, &label, &path, index) {
@@ -716,8 +759,8 @@ pub(crate) struct NoteWindowFile {
 /// a deletion.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn note_window_path(
-    window: WebviewWindow,
+pub(crate) fn note_window_path<R: Runtime>(
+    window: WebviewWindow<R>,
     windows: State<'_, NoteWindows>,
 ) -> NoteWindowFile {
     match windows.registry().shown_in(window.label()) {
@@ -737,8 +780,8 @@ pub(crate) fn note_window_path(
 /// False: the caller shows it itself.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn show_note(
-    window: WebviewWindow,
+pub(crate) fn show_note<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<AppState>,
     path: String,
     generation: String,
@@ -770,7 +813,7 @@ pub(crate) fn show_note(
 /// window does with the commands that need the whole workspace (`ui/src/noteWindowCommands.ts`).
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn run_in_main_window(app: AppHandle, command: String) {
+pub(crate) fn run_in_main_window<R: Runtime>(app: AppHandle<R>, command: String) {
     let _ = app.emit_to(MAIN, crate::menu::MENU_COMMAND_EVENT, command);
     show(&app, MAIN);
 }
@@ -779,7 +822,7 @@ pub(crate) fn run_in_main_window(app: AppHandle, command: String) {
 /// main window then says so, since the window that could have is gone).
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn close_note_window(window: WebviewWindow, deleted: bool) {
+pub(crate) fn close_note_window<R: Runtime>(window: WebviewWindow<R>, deleted: bool) {
     if !is_label(window.label()) {
         return;
     }
@@ -790,7 +833,7 @@ pub(crate) fn close_note_window(window: WebviewWindow, deleted: bool) {
             let _ = app.emit_to(MAIN, WINDOW_CLOSED_EVENT, NotePath { session, path });
         }
     }
-    let _ = window.destroy();
+    destroy(app, window.label());
 }
 
 /// Asks every note window to save and close, before the main window switches vaults. Called with
@@ -798,7 +841,7 @@ pub(crate) fn close_note_window(window: WebviewWindow, deleted: bool) {
 /// [`Registry::close_all`]).
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn close_note_windows(app: AppHandle, start: bool) -> NoteWindowsClosing {
+pub(crate) fn close_note_windows<R: Runtime>(app: AppHandle<R>, start: bool) -> NoteWindowsClosing {
     let CloseAll { ask, open, kept } = registry(&app).close_all(start);
     for label in &ask {
         request_close(&app, label);
@@ -813,7 +856,7 @@ pub(crate) fn close_note_windows(app: AppHandle, start: bool) -> NoteWindowsClos
 /// person must see before the app quits or the vault changes.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn raise_window(window: WebviewWindow) {
+pub(crate) fn raise_window<R: Runtime>(window: WebviewWindow<R>) {
     let _ = window.unminimize();
     let _ = window.set_focus();
 }
@@ -822,10 +865,453 @@ pub(crate) fn raise_window(window: WebviewWindow) {
 mod tests {
     use super::*;
     use mosaic_core::{Vault, index::Index};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tauri::Listener;
+    use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
+
+    /// The windows `destroy` was asked to take away, in order: Tauri's test runtime keeps its
+    /// windows, and sends no `Destroyed` event either (a test plays it with `window_destroyed`).
+    #[derive(Default)]
+    pub(super) struct Destroyed(pub(super) Mutex<Vec<String>>);
+
+    /// Where a test's app keeps what `get_open_notes` reads, in place of Application Support.
+    pub(super) struct Support(pub(super) std::path::PathBuf);
+
+    /// The app as far as note windows go, on Tauri's test runtime: a vault with two notes, the
+    /// main window, and everything the host sent to a window.
+    struct Host {
+        vault: tempfile::TempDir,
+        _support: tempfile::TempDir,
+        app: tauri::App<MockRuntime>,
+        sent: Arc<Mutex<Vec<(&'static str, serde_json::Value)>>>,
+    }
+
+    const EVENTS: [&str; 7] = [
+        WINDOWS_CHANGED_EVENT,
+        OPEN_IN_MAIN_EVENT,
+        WINDOW_CLOSED_EVENT,
+        WINDOW_MOVED_EVENT,
+        VAULT_REACTIVATED_EVENT,
+        quit::QUIT_REQUESTED_EVENT,
+        crate::menu::MENU_COMMAND_EVENT,
+    ];
+
+    impl Host {
+        fn new() -> Self {
+            let vault = tempfile::tempdir().unwrap();
+            let support = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(vault.path().join("Notes")).unwrap();
+            std::fs::write(vault.path().join("Notes/Plan.md"), "plan").unwrap();
+            std::fs::write(vault.path().join("Home.md"), "home").unwrap();
+            let ws = Workspace::new(
+                Vault::open(vault.path()).unwrap(),
+                Index::in_memory().unwrap(),
+            );
+            let root = ws.vault.root().display().to_string();
+            let state = AppState::default();
+            state.install(Arc::new(ws));
+            let app = mock_builder()
+                .manage(state)
+                .manage(NoteWindows::default())
+                .manage(quit::QuitState::default())
+                .manage(Destroyed::default())
+                .manage(Support(support.path().to_path_buf()))
+                .build(mock_context(noop_assets()))
+                .unwrap();
+            WebviewWindowBuilder::new(&app, MAIN, Default::default())
+                .build()
+                .unwrap();
+            // As `activate` does.
+            leave_for(app.handle(), &root).unwrap();
+            vault_activated(app.handle(), &root);
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            for name in EVENTS {
+                let sent = sent.clone();
+                app.listen_any(name, move |event| {
+                    let payload = serde_json::from_str(event.payload()).unwrap();
+                    sent.lock().unwrap().push((name, payload));
+                });
+            }
+            Self {
+                vault,
+                _support: support,
+                app,
+                sent,
+            }
+        }
+
+        fn handle(&self) -> AppHandle<MockRuntime> {
+            self.app.handle().clone()
+        }
+
+        fn window(&self, label: &str) -> WebviewWindow<MockRuntime> {
+            self.app.get_webview_window(label).unwrap()
+        }
+
+        fn root(&self) -> String {
+            self.app
+                .state::<AppState>()
+                .get()
+                .unwrap()
+                .vault
+                .root()
+                .display()
+                .to_string()
+        }
+
+        /// Opens `path` in a window of its own, in the activation that is current.
+        fn open(&self, path: &str) -> CmdResult<Vec<String>> {
+            open_note_window(self.handle(), self.app.state(), path.into(), "1".into())
+        }
+
+        /// What the host sent since the last call: each event's name and payload.
+        fn sent(&self) -> Vec<(&'static str, serde_json::Value)> {
+            std::mem::take(&mut *self.sent.lock().unwrap())
+        }
+
+        /// The names of what the host sent since the last call.
+        fn sent_names(&self) -> Vec<&'static str> {
+            self.sent().into_iter().map(|(name, _)| name).collect()
+        }
+
+        fn destroyed(&self) -> Vec<String> {
+            std::mem::take(&mut *self.app.state::<Destroyed>().0.lock().unwrap())
+        }
+
+        /// What the runtime does after a window was destroyed.
+        fn runtime_destroys(&self, label: &str) {
+            window_destroyed(self.app.handle(), label);
+        }
+
+        fn stored_report(&self) -> OpenNotes {
+            VaultState::open_in(self.vault.path(), &self.app.state::<Support>().0)
+                .unwrap()
+                .open_notes()
+                .unwrap()
+                .unwrap()
+        }
+    }
+
+    #[test]
+    fn a_note_gets_one_window_and_the_main_window_and_agents_learn_of_it() {
+        let host = Host::new();
+        assert_eq!(
+            host.open("Notes/Plan.md").unwrap(),
+            paths(&["Notes/Plan.md"])
+        );
+        assert!(host.app.get_webview_window("note-1").is_some());
+        let sent = host.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, WINDOWS_CHANGED_EVENT);
+        assert_eq!(sent[0].1["paths"], serde_json::json!(["Notes/Plan.md"]));
+        assert_eq!(sent[0].1["session"]["generation"], "1");
+        assert_eq!(host.stored_report().windows, paths(&["Notes/Plan.md"]));
+        // Asked for again, however it is spelled: the same window, and nothing new to report.
+        assert_eq!(
+            host.open("Notes//Plan.md").unwrap(),
+            paths(&["Notes/Plan.md"])
+        );
+        assert!(host.app.get_webview_window("note-2").is_none());
+        assert!(host.sent().is_empty());
+        // The calling window learns its file; any other window has none.
+        assert_eq!(
+            note_window_path(host.window("note-1"), host.app.state()),
+            NoteWindowFile {
+                path: Some("Notes/Plan.md".into()),
+                moving: false
+            }
+        );
+        assert_eq!(
+            note_window_path(host.window(MAIN), host.app.state()),
+            NoteWindowFile {
+                path: None,
+                moving: false
+            }
+        );
+    }
+
+    #[test]
+    fn no_window_opens_for_what_is_not_a_file_of_the_open_activation() {
+        let host = Host::new();
+        assert_eq!(host.open("Gone.md").unwrap_err().code(), "not_found");
+        assert_eq!(host.open("Notes").unwrap_err().code(), "not_found");
+        assert_eq!(
+            host.open("../outside.md").unwrap_err().code(),
+            "invalid_path"
+        );
+        let stale = open_note_window(
+            host.handle(),
+            host.app.state(),
+            "Home.md".into(),
+            "0".into(),
+        );
+        assert_eq!(stale.unwrap_err().code(), "stale_session");
+        // The vault is being left (the registry belongs to none): a request that was checked
+        // against the old activation a moment ago opens nothing.
+        registry(host.app.handle()).leave_for("/another").unwrap();
+        assert_eq!(host.open("Home.md").unwrap_err().code(), "stale_session");
+        assert!(registry(host.app.handle()).paths().is_empty());
+        assert!(host.app.get_webview_window("note-1").is_none());
+        assert!(host.sent().is_empty());
+    }
+
+    #[test]
+    fn a_note_is_shown_where_it_belongs() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.sent();
+        let show = |label: &str, path: &str, generation: &str| {
+            show_note(
+                host.window(label),
+                host.app.state(),
+                path.into(),
+                generation.into(),
+            )
+        };
+        // The main window: a note with a window of its own is shown there, any other in a tab.
+        assert!(show(MAIN, "Notes/Plan.md", "1").unwrap());
+        assert!(!show(MAIN, "Home.md", "1").unwrap());
+        assert!(!show(MAIN, "Gone.md", "1").unwrap());
+        assert!(host.sent().is_empty());
+        // A note window: its own file it shows itself; anything else goes to the main window,
+        // spelled as it was asked for (a view's name is not a file).
+        assert!(!show("note-1", "Notes/Plan.md", "1").unwrap());
+        assert!(host.sent().is_empty());
+        assert!(show("note-1", "Home.md", "1").unwrap());
+        assert!(show("note-1", "mosaic:graph", "1").unwrap());
+        let sent = host.sent();
+        assert_eq!(
+            sent.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            [OPEN_IN_MAIN_EVENT, OPEN_IN_MAIN_EVENT]
+        );
+        assert_eq!(sent[0].1["path"], "Home.md");
+        assert_eq!(sent[0].1["session"]["generation"], "1");
+        assert_eq!(sent[1].1["path"], "mosaic:graph");
+        // Another activation's request shows nothing anywhere.
+        assert_eq!(
+            show("note-1", "Home.md", "0").unwrap_err().code(),
+            "stale_session"
+        );
+        assert_eq!(
+            show(MAIN, "Notes/Plan.md", "0").unwrap_err().code(),
+            "stale_session"
+        );
+        assert!(host.sent().is_empty());
+    }
+
+    #[test]
+    fn only_a_note_window_closes_itself_and_says_so_when_its_file_was_deleted() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        host.sent();
+        // The main window (or quick capture) asking closes nothing: it is not a note window.
+        close_note_window(host.window(MAIN), true);
+        close_note_window(host.window(MAIN), false);
+        assert!(host.destroyed().is_empty());
+        assert!(host.sent().is_empty());
+        // ⌘W in a note window: it goes, and there is nothing to say.
+        close_note_window(host.window("note-1"), false);
+        assert_eq!(host.destroyed(), ["note-1"]);
+        assert!(host.sent().is_empty());
+        host.runtime_destroys("note-1");
+        assert_eq!(host.sent_names(), [WINDOWS_CHANGED_EVENT]);
+        assert_eq!(host.stored_report().windows, paths(&["Home.md"]));
+        // Its file was deleted: the main window is told which, before the window goes.
+        close_note_window(host.window("note-2"), true);
+        let sent = host.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, WINDOW_CLOSED_EVENT);
+        assert_eq!(sent[0].1["path"], "Home.md");
+        assert_eq!(host.destroyed(), ["note-2"]);
+        host.runtime_destroys("note-2");
+        assert_eq!(host.sent_names(), [WINDOWS_CHANGED_EVENT]);
+        assert!(registry(host.app.handle()).paths().is_empty());
+        // A window the registry no longer knows (closed twice) has nothing to report.
+        close_note_window(host.window("note-2"), true);
+        assert!(host.sent().is_empty());
+    }
+
+    #[test]
+    fn every_note_window_is_asked_to_save_before_the_vault_is_left() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        host.sent();
+        let closing = |start: bool| {
+            let now = close_note_windows(host.handle(), start);
+            (now.open, now.kept)
+        };
+        assert_eq!(closing(true), (2, false));
+        let asked = host.sent();
+        assert_eq!(
+            asked,
+            vec![
+                (
+                    quit::QUIT_REQUESTED_EVENT,
+                    serde_json::json!(quit::SCOPE_WINDOW)
+                ),
+                (
+                    quit::QUIT_REQUESTED_EVENT,
+                    serde_json::json!(quit::SCOPE_WINDOW)
+                ),
+            ]
+        );
+        assert!(
+            host.destroyed().is_empty(),
+            "nothing closes before it answered"
+        );
+        // Each is saving (`hold_quit`), then agrees (`finish_quit`).
+        for label in ["note-1", "note-2"] {
+            hold_close(host.app.handle(), label);
+        }
+        assert_eq!(closing(false), (2, false));
+        finish_close(host.app.handle(), "note-1", true);
+        assert_eq!(host.destroyed(), ["note-1"]);
+        host.runtime_destroys("note-1");
+        assert_eq!(closing(false), (1, false));
+        // While one is left the vault stays: activating another is refused, and the window
+        // that hasn't answered keeps its note.
+        let refused = leave_for(host.app.handle(), "/another").unwrap_err();
+        assert_eq!(refused.code(), "invalid");
+        assert!(refused.to_string().contains("A note is still open"));
+        assert!(host.destroyed().is_empty());
+        assert_eq!(registry(host.app.handle()).paths(), paths(&["Home.md"]));
+        finish_close(host.app.handle(), "note-2", true);
+        host.runtime_destroys("note-2");
+        assert_eq!(closing(false), (0, false));
+        assert!(leave_for(host.app.handle(), "/another").is_ok());
+    }
+
+    #[test]
+    fn a_note_window_that_keeps_unsaved_changes_keeps_the_vault() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        close_note_windows(host.handle(), true);
+        finish_close(host.app.handle(), "note-1", true);
+        host.runtime_destroys("note-1");
+        // The person keeps what note-2 couldn't save: it stays, and the switch is told once.
+        hold_close(host.app.handle(), "note-2");
+        finish_close(host.app.handle(), "note-2", false);
+        assert_eq!(host.destroyed(), ["note-1"]);
+        let now = close_note_windows(host.handle(), false);
+        assert_eq!((now.open, now.kept), (1, true));
+        // And should the main window switch all the same, the host does not: the note that
+        // was kept is not destroyed under the person.
+        host.sent();
+        let refused = leave_for(host.app.handle(), "/another").unwrap_err();
+        assert!(refused.to_string().contains("Close it, then switch vaults"));
+        assert!(host.destroyed().is_empty());
+        assert!(host.sent().is_empty());
+        assert_eq!(
+            note_window_path(host.window("note-2"), host.app.state())
+                .path
+                .as_deref(),
+            Some("Home.md")
+        );
+        // A reconnect of the same vault is not a switch: the window stays and is told.
+        let root = host.root();
+        leave_for(host.app.handle(), &root).unwrap();
+        vault_activated(host.app.handle(), &root);
+        assert_eq!(
+            host.sent(),
+            vec![(VAULT_REACTIVATED_EVENT, serde_json::Value::Null)]
+        );
+        assert!(host.destroyed().is_empty());
+    }
+
+    #[test]
+    fn a_window_that_never_answers_its_close_goes_at_the_deadline_and_one_that_saves_does_not() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        host.sent();
+        let within = Duration::from_millis(40);
+        // note-1 hears nothing (still loading, or hung); note-2 says it is saving.
+        request_close_within(host.app.handle(), "note-1", within);
+        request_close_within(host.app.handle(), "note-2", within);
+        hold_close(host.app.handle(), "note-2");
+        assert_eq!(host.sent().len(), 2);
+        // The red button again while the first request is open asks nothing more.
+        request_close_within(host.app.handle(), "note-1", within);
+        assert!(host.sent().is_empty());
+        let gone = || host.app.state::<Destroyed>().0.lock().unwrap().clone();
+        let started = std::time::Instant::now();
+        while gone().is_empty() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Long enough for note-2's deadline to have passed too.
+        std::thread::sleep(within * 3);
+        assert_eq!(
+            gone(),
+            ["note-1"],
+            "only the silent window is closed for it"
+        );
+        // The one that was saving closes when it says so.
+        finish_close(host.app.handle(), "note-2", true);
+        assert_eq!(gone(), ["note-1", "note-2"]);
+        // A window the registry doesn't know has nothing to save: it just closes.
+        request_close_within(host.app.handle(), "note-9", within);
+        assert_eq!(gone().last().map(String::as_str), Some("note-9"));
+    }
+
+    #[test]
+    fn the_main_window_takes_the_note_windows_with_it() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        host.runtime_destroys(MAIN);
+        assert_eq!(host.destroyed(), ["note-1", "note-2"]);
+        // A window that is not ours (quick capture) changes nothing here.
+        host.sent();
+        host.runtime_destroys("capture");
+        assert!(host.sent().is_empty());
+        assert_eq!(registry(host.app.handle()).paths().len(), 2);
+    }
+
+    #[test]
+    fn windows_follow_a_move_the_app_makes_and_wait_while_it_is_made() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        host.sent();
+        let file = |label: &str| note_window_path(host.window(label), host.app.state());
+        let app = host.handle();
+        {
+            let moving = moving(&app, "Notes");
+            // The folder is on its way: its window waits, the other is not concerned.
+            assert!(file("note-1").moving);
+            assert!(!file("note-2").moving);
+            moving.done("Archive/Notes");
+        }
+        assert_eq!(
+            file("note-1"),
+            NoteWindowFile {
+                path: Some("Archive/Notes/Plan.md".into()),
+                moving: false
+            }
+        );
+        // The window is told the move, and the main window the new list.
+        let sent = host.sent();
+        assert_eq!(sent[0].0, WINDOW_MOVED_EVENT);
+        assert_eq!(sent[0].1, serde_json::json!(["Notes", "Archive/Notes"]));
+        assert_eq!(sent[1].0, WINDOWS_CHANGED_EVENT);
+        assert_eq!(
+            sent[1].1["paths"],
+            serde_json::json!(["Archive/Notes/Plan.md", "Home.md"])
+        );
+        // A move that failed (the guard is dropped without `done`): nobody waits any longer.
+        drop(moving(&app, "Home.md"));
+        assert!(!file("note-2").moving);
+        assert!(host.sent().is_empty());
+    }
 
     fn label(opened: Opened) -> String {
         match opened {
             Opened::New(label) | Opened::Existing(label) => label,
+            Opened::OtherVault => panic!("no window: another vault is open"),
         }
     }
 
@@ -837,11 +1323,17 @@ mod tests {
     fn a_file_has_one_window_and_asking_again_finds_it() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        assert_eq!(registry.open("Notes/Plan.md"), Opened::New("note-1".into()));
-        assert_eq!(registry.open("Home.md"), Opened::New("note-2".into()));
+        assert_eq!(
+            registry.open("/vault", "Notes/Plan.md"),
+            Opened::New("note-1".into())
+        );
+        assert_eq!(
+            registry.open("/vault", "Home.md"),
+            Opened::New("note-2".into())
+        );
         // The same file again: its window, not a second one.
         assert_eq!(
-            registry.open("Notes/Plan.md"),
+            registry.open("/vault", "Notes/Plan.md"),
             Opened::Existing("note-1".into())
         );
         assert_eq!(registry.label_of("Home.md"), Some("note-2"));
@@ -856,14 +1348,17 @@ mod tests {
     fn a_closed_window_frees_its_file_and_labels_are_never_reused() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Home.md");
-        registry.open("Ideas.md");
+        registry.open("/vault", "Home.md");
+        registry.open("/vault", "Ideas.md");
         assert_eq!(registry.closed("note-1"), Some("Home.md".into()));
         assert_eq!(registry.closed("note-1"), None);
         assert_eq!(registry.label_of("Home.md"), None);
         // Opened again (after a deletion and a new file there, say): another window, another label,
         // so nothing meant for the old window can reach the new one.
-        assert_eq!(registry.open("Home.md"), Opened::New("note-3".into()));
+        assert_eq!(
+            registry.open("/vault", "Home.md"),
+            Opened::New("note-3".into())
+        );
         assert_eq!(registry.paths(), paths(&["Ideas.md", "Home.md"]));
     }
 
@@ -871,9 +1366,9 @@ mod tests {
     fn windows_follow_their_files_when_they_are_renamed_or_moved() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Notes/Plan.md");
-        registry.open("Notes/Sub/Deep.md");
-        registry.open("Notes2/Other.md");
+        registry.open("/vault", "Notes/Plan.md");
+        registry.open("/vault", "Notes/Sub/Deep.md");
+        registry.open("/vault", "Notes2/Other.md");
         // A file.
         assert_eq!(
             registry.renamed("Notes/Plan.md", "Notes/Roadmap.md"),
@@ -914,8 +1409,8 @@ mod tests {
     fn a_window_knows_its_file_is_moving_from_before_the_move_until_it_was_followed() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Notes/Plan.md");
-        registry.open("Notes2/Other.md");
+        registry.open("/vault", "Notes/Plan.md");
+        registry.open("/vault", "Notes2/Other.md");
         let shown = |registry: &Registry, label: &str| registry.shown_in(label).unwrap();
         assert_eq!(shown(&registry, "note-1"), ("Notes/Plan.md".into(), false));
         assert_eq!(registry.shown_in("main"), None);
@@ -955,42 +1450,53 @@ mod tests {
         assert!(!shown(&registry, "note-1").1);
         // Another vault: nothing of the old one is moving there.
         registry.begin_move("Notes");
+        registry.closed("note-1");
+        registry.closed("note-2");
+        registry.leave_for("/other").unwrap();
         registry.activated("/other");
-        registry.open("Notes/Plan.md");
+        registry.open("/other", "Notes/Plan.md");
         assert!(!registry.shown_in("note-3").unwrap().1);
     }
 
     #[test]
-    fn note_windows_never_outlive_their_vault() {
+    fn note_windows_never_outlive_their_vault_and_none_is_dropped_for_a_switch() {
         let mut registry = Registry::default();
-        assert_eq!(registry.activated("/a"), Activated::default());
-        registry.open("Home.md");
-        registry.open("Ideas.md");
+        assert_eq!(registry.leave_for("/a"), Ok(()));
+        assert!(registry.activated("/a").is_empty());
+        registry.open("/a", "Home.md");
+        registry.open("/a", "Ideas.md");
         registry.set_tabs(Some("Tab.md".into()), paths(&["Tab.md"]));
         registry.focused("note-2");
         // The same vault opened again (reconnected): the windows stay, for the new activation.
-        assert_eq!(
-            registry.activated("/a"),
-            Activated {
-                stale: vec![],
-                kept: paths(&["note-1", "note-2"])
-            }
-        );
+        assert_eq!(registry.leave_for("/a"), Ok(()));
+        assert_eq!(registry.activated("/a"), paths(&["note-1", "note-2"]));
         // The tabs are the new activation's to report.
         assert_eq!(registry.report().open, paths(&["Home.md", "Ideas.md"]));
-        // Another vault: every window goes, and the same path there is another file.
+        // Another vault while they are open: refused, and every window keeps its note. Nobody
+        // asked them to save.
+        assert_eq!(registry.leave_for("/b"), Err(2));
+        assert_eq!(registry.paths(), paths(&["Home.md", "Ideas.md"]));
+        assert_eq!(registry.report().active.as_deref(), Some("Ideas.md"));
         assert_eq!(
-            registry.activated("/b"),
-            Activated {
-                stale: paths(&["note-1", "note-2"]),
-                kept: vec![]
-            }
+            registry.open("/a", "Home.md"),
+            Opened::Existing("note-1".into())
         );
-        assert!(registry.paths().is_empty());
+        // They saved and closed (`close_all`): now the vault can be left.
+        registry.closed("note-1");
+        assert_eq!(registry.leave_for("/b"), Err(1));
+        registry.closed("note-2");
+        assert_eq!(registry.leave_for("/b"), Ok(()));
+        // Between the two vaults no window can be opened: a request checked against the old
+        // activation a moment ago names a file of the vault that is going.
+        assert_eq!(registry.open("/a", "Home.md"), Opened::OtherVault);
+        assert_eq!(registry.open("/b", "Home.md"), Opened::OtherVault);
+        assert!(registry.activated("/b").is_empty());
         assert_eq!(registry.report(), OpenNotes::default());
-        assert_eq!(registry.open("Home.md"), Opened::New("note-3".into()));
+        // The same path there is another file, and a late request for the old vault is refused.
+        assert_eq!(registry.open("/a", "Home.md"), Opened::OtherVault);
+        assert_eq!(registry.open("/b", "Home.md"), Opened::New("note-3".into()));
         // And back: A → B → A is not a reconnect.
-        assert_eq!(registry.activated("/a").stale, paths(&["note-3"]));
+        assert_eq!(registry.leave_for("/a"), Err(1));
     }
 
     #[test]
@@ -1006,9 +1512,9 @@ mod tests {
                 windows: vec![]
             }
         );
-        registry.open("Notes/Plan.md");
+        registry.open("/vault", "Notes/Plan.md");
         // A tab and a window on one file (the race the hash check is the net for): listed once.
-        registry.open("Ideas.md");
+        registry.open("/vault", "Ideas.md");
         assert!(!registry.focused("main"), "the main window was in front");
         assert_eq!(
             registry.report(),
@@ -1047,7 +1553,7 @@ mod tests {
     fn a_closing_window_is_asked_to_save_once_and_closes_when_it_agrees() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Home.md");
+        registry.open("/vault", "Home.md");
         assert_eq!(registry.request_close("note-1"), Decision::Ask(1));
         // The red button again while it saves: nothing more to do.
         assert_eq!(registry.request_close("note-1"), Decision::Wait);
@@ -1063,7 +1569,7 @@ mod tests {
     fn a_window_that_keeps_its_changes_stays_and_can_be_closed_later() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Home.md");
+        registry.open("/vault", "Home.md");
         assert_eq!(registry.request_close("note-1"), Decision::Ask(1));
         registry.hold_close("note-1");
         assert!(!registry.finish_close("note-1", false));
@@ -1072,7 +1578,7 @@ mod tests {
         // An answer nobody asked for closes nothing.
         let mut other = Registry::default();
         other.activated("/vault");
-        other.open("Home.md");
+        other.open("/vault", "Home.md");
         assert!(!other.finish_close("note-1", true));
     }
 
@@ -1080,7 +1586,7 @@ mod tests {
     fn a_window_that_never_answers_closes_at_the_deadline() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Home.md");
+        registry.open("/vault", "Home.md");
         assert_eq!(registry.request_close("note-1"), Decision::Ask(1));
         assert!(
             !registry.expire_close("note-1", 7),
@@ -1096,9 +1602,9 @@ mod tests {
         registry.activated("/vault");
         // No note window: nothing to wait for.
         assert_eq!(registry.close_all(true), CloseAll::default());
-        registry.open("Home.md");
-        registry.open("Ideas.md");
-        registry.open("Plan.md");
+        registry.open("/vault", "Home.md");
+        registry.open("/vault", "Ideas.md");
+        registry.open("/vault", "Plan.md");
         // One is already closing by its own red button: it isn't asked twice.
         assert_eq!(registry.request_close("note-2"), Decision::Ask(1));
         assert_eq!(
@@ -1132,8 +1638,8 @@ mod tests {
     fn one_window_kept_open_stops_the_vault_switch_once() {
         let mut registry = Registry::default();
         registry.activated("/vault");
-        registry.open("Home.md");
-        registry.open("Ideas.md");
+        registry.open("/vault", "Home.md");
+        registry.open("/vault", "Ideas.md");
         // A window kept open before any switch was asked for doesn't count against a later one.
         assert_eq!(registry.request_close("note-1"), Decision::Ask(1));
         assert!(!registry.finish_close("note-1", false));
@@ -1201,12 +1707,12 @@ mod tests {
         let plan = file_in(&ws, "Notes/Plan.md").unwrap();
         assert_eq!(plan, "Notes/Plan.md");
         assert_eq!(file_in(&ws, "Notes//./Plan.md").unwrap(), "Notes/Plan.md");
-        let window = label(registry.open(&plan));
+        let window = label(registry.open("/vault", &plan));
         if ignores_case(dir.path()) {
             // One file under any case: it has one window.
             let other = file_in(&ws, "notes/plan.md").unwrap();
             assert_eq!(other, "Notes/Plan.md");
-            assert_eq!(registry.open(&other), Opened::Existing(window));
+            assert_eq!(registry.open("/vault", &other), Opened::Existing(window));
         } else {
             // Another name is another file here, and there is none.
             assert_eq!(
@@ -1217,7 +1723,7 @@ mod tests {
             std::fs::write(dir.path().join("notes/plan.md"), "other").unwrap();
             let other = file_in(&ws, "notes/plan.md").unwrap();
             assert_eq!(other, "notes/plan.md");
-            assert_ne!(label(registry.open(&other)), window);
+            assert_ne!(label(registry.open("/vault", &other)), window);
         }
         // What isn't a file the vault shows has no window.
         assert_eq!(file_in(&ws, "Notes").unwrap_err().code(), "not_found");
@@ -1238,7 +1744,7 @@ mod tests {
         let state = VaultState::in_dir(dir.path().join("state")).unwrap();
         let windows = NoteWindows::default();
         windows.registry().activated("/vault");
-        windows.registry().open("Notes/Plan.md");
+        windows.registry().open("/vault", "Notes/Plan.md");
         windows.registry().focused("note-1");
         report_tabs(
             &windows,

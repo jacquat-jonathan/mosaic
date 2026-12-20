@@ -433,14 +433,16 @@ fn usable_accelerator(accelerator: Option<&str>) -> Option<&str> {
 /// called there (a window event), queued when called from a command's thread, which doesn't
 /// wait. Every change is thus decided and shown in one step, in order, and no thread ever waits
 /// for the main thread with a menu lock in hand (THE RULE on [`Menus`]).
-fn refresh(
-    app: &AppHandle,
+fn refresh<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     change: impl FnOnce(&mut Synced) -> Option<Vec<MenuItemSync>> + Send + 'static,
 ) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let changes = handle.state::<MenuState>().plan(change);
-        carry_out(changes);
+        // No menu bar (a test's app): nothing to show.
+        if let Some(menus) = handle.try_state::<MenuState>() {
+            carry_out(menus.plan(change));
+        }
     });
 }
 
@@ -456,13 +458,13 @@ pub(crate) fn sync_menu(window: tauri::WebviewWindow, items: Vec<MenuItemSync>) 
 }
 
 /// `window` (the main window or a note window) came to the front: the menu shows its commands.
-pub(crate) fn window_focused(app: &AppHandle, window: &str) {
+pub(crate) fn window_focused<R: tauri::Runtime>(app: &AppHandle<R>, window: &str) {
     let window = window.to_owned();
     refresh(app, move |synced| synced.focus(&window));
 }
 
 /// A note window is gone: the menu no longer shows its commands.
-pub(crate) fn window_gone(app: &AppHandle, window: &str) {
+pub(crate) fn window_gone<R: tauri::Runtime>(app: &AppHandle<R>, window: &str) {
     let window = window.to_owned();
     refresh(app, move |synced| synced.forget(&window));
 }

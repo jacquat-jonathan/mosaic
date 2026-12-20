@@ -34,8 +34,12 @@ A note in a window of its own (`src-tauri/src/note_windows.rs`) belongs to the a
 was opened in and never outlives it. Before the main window switches vaults it asks the host
 to close every note window (`close_note_windows`): each saves its note as it does when its own
 close button is pressed, and one that keeps unsaved changes (a conflict the person won't
-discard) cancels the switch. Under that, activating another vault destroys any note window
-that is left, so `stale_session` is not reachable from one by normal use. A reconnect of the
+discard) cancels the switch. The main window asks the host every time, whatever its own list
+of note windows shows. Under that, the host refuses to activate another vault while a note
+window is still open (`note_windows::leave_for`): `open_vault` fails with a message that says
+to close it, the open vault and its tabs stay, and no window is ever destroyed without having
+been asked to save. So `stale_session` is not reachable from a note window by normal use, and
+a window can't be opened between the two activations. A reconnect of the
 same vault keeps the note windows: the host tells them (`vault-reactivated`), and each takes the
 new activation, compares its note with the disk and saves again, as the main window does for
 its tabs. Quitting asks the main window and every note window to save, and waits for all of

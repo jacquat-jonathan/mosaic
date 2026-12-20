@@ -387,10 +387,6 @@ describe("the main window, for the notes in windows of their own", () => {
       .mockResolvedValueOnce({ open: 2, kept: false })
       .mockResolvedValueOnce({ open: 1, kept: false })
       .mockResolvedValueOnce({ open: 0, kept: false });
-    // None open: the host isn't asked.
-    expect(await closeNoteWindows()).toBe(true);
-    expect(closing).not.toHaveBeenCalled();
-
     useNoteWindows.setState({ paths: ["A.md", "B.md"] });
     const done = closeNoteWindows();
     await vi.advanceTimersByTimeAsync(NOTE_WINDOWS_POLL_MS * 2);
@@ -398,6 +394,39 @@ describe("the main window, for the notes in windows of their own", () => {
     // Asked once, then only watched.
     expect(closing.mock.calls).toEqual([[true], [false], [false]]);
     expect(useNoteWindows.getState().paths).toEqual([]);
+  });
+
+  test("asks the host even when its own list shows no note window", async () => {
+    vi.useFakeTimers();
+    // The list follows the host's events and is a moment behind: a window opened just now is the
+    // host's to know, and it is asked to save like any other.
+    const closing = vi
+      .spyOn(api, "closeNoteWindows")
+      .mockResolvedValueOnce({ open: 1, kept: false })
+      .mockResolvedValueOnce({ open: 1, kept: true });
+    const open = vi.spyOn(api, "openVault");
+    expect(useNoteWindows.getState().paths).toEqual([]);
+    const switching = useVault.getState().openVault("/b");
+    await vi.advanceTimersByTimeAsync(NOTE_WINDOWS_POLL_MS * 2);
+    await switching;
+    expect(closing.mock.calls).toEqual([[true], [false]]);
+    expect(open).not.toHaveBeenCalled();
+    expect(useVault.getState().vault).toBe(vault);
+  });
+
+  test("stays in the vault, and says why, when the host won't leave a note window behind", async () => {
+    // Should a window be open all the same when the switch reaches the host, the host refuses it
+    // rather than close a note nobody asked to save: the vault and its tabs stay.
+    vi.spyOn(api, "closeNoteWindows").mockResolvedValue({ open: 0, kept: false });
+    vi.spyOn(api, "openVault").mockRejectedValue({
+      code: "invalid",
+      message: "A note is still open in a window of its own. Close it, then switch vaults.",
+    });
+    await useVault.getState().openVault("/b");
+    expect(useVault.getState().vault).toBe(vault);
+    expect(useVault.getState().error).toBe(
+      "A note is still open in a window of its own. Close it, then switch vaults.",
+    );
   });
 
   test("stays in the vault when a note window keeps its unsaved changes", async () => {

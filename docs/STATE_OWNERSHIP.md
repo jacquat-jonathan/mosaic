@@ -60,8 +60,9 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   (`note-window-moved`), and a note window that finds its file missing (the watcher's report, or
   a save) asks the host (`note_window_path`) before it closes or flags anything, so the order in
   which the two reach it doesn't matter. A note window never outlives its activation: the main window has every note
-  window save and close before it switches vaults, and the host closes any that is left when
-  another vault is activated ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).
+  window save and close before it switches vaults, and the host refuses to activate another
+  vault while one is still open, rather than close a note that was never asked to save
+  ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).
 - **Backups.** The only automatic copy is the planner backup taken before a schema migration. A
   whole-vault backup is a user action ([RECOVERY.md](RECOVERY.md)); restoring it always creates a
   new vault with a new id. Such a bundle can be encrypted with a passphrase, which Mosaic stores

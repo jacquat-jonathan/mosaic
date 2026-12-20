@@ -206,9 +206,11 @@ fn create_vault(parent: String, name: String) -> CmdResult<VaultInfo> {
 fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultInfo> {
     let _activation = state.activation.lock().expect("activation lock poisoned");
     let ws = Arc::new(ws);
+    // Note windows of the vault that was open before are gone by now (the main window had them
+    // save and close first). One that is still open was never asked: the switch is refused
+    // rather than its note dropped. Those of this vault, reconnected, take the new activation.
+    note_windows::leave_for(&app, &ws.vault.root().display().to_string())?;
     let session = state.install(ws.clone());
-    // Note windows of the vault that was open before are gone by now (the main window saved and
-    // closed them first); those of this vault, reconnected, take the new activation.
     note_windows::vault_activated(&app, &session.root);
     if let Err(e) = Settings::update(|settings| {
         settings.remember_vault(ws.vault.root().to_path_buf());
@@ -1429,13 +1431,13 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             capture::set_capture_shortcut,
             capture::show_capture,
             capture::hide_capture,
-            note_windows::open_note_window,
-            note_windows::note_window_path,
-            note_windows::show_note,
-            note_windows::run_in_main_window,
-            note_windows::close_note_window,
-            note_windows::close_note_windows,
-            note_windows::raise_window,
+            note_windows::open_note_window::<tauri::Wry>,
+            note_windows::note_window_path::<tauri::Wry>,
+            note_windows::show_note::<tauri::Wry>,
+            note_windows::run_in_main_window::<tauri::Wry>,
+            note_windows::close_note_window::<tauri::Wry>,
+            note_windows::close_note_windows::<tauri::Wry>,
+            note_windows::raise_window::<tauri::Wry>,
             spellcheck::spellcheck_languages,
             spellcheck::set_spellcheck_language,
         ])

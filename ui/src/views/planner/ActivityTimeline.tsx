@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Notice } from "../../design-system/components";
 import { api } from "../../ipc/api";
 import { errorMessage, type PlannerActivityEntry } from "../../ipc/types";
-import { t, tx } from "../../i18n";
+import { activeLanguage, t, tx } from "../../i18n";
 import { dateTime } from "../../i18n/format";
+import { activityLine, activitySource } from "./activityLines";
 
 export function ActivityTimeline({
   kind,
@@ -83,20 +84,40 @@ export function ActivityTimeline({
         <p className="mds-hint">{t("No activity yet.")}</p>
       ) : (
         <ol>
-          {[...entries].reverse().map((entry) => (
-            <li key={entry.id}>
-              <span>
-                {entry.summary}
-                {entry.source ? (
-                  <small className="planner-activity-actor">
-                    {" "}
-                    · {entry.actor ? `${entry.source}: ${entry.actor}` : entry.source}
+          {[...entries].reverse().map((entry) => {
+            // English shows the core's summary. Another language shows the line built from the
+            // entry's data, and the summary in English under it where it says more; an entry with
+            // no such line shows the summary alone.
+            const line = activeLanguage() === "en" ? undefined : activityLine(entry);
+            const source = entry.source && activitySource(entry.source);
+            return (
+              <li key={entry.id}>
+                <span>
+                  {line === undefined ? (
+                    entry.summary
+                  ) : line === null ? (
+                    <span lang="en" data-untranslated>
+                      {entry.summary}
+                    </span>
+                  ) : (
+                    line.text
+                  )}
+                  {source ? (
+                    <small className="planner-activity-actor">
+                      {" "}
+                      · {entry.actor ? `${source}: ${entry.actor}` : source}
+                    </small>
+                  ) : null}
+                </span>
+                {line && line.english !== entry.summary ? (
+                  <small lang="en" data-untranslated>
+                    {entry.summary}
                   </small>
                 ) : null}
-              </span>
-              <time dateTime={entry.occurred_at}>{dateTime(new Date(entry.occurred_at))}</time>
-            </li>
-          ))}
+                <time dateTime={entry.occurred_at}>{dateTime(new Date(entry.occurred_at))}</time>
+              </li>
+            );
+          })}
         </ol>
       )}
     </details>

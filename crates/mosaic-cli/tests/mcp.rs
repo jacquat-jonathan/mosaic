@@ -1,5 +1,8 @@
 //! Drives `mosaic mcp` like an MCP client (Claude Code / Claude Desktop) would: JSON-RPC over stdio.
 
+#[path = "support/activity.rs"]
+mod activity;
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -5537,4 +5540,42 @@ fn an_agents_move_to_the_trash_is_undone_with_undo_operation() {
     let (err, refused) = c.call("undo_operation", json!({ "id": deleted["operation"] }));
     assert!(err && refused["code"] == "already_exists", "{refused}");
     assert_eq!(read(&root, "Notes/A.md"), "new\n");
+}
+
+#[test]
+fn activity_golden_planner_history_reads_byte_for_byte_as_it_did() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let task = activity::script(&mut |tool, args| {
+        let (err, result) = c.call(tool, args);
+        assert!(!err, "{tool}: {result}");
+        result
+    });
+    let mut read = String::new();
+    let mut entries = Vec::new();
+    for (tool, args) in [
+        (
+            "list_planner_activity",
+            json!({ "limit": 100, "include_snapshots": true }),
+        ),
+        ("planner_task_history", json!({ "id": task })),
+    ] {
+        let answer = c.request("tools/call", json!({ "name": tool, "arguments": args }));
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        let value: Value = serde_json::from_str(text).unwrap();
+        entries.extend(
+            value
+                .get("entries")
+                .unwrap_or(&value)
+                .as_array()
+                .unwrap()
+                .iter()
+                .cloned(),
+        );
+        read.push_str(&format!("{tool}\n{text}\n"));
+    }
+    activity::assert_golden(
+        "planner-activity-mcp.txt",
+        &activity::normalized(&read, &entries),
+    );
 }

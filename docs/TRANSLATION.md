@@ -15,19 +15,43 @@ loses "(preview)", and the glossary (and `glossary.json`) is corrected if the Ma
 ## What is translated
 
 Translated: everything the interface shows, the native menu (its texts come from the UI), the
-labels of built-in templates, workflows and diagrams in pickers, numbers, dates and lists (through
-`ui/src/i18n/format.ts`).
+labels of built-in templates, workflows and diagrams in pickers, calendar-sync states and planner
+history lines (shown by kind; see below), numbers, dates and lists (through `ui/src/i18n/format.ts`).
 
 Not translated:
 
 | Stays English | Why |
 |---|---|
-| Error text from the core and the host; `status_detail` and `last_error` of calendar sync; planner history `summary` | Shared with the CLI, MCP and agents; searchable and quotable |
+| Error text from the core and the host; `status_detail` and `last_error` of calendar sync; planner history `summary` | Shared with the CLI, MCP and agents; searchable and quotable. Where Mosaic knows the kind of message, it shows a translated sentence and keeps the English as a line of its own (`lang="en"`, `data-untranslated`) |
 | Content Mosaic writes into the vault: "Untitled", "Diagram", "Drawing", "New section", "Untitled card", template, diagram and workflow content, `{{weekday}}` | It is, or becomes, the person's data |
 | Key symbols (⌘ ⇧ ⌥ ⌃ ↵ ⌫ Esc Tab) | macOS shows symbols; the words around them are translated |
 | MCP tool descriptions, `docs/AGENTS.md`, prompts sent to Claude, the CLI, docs, README, CHANGELOG, in-app release notes | Read by the model, or one source |
 | The design-system gallery, the mock vault, the perf harness, smoke diagnostics, the feedback payload | Not shown to people using the app |
 | Product names; native date and time inputs | Names; WebKit follows macOS |
+
+**Core text shown by kind.** Two places turn English core sentences into translated ones without
+changing the core:
+
+- *Planner history* (the Activity list in the task, epic and event editors,
+  `ui/src/views/planner/activityLines.ts`). The line is built from the entry's `action`, its
+  `changes` (the status `from`/`to` ids, mapped through `PLANNER_STATUSES`; which fields changed)
+  and its `after`/`before` record (the title). Where the line, in English, is the core's `summary`
+  word for word, it is shown alone; otherwise the English `summary` follows it on a line of its
+  own. An unknown action, or an entry without what its line needs, shows the English `summary`
+  alone. Who made the change (`app`, `cli`, `agent`, `external`) is translated too. English shows
+  the `summary` as it always did. Golden tests pin the core's side byte for byte:
+  `crates/mosaic-core/src/planner/activity_golden.rs` writes one entry of every kind to
+  `fixtures/planner-activity.json` (which `activityLines.test.tsx` reads), and the
+  `activity_golden_*` tests in `crates/mosaic-cli/tests/cli.rs` and `mcp.rs` pin what
+  `mosaic call list_planner_activity` / `planner_task_history` print and what MCP returns
+  (`crates/mosaic-cli/tests/golden/`). After a deliberate change to an entry, run them with
+  `MOSAIC_WRITE_GOLDEN=1` and review the diff.
+- *Calendar accounts* (`ui/src/views/calendarAccounts/words.ts`). An account that needs its
+  password or a sign-in, or that waits for setup, shows the translated sentence for that state;
+  the core's `status_detail` follows in English. A failed sync (`last_error`, which has no kind)
+  shows the translated retry sentence and the core's error in English; a calendar's failed sync
+  says "The last sync failed." with the error under it. The password dialog gives the translated
+  reason. In English the cards read exactly as before.
 
 ## Adding a string
 

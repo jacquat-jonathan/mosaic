@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../ipc/api";
 import { calendarSync } from "../../ipc/calendarSync";
 import { mockCommands, mockInvoke, resetMock } from "../../ipc/mock";
+import { GUARD_CHANGED } from "../../ipc/mock/calendarSync";
+import { err } from "../../ipc/mock/files";
 import type { PlannerEvent } from "../../ipc/types";
 import { useVault } from "../../state/vault";
 import CalendarAccounts from "./CalendarAccounts";
+import { sentence } from "./words";
 
 const PASSWORD = "app-password-for-the-test";
 const CLIENT_SECRET = "test-client-secret";
@@ -445,7 +448,7 @@ describe("the account list", () => {
     });
   });
 
-  test("a report that changes while its dialog is open closes the dialog, and its confirmation is refused", async () => {
+  test("a report that changes while its dialog is open shows the new numbers in place, and a late click confirms nothing", async () => {
     const user = userEvent.setup();
     laidOut();
     await connect();
@@ -458,52 +461,71 @@ describe("the account list", () => {
     const sent = vi.spyOn(calendarSync, "confirmDeletions");
     await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
     const dialog = await screen.findByRole("dialog", { name: "12 events would be deleted" });
-    const destructive = within(dialog).getByRole("button", { name: "Move 12 events to Trash" });
     const shown = (await calendarSync.overview()).accounts[0].calendars.find((item) => item.id === personal.id)!
       .needs_confirmation!;
 
     // While the person reads "12 events", a timed pass finds that everything is gone.
     await hook("server_removes", { calendar: "Personal", count: 18 });
     await calendarSync.now();
-    // The dialog does not turn into a question about 30 under the pointer: it closes.
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(destructive.isConnected).toBe(false);
-    expect(
-      await screen.findByText(
-        "The deletions waiting in “Personal” changed while you were looking at them. Nothing was deleted. Review them again.",
-      ),
-    ).toBeTruthy();
+    // The same dialog now asks about 30, says why, and has the focus on keeping them.
+    await within(dialog).findByText(
+      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now.",
+    );
+    expect(dialog.isConnected).toBe(true);
+    expect(screen.getByRole("dialog", { name: "30 events would be deleted" })).toBe(dialog);
+    const keep = within(dialog).getByRole("button", { name: "Keep the events" });
+    await waitFor(() => expect(document.activeElement).toBe(keep));
+    // A click that was already on its way lands on the same button and confirms nothing.
+    await user.click(within(dialog).getByRole("button", { name: "Move 30 events to Trash" }));
     expect(sent).not.toHaveBeenCalled();
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
-
-    // A click that was already on its way names the 12: the backend refuses it.
+    // The backend refuses a confirmation of the 12 all the same.
     await expect(calendarSync.confirmDeletions(personal.id, shown.at, shown.deletions)).rejects.toMatchObject({
       code: "conflict",
     });
-    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    sent.mockClear();
 
-    // Reviewed again, the dialog asks about what waits now, and confirming names that.
-    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
-    const again = await screen.findByRole("dialog", { name: "30 events would be deleted" });
-    await user.click(within(again).getByRole("button", { name: "Move 30 events to Trash" }));
+    // A moment later, confirming names what waits now.
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 2000);
+    await user.click(within(dialog).getByRole("button", { name: "Move 30 events to Trash" }));
     await waitFor(async () => expect((await events()).filter((item) => item.trashed_at)).toHaveLength(30));
     const current = sent.mock.calls.at(-1)!;
     expect(current.slice(0, 3)).toEqual([personal.id, expect.not.stringMatching(`^${shown.at}$`), 30]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  test("a report that is no longer waiting closes its dialog", async () => {
+  test("a confirmation the backend refuses keeps the dialog open and says why inside it", async () => {
     const user = userEvent.setup();
     await connectAndSync();
     await hook("server_removes", { calendar: "Personal", count: 3 });
     await calendarSync.now();
     await show();
     await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
-    await screen.findByRole("dialog", { name: "3 events would be deleted" });
+    const dialog = await screen.findByRole("dialog", { name: "3 events would be deleted" });
+    vi.spyOn(calendarSync, "confirmDeletions").mockRejectedValueOnce(err("conflict", GUARD_CHANGED));
+    await user.click(within(dialog).getByRole("button", { name: "Move 3 events to Trash" }));
+    expect(await within(dialog).findByText(sentence(GUARD_CHANGED))).toBeTruthy();
+    expect(dialog.isConnected).toBe(true);
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+  });
+
+  test("a report that is no longer waiting says so in its dialog", async () => {
+    const user = userEvent.setup();
+    await connectAndSync();
+    await hook("server_removes", { calendar: "Personal", count: 3 });
+    await calendarSync.now();
+    await show();
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
+    const dialog = await screen.findByRole("dialog", { name: "3 events would be deleted" });
     await hook("calendar", { calendar: "Personal", set: { needs_confirmation: null } });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
-      await screen.findByText("The deletions you were looking at are no longer waiting. Nothing was deleted."),
+      await within(dialog).findByText("The deletions you were looking at are no longer waiting. Nothing was deleted."),
     ).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "No deletions are waiting" })).toBe(dialog);
+    expect(within(dialog).queryByRole("button", { name: /Trash/ })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test("a held deletion of Mosaic's Trash says the other direction, and how many more", async () => {
@@ -596,7 +618,7 @@ describe("the account list", () => {
     );
   });
 
-  test("a pass that ends while the deletion dialog is open and found more closes the dialog", async () => {
+  test("a pass that ends while the deletion dialog is open and found more shows the new numbers in it", async () => {
     const user = userEvent.setup();
     laidOut();
     await connect();
@@ -616,10 +638,14 @@ describe("the account list", () => {
     await waitFor(() => expect(screen.getByText("Syncing…", { ignore: "[hidden]" })).toBeTruthy());
     expect(dialog.isConnected).toBe(true);
     expect(within(dialog).getByRole("button", { name: "Move 12 events to Trash" })).toBeTruthy();
-    // It ends with another report: the dialog about the 12 is gone before anyone can press it.
+    // It ends with another report: the same dialog asks about the 30, and pressing at once
+    // confirms nothing.
     await hook("finish_pass");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByText(/changed while you were looking at them\. Nothing was deleted\./)).toBeTruthy();
+    expect(
+      await within(dialog).findByText(/changed while you were looking at them\. Nothing was deleted\./),
+    ).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "30 events would be deleted" })).toBe(dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Move 30 events to Trash" }));
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
   });
 
